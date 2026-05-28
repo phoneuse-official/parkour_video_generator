@@ -1,0 +1,278 @@
+import { NextResponse } from "next/server";
+import { execFile } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import { getCompanyConfig } from "@/config/brand";
+import { getCharacter } from "@/config/characters";
+import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { resolveBrollForSegment } from "@/lib/broll";
+import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
+import {
+  GENERATED_AUDIO_DIR,
+  ensureGeneratedDirs,
+  generatedAssetUrl,
+  getGeneratedPropsPath,
+  writeGeneratedJsonAtomically,
+} from "@/lib/generatedPaths";
+import { updateHistorySelection } from "@/lib/history";
+import { planSegments } from "@/lib/planner";
+import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
+import { toFrameSegments } from "@/lib/toFrameSegments";
+import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
+import {
+  isSelectedBackgroundVideo,
+  type GenerateResponse,
+  type InputSegment,
+  type MainCompositionInputProps,
+  type RenderedSegment,
+  type SelectedBackgroundVideo,
+} from "@/lib/types";
+import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
+import { transcribeWords } from "@/lib/whisper";
+
+export const dynamic = "force-dynamic";
+
+const execFileAsync = promisify(execFile);
+
+function validateMp3Bytes(bytes: Buffer): boolean {
+  if (bytes.length < 3) return false;
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return true;
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return true;
+  return false;
+}
+
+async function measureMp3DurationSec(filePath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error",
+      "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      filePath,
+    ]);
+    const parsed = parseFloat(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
+
+async function readExistingBackground(
+  propsPath: string,
+): Promise<SelectedBackgroundVideo | null> {
+  try {
+    const raw = await readFile(propsPath, "utf8");
+    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    return isSelectedBackgroundVideo(props.background) ? props.background : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readExistingVisualStyle(
+  propsPath: string,
+): Promise<MainCompositionInputProps["visualStyle"]> {
+  try {
+    const raw = await readFile(propsPath, "utf8");
+    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    return props.visualStyle;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveHighlightIndices(
+  rawWords: Array<{ text: string; start: number; end: number }>,
+  phrases: string[],
+): Map<number, string> {
+  const highlighted = new Map<number, string>();
+  const normalizedWords = rawWords.map((word) => normalizeForMatch(word.text));
+
+  phrases.slice(0, HIGHLIGHT_COLORS.length).forEach((phrase, phraseIndex) => {
+    const color = HIGHLIGHT_COLORS[phraseIndex];
+    const tokens = phrase
+      .split(/\s+/)
+      .map((token) => normalizeForMatch(token))
+      .filter(Boolean);
+
+    if (tokens.length === 0) {
+      return;
+    }
+
+    for (let startIndex = 0; startIndex <= normalizedWords.length - tokens.length; startIndex++) {
+      let ok = true;
+      for (let offset = 0; offset < tokens.length; offset++) {
+        if (normalizedWords[startIndex + offset] !== tokens[offset]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        for (let offset = 0; offset < tokens.length; offset++) {
+          highlighted.set(startIndex + offset, color);
+        }
+        return;
+      }
+    }
+  });
+
+  return highlighted;
+}
+
+export async function PATCH(req: Request) {
+  let body: {
+    companyId?: unknown;
+    variantId?: unknown;
+    script?: string;
+    lineNumber?: number;
+    replacementText?: string;
+    sourceUrl?: string;
+    postText?: string;
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
+  }
+
+  if (!body.script || typeof body.lineNumber !== "number" || !body.replacementText) {
+    return NextResponse.json({ error: "`script`, `lineNumber`, and `replacementText` are required." }, { status: 400 });
+  }
+
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return NextResponse.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { status: 400 },
+    );
+  }
+
+  if (!isSafeVariantId(body.variantId)) {
+    return NextResponse.json(
+      { error: "`variantId` must be a lowercase slug." },
+      { status: 400 },
+    );
+  }
+  const variantId = body.variantId;
+
+  const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
+  const propsPath = getGeneratedPropsPath(company.id, variantId);
+  const existingBackground = await readExistingBackground(propsPath);
+  const existingVisualStyle = await readExistingVisualStyle(propsPath);
+
+  const lines = body.script.split(/\r?\n/);
+  if (body.lineNumber < 1 || body.lineNumber > lines.length) {
+    return NextResponse.json({ error: "Invalid lineNumber." }, { status: 400 });
+  }
+
+  lines[body.lineNumber - 1] = body.replacementText;
+  const nextScript = lines.join("\n");
+
+  let parsed: InputSegment[];
+  try {
+    parsed = parseScript(nextScript);
+  } catch (error) {
+    if (error instanceof ScriptParseError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    throw error;
+  }
+
+  await ensureGeneratedDirs();
+  const planned = await planSegments(parsed, company);
+  const rendered: RenderedSegment[] = [];
+  const usedBrollUrls = new Set<string>();
+
+  for (let index = 0; index < planned.length; index++) {
+    const segment = planned[index];
+    const preparedText = prepareTtsText(segment.text);
+    const character = getCharacter(segment.speaker);
+    if (!character) {
+      throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
+    }
+
+    const speech = await synthesizeSpeechDetailed({
+      text: preparedText.spokenText,
+      voice: character.voice,
+    });
+    const mp3 = speech.audio;
+    const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
+    const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
+    await writeFile(filePath, mp3);
+    const audioUrl = generatedAssetUrl("audio", fileName);
+
+    if (!validateMp3Bytes(mp3)) {
+      console.warn(`[generate/segment] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
+      continue;
+    }
+
+    const measuredSec = await measureMp3DurationSec(filePath);
+    if (measuredSec === null) {
+      console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+    }
+
+    const timedWords = speech.words ?? await transcribeWords(mp3);
+    const alignedWords = alignCaptionWordsToTimings(
+      preparedText.captionText,
+      timedWords,
+      preparedText.tokenMap,
+      measuredSec ?? undefined,
+    );
+    const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
+    const words = alignedWords.map((word, wordIndex) => ({
+      ...word,
+      highlighted: highlightIndices.has(wordIndex) ? true : undefined,
+      highlightColor: highlightIndices.get(wordIndex),
+    }));
+
+    const durationSec = measuredSec !== null
+      ? measuredSec + INTER_SEGMENT_PAUSE_SEC
+      : resolveSegmentDurationSec(words);
+    const broll = await resolveBrollForSegment({
+      company,
+      segment,
+      words,
+      durationSec,
+      usedBrollUrls,
+      visualStyle: existingVisualStyle,
+    });
+    if (broll?.url) {
+      usedBrollUrls.add(broll.url);
+    }
+
+    rendered.push({
+      id: segment.id,
+      lineNumber: segment.lineNumber,
+      text: preparedText.captionText,
+      speaker: segment.speaker,
+      speakerSource: segment.speakerSource,
+      highlightPhrases: segment.highlightPhrases,
+      highlightSource: segment.highlightSource,
+      audioUrl,
+      durationSec,
+      broll,
+      words,
+    });
+  }
+
+  const response: GenerateResponse = {
+    fps: 30,
+    companyId: company.id,
+    companyAssetFolder: company.assetFolder,
+    background: existingBackground,
+    visualStyle: existingVisualStyle,
+    segments: rendered,
+  };
+  await writeGeneratedJsonAtomically(propsPath, toFrameSegments(response));
+  await updateHistorySelection({
+    companyId: company.id,
+    sourceUrl: body.sourceUrl ?? null,
+    postText: body.postText ?? null,
+    selectedScript: nextScript,
+  });
+
+  return NextResponse.json({ script: nextScript, response });
+}
