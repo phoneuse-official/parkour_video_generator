@@ -8,6 +8,7 @@ Use these paths for operator-machine files:
 
 ```text
 services/video-worker/.env
+apps/web/.env.local
 vendor/replicate/.env
 services/video-worker/runtime/*.txt
 services/projectX/runtime/*.txt
@@ -40,6 +41,8 @@ OPENAI_API_KEY=
 FISH_API_KEY=
 PETER_FISH_REFERENCE_ID=
 STEWIE_FISH_REFERENCE_ID=
+NEXT_PUBLIC_PETER_FISH_REFERENCE_ID=
+NEXT_PUBLIC_STEWIE_FISH_REFERENCE_ID=
 ELEVENLABS_API_KEY=
 APIFY_API_TOKEN=
 BRAVE_SEARCH_API_KEY=
