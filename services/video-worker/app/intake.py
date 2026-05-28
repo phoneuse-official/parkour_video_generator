@@ -12,6 +12,7 @@ from .config import PREVIEWS_DIR
 
 INSTAGRAM_APP_ID = "936619743392459"
 INSTAGRAM_USER_AGENT = "Mozilla/5.0"
+INSTAGRAM_VIDEO_PATH_RE = re.compile(r"/(?:reel|p|tv)/([^/?#]+)/?")
 
 
 def parse_instagram_input(value: str) -> dict[str, str | None]:
@@ -24,15 +25,16 @@ def parse_instagram_input(value: str) -> dict[str, str | None]:
         return {"type": None, "trimmed": trimmed}
     if "instagram.com" not in parsed.netloc:
         return {"type": None, "trimmed": trimmed}
-    if re.search(r"/(reel|p)/", parsed.path):
+    if INSTAGRAM_VIDEO_PATH_RE.search(parsed.path):
         return {"type": "video", "trimmed": trimmed}
     return {"type": "profile", "trimmed": trimmed}
 
 
 def shortcode_from_url(url: str) -> str:
-    match = re.search(r"/reel/([^/?#]+)/?", url)
+    parsed = urlparse(url)
+    match = INSTAGRAM_VIDEO_PATH_RE.search(parsed.path)
     if not match:
-        raise ValueError(f"Could not extract reel shortcode from URL: {url}")
+        raise ValueError(f"Could not extract Instagram video shortcode from URL: {url}")
     return match.group(1)
 
 
@@ -100,11 +102,11 @@ def single_video_from_url(reel_url: str) -> list[dict[str, object]]:
     return [
         {
             "id": f"reel_{shortcode}",
-            "title": f"Instagram reel {shortcode}",
+            "title": f"Instagram video {shortcode}",
             "durationLabel": "Duration pending",
             "publishedAt": datetime.now().strftime("%Y-%m-%d"),
             "sourceType": "video",
-            "sourceLabel": "Instagram reel",
+            "sourceLabel": "Instagram video",
             "posterSeed": shortcode,
             "posterUrl": None,
             "previewUrl": f"/api/instagram-preview/{shortcode}",
@@ -132,11 +134,17 @@ def extract_video_url_from_embed(embed_html: str) -> str:
 
 
 def resolve_instagram_preview_url(shortcode: str) -> str:
-    embed_url = f"https://www.instagram.com/reel/{shortcode}/embed/captioned/"
-    request = Request(embed_url, headers={"user-agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=20) as response:
-        html = response.read().decode("utf-8", errors="ignore")
-    return extract_video_url_from_embed(html)
+    last_error: Exception | None = None
+    for media_type in ("reel", "p", "tv"):
+        embed_url = f"https://www.instagram.com/{media_type}/{shortcode}/embed/captioned/"
+        request = Request(embed_url, headers={"user-agent": "Mozilla/5.0"})
+        try:
+            with urlopen(request, timeout=20) as response:
+                html = response.read().decode("utf-8", errors="ignore")
+            return extract_video_url_from_embed(html)
+        except Exception as exc:
+            last_error = exc
+    raise RuntimeError("Unable to resolve Instagram preview video.") from last_error
 
 
 def ensure_instagram_preview_file(shortcode: str) -> Path:

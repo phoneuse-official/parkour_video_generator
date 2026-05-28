@@ -4,12 +4,17 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
+
+
+INSTAGRAM_VIDEO_PATH_RE = re.compile(r"/(?:reel|p|tv)/([^/?#]+)/?")
 
 
 def shortcode_from_url(url: str) -> str:
-    match = re.search(r"/reel/([^/?#]+)/?", url)
+    parsed = urlparse(url)
+    match = INSTAGRAM_VIDEO_PATH_RE.search(parsed.path)
     if not match:
-        raise ValueError(f"Could not extract shortcode from URL: {url}")
+        raise ValueError(f"Could not extract Instagram video shortcode from URL: {url}")
     return match.group(1)
 
 
@@ -48,18 +53,27 @@ def main() -> int:
     embed_path = output_dir / f"{shortcode}_embed.html"
     mp4_path = output_dir / f"{shortcode}_original.mp4"
 
-    subprocess.run(
-        [
-            "curl",
-            "-sS",
-            f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
-            "-o",
-            str(embed_path),
-        ],
-        check=True,
-    )
-    embed_html = embed_path.read_text(encoding="utf-8", errors="ignore")
-    video_url = extract_video_url(embed_html)
+    video_url = ""
+    last_error: Exception | None = None
+    for media_type in ("reel", "p", "tv"):
+        try:
+            subprocess.run(
+                [
+                    "curl",
+                    "-sS",
+                    f"https://www.instagram.com/{media_type}/{shortcode}/embed/captioned/",
+                    "-o",
+                    str(embed_path),
+                ],
+                check=True,
+            )
+            embed_html = embed_path.read_text(encoding="utf-8", errors="ignore")
+            video_url = extract_video_url(embed_html)
+            break
+        except Exception as exc:
+            last_error = exc
+    if not video_url:
+        raise RuntimeError("Unable to resolve Instagram source video.") from last_error
     subprocess.run(
         ["curl", "-L", "-sS", video_url, "-o", str(mp4_path)],
         check=True,
