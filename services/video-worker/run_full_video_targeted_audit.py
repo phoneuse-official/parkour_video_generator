@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import cv2
+
+from app.config import CASE_LEARNING_MEMORY, ENV_FILE
+from app.case_learning import build_learning_prompt_block
+from app.extraction_policy import must_cut_policy_block, preserve_policy_block
+from app.negative_profile import build_negative_profile_prompt_block
+from app.video_case_loop import (
+    chat_completion,
+    draw_regions_on_frame,
+    extract_clip,
+    extract_json,
+    model_sequence,
+    read_env_file,
+    resolve_action_at,
+    video_content,
+    video_duration,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--original", required=True)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--processed", required=True)
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--start", type=float)
+    parser.add_argument("--end", type=float)
+    parser.add_argument("--mode", choices=("targeted-audit", "repair-plan"), default="targeted-audit")
+    parser.add_argument("--issue-description", default="")
+    parser.add_argument("--negative-profile")
+    parser.add_argument("--model", default="gemini-3-pro-preview")
+    parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
+    parser.add_argument("--reviewer-temperature", type=float, default=0.0)
+    return parser.parse_args()
+
+
+def render_full_overlay_review(original: Path, plan_path: Path, output: Path, scale_width: int = 360) -> None:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    rows = sorted(plan.get("frames", []), key=lambda item: float(item["time_sec"]))
+    cap = cv2.VideoCapture(str(original))
+    if not cap.isOpened():
+        raise RuntimeError(f"Unable to open video: {original}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    scale = scale_width / float(width or 1)
+    out_width = scale_width
+    out_height = max(2, int(round(height * scale)))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), fps, (out_width, out_height))
+    if not writer.isOpened():
+        raise RuntimeError("Unable to open overlay review writer")
+
+    frame_index = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        t = frame_index / fps
+        action, regions = resolve_action_at(rows, t)
+        canvas = cv2.resize(frame, (out_width, out_height), interpolation=cv2.INTER_AREA)
+        if action == "keep_regions" and regions:
+            draw_regions_on_frame(canvas, regions, (0, 255, 255), 3)
+        label = f"{t:05.2f}s {action}"
+        cv2.rectangle(canvas, (0, 0), (out_width, 36), (12, 12, 12), -1)
+        cv2.putText(canvas, label, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2, cv2.LINE_AA)
+        writer.write(canvas)
+        frame_index += 1
+    writer.release()
+    cap.release()
+
+
+def render_cropped_review(source: Path, output: Path, crop_norm: tuple[float, float, float, float], scale_width: int = 420) -> None:
+    cap = cv2.VideoCapture(str(source))
+    if not cap.isOpened():
+        raise RuntimeError(f"Unable to open video: {source}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    x0 = max(0, min(width - 1, int(round(crop_norm[0] * width))))
+    y0 = max(0, min(height - 1, int(round(crop_norm[1] * height))))
+    x1 = max(x0 + 1, min(width, int(round((crop_norm[0] + crop_norm[2]) * width))))
+    y1 = max(y0 + 1, min(height, int(round((crop_norm[1] + crop_norm[3]) * height))))
+    crop_w = x1 - x0
+    crop_h = y1 - y0
+    scale = scale_width / float(crop_w or 1)
+    out_width = scale_width
+    out_height = max(2, int(round(crop_h * scale)))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), fps, (out_width, out_height))
+    if not writer.isOpened():
+        raise RuntimeError("Unable to open cropped review writer")
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        crop = frame[y0:y1, x0:x1]
+        canvas = cv2.resize(crop, (out_width, out_height), interpolation=cv2.INTER_AREA)
+        writer.write(canvas)
+    writer.release()
+    cap.release()
+
+
+def build_targeted_audit_prompt(duration: float, plan_payload: dict[str, object], learning_notes: str, negative_profile_notes: str) -> list[dict[str, object]]:
+    must_cut_policy = must_cut_policy_block()
+    preserve_policy = preserve_policy_block()
+    prompt = (
+        "You are Director 2, the review director for a full vertical short-video extraction pipeline. "
+        f"The video duration is about {duration:.2f} seconds. "
+        "The incoming plan is only a candidate plan from a separate planning director. Do NOT trust its boundaries blindly. "
+        "Video 1 is the full original video. "
+        "Video 2 is the full overlay review showing the current extraction regions. "
+        "Video 3 is the processed output video. "
+        "Video 4 is an upper-area zoom of the processed output. "
+        f"{must_cut_policy} "
+        f"{preserve_policy} "
+        "Your task is ONLY to find these four problem types across the whole timeline: "
+        "(1) Template background video/gameplay from the original template was mistakenly included inside the kept material region. "
+        "(2) Template subtitle text or subtitle animation leaked into the kept material region. "
+        "(3) Template cartoon characters, floating heads, or reaction overlays leaked into the kept material region. "
+        "(4) The true source material was overtrimmed or cropped too tightly, especially white screens/cards/panels with text. "
+        "For problem type (1), use a reverse test: ask whether any kept pixels still belong to the same template background video layer that exists outside the extraction region in the original template. "
+        "If the kept region visually continues the original template background layer from outside the box, that is a leak and must be flagged. "
+        "Typical leakage signs include any recurring background video textures or motion that clearly belong to the template layer rather than the source material. "
+        "Template subtitle text, animated subtitle bands, Peter/Stewie cutouts, reaction heads, and template decorations are also hard-negative leakage unless they are clearly inside the true source material itself. "
+        "Do NOT confuse internal UI/text that belongs inside the real source material with template subtitle leakage. "
+        "However, a large burned-in subtitle, caption strip, or promo text band near the bottom of the source panel may be treated as removable if the main source content remains intact above it. "
+        "If such a bottom subtitle band is visible, prefer shrinking the bottom edge to the subtitle's top boundary. "
+        "Your default stance is conservative review: keep genuine source material, reject only the template layer, and do not invent fixes when the current boundary is acceptable. "
+        "Treat the planner's segment metadata such as boundary_confidence, source_material_kind, must_keep_reason, must_cut_reason, must_cut_layers, and review_hint as hints only; verify everything against the actual video evidence. "
+        "When leakage exists, prefer shrinking the offending side(s) of the region rather than replacing the whole segment with full_green, unless there is no real material at all. "
+        "If the kept region contains only template background scenery/video and no meaningful source panel/UI/content, mark material_present=false and use suggested_action=full_green. "
+        "You must make a dual judgment for every proposed repair: "
+        "(A) whether background leakage is truly present, and "
+        "(B) whether real source material is still present and must be preserved. "
+        "Set material_present=true whenever any meaningful source material remains visible in that interval, even if the region needs shrinking. "
+        "Set safe_to_apply=false if your own suggested repair would likely overcrop the source material. "
+        "Only use suggested_action=full_green when there is truly no real material in that interval. "
+        "Prefer concrete repair suggestions over commentary. "
+        "Return strict JSON only with this schema: "
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|overtrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        "If no such problems exist, return issues as an empty array."
+    )
+    if learning_notes:
+        prompt += "\n\n" + learning_notes
+    if negative_profile_notes:
+        prompt += "\n\n" + negative_profile_notes
+    return [
+        {"type": "text", "text": prompt},
+        {"type": "text", "text": f"Current full-video plan JSON:\n{json.dumps(plan_payload, ensure_ascii=False)}"},
+    ]
+
+
+def build_repair_plan_prompt(
+    duration: float,
+    plan_payload: dict[str, object],
+    learning_notes: str,
+    negative_profile_notes: str,
+    issue_description: str,
+) -> list[dict[str, object]]:
+    must_cut_policy = must_cut_policy_block()
+    preserve_policy = preserve_policy_block()
+    prompt = (
+        "You are Director 2, generating an EXACT repair plan for one focused interval of a full vertical short-video extraction pipeline. "
+        f"The focused clip duration is about {duration:.2f} seconds. "
+        "The provided segment is still only a candidate plan from a separate planner. "
+        "Video 1 is the original clip for this interval. "
+        "Video 2 is the overlay clip showing the current extraction regions. "
+        "Video 3 is the current processed clip. "
+        "Video 4 is an upper-area zoom of the processed clip. "
+        "Your job is to convert a coarse problem report into an executable repair. "
+        f"{must_cut_policy} "
+        f"{preserve_policy} "
+        "You are the FINAL boundary authority for the entire focused interval, not a spot-fix annotator. "
+        "If a repair is needed, output the final coordinates that should govern the whole focused interval. "
+        "Do NOT return a sparse single-moment patch when the same leak persists through the interval. "
+        "When suggested_action=adjust_regions, include at least two keyframes: one at the interval start and one at the interval end. "
+        "Add interior keyframes only when the correct boundary truly changes within the interval. "
+        "If the same corrected region should hold for the whole interval, repeat that same region at both start and end. "
+        "Do NOT confuse material-internal text/UI with template subtitles. If words like COMMENT, SKILLS, ZIP, agent names, buttons, or labels are inside a real source panel/card/UI, they are material and must stay. "
+        "Exception: if a large burned-in subtitle, caption strip, or promo text band sits near the bottom edge of the source panel and the main source content remains fully intact above it, you may trim that bottom strip away. "
+        "When this happens, prefer adjusting only the bottom edge to the top of that band. "
+        "If the current extraction is acceptable, return no issues rather than making a cosmetic change. "
+        "If the problem is only along one edge, keep the other edges stable and correct only the offending side. "
+        "Prefer adjust_regions over full_green whenever any real source material remains visible. "
+        "Use full_green only when there is truly no meaningful source material anywhere in this focused interval. "
+        "Set safe_to_apply=false if your proposed fix would likely overcrop the material. "
+        "Return strict JSON only with this schema: "
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        "Only include repairs that are truly needed inside this focused interval."
+    )
+    content = [
+        {"type": "text", "text": prompt},
+        {"type": "text", "text": f"Current full-video plan JSON:\n{json.dumps(plan_payload, ensure_ascii=False)}"},
+    ]
+    if issue_description:
+        content.append({"type": "text", "text": f"Coarse issue to refine: {issue_description}"})
+    if learning_notes:
+        content.append({"type": "text", "text": learning_notes})
+    if negative_profile_notes:
+        content.append({"type": "text", "text": negative_profile_notes})
+    return content
+
+
+def main() -> int:
+    args = parse_args()
+    original = Path(args.original)
+    plan_path = Path(args.plan)
+    processed = Path(args.processed)
+    work_dir = Path(args.work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    env_values = read_env_file(ENV_FILE)
+    api_base = env_values.get("HEYTOKEN_API_BASE", "")
+    api_key = env_values.get("HEYTOKEN_API_KEY", "")
+    if not api_base or not api_key:
+        raise RuntimeError("Gemini API credentials are missing from the environment file.")
+
+    full_duration, _width, _height, _fps = video_duration(original)
+    focus_start = max(0.0, float(args.start if args.start is not None else 0.0))
+    focus_end = float(args.end if args.end is not None else full_duration)
+    focus_end = min(full_duration, max(focus_start + 0.2, focus_end))
+    focus_duration = max(0.2, focus_end - focus_start)
+    models = model_sequence(args.model, args.fallback_models)
+    learning_notes = build_learning_prompt_block(CASE_LEARNING_MEMORY)
+    negative_profile_notes = build_negative_profile_prompt_block(Path(args.negative_profile)) if args.negative_profile else ""
+
+    suffix = f"_{focus_start:05.2f}_{focus_end:05.2f}" if args.start is not None or args.end is not None else ""
+    original_review = work_dir / f"{original.stem}_target_original_review{suffix}.mp4"
+    overlay_review = work_dir / f"{processed.stem}_target_overlay_review{suffix}.mp4"
+    processed_review = work_dir / f"{processed.stem}_target_processed_review{suffix}.mp4"
+    processed_upper_review = work_dir / f"{processed.stem}_target_processed_upper_review{suffix}.mp4"
+    overlay_full = work_dir / f"{processed.stem}_target_overlay_review_full.mp4"
+    processed_upper_full = work_dir / f"{processed.stem}_target_processed_upper_review_full.mp4"
+
+    if not original_review.exists():
+        extract_clip(original, original_review, focus_start, focus_end, scale_width=360)
+    if not overlay_full.exists():
+        render_full_overlay_review(original, plan_path, overlay_full, scale_width=360)
+    if not overlay_review.exists():
+        extract_clip(overlay_full, overlay_review, focus_start, focus_end, scale_width=360)
+    if not processed_review.exists():
+        extract_clip(processed, processed_review, focus_start, focus_end, scale_width=360)
+    if not processed_upper_full.exists():
+        render_cropped_review(processed, processed_upper_full, (0.0, 0.0, 1.0, 0.62), scale_width=420)
+    if not processed_upper_review.exists():
+        extract_clip(processed_upper_full, processed_upper_review, focus_start, focus_end, scale_width=420)
+
+    plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    if args.mode == "repair-plan":
+        content = build_repair_plan_prompt(focus_duration, plan_payload, learning_notes, negative_profile_notes, args.issue_description)
+    else:
+        content = build_targeted_audit_prompt(focus_duration, plan_payload, learning_notes, negative_profile_notes)
+    if args.start is not None or args.end is not None:
+        content.append({"type": "text", "text": f"Focus only on the interval {focus_start:.2f}s to {focus_end:.2f}s from the full video timeline."})
+    content.append({"type": "text", "text": "Reference 1: full original video."})
+    content.append(video_content(original_review))
+    content.append({"type": "text", "text": "Reference 2: full overlay review video."})
+    content.append(video_content(overlay_review))
+    content.append({"type": "text", "text": "Reference 3: full processed output video."})
+    content.append(video_content(processed_review))
+    content.append({"type": "text", "text": "Reference 4: upper-area zoom of processed output."})
+    content.append(video_content(processed_upper_review))
+
+    raw_text = chat_completion(
+        content,
+        api_base,
+        api_key,
+        models,
+        timeout_sec=180,
+        temperature=args.reviewer_temperature,
+    )
+    suffix = "repair_plan" if args.mode == "repair-plan" else "targeted_audit"
+    raw_path = work_dir / f"{processed.stem}_{suffix}_raw.txt"
+    raw_path.write_text(raw_text, encoding="utf-8")
+    parsed = extract_json(raw_text)
+    parsed_path = work_dir / f"{processed.stem}_{suffix}.json"
+    parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"raw": str(raw_path), "audit": str(parsed_path)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

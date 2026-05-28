@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "template": "instagram_case_only_green",
+  "runs": [
+    {
+      "shortcode": "upload_c0e4f98f",
+      "average_score": 78.3,
+      "sampled_frames": 30,
+      "issue_tags": [
+        "material_crop",
+        "other"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "upload_c0e4f98f",
+      "average_score": 76.8,
+      "sampled_frames": 30,
+      "issue_tags": [
+        "bottom_edge_leak",
+        "material_crop",
+        "other"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "upload_c0e4f98f",
+      "average_score": 71.2,
+      "sampled_frames": 30,
+      "issue_tags": [
+        "material_crop",
+        "other"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "upload_ffae0320",
+      "average_score": 82.3,
+      "sampled_frames": 30,
+      "issue_tags": [
+        "bottom_edge_leak",
+        "material_crop",
+        "other"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DVYijVZjBDI",
+      "average_score": 82.6,
+      "sampled_frames": 42,
+      "issue_tags": [
+        "background_leak",
+        "bottom_edge_leak",
+        "material_crop",
+        "other",
+        "subtitle_leak",
+        "top_edge_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DVYijVZjBDI",
+      "average_score": 89.4,
+      "sampled_frames": 42,
+      "issue_tags": [
+        "bottom_edge_leak",
+        "other",
+        "subtitle_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DUfzpZIjFhe",
+      "average_score": 84.7,
+      "sampled_frames": 16,
+      "issue_tags": [
+        "other",
+        "subtitle_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DUfzpZIjFhe",
+      "average_score": 91.2,
+      "sampled_frames": 16,
+      "issue_tags": [
+        "bottom_edge_leak",
+        "material_crop",
+        "other",
+        "subtitle_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DTfcyauDDND",
+      "average_score": 86.9,
+      "sampled_frames": 29,
+      "issue_tags": [
+        "background_leak",
+        "bottom_edge_leak",
+        "other"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DWtbSlFjIyf",
+      "average_score": 70.2,
+      "sampled_frames": 20,
+      "issue_tags": [
+        "character_leak",
+        "material_crop",
+        "other",
+        "subtitle_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DWtbSlFjIyf",
+      "average_score": 60.0,
+      "sampled_frames": 20,
+      "issue_tags": [
+        "bottom_edge_leak",
+        "character_leak",
+        "material_crop",
+        "other",
+        "subtitle_leak"
+      ],
+      "adjustments": []
+    },
+    {
+      "shortcode": "DWEOs1xKphn",
+      "average_score": 50.0,
+      "sampled_frames": 4,
+      "issue_tags": [
+        "other"
+      ],
+      "adjustments": []
+    }
+  ],
+  "critical_failures": [
+    {
+      "shortcode": "DUfzpZIjFhe",
+      "processed_video": "/Users/jfg/Desktop/final2/vendor/Minecraft/inspect/video_review_fix_probe/DUf_video_review_fix_focus21.mp4",
+      "issue_tags": [
+        "background_leak",
+        "character_leak",
+        "subtitle_leak",
+        "material_missing",
+        "material_crop",
+        "false_pass_human_rejected",
+        "tiny_fragment_failure",
+        "review_misjudged_bad_video"
+      ],
+      "time_ranges": [
+        {
+          "start_sec": 8.0,
+          "end_sec": 10.5,
+          "reason": "character and subtitle leak"
+        },
+        {
+          "start_sec": 11.0,
+          "end_sec": 12.0,
+          "reason": "tiny gameplay fragment retained"
+        },
+        {
+          "start_sec": 21.0,
+          "end_sec": 23.5,
+          "reason": "material missing or fragmented"
+        },
+        {
+          "start_sec": 27.0,
+          "end_sec": 28.0,
+          "reason": "bottom logo cropped"
+        }
+      ],
+      "notes": "Human screenshots disproved a Gemini video-review pass. Any human-confirmed leak, fragment, or false pass is release-blocking and must bias future runs toward full_green or larger safer keeps.",
+      "reviewer_result": {
+        "pass": true,
+        "score": 10,
+        "source": "/Users/jfg/Desktop/final2/vendor/Minecraft/inspect/video_review_fix_probe/DUf_video_review_fix_focus21_review.json"
+      }
+    }
+  ],
+  "issue_counts": {
+    "bottom_edge_leak": 34,
+    "subtitle_leak": 68,
+    "character_leak": 24,
+    "background_leak": 40,
+    "material_crop": 169,
+    "top_edge_leak": 11,
+    "other": 274,
+    "material_missing": 3,
+    "false_pass_human_rejected": 3,
+    "tiny_fragment_failure": 3,
+    "review_misjudged_bad_video": 3
+  },
+  "adjustment_counts": {
+    "shrink_bottom": 43,
+    "expand_top": 6,
+    "shrink_top": 26,
+    "shrink_right": 26,
+    "expand_left": 26,
+    "shrink_left": 2
+  },
+  "hint_counts": {
+    "Bottom edge often leaks gameplay or character heads; tighten the lower edge before keeping a card.": 26,
+    "Subtitle or yellow-word leaks are usually near the lower edge; do not include text outside the material window.": 21,
+    "If the detected box shifts to one side or cuts the main window, recentre on the dominant central card instead of a side fragment.": 36,
+    "Avoid thin Minecraft strips above wide dark panels; prefer a slightly lower top crop.": 11,
+    "Never trust a single video-review pass when human screenshots show leaks or missing material.": 1,
+    "If humans catch subtitle, character, or Minecraft leaks, mark the run as a critical failure and block release.": 1,
+    "Tiny fragments or partial slivers are release-blocking failures, not acceptable keeps.": 1
+  }
+}

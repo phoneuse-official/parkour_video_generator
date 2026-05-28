@@ -1,9 +1,8 @@
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.5
-python-multipart==0.0.20
-opencv-python==4.10.0.84
-numpy==2.2.1
-moviepy==2.1.2
-pillow==11.1.0
-requests==2.32.3
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+python-multipart>=0.0.9
+pydantic>=2.8,<3.0
+eval-type-backport>=0.2.2
+numpy>=1.26,<3.0
+opencv-python-headless>=4.9,<5.0
+requests>=2.32,<3.0

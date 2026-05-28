@@ -1,0 +1,296 @@
+[
+  {
+    "frame_id": "frame_01",
+    "t_sec": 0,
+    "has_material": true,
+    "bbox": [
+      84,
+      111,
+      552,
+      395
+    ]
+  },
+  {
+    "frame_id": "frame_02",
+    "t_sec": 1,
+    "has_material": true,
+    "bbox": [
+      84,
+      111,
+      552,
+      395
+    ]
+  },
+  {
+    "frame_id": "frame_03",
+    "t_sec": 2,
+    "has_material": true,
+    "bbox": [
+      84,
+      111,
+      552,
+      395
+    ]
+  },
+  {
+    "frame_id": "frame_04",
+    "t_sec": 3,
+    "has_material": true,
+    "bbox": [
+      84,
+      111,
+      552,
+      395
+    ]
+  },
+  {
+    "frame_id": "frame_05",
+    "t_sec": 4,
+    "has_material": true,
+    "bbox": [
+      84,
+      111,
+      552,
+      395
+    ]
+  },
+  {
+    "frame_id": "frame_06",
+    "t_sec": 5,
+    "has_material": true,
+    "bbox": [
+      59,
+      110,
+      601,
+      804
+    ]
+  },
+  {
+    "frame_id": "frame_07",
+    "t_sec": 6,
+    "has_material": true,
+    "bbox": [
+      59,
+      60,
+      580,
+      880
+    ]
+  },
+  {
+    "frame_id": "frame_08",
+    "t_sec": 7,
+    "has_material": true,
+    "bbox": [
+      59,
+      60,
+      580,
+      880
+    ]
+  },
+  {
+    "frame_id": "frame_09",
+    "t_sec": 8,
+    "has_material": true,
+    "bbox": [
+      59,
+      60,
+      580,
+      880
+    ]
+  },
+  {
+    "frame_id": "frame_10",
+    "t_sec": 9,
+    "has_material": true,
+    "bbox": [
+      59,
+      60,
+      580,
+      880
+    ]
+  },
+  {
+    "frame_id": "frame_11",
+    "t_sec": 10,
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      1160
+    ]
+  },
+  {
+    "frame_id": "frame_12",
+    "t_sec": 11,
+    "has_material": false,
+    "bbox": null
+  },
+  {
+    "frame_id": "frame_13",
+    "t_sec": 12,
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      1160
+    ]
+  },
+  {
+    "frame_id": "frame_14",
+    "t_sec": 13,
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      1160
+    ]
+  },
+  {
+    "frame_id": "frame_15",
+    "t_sec": 14,
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      1160
+    ]
+  },
+  {
+    "frame_id": "frame_16",
+    "t_sec": 15,
+    "has_material": true,
+    "bbox": [
+      62,
+      56,
+      616,
+      576
+    ]
+  },
+  {
+    "frame_id": "frame_17",
+    "t_sec": 16,
+    "has_material": false,
+    "bbox": null
+  },
+  {
+    "frame_id": "frame_18",
+    "t_sec": 17,
+    "has_material": false,
+    "bbox": null
+  },
+  {
+    "frame_id": "frame_19",
+    "t_sec": 18,
+    "has_material": true,
+    "bbox": [
+      67,
+      60,
+      605,
+      562
+    ]
+  },
+  {
+    "frame_id": "frame_20",
+    "t_sec": 19,
+    "has_material": true,
+    "bbox": [
+      67,
+      60,
+      604,
+      562
+    ]
+  },
+  {
+    "frame_id": "frame_21",
+    "t_sec": 20,
+    "has_material": true,
+    "bbox": [
+      136,
+      121,
+      501,
+      623
+    ]
+  },
+  {
+    "frame_id": "frame_22",
+    "t_sec": 21,
+    "has_material": true,
+    "bbox": [
+      136,
+      121,
+      501,
+      623
+    ]
+  },
+  {
+    "frame_id": "frame_23",
+    "t_sec": 22,
+    "has_material": false,
+    "bbox": null
+  },
+  {
+    "frame_id": "frame_24",
+    "t_sec": 23,
+    "has_material": true,
+    "bbox": [
+      142,
+      112,
+      501,
+      722
+    ]
+  },
+  {
+    "frame_id": "frame_25",
+    "t_sec": 24,
+    "has_material": true,
+    "bbox": [
+      142,
+      112,
+      501,
+      722
+    ]
+  },
+  {
+    "frame_id": "frame_26",
+    "t_sec": 25,
+    "has_material": true,
+    "bbox": [
+      72,
+      56,
+      576,
+      556
+    ]
+  },
+  {
+    "frame_id": "frame_27",
+    "t_sec": 26,
+    "has_material": true,
+    "bbox": [
+      72,
+      56,
+      576,
+      556
+    ]
+  },
+  {
+    "frame_id": "frame_28",
+    "t_sec": 27,
+    "has_material": true,
+    "bbox": [
+      72,
+      56,
+      576,
+      556
+    ]
+  },
+  {
+    "frame_id": "frame_29",
+    "t_sec": 28,
+    "has_material": false,
+    "bbox": null
+  }
+]

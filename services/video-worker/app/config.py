@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+
+
+ROOT_DIR = Path(os.getenv("VIDEO_WORKER_ROOT_DIR", Path(__file__).resolve().parents[1]))
+REPO_ROOT = ROOT_DIR.parents[1]
+APP_DIR = ROOT_DIR / "app"
+STATIC_DIR = ROOT_DIR / "static"
+SCRIPTS_DIR = ROOT_DIR / "scripts"
+PROJECTX_ROOT = Path(os.getenv("PROJECTX_ROOT_DIR", str(REPO_ROOT / "vendor" / "projectX")))
+VENDOR_DIR = REPO_ROOT / "vendor"
+RUNTIME_DIR = Path(os.getenv("VIDEO_WORKER_RUNTIME_DIR", str(ROOT_DIR / ".runtime")))
+UPLOADS_DIR = RUNTIME_DIR / "uploads"
+PREVIEWS_DIR = RUNTIME_DIR / "previews"
+JOBS_DIR = RUNTIME_DIR / "jobs"
+PAGE_CAPTURES_DIR = RUNTIME_DIR / "page_captures"
+PAGE_CLIPS_DIR = RUNTIME_DIR / "page_clips"
+MEDIA_LIBRARY_DIR = RUNTIME_DIR / "media_library"
+MEDIA_LIBRARY_INDEX = MEDIA_LIBRARY_DIR / "library.json"
+CHARACTER_UPLOADS_DIR = RUNTIME_DIR / "character_uploads"
+CHARACTER_UPLOADS_INDEX = CHARACTER_UPLOADS_DIR / "characters.json"
+DB_PATH = RUNTIME_DIR / "codex_video.sqlite"
+CASE_LEARNING_MEMORY = RUNTIME_DIR / "case_learning_memory.json"
+ASR_PYTHON = ROOT_DIR / ".venv-asr" / "bin" / "python"
+PROVEN_ROUTE_ROOT = Path(os.getenv("PROVEN_PIPELINE_ROOT", VENDOR_DIR / "proven-video"))
+RUN_PROVEN_PIPELINE = PROVEN_ROUTE_ROOT / "run_proven_pipeline.py"
+PROVEN_PLANNER_TEMPERATURE = 0.3
+PROVEN_REVIEWER_TEMPERATURE = 0.0
+PROVEN_DIRECTOR_MODE = "dual"
+PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = 1.0
+PROVEN_DIRECTOR_CLIP_RADIUS_SEC = 0.9
+PROVEN_DIRECTOR_MAX_WORKERS = 4
+PROVEN_MAX_RISK_POINTS = 9
+PROVEN_TIMELINE_CHUNK_SEC = 8.0
+
+PIPELINE_ROOT = Path(os.getenv("MINECRAFT_PIPELINE_ROOT", VENDOR_DIR / "Minecraft"))
+ENV_FILE = ROOT_DIR / ".env"
+MEMORY_FILE = PIPELINE_ROOT / "case_only_memory.json"
+RUN_CASE_ONLY = PIPELINE_ROOT / "run_case_only_pipeline.py"
+DOWNLOAD_INSTAGRAM_REEL = PIPELINE_ROOT / "download_instagram_reel.py"
+COMPOSE_WITH_MINECRAFT = PIPELINE_ROOT / "compose_case_only_with_minecraft.py"
+APPLY_CASE_ONLY = PIPELINE_ROOT / "apply_case_only_plan.py"
+SCORE_CASE_ONLY = PIPELINE_ROOT / "score_case_only_with_gemini.py"
+FINAL_REPAIR_PLAN = PIPELINE_ROOT / "final_repair_plan_with_gemini.py"
+RUN_FULL_VIDEO_NEGATIVE_PROFILE = ROOT_DIR / "run_full_video_negative_profile.py"
+RUN_FULL_VIDEO_TARGETED_AUDIT = ROOT_DIR / "run_full_video_targeted_audit.py"
+RUN_APPLY_FULL_VIDEO_QA_REPAIRS = ROOT_DIR / "run_apply_full_video_qa_repairs.py"
+RUN_CALIBRATE_KEEP_TRANSITIONS = ROOT_DIR / "run_calibrate_keep_transitions.py"
+RUN_APPLY_FULL_VIDEO_PLAN = ROOT_DIR / "run_apply_full_video_plan.py"
+EXTRACT_SUBTITLES = ROOT_DIR / "run_extract_subtitles_asr.py"
+SUBTITLE_TOOLS_DIR = Path(os.getenv("SUBTITLE_TOOLS_DIR", VENDOR_DIR / "subtitle-tools"))
+EXTRACT_SUBTITLES_GEMINI = Path(os.getenv("EXTRACT_SUBTITLES_GEMINI", SUBTITLE_TOOLS_DIR / "extract_subtitles_with_gemini.py"))
+BURN_SUBTITLES = Path(os.getenv("BURN_SUBTITLES", SUBTITLE_TOOLS_DIR / "burn_subtitles.py"))
+MINECRAFT_BACKGROUNDS = [
+    Path(os.getenv("MINECRAFT_BACKGROUND_1", VENDOR_DIR / "media" / "backgrounds" / "85.mp4")),
+    Path(os.getenv("MINECRAFT_BACKGROUND_2", VENDOR_DIR / "media" / "backgrounds" / "100.mp4")),
+    Path(os.getenv("MINECRAFT_BACKGROUND_3", VENDOR_DIR / "media" / "backgrounds" / "14.mp4")),
+    Path(os.getenv("MINECRAFT_BACKGROUND_4", VENDOR_DIR / "media" / "backgrounds" / "104.mp4")),
+]
+MINECRAFT_BACKGROUND = MINECRAFT_BACKGROUNDS[0]
+
+
+def available_minecraft_backgrounds() -> list[Path]:
+    existing = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
+    return existing or [MINECRAFT_BACKGROUND]
+
+
+def select_minecraft_background(selection_key: str | None = None) -> Path:
+    candidates = available_minecraft_backgrounds()
+    if len(candidates) == 1:
+        return candidates[0]
+    key = (selection_key or "").strip()
+    if not key:
+        return candidates[0]
+    digest = hashlib.sha256(key.encode("utf-8")).digest()
+    index = int.from_bytes(digest[:8], "big") % len(candidates)
+    return candidates[index]
+
+
+ORIGINAL_STEWIE_TEMPLATE = PIPELINE_ROOT / "character_assets" / "stewie_cutout_clean_transparent.png"
+ORIGINAL_PETER_TEMPLATE = PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"
+
+CHARACTER_OPTIONS = [
+    {
+        "id": "stewie_clean",
+        "name": "Stewie Clean",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_cutout_clean_transparent.png"),
+        "description": "Clean Stewie cutout for the left track.",
+    },
+    {
+        "id": "stewie_nano",
+        "name": "Stewie Nano",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_nano_banana_model_test_transparent_v2.png"),
+        "description": "Nano Banana Stewie variant for the left track.",
+    },
+    {
+        "id": "peter_clean",
+        "name": "Peter Clean",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_v1_transparent.png"),
+        "description": "Clean Peter cutout for the right track.",
+    },
+    {
+        "id": "peter_nano",
+        "name": "Peter Nano",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_model_test_transparent_v2.png"),
+        "description": "Nano Banana Peter variant for the right track.",
+    },
+    {
+        "id": "peter_hoodie",
+        "name": "Interview Peter Hoodie",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_hoodie_v1_transparent.png"),
+        "description": "Brand hoodie Peter variant for the right track.",
+    },
+]
+
+SUBTITLE_TEMPLATES = [
+    {
+        "id": "signal-yellow",
+        "name": "Signal Yellow",
+        "description": "Yellow short-form subtitle with dark outline.",
+    },
+    {
+        "id": "studio-white",
+        "name": "Studio White",
+        "description": "White subtitle with softer motion.",
+    },
+    {
+        "id": "arc-blue",
+        "name": "Arc Blue",
+        "description": "Ice-blue subtitle variant.",
+    },
+    {
+        "id": "karaoke-yellow",
+        "name": "Karaoke Yellow ✨",
+        "description": "Word-by-word highlight group, Impact font, yellow active word.",
+    },
+    {
+        "id": "karaoke-white",
+        "name": "Karaoke White ✨",
+        "description": "Word-by-word highlight group, Impact font, white active word.",
+    },
+    {
+        "id": "karaoke-green",
+        "name": "Karaoke Green ✨",
+        "description": "Word-by-word highlight group, Impact font, green active word.",
+    },
+    {
+        "id": "karaoke-solo-yellow",
+        "name": "Solo Yellow 🔥 Large",
+        "description": "One word at a time, large Impact font, yellow.",
+    },
+    {
+        "id": "karaoke-solo-yellow-medium",
+        "name": "Solo Yellow 🔥 Medium",
+        "description": "One word at a time, medium Impact font, yellow.",
+    },
+    {
+        "id": "karaoke-solo-yellow-small",
+        "name": "Solo Yellow 🔥 Small",
+        "description": "One word at a time, small Impact font, yellow.",
+    },
+    {
+        "id": "karaoke-solo-white",
+        "name": "Solo White 🔥",
+        "description": "One word at a time, large Impact font, white.",
+    },
+    {
+        "id": "karaoke-solo-green",
+        "name": "Solo Green 🔥 Large",
+        "description": "One word at a time, large Impact font, green.",
+    },
+    {
+        "id": "karaoke-solo-green-medium",
+        "name": "Solo Green 🔥 Medium",
+        "description": "One word at a time, medium Impact font, green.",
+    },
+    {
+        "id": "karaoke-solo-green-small",
+        "name": "Solo Green 🔥 Small",
+        "description": "One word at a time, small Impact font, green.",
+    },
+]
+
+SUBTITLE_POSITIONS = [
+    {"id": "bottom", "name": "Bottom"},
+    {"id": "center", "name": "Center"},
+    {"id": "none", "name": "No subtitles"},
+]
+
+CREDIT_PACKS = [
+    {"id": "pack_120", "credits": 120, "bonus_credits": 0, "price_label": "$29"},
+    {"id": "pack_360", "credits": 360, "bonus_credits": 30, "price_label": "$79"},
+    {"id": "pack_1200", "credits": 1200, "bonus_credits": 180, "price_label": "$199"},
+]
+
+DEFAULT_USER = {
+    "id": "demo_user_01",
+    "name": "Maya Chen",
+    "email": "maya@videocoding.ai",
+    "tier": "CREATOR",
+    "credits": 999,
+    "provider": "google",
+    "billing_status": "ACTIVE",
+    "plan_name": "Creator Credit Wallet",
+    "renewal_label": "Top up anytime",
+}

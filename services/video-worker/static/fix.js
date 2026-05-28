@@ -1,0 +1,465 @@
+/* fix.js — Fix Segments interactive page */
+"use strict";
+
+// ── State ────────────────────────────────────────────────────────────────────
+const state = {
+  jobId: null,
+  job: null,
+  duration: 0,
+  markedSegments: [],   // [{start, end, issue_type}]
+  fixStatus: null,      // null | "processing" | "completed" | "failed"
+  pollTimer: null,
+};
+
+// ── DOM refs ─────────────────────────────────────────────────────────────────
+const video        = document.getElementById("fixVideo");
+const canvas       = document.getElementById("timelineCanvas");
+const ctx          = canvas.getContext("2d");
+const tooltip      = document.getElementById("timelineTooltip");
+const segsList     = document.getElementById("segmentsList");
+const noSegsHint   = document.getElementById("noSegmentsHint");
+const submitBtn    = document.getElementById("submitBtn");
+const addBtn       = document.getElementById("addSegmentBtn");
+const statusPanel  = document.getElementById("fixStatusPanel");
+const statusBody   = document.getElementById("fixStatusBody");
+const pageTitle    = document.getElementById("pageTitle");
+const currentLbl   = document.getElementById("currentTimeLabel");
+const durationLbl  = document.getElementById("durationLabel");
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function fmt(sec) {
+  const s = Number(sec) || 0;
+  return s.toFixed(2) + "s";
+}
+
+function escHtml(str) {
+  return String(str).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, options);
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || "Request failed");
+  return json;
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+(async function init() {
+  const params = new URLSearchParams(location.search);
+  state.jobId = params.get("job");
+  if (!state.jobId) {
+    pageTitle.textContent = "No job specified";
+    return;
+  }
+  try {
+    const payload = await api(`/api/jobs/${state.jobId}/fix-status`);
+    // Fetch full job via bootstrap to get title + previewUrl
+    const boot = await api("/api/bootstrap");
+    state.job = (boot.jobs || []).find(j => j.id === state.jobId) || null;
+    if (state.job) {
+      pageTitle.textContent = state.job.title || state.jobId;
+      video.src = state.job.previewUrl || `/api/jobs/${state.jobId}/download`;
+    } else {
+      pageTitle.textContent = state.jobId;
+      video.src = `/api/jobs/${state.jobId}/download`;
+    }
+
+    // If already fixing, resume polling; if completed/failed, show result but don't lock UI
+    if (payload.fixState && payload.fixState.status === "processing") {
+      enterProcessingMode(payload.fixState);
+      startPolling();
+    } else if (payload.fixState && (payload.fixState.status === "completed" || payload.fixState.status === "failed")) {
+      statusPanel.classList.remove("hidden");
+      renderStatusBody(payload.fixState);
+    }
+  } catch (e) {
+    pageTitle.textContent = "Error loading job";
+    console.error(e);
+  }
+})();
+
+// ── Video events ──────────────────────────────────────────────────────────────
+video.addEventListener("loadedmetadata", () => {
+  state.duration = video.duration || 0;
+  durationLbl.textContent = fmt(state.duration);
+  resizeCanvas();
+  drawTimeline();
+});
+
+video.addEventListener("timeupdate", () => {
+  currentLbl.textContent = fmt(video.currentTime);
+  drawTimeline();
+});
+
+window.addEventListener("resize", () => {
+  resizeCanvas();
+  drawTimeline();
+});
+
+// ── Canvas timeline ───────────────────────────────────────────────────────────
+function resizeCanvas() {
+  const wrap = canvas.parentElement;
+  const w = wrap.clientWidth - 24;
+  canvas.width  = w * window.devicePixelRatio;
+  canvas.height = 64 * window.devicePixelRatio;
+  canvas.style.width  = w + "px";
+  canvas.style.height = "64px";
+  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+}
+
+function xToTime(x) {
+  const w = canvas.offsetWidth;
+  return Math.max(0, Math.min(state.duration, (x / w) * state.duration));
+}
+
+function timeToX(t) {
+  if (!state.duration) return 0;
+  return (t / state.duration) * canvas.offsetWidth;
+}
+
+function drawTimeline() {
+  const W = canvas.offsetWidth;
+  const H = 64;
+  if (!W) return;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Background track
+  ctx.fillStyle = "#1a1a1a";
+  ctx.beginPath();
+  ctx.roundRect(0, 20, W, 24, 4);
+  ctx.fill();
+
+  // Marked segments (red)
+  state.markedSegments.forEach(seg => {
+    const x1 = timeToX(seg.start);
+    const x2 = timeToX(seg.end);
+    ctx.fillStyle = "rgba(255, 60, 60, 0.55)";
+    ctx.beginPath();
+    ctx.roundRect(x1, 20, Math.max(2, x2 - x1), 24, 3);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255,80,80,0.9)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // Drag selection (orange)
+  if (drag.active) {
+    const x1 = timeToX(Math.min(drag.startTime, drag.endTime));
+    const x2 = timeToX(Math.max(drag.startTime, drag.endTime));
+    ctx.fillStyle = "rgba(255,165,0,0.45)";
+    ctx.beginPath();
+    ctx.roundRect(x1, 20, Math.max(2, x2 - x1), 24, 3);
+    ctx.fill();
+  }
+
+  // Playhead
+  if (state.duration > 0) {
+    const px = timeToX(video.currentTime);
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 14);
+    ctx.lineTo(px, 52);
+    ctx.stroke();
+    // Triangle
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.moveTo(px - 5, 14);
+    ctx.lineTo(px + 5, 14);
+    ctx.lineTo(px, 22);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tick marks
+  ctx.fillStyle = "#444";
+  ctx.font = "10px monospace";
+  ctx.textAlign = "center";
+  const tickStep = state.duration > 60 ? 10 : state.duration > 20 ? 5 : 2;
+  for (let t = 0; t <= state.duration; t += tickStep) {
+    const x = timeToX(t);
+    ctx.fillStyle = "#444";
+    ctx.fillRect(x - 0.5, 48, 1, 8);
+    ctx.fillStyle = "#666";
+    ctx.fillText(t + "s", x, 63);
+  }
+}
+
+// ── Drag interaction ──────────────────────────────────────────────────────────
+const drag = { active: false, startTime: 0, endTime: 0 };
+
+canvas.addEventListener("mousedown", e => {
+  if (state.fixStatus === "processing") return;
+  const rect = canvas.getBoundingClientRect();
+  drag.startTime = xToTime(e.clientX - rect.left);
+  drag.endTime = drag.startTime;
+  drag.active = true;
+});
+
+canvas.addEventListener("mousemove", e => {
+  const rect = canvas.getBoundingClientRect();
+  const t = xToTime(e.clientX - rect.left);
+
+  // Show tooltip
+  tooltip.textContent = fmt(t);
+  tooltip.style.left = (e.clientX - rect.left) + "px";
+  tooltip.classList.remove("hidden");
+
+  if (drag.active) {
+    drag.endTime = t;
+    drawTimeline();
+  }
+});
+
+canvas.addEventListener("mouseleave", () => {
+  tooltip.classList.add("hidden");
+  if (drag.active) { drag.active = false; drawTimeline(); }
+});
+
+canvas.addEventListener("mouseup", e => {
+  if (!drag.active) return;
+  drag.active = false;
+  const rect = canvas.getBoundingClientRect();
+  drag.endTime = xToTime(e.clientX - rect.left);
+  const start = Math.min(drag.startTime, drag.endTime);
+  const end   = Math.max(drag.startTime, drag.endTime);
+
+  if (end - start > 0.2) {
+    addSegment(parseFloat(start.toFixed(2)), parseFloat(end.toFixed(2)));
+  } else if (end - start < 0.1) {
+    // Single click → seek video
+    video.currentTime = start;
+  }
+  drawTimeline();
+});
+
+// Touch support
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  const touch = e.touches[0];
+  const rect = canvas.getBoundingClientRect();
+  drag.startTime = xToTime(touch.clientX - rect.left);
+  drag.endTime = drag.startTime;
+  drag.active = true;
+}, { passive: false });
+
+canvas.addEventListener("touchmove", e => {
+  e.preventDefault();
+  const touch = e.touches[0];
+  const rect = canvas.getBoundingClientRect();
+  drag.endTime = xToTime(touch.clientX - rect.left);
+  drawTimeline();
+}, { passive: false });
+
+canvas.addEventListener("touchend", e => {
+  e.preventDefault();
+  if (!drag.active) return;
+  drag.active = false;
+  const start = Math.min(drag.startTime, drag.endTime);
+  const end   = Math.max(drag.startTime, drag.endTime);
+  if (end - start > 0.2) addSegment(parseFloat(start.toFixed(2)), parseFloat(end.toFixed(2)));
+  drawTimeline();
+}, { passive: false });
+
+// ── Segment management ────────────────────────────────────────────────────────
+function addSegment(start, end, issue_type = "") {
+  state.markedSegments.push({ start, end, issue_type });
+  renderSegments();
+  drawTimeline();
+  updateSubmitBtn();
+}
+
+function removeSegment(idx) {
+  state.markedSegments.splice(idx, 1);
+  renderSegments();
+  drawTimeline();
+  updateSubmitBtn();
+}
+
+function renderSegments() {
+  noSegsHint.style.display = state.markedSegments.length ? "none" : "";
+  // Remove existing items (keep hint)
+  segsList.querySelectorAll(".fix-segment-item").forEach(el => el.remove());
+
+  state.markedSegments.forEach((seg, i) => {
+    const div = document.createElement("div");
+    div.className = "fix-segment-item";
+    div.innerHTML = `
+      <span class="fix-segment-time">${escHtml(fmt(seg.start))} → ${escHtml(fmt(seg.end))}</span>
+      <select class="fix-segment-type" data-idx="${i}">
+        <option value="">— 问题类型 —</option>
+        <option value="background_leak"   ${seg.issue_type==="background_leak"?"selected":""}>背景混入</option>
+        <option value="overtrimmed"       ${seg.issue_type==="overtrimmed"?"selected":""}>素材被过度裁剪</option>
+        <option value="subtitle_leak"     ${seg.issue_type==="subtitle_leak"?"selected":""}>字幕残留</option>
+        <option value="character_leak"    ${seg.issue_type==="character_leak"?"selected":""}>角色残留</option>
+        <option value="other"             ${seg.issue_type==="other"?"selected":""}>其他</option>
+      </select>
+      <button class="fix-segment-seek" data-idx="${i}" title="跳转到此处">▶</button>
+      <button class="fix-segment-del"  data-idx="${i}" title="删除">×</button>
+    `;
+    div.querySelector(".fix-segment-type").addEventListener("change", e => {
+      state.markedSegments[i].issue_type = e.target.value;
+    });
+    div.querySelector(".fix-segment-seek").addEventListener("click", () => {
+      video.currentTime = seg.start;
+      video.play();
+    });
+    div.querySelector(".fix-segment-del").addEventListener("click", () => removeSegment(i));
+    segsList.appendChild(div);
+  });
+}
+
+function updateSubmitBtn() {
+  submitBtn.disabled = state.markedSegments.length === 0 || state.fixStatus === "processing";
+}
+
+// Manual add button
+addBtn.addEventListener("click", () => {
+  const startStr = prompt("起始时间（秒）", "0");
+  if (startStr === null) return;
+  const endStr = prompt("结束时间（秒）", "3");
+  if (endStr === null) return;
+  const start = parseFloat(startStr);
+  const end   = parseFloat(endStr);
+  if (isNaN(start) || isNaN(end) || end <= start) { alert("时间范围无效"); return; }
+  addSegment(parseFloat(start.toFixed(2)), parseFloat(end.toFixed(2)));
+});
+
+// ── Submit ────────────────────────────────────────────────────────────────────
+submitBtn.addEventListener("click", async () => {
+  if (!state.markedSegments.length) return;
+  submitBtn.disabled = true;
+  const forceRecompose = document.getElementById("forceRecomposeChk")?.checked || false;
+  try {
+    await api(`/api/jobs/${state.jobId}/fix-segments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ segments: state.markedSegments, force_recompose: forceRecompose }),
+    });
+    enterProcessingMode({ status: "processing", progress: 0, segments: state.markedSegments.map(s => ({ ...s, status: "pending", issues_found: 0 })) });
+    startPolling();
+  } catch (e) {
+    alert("提交失败：" + e.message);
+    submitBtn.disabled = false;
+  }
+});
+
+// ── Processing mode ───────────────────────────────────────────────────────────
+function enterProcessingMode(fixState) {
+  state.fixStatus = "processing";
+  statusPanel.classList.remove("hidden");
+  addBtn.disabled = true;
+  canvas.style.pointerEvents = "none";
+  canvas.style.opacity = "0.5";
+  renderStatusBody(fixState);
+}
+
+function renderStatusBody(fixState) {
+  const segs = fixState.segments || [];
+  const progress = fixState.progress || 0;
+
+  let html = `
+    <div class="fix-overall-progress">整体进度：${progress}%</div>
+    <div class="fix-progress-bar"><div class="fix-progress-fill" style="width:${progress}%"></div></div>
+  `;
+
+  segs.forEach((seg, i) => {
+    const dotClass = seg.status === "done" ? "done" : seg.status === "auditing" ? "auditing" : seg.status === "failed" ? "failed" : "pending";
+    const label = seg.status === "done" ? `发现 ${seg.issues_found || 0} 个问题` : seg.status === "auditing" ? "分析中…" : seg.status === "failed" ? "失败" : "等待";
+    html += `
+      <div class="fix-status-row">
+        <div class="fix-status-dot ${escHtml(dotClass)}"></div>
+        <span>${escHtml(fmt(seg.start))} → ${escHtml(fmt(seg.end))}</span>
+        <span class="subtle" style="margin-left:auto;font-size:11px;">${escHtml(label)}</span>
+      </div>
+    `;
+  });
+
+  if (fixState.status === "completed") {
+    const note = fixState.note || `修复完成，共处理 ${fixState.issues_found || 0} 个问题`;
+    html += `
+      <p style="margin-top:12px;color:#22cc66;font-size:13px;">✓ ${escHtml(note)}</p>
+      <div class="fix-result-actions">
+        <a class="action-btn" href="${escHtml(fixState.fixed_video_url || `/api/jobs/${state.jobId}/download?download=1`)}" download>下载修复版本</a>
+        <button class="action-btn primary" id="batchFromFixedBtn" type="button">用此版本批量生成</button>
+        <button class="action-btn" id="reAnnotateBtn" type="button">重新标注</button>
+      </div>
+    `;
+  } else if (fixState.status === "failed") {
+    html += `<p style="margin-top:12px;color:#ff4444;font-size:13px;">✗ 修复失败：${escHtml(fixState.error || "未知错误")}</p>`;
+    html += `<div class="fix-result-actions"><button class="action-btn" id="retryFixBtn" type="button">重试</button></div>`;
+  }
+
+  statusBody.innerHTML = html;
+
+  // Wire result buttons
+  const batchBtn = document.getElementById("batchFromFixedBtn");
+  if (batchBtn) {
+    batchBtn.addEventListener("click", () => openBatchFromFixed());
+  }
+  const retryBtn = document.getElementById("retryFixBtn");
+  if (retryBtn) {
+    retryBtn.addEventListener("click", () => resetToAnnotateMode());
+  }
+  const reAnnotateBtn = document.getElementById("reAnnotateBtn");
+  if (reAnnotateBtn) {
+    reAnnotateBtn.addEventListener("click", () => resetToAnnotateMode());
+  }
+}
+
+function resetToAnnotateMode() {
+  state.fixStatus = null;
+  statusPanel.classList.add("hidden");
+  addBtn.disabled = false;
+  canvas.style.pointerEvents = "";
+  canvas.style.opacity = "";
+  updateSubmitBtn();
+}
+
+// ── Polling ───────────────────────────────────────────────────────────────────
+function startPolling() {
+  if (state.pollTimer) clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(async () => {
+    try {
+      const payload = await api(`/api/jobs/${state.jobId}/fix-status`);
+      const fs = payload.fixState;
+      if (!fs) return;
+      renderStatusBody(fs);
+      if (fs.status === "completed" || fs.status === "failed") {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        state.fixStatus = fs.status;
+        if (fs.status === "completed") {
+          // Reload video src to show fixed version
+          video.src = `/api/jobs/${state.jobId}/download?ts=${Date.now()}`;
+        }
+      }
+    } catch (e) {
+      console.warn("Poll error:", e);
+    }
+  }, 1500);
+}
+
+// ── Batch from fixed ──────────────────────────────────────────────────────────
+async function openBatchFromFixed() {
+  const countStr = prompt("生成几个背景变体？（1-10）", "3");
+  if (!countStr) return;
+  const count = parseInt(countStr, 10);
+  if (!count || count < 1 || count > 10) { alert("请输入 1-10 之间的数字"); return; }
+  try {
+    await api(`/api/jobs/${state.jobId}/batch-variants`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ count }),
+    });
+    alert(`已创建 ${count} 个变体任务，返回主页查看进度。`);
+    location.href = "/";
+  } catch (e) {
+    alert("创建失败：" + e.message);
+  }
+}
+
+// ── Initial canvas setup ──────────────────────────────────────────────────────
+resizeCanvas();
+drawTimeline();

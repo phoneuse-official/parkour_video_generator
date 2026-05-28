@@ -1,0 +1,2012 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import threading
+import uuid
+import subprocess
+import sys
+import base64
+import socket
+import zipfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .ad_copy import build_soft_ad_seed
+from .config import CREDIT_PACKS, CHARACTER_OPTIONS, CHARACTER_UPLOADS_DIR, CHARACTER_UPLOADS_INDEX, JOBS_DIR, MEDIA_LIBRARY_DIR, PREVIEWS_DIR, PROJECTX_ROOT, RUNTIME_DIR, STATIC_DIR, SUBTITLE_POSITIONS, SUBTITLE_TEMPLATES, UPLOADS_DIR
+from .db import (
+    claim_next_queued_job,
+    delete_job,
+    estimate_credits_for_video,
+    get_job_row,
+    get_user,
+    init_db,
+    insert_job,
+    insert_transaction,
+    row_to_job,
+    now_iso,
+    list_jobs,
+    list_transactions,
+    now_label,
+    top_up_wallet,
+    update_job,
+    update_user_credits,
+)
+from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
+from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
+from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
+from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resolve_batch_case_artifacts, run_fix_segments_job, start_worker, stop_job, trigger_queue
+from .soft_ad_bridge import auto_source_soft_ad_editor_state, build_reference_soft_ad_editor_state, preflight_soft_ad_editor_state, render_soft_ad_scene_preview, render_soft_ad_tail_preview
+
+
+PROJECT_MODES = [
+    {"id": "growth", "name": "Growth"},
+    {"id": "ad", "name": "Soft Ad"},
+]
+VIDEO_STYLE_OPTIONS = [
+    {"id": "educational", "name": "Educational"},
+    {"id": "comedy", "name": "Comedy"},
+]
+DURATION_OPTIONS = [
+    {"id": "30", "name": "30s", "seconds": 30},
+    {"id": "45", "name": "45s", "seconds": 45},
+    {"id": "60", "name": "60s", "seconds": 60},
+]
+SCRIPT_INPUT_OPTIONS = [
+    {"id": "topic", "name": "Topic"},
+    {"id": "script", "name": "Script"},
+]
+EDITOR_SYNC_LOCK = threading.Lock()
+EDITOR_SYNC_IN_FLIGHT: set[str] = set()
+
+
+class IntakeRequest(BaseModel):
+    value: str
+
+
+class JobCreateRequest(BaseModel):
+    sourceVideos: list[dict[str, Any]]
+    selectedCharacterIds: list[str]
+    subtitleTemplateId: str
+    subtitlePosition: str
+    projectMode: str = "growth"
+    videoStyleId: str = "educational"
+    scriptInputMode: str = "topic"
+    productName: str = ""
+    productSummary: str = ""
+    productUrl: str = ""
+    targetAudience: str = ""
+    ctaText: str = ""
+
+
+class TopUpRequest(BaseModel):
+    packId: str
+
+
+class BatchVariantsRequest(BaseModel):
+    count: int = 3
+    subtitleTemplateId: str = ""
+    subtitlePosition: str = ""
+    selectedCharacterIds: list[str] = Field(default_factory=list)
+
+
+class FixSegmentsRequest(BaseModel):
+    segments: list[dict[str, Any]] = Field(default_factory=list)
+    force_recompose: bool = False
+
+
+class PageCaptureRequest(BaseModel):
+    url: str
+    device: str = "Desktop Chrome"
+    waitMs: int = 1500
+
+
+class EditorStateRequest(BaseModel):
+    plan: dict[str, Any] | None = None
+    bridge: dict[str, Any] | None = None
+    sceneMedia: list[dict[str, Any]] = []
+    assets: list[dict[str, Any]] = []
+    ttsSettings: dict[str, Any] | None = None
+    referenceSource: dict[str, Any] | None = None
+    sourceLog: list[dict[str, Any]] = []
+
+
+class SceneAudioPreviewRequest(BaseModel):
+    sceneIndex: int
+    mode: str = ""
+    speed: float = 1.0
+    voiceId: str = ""
+
+
+class SceneVideoPreviewRequest(BaseModel):
+    sceneIndex: int
+
+
+class VoiceMatchRequest(BaseModel):
+    force: bool = False
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    workerId: str
+    hostname: str = ""
+    version: str = ""
+    currentJobId: str = ""
+    capacity: int = 1
+    freeDiskGb: float | None = None
+
+
+class WorkerClaimRequest(BaseModel):
+    workerId: str
+    lane: str = "any"
+
+
+class WorkerProgressRequest(BaseModel):
+    workerId: str
+    phase: str = ""
+    progress: int | None = None
+    message: str = ""
+
+
+class WorkerCompleteRequest(BaseModel):
+    workerId: str
+    finalUploadPath: str = ""
+    bundleUploadPath: str = ""
+    phase: str = "Ready to review"
+
+
+class WorkerFailRequest(BaseModel):
+    workerId: str
+    phase: str = "Worker failed"
+    error: str
+
+
+VOICE_PROFILE_IDS = {
+    "peter_classic": "b1d36a18f8d84bd59dead30474cbe3d7",
+    "peter_gravel": "6a7ffdb16f624ba49b8aa17ff46bcfaf",
+    "peter_fast": "e34b4e061b874623a08f41e5c4fecfb9",
+    "peter_dry": "5c4a35a82acc47f78cc8d205870f0797",
+    "stewie_classic": "e91c4f5974f149478a35affe820d02ac",
+    "stewie_snark": "e39ad28e636c441ebe6a53b44cc0559e",
+    "stewie_bright": "e39ad28e636c441ebe6a53b44cc0559e",
+    "stewie_deadpan": "e39ad28e636c441ebe6a53b44cc0559e",
+}
+
+VOICE_PROFILE_LABELS = {
+    "peter_classic": "Classic Peter",
+    "peter_gravel": "Gravel Peter",
+    "peter_fast": "Fast Peter",
+    "peter_dry": "Dry Peter",
+    "stewie_classic": "Classic Stewie",
+    "stewie_snark": "Snark Stewie",
+    "stewie_bright": "Bright Stewie",
+    "stewie_deadpan": "Deadpan Stewie",
+}
+
+
+def _safe_slug(value: str, fallback: str = "character") -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(value or "").strip().lower()).strip("_")
+    return cleaned or fallback
+
+
+def _custom_character_options() -> list[dict[str, Any]]:
+    if not CHARACTER_UPLOADS_INDEX.exists():
+        return []
+    try:
+        payload = json.loads(CHARACTER_UPLOADS_INDEX.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    characters = payload.get("characters") if isinstance(payload, dict) else payload
+    if not isinstance(characters, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for item in characters:
+        if not isinstance(item, dict):
+            continue
+        asset_path = Path(str(item.get("asset_path") or ""))
+        if not asset_path.exists():
+            continue
+        slot = str(item.get("slot") or "").strip()
+        if slot not in {"left", "right"}:
+            continue
+        result.append(
+            {
+                "id": str(item.get("id") or asset_path.stem),
+                "name": str(item.get("name") or item.get("label") or asset_path.stem),
+                "slot": slot,
+                "asset_path": str(asset_path),
+                "description": str(item.get("description") or item.get("brandName") or "Uploaded brand character."),
+                "brandName": str(item.get("brandName") or ""),
+                "kitId": str(item.get("kitId") or ""),
+                "uploaded": True,
+            }
+        )
+    return result
+
+
+def _all_character_options() -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    options: list[dict[str, Any]] = []
+    for item in [*CHARACTER_OPTIONS, *_custom_character_options()]:
+        character_id = str(item.get("id") or "")
+        if not character_id or character_id in seen:
+            continue
+        seen.add(character_id)
+        options.append(item)
+    return options
+
+
+def _write_custom_character_options(characters: list[dict[str, Any]]) -> None:
+    CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    CHARACTER_UPLOADS_INDEX.write_text(
+        json.dumps({"characters": characters}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _projectx_secret(path_name: str) -> str:
+    direct = os.environ.get(path_name.upper())
+    if direct:
+        return direct.strip()
+    key_path = PROJECTX_ROOT / "runtime" / path_name
+    try:
+        return key_path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+def _resolve_voice_id(speaker: str, requested: str | None) -> str:
+    requested = str(requested or "").strip()
+    if requested:
+        return VOICE_PROFILE_IDS.get(requested, requested)
+    return "e91c4f5974f149478a35affe820d02ac" if speaker == "stewie" else "b1d36a18f8d84bd59dead30474cbe3d7"
+
+
+def _recommended_voice_by_context(editor_state: dict[str, Any], row) -> dict[str, str]:
+    plan = dict(editor_state.get("plan") or {})
+    mode = str(row["project_mode"] or plan.get("projectMode") or "").lower()
+    style = str(row["video_style_id"] or plan.get("styleId") or "").lower()
+    input_mode = str(row["script_input_mode"] or plan.get("inputMode") or "").lower()
+    if mode == "ad":
+        return {"peter": "peter_fast", "stewie": "stewie_snark"}
+    if style == "comedy":
+        return {"peter": "peter_dry", "stewie": "stewie_snark"}
+    if input_mode == "script":
+        return {"peter": "peter_gravel", "stewie": "stewie_deadpan"}
+    return {"peter": "peter_classic", "stewie": "stewie_classic"}
+
+
+def _job_audio_source(row) -> Path | None:
+    for key in ("original_path", "final_path"):
+        candidate = Path(str(row[key] or "")).resolve()
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    return None
+
+
+def _extract_voice_samples(*, source_video: Path, scenes: list[dict[str, Any]], work_dir: Path) -> dict[str, list[Path]]:
+    sample_dir = work_dir / "voice_match_samples"
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    by_speaker: dict[str, list[Path]] = {"peter": [], "stewie": []}
+    for index, scene in enumerate(scenes):
+        speaker = str(scene.get("speaker") or "").strip().lower()
+        if speaker not in by_speaker or len(by_speaker[speaker]) >= 3:
+            continue
+        duration = max(0.0, float(scene.get("duration") or 0.0))
+        start = max(0.0, float(scene.get("start") or 0.0))
+        segments = list(scene.get("sourceSegments") or [])
+        if segments:
+            longest = max(segments, key=lambda item: float(item.get("duration") or 0.0))
+            start = max(0.0, float(longest.get("start") or start))
+            duration = max(duration, float(longest.get("duration") or 0.0))
+        if duration < 0.8:
+            continue
+        duration = min(duration, 4.5)
+        target = sample_dir / f"{speaker}_{len(by_speaker[speaker]) + 1}_{index:02d}.mp3"
+        completed = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-ss",
+                f"{start:.3f}",
+                "-t",
+                f"{duration:.3f}",
+                "-i",
+                str(source_video),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "24000",
+                "-b:a",
+                "64k",
+                str(target),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if completed.returncode == 0 and target.exists() and target.stat().st_size > 1000:
+            by_speaker[speaker].append(target)
+    return by_speaker
+
+
+def _vectorengine_voice_match(samples: dict[str, list[Path]]) -> tuple[dict[str, str], dict[str, float], dict[str, str], str]:
+    content: list[dict[str, Any]] = [{
+        "type": "text",
+        "text": (
+            "You are matching reference character voices to fixed TTS voice profiles. "
+            "Return strict JSON only with keys voiceBySpeaker, confidence, notes. "
+            "Allowed peter profiles: peter_classic, peter_gravel, peter_fast, peter_dry. "
+            "Allowed stewie profiles: stewie_classic, stewie_snark, stewie_bright, stewie_deadpan. "
+            "Pick the closest profile by pace, pitch, energy, dryness, and delivery style. "
+            "If uncertain, use lower confidence but still pick one."
+        ),
+    }]
+    for speaker, paths in samples.items():
+        for index, path in enumerate(paths[:3], start=1):
+            raw = base64.b64encode(path.read_bytes()).decode("ascii")
+            content.append({"type": "text", "text": f"{speaker} sample {index}"})
+            content.append({"type": "input_audio", "input_audio": {"data": raw, "format": "mp3"}})
+    endpoints = [
+        ("vector", "https://api.vectorengine.ai/v1", _projectx_secret("vectorengine_api_key.txt")),
+        ("comfly", "https://ai.comfly.chat/v1", _projectx_secret("comfly_api_key.txt")),
+    ]
+    models = [
+        model.strip()
+        for model in os.environ.get("VOICE_MATCH_MODELS", "gemini-3.1-pro-preview,gemini-3-flash-preview,gemini-3.1-flash-lite-preview").split(",")
+        if model.strip()
+    ]
+    errors: list[str] = []
+    response_payload: dict[str, Any] | None = None
+    used_model = ""
+    for provider, base_url, api_key in endpoints:
+        if not api_key:
+            errors.append(f"{provider}: missing api key")
+            continue
+        for model in models:
+            payload = {"model": model, "temperature": 0, "messages": [{"role": "user", "content": content}]}
+            request = urllib.request.Request(
+                f"{base_url.rstrip('/')}/chat/completions",
+                data=json.dumps(payload).encode("utf-8"),
+                method="POST",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    response_payload = json.loads(response.read().decode("utf-8"))
+                used_model = f"{provider}:{model}"
+                break
+            except urllib.error.HTTPError as exc:
+                body = exc.read().decode("utf-8", errors="replace")
+                errors.append(f"{provider}:{model} HTTP {exc.code}: {body[:240]}")
+            except (urllib.error.URLError, socket.timeout, TimeoutError) as exc:
+                errors.append(f"{provider}:{model}: {exc}")
+        if response_payload is not None:
+            break
+    if response_payload is None:
+        raise RuntimeError("Voice match failed across providers: " + " | ".join(errors))
+    raw_text = str((((response_payload.get("choices") or [{}])[0].get("message") or {}).get("content") or "")).strip()
+    start = raw_text.find("{")
+    end = raw_text.rfind("}")
+    parsed = json.loads(raw_text[start : end + 1] if start >= 0 and end > start else raw_text)
+    raw_voice_by_speaker = parsed.get("voiceBySpeaker") if isinstance(parsed, dict) else {}
+    raw_confidence = parsed.get("confidence") if isinstance(parsed, dict) else {}
+    raw_notes = parsed.get("notes") if isinstance(parsed, dict) else {}
+    voice_by_speaker = dict(raw_voice_by_speaker) if isinstance(raw_voice_by_speaker, dict) else {}
+    confidence = dict(raw_confidence) if isinstance(raw_confidence, dict) else {}
+    notes = dict(raw_notes) if isinstance(raw_notes, dict) else {}
+    result = {
+        "peter": str(voice_by_speaker.get("peter") or "peter_classic"),
+        "stewie": str(voice_by_speaker.get("stewie") or "stewie_classic"),
+    }
+    for speaker, allowed in {"peter": {"peter_classic", "peter_gravel", "peter_fast", "peter_dry"}, "stewie": {"stewie_classic", "stewie_snark", "stewie_bright", "stewie_deadpan"}}.items():
+        if result[speaker] not in allowed:
+            result[speaker] = "peter_classic" if speaker == "peter" else "stewie_classic"
+    return result, {k: float(confidence.get(k) or 0.0) for k in ("peter", "stewie")}, {k: str(notes.get(k) or "") for k in ("peter", "stewie")}, used_model
+
+
+def _extract_summary_from_row(row) -> dict[str, str]:
+    work_dir = Path(str(row["work_dir"] or "")).resolve() if str(row["work_dir"] or "").strip() else None
+    report_path = None
+    case_video = None
+    negative_profile = None
+    if work_dir and work_dir.exists():
+        reports = sorted(work_dir.glob("**/*_v1_precise_report.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+        if reports:
+            report_path = reports[0]
+            try:
+                report_payload = json.loads(report_path.read_text(encoding="utf-8"))
+                artifacts = dict(report_payload.get("artifacts") or {})
+                selected_video = str(artifacts.get("selected_video") or "").strip()
+                if selected_video:
+                    candidate = Path(selected_video)
+                    if candidate.exists():
+                        case_video = candidate
+                neg = str(artifacts.get("negative_profile") or "").strip()
+                if neg:
+                    candidate = Path(neg)
+                    if candidate.exists():
+                        negative_profile = candidate
+            except Exception:
+                report_path = None
+        if case_video is None:
+            videos = sorted(work_dir.glob("**/*_full_video_case_v4_precise.mp4"), key=lambda item: item.stat().st_mtime, reverse=True)
+            if videos:
+                case_video = videos[0]
+        if negative_profile is None:
+            profiles = sorted(work_dir.glob("**/*_negative_profile.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+            if profiles:
+                negative_profile = profiles[0]
+    case_plan = case_video.with_suffix(".plan.json") if case_video and case_video.with_suffix(".plan.json").exists() else None
+    return {
+        "original": str(row["original_path"] or ""),
+        "video": str(case_video or row["final_path"] or ""),
+        "plan": str(case_plan or ""),
+        "negative_profile": str(negative_profile or ""),
+        "report": str(report_path or ""),
+        "run_dir": str(report_path.parent if report_path else work_dir or ""),
+    }
+
+
+def _job_has_live_process(job_id: str) -> bool:
+    try:
+        completed = subprocess.run(
+            ["ps", "-Ao", "pid,command"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except Exception:
+        return False
+    if completed.returncode != 0:
+        return False
+    markers = (
+        "run_v1_precise_pipeline.py",
+        "run_full_video_plan_once.py",
+        "run_full_video_final_qa.py",
+        "run_proven_pipeline.py",
+        "run_post_extract_finalize.py",
+    )
+    for line in (completed.stdout or "").splitlines():
+        if job_id in line and any(marker in line for marker in markers):
+            return True
+    return False
+
+
+def _build_editor_state_async(job_id: str) -> None:
+    try:
+        row = get_job_row(job_id)
+        if row is None:
+            return
+        summary = _extract_summary_from_row(row)
+        report_path = Path(str(summary.get("report") or ""))
+        if not report_path.exists():
+            return
+        editor_state = build_reference_soft_ad_editor_state(row=row, extract_summary=summary)
+        case_video = Path(str(summary.get("video") or ""))
+        update_job(
+            job_id,
+            {
+                "status": "COMPLETED",
+                "phase": "Draft ready to edit",
+                "progress": 100,
+                "final_path": None,
+                "preview_url": None,
+                "output_label": f"{row['title']} · soft ad draft",
+                "editor_state_json": json.dumps(editor_state, ensure_ascii=False),
+                "error_message": None,
+            },
+        )
+    finally:
+        with EDITOR_SYNC_LOCK:
+            EDITOR_SYNC_IN_FLIGHT.discard(job_id)
+
+
+def _sync_job_from_disk(row) -> None:
+    job_id = str(row["id"])
+    work_dir_value = str(row["work_dir"] or "").strip()
+    if not work_dir_value:
+        return
+    work_dir = Path(work_dir_value)
+    if not work_dir.exists():
+        return
+
+    original_path = Path(str(row["original_path"] or "")).resolve() if str(row["original_path"] or "").strip() else None
+    stem = original_path.stem if original_path and original_path.exists() else ""
+    run_dir = work_dir / "proven_runtime" / job_id
+    if not stem or not run_dir.exists():
+        return
+
+    if _job_has_live_process(job_id):
+        from .pipeline import detect_proven_extract_status
+
+        phase, suggested_progress = detect_proven_extract_status(run_dir, stem)
+        update_job(
+            job_id,
+            {
+                "status": "PROCESSING",
+                "phase": phase,
+                "progress": max(int(row["progress"] or 0), int(suggested_progress)),
+                "error_message": None,
+            },
+        )
+        return
+
+    summary = _extract_summary_from_row(row)
+    report_path = Path(str(summary.get("report") or ""))
+    if not report_path.exists():
+        return
+
+    if str(row["project_mode"] or "growth") == "ad" and not str(row["editor_state_json"] or "").strip():
+        with EDITOR_SYNC_LOCK:
+            if job_id in EDITOR_SYNC_IN_FLIGHT:
+                return
+            EDITOR_SYNC_IN_FLIGHT.add(job_id)
+        update_job(
+            job_id,
+            {
+                "status": "PROCESSING",
+                "phase": "Preparing edit draft",
+                "progress": max(int(row["progress"] or 0), 96),
+                "error_message": None,
+            },
+        )
+        threading.Thread(target=_build_editor_state_async, args=(job_id,), daemon=True).start()
+
+
+app = FastAPI(title="Codex Video")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
+    MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_media_library()
+    from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR
+
+    PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
+    PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    if str(os.getenv("CODEX_DISABLE_LOCAL_WORKERS", "")).strip().lower() not in {"1", "true", "yes", "on"}:
+        start_worker()
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> str:
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>CreatorForge Remix API</title></head>"
+        "<body style='font-family: system-ui; padding: 32px;'>"
+        "<h1>CreatorForge Remix API</h1>"
+        "<p>This port serves the Remix API. Open the product at "
+        "<a href='http://127.0.0.1:3000/remix'>http://127.0.0.1:3000/remix</a>.</p>"
+        "</body></html>"
+    )
+
+
+@app.get("/editor", response_class=HTMLResponse)
+def editor_page() -> str:
+    return (STATIC_DIR / "editor.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/health")
+def health() -> dict[str, bool]:
+    return {"ok": True}
+
+
+@app.post("/api/worker/heartbeat")
+def worker_heartbeat(
+    request: WorkerHeartbeatRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    _record_worker_heartbeat(request)
+    return {"ok": True, "serverTime": now_iso()}
+
+
+@app.post("/api/worker/claim")
+def worker_claim(
+    request: WorkerClaimRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    lane = request.lane if request.lane in {"any", "master", "variant", "soft_ad"} else "any"
+    job_id = claim_next_queued_job(lane)
+    if not job_id:
+        return {"ok": True, "claimed": False, "serverTime": now_iso()}
+    row = get_job_row(job_id)
+    if row is None:
+        return {"ok": True, "claimed": False, "serverTime": now_iso()}
+    source_original_url = ""
+    try:
+        source_original = _ensure_worker_source_original(row)
+        if source_original:
+            source_original_url = f"/api/worker/jobs/{job_id}/source-original"
+    except Exception as exc:
+        update_job(
+            job_id,
+            {
+                "status": "FAILED",
+                "phase": "Source Download failed",
+                "progress": max(1, int(row["progress"] or 0)),
+                "error_message": str(exc).strip()[:4000] or "Failed to prepare source video.",
+            },
+        )
+        return {"ok": True, "claimed": False, "serverTime": now_iso()}
+    update_job(job_id, {"phase": f"Claimed by {request.workerId}", "progress": max(1, int(row["progress"] or 0))})
+    row = get_job_row(job_id)
+    parent = None
+    parent_bundle_url = ""
+    parent_job_id = str(row["parent_job_id"] or "") if row is not None and "parent_job_id" in row.keys() else ""
+    if parent_job_id:
+        parent_row = get_job_row(parent_job_id)
+        if parent_row is not None:
+            parent = _row_payload(parent_row)
+            parent_bundle_url = f"/api/worker/jobs/{parent_job_id}/bundle"
+    return {
+        "ok": True,
+        "claimed": True,
+        "serverTime": now_iso(),
+        "job": _row_payload(row),
+        "parentJob": parent,
+        "parentBundleUrl": parent_bundle_url,
+        "sourceOriginalUrl": source_original_url,
+    }
+
+
+@app.post("/api/worker/jobs/{job_id}/progress")
+def worker_job_progress(
+    job_id: str,
+    request: WorkerProgressRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    patch: dict[str, Any] = {"status": "PROCESSING"}
+    if request.phase:
+        patch["phase"] = request.phase
+    if request.progress is not None:
+        patch["progress"] = max(0, min(99, int(request.progress)))
+    if request.message:
+        patch["error_message"] = request.message[:1000]
+    update_job(job_id, patch)
+    return {"ok": True}
+
+
+@app.post("/api/worker/jobs/{job_id}/upload")
+def worker_job_upload(
+    job_id: str,
+    kind: str = Form(...),
+    relativePath: str = Form(default=""),
+    file: UploadFile = File(...),
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    if get_job_row(job_id) is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    clean_kind = _safe_slug(kind, "artifact")
+    fallback_name = Path(file.filename or f"{clean_kind}.bin").name
+    relative = _safe_worker_relative(relativePath or fallback_name, fallback_name)
+    target = _worker_uploads_dir() / job_id / clean_kind / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("wb") as handle:
+        shutil.copyfileobj(file.file, handle)
+    return {
+        "ok": True,
+        "kind": clean_kind,
+        "serverPath": str(target),
+        "relativePath": relative,
+        "size": target.stat().st_size,
+    }
+
+
+@app.get("/api/worker/jobs/{job_id}/bundle")
+def worker_job_bundle(
+    job_id: str,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> FileResponse:
+    _require_worker_token(x_worker_token)
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    uploaded = _worker_uploads_dir() / job_id / "bundle" / f"{job_id}_bundle.zip"
+    if uploaded.exists():
+        return FileResponse(uploaded, filename=uploaded.name)
+    if not row["work_dir"]:
+        raise HTTPException(status_code=404, detail="Job bundle not found.")
+    work_dir = Path(str(row["work_dir"]))
+    if not work_dir.exists():
+        raise HTTPException(status_code=404, detail="Job bundle not found.")
+    bundle = _zip_work_dir(job_id, work_dir)
+    return FileResponse(bundle, filename=bundle.name)
+
+
+@app.get("/api/worker/jobs/{job_id}/source-original")
+def worker_job_source_original(
+    job_id: str,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> FileResponse:
+    _require_worker_token(x_worker_token)
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    source = _ensure_worker_source_original(row)
+    if source is None or not source.exists():
+        raise HTTPException(status_code=404, detail="Source original not found.")
+    return FileResponse(source, filename=source.name)
+
+
+@app.get("/api/worker/runtime-config")
+def worker_runtime_config(
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    return {"ok": True, **_worker_runtime_config_payload()}
+
+
+@app.post("/api/worker/jobs/{job_id}/complete")
+def worker_job_complete(
+    job_id: str,
+    request: WorkerCompleteRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    final_path = Path(request.finalUploadPath) if request.finalUploadPath else None
+    if final_path is None or not final_path.exists():
+        raise HTTPException(status_code=400, detail="Uploaded final video is missing.")
+    bundle_path = Path(request.bundleUploadPath) if request.bundleUploadPath else None
+    work_dir = None
+    if bundle_path and bundle_path.exists():
+        work_dir = _extract_worker_bundle(job_id, bundle_path)
+    update_job(
+        job_id,
+        {
+            "status": "COMPLETED",
+            "phase": request.phase or "Ready to review",
+            "progress": 100,
+            "final_path": str(final_path),
+            "work_dir": str(work_dir) if work_dir else row["work_dir"],
+            "preview_url": f"/api/jobs/{job_id}/download",
+            "error_message": None,
+        },
+    )
+    return {"ok": True, "job": row_to_job(get_job_row(job_id))}
+
+
+@app.post("/api/worker/jobs/{job_id}/fail")
+def worker_job_fail(
+    job_id: str,
+    request: WorkerFailRequest,
+    x_worker_token: str = Header(default="", alias="X-Worker-Token"),
+) -> dict[str, Any]:
+    _require_worker_token(x_worker_token)
+    if get_job_row(job_id) is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    update_job(
+        job_id,
+        {
+            "status": "FAILED",
+            "phase": request.phase or "Worker failed",
+            "error_message": request.error[:4000],
+        },
+    )
+    return {"ok": True}
+
+
+@app.get("/api/bootstrap")
+def bootstrap() -> dict[str, Any]:
+    for row in [get_job_row(item["id"]) for item in list_jobs()]:
+        if row is not None:
+            _sync_job_from_disk(row)
+    characters = [
+        {
+            **item,
+            "previewUrl": f"/api/characters/{item['id']}/preview",
+        }
+        for item in _all_character_options()
+    ]
+    return {
+        "user": get_user(),
+        "jobs": list_jobs(),
+        "transactions": list_transactions(),
+        "characters": characters,
+        "subtitleTemplates": SUBTITLE_TEMPLATES,
+        "subtitlePositions": SUBTITLE_POSITIONS,
+        "creditPacks": CREDIT_PACKS,
+        "projectModes": PROJECT_MODES,
+        "videoStyles": VIDEO_STYLE_OPTIONS,
+        "durationOptions": DURATION_OPTIONS,
+        "scriptInputOptions": SCRIPT_INPUT_OPTIONS,
+        "characterCast": characters,
+        "characterArchetypes": [],
+        "voiceEmotions": [],
+        "mediaLibrary": list_media_library_assets(),
+    }
+
+
+@app.get("/api/characters/{character_id}/preview")
+def character_preview(character_id: str):
+    character = next((item for item in _all_character_options() if item["id"] == character_id), None)
+    if not character:
+        raise HTTPException(status_code=404, detail="Character not found.")
+    target = Path(str(character.get("asset_path") or ""))
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Character preview missing.")
+    return FileResponse(target)
+
+
+@app.post("/api/characters/upload")
+async def upload_character(
+    file: UploadFile = File(...),
+    label: str = Form(default=""),
+    slot: str = Form(default="right"),
+    brandName: str = Form(default=""),
+) -> dict[str, Any]:
+    normalized_slot = str(slot or "").strip().lower()
+    if normalized_slot not in {"left", "right"}:
+        raise HTTPException(status_code=400, detail="Character slot must be left or right.")
+    suffix = Path(file.filename or "character.png").suffix.lower() or ".png"
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WEBP character image.")
+    CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    base_label = label.strip() or Path(file.filename or "Brand character").stem
+    brand_slug = _safe_slug(brandName or base_label, "brand")
+    character_id = f"{brand_slug}_{normalized_slot}_{uuid.uuid4().hex[:6]}"
+    target_path = CHARACTER_UPLOADS_DIR / f"{character_id}{suffix}"
+    with target_path.open("wb") as output:
+        shutil.copyfileobj(file.file, output)
+
+    existing = _custom_character_options()
+    record = {
+        "id": character_id,
+        "name": base_label,
+        "slot": normalized_slot,
+        "asset_path": str(target_path),
+        "description": f"{brandName.strip()} brand character" if brandName.strip() else "Uploaded brand character.",
+        "brandName": brandName.strip(),
+        "kitId": brand_slug,
+        "uploaded": True,
+    }
+    _write_custom_character_options([*existing, record])
+    return {
+        "ok": True,
+        "character": {
+            **record,
+            "label": record["name"],
+            "assetPath": record["asset_path"],
+            "previewUrl": f"/api/characters/{character_id}/preview",
+            "voiceId": "",
+        },
+    }
+
+
+@app.post("/api/intake")
+def intake(request: IntakeRequest) -> dict[str, Any]:
+    parsed = parse_instagram_input(request.value)
+    if not parsed["type"]:
+        raise HTTPException(status_code=400, detail="Paste an Instagram profile URL or a reel URL.")
+    if parsed["type"] == "profile":
+        source_videos = fetch_instagram_profile_videos(str(parsed["trimmed"]))
+    else:
+        source_videos = single_video_from_url(str(parsed["trimmed"]))
+    return {
+        "inputType": parsed["type"],
+        "inputValue": parsed["trimmed"],
+        "sourceVideos": source_videos,
+    }
+
+
+@app.post("/api/intake/upload")
+async def intake_upload(file: UploadFile = File(...)) -> dict[str, Any]:
+    suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
+    target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
+    target_path = UPLOADS_DIR / target_name
+    with target_path.open("wb") as output:
+        shutil.copyfileobj(file.file, output)
+    duration_sec = ffprobe_duration(str(target_path))
+    label = "Uploaded file"
+    if duration_sec > 0:
+        total = max(0, round(duration_sec))
+        label = f"{str(total // 60).zfill(2)}:{str(total % 60).zfill(2)}"
+    source_video = {
+        "id": f"upload_video_{uuid.uuid4().hex[:8]}",
+        "title": Path(file.filename or "upload.mp4").stem,
+        "durationLabel": label,
+        "publishedAt": "Local upload",
+        "sourceType": "upload",
+        "sourceLabel": "Local file",
+        "posterSeed": target_name,
+        "posterUrl": None,
+        "previewUrl": f"/api/uploads/{target_name}",
+        "sourceRef": f"upload:{target_name}",
+        "selected": True,
+    }
+    return {
+        "inputType": "upload",
+        "inputValue": file.filename,
+        "sourceVideos": [source_video],
+    }
+
+
+@app.get("/api/uploads/{filename}")
+def upload_file(filename: str):
+    target = UPLOADS_DIR / Path(filename).name
+    if not target.exists():
+        preview_target = PREVIEWS_DIR / Path(filename).name
+        if preview_target.exists():
+            return FileResponse(preview_target)
+        projectx_upload = PROJECTX_ROOT / "runtime" / "uploads" / Path(filename).name
+        if projectx_upload.exists():
+            return FileResponse(projectx_upload)
+        raise HTTPException(status_code=404, detail="Upload not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/reference/clips/{filename}")
+def reference_clip_file(filename: str):
+    target = PROJECTX_ROOT / "runtime" / "reference_clips" / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Reference clip not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/generated-assets/{filename}")
+def generated_asset_file(filename: str):
+    target = PROJECTX_ROOT / "runtime" / "generated_visuals" / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Generated asset not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/media-library")
+def get_media_library() -> dict[str, Any]:
+    return {"assets": list_media_library_assets()}
+
+
+@app.post("/api/media-library/upload")
+async def upload_media_library_asset(file: UploadFile = File(...)) -> dict[str, Any]:
+    suffix = Path(file.filename or "library_upload.bin").suffix or ".bin"
+    temp_name = f"library_upload_{uuid.uuid4().hex[:8]}{suffix}"
+    temp_path = MEDIA_LIBRARY_DIR / temp_name
+    with temp_path.open("wb") as output:
+        shutil.copyfileobj(file.file, output)
+    asset = media_library_asset_from_file(temp_path, original_name=file.filename or temp_name)
+    try:
+        temp_path.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return {"ok": True, "asset": asset}
+
+
+@app.get("/api/media-library/files/{filename}")
+def media_library_file(filename: str):
+    target = MEDIA_LIBRARY_DIR / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Media library file not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/jobs/{job_id}/editor-state")
+def get_editor_state(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    editor_state_payload = {
+        "plan": None,
+        "bridge": None,
+        "sceneMedia": [],
+        "assets": [],
+        "ttsSettings": {"speedMultiplier": 1.0},
+        "referenceSource": {},
+        "sourceLog": [],
+    }
+    editor_state = row_to_job(row).get("editorState")
+    if isinstance(editor_state, dict):
+        editor_state_payload.update(editor_state)
+    return {"jobId": job_id, "editorState": editor_state_payload}
+
+
+@app.put("/api/jobs/{job_id}/editor-state")
+def put_editor_state(job_id: str, request: EditorStateRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    payload = {
+        "plan": request.plan,
+        "bridge": request.bridge,
+        "sceneMedia": request.sceneMedia or [],
+        "assets": request.assets or [],
+        "ttsSettings": request.ttsSettings or {"speedMultiplier": 1.0},
+        "referenceSource": request.referenceSource or {},
+        "sourceLog": request.sourceLog or [],
+    }
+    update_job(job_id, {"editor_state_json": json.dumps(payload, ensure_ascii=False)})
+    return {"ok": True, "jobId": job_id, "editorState": payload}
+
+
+@app.post("/api/jobs/{job_id}/voice-match")
+def match_job_voices(job_id: str, request: VoiceMatchRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    editor_state = row_to_job(row).get("editorState") or {}
+    if not isinstance(editor_state, dict) or not editor_state.get("plan"):
+        raise HTTPException(status_code=400, detail="Seed or save an editor draft first.")
+    existing = dict((editor_state.get("ttsSettings") or {}).get("voiceMatch") or {})
+    if existing and not request.force:
+        return {"ok": True, "jobId": job_id, **existing, "editorState": editor_state}
+    scenes = list((dict(editor_state.get("plan") or {}).get("scenes") or []))
+    work_dir = Path(str(row["work_dir"] or (JOBS_DIR / job_id))).resolve()
+    work_dir.mkdir(parents=True, exist_ok=True)
+    source_video = _job_audio_source(row)
+    fallback = _recommended_voice_by_context(editor_state, row)
+    notes: dict[str, str] = {"peter": "Fallback recommendation.", "stewie": "Fallback recommendation."}
+    confidence: dict[str, float] = {"peter": 0.35, "stewie": 0.35}
+    sample_paths: dict[str, list[str]] = {"peter": [], "stewie": []}
+    model = "fallback"
+    status = "fallback"
+    error = ""
+    voice_by_speaker = fallback
+    if source_video:
+        samples = _extract_voice_samples(source_video=source_video, scenes=scenes, work_dir=work_dir)
+        sample_paths = {speaker: [str(path) for path in paths] for speaker, paths in samples.items()}
+        if samples.get("peter") or samples.get("stewie"):
+            try:
+                matched, matched_confidence, matched_notes, model = _vectorengine_voice_match(samples)
+                voice_by_speaker = {**fallback, **matched}
+                confidence = {**confidence, **matched_confidence}
+                confidence = {speaker: (value if value > 0 else 0.6) for speaker, value in confidence.items()}
+                notes = {**notes, **matched_notes}
+                status = "matched"
+            except Exception as exc:
+                error = str(exc)
+    else:
+        error = "No original or final video file is available for voice matching."
+    tts_settings = dict(editor_state.get("ttsSettings") or {})
+    voice_match = {
+        "status": status,
+        "model": model,
+        "voiceBySpeaker": voice_by_speaker,
+        "confidence": confidence,
+        "notes": notes,
+        "samplePaths": sample_paths,
+        "error": error,
+    }
+    tts_settings["voiceBySpeaker"] = voice_by_speaker
+    tts_settings["voiceMatch"] = voice_match
+    tts_settings["voiceMatchingMode"] = "audio_match" if status == "matched" else "recommended_profile_fallback"
+    editor_state["ttsSettings"] = tts_settings
+    logs = list(editor_state.get("sourceLog") or [])
+    logs.append({
+        "type": "voice_match",
+        "status": status,
+        "model": model,
+        "voiceBySpeaker": voice_by_speaker,
+        "confidence": confidence,
+        "error": error,
+    })
+    editor_state["sourceLog"] = logs[-200:]
+    update_job(job_id, {"editor_state_json": json.dumps(editor_state, ensure_ascii=False)})
+    return {"ok": True, "jobId": job_id, **voice_match, "editorState": editor_state}
+
+
+@app.post("/api/jobs/{job_id}/editor-state/seed")
+def seed_editor_state(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        raise HTTPException(status_code=400, detail="Only Soft Ad jobs can seed an ad draft.")
+    payload = build_reference_soft_ad_editor_state(row=row, extract_summary=_extract_summary_from_row(row))
+    update_job(job_id, {"editor_state_json": json.dumps(payload, ensure_ascii=False)})
+    return {"ok": True, "jobId": job_id, "editorState": payload}
+
+
+@app.post("/api/jobs/{job_id}/editor-state/auto-source-tail")
+def auto_source_editor_tail(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        raise HTTPException(status_code=400, detail="Only Soft Ad jobs can auto-source ad tail scenes.")
+    editor_state = row_to_job(row).get("editorState") or {}
+    if not editor_state:
+        raise HTTPException(status_code=400, detail="Seed or save an editor draft first.")
+    payload = auto_source_soft_ad_editor_state(row=row, editor_state=editor_state)
+    update_job(job_id, {"editor_state_json": json.dumps(payload, ensure_ascii=False)})
+    return {"ok": True, "jobId": job_id, "editorState": payload}
+
+
+@app.post("/api/jobs/{job_id}/scene-audio-preview")
+def scene_audio_preview(job_id: str, request: SceneAudioPreviewRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    editor_state = row_to_job(row).get("editorState") or {}
+    plan = dict(editor_state.get("plan") or {})
+    scenes = list(plan.get("scenes") or [])
+    scene_index = int(request.sceneIndex)
+    if scene_index < 0 or scene_index >= len(scenes):
+        raise HTTPException(status_code=404, detail="Scene not found.")
+    scene = dict(scenes[scene_index] or {})
+    preview_dir = Path(str(row["work_dir"] or "")).resolve() / "editor_audio_previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    requested_mode = str(request.mode or "").strip().lower()
+    scene_mode = str(scene.get("audioMode") or "").strip().lower()
+    mode = requested_mode or scene_mode or ("original" if list(scene.get("sourceSegments") or []) else "cloned_tts")
+    speed = max(0.5, min(2.0, float(request.speed or 1.0)))
+    slug = f"{job_id}_scene_{scene_index:02d}_{mode}_{str(speed).replace('.', '_')}"
+    if mode == "original":
+        original_path = Path(str(row["original_path"] or "")).resolve()
+        final_path = Path(str(row["final_path"] or "")).resolve()
+        source_path = original_path if original_path.exists() else final_path if final_path.exists() else None
+        if source_path is not None:
+            start = max(0.0, float(scene.get("start") or 0.0))
+            duration = max(0.45, float(scene.get("duration") or 1.0))
+            target = preview_dir / f"{slug}.mp3"
+            completed = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-ss",
+                    f"{start:.3f}",
+                    "-t",
+                    f"{duration:.3f}",
+                    "-i",
+                    str(source_path),
+                    "-vn",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "44100",
+                    "-b:a",
+                    "160k",
+                    str(target),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if completed.returncode == 0:
+                return {
+                    "ok": True,
+                    "jobId": job_id,
+                    "sceneIndex": scene_index,
+                    "mode": mode,
+                    "speed": 1.0,
+                    "url": f"/api/jobs/{job_id}/audio-previews/{target.name}",
+                    "filename": target.name,
+                }
+        mode = "cloned_tts"
+        slug = f"{job_id}_scene_{scene_index:02d}_{mode}_{str(speed).replace('.', '_')}"
+
+    speaker = str(scene.get("speaker") or "").strip().lower()
+    voice_by_speaker = dict((editor_state.get("ttsSettings") or {}).get("voiceBySpeaker") or {})
+    requested_voice = str(request.voiceId or voice_by_speaker.get(speaker) or "")
+    voice_id = _resolve_voice_id(speaker, requested_voice)
+    text = str(scene.get("line") or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Scene line is empty.")
+    target = preview_dir / f"{slug}.mp3"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECTX_ROOT.parent / "codex-video" / "scripts" / "projectx_fish_preview_bridge.py"),
+            "--text",
+            text,
+            "--voice-id",
+            voice_id,
+            "--output-name",
+            target.name,
+            "--speed",
+            str(speed),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise HTTPException(status_code=502, detail=(completed.stderr or completed.stdout or "Fish preview failed").strip())
+    payload = json.loads(completed.stdout or "{}")
+    source_path = Path(str(payload.get("path") or ""))
+    if not source_path.exists():
+        raise HTTPException(status_code=502, detail="Fish preview file was not created.")
+    target.write_bytes(source_path.read_bytes())
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "sceneIndex": scene_index,
+        "mode": mode,
+        "speed": speed,
+        "url": f"/api/jobs/{job_id}/audio-previews/{target.name}",
+        "filename": target.name,
+    }
+
+
+@app.post("/api/jobs/{job_id}/render-ad")
+def render_ad_job(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        raise HTTPException(status_code=400, detail="Only Soft Ad jobs can render from the editor.")
+    if not str(row["editor_state_json"] or "").strip():
+        raise HTTPException(status_code=400, detail="Seed or save an editor draft first.")
+    if str(row["status"] or "") == "PROCESSING":
+        raise HTTPException(status_code=409, detail="This job is already processing.")
+    try:
+        editor_state = row_to_job(row).get("editorState") or {}
+        preflight_soft_ad_editor_state(row=row, editor_state=editor_state)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc).strip() or "Soft Ad render preflight failed.") from exc
+    update_job(
+        job_id,
+        {
+            "status": "PROCESSING",
+            "phase": "Render queued",
+            "progress": 10,
+            "error_message": None,
+        },
+    )
+    threading.Thread(target=render_soft_ad_job, args=(job_id,), daemon=True).start()
+    return {"ok": True, "jobId": job_id, "status": "PROCESSING"}
+
+
+@app.post("/api/jobs/{job_id}/render-ad/preflight")
+def preflight_render_ad_job(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        return {"ok": False, "jobId": job_id, "error": "Only Soft Ad jobs can render from the editor."}
+    editor_state = row_to_job(row).get("editorState") or {}
+    if not editor_state:
+        return {"ok": False, "jobId": job_id, "error": "Seed or save an editor draft first."}
+    try:
+        qa = preflight_soft_ad_editor_state(row=row, editor_state=editor_state)
+        return {"ok": True, "jobId": job_id, "qa": qa}
+    except Exception as exc:
+        return {"ok": False, "jobId": job_id, "error": str(exc).strip() or "Soft Ad render preflight failed."}
+
+
+@app.post("/api/jobs/{job_id}/scene-video-preview")
+def scene_video_preview(job_id: str, request: SceneVideoPreviewRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        raise HTTPException(status_code=400, detail="Only Soft Ad jobs support scene video preview.")
+    editor_state = row_to_job(row).get("editorState") or {}
+    if not editor_state:
+        raise HTTPException(status_code=400, detail="Seed or save an editor draft first.")
+    work_dir = Path(str(row["work_dir"] or "")).resolve()
+    try:
+        result = render_soft_ad_scene_preview(
+            row=row,
+            editor_state=editor_state,
+            work_dir=work_dir,
+            scene_index=int(request.sceneIndex),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    filename = Path(str(result.get("previewPath") or "")).name
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "sceneIndex": int(request.sceneIndex),
+        "url": f"/api/jobs/{job_id}/video-previews/{filename}",
+        "filename": filename,
+        "duration": result.get("duration"),
+    }
+
+
+@app.post("/api/jobs/{job_id}/tail-video-preview")
+def tail_video_preview(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["project_mode"] or "growth") != "ad":
+        raise HTTPException(status_code=400, detail="Only Soft Ad jobs support tail video preview.")
+    editor_state = row_to_job(row).get("editorState") or {}
+    if not editor_state:
+        raise HTTPException(status_code=400, detail="Seed or save an editor draft first.")
+    work_dir = Path(str(row["work_dir"] or "")).resolve()
+    try:
+        result = render_soft_ad_tail_preview(
+            row=row,
+            editor_state=editor_state,
+            work_dir=work_dir,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    filename = Path(str(result.get("previewPath") or "")).name
+    return {
+        "ok": True,
+        "jobId": job_id,
+        "url": f"/api/jobs/{job_id}/video-previews/{filename}",
+        "filename": filename,
+        "duration": result.get("duration"),
+        "sceneCount": result.get("sceneCount"),
+    }
+
+
+@app.get("/api/jobs/{job_id}/audio-previews/{filename}")
+def job_audio_preview(job_id: str, filename: str):
+    row = get_job_row(job_id)
+    if row is None or not row["work_dir"]:
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    preview_dir = Path(str(row["work_dir"])).resolve() / "editor_audio_previews"
+    target = preview_dir / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/jobs/{job_id}/video-previews/{filename}")
+def job_video_preview(job_id: str, filename: str):
+    row = get_job_row(job_id)
+    if row is None or not row["work_dir"]:
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    preview_dir = Path(str(row["work_dir"])).resolve() / "editor_video_previews"
+    target = preview_dir / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    return FileResponse(target)
+
+
+@app.post("/api/page/capture")
+def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
+    try:
+        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+    except PageCaptureError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "id": f"capture_{uuid.uuid4().hex[:8]}",
+        "filename": capture_path.name,
+        "url": f"/api/page/captures/{capture_path.name}",
+        "previewImageUrl": f"/api/page/captures/{capture_path.name}",
+    }
+
+
+@app.post("/api/page/clip")
+def page_clip(request: PageCaptureRequest) -> dict[str, Any]:
+    try:
+        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+        clip_path = render_page_clip(source_url=request.url.strip())
+    except PageCaptureError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "id": f"clip_{uuid.uuid4().hex[:8]}",
+        "filename": clip_path.name,
+        "url": f"/api/page/clips/{clip_path.name}",
+        "previewImageUrl": f"/api/page/captures/{capture_path.name}",
+    }
+
+
+@app.get("/api/page/captures/{filename}")
+def page_capture_file(filename: str):
+    from .config import PAGE_CAPTURES_DIR
+
+    target = PAGE_CAPTURES_DIR / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Capture not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/page/clips/{filename}")
+def page_clip_file(filename: str):
+    from .config import PAGE_CLIPS_DIR
+
+    target = PAGE_CLIPS_DIR / Path(filename).name
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/instagram-preview/{shortcode}")
+def instagram_preview(shortcode: str):
+    try:
+        target = ensure_instagram_preview_file(shortcode)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return FileResponse(target)
+
+
+def _require_user() -> dict[str, Any]:
+    user = get_user()
+    if user is None:
+        raise HTTPException(status_code=500, detail="Workspace user is missing.")
+    return user
+
+
+def _worker_uploads_dir() -> Path:
+    path = RUNTIME_DIR / "remote_worker_uploads"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _worker_state_path() -> Path:
+    return RUNTIME_DIR / "remote_workers.json"
+
+
+def _require_worker_token(token: str) -> None:
+    expected = os.getenv("CODEX_REMOTE_WORKER_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Remote worker API is not configured.")
+    if not token or token.strip() != expected:
+        raise HTTPException(status_code=401, detail="Invalid worker token.")
+
+
+def _row_payload(row) -> dict[str, Any]:
+    payload = dict(row)
+    for key, value in list(payload.items()):
+        if isinstance(value, Path):
+            payload[key] = str(value)
+    return payload
+
+
+def _safe_worker_relative(value: str, fallback: str) -> str:
+    raw = str(value or "").replace("\\", "/").strip().lstrip("/")
+    parts = [part for part in raw.split("/") if part and part not in {".", ".."}]
+    safe = "/".join(re.sub(r"[^a-zA-Z0-9._-]+", "_", part) for part in parts)
+    return safe or fallback
+
+
+def _record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> None:
+    state_path = _worker_state_path()
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    except Exception:
+        state = {}
+    workers = state.get("workers") if isinstance(state, dict) else {}
+    if not isinstance(workers, dict):
+        workers = {}
+    workers[payload.workerId] = {
+        "workerId": payload.workerId,
+        "hostname": payload.hostname,
+        "version": payload.version,
+        "currentJobId": payload.currentJobId,
+        "capacity": payload.capacity,
+        "freeDiskGb": payload.freeDiskGb,
+        "lastSeenAt": now_iso(),
+    }
+    state_path.write_text(json.dumps({"workers": workers}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _instagram_shortcode_from_row(row) -> str:
+    for value in (row["preview_url"], row["source_ref"], row["poster_seed"]):
+        text = str(value or "").strip()
+        if not text:
+            continue
+        match = re.search(r"/(?:reel|p)/([^/?#]+)/?", text)
+        if match:
+            return match.group(1)
+        match = re.search(r"/api/instagram-preview/([^/?#]+)", text)
+        if match:
+            return match.group(1)
+        if re.fullmatch(r"[A-Za-z0-9_-]{5,}", text):
+            return text
+    return ""
+
+
+def _ensure_worker_source_original(row) -> Path | None:
+    original_value = str(row["original_path"] or "").strip()
+    if original_value:
+        original_path = Path(original_value)
+        if original_path.exists() and original_path.stat().st_size > 0:
+            return original_path
+
+    source_type = str(row["source_type"] or "").strip()
+    if source_type == "upload":
+        source_ref = str(row["source_ref"] or "").strip()
+        if source_ref.startswith("upload:"):
+            upload_path = UPLOADS_DIR / Path(source_ref.split(":", 1)[1]).name
+            if upload_path.exists() and upload_path.stat().st_size > 0:
+                update_job(str(row["id"]), {"original_path": str(upload_path)})
+                return upload_path
+        return None
+
+    shortcode = _instagram_shortcode_from_row(row)
+    if not shortcode:
+        return None
+    cached_preview = ensure_instagram_preview_file(shortcode)
+    if cached_preview.exists() and cached_preview.stat().st_size > 0:
+        update_job(str(row["id"]), {"original_path": str(cached_preview)})
+        return cached_preview
+    return None
+
+
+def _read_env_values(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.exists():
+        return values
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        values[key.strip()] = value.strip().strip("'\"")
+    return values
+
+
+def _read_secret_file(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+def _worker_runtime_config_payload() -> dict[str, Any]:
+    env_values = _read_env_values(PROJECTX_ROOT.parent / "codex-video" / ".env")
+    env: dict[str, str] = {}
+    for key in ("HEYTOKEN_API_BASE", "HEYTOKEN_API_KEY"):
+        value = os.getenv(key) or env_values.get(key, "")
+        if value:
+            env[key] = value
+
+    runtime_dir = PROJECTX_ROOT / "runtime"
+    files: dict[str, str] = {}
+    for name in (
+        "comfly_api_key.txt",
+        "vectorengine_api_key.txt",
+        "fish_audio_api_key.txt",
+        "sub2api_gemini_api_key.txt",
+    ):
+        value = _read_secret_file(runtime_dir / name)
+        if value:
+            files[f"backend/projectX/runtime/{name}"] = value
+    return {"env": env, "files": files}
+
+
+def _zip_work_dir(job_id: str, work_dir: Path) -> Path:
+    bundle_dir = _worker_uploads_dir() / job_id
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    target = bundle_dir / f"{job_id}_bundle.zip"
+    allowed_suffixes = {".json", ".mp4", ".txt", ".srt", ".jpg", ".jpeg", ".png", ".ass"}
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
+        for path in sorted(work_dir.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in allowed_suffixes:
+                continue
+            try:
+                relative = path.relative_to(work_dir).as_posix()
+            except ValueError:
+                continue
+            archive.write(path, relative)
+    return target
+
+
+def _extract_worker_bundle(job_id: str, bundle_path: Path) -> Path:
+    target_dir = JOBS_DIR / job_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(bundle_path) as archive:
+        for member in archive.infolist():
+            member_path = (target_dir / member.filename).resolve()
+            if target_dir.resolve() not in member_path.parents and member_path != target_dir.resolve():
+                raise HTTPException(status_code=400, detail="Invalid bundle path.")
+        archive.extractall(target_dir)
+    return target_dir
+
+
+def _queue_job_payload(video: dict[str, Any], request: JobCreateRequest) -> dict[str, Any]:
+    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
+    return {
+        "id": job_id,
+        "source_video_id": str(video.get("id") or job_id),
+        "title": str(video.get("title") or "Untitled video"),
+        "status": "QUEUED",
+        "phase": "Waiting for slot",
+        "progress": 0,
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+        "duration_label": str(video.get("durationLabel") or "00:40"),
+        "source_type": str(video.get("sourceType") or "video"),
+        "source_label": str(video.get("sourceLabel") or "Instagram reel"),
+        "poster_seed": str(video.get("posterSeed") or job_id),
+        "source_ref": str(video.get("sourceRef") or ""),
+        "preview_url": str(video.get("previewUrl") or ""),
+        "credits_cost": estimate_credits_for_video(video),
+        "selected_character_ids": json.dumps(request.selectedCharacterIds),
+        "subtitle_template_id": request.subtitleTemplateId,
+        "subtitle_position": request.subtitlePosition,
+        "resolution": "1080x1920",
+        "output_label": f"{mode_label} · final render",
+        "original_path": None,
+        "work_dir": None,
+        "final_path": None,
+        "error_message": None,
+        "credits_refunded": 0,
+        "project_mode": request.projectMode,
+        "video_style_id": request.videoStyleId,
+        "script_input_mode": request.scriptInputMode,
+        "product_name": request.productName,
+        "product_summary": request.productSummary,
+        "product_url": request.productUrl,
+        "target_audience": request.targetAudience,
+        "cta_text": request.ctaText,
+    }
+
+
+@app.post("/api/jobs")
+def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
+    selected_videos = [item for item in request.sourceVideos if bool(item.get("selected"))]
+    if not selected_videos:
+        raise HTTPException(status_code=400, detail="Select at least one video.")
+    if len(request.selectedCharacterIds) != 2:
+        raise HTTPException(status_code=400, detail="Pick the two character tracks first.")
+    user = _require_user()
+    payloads = [_queue_job_payload(video, request) for video in selected_videos]
+    total_cost = sum(int(item["credits_cost"]) for item in payloads)
+    if int(user["credits"]) < total_cost:
+        raise HTTPException(status_code=400, detail="Not enough credits for the selected videos.")
+
+    update_user_credits(int(user["credits"]) - total_cost)
+    for payload in payloads:
+        insert_job(payload)
+        insert_transaction(
+            {
+                "id": f"txn_{payload['id']}",
+                "kind": "debit",
+                "label": f"Queued render: {payload['title'][:48]}",
+                "credits_delta": -int(payload["credits_cost"]),
+                "amount_label": f"{payload['credits_cost']} credits",
+                "created_at": now_label(),
+            }
+        )
+    trigger_queue()
+    return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_job(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if row["status"] == "PROCESSING":
+        raise HTTPException(status_code=400, detail="Stop the job before retrying it.")
+
+    user = _require_user()
+    credits_cost = int(row["credits_cost"] or 0)
+    credits_refunded = int(row["credits_refunded"] or 0)
+    if credits_refunded == 1:
+        if int(user["credits"]) < credits_cost:
+            raise HTTPException(status_code=400, detail="Not enough credits to retry this job.")
+        update_user_credits(int(user["credits"]) - credits_cost)
+        insert_transaction(
+            {
+                "id": f"txn_retry_{job_id}_{uuid.uuid4().hex[:6]}",
+                "kind": "debit",
+                "label": f"Retry render: {str(row['title'])[:48]}",
+                "credits_delta": -credits_cost,
+                "amount_label": f"{credits_cost} credits",
+                "created_at": now_label(),
+            }
+        )
+
+    work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
+    if work_dir and work_dir.exists():
+        shutil.rmtree(work_dir)
+
+    update_job(
+        job_id,
+        {
+            "status": "QUEUED",
+            "phase": "Waiting for slot",
+            "progress": 0,
+            "created_at": now_iso(),
+            "error_message": None,
+            "final_path": None,
+            "credits_refunded": 0,
+        },
+    )
+    trigger_queue()
+    return {"ok": True, "job": next((item for item in list_jobs() if item["id"] == job_id), None), "user": get_user()}
+
+
+@app.post("/api/jobs/{job_id}/stop")
+def stop_job_endpoint(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
+    stop_job(job_id, work_dir)
+    update_job(
+        job_id,
+        {
+            "status": "FAILED",
+            "phase": "Stopped by user",
+            "error_message": "Stopped by user",
+        },
+    )
+    return {"ok": True}
+
+
+@app.delete("/api/jobs/{job_id}")
+def remove_job(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if row["status"] == "PROCESSING":
+        raise HTTPException(status_code=400, detail="Stop the job before removing it.")
+    delete_job(job_id)
+    return {"ok": True}
+
+
+@app.post("/api/wallet/top-up")
+def wallet_top_up(request: TopUpRequest) -> dict[str, Any]:
+    user, transactions = top_up_wallet(request.packId)
+    if user is None:
+        raise HTTPException(status_code=400, detail="Invalid credit pack.")
+    return {"ok": True, "user": user, "transactions": transactions}
+
+
+def _work_dir_artifacts(job_id: str) -> list[dict[str, str]]:
+    row = get_job_row(job_id)
+    if row is None or not row["work_dir"]:
+        return []
+    work_dir = Path(str(row["work_dir"]))
+    if not work_dir.exists():
+        return []
+
+    artifacts: list[dict[str, str]] = []
+    for path in sorted(work_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in {".json", ".mp4", ".txt", ".srt", ".jpg", ".png", ".ass"}:
+            continue
+        relative = path.relative_to(work_dir).as_posix()
+        artifacts.append(
+            {
+                "name": path.name,
+                "relativePath": relative,
+                "downloadUrl": f"/api/jobs/{job_id}/artifacts/{relative}",
+            }
+        )
+        if len(artifacts) >= 40:
+            break
+    return artifacts
+
+
+@app.get("/api/jobs/{job_id}/artifacts")
+def job_artifacts(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    artifacts = _work_dir_artifacts(job_id)
+    if row["final_path"]:
+        final_path = Path(str(row["final_path"]))
+        if final_path.exists():
+            artifacts.insert(
+                0,
+                {
+                    "name": final_path.name,
+                    "relativePath": "final output",
+                    "downloadUrl": f"/api/jobs/{job_id}/download?download=1",
+                },
+            )
+    return {"artifacts": artifacts}
+
+
+@app.get("/api/jobs/{job_id}/artifacts/{artifact_path:path}")
+def artifact_file(job_id: str, artifact_path: str):
+    row = get_job_row(job_id)
+    if row is None or not row["work_dir"]:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    work_dir = Path(str(row["work_dir"])).resolve()
+    target = (work_dir / artifact_path).resolve()
+    if work_dir not in target.parents and target != work_dir:
+        raise HTTPException(status_code=400, detail="Invalid artifact path.")
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    return FileResponse(target)
+
+
+@app.get("/api/jobs/{job_id}/download")
+def download_job(job_id: str, download: int = Query(default=0)) -> FileResponse:
+    row = get_job_row(job_id)
+    if row is None or not row["final_path"]:
+        raise HTTPException(status_code=404, detail="Final video not found.")
+    target = Path(str(row["final_path"]))
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Final video not found.")
+    target_name = target.name.lower()
+    if str(row["project_mode"] or "") == "ad" and (
+        str(row["phase"] or "").lower().startswith("draft")
+        or "_full_video_case_" in target_name
+        or target_name.endswith("_case.mp4")
+        or "_case_v" in target_name
+    ):
+        raise HTTPException(status_code=409, detail="Soft Ad draft is not a final render. Click Render final ad first.")
+    filename = target.name if int(download or 0) else None
+    return FileResponse(target, filename=filename)
+
+
+@app.post("/api/jobs/{job_id}/batch-variants")
+def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["status"] or "") != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Only completed jobs can be batch-varied.")
+    project_mode = str(row["project_mode"] or "growth")
+
+    parent_work_dir = Path(str(row["work_dir"] or ""))
+    if not parent_work_dir.exists():
+        raise HTTPException(status_code=400, detail="Parent job work dir is missing; this video cannot be used as a batch master.")
+    if project_mode == "growth":
+        case_video, case_plan, _ = resolve_batch_case_artifacts(parent_work_dir)
+        if case_video is None:
+            raise HTTPException(status_code=400, detail="Parent job is missing the case video needed for batch variants.")
+        if case_plan is None:
+            raise HTTPException(status_code=400, detail="Parent job is missing scene plan data needed for batch variants.")
+    elif project_mode == "ad":
+        editor_state = row_to_job(row).get("editorState") or {}
+        final_path = Path(str(row["final_path"] or ""))
+        if not editor_state or not dict(editor_state.get("plan") or {}).get("scenes"):
+            raise HTTPException(status_code=400, detail="Soft Ad parent is missing editor state needed for variants.")
+        if not final_path.exists():
+            raise HTTPException(status_code=400, detail="Soft Ad parent must be rendered before creating variants.")
+        try:
+            preflight_soft_ad_editor_state(row=row, editor_state=editor_state)
+        except Exception as exc:
+            detail = str(exc)
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Soft Ad variant source media is missing or expired. "
+                    "Open the Remix editor, replace the missing scene assets, or restore the original source video before creating variants. "
+                    f"{detail}"
+                ),
+            ) from exc
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported project mode for batch variants.")
+
+    count = max(1, min(100, int(request.count)))
+    subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
+    subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
+    requested_character_ids = [
+        str(item).strip()
+        for item in list(request.selectedCharacterIds or [])
+        if str(item).strip()
+    ]
+    available_characters = {item["id"]: item for item in _all_character_options()}
+    valid_character_ids = [
+        item
+        for item in requested_character_ids
+        if item in available_characters
+    ]
+    left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
+    right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
+    selected_character_ids_json = (
+        json.dumps(valid_character_ids)
+        if len(valid_character_ids) == 2 and left_count == 1 and right_count == 1
+        else str(row["selected_character_ids"] or "[]")
+    )
+    created_ids: list[str] = []
+    existing_variant_indexes: list[int] = []
+    for existing in list_jobs():
+        if existing.get("parentJobId") != job_id:
+            continue
+        try:
+            existing_variant_indexes.append(int(existing.get("variantIndex") or 0))
+        except Exception:
+            continue
+    start_variant_index = (max(existing_variant_indexes) if existing_variant_indexes else 0) + 1
+
+    for i in range(count):
+        variant_index = start_variant_index + i
+        variant_id = f"{job_id}_v{variant_index}_{uuid.uuid4().hex[:6]}"
+        now = now_iso()
+        insert_job(
+            {
+                "id": variant_id,
+                "source_video_id": str(row["source_video_id"] or ""),
+                "title": f"{row['title']} · variant {variant_index}",
+                "status": "QUEUED",
+                "phase": "Queued",
+                "progress": 0,
+                "created_at": now,
+                "updated_at": now,
+                "duration_label": str(row["duration_label"] or ""),
+                "source_type": str(row["source_type"] or ""),
+                "source_label": str(row["source_label"] or ""),
+                "poster_seed": str(row["poster_seed"] or variant_id),
+                "source_ref": row["source_ref"],
+                "preview_url": row["preview_url"],
+                "credits_cost": 0,
+                "selected_character_ids": selected_character_ids_json,
+                "subtitle_template_id": subtitle_template,
+                "subtitle_position": subtitle_position,
+                "resolution": str(row["resolution"] or "1080x1920"),
+                "output_label": f"{row['title']} · variant {variant_index}",
+                "original_path": row["original_path"],
+                "work_dir": None,
+                "final_path": None,
+                "error_message": None,
+                "credits_refunded": 0,
+                "project_mode": project_mode,
+                "video_style_id": str(row["video_style_id"] or "educational"),
+                "script_input_mode": str(row["script_input_mode"] or "topic"),
+                "product_name": row["product_name"] if "product_name" in row.keys() else None,
+                "product_summary": row["product_summary"] if "product_summary" in row.keys() else None,
+                "product_url": row["product_url"] if "product_url" in row.keys() else None,
+                "target_audience": row["target_audience"] if "target_audience" in row.keys() else None,
+                "cta_text": row["cta_text"] if "cta_text" in row.keys() else None,
+                "editor_state_json": row["editor_state_json"] if "editor_state_json" in row.keys() else None,
+                "parent_job_id": job_id,
+                "variant_index": variant_index,
+            }
+        )
+        created_ids.append(variant_id)
+
+    trigger_queue()
+    return {"ok": True, "parentJobId": job_id, "count": count, "variantJobIds": created_ids}
+
+
+@app.get("/fix", response_class=HTMLResponse)
+def fix_page() -> str:
+    return (STATIC_DIR / "fix.html").read_text(encoding="utf-8")
+
+
+@app.post("/api/jobs/{job_id}/fix-segments")
+def fix_segments(job_id: str, request: FixSegmentsRequest) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if str(row["status"] or "") != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Only completed jobs can be fixed.")
+    if str(row["project_mode"] or "growth") != "growth":
+        raise HTTPException(status_code=400, detail="Fix segments is only available for Growth mode jobs.")
+    segments = [s for s in request.segments if isinstance(s, dict) and "start" in s and "end" in s]
+    if not segments:
+        raise HTTPException(status_code=400, detail="No valid segments provided.")
+    # Persist initial fix state
+    fix_state = {"status": "processing", "progress": 0, "segments": [
+        {"start": s["start"], "end": s["end"], "issue_type": s.get("issue_type", ""), "status": "pending", "issues_found": 0}
+        for s in segments
+    ]}
+    update_job(job_id, {"fix_state_json": json.dumps(fix_state, ensure_ascii=False)})
+    threading.Thread(target=run_fix_segments_job, args=(job_id, segments, request.force_recompose), daemon=True).start()
+    return {"ok": True, "jobId": job_id, "segmentCount": len(segments)}
+
+
+@app.get("/api/jobs/{job_id}/fix-status")
+def fix_status(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    fix_state = None
+    if "fix_state_json" in row.keys() and row["fix_state_json"]:
+        try:
+            fix_state = json.loads(row["fix_state_json"])
+        except Exception:
+            pass
+    return {"jobId": job_id, "fixState": fix_state}
+
+
+@app.exception_handler(HTTPException)
+def http_exception_handler(_, exc: HTTPException):
+    return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})

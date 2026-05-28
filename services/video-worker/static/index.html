@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Codex Video</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="hero-copy">
+          <p class="eyebrow">Internal Video Workbench</p>
+          <h1>Research, generate, review, iterate</h1>
+          <p class="subtle">For internal use only. Keep the material window stable, surface artifacts fast, and keep every run inspectable.</p>
+        </div>
+        <div class="system-card" id="walletCard"></div>
+      </header>
+
+      <main class="grid">
+        <section class="panel span-2 collapsible-panel" data-panel-key="source">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">1. Source</p>
+              <h2>Instagram profile, single reel, or local upload</h2>
+            </div>
+            <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-source">Collapse</button>
+          </div>
+          <div class="panel-body" id="panel-source">
+            <div class="choice-list compact" id="projectModeList"></div>
+            <form id="intakeForm" class="source-form">
+              <input id="sourceInput" class="text-input" type="text" placeholder="Paste Instagram profile URL or reel URL" />
+              <button class="primary" type="submit">Load videos</button>
+              <button id="resetWorkspaceBtn" class="ghost" type="button">Clear source</button>
+            </form>
+            <div class="upload-row">
+              <label class="upload-button">
+                <input id="uploadInput" type="file" accept="video/mp4,video/quicktime,video/*" />
+                Upload local video
+              </label>
+              <span id="sourceMeta" class="subtle"></span>
+            </div>
+            <div id="adBriefPanel" class="choice-list compact hidden">
+              <input id="productNameInput" class="text-input" type="text" placeholder="Product name" />
+              <input id="productUrlInput" class="text-input" type="text" placeholder="Product URL" />
+              <input id="targetAudienceInput" class="text-input" type="text" placeholder="Target audience" />
+              <input id="ctaTextInput" class="text-input" type="text" placeholder="CTA text" />
+              <textarea id="productSummaryInput" class="text-input" rows="4" placeholder="Product summary"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel collapsible-panel" data-panel-key="cast">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">2. Cast</p>
+              <h2>Pick left and right tracks</h2>
+            </div>
+            <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-cast">Collapse</button>
+          </div>
+          <div class="panel-body" id="panel-cast">
+            <div id="characterList" class="choice-list"></div>
+          </div>
+        </section>
+
+        <section class="panel collapsible-panel" data-panel-key="delivery">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">3. Delivery</p>
+              <h2>Subtitle style and placement</h2>
+            </div>
+            <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-delivery">Collapse</button>
+          </div>
+          <div class="panel-body" id="panel-delivery">
+            <div id="subtitleTemplateList" class="choice-list compact"></div>
+            <div id="subtitlePositionList" class="segmented"></div>
+          </div>
+        </section>
+
+        <section class="panel span-3 collapsible-panel" data-panel-key="selection">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">4. Video selection</p>
+              <h2>Browse posters, open previews, then choose</h2>
+            </div>
+            <div class="panel-head-actions">
+              <div class="actions-inline">
+                <button id="selectAllBtn" class="ghost" type="button">Select all</button>
+                <button id="clearAllBtn" class="ghost" type="button">Clear all</button>
+              </div>
+              <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-selection">Collapse</button>
+            </div>
+          </div>
+          <div class="panel-body" id="panel-selection">
+            <div id="videoGrid" class="video-grid empty-state">
+              <p>No source loaded yet.</p>
+            </div>
+            <div class="more-row" id="selectionMoreRow">
+              <span id="visibleCountLabel" class="subtle"></span>
+              <div class="actions-inline">
+                <button id="showAllBtn" class="ghost" type="button">Show all</button>
+                <button id="loadMoreBtn" class="ghost" type="button">Show more videos</button>
+              </div>
+            </div>
+            <div class="footer-row" id="selectionFooterRow">
+              <span id="selectionSummary" class="subtle">0 videos selected</span>
+              <button id="generateBtn" class="primary large" type="button">Generate videos</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel span-2 collapsible-panel" data-panel-key="queue">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">5. Queue</p>
+              <h2>Renders and artifacts</h2>
+            </div>
+            <div class="panel-head-actions">
+              <button id="refreshBtn" class="ghost" type="button">Refresh</button>
+              <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-queue">Collapse</button>
+            </div>
+          </div>
+          <div class="panel-body" id="panel-queue">
+            <div class="queue-toolbar">
+              <div id="queueFilterList" class="segmented queue-filters"></div>
+              <p id="queueSummary" class="subtle"></p>
+            </div>
+            <div id="jobsList" class="job-list empty-state">
+              <p>No jobs yet.</p>
+            </div>
+            <div class="queue-footer">
+              <button id="queueLoadMoreBtn" class="ghost" type="button">Show more jobs</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel collapsible-panel" data-panel-key="workspace">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">6. Workspace</p>
+              <h2>Notes and editor</h2>
+            </div>
+            <button class="panel-toggle ghost" type="button" data-toggle-panel aria-expanded="true" aria-controls="panel-workspace">Collapse</button>
+          </div>
+          <div class="panel-body" id="panel-workspace">
+            <div class="workspace-layout">
+              <div id="packsList" class="workspace-notes"></div>
+              <div id="editorPanel" class="editor-panel hidden">
+                <div class="editor-head">
+                  <div>
+                    <p class="eyebrow">Editor</p>
+                    <h3 id="editorTitle">No job selected</h3>
+                    <p id="editorMeta" class="subtle">Choose a job from Queue to edit bridge copy and scenes.</p>
+                  </div>
+                  <div class="actions-inline">
+                    <button id="editorSeedBtn" class="ghost" type="button">Seed ad draft</button>
+                    <button id="editorAddSceneBtn" class="ghost" type="button">Add scene</button>
+                    <button id="editorSaveBtn" class="primary" type="button">Save draft</button>
+                    <button id="editorRenderBtn" class="primary" type="button">Render soft ad</button>
+                  </div>
+                </div>
+                <p id="editorStatus" class="subtle">No draft loaded.</p>
+                <div class="editor-tools">
+                  <button id="captureProductUrlBtn" class="ghost" type="button">Capture product URL</button>
+                  <button id="clipProductUrlBtn" class="ghost" type="button">Clip product URL</button>
+                </div>
+                <div id="editorBridgeCard" class="editor-bridge hidden"></div>
+                <div id="editorAssetsList" class="editor-assets empty-state">
+                  <p>No editor assets yet.</p>
+                </div>
+                <div id="editorScenesList" class="editor-scenes empty-state">
+                  <p>No scenes yet. Add one to start editing.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <template id="videoCardTemplate">
+      <article class="video-card">
+        <div class="video-meta">
+          <label class="video-toggle">
+            <input type="checkbox" />
+            <span class="video-title"></span>
+          </label>
+          <p class="subtle video-subline"></p>
+          <div class="video-badges"></div>
+          <div class="video-card-actions"></div>
+        </div>
+      </article>
+    </template>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

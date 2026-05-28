@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fix Segments · Codex Video</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/fix.css" />
+  </head>
+  <body class="editor-page">
+    <div class="editor-shell">
+      <header class="editor-page-head">
+        <div class="editor-page-copy">
+          <p class="eyebrow">Manual Fix</p>
+          <h1 id="pageTitle">Loading…</h1>
+          <p id="pageMeta" class="subtle">在时间轴上拖选有问题的片段，提交后 AI 只重新处理这几秒。</p>
+        </div>
+        <div class="editor-page-actions">
+          <a class="ghost" href="/">Back</a>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#aaa;cursor:pointer;">
+            <input type="checkbox" id="forceRecomposeChk" style="accent-color:#0066ff;">
+            强制重合成
+          </label>
+          <button id="submitBtn" class="primary" type="button" disabled>提交修复</button>
+        </div>
+      </header>
+
+      <main class="fix-main">
+        <!-- Left: video player -->
+        <section class="fix-player-panel panel">
+          <div class="panel-head"><h2>视频预览</h2></div>
+          <div class="fix-player-wrap">
+            <video id="fixVideo" controls playsinline></video>
+          </div>
+          <div class="fix-time-display">
+            <span id="currentTimeLabel">0.00s</span>
+            <span class="fix-time-sep">/</span>
+            <span id="durationLabel">—</span>
+          </div>
+        </section>
+
+        <!-- Right: timeline + segments -->
+        <div class="fix-right-col">
+          <!-- Timeline -->
+          <section class="fix-timeline-panel panel">
+            <div class="panel-head">
+              <h2>时间轴标注</h2>
+              <p class="subtle">拖选要修复的区间（可标多个）</p>
+            </div>
+            <div class="fix-timeline-wrap">
+              <canvas id="timelineCanvas"></canvas>
+              <div id="timelineTooltip" class="fix-tooltip hidden"></div>
+            </div>
+          </section>
+
+          <!-- Marked segments list -->
+          <section class="fix-segments-panel panel">
+            <div class="panel-head">
+              <h2>问题列表</h2>
+              <button id="addSegmentBtn" class="ghost" type="button" style="font-size:12px;padding:4px 10px;">+ 手动添加</button>
+            </div>
+            <div id="segmentsList" class="fix-segments-list">
+              <p class="subtle" id="noSegmentsHint">还没有标注任何问题段。在时间轴上拖选，或点击「手动添加」。</p>
+            </div>
+          </section>
+
+          <!-- Status / result -->
+          <section id="fixStatusPanel" class="fix-status-panel panel hidden">
+            <div class="panel-head"><h2>修复进度</h2></div>
+            <div id="fixStatusBody" class="fix-status-body"></div>
+          </section>
+        </div>
+      </main>
+    </div>
+    <script src="/static/fix.js"></script>
+  </body>
+</html>

@@ -1,0 +1,296 @@
+[
+  {
+    "frame_id": "frame_01",
+    "has_material": true,
+    "bbox": [
+      60,
+      195,
+      600,
+      453
+    ],
+    "t_sec": 0
+  },
+  {
+    "frame_id": "frame_02",
+    "has_material": true,
+    "bbox": [
+      64,
+      142,
+      592,
+      504
+    ],
+    "t_sec": 1
+  },
+  {
+    "frame_id": "frame_03",
+    "has_material": true,
+    "bbox": [
+      60,
+      220,
+      600,
+      506
+    ],
+    "t_sec": 2
+  },
+  {
+    "frame_id": "frame_04",
+    "has_material": true,
+    "bbox": [
+      61,
+      195,
+      597,
+      711
+    ],
+    "t_sec": 3
+  },
+  {
+    "frame_id": "frame_05",
+    "has_material": true,
+    "bbox": [
+      170,
+      220,
+      540,
+      790
+    ],
+    "t_sec": 4
+  },
+  {
+    "frame_id": "frame_06",
+    "has_material": true,
+    "bbox": [
+      170,
+      220,
+      550,
+      790
+    ],
+    "t_sec": 5
+  },
+  {
+    "frame_id": "frame_07",
+    "has_material": true,
+    "bbox": [
+      50,
+      130,
+      620,
+      510
+    ],
+    "t_sec": 6
+  },
+  {
+    "frame_id": "frame_08",
+    "has_material": true,
+    "bbox": [
+      376,
+      352,
+      252,
+      544
+    ],
+    "t_sec": 7
+  },
+  {
+    "frame_id": "frame_09",
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      800
+    ],
+    "t_sec": 8
+  },
+  {
+    "frame_id": "frame_10",
+    "has_material": true,
+    "bbox": [
+      376,
+      238,
+      300,
+      350
+    ],
+    "t_sec": 9
+  },
+  {
+    "frame_id": "frame_11",
+    "has_material": true,
+    "bbox": [
+      120,
+      120,
+      480,
+      720
+    ],
+    "t_sec": 10
+  },
+  {
+    "frame_id": "frame_12",
+    "has_material": false,
+    "bbox": null,
+    "t_sec": 11
+  },
+  {
+    "frame_id": "frame_13",
+    "has_material": true,
+    "bbox": [
+      200,
+      312,
+      600,
+      688
+    ],
+    "t_sec": 12
+  },
+  {
+    "frame_id": "frame_14",
+    "has_material": true,
+    "bbox": [
+      332,
+      226,
+      532,
+      744
+    ],
+    "t_sec": 13
+  },
+  {
+    "frame_id": "frame_15",
+    "has_material": true,
+    "bbox": [
+      166,
+      160,
+      554,
+      366
+    ],
+    "t_sec": 14
+  },
+  {
+    "frame_id": "frame_16",
+    "has_material": true,
+    "bbox": [
+      332,
+      320,
+      484,
+      732
+    ],
+    "t_sec": 15
+  },
+  {
+    "frame_id": "frame_17",
+    "has_material": false,
+    "bbox": null,
+    "t_sec": 16
+  },
+  {
+    "frame_id": "frame_18",
+    "has_material": false,
+    "bbox": null,
+    "t_sec": 17
+  },
+  {
+    "frame_id": "frame_19",
+    "has_material": true,
+    "bbox": [
+      358,
+      266,
+      504,
+      632
+    ],
+    "t_sec": 18
+  },
+  {
+    "frame_id": "frame_20",
+    "has_material": true,
+    "bbox": [
+      290,
+      186,
+      430,
+      834
+    ],
+    "t_sec": 19
+  },
+  {
+    "frame_id": "frame_21",
+    "has_material": true,
+    "bbox": [
+      290,
+      188,
+      428,
+      640
+    ],
+    "t_sec": 20
+  },
+  {
+    "frame_id": "frame_22",
+    "has_material": true,
+    "bbox": [
+      290,
+      186,
+      410,
+      372
+    ],
+    "t_sec": 21
+  },
+  {
+    "frame_id": "frame_23",
+    "has_material": false,
+    "bbox": null,
+    "t_sec": 22
+  },
+  {
+    "frame_id": "frame_24",
+    "has_material": true,
+    "bbox": [
+      200,
+      310,
+      520,
+      680
+    ],
+    "t_sec": 23
+  },
+  {
+    "frame_id": "frame_25",
+    "has_material": true,
+    "bbox": [
+      196,
+      316,
+      508,
+      684
+    ],
+    "t_sec": 24
+  },
+  {
+    "frame_id": "frame_26",
+    "has_material": true,
+    "bbox": [
+      144,
+      112,
+      576,
+      888
+    ],
+    "t_sec": 25
+  },
+  {
+    "frame_id": "frame_27",
+    "has_material": true,
+    "bbox": [
+      146,
+      112,
+      554,
+      880
+    ],
+    "t_sec": 26
+  },
+  {
+    "frame_id": "frame_28",
+    "has_material": true,
+    "bbox": [
+      146,
+      110,
+      574,
+      850
+    ],
+    "t_sec": 27
+  },
+  {
+    "frame_id": "frame_29",
+    "has_material": false,
+    "bbox": null,
+    "t_sec": 28
+  }
+]

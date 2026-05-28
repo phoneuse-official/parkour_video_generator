@@ -1,0 +1,42 @@
+{
+  "name": "proven-video-main-route",
+  "version": "1.1",
+  "root": "/Users/jfg/Desktop/final2/vendor/proven-video",
+  "launch_status": "frozen_for_release",
+  "known_issues_doc": "/Users/jfg/Desktop/final2/vendor/proven-video/V1_0_LAUNCH_NOTES.md",
+  "official_route": [
+    "negative_profile",
+    "single_director_plan",
+    "deterministic_smoothing",
+    "final_render",
+    "final_qa_gate",
+    "finalize_after_gate"
+  ],
+  "scripts": {
+    "v1_precise_extract": "/Users/jfg/Desktop/final2/vendor/proven-video/run_v1_precise_pipeline.py",
+    "v2_precise_extract_experimental": "/Users/jfg/Desktop/final2/vendor/proven-video/run_v2_precise_pipeline.py",
+    "wrapper_entry": "/Users/jfg/Desktop/final2/vendor/proven-video/run_proven_pipeline.py",
+    "finalize": "/Users/jfg/Desktop/final2/backend/codex-video/run_post_extract_finalize.py"
+  },
+  "director_defaults": {
+    "mode": "single",
+    "planner_temperature": 0.3,
+    "planning_mode": "segmented",
+    "sample_every_sec": 1.0,
+    "clip_radius_sec": 0.9,
+    "max_workers": 4
+  },
+  "rules": {
+    "director_output_is_final_geometry": true,
+    "deterministic_smoothing_enabled": true,
+    "execution_must_not_semantically_reinterpret_geometry": true,
+    "require_final_qa_pass": true,
+    "v2_is_experimental": true
+  },
+  "release_policy": {
+    "default_launch_path": "v1_precise_extract_then_finalize",
+    "release_gate": "final_qa_pass",
+    "publish_when_gate_fails": false,
+    "main_pipeline_integration": "post_optimization_only"
+  }
+}

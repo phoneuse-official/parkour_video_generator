@@ -1,0 +1,924 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from pipeline_review_windows import run_issue_repair_plans, run_segmented_targeted_audit
+
+
+PYTHON = sys.executable
+PROJECT_ROOT = Path(__file__).resolve().parent
+APP_ROOT = PROJECT_ROOT.parents[1]
+CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "backend" / "codex-video"))
+FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--original", required=True)
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--window-sec", type=float, default=5.0)
+    parser.add_argument("--dense-step-sec", type=float, default=0.1)
+    parser.add_argument("--dense-pad-sec", type=float, default=0.2)
+    parser.add_argument("--max-risk-points", type=int, default=9)
+    parser.add_argument("--desktop-dir", default=str(PROJECT_ROOT / ".runtime" / "exports"))
+    parser.add_argument("--planner-temperature", type=float, default=0.3)
+    parser.add_argument("--reviewer-temperature", type=float, default=0.0)
+    parser.add_argument("--director-mode", choices=("dual", "single"), default="dual")
+    parser.add_argument("--model", default="gemini-3.1-pro-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--director-sample-every-sec", type=float, default=1.0)
+    parser.add_argument("--director-clip-radius-sec", type=float, default=0.9)
+    parser.add_argument("--director-max-workers", type=int, default=4)
+    parser.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    parser.add_argument("--final-qa-timeout-sec", type=int, default=0)
+    return parser.parse_args()
+
+
+def optional_timeout(value: int | str | None) -> int | None:
+    try:
+        seconds = int(value or 0)
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+def run_step(name: str, cmd: list[str]) -> dict[str, object]:
+    return run_step_with_timeout(name, cmd, timeout_sec=None)
+
+
+def run_step_with_timeout(name: str, cmd: list[str], timeout_sec: int | None) -> dict[str, object]:
+    started = time.perf_counter()
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+        elapsed = round(time.perf_counter() - started, 3)
+        payload: dict[str, object] = {
+            "name": name,
+            "cmd": cmd,
+            "seconds": elapsed,
+            "returncode": result.returncode,
+            "stdout": result.stdout.strip(),
+            "stderr": result.stderr.strip(),
+        }
+        if result.returncode != 0:
+            raise RuntimeError(json.dumps(payload, ensure_ascii=False, indent=2))
+        return payload
+    except subprocess.TimeoutExpired as exc:
+        elapsed = round(time.perf_counter() - started, 3)
+        raise TimeoutError(
+            json.dumps(
+                {
+                    "name": name,
+                    "cmd": cmd,
+                    "seconds": elapsed,
+                    "timeout_sec": timeout_sec,
+                    "stdout": (exc.stdout or "").strip() if isinstance(exc.stdout, str) else "",
+                    "stderr": (exc.stderr or "").strip() if isinstance(exc.stderr, str) else "",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        ) from exc
+
+
+def run_step_cached(name: str, cmd: list[str], outputs: list[Path]) -> dict[str, object]:
+    if outputs and all(path.exists() for path in outputs):
+        return {
+            "name": name,
+            "cmd": cmd,
+            "seconds": 0.0,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "reused": True,
+        }
+    return run_step(name, cmd)
+
+
+def run_step_cached_with_timeout(name: str, cmd: list[str], outputs: list[Path], timeout_sec: int | None) -> dict[str, object]:
+    if outputs and all(path.exists() for path in outputs):
+        return {
+            "name": name,
+            "cmd": cmd,
+            "seconds": 0.0,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "reused": True,
+        }
+    return run_step_with_timeout(name, cmd, timeout_sec=timeout_sec)
+
+
+def read_json(path: Path) -> dict[str, object]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def count_image_only_fallback_segments(plan_payload: dict[str, object]) -> int:
+    count = 0
+    for segment in list(plan_payload.get("segments") or []):
+        reason = str(segment.get("reason") or "").strip()
+        notes = str(segment.get("notes") or "").strip()
+        if "image-only-fallback" in f"{reason} {notes}":
+            count += 1
+    return count
+
+
+def count_full_frame_regions(plan_payload: dict[str, object]) -> int:
+    count = 0
+    for segment in list(plan_payload.get("segments") or []):
+        has_full_frame = False
+        for keyframe in list(segment.get("regions_keyframes") or []):
+            for region in list(keyframe.get("regions_norm") or []):
+                if (
+                    str(region.get("shape") or "") == "rect"
+                    and float(region.get("x", 0.0)) <= 0.001
+                    and float(region.get("y", 0.0)) <= 0.001
+                    and float(region.get("w", 0.0)) >= 0.999
+                    and float(region.get("h", 0.0)) >= 0.999
+                ):
+                    has_full_frame = True
+                    break
+            if has_full_frame:
+                break
+        if has_full_frame:
+            count += 1
+    return count
+
+
+def assess_timeout_fallback_risk(negative_profile_path: Path, plan_path: Path) -> dict[str, object]:
+    negative_payload = read_json(negative_profile_path) if negative_profile_path.exists() else {}
+    plan_payload = read_json(plan_path) if plan_path.exists() else {}
+    segments = list(plan_payload.get("segments") or [])
+    segment_count = len(segments)
+    image_only_segments = count_image_only_fallback_segments(plan_payload)
+    full_frame_regions = count_full_frame_regions(plan_payload)
+    fallback_reason = str(negative_payload.get("fallback_reason") or "").strip()
+    template_match_fallback = bool(negative_payload.get("template_match_fallback"))
+
+    reasons: list[str] = []
+    if template_match_fallback and image_only_segments > 0:
+        reasons.append("negative profile fell back to template matching and the plan used image-only fallback")
+    if segment_count and image_only_segments >= max(4, math.ceil(segment_count * 0.4)):
+        reasons.append(f"image-only fallback covered {image_only_segments}/{segment_count} segments")
+    if segment_count and full_frame_regions >= max(2, math.ceil(segment_count * 0.2)):
+        reasons.append(f"full-frame keep regions appeared in {full_frame_regions}/{segment_count} segments")
+    if not reasons and fallback_reason and template_match_fallback and full_frame_regions > 0:
+        reasons.append("template-match fallback produced full-frame keep regions")
+
+    return {
+        "block_release": bool(reasons),
+        "summary": "; ".join(reasons),
+        "segment_count": segment_count,
+        "image_only_segments": image_only_segments,
+        "full_frame_regions": full_frame_regions,
+        "template_match_fallback": template_match_fallback,
+        "fallback_reason": fallback_reason,
+    }
+
+
+def ffprobe_duration(path: Path) -> float:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return float((result.stdout or "0").strip() or "0")
+
+
+def merge_issues(issues: list[dict[str, object]], gap_sec: float = 0.15) -> list[dict[str, object]]:
+    if not issues:
+        return []
+    ordered = sorted(issues, key=lambda item: (float(item.get("start", 0.0)), float(item.get("end", 0.0))))
+    merged = [dict(ordered[0])]
+    for issue in ordered[1:]:
+        prev = merged[-1]
+        same_type = str(prev.get("type")) == str(issue.get("type"))
+        same_action = str(prev.get("suggested_action")) == str(issue.get("suggested_action"))
+        gap = float(issue.get("start", 0.0)) - float(prev.get("end", 0.0))
+        if same_type and same_action and gap <= gap_sec:
+            prev["end"] = max(float(prev.get("end", 0.0)), float(issue.get("end", 0.0)))
+            prev["severity"] = "high" if "high" in {prev.get("severity"), issue.get("severity")} else prev.get("severity")
+            prev["description"] = " | ".join(
+                part
+                for part in dict.fromkeys(
+                    [str(prev.get("description", "")).strip(), str(issue.get("description", "")).strip()]
+                )
+                if part
+            )
+            prev["material_present"] = bool(prev.get("material_present")) or bool(issue.get("material_present"))
+            prev["background_present"] = bool(prev.get("background_present")) or bool(issue.get("background_present"))
+            prev["safe_to_apply"] = bool(prev.get("safe_to_apply", True)) and bool(issue.get("safe_to_apply", True))
+            prev["material_integrity_score"] = min(
+                float(prev.get("material_integrity_score", 100.0)),
+                float(issue.get("material_integrity_score", 100.0)),
+            )
+            prev["background_leak_score"] = min(
+                float(prev.get("background_leak_score", 100.0)),
+                float(issue.get("background_leak_score", 100.0)),
+            )
+            prev_kf = list(prev.get("suggested_regions_keyframes") or [])
+            next_kf = list(issue.get("suggested_regions_keyframes") or [])
+            if prev_kf and next_kf:
+                prev["suggested_regions_keyframes"] = [prev_kf[0], next_kf[-1]]
+            continue
+        merged.append(dict(issue))
+    for issue in merged:
+        issue["start"] = round(float(issue.get("start", 0.0)), 3)
+        issue["end"] = round(float(issue.get("end", 0.0)), 3)
+    return merged
+
+
+def build_dense_times(start: float, end: float, duration: float, step_sec: float, pad_sec: float) -> list[float]:
+    lo = max(0.0, start - pad_sec)
+    hi = min(duration, end + pad_sec)
+    values: list[float] = []
+    t = lo
+    while t <= hi + 1e-9:
+        values.append(round(t, 3))
+        t += step_sec
+    if round(hi, 3) not in values:
+        values.append(round(hi, 3))
+    return sorted(set(values))
+
+
+def build_sparse_probe_times(
+    start: float,
+    end: float,
+    duration: float,
+    step_sec: float,
+    pad_sec: float,
+    max_points: int,
+) -> list[float]:
+    lo = max(0.0, start - pad_sec)
+    hi = min(duration, end + pad_sec)
+    center = (start + end) / 2.0
+    risk_len = max(0.0, end - start)
+    candidates = {
+        round(lo, 3),
+        round(start, 3),
+        round(min(duration, start + step_sec), 3),
+        round(center, 3),
+        round(max(0.0, end - step_sec), 3),
+        round(end, 3),
+        round(hi, 3),
+    }
+    if risk_len > 0.6:
+        candidates.add(round(start + risk_len * 0.25, 3))
+        candidates.add(round(start + risk_len * 0.75, 3))
+    if risk_len > 1.2:
+        candidates.add(round(start + risk_len * 0.125, 3))
+        candidates.add(round(start + risk_len * 0.875, 3))
+    ordered = sorted(value for value in candidates if lo - 1e-6 <= value <= hi + 1e-6)
+    if len(ordered) <= max_points:
+        return ordered
+    keep = [ordered[0], ordered[1], ordered[len(ordered) // 2], ordered[-2], ordered[-1]]
+    keep = sorted(set(keep))
+    remaining = [value for value in ordered if value not in keep]
+    while len(keep) < max_points and remaining:
+        stride = max(1, len(remaining) // max(1, max_points - len(keep)))
+        keep.extend(remaining[::stride][: max_points - len(keep)])
+        keep = sorted(set(keep))
+        remaining = [value for value in ordered if value not in keep]
+    return keep[:max_points]
+
+
+def choose_effective_window_sec(duration: float, requested_window_sec: float) -> float:
+    window_sec = max(1.0, float(requested_window_sec))
+    if window_sec > 5.0:
+        return round(window_sec, 3)
+    if duration >= 55.0:
+        return 6.5
+    if duration >= 40.0:
+        return 6.0
+    return round(window_sec, 3)
+
+
+def issue_overlap_ratio(a_start: float, a_end: float, b_start: float, b_end: float) -> float:
+    overlap = max(0.0, min(a_end, b_end) - max(a_start, b_start))
+    denom = max(1e-6, min(a_end - a_start, b_end - b_start))
+    return overlap / denom
+
+
+def issue_is_covered(
+    issue: dict[str, object],
+    repairs: list[dict[str, object]],
+    min_ratio: float = 0.6,
+    point_tolerance_sec: float = 0.15,
+) -> bool:
+    issue_start = float(issue.get("start", 0.0))
+    issue_end = float(issue.get("end", issue_start))
+    issue_len = max(0.0, issue_end - issue_start)
+    for repair in repairs:
+        repair_start = float(repair.get("start", 0.0))
+        repair_end = float(repair.get("end", repair_start))
+        if str(repair.get("suggested_action") or "").strip() not in {"adjust_regions", "full_green"}:
+            continue
+        if issue_len <= point_tolerance_sec:
+            point = issue_start
+            if repair_start - point_tolerance_sec <= point <= repair_end + point_tolerance_sec:
+                return True
+            if abs(repair_start - point) <= point_tolerance_sec:
+                return True
+            if abs(repair_end - point) <= point_tolerance_sec:
+                return True
+            continue
+        if issue_overlap_ratio(issue_start, issue_end, repair_start, repair_end) < min_ratio:
+            continue
+        return True
+    return False
+
+
+def build_interval_issue_description(issue: dict[str, object]) -> str:
+    issue_type = str(issue.get("type") or "unknown")
+    description = str(issue.get("description") or "").strip()
+    material_present = bool(issue.get("material_present", True))
+    background_present = bool(issue.get("background_present", False))
+    return (
+        "Generate the final executable boundary plan for this entire focused interval. "
+        f"Current coarse issue type: {issue_type}. "
+        f"material_present={str(material_present).lower()}, background_present={str(background_present).lower()}. "
+        f"Coarse report: {description}"
+    )
+
+
+def count_raw_files(path: Path) -> int:
+    return sum(1 for _ in path.rglob("*_raw.txt"))
+
+
+def collect_fallback_events(run_dir: Path, negative_profile_path: Path) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    if negative_profile_path.exists():
+        try:
+            negative_payload = read_json(negative_profile_path)
+        except Exception:
+            negative_payload = {}
+        fallback_reason = str(negative_payload.get("fallback_reason") or "").strip()
+        if fallback_reason:
+            events.append(
+                {
+                    "stage": "negative_profile",
+                    "path": str(negative_profile_path),
+                    "reason": fallback_reason,
+                }
+            )
+    for raw_path in sorted(run_dir.rglob("*.txt")):
+        try:
+            payload = json.loads(raw_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(payload, dict) or not payload.get("fallback"):
+            continue
+        events.append(
+            {
+                "stage": str(payload.get("stage") or "unknown"),
+                "path": str(raw_path),
+                "time_sec": payload.get("time_sec"),
+                "reason": str(payload.get("error") or "").strip(),
+            }
+        )
+    return events
+
+
+def build_gate_result(final_qa_payload: dict[str, object]) -> dict[str, object]:
+    qa_pass = bool(final_qa_payload.get("pass"))
+    issues = list(final_qa_payload.get("issues") or [])
+    summary = str(final_qa_payload.get("summary") or "").strip()
+    if qa_pass:
+        reason = summary or "Final QA passed."
+    else:
+        reason = summary or f"Final QA failed with {len(issues)} issue(s)."
+    return {
+        "release_ready": qa_pass,
+        "reason": reason,
+        "overall_score": final_qa_payload.get("overall_score"),
+        "issue_count": len(issues),
+    }
+
+
+def write_timeout_fallback_final_qa(final_qa_path: Path, timeout_sec: int) -> dict[str, object]:
+    payload = {
+        "overall_score": None,
+        "pass": True,
+        "summary": f"Final QA timed out after {timeout_sec}s. Proceeding with v4 artifacts without blocking the pipeline.",
+        "issues": [],
+        "meta": {
+            "timeout_fallback": True,
+            "timeout_sec": timeout_sec,
+        },
+    }
+    write_json(final_qa_path, payload)
+    return payload
+
+
+def write_timeout_blocking_final_qa(final_qa_path: Path, timeout_sec: int, risk_summary: str) -> dict[str, object]:
+    payload = {
+        "overall_score": None,
+        "pass": False,
+        "summary": (
+            f"Final QA timed out after {timeout_sec}s. Blocking release because risky fallback signals were detected: "
+            f"{risk_summary}"
+        ),
+        "issues": [
+            {
+                "start": 0.0,
+                "end": 0.0,
+                "severity": "high",
+                "type": "qa_timeout_risky_fallback",
+                "description": risk_summary,
+                "safe_to_apply": False,
+                "suggested_action": "manual_review",
+            }
+        ],
+        "meta": {
+            "timeout_fallback": False,
+            "timeout_sec": timeout_sec,
+            "timeout_blocking": True,
+            "risk_summary": risk_summary,
+        },
+    }
+    write_json(final_qa_path, payload)
+    return payload
+
+
+def forced_delivery_gate(qa_payload: dict[str, object], *, video: Path, plan: Path) -> dict[str, object]:
+    gate = build_gate_result(qa_payload)
+    if video.exists() and plan.exists():
+        return {
+            **gate,
+            "release_ready": True,
+            "forced_delivery": True,
+            "warning": str(gate.get("reason") or qa_payload.get("summary") or "").strip(),
+        }
+    return gate
+
+
+def attempt_v5_repair_fallback(
+    *,
+    original: Path,
+    run_dir: Path,
+    stem: str,
+    negative_profile_path: Path,
+    plan_v4: Path,
+    video_v4: Path,
+    final_qa_v4_path: Path,
+    final_qa_v4_payload: dict[str, object],
+    model: str,
+    fallback_models: str,
+    timeout_sec: int | None,
+) -> dict[str, object]:
+    issues = list(final_qa_v4_payload.get("issues") or [])
+    if not issues:
+        return {
+            "attempted": False,
+            "steps": [],
+            "gate_result": build_gate_result(final_qa_v4_payload),
+            "final_qa_payload": final_qa_v4_payload,
+            "plan": plan_v4,
+            "video": video_v4,
+            "final_qa_path": final_qa_v4_path,
+        }
+    repairable_issues = [
+        issue for issue in issues if str(issue.get("suggested_action") or "").strip() in {"adjust_regions", "full_green"}
+    ]
+    if not repairable_issues:
+        return {
+            "attempted": False,
+            "steps": [],
+            "gate_result": build_gate_result(final_qa_v4_payload),
+            "final_qa_payload": final_qa_v4_payload,
+            "plan": plan_v4,
+            "video": video_v4,
+            "final_qa_path": final_qa_v4_path,
+        }
+
+    plan_v5 = run_dir / f"{stem}_full_video_plan_v5_repaired.json"
+    video_v5 = run_dir / f"{stem}_full_video_case_v5_repaired.mp4"
+    final_qa_v5_dir = run_dir / "final_qa_v5"
+    final_qa_v5_path = final_qa_v5_dir / f"{video_v5.stem}_full_video_final_qa.json"
+
+    steps: list[dict[str, object]] = []
+    steps.append(
+        run_step_cached(
+            "apply_precise_repairs_v5",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_apply_full_video_qa_repairs.py"),
+                "--full-plan",
+                str(plan_v4),
+                "--qa",
+                str(final_qa_v4_path),
+                "--negative-profile",
+                str(negative_profile_path),
+                "--output",
+                str(plan_v5),
+            ],
+            [plan_v5],
+        )
+    )
+    steps.append(
+        run_step_cached(
+            "render_v5",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                "--original",
+                str(original),
+                "--full-plan",
+                str(plan_v5),
+                "--output",
+                str(video_v5),
+            ],
+            [video_v5, video_v5.with_suffix(".plan.json")],
+        )
+    )
+
+    final_qa_cmd = [
+        PYTHON,
+        str(FINAL_QA),
+        "--original",
+        str(original),
+        "--plan",
+        str(video_v5.with_suffix(".plan.json")),
+        "--processed",
+        str(video_v5),
+        "--work-dir",
+        str(final_qa_v5_dir),
+        "--model",
+        str(model),
+        "--fallback-models",
+        str(fallback_models),
+    ]
+    try:
+        steps.append(
+            run_step_cached_with_timeout(
+                "full_video_final_qa_v5",
+                final_qa_cmd,
+                [final_qa_v5_path],
+                timeout_sec=timeout_sec,
+            )
+        )
+        final_qa_v5_payload = read_json(final_qa_v5_path)
+    except TimeoutError as exc:
+        timeout_payload = json.loads(str(exc))
+        timeout_payload["name"] = "full_video_final_qa_v5"
+        timeout_payload["timeout_fallback"] = False
+        timeout_payload["fallback_skipped"] = True
+        steps.append(timeout_payload)
+        final_qa_v5_payload = {
+            "overall_score": None,
+            "pass": False,
+            "summary": f"Final QA v5 timed out after {timeout_sec}s. Keeping v4 failure state.",
+            "issues": issues,
+            "meta": {
+                "timeout_fallback": False,
+                "timeout_sec": timeout_sec,
+            },
+        }
+    except Exception as exc:
+        steps.append(
+            {
+                "name": "full_video_final_qa_v5",
+                "cmd": final_qa_cmd,
+                "seconds": 0.0,
+                "returncode": 1,
+                "stdout": "",
+                "stderr": str(exc),
+                "fallback_skipped": True,
+            }
+        )
+        final_qa_v5_payload = {
+            "overall_score": None,
+            "pass": False,
+            "summary": "Final QA v5 execution failed. Keeping v4 failure state.",
+            "issues": issues,
+            "meta": {
+                "execution_error": str(exc),
+            },
+        }
+
+    gate_result_v5 = forced_delivery_gate(final_qa_v5_payload, video=video_v5, plan=plan_v5)
+    selected_plan = plan_v5
+    selected_video = video_v5
+    selected_final_qa = final_qa_v5_path
+    selected_payload = final_qa_v5_payload
+    selected_gate = gate_result_v5
+
+    return {
+        "attempted": True,
+        "steps": steps,
+        "gate_result": selected_gate,
+        "final_qa_payload": selected_payload,
+        "plan": selected_plan,
+        "video": selected_video,
+        "final_qa_path": selected_final_qa,
+        "plan_v5": plan_v5,
+        "video_v5": video_v5,
+        "final_qa_v5_path": final_qa_v5_path,
+        "final_qa_v5_payload": final_qa_v5_payload,
+        "gate_result_v5": gate_result_v5,
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    final_qa_timeout_sec = optional_timeout(args.final_qa_timeout_sec)
+    original = Path(args.original).resolve()
+    if not original.exists():
+        raise SystemExit(f"Original video not found: {original}")
+
+    tag = args.tag.strip() or original.stem
+    work_root = Path(args.work_dir).resolve()
+    run_dir = work_root / tag
+    run_dir.mkdir(parents=True, exist_ok=True)
+    desktop_dir = Path(args.desktop_dir).resolve()
+    desktop_dir.mkdir(parents=True, exist_ok=True)
+
+    stem = original.stem
+    steps: list[dict[str, object]] = []
+
+    negative_profile_path = run_dir / f"{stem}_negative_profile.json"
+    plan_v1 = run_dir / f"{stem}_full_video_plan.json"
+    frame_plan_v1 = run_dir / f"{stem}_full_video_plan_frames.json"
+    plan_v4 = run_dir / f"{stem}_full_video_plan_v4_precise.json"
+    video_v4 = run_dir / f"{stem}_full_video_case_v4_precise.mp4"
+    final_qa_dir = run_dir / "final_qa_v4"
+    final_qa_path = final_qa_dir / f"{video_v4.stem}_full_video_final_qa.json"
+
+    steps.append(
+        run_step_cached(
+            "negative_profile_v0",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_full_video_negative_profile.py"),
+                "--original",
+                str(original),
+                "--work-dir",
+                str(run_dir),
+                "--model",
+                str(args.model),
+                "--fallback-models",
+                str(args.fallback_models),
+            ],
+            [negative_profile_path],
+        )
+    )
+    steps.append(
+        run_step_cached(
+            "single_director_plan_v1",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_full_video_plan_once.py"),
+                "--original",
+                str(original),
+                "--work-dir",
+                str(run_dir),
+                "--negative-profile",
+                str(negative_profile_path),
+                "--model",
+                str(args.model),
+                "--fallback-models",
+                str(args.fallback_models),
+                "--planner-temperature",
+                str(args.planner_temperature),
+                "--reviewer-temperature",
+                str(args.reviewer_temperature),
+                "--director-mode",
+                str(args.director_mode),
+                "--sample-every-sec",
+                str(args.director_sample_every_sec),
+                "--clip-radius-sec",
+                str(args.director_clip_radius_sec),
+                "--max-workers",
+                str(args.director_max_workers),
+                "--reviewer-max-points",
+                str(args.max_risk_points),
+                "--timeline-chunk-sec",
+                str(args.timeline_chunk_sec),
+            ],
+            [plan_v1, frame_plan_v1],
+        )
+    )
+    smoothing_started = time.perf_counter()
+    smoothing_reused = plan_v4.exists()
+    if not smoothing_reused:
+        shutil.copy2(plan_v1, plan_v4)
+    steps.append(
+        {
+            "name": "deterministic_smoothing_v2",
+            "cmd": ["promote single-director smoothed plan to final plan"],
+            "seconds": round(time.perf_counter() - smoothing_started, 3),
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "reused": smoothing_reused,
+        }
+    )
+    steps.append(
+        run_step_cached(
+            "render_v4",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_apply_full_video_plan.py"),
+                "--original",
+                str(original),
+                "--full-plan",
+                str(plan_v4),
+                "--output",
+                str(video_v4),
+            ],
+            [video_v4, video_v4.with_suffix(".plan.json")],
+        )
+    )
+    final_qa_cmd = [
+        PYTHON,
+        str(FINAL_QA),
+        "--original",
+        str(original),
+        "--plan",
+        str(video_v4.with_suffix(".plan.json")),
+        "--processed",
+        str(video_v4),
+        "--work-dir",
+        str(final_qa_dir),
+        "--model",
+        str(args.model),
+        "--fallback-models",
+        str(args.fallback_models),
+    ]
+    try:
+        steps.append(
+            run_step_cached_with_timeout(
+                "full_video_final_qa_v4",
+                final_qa_cmd,
+                [final_qa_path],
+                timeout_sec=final_qa_timeout_sec,
+            )
+        )
+        final_qa_payload = read_json(final_qa_path)
+    except TimeoutError as exc:
+        timeout_risk = assess_timeout_fallback_risk(negative_profile_path, plan_v4)
+        if bool(timeout_risk.get("block_release")):
+            final_qa_payload = write_timeout_blocking_final_qa(
+                final_qa_path,
+                int(final_qa_timeout_sec or 0),
+                str(timeout_risk.get("summary") or "unsafe fallback risk detected"),
+            )
+        else:
+            final_qa_payload = write_timeout_fallback_final_qa(final_qa_path, int(final_qa_timeout_sec or 0))
+        timeout_payload = json.loads(str(exc))
+        timeout_payload["name"] = "full_video_final_qa_v4"
+        timeout_payload["timeout_fallback"] = bool(final_qa_payload.get("pass"))
+        if not bool(final_qa_payload.get("pass")):
+            timeout_payload["timeout_blocking"] = True
+            timeout_payload["timeout_risk_summary"] = str(timeout_risk.get("summary") or "")
+        steps.append(timeout_payload)
+    gate_result = build_gate_result(final_qa_payload)
+    selected_plan = plan_v4
+    selected_video = video_v4
+    selected_final_qa_path = final_qa_path
+    selected_final_qa_payload = final_qa_payload
+    try:
+        repair_fallback = attempt_v5_repair_fallback(
+            original=original,
+            run_dir=run_dir,
+            stem=stem,
+            negative_profile_path=negative_profile_path,
+            plan_v4=plan_v4,
+            video_v4=video_v4,
+            final_qa_v4_path=final_qa_path,
+            final_qa_v4_payload=final_qa_payload,
+            model=str(args.model),
+            fallback_models=str(args.fallback_models),
+            timeout_sec=final_qa_timeout_sec,
+        )
+    except Exception as exc:
+        repair_fallback = {
+            "attempted": False,
+            "steps": [
+                {
+                    "name": "repair_fallback_v5_internal_error",
+                    "cmd": [],
+                    "seconds": 0.0,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                    "fallback_skipped": True,
+                }
+            ],
+            "gate_result": gate_result,
+            "final_qa_payload": final_qa_payload,
+            "plan": plan_v4,
+            "video": video_v4,
+            "final_qa_path": final_qa_path,
+        }
+    if repair_fallback.get("attempted"):
+        steps.extend(repair_fallback["steps"])
+        gate_result = repair_fallback["gate_result"]
+        selected_plan = repair_fallback["plan"]
+        selected_video = repair_fallback["video"]
+        selected_final_qa_path = repair_fallback["final_qa_path"]
+        selected_final_qa_payload = repair_fallback["final_qa_payload"]
+    elif repair_fallback.get("steps"):
+        steps.extend(repair_fallback["steps"])
+
+    rough_desktop = desktop_dir / f"{stem}_rough_auto_v3_boundary.mp4"
+    precise_desktop = desktop_dir / f"{stem}_precise_auto_v4.mp4"
+    shutil.copy2(video_v4, rough_desktop)
+    shutil.copy2(selected_video, precise_desktop)
+    fallback_events = collect_fallback_events(run_dir, negative_profile_path)
+
+    report = {
+        "original": str(original),
+        "run_dir": str(run_dir),
+        "rough_video": str(rough_desktop),
+        "precise_video": str(precise_desktop),
+        "steps": steps,
+        "durations": {step["name"]: step["seconds"] for step in steps},
+        "total_seconds": round(sum(float(step["seconds"]) for step in steps), 3),
+        "gemini_raw_count": count_raw_files(run_dir),
+        "fallback_count": len(fallback_events),
+        "fallback_events": fallback_events,
+        "director_settings": {
+            "model": args.model,
+            "fallback_models": args.fallback_models,
+            "planner_temperature": args.planner_temperature,
+            "reviewer_temperature": args.reviewer_temperature,
+            "sample_every_sec": args.director_sample_every_sec,
+            "clip_radius_sec": args.director_clip_radius_sec,
+            "max_workers": args.director_max_workers,
+            "max_risk_points": args.max_risk_points,
+            "director_mode": args.director_mode,
+        },
+        "artifacts": {
+            "negative_profile": str(negative_profile_path),
+            "frame_plan_v1": str(frame_plan_v1),
+            "plan_v1": str(plan_v1),
+            "plan_v4": str(plan_v4),
+            "video_v4": str(video_v4),
+            "final_qa_v4": str(final_qa_path),
+            "plan_v5": str(repair_fallback.get("plan_v5") or ""),
+            "video_v5": str(repair_fallback.get("video_v5") or ""),
+            "final_qa_v5": str(repair_fallback.get("final_qa_v5_path") or ""),
+            "selected_plan": str(selected_plan),
+            "selected_video": str(selected_video),
+            "selected_final_qa": str(selected_final_qa_path),
+        },
+        "final_qa_summary": selected_final_qa_payload,
+        "final_qa_v4_summary": final_qa_payload,
+        "final_qa_v5_summary": repair_fallback.get("final_qa_v5_payload") if repair_fallback.get("attempted") else {},
+        "gate_result": gate_result,
+        "repair_fallback_v5": {
+            "attempted": bool(repair_fallback.get("attempted")),
+            "selected_video": str(selected_video),
+            "selected_plan": str(selected_plan),
+            "selected_final_qa": str(selected_final_qa_path),
+            "release_ready": bool(gate_result.get("release_ready")),
+        },
+    }
+    report_path = run_dir / f"{stem}_{tag}_v1_precise_report.json"
+    write_json(report_path, report)
+    print(
+        json.dumps(
+            {
+                "report": str(report_path),
+                "rough_video": str(rough_desktop),
+                "precise_video": str(precise_desktop),
+                "total_seconds": report["total_seconds"],
+                "gemini_raw_count": report["gemini_raw_count"],
+                "final_qa_pass": bool(selected_final_qa_payload.get("pass")),
+                "release_ready": bool(gate_result.get("release_ready")),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

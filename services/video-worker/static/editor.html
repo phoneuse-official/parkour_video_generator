@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Codex Video Editor</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body class="editor-page">
+    <div class="editor-shell">
+      <header class="editor-page-head">
+        <div class="editor-page-copy">
+          <p class="eyebrow">Reference Soft Ad</p>
+          <h1 id="pageTitle">Loading draft…</h1>
+          <p id="pageMeta" class="subtle">Review the draft, clean up the bridge, adjust scenes, then render the final video.</p>
+        </div>
+        <div class="editor-page-actions">
+          <a class="ghost" href="/">Back</a>
+          <button id="refreshJobBtn" class="ghost" type="button">Refresh</button>
+          <button id="saveDraftBtn" class="ghost" type="button">Save</button>
+          <button id="renderDraftBtn" class="primary" type="button">Render video</button>
+        </div>
+      </header>
+
+      <div class="editor-steps">
+        <div class="editor-step active"><span>1</span><strong>Overview</strong></div>
+        <div class="editor-step active"><span>2</span><strong>Bridge</strong></div>
+        <div class="editor-step active"><span>3</span><strong>Scenes</strong></div>
+        <div class="editor-step active"><span>4</span><strong>Media</strong></div>
+        <div class="editor-step active"><span>5</span><strong>Render</strong></div>
+      </div>
+
+      <main class="editor-stack">
+        <div class="editor-top-grid">
+        <section class="panel editor-overview-panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Step 1</p>
+              <h2>Overview</h2>
+              <p class="subtle">Confirm the source video, draft status, and product website before you edit anything.</p>
+            </div>
+            <div class="actions-inline">
+              <button id="seedDraftBtn" class="ghost" type="button">Rebuild draft</button>
+              <a id="openOutputLink" class="ghost hidden" href="#" target="_blank" rel="noreferrer">Open draft video</a>
+            </div>
+          </div>
+          <div class="panel-body editor-overview-grid">
+            <section class="editor-mini-panel">
+              <p class="eyebrow">Job</p>
+              <h3>Status</h3>
+              <p id="jobStatus" class="subtle">Loading…</p>
+              <div id="jobFacts" class="editor-facts"></div>
+            </section>
+            <section class="editor-mini-panel">
+              <p class="eyebrow">Product</p>
+              <h3>Website capture</h3>
+              <p id="productUrlLabel" class="subtle">No product URL on this job.</p>
+              <div class="actions-inline">
+                <button id="captureUrlBtn" class="ghost" type="button">Screenshot site</button>
+                <button id="clipUrlBtn" class="ghost" type="button">Record site</button>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="panel editor-bridge-panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Step 2</p>
+              <h2>Bridge and CTA</h2>
+              <p class="subtle">Make sure the reference naturally leads into your product and that the CTA is clear.</p>
+            </div>
+            <div class="actions-inline">
+              <button id="previewTailBtn" class="ghost" type="button">Preview ad tail</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div id="bridgeCard" class="editor-bridge hidden"></div>
+          </div>
+        </section>
+        </div>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Step 3</p>
+              <h2>Edit scenes</h2>
+              <p class="subtle">Each card is one scene. Directly pick the media with previews, tweak the line, and preview TTS before you render.</p>
+            </div>
+            <div class="actions-inline">
+              <button id="addSceneBtn" class="ghost" type="button">Add scene</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <p id="editorStatus" class="subtle">Loading draft…</p>
+            <div class="scene-toolbar">
+              <div class="scene-toolbar-copy">
+                <strong id="sceneFocusLabel">Editing scenes</strong>
+                <span id="sceneFocusMeta" class="subtle">Open a scene to edit script, media, and voice.</span>
+              </div>
+              <div class="actions-inline">
+                <button id="prevSceneBtn" class="ghost tiny" type="button">Previous</button>
+                <button id="nextSceneBtn" class="ghost tiny" type="button">Next</button>
+              </div>
+            </div>
+            <div class="scene-workspace">
+              <aside id="scenesList" class="scene-nav empty-state">
+                <p>No scenes yet.</p>
+              </aside>
+              <section id="sceneDetail" class="scene-detail empty-state">
+                <p>Select a scene to edit.</p>
+              </section>
+            </div>
+            <div class="actions-inline actions-bottom">
+              <button id="addSceneBtnBottom" class="ghost" type="button">Add scene</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Step 4</p>
+              <h2>Media library</h2>
+              <p class="subtle">Upload reusable ad assets here once, then keep using them across future jobs. Current scene matches stay on top.</p>
+            </div>
+            <div class="actions-inline">
+              <input id="mediaLibraryUploadInput" type="file" accept="image/*,video/*" class="hidden" />
+              <button id="uploadLibraryBtn" class="ghost" type="button">Upload media</button>
+            </div>
+          </div>
+          <div class="panel-body">
+            <div id="sceneAssetRail" class="editor-assets empty-state">
+              <p>No scene selected yet.</p>
+            </div>
+            <div id="assetsList" class="editor-assets empty-state">
+              <p>No assets yet.</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel editor-render-panel">
+          <div class="panel-head">
+            <div>
+              <p class="eyebrow">Step 5</p>
+              <h2>Save and render</h2>
+              <p class="subtle">When everything looks right, save the draft once and render the final delivery.</p>
+            </div>
+            <div class="actions-inline">
+              <button id="saveDraftBtnBottom" class="ghost" type="button">Save draft</button>
+              <button id="renderDraftBtnBottom" class="primary" type="button">Render video</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/static/editor.js" defer></script>
+  </body>
+</html>

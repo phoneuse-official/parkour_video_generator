@@ -1,0 +1,1582 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import re
+import statistics
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from material_window_refiner import bbox_to_pixels, resolve_material_window
+from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
+
+
+@dataclass
+class DetectionHit:
+    sec: float
+    score: float
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+@dataclass
+class CharacterTrack:
+    name: str
+    start: float
+    end: float
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+@dataclass
+class IdentityTemplate:
+    name: str
+    path: str
+    edge: np.ndarray
+    mask: np.ndarray | None
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--original", required=True)
+    parser.add_argument("--case-only", required=True)
+    parser.add_argument("--plan", help="Optional case-only plan JSON; when provided, composite directly from original without green intermediate")
+    parser.add_argument("--negative-profile", help="Optional negative profile JSON used to exclude template character regions during compose")
+    parser.add_argument("--overrides", help="Optional manual override JSON for case-only compositing")
+    parser.add_argument("--minecraft", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--background-start-sec", type=float, default=None)
+    parser.add_argument("--stewie-asset", required=True)
+    parser.add_argument("--peter-asset", required=True)
+    parser.add_argument("--stewie-template", required=True)
+    parser.add_argument("--peter-template", required=True)
+    parser.add_argument("--background-output", help="Optional path to save the random Minecraft clip used for compositing")
+    parser.add_argument("--debug-json", help="Optional path to save chosen timeline/debug info")
+    parser.add_argument("--speaker-track", help="Optional explicit Peter/Stewie speaker timeline JSON")
+    parser.add_argument("--subtitle-track", help="Optional subtitle/word track JSON used as a speaker-track safety fallback")
+    return parser.parse_args()
+
+
+def ffprobe_json(path: str) -> dict:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=width,height,r_frame_rate,duration",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "json",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def interpolate_bbox(a: dict[str, float], b: dict[str, float], ratio: float) -> dict[str, float]:
+    return {
+        "x": lerp(a["x"], b["x"], ratio),
+        "y": lerp(a["y"], b["y"], ratio),
+        "w": lerp(a["w"], b["w"], ratio),
+        "h": lerp(a["h"], b["h"], ratio),
+    }
+
+
+def bbox_area(bbox: dict[str, float]) -> float:
+    return max(0.0, float(bbox["w"])) * max(0.0, float(bbox["h"]))
+
+
+def bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
+    ax1 = float(a["x"])
+    ay1 = float(a["y"])
+    ax2 = ax1 + float(a["w"])
+    ay2 = ay1 + float(a["h"])
+    bx1 = float(b["x"])
+    by1 = float(b["y"])
+    bx2 = bx1 + float(b["w"])
+    by2 = by1 + float(b["h"])
+    ix1 = max(ax1, bx1)
+    iy1 = max(ay1, by1)
+    ix2 = min(ax2, bx2)
+    iy2 = min(ay2, by2)
+    iw = max(0.0, ix2 - ix1)
+    ih = max(0.0, iy2 - iy1)
+    inter = iw * ih
+    union = bbox_area(a) + bbox_area(b) - inter
+    if union <= 0.0:
+        return 0.0
+    return inter / union
+
+
+def bbox_is_release_blocking_fragment(bbox: dict[str, float] | None) -> bool:
+    if not bbox:
+        return True
+    w = max(0.0, float(bbox["w"]))
+    h = max(0.0, float(bbox["h"]))
+    area = w * h
+    if area < 0.06:
+        return True
+    if area < 0.1 and (w < 0.45 or h < 0.18):
+        return True
+    if w < 0.16 or h < 0.08:
+        return True
+    return False
+
+
+def rect_is_release_blocking_fragment(x: int, y: int, w: int, h: int, frame_width: int, frame_height: int) -> bool:
+    if w <= 0 or h <= 0 or frame_width <= 0 or frame_height <= 0:
+        return True
+    return bbox_is_release_blocking_fragment(
+        {
+            "x": max(0.0, float(x) / float(frame_width)),
+            "y": max(0.0, float(y) / float(frame_height)),
+            "w": max(0.0, float(w) / float(frame_width)),
+            "h": max(0.0, float(h) / float(frame_height)),
+        }
+    )
+
+
+def _similarity_to_outside(inside: np.ndarray, outside: np.ndarray) -> float:
+    if inside.size == 0 or outside.size == 0:
+        return 0.0
+    size = (32, 32)
+    a = cv2.resize(inside, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    b = cv2.resize(outside, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    color_delta = float(np.mean(np.abs(a - b)))
+    ag = cv2.cvtColor(a.astype(np.uint8), cv2.COLOR_BGR2GRAY)
+    bg = cv2.cvtColor(b.astype(np.uint8), cv2.COLOR_BGR2GRAY)
+    a_var = float(ag.astype(np.float32).var())
+    b_var = float(bg.astype(np.float32).var())
+    var_ratio = min(a_var, b_var) / max(a_var, b_var) if max(a_var, b_var) > 1 else 1.0
+    if color_delta < 35 and var_ratio > 0.3:
+        return 1.0
+    if color_delta < 50 and var_ratio > 0.5:
+        return 0.8
+    return 0.0
+
+
+def _is_ui_block(block: np.ndarray) -> bool:
+    if block.size == 0:
+        return False
+    gray = cv2.cvtColor(block, cv2.COLOR_BGR2GRAY)
+    dark = float((gray < 40).mean())
+    bright = float((gray > 215).mean())
+    return dark > 0.5 or bright > 0.4
+
+
+def _has_strong_ui_signal(frame: np.ndarray, x: int, y: int, w: int, h: int) -> bool:
+    crop = frame[y : y + h, x : x + w]
+    if crop.size == 0:
+        return False
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    dark = float((gray < 40).mean())
+    bright = float((gray > 215).mean())
+    if dark >= 0.60 or bright >= 0.50:
+        return True
+    if dark >= 0.30 or bright >= 0.25:
+        edges = cv2.Canny(gray, 50, 150)
+        lines = cv2.HoughLinesP(edges, 1, np.pi / 180, threshold=40, minLineLength=max(12, w // 5), maxLineGap=10)
+        if lines is not None and len(lines) >= 3:
+            return True
+    return False
+
+
+def _replace_background_edges(
+    out: np.ndarray,
+    original_frame: np.ndarray,
+    fill_frame: np.ndarray,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    block_size: int = 8,
+    max_blocks: int = 4,
+) -> np.ndarray:
+    fh, fw = out.shape[:2]
+
+    def replace_block(x0: int, y0: int, x1: int, y1: int) -> None:
+        out[y0:y1, x0:x1] = fill_frame[y0:y1, x0:x1]
+
+    for i in range(max_blocks):
+        bx = x + i * block_size
+        if bx + block_size > x + w // 3:
+            break
+        inside = original_frame[y : y + h, bx : bx + block_size]
+        ox = max(0, bx - block_size)
+        outside = original_frame[y : y + h, ox : ox + block_size]
+        if _is_ui_block(inside):
+            break
+        if _similarity_to_outside(inside, outside) >= 0.8:
+            replace_block(bx, y, bx + block_size, y + h)
+        else:
+            break
+
+    for i in range(max_blocks):
+        bx = x + w - (i + 1) * block_size
+        if bx < x + w * 2 // 3:
+            break
+        inside = original_frame[y : y + h, bx : bx + block_size]
+        ox = min(fw - block_size, bx + block_size)
+        outside = original_frame[y : y + h, ox : ox + block_size]
+        if _is_ui_block(inside):
+            break
+        if _similarity_to_outside(inside, outside) >= 0.8:
+            replace_block(bx, y, bx + block_size, y + h)
+        else:
+            break
+
+    for i in range(max_blocks):
+        by = y + i * block_size
+        if by + block_size > y + h // 3:
+            break
+        inside = original_frame[by : by + block_size, x : x + w]
+        oy = max(0, by - block_size)
+        outside = original_frame[oy : oy + block_size, x : x + w]
+        if _is_ui_block(inside):
+            break
+        if _similarity_to_outside(inside, outside) >= 0.8:
+            replace_block(x, by, x + w, by + block_size)
+        else:
+            break
+
+    for i in range(max_blocks):
+        by = y + h - (i + 1) * block_size
+        if by < y + h * 2 // 3:
+            break
+        inside = original_frame[by : by + block_size, x : x + w]
+        oy = min(fh - block_size, by + block_size)
+        outside = original_frame[oy : oy + block_size, x : x + w]
+        if _is_ui_block(inside):
+            break
+        if _similarity_to_outside(inside, outside) >= 0.8:
+            replace_block(x, by, x + w, by + block_size)
+        else:
+            break
+    return out
+
+
+def should_interpolate_bbox(a: dict[str, float], b: dict[str, float]) -> bool:
+    area_a = bbox_area(a)
+    area_b = bbox_area(b)
+    if area_a <= 0.0 or area_b <= 0.0:
+        return False
+    area_ratio = min(area_a, area_b) / max(area_a, area_b)
+    iou = bbox_iou(a, b)
+    center_ax = float(a["x"]) + float(a["w"]) / 2.0
+    center_ay = float(a["y"]) + float(a["h"]) / 2.0
+    center_bx = float(b["x"]) + float(b["w"]) / 2.0
+    center_by = float(b["y"]) + float(b["h"]) / 2.0
+    center_shift = max(abs(center_ax - center_bx), abs(center_ay - center_by))
+    return area_ratio >= 0.72 and iou >= 0.52 and center_shift <= 0.08
+
+
+def resolve_override(
+    rows: list[dict[str, object]],
+    t: float,
+) -> tuple[str, dict[str, float] | None, bool] | None:
+    matched: tuple[str, dict[str, float] | None, bool] | None = None
+    for row in rows:
+        start = float(row["start_sec"])
+        end = float(row["end_sec"])
+        if start <= t <= end:
+            action = str(row["action"])
+            bbox = row.get("bbox_norm")
+            refine = action_uses_refiner(action)
+            if is_keep_action(action):
+                action = "keep_bbox"
+            matched = (action, bbox, refine)
+    return matched
+
+
+def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[str, float] | None]:
+    if not rows:
+        return "full_green", None
+    if len(rows) == 1:
+        row = rows[0]
+        return str(row["action"]), row.get("bbox_norm")
+
+    if t <= float(rows[0]["time_sec"]):
+        row = rows[0]
+        return str(row["action"]), row.get("bbox_norm")
+    if t >= float(rows[-1]["time_sec"]):
+        row = rows[-1]
+        return str(row["action"]), row.get("bbox_norm")
+
+    for idx in range(len(rows) - 1):
+        left = rows[idx]
+        right = rows[idx + 1]
+        t0 = float(left["time_sec"])
+        t1 = float(right["time_sec"])
+        if not (t0 <= t <= t1):
+            continue
+        mid = (t0 + t1) / 2.0
+        left_action = str(left["action"])
+        right_action = str(right["action"])
+        left_bbox = left.get("bbox_norm")
+        right_bbox = right.get("bbox_norm")
+
+        if is_keep_action(left_action) and is_keep_action(right_action) and left_bbox and right_bbox:
+            if not should_interpolate_bbox(left_bbox, right_bbox):
+                if t <= mid:
+                    return merged_keep_action(left_action), left_bbox
+                return merged_keep_action(right_action), right_bbox
+            ratio = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
+            return merged_keep_action(left_action, right_action), interpolate_bbox(left_bbox, right_bbox, ratio)
+
+        if left_action == right_action:
+            return left_action, bbox_for_action(left_action, left_bbox)
+
+        # For full_green→keep transition, hold full_green until the right keyframe
+        # (midpoint cutover causes background to bleed into near-boundary frames)
+        if left_action == "full_green":
+            return left_action, None
+        # For keep→full_green transition, switch at midpoint as before
+        if right_action == "full_green":
+            if t < mid:
+                return left_action, bbox_for_action(left_action, left_bbox)
+            return right_action, bbox_for_action(right_action, right_bbox)
+
+        if t < mid:
+            return left_action, bbox_for_action(left_action, left_bbox)
+        return right_action, bbox_for_action(right_action, right_bbox)
+
+    row = rows[-1]
+    return str(row["action"]), row.get("bbox_norm")
+
+
+def plan_rows_from_payload(plan_payload: dict[str, object]) -> list[dict[str, object]]:
+    frame_rows = plan_payload.get("frames")
+    if isinstance(frame_rows, list) and frame_rows:
+        return sorted(frame_rows, key=lambda item: float(item["time_sec"]))
+
+    rows: list[dict[str, object]] = []
+    for segment in list(plan_payload.get("segments") or []):
+        if not isinstance(segment, dict):
+            continue
+        action = str(segment.get("action") or "full_green")
+        keyframes = list(segment.get("regions_keyframes") or [])
+        if keyframes:
+            for keyframe in keyframes:
+                if not isinstance(keyframe, dict):
+                    continue
+                regions = [r for r in list(keyframe.get("regions_norm") or []) if isinstance(r, dict)]
+                bbox = dict(regions[0]) if regions else None
+                if bbox:
+                    bbox.pop("shape", None)
+                rows.append(
+                    {
+                        "time_sec": float(keyframe.get("t", segment.get("start") or 0)),
+                        "action": action,
+                        "bbox_norm": bbox,
+                    }
+                )
+            continue
+
+        start = float(segment.get("start") or 0)
+        end = float(segment.get("end") or start)
+        bbox = segment.get("bbox_norm")
+        for t in (start, end):
+            rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
+
+    return sorted(rows, key=lambda item: float(item["time_sec"]))
+
+
+def plan_has_keep_rows(rows: list[dict[str, object]]) -> bool:
+    return any(is_keep_action(str(row.get("action") or "")) and row.get("bbox_norm") for row in rows)
+
+
+def pick_background_start(bg_duration: float, target_duration: float, seed: int | None) -> float:
+    max_start = max(0.0, bg_duration - target_duration - 0.05)
+    rng = random.Random(seed)
+    return 0.0 if max_start <= 0 else rng.uniform(0.0, max_start)
+
+
+def prepare_background_clip(source: str, duration: float, start: float, width: int, height: int, fps: float) -> str:
+    fd, out_path = tempfile.mkstemp(suffix="_bg.mp4")
+    os.close(fd)
+    vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={fps:.5f}"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{start:.3f}",
+            "-i",
+            source,
+            "-t",
+            f"{duration:.3f}",
+            "-vf",
+            vf,
+            "-an",
+            out_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return out_path
+
+
+def mux_audio(source_video: str, silent_video: str, output_video: str) -> None:
+    Path(output_video).unlink(missing_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            silent_video,
+            "-i",
+            source_video,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            output_video,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def merge_seconds_to_tracks(
+    name: str,
+    hits: list[DetectionHit],
+    min_gap: float = 1.1,
+    start_pad: float = 0.12,
+    end_pad: float = 0.95,
+) -> list[CharacterTrack]:
+    if not hits:
+        return []
+    hits = sorted(hits, key=lambda item: item.sec)
+    groups: list[list[DetectionHit]] = [[hits[0]]]
+    for hit in hits[1:]:
+        if hit.sec - groups[-1][-1].sec <= min_gap:
+            groups[-1].append(hit)
+        else:
+            groups.append([hit])
+
+    tracks: list[CharacterTrack] = []
+    for group in groups:
+        xs = [item.x for item in group]
+        ys = [item.y for item in group]
+        ws = [item.w for item in group]
+        hs = [item.h for item in group]
+        start = max(0.0, group[0].sec - start_pad)
+        end = group[-1].sec + end_pad
+        tracks.append(
+            CharacterTrack(
+                name=name,
+                start=start,
+                end=end,
+                x=int(round(statistics.median(xs))),
+                y=int(round(statistics.median(ys))),
+                w=int(round(statistics.median(ws))),
+                h=int(round(statistics.median(hs))),
+            )
+        )
+    return tracks
+
+
+def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float) -> CharacterTrack:
+    if name == "stewie":
+        rel_x, rel_y, rel_w, rel_h = 0.627, 0.638, 0.333, 0.280
+    else:
+        rel_x, rel_y, rel_w, rel_h = 0.040, 0.640, 0.353, 0.279
+    w = max(8, int(round(width * rel_w)))
+    h = max(8, int(round(height * rel_h)))
+    x = max(0, min(width - w, int(round(width * rel_x))))
+    y = max(0, min(height - h, int(round(height * rel_y))))
+    return CharacterTrack(
+        name=name,
+        start=max(0.0, float(start)),
+        end=min(max(0.0, duration), max(float(start), float(end))),
+        x=x,
+        y=y,
+        w=w,
+        h=h,
+    )
+
+
+def speaker_layout_tracks(tracks: list[CharacterTrack], width: int, height: int, duration: float) -> list[CharacterTrack]:
+    laid_out = [speaker_layout_track(track.name, track.start, track.end, width, height, duration) for track in tracks]
+    return trim_overlapping_tracks(laid_out)
+
+
+def labelled_profile_tracks(
+    negative_profile: dict[str, object] | None,
+    width: int,
+    height: int,
+    duration: float,
+) -> list[CharacterTrack]:
+    tracks: list[CharacterTrack] = []
+    for row in list((negative_profile or {}).get("character_tracks") or []):
+        label = str(row.get("label") or "").strip().lower()
+        if label not in {"peter", "stewie"}:
+            continue
+        tracks.append(
+            speaker_layout_track(
+                label,
+                float(row.get("start", 0.0)),
+                float(row.get("end", duration)),
+                width,
+                height,
+                duration,
+            )
+        )
+    return trim_overlapping_tracks(tracks)
+
+
+def merge_adjacent_same_speaker(tracks: list[CharacterTrack], max_gap: float = 0.35) -> list[CharacterTrack]:
+    merged: list[CharacterTrack] = []
+    for track in sorted(tracks, key=lambda item: (item.start, item.name)):
+        if merged and track.name == merged[-1].name and track.start - merged[-1].end <= max_gap:
+            merged[-1].end = max(merged[-1].end, track.end)
+            continue
+        merged.append(track)
+    return merged
+
+
+def trim_overlapping_tracks(tracks: list[CharacterTrack]) -> list[CharacterTrack]:
+    ordered = merge_adjacent_same_speaker(tracks)
+    trimmed: list[CharacterTrack] = []
+    for track in ordered:
+        if trimmed and track.start < trimmed[-1].end:
+            trimmed[-1].end = max(trimmed[-1].start, track.start - 0.03)
+        if track.end - track.start >= 0.12:
+            trimmed.append(track)
+    return merge_adjacent_same_speaker(trimmed, max_gap=0.85)
+
+
+def track_coverage_sec(tracks: list[CharacterTrack], duration: float) -> float:
+    intervals = sorted(
+        (max(0.0, track.start), min(float(duration), track.end))
+        for track in tracks
+        if track.end > track.start
+    )
+    if not intervals:
+        return 0.0
+    merged: list[list[float]] = []
+    for start, end in intervals:
+        if not merged or start > merged[-1][1]:
+            merged.append([start, end])
+        else:
+            merged[-1][1] = max(merged[-1][1], end)
+    return sum(max(0.0, end - start) for start, end in merged)
+
+
+def track_coverage_ratio(tracks: list[CharacterTrack], duration: float) -> float:
+    if duration <= 0:
+        return 0.0
+    return track_coverage_sec(tracks, duration) / duration
+
+
+def _clean_speaker_marker(text: object) -> str:
+    cleaned = re.sub(r"[^a-z]", "", str(text or "").strip().lower())
+    if cleaned in {"peter", "stewie"}:
+        return cleaned
+    return ""
+
+
+def _subtitle_speech_windows(
+    subtitle_track_path: str | None,
+    duration: float,
+    fallback_speaker: str,
+    max_gap: float = 0.95,
+) -> list[tuple[str, float, float]]:
+    if not subtitle_track_path:
+        return []
+    path = Path(subtitle_track_path)
+    if not path.exists():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    segments = sorted(list(payload.get("segments") or []), key=lambda item: float(item.get("start", 0.0)))
+    if not segments:
+        return []
+
+    current_speaker = fallback_speaker if fallback_speaker in {"peter", "stewie"} else "peter"
+    marker_count = sum(1 for segment in segments if _clean_speaker_marker(segment.get("text")))
+    alternate_dialog = marker_count <= 1 and duration >= 12.0
+    windows: list[tuple[str, float, float]] = []
+    active_start: float | None = None
+    active_end: float | None = None
+    sentence_text: list[str] = []
+
+    def other_speaker(speaker: str) -> str:
+        return "stewie" if speaker == "peter" else "peter"
+
+    def flush() -> None:
+        nonlocal active_start, active_end, current_speaker, sentence_text
+        if active_start is None or active_end is None:
+            active_start = None
+            active_end = None
+            sentence_text = []
+            return
+        start = max(0.0, active_start - 0.08)
+        end = min(float(duration), active_end + 0.32)
+        if end - start >= 0.18:
+            windows.append((current_speaker, start, end))
+        if alternate_dialog:
+            current_speaker = other_speaker(current_speaker)
+        active_start = None
+        active_end = None
+        sentence_text = []
+
+    for segment in segments:
+        try:
+            start = float(segment.get("start", 0.0))
+            end = float(segment.get("end", start))
+        except Exception:
+            continue
+        if end <= start:
+            end = start + 0.18
+        marker = _clean_speaker_marker(segment.get("text"))
+        if marker:
+            flush()
+            # A lone opening "Peter,"/"Stewie," in these reels is often a
+            # vocative address, not a speaker label: "Peter, if people..."
+            # means Stewie is talking to Peter. Explicit labels usually appear
+            # repeatedly or with a colon throughout the transcript.
+            raw_marker_text = str(segment.get("text") or "").strip()
+            looks_like_opening_address = (
+                marker_count <= 1
+                and not windows
+                and raw_marker_text.endswith(",")
+                and start <= 0.8
+            )
+            if looks_like_opening_address:
+                current_speaker = other_speaker(marker)
+                active_start = start
+                active_end = max(end, start + 0.18)
+                sentence_text = [raw_marker_text]
+            else:
+                current_speaker = marker
+            continue
+        if active_start is not None and start - (active_end or start) > max_gap:
+            flush()
+        if active_start is None:
+            active_start = start
+        active_end = max(active_end or end, end)
+        text = str(segment.get("text") or "").strip()
+        if text:
+            sentence_text.append(text)
+        sentence_duration = (active_end or end) - active_start
+        if text.endswith((".", "?", "!")) or sentence_duration >= 7.0:
+            flush()
+
+    flush()
+    return windows
+
+
+def explicit_speaker_track_tracks(
+    speaker_track_path: str | None,
+    width: int,
+    height: int,
+    duration: float,
+) -> list[CharacterTrack]:
+    if not speaker_track_path:
+        return []
+    path = Path(speaker_track_path)
+    if not path.exists():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    rows = payload.get("segments") if isinstance(payload, dict) else payload
+    tracks: list[CharacterTrack] = []
+    for row in list(rows or []):
+        if not isinstance(row, dict):
+            continue
+        speaker = str(row.get("speaker") or row.get("name") or "").strip().lower()
+        if speaker not in {"peter", "stewie"}:
+            continue
+        try:
+            start = float(row.get("start") if "start" in row else row.get("start_sec"))
+            end = float(row.get("end") if "end" in row else row.get("end_sec"))
+        except Exception:
+            continue
+        tracks.append(speaker_layout_track(speaker, start, end, width, height, duration))
+    return trim_overlapping_tracks(tracks)
+
+
+def subtitle_fallback_tracks(
+    subtitle_track_path: str | None,
+    width: int,
+    height: int,
+    duration: float,
+    fallback_speaker: str,
+) -> list[CharacterTrack]:
+    windows = _subtitle_speech_windows(subtitle_track_path, duration, fallback_speaker)
+    tracks = [speaker_layout_track(speaker, start, end, width, height, duration) for speaker, start, end in windows]
+    return trim_overlapping_tracks(tracks)
+
+
+def speaker_duration_totals(tracks: list[CharacterTrack]) -> dict[str, float]:
+    totals = {"peter": 0.0, "stewie": 0.0}
+    for track in tracks:
+        if track.name in totals:
+            totals[track.name] += max(0.0, track.end - track.start)
+    return totals
+
+
+def has_two_speaker_coverage(tracks: list[CharacterTrack], duration: float) -> bool:
+    if duration <= 0:
+        return False
+    totals = speaker_duration_totals(tracks)
+    return totals["peter"] >= min(2.0, duration * 0.03) and totals["stewie"] >= min(2.0, duration * 0.03)
+
+
+def dominant_track_speaker(tracks: list[CharacterTrack]) -> str:
+    totals = speaker_duration_totals(tracks)
+    return "stewie" if totals["stewie"] > totals["peter"] else "peter"
+
+
+def detect_peter_tracks(original_path: str, template_path: str) -> list[CharacterTrack]:
+    cap = cv2.VideoCapture(original_path)
+    template = cv2.imread(template_path, cv2.IMREAD_COLOR)
+    if template is None:
+        raise RuntimeError(f"Failed to read {template_path}")
+
+    roi_x, roi_y, roi_w, roi_h = 340, 620, 380, 660
+    threshold = 0.45
+    hits: list[DetectionHit] = []
+    for sec in np.arange(0.0, 3600.0, 1.0):
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(sec * 1000.0))
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        sub = frame[roi_y : roi_y + roi_h, roi_x : roi_x + roi_w]
+        best_score = -1.0
+        best_loc = (0, 0)
+        best_size = (0, 0)
+        for scale in (0.7, 0.8, 0.9, 1.0, 1.1):
+            tw = max(20, int(template.shape[1] * scale))
+            th = max(20, int(template.shape[0] * scale))
+            if tw > sub.shape[1] or th > sub.shape[0]:
+                continue
+            tpl = cv2.resize(template, (tw, th), interpolation=cv2.INTER_AREA)
+            res = cv2.matchTemplate(sub, tpl, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            if max_val > best_score:
+                best_score = float(max_val)
+                best_loc = max_loc
+                best_size = (tw, th)
+        if best_score >= threshold:
+            hits.append(
+                DetectionHit(
+                    sec=float(sec),
+                    score=best_score,
+                    x=roi_x + best_loc[0],
+                    y=roi_y + best_loc[1],
+                    w=best_size[0],
+                    h=best_size[1],
+                )
+            )
+    cap.release()
+    return merge_seconds_to_tracks("peter", hits)
+
+
+def detect_stewie_tracks(original_path: str, template_path: str) -> list[CharacterTrack]:
+    cap = cv2.VideoCapture(original_path)
+    tpl_rgba = cv2.imread(template_path, cv2.IMREAD_UNCHANGED)
+    if tpl_rgba is None:
+        raise RuntimeError(f"Failed to read {template_path}")
+    mask = tpl_rgba[:, :, 3]
+    tpl_gray = cv2.cvtColor(tpl_rgba[:, :, :3], cv2.COLOR_BGR2GRAY)
+    tpl_edge = cv2.Canny(tpl_gray, 80, 160)
+
+    roi_x, roi_y, roi_w, roi_h = 0, 620, 320, 660
+    threshold = 0.235
+    hits: list[DetectionHit] = []
+    for sec in np.arange(0.0, 3600.0, 1.0):
+        cap.set(cv2.CAP_PROP_POS_MSEC, float(sec * 1000.0))
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        sub = frame[roi_y : roi_y + roi_h, roi_x : roi_x + roi_w]
+        sub_gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        sub_edge = cv2.Canny(sub_gray, 80, 160)
+        best_score = -1.0
+        best_loc = (0, 0)
+        best_size = (0, 0)
+        for scale in (0.6, 0.7, 0.8, 0.9, 1.0):
+            tw = max(20, int(tpl_edge.shape[1] * scale))
+            th = max(20, int(tpl_edge.shape[0] * scale))
+            if tw > sub.shape[1] or th > sub.shape[0]:
+                continue
+            tpl = cv2.resize(tpl_edge, (tw, th), interpolation=cv2.INTER_AREA)
+            mask_s = cv2.resize(mask, (tw, th), interpolation=cv2.INTER_NEAREST)
+            try:
+                res = cv2.matchTemplate(sub_edge, tpl, cv2.TM_CCORR_NORMED, mask=mask_s)
+            except cv2.error:
+                continue
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            if max_val > best_score:
+                best_score = float(max_val)
+                best_loc = max_loc
+                best_size = (tw, th)
+        if best_score >= threshold:
+            hits.append(
+                DetectionHit(
+                    sec=float(sec),
+                    score=best_score,
+                    x=roi_x + best_loc[0],
+                    y=roi_y + best_loc[1],
+                    w=best_size[0],
+                    h=best_size[1],
+                )
+            )
+    cap.release()
+    return merge_seconds_to_tracks("stewie", hits)
+
+
+def _foreground_bbox(image: np.ndarray) -> tuple[int, int, int, int]:
+    if image.shape[2] == 4:
+        mask = image[:, :, 3] > 20
+    else:
+        bgr = image[:, :, :3]
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        corner_pixels = np.concatenate(
+            [
+                bgr[:8, :8].reshape(-1, 3),
+                bgr[:8, -8:].reshape(-1, 3),
+                bgr[-8:, :8].reshape(-1, 3),
+                bgr[-8:, -8:].reshape(-1, 3),
+            ],
+            axis=0,
+        )
+        corner = np.median(corner_pixels, axis=0)
+        distance = np.linalg.norm(bgr.astype(np.float32) - corner.astype(np.float32), axis=2)
+        saturation = hsv[:, :, 1]
+        mask = (distance > 28) | (saturation > 45)
+    ys, xs = np.where(mask)
+    if len(xs) == 0 or len(ys) == 0:
+        return 0, 0, image.shape[1], image.shape[0]
+    return int(xs.min()), int(ys.min()), int(xs.max() + 1), int(ys.max() + 1)
+
+
+def _template_paths(seed_path: str, name: str) -> list[Path]:
+    seed = Path(seed_path)
+    roots = [seed.parent, seed.parent.parent / "character_assets", seed.parent.parent / "character_refs"]
+    paths: list[Path] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in sorted(root.iterdir()):
+            if path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+                continue
+            if name not in path.stem.lower():
+                continue
+            if path not in paths:
+                paths.append(path)
+    if seed.exists() and seed not in paths:
+        paths.insert(0, seed)
+    return paths[:3]
+
+
+def _template_crops(image: np.ndarray) -> list[np.ndarray]:
+    x0, y0, x1, y1 = _foreground_bbox(image)
+    cropped = image[y0:y1, x0:x1]
+    if cropped.size == 0:
+        return []
+    h, w = cropped.shape[:2]
+    crops = [cropped]
+    if h >= 60:
+        crops.append(cropped[: max(20, int(round(h * 0.58))), :])
+    if w >= 70 and h >= 70:
+        mx = int(round(w * 0.10))
+        my = int(round(h * 0.08))
+        crops.append(cropped[my : max(my + 20, int(round(h * 0.62))), mx : max(mx + 20, w - mx)])
+    return crops
+
+
+def build_identity_templates(peter_template_path: str, stewie_template_path: str) -> list[IdentityTemplate]:
+    templates: list[IdentityTemplate] = []
+    for name, seed_path in (("peter", peter_template_path), ("stewie", stewie_template_path)):
+        for path in _template_paths(seed_path, name):
+            image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+            if image is None:
+                continue
+            if image.shape[2] == 3:
+                image = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
+            for index, crop in enumerate(_template_crops(image)[:1]):
+                bgr = crop[:, :, :3]
+                alpha = crop[:, :, 3] if crop.shape[2] == 4 else None
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                edge = cv2.Canny(gray, 60, 140)
+                if edge.shape[0] < 20 or edge.shape[1] < 20:
+                    continue
+                mask = None
+                if alpha is not None and int((alpha > 20).sum()) > edge.size * 0.15:
+                    mask = (alpha > 20).astype(np.uint8) * 255
+                templates.append(IdentityTemplate(name=name, path=f"{path}#{index}", edge=edge, mask=mask))
+    return templates
+
+
+def template_identity_scores(frame: np.ndarray, templates: list[IdentityTemplate]) -> dict[str, float]:
+    if not templates:
+        return {"peter": 0.0, "stewie": 0.0}
+    height, width = frame.shape[:2]
+    y0 = int(round(height * 0.42))
+    crop = frame[y0:height, :]
+    if crop.shape[1] > 360:
+        scale = 360.0 / float(crop.shape[1])
+        crop = cv2.resize(crop, (360, max(1, int(round(crop.shape[0] * scale)))), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    edge = cv2.Canny(gray, 60, 140)
+    scores = {"peter": 0.0, "stewie": 0.0}
+    for template in templates:
+        base_h, base_w = template.edge.shape[:2]
+        for scale in (0.32, 0.44, 0.60, 0.80):
+            tw = max(20, int(round(base_w * scale)))
+            th = max(20, int(round(base_h * scale)))
+            if tw >= edge.shape[1] or th >= edge.shape[0]:
+                continue
+            tpl = cv2.resize(template.edge, (tw, th), interpolation=cv2.INTER_AREA)
+            mask = cv2.resize(template.mask, (tw, th), interpolation=cv2.INTER_NEAREST) if template.mask is not None else None
+            try:
+                res = cv2.matchTemplate(edge, tpl, cv2.TM_CCORR_NORMED, mask=mask) if mask is not None else cv2.matchTemplate(edge, tpl, cv2.TM_CCORR_NORMED)
+            except cv2.error:
+                continue
+            _, max_val, _, _ = cv2.minMaxLoc(res)
+            scores[template.name] = max(scores[template.name], float(max_val))
+    return scores
+
+
+def classify_visible_speaker(frame: np.ndarray, templates: list[IdentityTemplate] | None = None) -> tuple[str, float] | None:
+    height, width = frame.shape[:2]
+    crop_y = int(round(height * 0.45))
+    crop = frame[crop_y:height, :]
+    if crop.size == 0:
+        return None
+
+    scores = {"peter": 0.0, "stewie": 0.0}
+
+    lower_y = int(round(height * 0.52))
+    x0 = int(round(width * 0.12))
+    x1 = int(round(width * 0.88))
+    center_lower = frame[lower_y:height, x0:x1]
+    center_hsv = cv2.cvtColor(center_lower, cv2.COLOR_BGR2HSV)
+    blue_suit = cv2.inRange(center_hsv, np.array([90, 50, 20]), np.array([125, 255, 135]))
+    blue_suit = cv2.morphologyEx(blue_suit, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
+    blue_area = int((blue_suit > 0).sum())
+    if blue_area > max(7500, int(round(width * height * 0.007))):
+        return "peter", min(2.0, blue_area / max(1.0, width * height * 0.025))
+
+    light_face = cv2.inRange(center_hsv, np.array([0, 10, 145]), np.array([32, 135, 255]))
+    gray_body = cv2.inRange(center_hsv, np.array([0, 0, 20]), np.array([180, 70, 170]))
+    light_area = int((light_face > 0).sum())
+    gray_area = int((gray_body > 0).sum())
+    if light_area > max(6500, int(round(width * height * 0.008))) and gray_area > max(1800, int(round(width * height * 0.002))):
+        return "stewie", min(2.0, (light_area + gray_area) / max(1.0, width * height * 0.04))
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    ycrcb = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
+    hsv_skin = cv2.inRange(hsv, np.array([0, 25, 70]), np.array([28, 190, 255]))
+    ycrcb_skin = cv2.inRange(ycrcb, np.array([0, 128, 72]), np.array([255, 180, 142]))
+    skin = cv2.bitwise_and(hsv_skin, ycrcb_skin)
+    kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+    kernel_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, kernel_close, iterations=2)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, kernel_open, iterations=1)
+
+    components = cv2.connectedComponentsWithStats(skin, 8)
+    count, _labels, stats, _centroids = components
+    best: tuple[int, int, int, int, int] | None = None
+    min_area = max(1200, int(round(width * height * 0.0012)))
+    for idx in range(1, count):
+        x, y, w, h, area = [int(value) for value in stats[idx]]
+        if area < min_area or w < 45 or h < 35:
+            continue
+        global_cy = crop_y + y + h / 2.0
+        if global_cy < height * 0.50:
+            continue
+        if best is None or area > best[4]:
+            best = (x, y, w, h, area)
+
+    if best is not None:
+        _x, _y, w, h, area = best
+        aspect = float(w) / max(1.0, float(h))
+        area_ratio = float(area) / float(width * height)
+        if aspect >= 1.55:
+            scores["stewie"] += min(0.75, area_ratio * 7.0 + (aspect - 1.55) * 0.45)
+        elif 0.65 <= aspect <= 1.52:
+            scores["peter"] += min(0.70, area_ratio * 7.0 + (1.52 - aspect) * 0.25)
+
+    winner = "peter" if scores["peter"] >= scores["stewie"] else "stewie"
+    loser = "stewie" if winner == "peter" else "peter"
+    confidence = scores[winner] - scores[loser]
+    if scores[winner] >= 0.45 and confidence >= 0.12:
+        return winner, scores[winner]
+    if templates:
+        template_scores = template_identity_scores(frame, templates)
+        scores["peter"] += max(0.0, (template_scores["peter"] - 0.20) * 5.0)
+        scores["stewie"] += max(0.0, (template_scores["stewie"] - 0.20) * 5.0)
+        winner = "peter" if scores["peter"] >= scores["stewie"] else "stewie"
+        loser = "stewie" if winner == "peter" else "peter"
+        confidence = scores[winner] - scores[loser]
+        if scores[winner] >= 0.45 and confidence >= 0.12:
+            return winner, scores[winner]
+    return None
+
+
+def detect_visual_speaker_tracks(
+    original_path: str,
+    width: int,
+    height: int,
+    duration: float,
+    peter_template_path: str = "",
+    stewie_template_path: str = "",
+) -> list[CharacterTrack]:
+    cap = cv2.VideoCapture(original_path)
+    if not cap.isOpened():
+        return []
+    templates = build_identity_templates(peter_template_path, stewie_template_path) if peter_template_path and stewie_template_path else []
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    step = max(1, int(round(fps * 0.25)))
+    peter_hits: list[DetectionHit] = []
+    stewie_hits: list[DetectionHit] = []
+    frame_index = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        if frame_index % step == 0:
+            sec = frame_index / fps
+            if sec > duration + 0.5:
+                break
+            classified = classify_visible_speaker(frame, templates)
+            if classified is not None:
+                name, score = classified
+                layout = speaker_layout_track(name, sec, sec + 0.25, width, height, duration)
+                hit = DetectionHit(sec=sec, score=score, x=layout.x, y=layout.y, w=layout.w, h=layout.h)
+                if name == "stewie":
+                    stewie_hits.append(hit)
+                else:
+                    peter_hits.append(hit)
+        frame_index += 1
+    cap.release()
+    tracks = merge_seconds_to_tracks("peter", peter_hits, min_gap=0.55, end_pad=0.28) + merge_seconds_to_tracks(
+        "stewie",
+        stewie_hits,
+        min_gap=0.55,
+        end_pad=0.28,
+    )
+    return trim_overlapping_tracks(sorted(tracks, key=lambda item: (item.start, item.name)))
+
+
+def ease_out_back(t: float) -> float:
+    c1 = 1.70158
+    c3 = c1 + 1.0
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2
+
+
+def ease_out_cubic(t: float) -> float:
+    return 1 - (1 - t) ** 3
+
+
+def active_tracks(tracks: list[CharacterTrack], t: float) -> list[CharacterTrack]:
+    return [track for track in tracks if track.start <= t <= track.end]
+
+
+def resize_rgba(image: np.ndarray, w: int, h: int) -> np.ndarray:
+    return cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA)
+
+
+def infer_border_background_alpha(bgr: np.ndarray) -> np.ndarray:
+    h, w = bgr.shape[:2]
+    mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    step = max(1, min(h, w) // 18)
+    seeds: list[tuple[int, int]] = []
+    for x in range(0, w, step):
+        seeds.append((x, 0))
+    side_limit = max(1, int(round(h * 0.92)))
+    for y in range(0, side_limit, step):
+        seeds.append((0, y))
+        seeds.append((w - 1, y))
+    seeds.extend([(0, 0), (w - 1, 0)])
+
+    work = bgr.copy()
+    flags = 4 | cv2.FLOODFILL_FIXED_RANGE | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
+    for seed in seeds:
+        cv2.floodFill(work, mask, seed, (0, 0, 0), (30, 30, 30), (30, 30, 30), flags)
+
+    background = mask[1 : h + 1, 1 : w + 1] > 0
+    if float(background.mean()) < 0.03:
+        return np.full((h, w), 255, dtype=np.uint8)
+    alpha = np.where(background, 0, 255).astype(np.uint8)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.75)
+    alpha[alpha < 16] = 0
+    alpha[alpha > 239] = 255
+    return alpha
+
+
+def protect_lower_dark_foreground(bgr: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    base = (alpha > 128).astype(np.uint8) * 255
+    contours, _ = cv2.findContours(base, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return alpha
+    contour = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(contour) < bgr.shape[0] * bgr.shape[1] * 0.08:
+        return alpha
+    hull = cv2.convexHull(contour)
+    hull_mask = np.zeros_like(base)
+    cv2.fillConvexPoly(hull_mask, hull, 255)
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    yy = np.arange(bgr.shape[0])[:, None]
+    lower_body = yy > int(round(bgr.shape[0] * 0.58))
+    dark_pixels = gray < 92
+    protected = alpha.copy()
+    protected[(hull_mask > 0) & lower_body & dark_pixels] = 255
+    return protected
+
+
+def ensure_character_rgba(image: np.ndarray) -> np.ndarray:
+    if image.ndim == 2:
+        bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        alpha = infer_border_background_alpha(bgr)
+        return np.dstack([bgr, alpha])
+    if image.shape[2] == 4:
+        return image
+    if image.shape[2] == 3:
+        alpha = infer_border_background_alpha(image)
+        alpha = protect_lower_dark_foreground(image, alpha)
+        return np.dstack([image, alpha])
+    raise RuntimeError(f"Unsupported character asset channels: {image.shape}")
+
+
+def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
+    if edge1 <= edge0:
+        return (x >= edge1).astype(np.float32)
+    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def build_green_alpha(case_frame: np.ndarray) -> np.ndarray:
+    frame = case_frame.astype(np.float32)
+    key = np.array([0.0, 255.0, 0.0], dtype=np.float32)
+    distance = np.linalg.norm(frame - key, axis=2)
+    alpha = smoothstep(42.0, 118.0, distance)
+    key_similarity = 1.0 - smoothstep(52.0, 132.0, distance)
+    alpha = np.clip(alpha - 0.26 * key_similarity, 0.0, 1.0)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 1.1)
+    alpha[distance <= 24.0] = 0.0
+    alpha[distance >= 136.0] = 1.0
+    return np.clip(alpha, 0.0, 1.0)
+
+
+def despill_green(case_frame: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    frame = case_frame.astype(np.float32)
+    max_rb = np.maximum(frame[:, :, 0], frame[:, :, 2])
+    spill = np.clip(frame[:, :, 1] - max_rb - 6.0, 0.0, 255.0)
+    # Push near-key edge pixels away from green without touching opaque interior.
+    edge_weight = np.clip(1.15 - alpha, 0.0, 1.0)
+    spill_weight = np.clip(spill / 84.0, 0.0, 1.0) * edge_weight
+    target_green = max_rb + 6.0
+    frame[:, :, 1] = frame[:, :, 1] * (1.0 - spill_weight) + target_green * spill_weight
+    return np.clip(frame, 0.0, 255.0).astype(np.uint8)
+
+
+def draw_pop_ring(frame: np.ndarray, center: tuple[int, int], progress: float, color: tuple[int, int, int]) -> np.ndarray:
+    if progress <= 0.0 or progress >= 1.0:
+        return frame
+    overlay = frame.copy()
+    radius = int(18 + 42 * progress)
+    thickness = max(1, int(6 * (1.0 - progress)))
+    alpha = 0.35 * (1.0 - progress)
+    cv2.circle(overlay, center, radius, color, thickness, cv2.LINE_AA)
+    return cv2.addWeighted(overlay, alpha, frame, 1.0 - alpha, 0.0)
+
+
+def draw_stewie_glow(frame: np.ndarray, bbox: tuple[int, int, int, int], entrance_progress: float) -> np.ndarray:
+    x, y, w, h = bbox
+    hand_x = int(x + 0.83 * w)
+    hand_y = int(y + 0.62 * h)
+    overlay = frame.copy()
+    glow_alpha = 0.18 + 0.12 * max(0.0, 1.0 - entrance_progress)
+    cv2.circle(overlay, (hand_x, hand_y), max(10, int(0.07 * h)), (255, 255, 120), -1, cv2.LINE_AA)
+    cv2.circle(overlay, (hand_x + 8, hand_y - 10), max(7, int(0.045 * h)), (255, 255, 180), -1, cv2.LINE_AA)
+    frame = cv2.addWeighted(overlay, glow_alpha, frame, 1.0 - glow_alpha, 0.0)
+    if entrance_progress < 1.0:
+        for idx, offset in enumerate(((-4, -22), (14, -28), (18, 8), (4, 18))):
+            cx = hand_x + offset[0]
+            cy = hand_y + offset[1] - int((1.0 - entrance_progress) * (8 + idx * 4))
+            radius = max(2, int((0.02 + idx * 0.004) * h))
+            alpha = 0.12 + 0.08 * (1.0 - entrance_progress)
+            particle = frame.copy()
+            cv2.circle(particle, (cx, cy), radius, (255, 255, 180), -1, cv2.LINE_AA)
+            frame = cv2.addWeighted(particle, alpha, frame, 1.0 - alpha, 0.0)
+    return frame
+
+
+def alpha_blend(base: np.ndarray, overlay_rgba: np.ndarray, x: int, y: int, opacity: float = 1.0) -> None:
+    if opacity <= 0:
+        return
+    h, w = overlay_rgba.shape[:2]
+    x0 = max(0, x)
+    y0 = max(0, y)
+    x1 = min(base.shape[1], x + w)
+    y1 = min(base.shape[0], y + h)
+    if x0 >= x1 or y0 >= y1:
+        return
+    overlay_crop = overlay_rgba[y0 - y : y1 - y, x0 - x : x1 - x]
+    if overlay_crop.shape[2] >= 4:
+        alpha = (overlay_crop[:, :, 3:4].astype(np.float32) / 255.0) * float(opacity)
+    else:
+        alpha = np.full((*overlay_crop.shape[:2], 1), float(opacity), dtype=np.float32)
+    base_region = base[y0:y1, x0:x1].astype(np.float32)
+    overlay_rgb = overlay_crop[:, :, :3].astype(np.float32)
+    blended = overlay_rgb * alpha + base_region * (1.0 - alpha)
+    base[y0:y1, x0:x1] = blended.astype(np.uint8)
+
+
+def active_negative_character_regions(
+    negative_profile: dict[str, object] | None,
+    t: float,
+) -> list[dict[str, object]]:
+    if not negative_profile:
+        return []
+    regions: list[dict[str, object]] = []
+    for track in list(negative_profile.get("character_tracks") or []):
+        start = float(track.get("start", 0.0))
+        end = float(track.get("end", start))
+        if start <= t <= end:
+            regions.extend(list(track.get("regions_norm") or []))
+    return regions
+
+
+def apply_negative_character_regions(
+    out: np.ndarray,
+    background: np.ndarray,
+    regions: list[dict[str, object]],
+) -> np.ndarray:
+    if not regions:
+        return out
+    fh, fw = out.shape[:2]
+    for region in regions:
+        shape = str(region.get("shape") or "rect")
+        if shape == "circle":
+            cx = int(round(float(region.get("cx", 0.0)) * fw))
+            cy = int(round(float(region.get("cy", 0.0)) * fh))
+            radius = max(1, int(round(float(region.get("r", 0.0)) * min(fw, fh))))
+            mask = np.zeros((fh, fw), dtype=np.uint8)
+            cv2.circle(mask, (cx, cy), radius, 255, -1, cv2.LINE_AA)
+            mask_3 = (mask[:, :, None].astype(np.float32) / 255.0)
+            out = (out.astype(np.float32) * (1.0 - mask_3) + background.astype(np.float32) * mask_3).astype(np.uint8)
+            continue
+
+        x = max(0, min(fw - 1, int(round(float(region.get("x", 0.0)) * fw))))
+        y = max(0, min(fh - 1, int(round(float(region.get("y", 0.0)) * fh))))
+        w = max(1, int(round(float(region.get("w", 0.0)) * fw)))
+        h = max(1, int(round(float(region.get("h", 0.0)) * fh)))
+        x1 = min(fw, x + w)
+        y1 = min(fh, y + h)
+        if x < x1 and y < y1:
+            out[y:y1, x:x1] = background[y:y1, x:x1]
+    return out
+
+
+def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rgba: np.ndarray) -> np.ndarray:
+    duration_in = 0.32
+    p_in = min(1.0, max(0.0, (t - track.start) / duration_in))
+    base_scale = 1.36 if track.name == "peter" else 1.32
+    scale = (0.82 + 0.18 * ease_out_back(p_in)) * base_scale
+    opacity = ease_out_cubic(p_in)
+    if t > track.end - 0.18:
+        p_out = min(1.0, max(0.0, (track.end - t) / 0.18))
+        opacity *= p_out
+    target_h = max(4, int(round(track.h * scale)))
+    asset_h, asset_w = asset_rgba.shape[:2]
+    aspect = float(asset_w) / float(asset_h or 1)
+    h = target_h
+    w = max(4, int(round(h * aspect)))
+    frame_center = frame.shape[1] / 2.0
+    track_center = track.x + track.w / 2.0
+    placed_left = track_center < frame_center
+    x_shift = int(round((1.0 - p_in) * (-18 if placed_left else 18)))
+    y_shift = int(round((1.0 - p_in) * 26))
+    x = track.x + (track.w - w) // 2 + x_shift
+    y = track.y + (track.h - h) + y_shift
+    x = max(0, min(max(0, frame.shape[1] - w), x))
+    y = max(0, min(max(0, frame.shape[0] - h), y))
+
+    asset = resize_rgba(asset_rgba, w, h)
+    if p_in < 1.0:
+        ring_center = (track.x + track.w // 2, track.y + track.h // 2)
+        ring_color = (255, 220, 120) if track.name == "stewie" else (220, 220, 255)
+        frame = draw_pop_ring(frame, ring_center, p_in, ring_color)
+    alpha_blend(frame, asset, x, y, opacity=opacity)
+    if track.name == "stewie":
+        frame = draw_stewie_glow(frame, (x, y, w, h), p_in)
+    return frame
+
+
+def composite_case_only(background: np.ndarray, case_frame: np.ndarray) -> np.ndarray:
+    alpha = build_green_alpha(case_frame)
+    foreground = despill_green(case_frame, alpha)
+    alpha_3 = alpha[:, :, None]
+    blended = foreground.astype(np.float32) * alpha_3 + background.astype(np.float32) * (1.0 - alpha_3)
+    return np.clip(blended, 0.0, 255.0).astype(np.uint8)
+
+
+def composite_from_plan(
+    background: np.ndarray,
+    original_frame: np.ndarray,
+    rows: list[dict[str, object]],
+    t: float,
+    negative_profile: dict[str, object] | None = None,
+    override_rows: list[dict[str, object]] | None = None,
+) -> tuple[np.ndarray, bool]:
+    out = background.copy()
+    override = resolve_override(override_rows or [], t)
+    if override is not None:
+        action, bbox, use_refiner = override
+    else:
+        action, bbox = resolve_action(rows, t)
+        use_refiner = action_uses_refiner(action)
+    accepted = False
+    if is_keep_action(action) and bbox is not None and not bbox_is_release_blocking_fragment(bbox):
+        if use_refiner:
+            resolved = resolve_material_window(original_frame, bbox)
+            if resolved is not None:
+                x, y, w, h = resolved
+                if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
+                    out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
+                    out = _replace_background_edges(out, original_frame, background, x, y, w, h)
+                    accepted = True
+        else:
+            x, y, w, h = bbox_to_pixels(bbox, original_frame.shape[1], original_frame.shape[0])
+            if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
+                out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
+                out = _replace_background_edges(out, original_frame, background, x, y, w, h)
+                accepted = True
+    if accepted:
+        out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
+    return out, accepted
+
+
+def main() -> int:
+    args = parse_args()
+    original_meta = ffprobe_json(args.original)
+    case_meta = ffprobe_json(args.case_only)
+    bg_meta = ffprobe_json(args.minecraft)
+
+    case_stream = case_meta["streams"][0]
+    width = int(case_stream["width"])
+    height = int(case_stream["height"])
+    fps_text = case_stream["r_frame_rate"]
+    fps_num, fps_den = fps_text.split("/")
+    fps = float(fps_num) / float(fps_den)
+    duration = float(case_meta["format"]["duration"])
+    bg_duration = float(bg_meta["format"]["duration"])
+
+    if args.background_start_sec is not None:
+        max_start = max(0.0, bg_duration - duration - 0.05)
+        start = min(max(0.0, float(args.background_start_sec)), max_start)
+    else:
+        start = pick_background_start(bg_duration, duration, args.seed)
+    bg_clip = prepare_background_clip(args.minecraft, duration, start, width, height, fps)
+    bg_clip_saved_path = args.background_output or bg_clip
+    if args.background_output:
+        os.makedirs(os.path.dirname(args.background_output), exist_ok=True)
+        subprocess.run(
+            ["cp", bg_clip, args.background_output],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    plan_rows: list[dict[str, object]] | None = None
+    if args.plan:
+        plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
+        plan_rows = plan_rows_from_payload(plan_payload)
+    negative_profile: dict[str, object] | None = None
+    if args.negative_profile:
+        negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
+
+    stewie_tracks = detect_stewie_tracks(args.original, args.stewie_template)
+    peter_tracks = detect_peter_tracks(args.original, args.peter_template)
+    raw_tracks = sorted(stewie_tracks + peter_tracks, key=lambda item: (item.start, item.name))
+    profile_tracks = labelled_profile_tracks(negative_profile, width, height, duration)
+    explicit_tracks = explicit_speaker_track_tracks(args.speaker_track, width, height, duration)
+    if explicit_tracks and track_coverage_ratio(explicit_tracks, duration) >= 0.05:
+        track_source = "explicit_speaker_track"
+        tracks = explicit_tracks
+    else:
+        track_source = "template_match" if raw_tracks else ("negative_profile_labels" if profile_tracks else "visual_speaker_fallback")
+        tracks = speaker_layout_tracks(raw_tracks, width, height, duration) if raw_tracks else profile_tracks
+
+    raw_coverage_ratio = track_coverage_ratio(tracks, duration)
+    min_expected_ratio = 0.18 if duration >= 20.0 else 0.10
+    fallback_reason = ""
+
+    if raw_coverage_ratio < min_expected_ratio:
+        fallback_reason = f"{track_source}_low_coverage:{raw_coverage_ratio:.3f}"
+        fallback_speaker = dominant_track_speaker(tracks or raw_tracks or profile_tracks)
+        subtitle_tracks = subtitle_fallback_tracks(args.subtitle_track, width, height, duration, fallback_speaker)
+        subtitle_ratio = track_coverage_ratio(subtitle_tracks, duration)
+        if subtitle_tracks and subtitle_ratio > raw_coverage_ratio and (
+            has_two_speaker_coverage(subtitle_tracks, duration) or not has_two_speaker_coverage(tracks, duration)
+        ):
+            tracks = subtitle_tracks
+            track_source = "subtitle_dialog_fallback"
+            raw_coverage_ratio = subtitle_ratio
+
+    if raw_coverage_ratio < min_expected_ratio:
+        visual_tracks = detect_visual_speaker_tracks(args.original, width, height, duration, args.peter_template, args.stewie_template)
+        visual_ratio = track_coverage_ratio(visual_tracks, duration)
+        if visual_tracks and visual_ratio > raw_coverage_ratio:
+            tracks = visual_tracks
+            track_source = "visual_speaker_fallback"
+            raw_coverage_ratio = visual_ratio
+
+    if not tracks:
+        track_source = "none"
+        raise RuntimeError("No character speaker tracks resolved; refusing to render a video without Peter/Stewie.")
+
+    if duration >= 20.0 and track_coverage_ratio(tracks, duration) < 0.05:
+        raise RuntimeError("Character speaker tracks cover too little of the video; refusing to render a mostly characterless result.")
+
+    override_rows: list[dict[str, object]] = []
+    if args.overrides:
+        override_payload = json.loads(Path(args.overrides).read_text(encoding="utf-8"))
+        override_rows = sorted(override_payload.get("overrides", []), key=lambda item: float(item["start_sec"]))
+
+    source_cap = cv2.VideoCapture(args.original if plan_rows is not None else args.case_only)
+    bg_cap = cv2.VideoCapture(bg_clip)
+    if not source_cap.isOpened() or not bg_cap.isOpened():
+        raise RuntimeError("Failed to open source/background video")
+
+    stewie_asset = cv2.imread(args.stewie_asset, cv2.IMREAD_UNCHANGED)
+    peter_asset = cv2.imread(args.peter_asset, cv2.IMREAD_UNCHANGED)
+    if stewie_asset is None or peter_asset is None:
+        raise RuntimeError("Failed to load character asset(s)")
+    stewie_asset = ensure_character_rgba(stewie_asset)
+    peter_asset = ensure_character_rgba(peter_asset)
+
+    fd, silent_path = tempfile.mkstemp(suffix="_compose.mp4")
+    os.close(fd)
+    Path(silent_path).unlink(missing_ok=True)
+    writer = cv2.VideoWriter(silent_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+    if not writer.isOpened():
+        raise RuntimeError("Failed to create output writer")
+
+    frame_index = 0
+    accepted_plan_frames = 0
+    while True:
+        ok_source, source_frame = source_cap.read()
+        ok_bg, bg_frame = bg_cap.read()
+        if not ok_source or source_frame is None or not ok_bg or bg_frame is None:
+            break
+
+        t = frame_index / fps
+        if plan_rows is not None:
+            frame, accepted = composite_from_plan(
+                bg_frame,
+                source_frame,
+                plan_rows,
+                t,
+                negative_profile=negative_profile,
+                override_rows=override_rows,
+            )
+            if accepted:
+                accepted_plan_frames += 1
+        else:
+            frame = composite_case_only(bg_frame, source_frame)
+        for track in active_tracks(tracks, t):
+            asset = stewie_asset if track.name == "stewie" else peter_asset
+            frame = apply_character(frame, t, track, asset)
+        writer.write(frame)
+        frame_index += 1
+
+    source_cap.release()
+    bg_cap.release()
+    writer.release()
+
+    if plan_rows is not None and plan_has_keep_rows(plan_rows) and accepted_plan_frames <= 0:
+        raise RuntimeError("Scene plan did not composite any b-roll/source regions; refusing to render a background-only video.")
+
+    os.makedirs(os.path.dirname(args.output), exist_ok=True)
+    mux_audio(args.original, silent_path, args.output)
+
+    if args.debug_json:
+        payload = {
+            "background_start_sec": start,
+            "duration_sec": duration,
+            "tracks": [track.__dict__ for track in tracks],
+            "track_source": track_source,
+            "track_coverage_sec": track_coverage_sec(tracks, duration),
+            "track_coverage_ratio": track_coverage_ratio(tracks, duration),
+            "speaker_duration_sec": speaker_duration_totals(tracks),
+            "raw_template_track_count": len(raw_tracks),
+            "raw_template_coverage_ratio": track_coverage_ratio(speaker_layout_tracks(raw_tracks, width, height, duration), duration),
+            "profile_track_count": len(profile_tracks),
+            "explicit_speaker_track_count": len(explicit_tracks),
+            "fallback_reason": fallback_reason,
+            "speaker_track": args.speaker_track,
+            "subtitle_track": args.subtitle_track,
+            "plan_row_count": len(plan_rows or []),
+            "accepted_plan_frames": accepted_plan_frames,
+            "background_clip": bg_clip_saved_path,
+            "negative_profile": args.negative_profile,
+            "frame_count": frame_index,
+            "fps": fps,
+            "original_width": width,
+            "original_height": height,
+        }
+        Path(args.debug_json).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    os.unlink(silent_path)
+    if os.path.exists(bg_clip) and bg_clip != bg_clip_saved_path:
+        os.unlink(bg_clip)
+    elif not args.background_output and os.path.exists(bg_clip):
+        os.unlink(bg_clip)
+    print(args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

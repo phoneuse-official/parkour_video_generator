@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+import cv2
+
+from app.case_learning import remember_full_video_qa
+from app.config import CASE_LEARNING_MEMORY, ENV_FILE
+from app.video_case_loop import (
+    chat_completion,
+    draw_regions_on_frame,
+    extract_clip,
+    extract_json,
+    model_sequence,
+    read_env_file,
+    resolve_action_at,
+    video_content,
+    video_duration,
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--original", required=True)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--processed", required=True)
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--mode", choices=("final-qa", "repair-plan"), default="final-qa")
+    parser.add_argument("--coarse-qa")
+    parser.add_argument("--timeout-sec", type=int, default=300)
+    parser.add_argument("--model", default="gemini-3.1-pro-preview")
+    parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    return parser.parse_args()
+
+
+def render_full_overlay_review(original: Path, plan_path: Path, output: Path, scale_width: int = 360) -> None:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    rows = sorted(plan.get("frames", []), key=lambda item: float(item["time_sec"]))
+    cap = cv2.VideoCapture(str(original))
+    if not cap.isOpened():
+        raise RuntimeError(f"Unable to open video: {original}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    scale = scale_width / float(width or 1)
+    out_width = scale_width
+    out_height = max(2, int(round(height * scale)))
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), fps, (out_width, out_height))
+    if not writer.isOpened():
+        raise RuntimeError("Unable to open overlay review writer")
+
+    frame_index = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        t = frame_index / fps
+        action, regions = resolve_action_at(rows, t)
+        canvas = cv2.resize(frame, (out_width, out_height), interpolation=cv2.INTER_AREA)
+        if action == "keep_regions" and regions:
+            draw_regions_on_frame(canvas, regions, (0, 255, 255), 3)
+        label = f"{t:05.2f}s {action}"
+        cv2.rectangle(canvas, (0, 0), (out_width, 36), (12, 12, 12), -1)
+        cv2.putText(canvas, label, (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2, cv2.LINE_AA)
+        writer.write(canvas)
+        frame_index += 1
+
+    writer.release()
+    cap.release()
+
+
+def render_cropped_review(source: Path, output: Path, crop_norm: tuple[float, float, float, float], scale_width: int = 540) -> None:
+    cap = cv2.VideoCapture(str(source))
+    if not cap.isOpened():
+        raise RuntimeError(f"Unable to open video: {source}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    x0 = max(0, min(width - 1, int(round(crop_norm[0] * width))))
+    y0 = max(0, min(height - 1, int(round(crop_norm[1] * height))))
+    x1 = max(x0 + 1, min(width, int(round((crop_norm[0] + crop_norm[2]) * width))))
+    y1 = max(y0 + 1, min(height, int(round((crop_norm[1] + crop_norm[3]) * height))))
+    crop_w = x1 - x0
+    crop_h = y1 - y0
+    scale = scale_width / float(crop_w or 1)
+    out_width = scale_width
+    out_height = max(2, int(round(crop_h * scale)))
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    writer = cv2.VideoWriter(str(output), cv2.VideoWriter_fourcc(*"mp4v"), fps, (out_width, out_height))
+    if not writer.isOpened():
+        raise RuntimeError("Unable to open cropped review writer")
+
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        crop = frame[y0:y1, x0:x1]
+        canvas = cv2.resize(crop, (out_width, out_height), interpolation=cv2.INTER_AREA)
+        writer.write(canvas)
+
+    writer.release()
+    cap.release()
+
+
+def summarize_plan(plan_payload: dict[str, object]) -> list[dict[str, object]]:
+    rows = sorted(plan_payload.get("frames", []), key=lambda item: float(item.get("time_sec", 0.0)))
+    if not rows:
+        segments = sorted(plan_payload.get("segments", []), key=lambda item: float(item.get("start", 0.0)))
+        summary: list[dict[str, object]] = []
+        for segment in segments:
+            summary.append(
+                {
+                    "start": round(float(segment.get("start", 0.0)), 3),
+                    "end": round(float(segment.get("end", 0.0)), 3),
+                    "action": segment.get("action"),
+                    "regions": (segment.get("regions_keyframes") or [{}])[0].get("regions_norm", []),
+                    "notes": segment.get("reason", ""),
+                }
+            )
+        return summary
+    summary: list[dict[str, object]] = []
+    for index, row in enumerate(rows):
+        start = round(float(row.get("time_sec", 0.0)), 3)
+        end = round(float(rows[index + 1].get("time_sec", start)), 3) if index + 1 < len(rows) else None
+        regions = row.get("regions_norm") or []
+        entry = {
+            "start": start,
+            "end": end,
+            "action": row.get("action"),
+            "regions": regions,
+            "notes": row.get("notes", ""),
+        }
+        if summary and summary[-1]["action"] == entry["action"] and summary[-1]["regions"] == entry["regions"] and summary[-1]["notes"] == entry["notes"]:
+            summary[-1]["end"] = entry["end"]
+            continue
+        summary.append(entry)
+    return summary
+
+
+def build_full_video_qa_prompt(duration: float, plan_summary: list[dict[str, object]]) -> list[dict[str, object]]:
+    prompt = (
+        "You are the FINAL QA auditor for a full vertical short-video material-extraction pipeline. "
+        f"The video duration is about {duration:.2f} seconds. "
+        "Video 1 is the full original video. "
+        "Video 2 is the full overlay video showing the current extraction plan regions on the original. "
+        "Video 3 is the processed output video. "
+        "Video 4 is a zoomed lower-band review of the processed output. "
+        "Your job is to review the WHOLE timeline and judge whether the processed output is correct. "
+        "The processed output is correct only if it preserves the whole true source material and excludes everything else. "
+        "Non-material content includes Minecraft/gameplay background, any subtitle text or subtitle animation, cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. "
+        "A circle region is valid ONLY when the source material itself is truly circularly masked. "
+        "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
+        "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
+        "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
+        "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
+        "Do NOT treat these textures as a global blacklist; if they are genuinely inside the real source material window, they are allowed. Fail only when they clearly belong to the template gameplay/background layer. "
+        "Do NOT assume a white or black box is automatically valid source material if surrounding gameplay scenery is still visible. "
+        "Use the zoomed lower-band review to inspect subtitle leakage and character leakage carefully. "
+        "Do not flag internal UI/text that belongs inside the real source material. "
+        "Return strict JSON only with this schema: "
+        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        "If the video is acceptable, set pass=true and issues to an empty array. "
+        "Only include suggested_regions_keyframes when a region correction is really needed."
+    )
+    return [
+        {"type": "text", "text": prompt},
+        {"type": "text", "text": f"Current full-video plan summary:\n{json.dumps(plan_summary, ensure_ascii=False)}"},
+    ]
+
+
+def build_repair_plan_prompt(
+    duration: float,
+    plan_summary: list[dict[str, object]],
+    coarse_issues: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    prompt = (
+        "You are the precise repair-plan generator for a full vertical short-video extraction pipeline. "
+        f"The video duration is about {duration:.2f} seconds. "
+        "Video 1 is the full original video. "
+        "Video 2 is the full overlay review showing the current extraction regions on the original. "
+        "Video 3 is the current processed output video. "
+        "Video 4 is an upper-area zoom of the processed output. "
+        "Video 5 is a lower-band zoom of the processed output. "
+        "Video 6 is a lower-right zoom of the processed output. "
+        "Your job is NOT to score the video. Your job is to output an EXACT executable repair plan. "
+        "Focus on the intervals that are truly wrong. Split a coarse issue into smaller repair windows when needed. "
+        "Only suggest repairs that can be safely applied in one pass. "
+        "The true source material must be preserved completely. "
+        "The following are NOT allowed inside the kept region unless they truly belong to the source material itself: "
+        "Minecraft/gameplay background, template scenery, subtitle text, subtitle animation, cartoon characters, floating heads, reaction bubbles, or template decorations. "
+        "Do NOT confuse material-internal text or UI with template subtitles. "
+        "If text such as COMMENT, SKILLS, ZIP, agent names, buttons, or labels is inside a real source panel/card/UI, it is material and must stay. "
+        "If the leak is only along one edge, keep the other edges stable and only correct the offending edge. "
+        "Prefer adjust_regions over full_green whenever real material is still present. "
+        "Use full_green only when there is truly no meaningful source material in that interval. "
+        "For every repair, explicitly judge both background leakage and material preservation. "
+        "If your own fix would likely overcrop the material, set safe_to_apply=false. "
+        "Return strict JSON only with this schema: "
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        "Only include issues that truly require a repair. "
+        "Use 2 to 4 keyframes when the geometry changes within the repair interval. "
+        "When the current region is mostly correct but too tall, shrink only the bottom edge in the corrected keyframes instead of inventing a new unrelated box. "
+        "When the current region is mostly correct but too wide or too high, correct only the necessary side(s)."
+    )
+    return [
+        {"type": "text", "text": prompt},
+        {"type": "text", "text": f"Current full-video plan summary:\n{json.dumps(plan_summary, ensure_ascii=False)}"},
+        {"type": "text", "text": f"Coarse QA issues to refine into an exact repair plan:\n{json.dumps(coarse_issues, ensure_ascii=False)}"},
+    ]
+
+
+def main() -> int:
+    args = parse_args()
+    original = Path(args.original)
+    plan_path = Path(args.plan)
+    processed = Path(args.processed)
+    work_dir = Path(args.work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    env_values = read_env_file(ENV_FILE)
+    api_base = os.getenv("HEYTOKEN_API_BASE") or env_values.get("HEYTOKEN_API_BASE", "")
+    api_key = os.getenv("HEYTOKEN_API_KEY") or env_values.get("HEYTOKEN_API_KEY", "")
+    if not api_base or not api_key:
+        raise RuntimeError("Gemini API credentials are missing from the environment file.")
+
+    duration, _width, _height, _fps = video_duration(original)
+    models = model_sequence(args.model, args.fallback_models)
+
+    original_review = work_dir / f"{original.stem}_qa_original_review.mp4"
+    processed_review = work_dir / f"{processed.stem}_qa_processed_review.mp4"
+    overlay_review = work_dir / f"{processed.stem}_qa_overlay_review.mp4"
+    processed_lower_band_review = work_dir / f"{processed.stem}_qa_processed_lower_band_review.mp4"
+    processed_upper_review = work_dir / f"{processed.stem}_qa_processed_upper_review.mp4"
+    processed_lower_right_review = work_dir / f"{processed.stem}_qa_processed_lower_right_review.mp4"
+
+    if not original_review.exists():
+        extract_clip(original, original_review, 0.0, duration, scale_width=320)
+    if not processed_review.exists():
+        extract_clip(processed, processed_review, 0.0, duration, scale_width=320)
+    if not overlay_review.exists():
+        render_full_overlay_review(original, plan_path, overlay_review, scale_width=320)
+    if not processed_lower_band_review.exists():
+        render_cropped_review(processed, processed_lower_band_review, (0.0, 0.42, 1.0, 0.58), scale_width=400)
+    if args.mode == "repair-plan":
+        if not processed_upper_review.exists():
+            render_cropped_review(processed, processed_upper_review, (0.0, 0.0, 1.0, 0.62), scale_width=420)
+        if not processed_lower_right_review.exists():
+            render_cropped_review(processed, processed_lower_right_review, (0.5, 0.42, 0.5, 0.58), scale_width=320)
+
+    plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    plan_summary = summarize_plan(plan_payload)
+    coarse_issues: list[dict[str, object]] = []
+    if args.coarse_qa:
+        coarse_payload = json.loads(Path(args.coarse_qa).read_text(encoding="utf-8"))
+        coarse_issues = list(coarse_payload.get("issues") or [])
+    if args.mode == "repair-plan":
+        content = build_repair_plan_prompt(duration, plan_summary, coarse_issues)
+    else:
+        content = build_full_video_qa_prompt(duration, plan_summary)
+    content.append({"type": "text", "text": "Reference 1: full original video."})
+    content.append(video_content(original_review, api_base=api_base))
+    content.append({"type": "text", "text": "Reference 2: full overlay review video."})
+    content.append(video_content(overlay_review, api_base=api_base))
+    content.append({"type": "text", "text": "Reference 3: full processed output video."})
+    content.append(video_content(processed_review, api_base=api_base))
+    if args.mode == "repair-plan":
+        content.append({"type": "text", "text": "Reference 4: zoomed upper-area processed review for source material shape and background leakage."})
+        content.append(video_content(processed_upper_review, api_base=api_base))
+        content.append({"type": "text", "text": "Reference 5: zoomed lower-band processed review for subtitle and character leakage."})
+    else:
+        content.append({"type": "text", "text": "Reference 4: zoomed lower-band processed review for subtitle and character leakage."})
+    content.append(video_content(processed_lower_band_review, api_base=api_base))
+    if args.mode == "repair-plan":
+        content.append({"type": "text", "text": "Reference 6: zoomed lower-right processed review for character/head leakage."})
+        content.append(video_content(processed_lower_right_review, api_base=api_base))
+
+    raw_text = chat_completion(content, api_base, api_key, models, timeout_sec=int(args.timeout_sec))
+    suffix = "full_video_repair_plan" if args.mode == "repair-plan" else "full_video_final_qa"
+    raw_path = work_dir / f"{processed.stem}_{suffix}_raw.txt"
+    raw_path.write_text(raw_text, encoding="utf-8")
+    parsed = extract_json(raw_text)
+    parsed_path = work_dir / f"{processed.stem}_{suffix}.json"
+    parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.mode == "final-qa":
+        remember_full_video_qa(
+            CASE_LEARNING_MEMORY,
+            original=str(original),
+            plan_path=str(plan_path),
+            qa_path=str(parsed_path),
+        )
+    print(json.dumps({"raw": str(raw_path), "qa": str(parsed_path)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

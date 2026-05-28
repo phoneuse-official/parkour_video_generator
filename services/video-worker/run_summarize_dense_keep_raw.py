@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from app.video_case_loop import extract_json, normalize_regions, video_duration
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--original", required=True)
+    parser.add_argument("--processed", required=True)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--full-plan", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--window-sec", type=float, default=0.08)
+    parser.add_argument("--raw-dir", action="append", required=True)
+    return parser.parse_args()
+
+
+def read_raw_audit(path: Path, width: int, height: int) -> dict[str, object]:
+    payload = extract_json(path.read_text(encoding="utf-8", errors="ignore"))
+    repair = payload.get("repair") or {}
+    action = str(repair.get("action") or "none").strip().lower()
+    if action == "keep_bbox":
+        action = "keep_regions"
+    if action not in {"keep_regions", "full_green", "none"}:
+        action = "none"
+    regions = normalize_regions(repair.get("regions_norm"), width, height) if action == "keep_regions" else []
+    needed = bool(repair.get("needed")) and (
+        action == "full_green" or (action == "keep_regions" and bool(regions))
+    )
+    return {
+        "time_sec": round(float(payload.get("time_sec", 0.0) or 0.0), 3),
+        "score": float(payload.get("score", 0.0) or 0.0),
+        "pass": bool(payload.get("pass")),
+        "issues": [str(item) for item in payload.get("issues", []) if str(item).strip()],
+        "repair": {
+            "needed": needed,
+            "action": action if needed else "none",
+            "regions_norm": regions if needed and action == "keep_regions" else [],
+            "reason": str(repair.get("reason") or ""),
+            "material_present": bool(repair.get("material_present", True if action == "keep_regions" else False)),
+            "background_present": bool(repair.get("background_present", True if action in {"keep_regions", "full_green"} else False)),
+            "safe_to_apply": bool(repair.get("safe_to_apply", False if action == "keep_regions" else True)),
+            "material_integrity_score": float(repair.get("material_integrity_score", payload.get("score", 100.0)) or 0.0),
+            "background_leak_score": float(repair.get("background_leak_score", payload.get("score", 100.0)) or 0.0),
+        },
+        "raw_path": str(path),
+    }
+
+
+def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: float) -> dict[str, object] | None:
+    repair = row.get("repair") or {}
+    if not repair.get("needed"):
+        return None
+    action = str(repair.get("action") or "none")
+    target_time = float(row["time_sec"])
+    start = max(0.0, target_time - window_sec)
+    end = min(duration, target_time + window_sec)
+    suggested_action = "full_green" if action == "full_green" else "adjust_regions"
+    regions = list(repair.get("regions_norm") or [])
+    keyframes = []
+    if suggested_action == "adjust_regions" and regions:
+        keyframes = [
+            {"t": round(start, 3), "regions_norm": regions},
+            {"t": round(end, 3), "regions_norm": regions},
+        ]
+    description = "; ".join(row.get("issues") or []) or str(repair.get("reason") or "dense keep-frame audit")
+    background_present = bool(repair.get("background_present", False))
+    material_present = bool(repair.get("material_present", suggested_action == "adjust_regions"))
+    severity = "high" if background_present or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
+    issue_type = "background_leak" if background_present else "overtrimmed"
+    return {
+        "start": round(start, 3),
+        "end": round(end, 3),
+        "severity": severity,
+        "type": issue_type,
+        "description": description,
+        "material_present": material_present,
+        "background_present": background_present,
+        "safe_to_apply": bool(repair.get("safe_to_apply", False)),
+        "material_integrity_score": float(repair.get("material_integrity_score", 100.0)),
+        "background_leak_score": float(repair.get("background_leak_score", 100.0)),
+        "suggested_action": suggested_action,
+        "suggested_regions_keyframes": keyframes,
+    }
+
+
+def region_values(region: dict[str, object]) -> tuple[float, ...]:
+    if region.get("shape") == "circle":
+        return (float(region["cx"]), float(region["cy"]), float(region["r"]))
+    return (float(region["x"]), float(region["y"]), float(region["w"]), float(region["h"]))
+
+
+def regions_similar(a: list[dict[str, object]], b: list[dict[str, object]], tolerance: float = 0.04) -> bool:
+    if len(a) != len(b):
+        return False
+    for left, right in zip(a, b):
+        if str(left.get("shape")) != str(right.get("shape")):
+            return False
+        lv = region_values(left)
+        rv = region_values(right)
+        if len(lv) != len(rv):
+            return False
+        if any(abs(x - y) > tolerance for x, y in zip(lv, rv)):
+            return False
+    return True
+
+
+def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
+    if not issues:
+        return []
+    ordered = sorted(issues, key=lambda item: (float(item["start"]), float(item["end"])))
+    merged = [ordered[0]]
+    for issue in ordered[1:]:
+        prev = merged[-1]
+        same_action = prev.get("suggested_action") == issue.get("suggested_action")
+        same_type = prev.get("type") == issue.get("type")
+        same_flags = (
+            prev.get("material_present") == issue.get("material_present")
+            and prev.get("background_present") == issue.get("background_present")
+            and prev.get("safe_to_apply") == issue.get("safe_to_apply")
+        )
+        gap = float(issue["start"]) - float(prev["end"])
+        mergeable = same_action and same_type and same_flags and gap <= 0.12
+        if mergeable and same_action == "adjust_regions":
+            prev_regions = (prev.get("suggested_regions_keyframes") or [{}])[-1].get("regions_norm") or []
+            next_regions = (issue.get("suggested_regions_keyframes") or [{}])[0].get("regions_norm") or []
+            mergeable = regions_similar(prev_regions, next_regions)
+        if not mergeable:
+            merged.append(issue)
+            continue
+        prev["end"] = issue["end"]
+        prev["severity"] = "high" if "high" in {prev.get("severity"), issue.get("severity")} else prev.get("severity")
+        prev["material_integrity_score"] = min(
+            float(prev.get("material_integrity_score", 100.0)),
+            float(issue.get("material_integrity_score", 100.0)),
+        )
+        prev["background_leak_score"] = min(
+            float(prev.get("background_leak_score", 100.0)),
+            float(issue.get("background_leak_score", 100.0)),
+        )
+        descriptions = [str(prev.get("description") or "").strip(), str(issue.get("description") or "").strip()]
+        prev["description"] = " | ".join(dict.fromkeys(part for part in descriptions if part))
+        if prev.get("suggested_action") == "adjust_regions":
+            prev_keyframes = list(prev.get("suggested_regions_keyframes") or [])
+            issue_keyframes = list(issue.get("suggested_regions_keyframes") or [])
+            if prev_keyframes and issue_keyframes:
+                prev["suggested_regions_keyframes"] = [prev_keyframes[0], issue_keyframes[-1]]
+    return merged
+
+
+def main() -> int:
+    args = parse_args()
+    duration, width, height, _fps = video_duration(Path(args.original))
+    audits: dict[float, dict[str, object]] = {}
+    raw_files: list[Path] = []
+    for raw_dir in args.raw_dir:
+        raw_files.extend(sorted(Path(raw_dir).glob("*.txt")))
+    for raw_file in raw_files:
+        row = read_raw_audit(raw_file, width, height)
+        audits[row["time_sec"]] = row
+    ordered_rows = [audits[key] for key in sorted(audits)]
+    issues = merge_issues([issue for row in ordered_rows if (issue := build_issue_from_audit(row, duration, args.window_sec))])
+    payload = {
+        "original": args.original,
+        "processed": args.processed,
+        "plan": args.plan,
+        "full_plan": args.full_plan,
+        "sample_count": len(ordered_rows),
+        "flagged_count": len(issues),
+        "issues": issues,
+        "frames": ordered_rows,
+    }
+    output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({"output": str(output_path), "sample_count": len(ordered_rows), "flagged_count": len(issues)}, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
