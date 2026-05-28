@@ -1,0 +1,32 @@
+// remotion/AudioLayer.tsx
+import { Audio, interpolate, staticFile, useCurrentFrame } from "remotion";
+import { AUDIO_FADE_FRAMES } from "@/lib/audioTiming";
+
+/**
+ * Plays one segment's generated voice audio. Rendered inside a per-segment
+ * <Sequence>, which time-aligns it to the segment's start frame automatically.
+ */
+export const AudioLayer: React.FC<{
+  audioUrl: string;
+  durationInFrames: number;
+}> = ({ audioUrl, durationInFrames }) => {
+  // audioUrl starts with "/generated/..." and Remotion staticFile expects
+  // a root-relative asset path, so strip the leading slash.
+  const frame = useCurrentFrame();
+  const src = audioUrl.startsWith("/") ? audioUrl.slice(1) : audioUrl;
+  const fadeIn = interpolate(frame, [0, AUDIO_FADE_FRAMES], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const fadeOut = interpolate(
+    frame,
+    [Math.max(0, durationInFrames - AUDIO_FADE_FRAMES), durationInFrames],
+    [1, 0],
+    {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    },
+  );
+
+  return <Audio src={staticFile(src)} volume={Math.min(fadeIn, fadeOut)} />;
+};

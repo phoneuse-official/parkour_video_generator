@@ -5,6 +5,11 @@ const basePath = process.env.NEXT_BASE_PATH || "";
 const nextConfig: NextConfig = {
   basePath: basePath || undefined,
   outputFileTracingRoot: __dirname,
+  serverExternalPackages: [
+    "@remotion/bundler",
+    "@remotion/renderer",
+    "esbuild",
+  ],
   experimental: {
     cpus: 2,
   },
