@@ -10,6 +10,9 @@ Use these paths for operator-machine files:
 services/video-worker/.env
 vendor/replicate/.env
 services/video-worker/runtime/*.txt
+services/projectX/runtime/*.txt
+vendor/codex-video/.env
+vendor/projectX/runtime/*.txt
 vendor/media/backgrounds/*.mp4
 ```
 
@@ -44,6 +47,8 @@ SERPAPI_API_KEY=
 KLIPY_API_KEY=
 GIPHY_API_KEY=
 ```
+
+`./start.sh full` and `./start.sh worker` source `services/video-worker/.env` before starting Uvicorn so worker code that reads `os.environ` can see those keys.
 
 ## Generated Output
 

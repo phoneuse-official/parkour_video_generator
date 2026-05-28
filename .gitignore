@@ -15,7 +15,10 @@ public/generated
 apps/web/public/generated
 services/video-worker/.runtime
 services/video-worker/runtime
+services/projectX/runtime
 vendor/replicate/.env
+vendor/codex-video/.env
+vendor/projectX/runtime
 vendor/media/backgrounds/*.mp4
 *.mp4
 *.mov

@@ -36,6 +36,12 @@ trap "cleanup; exit 0" INT TERM EXIT
 
 if [ "$MODE" = "full" ] || [ "$MODE" = "worker" ]; then
   cd "$SCRIPT_DIR/services/video-worker"
+  WORKER_ENV_FILE="$SCRIPT_DIR/services/video-worker/.env"
+  if [ -f "$WORKER_ENV_FILE" ]; then
+    set -a
+    . "$WORKER_ENV_FILE"
+    set +a
+  fi
   mkdir -p .runtime/uploads .runtime/previews .runtime/jobs .runtime/page_captures .runtime/media_library
   "$PYTHON_BIN" -m uvicorn app.main:app --host 127.0.0.1 --port 8789 &
   WORKER_PID=$!
