@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-label="Dataset marketplace map visual">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#03121f"/>
+      <stop offset="0.5" stop-color="#0f2f6d"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="720" rx="44" fill="url(#bg)"/>
+  <text x="86" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="800" letter-spacing="5" fill="#99f6e4">LUEL</text>
+  <text x="86" y="170" font-family="Inter, Arial, sans-serif" font-size="70" font-weight="900" fill="#ffffff">marketplace for</text>
+  <text x="86" y="242" font-family="Inter, Arial, sans-serif" font-size="70" font-weight="900" fill="#d1fae5">usable data</text>
+  <g transform="translate(110 330)">
+    <rect width="210" height="170" rx="30" fill="#dbeafe"/>
+    <text x="46" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="900" fill="#1e40af">VIDEO</text>
+  </g>
+  <g transform="translate(370 330)">
+    <rect width="210" height="170" rx="30" fill="#dcfce7"/>
+    <text x="50" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="900" fill="#166534">AUDIO</text>
+  </g>
+  <g transform="translate(630 330)">
+    <rect width="210" height="170" rx="30" fill="#fef3c7"/>
+    <text x="44" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="900" fill="#92400e">IMAGE</text>
+  </g>
+  <g transform="translate(890 330)">
+    <rect width="210" height="170" rx="30" fill="#fce7f3"/>
+    <text x="60" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="900" fill="#9d174d">TEXT</text>
+  </g>
+  <path d="M214 535c144 54 638 54 782 0" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" opacity="0.9"/>
+</svg>

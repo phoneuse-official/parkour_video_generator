@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-label="Contributor payouts visual">
+  <rect width="1200" height="720" rx="44" fill="#07111f"/>
+  <circle cx="180" cy="154" r="210" fill="#0ea5e9" opacity="0.16"/>
+  <circle cx="1040" cy="620" r="250" fill="#22c55e" opacity="0.16"/>
+  <text x="88" y="92" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="800" letter-spacing="5" fill="#93c5fd">LUEL</text>
+  <text x="88" y="176" font-family="Inter, Arial, sans-serif" font-size="72" font-weight="900" fill="#ffffff">contributors earn</text>
+  <text x="88" y="238" font-family="Inter, Arial, sans-serif" font-size="38" font-weight="700" fill="#bbf7d0">when useful data gets accepted</text>
+  <g transform="translate(112 330)">
+    <rect width="300" height="228" rx="34" fill="#dbeafe"/>
+    <circle cx="150" cy="82" r="48" fill="#2563eb"/>
+    <rect x="88" y="144" width="124" height="48" rx="24" fill="#60a5fa"/>
+  </g>
+  <path d="M454 444h166" stroke="#f8fafc" stroke-width="18" stroke-linecap="round"/>
+  <path d="M594 402l54 42-54 42" fill="none" stroke="#f8fafc" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(690 320)">
+    <rect width="390" height="250" rx="38" fill="#dcfce7"/>
+  <text x="58" y="94" font-family="Inter, Arial, sans-serif" font-size="52" font-weight="900" fill="#166534">real cash</text>
+  <text x="58" y="146" font-family="Inter, Arial, sans-serif" font-size="36" font-weight="900" fill="#15803d">payouts</text>
+    <path d="M250 90c38 12 68 42 80 80" fill="none" stroke="#22c55e" stroke-width="18" stroke-linecap="round"/>
+    <path d="M330 170l-52-8 34-40" fill="none" stroke="#22c55e" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

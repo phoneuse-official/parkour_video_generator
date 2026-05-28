@@ -56,9 +56,7 @@ export const CharacterLayer: React.FC<{
   });
   const imagePath =
     speaker === "peter"
-      ? companyAssetFolder === "luel"
-        ? `assets/${companyAssetFolder}/peter.png`
-        : `assets/${companyAssetFolder}/peter.jpg`
+      ? `assets/${companyAssetFolder}/peter.png`
       : `assets/${character.imageFile}`;
   const browserAssetPath = `/${imagePath}`;
 

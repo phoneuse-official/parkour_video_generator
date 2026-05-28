@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-label="Data quality review visual">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#020617"/>
+      <stop offset="0.62" stop-color="#1e3a8a"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="720" rx="44" fill="url(#bg)"/>
+  <text x="88" y="94" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="800" letter-spacing="5" fill="#bfdbfe">LUEL</text>
+  <text x="88" y="172" font-family="Inter, Arial, sans-serif" font-size="68" font-weight="900" fill="#ffffff">quality checked</text>
+  <text x="88" y="240" font-family="Inter, Arial, sans-serif" font-size="68" font-weight="900" fill="#dbeafe">before training</text>
+  <g transform="translate(90 330)">
+    <rect width="330" height="230" rx="30" fill="#eff6ff"/>
+    <rect x="46" y="54" width="238" height="28" rx="14" fill="#2563eb"/>
+    <rect x="46" y="106" width="170" height="24" rx="12" fill="#60a5fa"/>
+    <rect x="46" y="152" width="212" height="24" rx="12" fill="#93c5fd"/>
+  </g>
+  <g transform="translate(490 315)">
+    <circle cx="135" cy="135" r="120" fill="#dcfce7"/>
+    <path d="M72 144l44 46 92-112" fill="none" stroke="#16a34a" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="50" y="292" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="900" fill="#bbf7d0">VERIFIED</text>
+  </g>
+  <g transform="translate(805 310)">
+    <rect width="285" height="250" rx="34" fill="#fefce8"/>
+    <path d="M62 188h162M62 138h162M62 88h162" stroke="#ca8a04" stroke-width="18" stroke-linecap="round"/>
+    <circle cx="228" cy="88" r="22" fill="#22c55e"/>
+    <circle cx="228" cy="138" r="22" fill="#22c55e"/>
+    <circle cx="228" cy="188" r="22" fill="#22c55e"/>
+  </g>
+</svg>

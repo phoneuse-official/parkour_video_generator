@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-label="Luel AI training data marketplace visual">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06142f"/>
+      <stop offset="0.58" stop-color="#0b3b8f"/>
+      <stop offset="1" stop-color="#0f6fff"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fbff" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#dbeafe" stop-opacity="0.92"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#020617" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="720" rx="46" fill="url(#bg)"/>
+  <circle cx="1010" cy="130" r="210" fill="#60a5fa" opacity="0.18"/>
+  <circle cx="170" cy="610" r="260" fill="#22d3ee" opacity="0.14"/>
+  <g filter="url(#shadow)">
+    <rect x="96" y="92" width="1008" height="536" rx="42" fill="url(#card)"/>
+  </g>
+  <g transform="translate(156 142)">
+    <path d="M52 112v248h216" fill="none" stroke="#0b4edb" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M52 112 132 32l80 80" fill="none" stroke="#0b4edb" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="330" y="148" font-family="Inter, Arial, sans-serif" font-size="116" font-weight="800" fill="#0f172a">Luel</text>
+    <text x="334" y="224" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="4" fill="#2563eb">AI TRAINING DATA MARKETPLACE</text>
+  </g>
+  <g transform="translate(176 430)">
+    <rect x="0" y="0" width="250" height="68" rx="18" fill="#dbeafe"/>
+    <text x="28" y="44" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="800" fill="#1d4ed8">RIGHTS CLEARED</text>
+    <rect x="282" y="0" width="230" height="68" rx="18" fill="#dcfce7"/>
+    <text x="310" y="44" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="800" fill="#15803d">VERIFIED DATA</text>
+    <rect x="544" y="0" width="260" height="68" rx="18" fill="#fef3c7"/>
+    <text x="572" y="44" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="800" fill="#b45309">CONTRIBUTORS</text>
+  </g>
+</svg>

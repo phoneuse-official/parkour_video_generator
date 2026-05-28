@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768" role="img" aria-label="Red flag reaction illustration">
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#fff7ed"/>
+      <stop offset="1" stop-color="#f8fafc"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#111827" flood-opacity=".22"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="768" rx="42" fill="url(#bg)"/>
+  <g filter="url(#shadow)">
+    <path d="M382 600V154" stroke="#111827" stroke-width="26" stroke-linecap="round"/>
+    <path d="M398 160c109-52 211 52 326 0v246c-115 52-217-52-326 0z" fill="#ef4444" stroke="#111827" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="390" cy="627" r="42" fill="#111827"/>
+    <circle cx="662" cy="331" r="54" fill="#fff"/>
+    <path d="M639 310l47 47M686 310l-47 47" stroke="#ef4444" stroke-width="16" stroke-linecap="round"/>
+  </g>
+  <path d="M149 196c46-48 93-61 142-39M761 567c49-39 97-45 144-17" stroke="#fb7185" stroke-width="20" stroke-linecap="round" opacity=".25"/>
+</svg>

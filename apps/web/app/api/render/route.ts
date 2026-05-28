@@ -194,10 +194,7 @@ function assetUrlToParts(url: string | undefined | null): string[] | null {
 
 function collectReferencedPublicAssets(props: MainCompositionInputProps): string[][] {
   const assets: string[][] = [["stewie.png"]];
-  assets.push([
-    props.companyAssetFolder,
-    props.companyAssetFolder === "luel" ? "peter.png" : "peter.jpg",
-  ]);
+  assets.push([props.companyAssetFolder, "peter.png"]);
 
   for (const segment of props.segments) {
     const brollParts = assetUrlToParts(segment.broll?.url);

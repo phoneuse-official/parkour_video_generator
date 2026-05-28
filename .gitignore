@@ -20,3 +20,5 @@ vendor/media/backgrounds/*.mp4
 *.wav
 *.mp3
 *.zip
+!apps/web/public/assets/sfx/*.wav
+!apps/web/public/assets/sfx/*.mp3

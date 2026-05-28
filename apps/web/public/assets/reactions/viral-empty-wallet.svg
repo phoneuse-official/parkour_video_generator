@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 768" role="img" aria-label="Empty wallet meme reaction">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111827"/>
+      <stop offset="1" stop-color="#3f3f46"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="20" stdDeviation="18" flood-color="#000" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="768" rx="48" fill="url(#bg)"/>
+  <g transform="translate(512 398)" filter="url(#shadow)">
+    <path d="M-330-102h660c42 0 76 34 76 76v252c0 42-34 76-76 76h-660c-42 0-76-34-76-76v-252c0-42 34-76 76-76z" fill="#78350f" stroke="#111827" stroke-width="14"/>
+    <path d="M-296-48h592c34 0 62 28 62 62v112c0 34-28 62-62 62h-592z" fill="#92400e"/>
+    <circle cx="248" cy="72" r="36" fill="#facc15" stroke="#111827" stroke-width="10"/>
+    <path d="M-164-202c-32-32-74-30-104 0 35 6 54 28 54 62 22-24 45-44 50-62zM-62-218c-28-30-66-30-92-4 32 8 48 30 46 62 24-22 42-40 46-58z" fill="#e5e7eb" opacity="0.9"/>
+    <text x="0" y="-164" text-anchor="middle" fill="#f8fafc" stroke="#111827" stroke-width="8" paint-order="stroke" font-family="Arial Black, Impact, sans-serif" font-size="64">WHERE MONEY?</text>
+  </g>
+</svg>
