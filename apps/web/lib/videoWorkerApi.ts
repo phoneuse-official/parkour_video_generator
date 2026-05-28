@@ -21,6 +21,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const videoWorkerApi = {
+  baseUrl: VIDEO_WORKER_BASE,
   health: () => request<{ ok: boolean }>("/api/health"),
   bootstrap: () => request<VideoWorkerBootstrap>("/api/bootstrap"),
   parseInstagram: (value: string) =>
@@ -28,6 +29,21 @@ export const videoWorkerApi = {
       method: "POST",
       body: JSON.stringify({ value }),
     }),
+  uploadVideo: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${VIDEO_WORKER_BASE}/api/intake/upload`, {
+      method: "POST",
+      body: form,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        body.detail || body.error || body.message || `HTTP ${res.status}`,
+      );
+    }
+    return body as unknown;
+  },
   createJobs: (payload: unknown) =>
     request<{ jobs: VideoJob[] }>("/api/jobs", {
       method: "POST",
@@ -57,6 +73,8 @@ export const videoWorkerApi = {
       method: "POST",
       body: JSON.stringify({ segments }),
     }),
+  fixUi: (jobId: string) =>
+    `${VIDEO_WORKER_BASE}/fix?job=${encodeURIComponent(jobId)}`,
   downloadJob: (jobId: string) =>
     `${VIDEO_WORKER_BASE}/api/jobs/${encodeURIComponent(jobId)}/download`,
 };
