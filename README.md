@@ -12,15 +12,28 @@ The v1 architecture is intentionally hybrid:
 
 ```bash
 pnpm install
-pnpm dev
+python3 -m venv .venv
+.venv/bin/pip install -r services/video-worker/requirements.txt
+cp .env.example .env.local
+./start.sh full
 ```
 
-The video worker runs separately:
+Then open:
+
+```text
+http://localhost:3000
+```
+
+Useful modes:
 
 ```bash
-python -m venv .venv
-.venv/bin/pip install -r services/video-worker/requirements.txt
-pnpm worker:dev
+./start.sh web
+./start.sh worker
 ```
 
-Copy `.env.example` to `.env.local` for local secrets. Do not commit generated media, API keys, or runtime outputs.
+Copy `.env.example` to `.env.local` for local secrets. Do not commit generated media, API keys, runtime outputs, or local background MP4s.
+
+## Docs
+
+- [Local single machine setup](docs/LOCAL_SINGLE_MACHINE_SETUP.md)
+- [Secrets and assets](docs/SECRETS_AND_ASSETS.md)
