@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const routes = ["/", "/studio", "/remix", "/discovery", "/projects"];
+const routes = ["/", "/search", "/studio", "/remix", "/discovery", "/projects"];
 
 for (const route of routes) {
   test(`loads ${route}`, async ({ request }) => {
