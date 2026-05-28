@@ -1,0 +1,16 @@
+{
+  "name": "parkourforge",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter @parkourforge/web dev",
+    "build": "pnpm --filter @parkourforge/web build",
+    "lint": "pnpm --filter @parkourforge/web lint",
+    "typecheck": "pnpm --filter @parkourforge/web typecheck",
+    "worker:dev": "cd services/video-worker && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8789",
+    "verify": "pnpm lint && pnpm typecheck && python -m compileall -q services/video-worker/app"
+  },
+  "devDependencies": {
+    "typescript": "^5"
+  }
+}
