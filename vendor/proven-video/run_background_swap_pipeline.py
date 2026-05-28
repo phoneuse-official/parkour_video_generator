@@ -15,7 +15,7 @@ import cv2
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
-CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "backend" / "codex-video"))
+CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 MINECRAFT_ROOT = Path(os.getenv("MINECRAFT_PIPELINE_ROOT", APP_ROOT / "vendor" / "Minecraft"))
 if str(CODEX_ROOT) not in sys.path:
     sys.path.insert(0, str(CODEX_ROOT))

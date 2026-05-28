@@ -13,7 +13,7 @@ from pathlib import Path
 PYTHON = sys.executable
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
-ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "backend" / "codex-video"))
+ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 PRODUCTION = ROOT / "run_full_video_production_report.py"
 PRECISE = ROOT / "run_full_video_test_report.py"
 FINALIZE = ROOT / "run_post_extract_finalize.py"

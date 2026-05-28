@@ -18,7 +18,7 @@ from pipeline_review_windows import run_issue_repair_plans, run_segmented_target
 PYTHON = sys.executable
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
-CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "backend" / "codex-video"))
+CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
 
 
