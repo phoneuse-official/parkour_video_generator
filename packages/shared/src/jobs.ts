@@ -1,0 +1,33 @@
+export type RenderEngine = "worker-ffmpeg" | "remotion";
+
+export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+export type ProjectMode = "growth" | "ad";
+export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
+
+export type VideoJob = {
+  id: string;
+  title: string;
+  status: JobStatus;
+  phase: string;
+  progress: number;
+  renderEngine: RenderEngine;
+  sourceType?: string;
+  sourceLabel?: string;
+  sourceRef?: string;
+  originalPath?: string;
+  workDir?: string;
+  finalPath?: string;
+  previewUrl?: string;
+  outputLabel?: string;
+  errorMessage?: string;
+  selectedCharacterIds: string[];
+  subtitleTemplateId: string;
+  subtitlePosition: "bottom" | "center" | "none";
+  resolution: "1080x1920";
+  projectMode: ProjectMode;
+  scriptInputMode?: ScriptInputMode;
+  parentJobId?: string;
+  variantIndex?: number;
+  createdAt: string;
+  updatedAt: string;
+};

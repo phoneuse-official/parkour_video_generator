@@ -189,6 +189,7 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "phase": row["phase"],
         "progress": row["progress"],
+        "renderEngine": "worker-ffmpeg",
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "durationLabel": row["duration_label"],
