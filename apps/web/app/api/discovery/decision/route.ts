@@ -1,0 +1,322 @@
+import { NextResponse } from "next/server";
+
+import { getCompanyConfig } from "@/config/brand";
+import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/store";
+import { getGeneratedRenderPath } from "@/lib/generatedPaths";
+import { registerRenderedKeyword } from "@/lib/keywordRegistry";
+import { isSafeVariantId } from "@/lib/variant";
+import type { QueueStatus } from "@/lib/discovery/types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+function isDecision(value: unknown): value is Exclude<QueueStatus, "new" | "expired"> {
+  return (
+    value === "bridge-rejected" ||
+    value === "generated" ||
+    value === "rendered" ||
+    value === "published" ||
+    value === "rejected"
+  );
+}
+
+export async function PATCH(req: Request) {
+  let body: {
+    candidateId?: unknown;
+    companyId?: unknown;
+    decision?: unknown;
+    reason?: unknown;
+    variantIds?: unknown;
+    renderedVariantId?: unknown;
+    renderedTitle?: unknown;
+    renderedCaption?: unknown;
+    renderedDmTemplate?: unknown;
+    driveUploadStatus?: unknown;
+    driveFileId?: unknown;
+    driveWebViewLink?: unknown;
+    driveFolderId?: unknown;
+    driveUploadedAt?: unknown;
+    driveUploadError?: unknown;
+    publishScore?: unknown;
+    readyToPost?: unknown;
+    publishNotes?: unknown;
+    renderFps?: unknown;
+    renderWarnings?: unknown;
+    keyword?: unknown;
+    scriptScore?: unknown;
+    scriptIssues?: unknown;
+    viralPotentialScore?: unknown;
+    viralCandidate?: unknown;
+    visualBeats?: unknown;
+    captionCoverage?: unknown;
+    publishingQueuedStatus?: unknown;
+    profileSlot?: unknown;
+    backgroundId?: unknown;
+    creativeFingerprint?: unknown;
+    creativeDiversityScore?: unknown;
+    duplicateRisk?: unknown;
+    captionPreset?: unknown;
+    characterPreset?: unknown;
+    brollStyle?: unknown;
+  };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
+  }
+
+  if (typeof body.candidateId !== "string" || body.candidateId.trim() === "") {
+    return NextResponse.json({ error: "`candidateId` is required." }, { status: 400 });
+  }
+  const company = getCompanyConfig(body.companyId);
+  if (!company) {
+    return NextResponse.json(
+      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { status: 400 },
+    );
+  }
+  if (!isDecision(body.decision)) {
+    return NextResponse.json({ error: "Invalid `decision`." }, { status: 400 });
+  }
+
+  const variantIds = Array.isArray(body.variantIds)
+    ? body.variantIds.filter((value): value is string => isSafeVariantId(value))
+    : undefined;
+  let renderedFilePath: string | undefined;
+  let renderedVariantId: string | undefined;
+  if (body.decision === "rendered") {
+    if (!isSafeVariantId(body.renderedVariantId)) {
+      return NextResponse.json(
+        { error: "`renderedVariantId` must be a lowercase slug." },
+        { status: 400 },
+      );
+    }
+    renderedVariantId = body.renderedVariantId;
+    renderedFilePath = getGeneratedRenderPath(company.id, renderedVariantId);
+    if (!(await fileExists(renderedFilePath))) {
+      return NextResponse.json(
+        { error: "Rendered file does not exist for that variant." },
+        { status: 404 },
+      );
+    }
+  }
+
+  try {
+    await withDiscoveryLock(async () => {
+      await markDecision({
+        candidateId: body.candidateId as string,
+        companyId: company.id,
+        decision: body.decision as Exclude<QueueStatus, "new" | "expired">,
+        reason: typeof body.reason === "string" ? body.reason : undefined,
+        variantIds,
+        renderedVariantId,
+        renderedFilePath,
+        renderedMetadata:
+          renderedVariantId
+            ? {
+                title: typeof body.renderedTitle === "string" ? body.renderedTitle : undefined,
+                caption: typeof body.renderedCaption === "string" ? body.renderedCaption : undefined,
+                dmTemplate:
+                  typeof body.renderedDmTemplate === "string"
+                    ? body.renderedDmTemplate
+                    : undefined,
+                driveUploadStatus:
+                  body.driveUploadStatus === "disabled" ||
+                  body.driveUploadStatus === "uploaded" ||
+                  body.driveUploadStatus === "failed"
+                    ? body.driveUploadStatus
+                    : undefined,
+                driveFileId:
+                  typeof body.driveFileId === "string" ? body.driveFileId : undefined,
+                driveWebViewLink:
+                  typeof body.driveWebViewLink === "string"
+                    ? body.driveWebViewLink
+                    : undefined,
+                driveFolderId:
+                  typeof body.driveFolderId === "string" ? body.driveFolderId : undefined,
+                driveUploadedAt:
+                  typeof body.driveUploadedAt === "string"
+                    ? body.driveUploadedAt
+                    : undefined,
+                driveUploadError:
+                  typeof body.driveUploadError === "string"
+                    ? body.driveUploadError
+                    : undefined,
+                publishScore:
+                  typeof body.publishScore === "number" ? body.publishScore : undefined,
+                readyToPost:
+                  typeof body.readyToPost === "boolean" ? body.readyToPost : undefined,
+                publishNotes:
+                  Array.isArray(body.publishNotes)
+                    ? body.publishNotes.filter(
+                        (note): note is string => typeof note === "string",
+                      )
+                    : undefined,
+                renderFps:
+                  typeof body.renderFps === "number" || body.renderFps === null
+                    ? body.renderFps
+                    : undefined,
+                renderWarnings:
+                  Array.isArray(body.renderWarnings)
+                    ? body.renderWarnings
+                        .filter(
+                          (warning): warning is { code: string; message: string } =>
+                            typeof warning?.code === "string" &&
+                            typeof warning?.message === "string",
+                        )
+                        .map((warning) => ({
+                          code: warning.code,
+                          message: warning.message,
+                        }))
+                    : undefined,
+                keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+                scriptScore:
+                  typeof body.scriptScore === "number" ? body.scriptScore : undefined,
+                scriptIssues:
+                  Array.isArray(body.scriptIssues)
+                    ? body.scriptIssues.filter(
+                        (issue): issue is string => typeof issue === "string",
+                      )
+                    : undefined,
+                viralPotentialScore:
+                  typeof body.viralPotentialScore === "number"
+                    ? body.viralPotentialScore
+                    : undefined,
+                viralCandidate:
+                  typeof body.viralCandidate === "boolean"
+                    ? body.viralCandidate
+                    : undefined,
+                visualBeats:
+                  typeof body.visualBeats === "object" &&
+                  body.visualBeats !== null &&
+                  typeof (body.visualBeats as { planned?: unknown }).planned === "number" &&
+                  typeof (body.visualBeats as { resolved?: unknown }).resolved === "number" &&
+                  typeof (body.visualBeats as { fallbackCards?: unknown }).fallbackCards === "number"
+                    ? {
+                        planned: (body.visualBeats as { planned: number }).planned,
+                        resolved: (body.visualBeats as { resolved: number }).resolved,
+                        fallbackCards: (body.visualBeats as { fallbackCards: number }).fallbackCards,
+                        meaningfulVisualBeats:
+                          typeof (body.visualBeats as { meaningfulVisualBeats?: unknown }).meaningfulVisualBeats === "number"
+                            ? (body.visualBeats as { meaningfulVisualBeats: number }).meaningfulVisualBeats
+                            : undefined,
+                        genericCardCount:
+                          typeof (body.visualBeats as { genericCardCount?: unknown }).genericCardCount === "number"
+                            ? (body.visualBeats as { genericCardCount: number }).genericCardCount
+                            : undefined,
+                        entityVisualCount:
+                          typeof (body.visualBeats as { entityVisualCount?: unknown }).entityVisualCount === "number"
+                            ? (body.visualBeats as { entityVisualCount: number }).entityVisualCount
+                            : undefined,
+                        dataVisualCount:
+                          typeof (body.visualBeats as { dataVisualCount?: unknown }).dataVisualCount === "number"
+                            ? (body.visualBeats as { dataVisualCount: number }).dataVisualCount
+                            : undefined,
+                        reactionVisualCount:
+                          typeof (body.visualBeats as { reactionVisualCount?: unknown }).reactionVisualCount === "number"
+                            ? (body.visualBeats as { reactionVisualCount: number }).reactionVisualCount
+                            : undefined,
+                        brollQualityScore:
+                          typeof (body.visualBeats as { brollQualityScore?: unknown }).brollQualityScore === "number"
+                            ? (body.visualBeats as { brollQualityScore: number }).brollQualityScore
+                            : undefined,
+                        brollDistribution:
+                          typeof (body.visualBeats as { brollDistribution?: unknown }).brollDistribution === "object" &&
+                          (body.visualBeats as { brollDistribution?: unknown }).brollDistribution !== null
+                            ? (body.visualBeats as {
+                                brollDistribution: {
+                                  totalDurationSec: number;
+                                  beatStartsSec: number[];
+                                  firstBeatSec?: number;
+                                  lastBeatSec?: number;
+                                  maxGapSeconds: number;
+                                  frontLoaded: boolean;
+                                };
+                              }).brollDistribution
+                            : undefined,
+                        maxVisualGapSeconds:
+                          typeof (body.visualBeats as { maxVisualGapSeconds?: unknown }).maxVisualGapSeconds === "number"
+                            ? (body.visualBeats as { maxVisualGapSeconds: number }).maxVisualGapSeconds
+                            : undefined,
+                        brollStyleWarnings:
+                          Array.isArray((body.visualBeats as { brollStyleWarnings?: unknown }).brollStyleWarnings)
+                            ? (body.visualBeats as { brollStyleWarnings: unknown[] }).brollStyleWarnings.filter(
+                                (item): item is string => typeof item === "string",
+                              )
+                            : undefined,
+                      }
+                    : undefined,
+                captionCoverage:
+                  typeof body.captionCoverage === "object" &&
+                  body.captionCoverage !== null &&
+                  typeof (body.captionCoverage as { coveragePercent?: unknown }).coveragePercent === "number" &&
+                  typeof (body.captionCoverage as { gapFrames?: unknown }).gapFrames === "number" &&
+                  typeof (body.captionCoverage as { emptyCaptionSegments?: unknown }).emptyCaptionSegments === "number"
+                    ? {
+                        coveragePercent: (body.captionCoverage as { coveragePercent: number }).coveragePercent,
+                        gapFrames: (body.captionCoverage as { gapFrames: number }).gapFrames,
+                        emptyCaptionSegments: (body.captionCoverage as { emptyCaptionSegments: number }).emptyCaptionSegments,
+                      }
+                    : undefined,
+                publishingQueuedStatus:
+                  body.publishingQueuedStatus === "requested" ||
+                  body.publishingQueuedStatus === "failed" ||
+                  body.publishingQueuedStatus === "not_applicable"
+                    ? body.publishingQueuedStatus
+                    : undefined,
+                profileSlot:
+                  typeof body.profileSlot === "number" && Number.isFinite(body.profileSlot)
+                    ? body.profileSlot
+                    : undefined,
+                backgroundId:
+                  typeof body.backgroundId === "string" || body.backgroundId === null
+                    ? body.backgroundId
+                    : undefined,
+                creativeFingerprint:
+                  typeof body.creativeFingerprint === "string"
+                    ? body.creativeFingerprint
+                    : undefined,
+                creativeDiversityScore:
+                  typeof body.creativeDiversityScore === "number" && Number.isFinite(body.creativeDiversityScore)
+                    ? body.creativeDiversityScore
+                    : undefined,
+                duplicateRisk:
+                  typeof body.duplicateRisk === "object" &&
+                  body.duplicateRisk !== null &&
+                  ((body.duplicateRisk as { level?: unknown }).level === "low" ||
+                    (body.duplicateRisk as { level?: unknown }).level === "medium" ||
+                    (body.duplicateRisk as { level?: unknown }).level === "high")
+                    ? {
+                        level: (body.duplicateRisk as { level: "low" | "medium" | "high" }).level,
+                        reasons: Array.isArray((body.duplicateRisk as { reasons?: unknown }).reasons)
+                          ? (body.duplicateRisk as { reasons: unknown[] }).reasons.filter(
+                              (reason): reason is string => typeof reason === "string",
+                            )
+                          : [],
+                      }
+                    : undefined,
+                captionPreset:
+                  typeof body.captionPreset === "string" ? body.captionPreset : undefined,
+                characterPreset:
+                  typeof body.characterPreset === "string" ? body.characterPreset : undefined,
+                brollStyle:
+                  typeof body.brollStyle === "string" ? body.brollStyle : undefined,
+              }
+            : undefined,
+      });
+    });
+    if (renderedVariantId) {
+      await registerRenderedKeyword({
+        keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+        companyId: company.id,
+        variantId: renderedVariantId,
+        candidateId: body.candidateId as string,
+        readyToPost: body.readyToPost === true,
+      });
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
