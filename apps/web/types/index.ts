@@ -1,0 +1,280 @@
+// ─── User & Auth ───
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  tier: "FREE" | "CREATOR" | "PRO" | "TEAM";
+  credits: number;
+  avatarUrl?: string;
+  provider: string;
+  billingStatus: "ACTIVE" | "INACTIVE" | "TRIAL";
+  planName: string;
+  renewalLabel?: string;
+}
+
+// ─── Credits & Transactions ───
+export interface Transaction {
+  id: string;
+  kind: "topup" | "debit" | "refund";
+  label: string;
+  creditsDelta: number;
+  amountLabel?: string;
+  createdAt: string;
+}
+
+export interface CreditPack {
+  id: string;
+  credits: number;
+  bonus: number;
+  price: string;
+  priceValue: number;
+  popular?: boolean;
+}
+
+// ─── Characters ───
+export interface Character {
+  id: string;
+  label: string;
+  slot: "left" | "right";
+  assetPath: string;
+  previewUrl: string;
+  voiceId: string;
+  description: string;
+  brandName?: string;
+  kitId?: string;
+  uploaded?: boolean;
+}
+
+// ─── Subtitle Templates ───
+export interface SubtitleTemplate {
+  id: string;
+  label: string;
+  previewUrl?: string;
+  category: "static" | "karaoke" | "karaoke-solo";
+}
+
+// ─── Source Videos ───
+export interface SourceVideo {
+  id: string;
+  shortcode?: string;
+  caption?: string;
+  posterUrl?: string;
+  previewUrl?: string;
+  sourceType: "upload" | "video" | "profile";
+  sourceLabel: string;
+  sourceRef: string;
+  durationLabel?: string;
+  durationSec?: number;
+  timestamp?: string;
+  publishedAt?: string;
+}
+
+// ─── Jobs ───
+export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+export type ProjectMode = "growth" | "ad";
+export type ScriptInputMode = "topic" | "script" | "reference";
+
+export interface Job {
+  id: string;
+  title: string;
+  status: JobStatus;
+  phase: string;
+  progress: number;
+  sourceVideoId?: string;
+  sourceType?: string;
+  sourceLabel?: string;
+  sourceRef?: string;
+  posterSeed?: string;
+  originalPath?: string;
+  workDir?: string;
+  finalPath?: string;
+  previewUrl?: string;
+  outputLabel?: string;
+  errorMessage?: string;
+  creditsCost: number;
+  creditsRefunded: boolean;
+  selectedCharacterIds: string[];
+  subtitleTemplateId: string;
+  subtitlePosition: "bottom" | "center" | "none";
+  resolution: string;
+  projectMode: ProjectMode;
+  videoStyleId?: string;
+  scriptInputMode?: ScriptInputMode;
+  productName?: string;
+  productSummary?: string;
+  productUrl?: string;
+  targetAudience?: string;
+  ctaText?: string;
+  editorStateJson?: string;
+  fixStateJson?: string;
+  fixState?: Record<string, unknown>;
+  parentJobId?: string;
+  variantIndex?: number;
+  durationLabel?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── Script Plan (ProjectX) ───
+export interface ScenePlan {
+  speaker: string;
+  purpose: string;
+  line: string;
+  visual: string;
+  sceneIntent?: string | Record<string, unknown>;
+  delivery?: Record<string, unknown>;
+  viralLane?: string;
+  scenePurpose?: string;
+  evidenceStrength?: string;
+  directorQueries?: Record<string, string>;
+  scriptCritic?: Record<string, unknown>;
+  audioMode?: "original" | "cloned_tts" | "plain_tts";
+  ttsSpeed?: number;
+  targetDuration?: number;
+  sourceSegments?: {
+    start: number;
+    end: number;
+    path: string;
+  };
+}
+
+export interface ScriptPlan {
+  topic: string;
+  hook: string;
+  scenes: ScenePlan[];
+  bridge?: {
+    copy: string;
+    visual: string;
+  };
+  notes?: string[];
+  scriptCritic?: Record<string, unknown>;
+  styleId?: string;
+  durationId?: string;
+  projectMode: ProjectMode;
+}
+
+// ─── Ad Brief ───
+export interface AdBrief {
+  productName: string;
+  productSummary: string;
+  productUrl: string;
+  targetAudience: string;
+  ctaText: string;
+}
+
+// ─── Assets ───
+export interface Asset {
+  id: string;
+  label: string;
+  filename: string;
+  url: string;
+  previewImageUrl?: string;
+  type: string;
+  mediaType: string;
+  sourceUrl?: string;
+  directorPlacement?: string;
+  size?: number;
+}
+
+// ─── Scene Media ───
+export interface SceneMedia {
+  [sceneIndex: number]: {
+    assetId: string;
+    placement: "top-card" | "feature-full" | "center-card";
+    motionTreatment?: "gentle-push" | "graphic-motion" | "screen-flow" | "static";
+  };
+}
+
+// ─── Editor State (Soft Ad) ───
+export interface EditorState {
+  plan: ScriptPlan;
+  bridge?: {
+    copy: string;
+    visual: string;
+  };
+  sceneMedia: SceneMedia;
+  assets: Asset[];
+  ttsSettings: {
+    [sceneIndex: number]: {
+      speed: number;
+      audioMode: string;
+    };
+  };
+  subtitleTemplateId: string;
+  subtitlePosition: string;
+  backgroundIndex: number;
+  characterId: string;
+  soundEffectsEnabled: boolean;
+}
+
+// ─── Render Job ───
+export interface RenderJob {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  phase?: string;
+  outputPath?: string;
+  error?: string;
+  createdAt: string;
+}
+
+// ─── Auto Source Job ───
+export interface AutoSourceJob {
+  id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  sceneDecisions?: Record<number, {
+    status: "approved" | "rejected" | "skipped";
+    assetId?: string;
+    reason?: string;
+  }>;
+}
+
+// ─── Project Folder ───
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  description?: string;
+  color: string;
+  icon: string;
+  jobIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── Task (Completed Render) ───
+export interface CompletedTask {
+  id: string;
+  title: string;
+  outputPath: string;
+  previewUrl?: string;
+  duration?: number;
+  createdAt: string;
+  projectMode: ProjectMode;
+  scriptInputMode?: ScriptInputMode;
+  subtitleTemplateId?: string;
+  subtitlePosition?: "bottom" | "center" | "none";
+  folderId?: string;
+}
+
+// ─── Bootstrap Response ───
+export interface BootstrapData {
+  user: User;
+  jobs: Job[];
+  transactions: Transaction[];
+  characters: Character[];
+  subtitleTemplates: SubtitleTemplate[];
+  subtitlePositions: string[];
+  projectModes: { id: ProjectMode; label: string }[];
+  videoStyles: { id: string; label: string }[];
+  scriptInputOptions: { id: ScriptInputMode; label: string }[];
+  creditPacks: CreditPack[];
+  folders: ProjectFolder[];
+  completedTasks: CompletedTask[];
+}
+
+// ─── API Config ───
+export interface ApiConfig {
+  baseUrl: string;
+  projectXBaseUrl: string;
+}
