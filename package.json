@@ -10,9 +10,12 @@
     "worker:dev": "cd services/video-worker && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8789",
     "probe:backgrounds": "pnpm --filter @parkourforge/web exec node scripts/probe-backgrounds.mjs",
     "auto:produce": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts",
-    "verify": "pnpm lint && pnpm typecheck && python -m compileall -q services/video-worker/app"
+    "test:e2e": "playwright test",
+    "test:python": ".venv/bin/python -m unittest discover -s services/video-worker/tests",
+    "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test:python && .venv/bin/python -m compileall -q services/video-worker/app vendor/Minecraft vendor/proven-video vendor/subtitle-tools"
   },
   "devDependencies": {
+    "@playwright/test": "^1.60.0",
     "typescript": "^5"
   }
 }

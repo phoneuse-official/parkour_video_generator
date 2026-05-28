@@ -7,6 +7,8 @@ node_modules
 .env.*
 !.env.example
 *.tsbuildinfo
+test-results
+playwright-report
 *.pyc
 __pycache__
 public/generated
