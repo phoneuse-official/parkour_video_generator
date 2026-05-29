@@ -108,12 +108,27 @@ export type RenderedQualityMetadata = {
     code: string;
     message: string;
   }>;
+  posterUrl?: string;
+  renderFrameQa?: {
+    qaScore: number;
+    bestCoverFrameId?: string;
+    bestCoverTimestampSec?: number;
+    issues: string[];
+    notes: string;
+    sampledFrames?: Array<{
+      frameId: string;
+      timestampSec: number;
+      url?: string;
+    }>;
+  };
 };
 
 export type RenderedScriptMetadata = {
   keyword?: string;
   scriptScore?: number;
   scriptIssues?: string[];
+  firstThreeSecondsScore?: number;
+  socialResponseScore?: number;
   viralPotentialScore?: number;
   viralCandidate?: boolean;
   visualBeats?: {
@@ -136,6 +151,10 @@ export type RenderedScriptMetadata = {
     };
     maxVisualGapSeconds?: number;
     brollStyleWarnings?: string[];
+    openingVisualScore?: number;
+    openingVisualWarnings?: string[];
+    visualDiversityScore?: number;
+    visualDiversityWarnings?: string[];
   };
   captionCoverage?: {
     coveragePercent: number;
@@ -214,9 +233,24 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
           code: string;
           message: string;
         }>;
+        posterUrl?: string;
+        renderFrameQa?: {
+          qaScore: number;
+          bestCoverFrameId?: string;
+          bestCoverTimestampSec?: number;
+          issues: string[];
+          notes: string;
+          sampledFrames?: Array<{
+            frameId: string;
+            timestampSec: number;
+            url?: string;
+          }>;
+        };
         keyword?: string;
         scriptScore?: number;
         scriptIssues?: string[];
+        firstThreeSecondsScore?: number;
+        socialResponseScore?: number;
         viralPotentialScore?: number;
         viralCandidate?: boolean;
         visualBeats?: {
@@ -239,6 +273,10 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
           };
           maxVisualGapSeconds?: number;
           brollStyleWarnings?: string[];
+          openingVisualScore?: number;
+          openingVisualWarnings?: string[];
+          visualDiversityScore?: number;
+          visualDiversityWarnings?: string[];
         };
         captionCoverage?: {
           coveragePercent: number;

@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
     "@remotion/bundler",
     "@remotion/renderer",
     "esbuild",
+    "googleapis",
   ],
   experimental: {
     cpus: 2,
@@ -20,6 +21,9 @@ const nextConfig: NextConfig = {
     if (dev) {
       config.watchOptions = {
         ...(config.watchOptions || {}),
+        // Polling avoids EMFILE watcher failures on large monorepos/macOS.
+        poll: 1000,
+        aggregateTimeout: 300,
         ignored: [
           "**/.next/**",
           "**/.venv/**",

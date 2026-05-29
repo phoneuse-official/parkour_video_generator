@@ -1,6 +1,9 @@
 import "server-only";
 
 const BRAVE_API_URL = "https://api.search.brave.com/res/v1/images/search";
+const BRAVE_QUOTA_BACKOFF_MS = 6 * 60 * 60 * 1000;
+let braveImageSearchDisabledUntil = 0;
+let braveImageSearchProbeInFlight: Promise<void> | null = null;
 
 export type BraveImageCandidate = {
   id: string;
@@ -45,6 +48,15 @@ export async function searchBraveImages(
   if (!apiKey || query.trim() === "") {
     return [];
   }
+  if (Date.now() < braveImageSearchDisabledUntil) {
+    return [];
+  }
+  if (braveImageSearchProbeInFlight) {
+    await braveImageSearchProbeInFlight;
+    if (Date.now() < braveImageSearchDisabledUntil) {
+      return [];
+    }
+  }
 
   const url = new URL(BRAVE_API_URL);
   url.searchParams.set("q", query);
@@ -53,16 +65,33 @@ export async function searchBraveImages(
   url.searchParams.set("search_lang", "en");
   url.searchParams.set("safesearch", "strict");
 
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json",
-      "Accept-Encoding": "gzip",
-      "X-Subscription-Token": apiKey,
-    },
+  let resolveProbe = () => {};
+  const currentProbe = new Promise<void>((resolve) => {
+    resolveProbe = resolve;
   });
+  braveImageSearchProbeInFlight = currentProbe;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "Accept-Encoding": "gzip",
+        "X-Subscription-Token": apiKey,
+      },
+    });
+  } finally {
+    resolveProbe();
+    if (braveImageSearchProbeInFlight === currentProbe) {
+      braveImageSearchProbeInFlight = null;
+    }
+  }
 
   if (!response.ok) {
     const body = await response.text();
+    if (response.status === 402 || /usage[_ ]limit|quota/i.test(body)) {
+      braveImageSearchDisabledUntil = Date.now() + BRAVE_QUOTA_BACKOFF_MS;
+    }
     throw new Error(`Brave image search failed (${response.status}): ${body}`);
   }
 

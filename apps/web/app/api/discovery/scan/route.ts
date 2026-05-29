@@ -1,9 +1,50 @@
 import { NextResponse } from "next/server";
+
 import { runDiscoveryScan } from "@/lib/discovery/scan";
+import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
+import type { DiscoveryPlatform } from "@/lib/discovery/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
-export async function POST() {
-  return NextResponse.json(await runDiscoveryScan());
+function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
+  if (typeof value !== "string" || value.trim() === "") {
+    return undefined;
+  }
+  const providers = value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item): item is DiscoveryPlatform =>
+      item === "web" || item === "reddit" || item === "x" || item === "linkedin",
+    );
+  return providers.length > 0 ? providers : undefined;
+}
+
+export async function POST(req: Request) {
+  let body: { providers?: unknown; dryRun?: unknown; resetQueue?: unknown } = {};
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+  }
+
+  try {
+    const summary = await runDiscoveryScan({
+      providers: parseProviders(body.providers),
+      dryRun: body.dryRun === true,
+      resetQueue: body.resetQueue === true,
+    });
+    return NextResponse.json(summary);
+  } catch (error) {
+    if (error instanceof DiscoveryLockError) {
+      const lastSummary = await readLastSummary();
+      return NextResponse.json({
+        ...(lastSummary ?? {}),
+        locked: true,
+        error: "Discovery scan already in progress.",
+      });
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
 }

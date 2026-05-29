@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { getCompanyConfig } from "@/config/brand";
-import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { BACKGROUND_VIDEOS, getBackgroundPublicUrl } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
@@ -14,7 +14,8 @@ import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioT
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
 import { planSegments } from "@/lib/planner";
-import { resolveBrollForSegment } from "@/lib/broll";
+import { applyBrollDirector } from "@/lib/brollDirector";
+import { resolveBrollsForSegment } from "@/lib/broll";
 import {
   attachBackgroundToStyle,
   createCreativeProfile,
@@ -34,6 +35,7 @@ import type {
   GenerateResponse,
   InputSegment,
   MainCompositionInputProps,
+  RenderedBroll,
   RenderedSegment,
 } from "@/lib/types";
 
@@ -78,6 +80,13 @@ function isGenericCardUrl(url: string): boolean {
   }
 }
 
+function segmentBrolls(segment: RenderedSegment): RenderedBroll[] {
+  if (segment.brolls && segment.brolls.length > 0) {
+    return segment.brolls;
+  }
+  return segment.broll ? [segment.broll] : [];
+}
+
 function brollDistributionReport(segments: RenderedSegment[]): {
   totalDurationSec: number;
   beatStartsSec: number[];
@@ -89,10 +98,10 @@ function brollDistributionReport(segments: RenderedSegment[]): {
   let elapsedSec = 0;
   const windows: Array<{ start: number; end: number }> = [];
   for (const segment of segments) {
-    if (segment.broll) {
+    for (const broll of segmentBrolls(segment)) {
       windows.push({
-        start: elapsedSec + segment.broll.start,
-        end: elapsedSec + segment.broll.end,
+        start: elapsedSec + broll.start,
+        end: elapsedSec + broll.end,
       });
     }
     elapsedSec += segment.durationSec;
@@ -132,7 +141,7 @@ function brollStyleWarnings(params: {
   meaningfulVisualBeats: number;
 }): string[] {
   const warnings: string[] = [];
-  if (params.distribution.maxGapSeconds > 15) {
+  if (params.distribution.maxGapSeconds > 9) {
     warnings.push(`max visual gap ${params.distribution.maxGapSeconds}s`);
   }
   if (params.distribution.frontLoaded) {
@@ -145,6 +154,261 @@ function brollStyleWarnings(params: {
     warnings.push("not enough meaningful B-roll");
   }
   return warnings.slice(0, 4);
+}
+
+function normalizeSegmentBrollWindows(
+  brolls: RenderedBroll[],
+  durationSec: number,
+): RenderedBroll[] {
+  const normalized: RenderedBroll[] = [];
+  let cursor = 0;
+
+  for (const broll of [...brolls].sort((left, right) => left.start - right.start)) {
+    const start = Math.max(0, Math.min(durationSec, Math.max(broll.start, cursor)));
+    const end = Math.max(start, Math.min(durationSec, broll.end));
+    if (end - start < 0.75) {
+      continue;
+    }
+    normalized.push({
+      ...broll,
+      start: Math.round(start * 100) / 100,
+      end: Math.round(end * 100) / 100,
+    });
+    cursor = end;
+  }
+
+  return normalized;
+}
+
+function extendBrollCoverage(segments: RenderedSegment[]): RenderedSegment[] {
+  return segments.map((segment) => {
+    const brolls = segmentBrolls(segment);
+    if (brolls.length > 0) {
+      const coveredBrolls = normalizeSegmentBrollWindows(brolls.map((broll, index) => {
+        const hasMultipleBeats = brolls.length > 1;
+        const earlyStart = Math.max(0, segment.durationSec * 0.08);
+        const start = hasMultipleBeats
+          ? broll.start
+          : segment.lineNumber === 1 && index === 0
+            ? 0
+            : Math.min(broll.start, earlyStart);
+        const nextStart = hasMultipleBeats ? brolls[index + 1]?.start : undefined;
+        const maxHold = hasMultipleBeats
+          ? broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.5
+          : broll.mediaType === "video" || broll.mediaType === "gif" ? 3.6 : 3.0;
+        const plannedEnd =
+          hasMultipleBeats && typeof nextStart === "number"
+            ? Math.min(nextStart, start + maxHold)
+            : Math.min(broll.end + 0.25, start + maxHold);
+        const end = Math.min(
+          segment.durationSec,
+          Math.max(start + 1.1, plannedEnd),
+        );
+        return {
+          ...broll,
+          start,
+          end,
+        };
+      }), segment.durationSec);
+      const covered = coveredBrolls[0] ?? null;
+      return {
+        ...segment,
+        broll: covered,
+        brolls: coveredBrolls,
+      };
+    }
+
+    return segment;
+  });
+}
+
+function openingVisualGate(segments: RenderedSegment[]): {
+  openingVisualScore: number;
+  openingVisualWarnings: string[];
+} {
+  let elapsedSec = 0;
+  const openingBroll = segments
+    .map((segment) => {
+      const localBrolls = segmentBrolls(segment).map((broll) => ({
+        segment,
+        broll,
+        start: elapsedSec + broll.start,
+        end: elapsedSec + broll.end,
+      }));
+      elapsedSec += segment.durationSec;
+      return localBrolls;
+    })
+    .flat()
+    .filter((item) => item.start <= 5);
+
+  if (openingBroll.length === 0) {
+    return {
+      openingVisualScore: 20,
+      openingVisualWarnings: ["No B-roll appears in the first 5 seconds."],
+    };
+  }
+
+  const warnings: string[] = [];
+  let score = 45;
+  const first = openingBroll.sort((left, right) => left.start - right.start)[0];
+  const openingText = segments.slice(0, 3).map((segment) => segment.text).join(" ");
+  const visualText = `${first.broll.title ?? ""} ${first.broll.query ?? ""} ${first.segment.text}`;
+  const normalizedVisualText = normalizeForMatch(visualText);
+  const overlapWords = normalizeForMatch(openingText)
+    .split(/\s+/)
+    .filter((word) => word.length >= 4 && normalizedVisualText.includes(word));
+
+  if (first.start <= 1.2) {
+    score += 18;
+  } else {
+    score -= 12;
+    warnings.push(`Opening B-roll starts late at ${Math.round(first.start * 10) / 10}s.`);
+  }
+
+  const duration = Math.max(0, first.end - first.start);
+  if (duration >= 1.4 && duration <= 4.5) {
+    score += 10;
+  } else {
+    score -= 8;
+    warnings.push(`Opening B-roll duration is awkward at ${Math.round(duration * 10) / 10}s.`);
+  }
+
+  if (first.broll.source === "generated" || first.broll.source === "manual") score += 10;
+  if (
+    (first.broll.source === "google" || first.broll.source === "brave") &&
+    /\b(screenshot|post|github|linkedin|career|job|news|office|company|repo|profile)\b/i.test(visualText)
+  ) {
+    score += 10;
+  }
+  if (first.broll.source === "klipy" || first.broll.source === "giphy") score += 6;
+  if (first.broll.url.startsWith("card://")) {
+    score -= 25;
+    warnings.push("Opening visual is a text/card fallback.");
+  }
+
+  if (overlapWords.length >= 2) score += 8;
+  if (/\b(stock|portrait|headache|stress|generic|template|mockup|logo|icon|wallpaper)\b/i.test(visualText)) {
+    score -= 14;
+    warnings.push("Opening visual looks generic or stock-like.");
+  }
+  if (/\b(wait|what|no way|secret|trap|mistake|red flag|scam|lie|ghosted|rejected|cooked|broken|unfair)\b/i.test(openingText)) {
+    score += 8;
+  }
+
+  return {
+    openingVisualScore: Math.max(0, Math.min(100, Math.round(score))),
+    openingVisualWarnings: warnings,
+  };
+}
+
+function normalizeForCategory(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function visualSignature(segment: RenderedSegment): string | null {
+  const broll = segment.broll;
+  if (!broll) return null;
+  if (broll.url.startsWith("card://")) return "text-card";
+  const text = normalizeForCategory(`${broll.source} ${broll.mediaType} ${broll.title ?? ""} ${broll.query ?? ""}`);
+  if (/\b(github|repo|leetcode|career|job|posting|linkedin|reddit|thread|screenshot|dashboard|app|website)\b/.test(text)) return "proof-screenshot";
+  if (/\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|tesla|linkedin|reddit|github|leetcode|atlassian|databricks|salesforce|oracle|bloomberg|company|news|entity)\b/.test(text)) return "entity-news";
+  if (/\b(live coding|coding|code|debug|terminal|ide|typing|computer|meltdown|leetcode|algorithm|two pointers|whiteboard|technical round|screen share)\b/.test(text)) return "coding-workflow";
+  if (/\b(peter|stewie|reaction|shocked|confused|panic|mind|mindblown|facepalm|meme|thinking|realization|sideeye|side|npc|loop)\b/.test(text)) return "character-reaction";
+  if (/\b(salary|money|cash|pay|offer|payout|bank|dollar|comp)\b/.test(text)) return "money";
+  if (/\b(layoff|hiring|office|company|recruiter|interview|candidate|job)\b/.test(text)) return "job-market";
+  if (/\b(phone|camera|recording|creator|video|audio|dataset|training data)\b/.test(text)) return "phone-creator";
+  if (broll.source === "generated") return "generated-scene";
+  return `${broll.source}-${broll.mediaType}`;
+}
+
+function brollQualityText(segment: RenderedSegment): string {
+  return normalizeForCategory(
+    [
+      segment.broll?.source ?? "",
+      segment.broll?.mediaType ?? "",
+      segment.broll?.title ?? "",
+      segment.broll?.query ?? "",
+      segment.broll?.url ?? "",
+      segment.text,
+    ].join(" "),
+  );
+}
+
+function isReactionBroll(segment: RenderedSegment): boolean {
+  const text = brollQualityText(segment);
+  if (/\b(live coding|coding|code|debug|terminal|ide|typing|computer|meltdown|leetcode|algorithm|two pointers|whiteboard|technical round|screen share)\b/.test(text)) {
+    return false;
+  }
+  return /\b(klipy|giphy|tenor|reaction|peter|stewie|shocked|confused|panic|mind|mindblown|facepalm|meme|thinking|realization|sideeye|side|npc|loop|typing|meltdown|cooked)\b/.test(text);
+}
+
+function visualDiversityReport(segments: RenderedSegment[]): {
+  visualDiversityScore: number;
+  visualDiversityWarnings: string[];
+} {
+  const visualBeats = segments.flatMap((segment) =>
+    segmentBrolls(segment).map((broll) => ({ segment, broll })),
+  );
+  const signatures = visualBeats
+    .map((item) => visualSignature({ ...item.segment, broll: item.broll, brolls: [item.broll] }))
+    .filter((signature): signature is string => Boolean(signature));
+  if (signatures.length <= 1) {
+    return {
+      visualDiversityScore: signatures.length === 0 ? 35 : 55,
+      visualDiversityWarnings: ["Not enough B-roll beats to evaluate visual variety."],
+    };
+  }
+
+  const warnings: string[] = [];
+  const counts = new Map<string, number>();
+  let repeatedAdjacent = 0;
+  let repeatedAdjacentUrl = 0;
+  for (let index = 0; index < signatures.length; index++) {
+    counts.set(signatures[index], (counts.get(signatures[index]) ?? 0) + 1);
+    if (index > 0 && signatures[index] === signatures[index - 1]) {
+      repeatedAdjacent += 1;
+    }
+    if (index > 0 && visualBeats[index]?.broll.url === visualBeats[index - 1]?.broll.url) {
+      repeatedAdjacentUrl += 1;
+    }
+  }
+
+  const dominant = [...counts.entries()].sort((left, right) => right[1] - left[1])[0];
+  const dominantRatio = dominant ? dominant[1] / signatures.length : 0;
+  const uniqueUrls = new Set(visualBeats.map((item) => item.broll.url).filter(Boolean));
+  const duplicateUrlCount = Math.max(0, visualBeats.length - uniqueUrls.size);
+  let score =
+    100 -
+    repeatedAdjacent * 14 -
+    repeatedAdjacentUrl * 24 -
+    duplicateUrlCount * 18 -
+    Math.max(0, dominantRatio - 0.45) * 80;
+  if (counts.size >= 4) score += 8;
+  if (counts.size <= 2 && signatures.length >= 5) {
+    score -= 18;
+    warnings.push("B-roll uses too few visual categories.");
+  }
+  if (uniqueUrls.size < 4 && visualBeats.length >= 5) {
+    score -= 16;
+    warnings.push(`B-roll uses only ${uniqueUrls.size} unique visual assets.`);
+  }
+  if (duplicateUrlCount > 0) {
+    warnings.push(`${duplicateUrlCount} B-roll beats reuse the exact same asset.`);
+  }
+  if (dominant && dominantRatio > 0.55) {
+    warnings.push(`B-roll overuses ${dominant[0]} visuals.`);
+  }
+  if (repeatedAdjacentUrl > 0) {
+    warnings.push(`${repeatedAdjacentUrl} adjacent B-roll beats reuse the exact same asset.`);
+  }
+  if (repeatedAdjacent > 0) {
+    warnings.push(`${repeatedAdjacent} adjacent B-roll beats repeat the same visual category.`);
+  }
+
+  return {
+    visualDiversityScore: Math.max(0, Math.min(100, Math.round(score))),
+    visualDiversityWarnings: warnings.slice(0, 4),
+  };
 }
 
 function validateMp3Bytes(bytes: Buffer): boolean {
@@ -172,8 +436,89 @@ async function measureMp3DurationSec(filePath: string): Promise<number | null> {
 }
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
-const GENERATE_CONCURRENCY = 3;
+const GENERATE_CONCURRENCY = 1;
 const MAX_BACKGROUND_BYTES = 250_000_000;
+const BACKGROUND_CACHE_TIMEOUT_MS = 45_000;
+const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
+  "background-020": 100,
+  "background-024": 94,
+  "background-032": 90,
+  "background-030": 84,
+  "background-043": 80,
+  "background-015": 74,
+  "background-019": 46,
+  "background-022": 32,
+  "background-033": 24,
+};
+
+function stableBackgroundIndex(seed: string, count: number): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index++) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % Math.max(1, count);
+}
+
+async function readResponseBufferWithLimit(
+  response: Response,
+  maxBytes: number,
+): Promise<Buffer> {
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`background is too large (${contentLength} bytes)`);
+  }
+
+  if (!response.body) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > maxBytes) {
+      throw new Error(`invalid background size (${bytes.length} bytes)`);
+    }
+    return bytes;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (!value) {
+      continue;
+    }
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new Error(`background is too large (${total} bytes)`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+
+  if (total === 0) {
+    throw new Error("invalid background size (0 bytes)");
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function downloadBackgroundBytes(remoteUrl: string): Promise<Buffer> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), BACKGROUND_CACHE_TIMEOUT_MS);
+  try {
+    const response = await fetch(remoteUrl, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return await readResponseBufferWithLimit(response, MAX_BACKGROUND_BYTES);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 async function cacheBackgroundVideo(
   background: MainCompositionInputProps["background"],
@@ -198,31 +543,65 @@ async function cacheBackgroundVideo(
   } catch {
   }
 
+  const cachedFallback = async () => {
+    try {
+      const files = (await readdir(GENERATED_BACKGROUNDS_DIR))
+        .filter((file) => /^background-[\w-]+\.mp4$/.test(file))
+        .sort();
+      const options = files
+        .map((file) => {
+          const id = file.replace(/\.mp4$/, "");
+          const config = BACKGROUND_VIDEOS.find((item) => item.id === id);
+          return config ? { config, file } : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      if (options.length === 0) {
+        return null;
+      }
+      const ranked = options
+        .map((option) => ({
+          ...option,
+          quality: LOCAL_BACKGROUND_QUALITY[option.config.id] ?? 60,
+        }))
+        .sort((left, right) => right.quality - left.quality || left.file.localeCompare(right.file));
+      const goodOptions = ranked.filter((option) => option.quality >= 70);
+      const pool = goodOptions.length > 0 ? goodOptions : ranked;
+      const picked = pool[stableBackgroundIndex(`${background.id}:${background.startSec}`, pool.length)];
+      const maxStartSec = Math.max(0, picked.config.durationSec - 120);
+      const startUnit =
+        stableBackgroundIndex(`${background.id}:${background.startSec}:${picked.config.id}:start`, 10_000) /
+        10_000;
+      const startSec = maxStartSec > 12 ? 12 + startUnit * (maxStartSec - 12) : 0;
+      return {
+        id: picked.config.id,
+        path: generatedAssetUrl("backgrounds", picked.file),
+        startSec,
+      };
+    } catch {
+    }
+    return null;
+  };
+
   try {
     await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
-    const response = await fetch(remoteUrl, { cache: "no-store" });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const contentLength = Number(response.headers.get("content-length") ?? "0");
-    if (contentLength > MAX_BACKGROUND_BYTES) {
-      throw new Error(`background is too large (${contentLength} bytes)`);
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > MAX_BACKGROUND_BYTES) {
-      throw new Error(`invalid background size (${bytes.length} bytes)`);
-    }
+    const bytes = await downloadBackgroundBytes(remoteUrl);
     await writeFile(filePath, bytes);
     return {
       ...background,
       path: generatedAssetUrl("backgrounds", fileName),
     };
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const fallback = await cachedFallback();
     console.warn(
-      `[generate] Background cache failed for ${background.id}; using bundled fallback background:`,
-      error instanceof Error ? error.message : String(error),
+      `[generate] Background cache failed for ${background.id}; ${
+        fallback
+          ? `using cached fallback ${fallback.id}`
+          : "using bundled fallback background"
+      }:`,
+      message,
     );
-    return null;
+    return fallback;
   }
 }
 
@@ -296,6 +675,9 @@ export async function POST(req: Request) {
     accountId?: unknown;
     creativeMode?: unknown;
     enableCreativeDiversity?: unknown;
+    recordCreativeUsage?: unknown;
+    smoke?: unknown;
+    scope?: unknown;
   };
   try {
     body = await req.json();
@@ -317,7 +699,7 @@ export async function POST(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }
@@ -334,6 +716,11 @@ export async function POST(req: Request) {
   const accountId = typeof body.accountId === "string" ? body.accountId : null;
   const useCreativeDiversity =
     body.creativeMode === "diverse" || body.enableCreativeDiversity === true;
+  const shouldRecordCreativeUsage =
+    useCreativeDiversity &&
+    body.recordCreativeUsage !== false &&
+    body.smoke !== true &&
+    body.scope !== "smoke";
 
   let parsed: InputSegment[];
   try {
@@ -363,8 +750,31 @@ export async function POST(req: Request) {
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (event: string, data: unknown) => {
-        controller.enqueue(encodeSse(event, data));
+      let closed = false;
+      req.signal.addEventListener("abort", () => {
+        closed = true;
+      });
+      const send = (event: string, data: unknown): boolean => {
+        if (closed) {
+          return false;
+        }
+        try {
+          controller.enqueue(encodeSse(event, data));
+          return true;
+        } catch {
+          closed = true;
+          return false;
+        }
+      };
+      const close = () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+        }
       };
 
       try {
@@ -386,8 +796,15 @@ export async function POST(req: Request) {
             })
           : undefined;
 
-        const planned = await planSegments(parsed, company);
-        const plannedVisualBeats = planned.filter((segment) => segment.brollPlan !== null).length;
+        let planned = await planSegments(parsed, company);
+        if (body.enableBroll !== false) {
+          send("progress", { stage: "broll-director", progress: 0.08 });
+          planned = await applyBrollDirector({ segments: planned, company });
+        }
+        const plannedVisualBeats = planned.reduce(
+          (sum, segment) => sum + (segment.brollPlans?.length ?? (segment.brollPlan ? 1 : 0)),
+          0,
+        );
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
         const brollSkipped: GenerateQualityReport["brollSkipped"] = [];
@@ -466,8 +883,8 @@ export async function POST(req: Request) {
                 ? measuredSec + INTER_SEGMENT_PAUSE_SEC
                 : resolveSegmentDurationSec(words);
 
-              const broll = body.enableBroll === false
-                ? null
+              const brolls = body.enableBroll === false
+                ? []
                 : await (async () => {
                     send("progress", {
                       stage: "broll",
@@ -475,7 +892,7 @@ export async function POST(req: Request) {
                       total: planned.length,
                       progress: 0.15 + (index / planned.length) * 0.75,
                     });
-                    return resolveBrollForSegment({
+                    return resolveBrollsForSegment({
                       segment,
                       words,
                       durationSec,
@@ -484,13 +901,7 @@ export async function POST(req: Request) {
                       visualStyle: visualProfile,
                     });
                   })();
-              if (body.enableBroll !== false && segment.brollPlan && !broll) {
-                brollSkipped.push({
-                  lineNumber: segment.lineNumber,
-                  reason: `Skipped ${segment.brollPlan.visualType} B-roll: no safe high-quality visual found.`,
-                });
-              }
-
+              const broll: RenderedBroll | null = brolls.length > 0 ? brolls[0] : null;
               return {
                 index,
                 result: {
@@ -504,6 +915,7 @@ export async function POST(req: Request) {
                   audioUrl,
                   durationSec,
                   broll,
+                  brolls,
                   words,
                 } satisfies RenderedSegment,
               };
@@ -511,15 +923,54 @@ export async function POST(req: Request) {
           );
 
           for (const item of batchResults) {
-            if (item.result !== null && item.result.broll?.url) {
-              if (usedBrollUrls.has(item.result.broll.url)) {
-                brollSkipped.push({
-                  lineNumber: item.result.lineNumber,
-                  reason: `Skipped duplicate B-roll asset: ${item.result.broll.title ?? item.result.broll.url}`,
+            if (item.result !== null) {
+              const uniqueBrolls: RenderedBroll[] = [];
+              for (const broll of segmentBrolls(item.result)) {
+                if (usedBrollUrls.has(broll.url)) {
+                  brollSkipped.push({
+                    lineNumber: item.result.lineNumber,
+                    reason: `Skipped duplicate B-roll asset: ${broll.title ?? broll.url}`,
+                  });
+                  continue;
+                }
+                uniqueBrolls.push(broll);
+                usedBrollUrls.add(broll.url);
+              }
+
+              if (
+                uniqueBrolls.length === 0 &&
+                body.enableBroll !== false &&
+                (planned[item.index]?.brollPlans?.length || planned[item.index]?.brollPlan)
+              ) {
+                const retryBrolls = await resolveBrollsForSegment({
+                  segment: planned[item.index],
+                  words: item.result.words,
+                  durationSec: item.result.durationSec,
+                  company,
+                  usedBrollUrls: new Set(usedBrollUrls),
+                  visualStyle: visualProfile,
                 });
-                item.result.broll = null;
+                for (const retryBroll of retryBrolls) {
+                  if (usedBrollUrls.has(retryBroll.url)) {
+                    continue;
+                  }
+                  uniqueBrolls.push(retryBroll);
+                  usedBrollUrls.add(retryBroll.url);
+                }
+              }
+
+              if (uniqueBrolls.length > 0) {
+                item.result.brolls = uniqueBrolls;
+                item.result.broll = uniqueBrolls[0] ?? null;
               } else {
-                usedBrollUrls.add(item.result.broll.url);
+                item.result.brolls = [];
+                item.result.broll = null;
+                if (body.enableBroll !== false && planned[item.index]?.brollPlan) {
+                  brollSkipped.push({
+                    lineNumber: item.result.lineNumber,
+                    reason: `Skipped ${planned[item.index].brollPlan!.visualType} B-roll: no safe high-quality visual found.`,
+                  });
+                }
               }
             }
             rendered[item.index] = item.result;
@@ -531,7 +982,9 @@ export async function POST(req: Request) {
           companyId: company.id,
           companyAssetFolder: company.assetFolder,
           background: null,
-          segments: rendered.filter((segment): segment is RenderedSegment => segment !== null),
+          segments: body.enableBroll === false
+            ? rendered.filter((segment): segment is RenderedSegment => segment !== null)
+            : extendBrollCoverage(rendered.filter((segment): segment is RenderedSegment => segment !== null)),
           qualityReport: {
             brollSkipped,
             ttsNormalizations,
@@ -541,7 +994,13 @@ export async function POST(req: Request) {
 
         const frameProps = toFrameSegments(response);
         const coverage = captionCoverageReport(frameProps);
-        const resolvedBroll = response.segments.filter((segment) => segment.broll !== null);
+        const resolvedBroll = response.segments.flatMap((segment) =>
+          segmentBrolls(segment).map((broll) => ({
+            ...segment,
+            broll,
+            brolls: [broll],
+          })),
+        );
         response.qualityReport!.captionWarnings = [
           ...captionWarnings,
           ...frameProps.segments.flatMap((segment) =>
@@ -576,14 +1035,12 @@ export async function POST(req: Request) {
           return kind === "data_card" || /\b(data|salary|jobs?|layoffs?|percent|dollars?|ranking|headcount)\b/i.test(`${segment.broll?.title ?? ""} ${segment.broll?.query ?? ""}`);
         }).length;
         const reactionVisualCount = resolvedBroll.filter((segment) =>
-          segment.broll?.source === "klipy" ||
-          segment.broll?.source === "giphy" ||
+          isReactionBroll(segment) ||
           (segment.broll?.url ? cardKindFromUrl(segment.broll.url) === "reaction_card" : false),
         ).length;
         const entityVisualCount = resolvedBroll.filter((segment) =>
-          segment.broll?.source === "brave" &&
-          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers|dataset|training data)\b/i.test(
-            `${segment.broll.title ?? ""} ${segment.broll.query ?? ""}`,
+          /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|scale ai|hugging face|databricks|github|linkedin|sam altman|andrew ng|company|logo|news|posting|careers|dataset|training data|camera roll|payout)\b/i.test(
+            `${segment.broll?.title ?? ""} ${segment.broll?.query ?? ""}`,
           ),
         ).length;
         const meaningfulVisualBeats = Math.max(
@@ -603,6 +1060,8 @@ export async function POST(req: Request) {
         );
         const brollDistribution = brollDistributionReport(response.segments);
         const maxVisualGapSeconds = brollDistribution.maxGapSeconds;
+        const openingVisual = openingVisualGate(response.segments);
+        const visualDiversity = visualDiversityReport(response.segments);
         const styleWarnings = brollStyleWarnings({
           distribution: brollDistribution,
           resolvedCount: resolvedBroll.length,
@@ -623,6 +1082,10 @@ export async function POST(req: Request) {
           brollDistribution,
           maxVisualGapSeconds,
           brollStyleWarnings: styleWarnings,
+          openingVisualScore: openingVisual.openingVisualScore,
+          openingVisualWarnings: openingVisual.openingVisualWarnings,
+          visualDiversityScore: visualDiversity.visualDiversityScore,
+          visualDiversityWarnings: visualDiversity.visualDiversityWarnings,
         };
         response.background = useCreativeDiversity && visualProfile
           ? selectRandomBackgroundVideo({
@@ -664,7 +1127,7 @@ export async function POST(req: Request) {
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
         await writeGeneratedJsonAtomically(variantPath, renderProps);
-        if (useCreativeDiversity) {
+        if (shouldRecordCreativeUsage) {
           recordCreativeUsage({
             companyId: company.id,
             variantId,
@@ -683,7 +1146,7 @@ export async function POST(req: Request) {
         const message = error instanceof Error ? error.message : String(error);
         send("error", { message });
       } finally {
-        controller.close();
+        close();
       }
     },
   });

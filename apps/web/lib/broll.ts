@@ -14,7 +14,7 @@ import { searchBraveImages } from "./brave";
 import { searchGiphyGifs } from "./giphy";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "./generatedPaths";
 import { searchKlipyGifs } from "./klipy";
-import { generateImageWithOpenAI, openaiStructuredOutput } from "./openai";
+import { generateImageWithOpenAI, openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import { searchSerpApiImages } from "./serpapi";
 import type {
@@ -28,7 +28,12 @@ import type {
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
 const PRODUCT_IMAGES_DIR = path.join(ASSETS_DIR, "product-images");
 const REACTION_MANIFEST_PATH = path.join(ASSETS_DIR, "reactions", "manifest.json");
+const USER_BROLL_DIR = path.join(ASSETS_DIR, "user-broll");
+const USER_BROLL_MANIFEST_PATH = path.join(USER_BROLL_DIR, "manifest.json");
 const MAX_MEDIA_BYTES = 8_000_000;
+const SEARCH_CANDIDATE_LIMIT = 12;
+const VISION_REVIEW_LIMIT = 6;
+const SAFE_ASSET_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 type DownloadedImage = {
   bytes: Buffer;
@@ -65,6 +70,43 @@ type LocalReactionAsset = {
 
 let localReactionAssetsCache: LocalReactionAsset[] | null = null;
 
+type UserBrollAsset = {
+  file: string;
+  title: string;
+  triggers: string[];
+  avoid?: string[];
+  priority?: number;
+  source?: string;
+  sourceUrl?: string;
+  autoUse?: boolean;
+};
+
+let userBrollAssetsCache: UserBrollAsset[] | null = null;
+
+type UserBrollScore = {
+  score: number;
+  matchedTrigger?: string;
+};
+
+function normalizeLooseText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function containsLoosePhrase(haystack: string, needle: string): boolean {
+  const normalizedNeedle = normalizeLooseText(needle);
+  if (!normalizedNeedle) {
+    return false;
+  }
+  if (normalizedNeedle.includes(" ")) {
+    return haystack.includes(normalizedNeedle);
+  }
+  return new RegExp(`(^| )${escapeRegExp(normalizedNeedle)}( |$)`).test(haystack);
+}
+
 type VisionResult = {
   winnerId: string;
   analyses: Array<{
@@ -77,6 +119,15 @@ type VisionResult = {
   }>;
 };
 
+type GeneratedBrollTextReview = {
+  usable: boolean;
+  hasVisibleText: boolean;
+  hasSpeechBubble: boolean;
+  hasReadableLettersOrNumbers: boolean;
+  hasLogoOrWatermarkText: boolean;
+  notes: string;
+};
+
 type CardBrollPayload = {
   kind: "data_card" | "source_receipt" | "playbook_card" | "reaction_card";
   eyebrow: string;
@@ -85,6 +136,87 @@ type CardBrollPayload = {
 };
 
 const ENABLE_TEXT_CARD_BROLL = false;
+const GENERATED_BROLL_MAX_ATTEMPTS = Math.max(
+  1,
+  Math.min(3, Number(process.env.GENERATED_BROLL_MAX_ATTEMPTS ?? 1) || 1),
+);
+const MAX_RESOLVED_BROLLS_PER_SEGMENT = 3;
+const USER_BROLL_MIN_SCORE = 80;
+const NO_TEXT_GENERATED_BROLL_INSTRUCTIONS = [
+  "Absolute no-text rule: the final image must contain zero readable words, letters, numbers, captions, subtitles, labels, UI copy, chart labels, signs, speech bubbles, thought bubbles, logo text, or watermark text.",
+  "Do not render any phrase from the script. Do not put dialogue in balloons or panels.",
+  "If a laptop, phone, whiteboard, document, sticky note, billboard, badge, chart, or sign appears, it must be blank or contain only abstract unreadable shapes.",
+  "The app adds captions separately, so this B-roll must be picture-only.",
+].join(" ");
+const USER_BROLL_GENERIC_MATCH_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "you",
+  "your",
+  "that",
+  "this",
+  "from",
+  "interview",
+  "technical",
+  "candidate",
+  "software",
+  "engineer",
+  "job",
+  "work",
+  "company",
+  "screen",
+  "call",
+  "message",
+  "email",
+  "chat",
+  "manager",
+  "recruiter",
+]);
+
+const USER_BROLL_SPECIFIC_GATES: Array<[RegExp, RegExp]> = [
+  [
+    /\bleetcode-coding-screen\b/i,
+    /\b(leetcode|live coding|coding round|coding interview screen|code screen|algorithm problem|algorithm|data structure|lru cache|3sum|longest substring|two pointers|run submit|accepted solution|debug code|coderpad|hackerrank)\b/i,
+  ],
+  [
+    /\bvideo-interview-screen-share\b/i,
+    /\b(screen share|screen sharing|shared screen|video interview screen share|coding interview screen share|live coding call|technical interview call|system design interview call|interviewer chat|backend engineer interview)\b/i,
+  ],
+  [
+    /\blinkedin-recruiter-dm\b/i,
+    /\b(linkedin|connection request|recruiter dm|recruiter message|manager dm|hr message|networking outreach|recruiter outreach|accept request|linkedin outreach)\b/i,
+  ],
+  [
+    /\bats-rejection-application-portal\b/i,
+    /\b(ats rejection|application portal|job application rejection|rejection email|thank you for your interest|thank you for your application|move forward with other candidates|resume rejected|other candidates)\b/i,
+  ],
+  [
+    /\boffer-letter-salary-negotiation\b/i,
+    /\b(offer letter|salary negotiation|compensation negotiation|recruiter offer|lowball offer|ctc|base salary|stock options|bonus|revised offer)\b/i,
+  ],
+  [
+    /\blayoff-hiring-freeze\b/i,
+    /\b(layoff|hiring freeze|job cuts|headcount reduction|reduce headcount|macroeconomic headwinds|difficult news)\b/i,
+  ],
+  [
+    /\bgithub-system-design-whiteboard\b/i,
+    /\b(github repo|system design whiteboard|system design primer|architecture diagram|whiteboard diagram|backend system design|repository stars|redis cache|load balancer|message queue|high level design)\b/i,
+  ],
+  [
+    /\bcalendar-interview-invite\b/i,
+    /\b(calendar invite|interview invite|google calendar interview|add to calendar|interview on your calendar|join with google meet|interview schedule|video interview invite|calendar event|reschedule)\b/i,
+  ],
+  [
+    /\brecruiter-ghosting-follow-up\b/i,
+    /\b(recruiter ghosting|follow up email|following up|checking in|no response|waiting for feedback|hiring manager follow up|any updates|next steps|ghosted|where things stand)\b/i,
+  ],
+  [
+    /\bwebcam-on-meeting-zoom-call\b/i,
+    /\b(webcam on meeting|zoom call|camera on|video call|webcam interview|meeting camera|candidate on camera|interviewer call|wave on zoom|live call)\b/i,
+  ],
+];
 
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
@@ -97,8 +229,18 @@ function encodeCardBroll(payload: CardBrollPayload): string {
 async function listBrandAssets(company: CompanyConfig): Promise<string[]> {
   try {
     const brandAssetsDir = path.join(ASSETS_DIR, company.assetFolder);
-    const characterImageFiles = new Set(
-      Object.values(CHARACTERS).map((character) => character.imageFile.toLowerCase()),
+  const characterImageFiles = new Set(
+      [
+        ...Object.values(CHARACTERS).map((character) => character.imageFile.toLowerCase()),
+        "peter.png",
+        "peter.webp",
+        "peter.jpg",
+        "peter.jpeg",
+        "stewie.png",
+        "stewie.webp",
+        "stewie.jpg",
+        "stewie.jpeg",
+      ],
     );
     const entries = await readdir(brandAssetsDir, { withFileTypes: true });
     return entries
@@ -122,6 +264,9 @@ function scoreBrandAsset(assetName: string, segment: PlannedSegment): number {
   let score = keywords.reduce((sum, keyword) => sum + (assetLower.includes(keyword) ? 1 : 0), 0);
   const semanticMatches: Array<[RegExp, RegExp, number]> = [
     [/luel-(logo|mark)/, /\bluel\b/, 5],
+    [/kled-(logo|mark)/, /\bkled\b/, 5],
+    [/camera|photo|roll|phone/, /\b(camera|camera roll|photos?|phone|upload|files?)\b/, 7],
+    [/paypal|venmo|bank|payout|paid|cash/, /\b(paypal|venmo|bank|payout|paid|cash|money|300|1000)\b/, 7],
     [/rights|license|cleared|copyright/, /\b(rights?|licensed?|license|cleared|copyright|lawsuit|permission|legal)\b/, 7],
     [/verified|contributor|creator|upload/, /\b(verified|contributors?|creators?|upload|earn|monetize|recording)\b/, 7],
     [/multimodal|video|audio|image|text/, /\b(multimodal|video|audio|image|text|domain-specific|dataset types?)\b/, 7],
@@ -152,6 +297,7 @@ async function listProductScreenshots(companyId: string): Promise<string[]> {
 
 async function resolveProductScreenshotBroll(
   companyId: string,
+  segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
 ): Promise<{ url: string; source: "manual"; mediaType: "image"; title?: string } | null> {
   const all = await listProductScreenshots(companyId);
@@ -160,13 +306,238 @@ async function resolveProductScreenshotBroll(
   const toUrl = (name: string) => `/assets/product-images/${companyId}/${name}`;
   const unused = all.filter((name) => !usedBrollUrls?.has(toUrl(name)));
   const pool = unused.length > 0 ? unused : all;
-
-  const pick = pool[Math.floor(Math.random() * pool.length)];
+  const sourceText = normalizeForMatch(
+    `${segment.text} ${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""}`,
+  );
+  const sourceWords = Array.from(new Set(sourceText.split(/\s+/).filter((word) => word.length >= 4)));
+  const pick = pool
+    .map((name) => {
+      const normalizedName = normalizeForMatch(name);
+      const score = sourceWords.reduce(
+        (sum, word) => sum + (normalizedName.includes(word) ? 2 : 0),
+        0,
+      );
+      return { name, score };
+    })
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name))[0]?.name ?? pool[0];
   return {
     url: toUrl(pick),
     source: "manual",
     mediaType: "image",
     title: pick,
+  };
+}
+
+async function loadUserBrollAssets(): Promise<UserBrollAsset[]> {
+  if (userBrollAssetsCache) {
+    return userBrollAssetsCache;
+  }
+
+  try {
+    const raw = await readFile(USER_BROLL_MANIFEST_PATH, "utf8");
+    const parsed = JSON.parse(raw) as { assets?: unknown };
+    const assets = Array.isArray(parsed.assets) ? parsed.assets : [];
+    const normalized: UserBrollAsset[] = [];
+    for (const asset of assets) {
+      const item = asset as Partial<UserBrollAsset>;
+      if (typeof item.file !== "string" || item.file.includes("..") || path.isAbsolute(item.file)) {
+        continue;
+      }
+      const parts = item.file.split(/[\\/]+/).filter(Boolean);
+      if (
+        parts.length === 0 ||
+        parts.some((part) => !SAFE_ASSET_SEGMENT.test(part)) ||
+        !/\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)$/i.test(item.file)
+      ) {
+        continue;
+      }
+      normalized.push({
+        file: parts.join("/"),
+        title: typeof item.title === "string" ? item.title : parts.at(-1) ?? item.file,
+        triggers: Array.isArray(item.triggers)
+          ? item.triggers.filter((trigger): trigger is string => typeof trigger === "string" && trigger.trim().length > 0)
+          : [],
+        avoid: Array.isArray(item.avoid)
+          ? item.avoid.filter((avoid): avoid is string => typeof avoid === "string" && avoid.trim().length > 0)
+          : [],
+        priority: typeof item.priority === "number" ? item.priority : 50,
+        source: typeof item.source === "string" ? item.source : undefined,
+        sourceUrl: typeof item.sourceUrl === "string" ? item.sourceUrl : undefined,
+        autoUse: item.autoUse !== false,
+      });
+    }
+    userBrollAssetsCache = normalized;
+  } catch {
+    userBrollAssetsCache = [];
+  }
+
+  return userBrollAssetsCache;
+}
+
+function userBrollSourceText(segment: PlannedSegment): {
+  spoken: string;
+  plan: string;
+  combined: string;
+} {
+  const spoken = normalizeLooseText(segment.text);
+  const plan = normalizeLooseText(
+    [
+      segment.brollPlan?.searchQuery ?? "",
+      segment.brollPlan?.reactionQuery ?? "",
+      segment.brollPlan?.visualReason ?? "",
+      segment.brollPlan?.generationPrompt ?? "",
+    ].join(" "),
+  );
+  return {
+    spoken,
+    plan,
+    combined: `${spoken} ${plan}`.trim(),
+  };
+}
+
+function meaningfulTriggerWords(normalizedTrigger: string): string[] {
+  return normalizedTrigger
+    .split(/\s+/)
+    .filter((word) => word.length >= 3 && !USER_BROLL_GENERIC_MATCH_WORDS.has(word));
+}
+
+function triggerMatchScore(trigger: string, source: ReturnType<typeof userBrollSourceText>): number {
+  const normalizedTrigger = normalizeLooseText(trigger);
+  if (!normalizedTrigger) {
+    return 0;
+  }
+
+  const hasSpecificPlan = source.plan.length >= 8;
+  if (containsLoosePhrase(source.plan, normalizedTrigger)) {
+    return Math.max(96, normalizedTrigger.length * 2);
+  }
+  if (containsLoosePhrase(source.spoken, normalizedTrigger)) {
+    return hasSpecificPlan
+      ? Math.max(42, normalizedTrigger.length)
+      : Math.max(90, normalizedTrigger.length * 2);
+  }
+
+  const words = meaningfulTriggerWords(normalizedTrigger);
+  if (words.length < 2) {
+    return 0;
+  }
+
+  const requiredHits = Math.max(2, Math.ceil(words.length * 0.75));
+  const planWords = new Set(source.plan.split(/\s+/).filter(Boolean));
+  const planHits = words.filter((word) => planWords.has(word)).length;
+  if (planHits >= requiredHits) {
+    return 78 + planHits * 8;
+  }
+
+  const spokenWords = new Set(source.spoken.split(/\s+/).filter(Boolean));
+  const spokenHits = words.filter((word) => spokenWords.has(word)).length;
+  if (spokenHits >= requiredHits) {
+    return hasSpecificPlan
+      ? 45 + spokenHits * 4
+      : 68 + spokenHits * 8;
+  }
+
+  return 0;
+}
+
+function passesUserBrollSpecificGate(asset: UserBrollAsset, combinedSource: string): boolean {
+  const assetKey = `${asset.file} ${asset.title}`.toLowerCase();
+  for (const [assetPattern, requiredPattern] of USER_BROLL_SPECIFIC_GATES) {
+    if (assetPattern.test(assetKey)) {
+      return requiredPattern.test(combinedSource);
+    }
+  }
+  return true;
+}
+
+function scoreUserBrollAsset(asset: UserBrollAsset, segment: PlannedSegment): UserBrollScore {
+  if (asset.autoUse === false || asset.triggers.length === 0) {
+    return { score: -Infinity };
+  }
+  const source = userBrollSourceText(segment);
+  if (asset.avoid?.some((avoid) => containsLoosePhrase(source.combined, avoid))) {
+    return { score: -Infinity };
+  }
+  if (!passesUserBrollSpecificGate(asset, source.combined)) {
+    return { score: -Infinity };
+  }
+
+  let bestScore = 0;
+  let matchedTrigger: string | undefined;
+  for (const trigger of asset.triggers) {
+    const score = triggerMatchScore(trigger, source);
+    if (score > bestScore) {
+      bestScore = score;
+      matchedTrigger = trigger;
+    }
+  }
+  if (bestScore <= 0) {
+    return { score: -Infinity };
+  }
+
+  return {
+    score: bestScore + Math.min(12, Math.max(0, asset.priority ?? 0) / 10),
+    matchedTrigger,
+  };
+}
+
+async function resolveUserBrollAsset(
+  segment: PlannedSegment,
+  usedBrollUrls?: Set<string>,
+): Promise<{
+  url: string;
+  source: "manual";
+  mediaType: "image" | "gif" | "video";
+  title?: string;
+  query?: string;
+  attributionUrl?: string;
+  attributionSource?: string;
+} | null> {
+  const assets = await loadUserBrollAssets();
+  if (assets.length === 0) {
+    return null;
+  }
+
+  const ranked = assets
+    .map((asset) => {
+      const url = `/assets/user-broll/${asset.file}`;
+      const result = scoreUserBrollAsset(asset, segment);
+      return {
+        asset,
+        url,
+        score: result.score,
+        matchedTrigger: result.matchedTrigger,
+      };
+    })
+    .filter((candidate) =>
+      candidate.score >= USER_BROLL_MIN_SCORE &&
+      !usedBrollUrls?.has(candidate.url)
+    )
+    .sort((left, right) => right.score - left.score);
+
+  const winner = ranked[0];
+  if (!winner) {
+    return null;
+  }
+
+  const assetPath = path.resolve(USER_BROLL_DIR, ...winner.asset.file.split("/"));
+  if (!assetPath.startsWith(`${path.resolve(USER_BROLL_DIR)}${path.sep}`)) {
+    return null;
+  }
+  try {
+    await access(assetPath);
+  } catch {
+    return null;
+  }
+
+  return {
+    url: winner.url,
+    source: "manual",
+    mediaType: localReactionMediaType(winner.asset.file),
+    title: winner.asset.title,
+    query: winner.matchedTrigger ?? winner.asset.triggers.join(", "),
+    attributionUrl: winner.asset.sourceUrl,
+    attributionSource: winner.asset.source,
   };
 }
 
@@ -184,8 +555,8 @@ async function resolveBrandBroll(
   if (assets.length === 0) {
     return null;
   }
-  if (company.id === "luel") {
-    // The Luel folder mostly contains explanatory SVG diagrams. Those read like
+  if (company.id === "luel" || company.id === "kled") {
+    // The Luel/Kled folders are character/product brand asset folders. Those read like
     // text/PPT B-roll, so production should prefer photo/GIF/generated cutaways.
     return null;
   }
@@ -251,6 +622,8 @@ function validateImageBytes(bytes: Buffer, mimeType: string): boolean {
 
 function looksLikeGenericStockCandidate(candidate: SearchImageCandidate): boolean {
   const text = `${candidate.title} ${candidate.pageUrl} ${candidate.source}`.toLowerCase();
+  const irrelevantCoinOrCurrency =
+    /\b(bank rossii|банк россии|russian coin|ruble|rouble|numismatic|coin animation|commemorative coin|silver coin|currency symbol|central bank coin)\b/.test(text);
   const genericStock =
     /\b(stock|istock|shutterstock|getty|alamy|dreamstime|freepik|vecteezy|depositphotos|123rf|canva|pexels|unsplash|pixabay)\b/.test(text);
   const genericPortrait =
@@ -258,19 +631,108 @@ function looksLikeGenericStockCandidate(candidate: SearchImageCandidate): boolea
   const isProofLike =
     /\b(github|repo|chart|graph|report|news|company|website|screenshot|ranking|salary|data|study|survey|market|linkedin|google|amazon|openai|microsoft|meta)\b/.test(text);
 
-  return (genericStock && !isProofLike) || genericPortrait;
+  return irrelevantCoinOrCurrency || (genericStock && !isProofLike) || genericPortrait;
+}
+
+function scoreSearchImageCandidate(candidate: SearchImageCandidate, segment: PlannedSegment): number {
+  const text = `${candidate.title} ${candidate.pageUrl} ${candidate.source}`.toLowerCase();
+  const queryWords = normalizeForMatch(
+    `${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`,
+  )
+    .split(/\s+/)
+    .filter((word) => word.length >= 4);
+  const uniqueQueryWords = Array.from(new Set(queryWords));
+  let score = uniqueQueryWords.reduce(
+    (sum, word) => sum + (text.includes(word) ? 2 : 0),
+    0,
+  );
+
+  const sourceBoosts: Array<[RegExp, number]> = [
+    [/\b(linkedin|github|leetcode|levels\.fyi|teamblind|reddit|hackernews|news\.ycombinator|medium|substack|reuters|bloomberg|techcrunch|fortune|cnbc|wsj|theverge|official|careers?|jobs?)\b/i, 8],
+    [/\b(company|blog|press|newsroom|report|study|survey|filing|pdf|dataset|docs?)\b/i, 5],
+    [/\b(screenshot|screen|dashboard|repo|job posting|career page|profile|post|thread)\b/i, 6],
+  ];
+  for (const [pattern, boost] of sourceBoosts) {
+    if (pattern.test(text)) {
+      score += boost;
+    }
+  }
+
+  const width = candidate.width ?? 0;
+  const height = candidate.height ?? 0;
+  if (width >= 640 && height >= 360) score += 5;
+  if (width >= 900 || height >= 900) score += 3;
+  if (width > 0 && height > 0) {
+    const aspectRatio = width / height;
+    if (aspectRatio >= 0.45 && aspectRatio <= 2.4) score += 4;
+    if (aspectRatio > 3.2 || aspectRatio < 0.25) score -= 8;
+  }
+
+  if (looksLikeGenericStockCandidate(candidate)) score -= 25;
+  if (/\b(bank rossii|банк россии|russian coin|ruble|rouble|numismatic|commemorative coin|silver coin|central bank coin|coin animation)\b/i.test(text)) {
+    score -= 120;
+  }
+  if (/\b(pinterest|facebook|instagram|x\.com|twitter|quora|alamy|shutterstock|getty|istock|dreamstime|depositphotos|freepik|vecteezy|canva|unsplash|pexels|pixabay)\b/i.test(text)) {
+    score -= 8;
+  }
+  if (/\b(logo|icon|transparent|clipart|vector|template|mockup|wallpaper)\b/i.test(text)) {
+    score -= 6;
+  }
+
+  const visualType = segment.brollPlan?.visualType;
+  if (
+    (visualType === "source_receipt" || visualType === "screenshot") &&
+    /\b(screenshot|screen|post|thread|repo|github|linkedin|career|job posting|dashboard|website)\b/i.test(text)
+  ) {
+    score += 12;
+  }
+  if (
+    visualType === "company_visual" &&
+    /\b(office|headquarters|logo|building|employees|event|conference|news|layoff|hiring)\b/i.test(text)
+  ) {
+    score += 8;
+  }
+  if (
+    visualType === "data_visual" &&
+    /\b(report|study|survey|chart|graph|market|salary|ranking|jobs|headcount|percent)\b/i.test(text)
+  ) {
+    score += 8;
+  }
+
+  return score;
+}
+
+function rankSearchImageCandidates(
+  candidates: SearchImageCandidate[],
+  segment: PlannedSegment,
+  usedBrollUrls?: Set<string>,
+): SearchImageCandidate[] {
+  const seen = new Set<string>();
+  return candidates
+    .filter((candidate) => {
+      if (usedBrollUrls?.has(candidate.imageUrl)) return false;
+      if (seen.has(candidate.imageUrl)) return false;
+      seen.add(candidate.imageUrl);
+      return true;
+    })
+    .map((candidate) => ({
+      candidate,
+      score: scoreSearchImageCandidate(candidate, segment),
+    }))
+    .sort((left, right) => right.score - left.score)
+    .map((item) => item.candidate);
 }
 
 function mentionsProductUiOrPricing(text: string, company: CompanyConfig): boolean {
   const lower = text.toLowerCase();
   const mentionsBrand =
     lower.includes(company.name.toLowerCase()) ||
-    /\b(interviewcoder|interview coder|cluely|luel ai|luel\.ai)\b/.test(lower);
+    /\b(interviewcoder|interview coder|cluely|luel ai|luel\.ai|kled ai|kled\.ai)\b/.test(lower);
   const pricingOrOffer =
-    /\b(pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|discount code|plans?|monthly|per month)\b/.test(lower);
+    /\b(pricing table|choose plan|checkout|subscribe|subscription|basic plan|pro plan|premium plan|limited-time offer|plans?|monthly|per month)\b/.test(lower);
   const explicitProductUi =
     /\b(branded app|product ui|product screenshot|pricing screenshot|website screenshot|homepage|landing page|login|checkout|dashboard ui|interface mockup)\b/.test(lower);
-  return pricingOrOffer || (mentionsBrand && explicitProductUi);
+  return explicitProductUi || (mentionsBrand && pricingOrOffer);
 }
 
 function requiresRealScreenshot(text: string): boolean {
@@ -308,7 +770,7 @@ function brollStyleDescriptor(visualStyle?: CreativeVisualStyle): string {
     case "editorial-real":
       return "realistic tech-news editorial still, clean lens, office or city context, grounded human scene, restrained color";
     case "familyguy-cartoon":
-      return "adult animated sitcom-style still, flat readable shapes, funny expressions, grounded everyday setting, not surreal";
+      return "clean character-driven cartoon still, flat readable shapes, funny expressions, grounded everyday setting, not surreal";
     case "meme-reaction":
       return "short-form reaction meme still, expressive face, simple readable composition, playful but not psychedelic";
     case "data-heavy":
@@ -316,43 +778,246 @@ function brollStyleDescriptor(visualStyle?: CreativeVisualStyle): string {
     case "mixed-fast":
       return "fast-cut social video still, clear subject, punchy color accents, realistic or sitcom-adjacent, not chaotic";
     default:
-      return "balanced short-form B-roll still, realistic tech-news editorial or adult animated sitcom style";
+      return "balanced short-form B-roll still, realistic tech-news editorial or clean character-driven cartoon style";
   }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function bufferToDataUrl(bytes: Buffer, mimeType: string): string {
+  return `data:${mimeType};base64,${bytes.toString("base64")}`;
+}
+
+function compactPromptText(value: string): string {
+  return value
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b[\w.-]+\.(?:com|co|ai|io|net|org)\b/gi, "")
+    .replace(/[{}\[\]"'`]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function visualThemeFromText(text: string): string {
+  const lower = text.toLowerCase();
+  const themes: string[] = [];
+  const addTheme = (theme: string) => {
+    if (!themes.includes(theme)) {
+      themes.push(theme);
+    }
+  };
+
+  if (/\b(azure|docker|kubernetes|aws|gcp|cloud|devops|server|infrastructure)\b/i.test(lower)) {
+    addTheme("cloud-skills pressure");
+  }
+  if (/\b(linkedin|connection request|manager|hr|recruiter|outreach|networking)\b/i.test(lower)) {
+    addTheme("professional networking outreach pressure");
+  }
+  if (/\b(layoff|laid off|job cuts|fired|headcount)\b/i.test(lower)) {
+    addTheme("office job-cuts anxiety");
+  }
+  if (/\b(live coding|coding round|code screen|technical round|leetcode|algorithm|debug|terminal|ide|whiteboard|interviewer)\b/i.test(lower)) {
+    addTheme("coding interview pressure");
+  }
+  if (/\b(camera|call|meeting|screen share|live call|interview call|zero warning|freeze|blank|choke)\b/i.test(lower)) {
+    addTheme("sudden camera-on interview panic");
+  }
+  if (/\b(resume|application|job board|ghosted|no reply|waiting|hiring manager|ats)\b/i.test(lower)) {
+    addTheme("job-search silence and confusion");
+  }
+  if (/\b(salary|pay|offer|bonus|money|comp|tc|discount|coupon)\b/i.test(lower)) {
+    addTheme("money and offer pressure");
+  }
+  if (/\b(peter|stewie)\b/i.test(lower)) {
+    addTheme("Peter shocked while Stewie looks smug");
+  }
+
+  if (themes.length > 0) {
+    return themes.slice(0, 4).join(", ");
+  }
+
+  const stopWords = new Set([
+    "the",
+    "and",
+    "that",
+    "this",
+    "with",
+    "from",
+    "your",
+    "you",
+    "are",
+    "was",
+    "were",
+    "for",
+    "but",
+    "not",
+    "wait",
+    "dude",
+    "bro",
+    "peter",
+    "stewie",
+    "picture",
+    "imagine",
+    "line",
+    "spoken",
+    "moment",
+  ]);
+  const keywords = compactPromptText(text)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 4 && !stopWords.has(word))
+    .slice(0, 8);
+  return keywords.length > 0 ? `${keywords.join(" ")} pressure` : "job-market pressure";
+}
+
+function replaceExactDialogue(prompt: string, spokenText: string, replacement: string): string {
+  const compactText = compactPromptText(spokenText);
+  if (compactText.length < 12) {
+    return prompt;
+  }
+  const pattern = escapeRegExp(compactText).replace(/\\ /g, "\\s+");
+  return prompt.replace(new RegExp(pattern, "gi"), replacement);
+}
+
+function sanitizeSyntheticGenerationPrompt(
+  prompt: string,
+  segment: PlannedSegment,
+): string {
+  const theme = visualThemeFromText(
+    [
+      segment.text,
+      segment.brollPlan?.searchQuery ?? "",
+      segment.brollPlan?.visualReason ?? "",
+    ].join(" "),
+  );
+  let cleaned = compactPromptText(prompt);
+  cleaned = replaceExactDialogue(cleaned, segment.text, theme)
+    .replace(/\b(?:for|from|about|in)\s+this\s+(?:spoken\s+)?line\s*:\s*[^.]+/gi, `for this visual theme: ${theme}`)
+    .replace(/\breact to this moment\s*:\s*[^.]+/gi, `react to this visual theme: ${theme}`)
+    .replace(/\bspoken line\b/gi, "visual beat")
+    .replace(/\bline text\b/gi, "visual theme")
+    .replace(/\blayoff notices?\b/gi, "office job-cuts anxiety")
+    .replace(/\bhiring boards?\b/gi, "hiring-room scene")
+    .replace(/\bjob boards?\b/gi, "blank job-search screens")
+    .replace(/\bcode editor\b/gi, "laptop with abstract unreadable interface blocks")
+    .replace(/\bterminal\b/gi, "laptop with abstract unreadable interface blocks")
+    .replace(/\bgithub repo\b/gi, "generic code-collaboration screen made of abstract blocks")
+    .replace(/\b(?:venmo|paypal|cash app|bank account|payout notification|payment notification)\b/gi, "abstract phone with a blank colored notification rectangle")
+    .replace(/\$\s*\d+(?:[,.]\d+)?(?:\s*[kmb])?/gi, "abstract payment pressure with no currency and no visible numbers")
+    .replace(/\b\d+(?:[,.]\d+)?\s*(?:dollars?|usd|per hour|an hour|\/hr|hr)\b/gi, "abstract payment pressure with no currency and no visible numbers")
+    .replace(/\b(?:cash|dollar bills?|banknotes?|currency|money bills?)\b/gi, "abstract colored tokens")
+    .replace(/\b(?:payout|payment|payday|paid)\b/gi, "abstract reward moment")
+    .replace(/\bcamera roll\b/gi, "phone gallery grid of tiny blank photo thumbnails")
+    .replace(/\bphoto grid\b/gi, "grid of tiny blank photo thumbnails")
+    .replace(/\bui\b/gi, "abstract unreadable interface")
+    .replace(/\bwhiteboard\b/gi, "blank whiteboard")
+    .replace(/\bcharts?\b/gi, "physical contrast")
+    .replace(/\bgraphs?\b/gi, "physical contrast")
+    .replace(/\breadable text\b/gi, "visible text")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return [
+    cleaned,
+    `Visual theme only: ${theme}.`,
+    NO_TEXT_GENERATED_BROLL_INSTRUCTIONS,
+  ].join(" ");
+}
+
+function characterReactionDescriptor(): string {
+  const peter = CHARACTERS.peter;
+  const stewie = CHARACTERS.stewie;
+  return [
+    "Use the recurring characters by name, without adding logos, captions, speech bubbles, or readable text.",
+    peter ? `Peter: ${peter.visualDescription}` : "Peter: a round cartoon suburban dad in a white shirt with round glasses and a goofy expression.",
+    stewie ? `Stewie: ${stewie.visualDescription}` : "Stewie: a small cartoon baby with an oval head, overalls, and a smug expression.",
+    "Keep them expressive, cleanly outlined, bright, and fully visible with safe margins: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies.",
+  ].join(" ");
 }
 
 function buildSyntheticBrollPrompt(segment: PlannedSegment, visualStyle?: CreativeVisualStyle): string {
   const plan = segment.brollPlan;
   const basePrompt = plan?.generationPrompt.trim();
   if (basePrompt) {
-    return `${brollStyleDescriptor(visualStyle)}. ${basePrompt}`;
+    const characterContext =
+      plan?.visualType === "reaction_meme" || /\b(peter|stewie)\b/i.test(basePrompt)
+        ? `${characterReactionDescriptor()} `
+        : "";
+    const characterOnlyGuard =
+      characterContext && hasSyntheticTextRisk(segment)
+        ? "Make this a clean character reaction only: faces, posture, simple blank background, no props, no devices, no money, no documents, no keyboards, no screens. "
+        : "";
+    const prompt = `${brollStyleDescriptor(visualStyle)}. ${characterContext}${characterOnlyGuard}${basePrompt}`;
+    return sanitizeSyntheticGenerationPrompt(prompt, segment);
   }
 
   const visualType = plan?.visualType ?? "generated";
-  const subject = [
+  const subject = visualThemeFromText([
     plan?.searchQuery ?? "",
     segment.text,
-  ].join(" ").replace(/\s+/g, " ").trim();
+    plan?.visualReason ?? "",
+  ].join(" "));
 
   const style =
     `${brollStyleDescriptor(visualStyle)}, vertical split-screen friendly cutaway, clear image-first composition, natural colors with punchy blue green yellow or pink accents, funny but not surreal, not a corporate slide, not a text card, not a chart card, not an icon board, not a stock photo, not horror, not doom, not psychedelic, not acid-trip, not toxic gas, not poison fog, not emoji mascot, not giant smiley face, not demonic, avoid red and orange dominated palettes`;
 
   if (visualType === "company_visual") {
-    return `${style}. A tech-company scene inspired by: ${subject}. Use offices, laptops, recruiters, engineers, money, hiring boards, layoff notices, or city buildings. Keep it semi-realistic or adult animated sitcom style. No real logos and no readable text.`;
+    return sanitizeSyntheticGenerationPrompt(`${style}. A tech-company scene inspired by this visual theme: ${subject}. Use offices, blank devices, recruiters, engineers, hiring-room tension, office job-cuts anxiety, or city buildings. Keep it semi-realistic or clean character-driven cartoon style. No real logos, labels, signs, letters, or numbers.`, segment);
   }
   if (visualType === "person_visual") {
-    return `${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Use an office, stage, interview, or press-conference vibe. Make it generic and caricature-like, not a photorealistic fake portrait. No readable text.`;
+    return sanitizeSyntheticGenerationPrompt(`${style}. A symbolic scene about a famous tech person or executive moment: ${subject}. Use an office, stage, interview, or press-conference vibe. Make it generic and caricature-like, not a photorealistic fake portrait. No labels, captions, letters, or numbers.`, segment);
   }
   if (visualType === "data_visual") {
-    return `${style}. A visual metaphor for shocking numbers: ${subject}. Use human reaction, money, phones, office props, job boards, or physical scale contrast. Avoid charts, graphs, dashboards, numbers as text, and infographic layouts. No readable text.`;
+    return sanitizeSyntheticGenerationPrompt(`${style}. A visual metaphor for a data shock: ${subject}. Use human reaction, abstract colored tokens, blank phones, office props, blank screens, or physical scale contrast. Avoid charts, graphs, dashboards, numbers as text, currency, and infographic layouts.`, segment);
   }
   if (visualType === "reaction_meme") {
-    return `${style}. A reaction image for this line: ${segment.text}. Confused, shocked, panicking, or mind-blown adult animated sitcom expression. No readable text.`;
+    return sanitizeSyntheticGenerationPrompt(`${style}. ${characterReactionDescriptor()} A reaction image for this visual theme: ${subject}. Show Peter and Stewie reacting in the same scene, with Peter confused, shocked, panicking, excited, or mind-blown, and Stewie looking smug, skeptical, or sharply unimpressed.`, segment);
   }
   if (visualType === "playbook_visual") {
-    return `${style}. A visual metaphor for a broken process or confusing playbook: ${subject}. Use a waiting room, maze, door hallway, messy desk, inbox chaos, or adult animated sitcom reaction. Avoid flowcharts, checklists, labels, and readable text.`;
+    return sanitizeSyntheticGenerationPrompt(`${style}. A visual metaphor for a broken process or confusing playbook: ${subject}. Use a waiting room, maze, door hallway, messy desk, inbox chaos, or Peter and Stewie reacting to the broken process. Avoid flowcharts, checklists, and labels.`, segment);
   }
 
-  return `${style}. Visualize this spoken line as a comedic but grounded meme scene: ${segment.text}. No readable text.`;
+  return sanitizeSyntheticGenerationPrompt(`${style}. Visualize this theme as a comedic but grounded meme scene: ${subject}.`, segment);
+}
+
+function generatedBrollTitle(plan: PlannedBroll): string {
+  switch (plan.visualType) {
+    case "reaction_meme":
+    case "reaction":
+      return "Generated Peter and Stewie reaction";
+    case "data_visual":
+    case "chart":
+      return "Generated data-shock visual";
+    case "company_visual":
+    case "person_visual":
+      return "Generated news/entity visual";
+    case "playbook_visual":
+      return "Generated process-chaos visual";
+    case "screenshot":
+    case "source_receipt":
+    case "proof":
+      return "Generated proof-style visual";
+    default:
+      return "Generated scene B-roll";
+  }
+}
+
+function generatedBrollQuery(segment: PlannedSegment): string | undefined {
+  const plan = segment.brollPlan;
+  if (!plan) {
+    return undefined;
+  }
+  const query = [
+    plan.searchQuery,
+    plan.reactionQuery,
+    plan.visualType === "reaction_meme" ? "Peter Stewie reaction" : "",
+    segment.text,
+  ]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" | ");
+  return query ? query.slice(0, 220) : undefined;
 }
 
 const GENERIC_CARD_LINE_RE =
@@ -446,13 +1111,13 @@ function hasProcessSignal(text: string): boolean {
 }
 
 function hasCompanySignal(text: string): boolean {
-  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
+  return /\b(microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|solana|scale ai|hugging face|databricks|apple|tesla|salesforce|oracle|bloomberg|visa|bny|github|linkedin|leetcode|faang)\b/i.test(text);
 }
 
 function extractSourceReceiptLines(text: string, query: string): string[] {
   const source = `${text} ${query}`;
   const hasReceiptSignal =
-    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|scale ai|hugging face|databricks|dataset|training data|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
+    /\b(github|repo|article|news|report|posting|posted|job posting|website|site|linkedin|glassdoor|reuters|bloomberg|axios|wsj|techcrunch|fortune|usatoday|usa today|microsoft|nvidia|amazon|google|meta|openai|anthropic|atlassian|luel|kled|paypal|venmo|scale ai|hugging face|databricks|dataset|training data|sam altman|andrew ng|jensen huang|satya nadella)\b/i.test(source);
 
   if (!hasReceiptSignal) {
     return [];
@@ -552,7 +1217,7 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
 function unsafeGeneratedOrSearchVisual(
   resolved: {
     url: string;
-    source: "manual" | "brave" | "generated" | "klipy" | "giphy";
+    source: "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
     title?: string;
     query?: string;
   },
@@ -569,20 +1234,44 @@ function unsafeGeneratedOrSearchVisual(
   ].join(" ").toLowerCase();
 
   const fakeBrandOrDomain =
-    /\binterviewcoder\.(it|com|ai|io|net)\b|\binterview\s+coder\b/.test(visualText);
+    /\binterviewcoder\.(it|com|ai|io|net)\b/.test(visualText);
   const fakePricing =
     /\$(9|12|15)\b|\b(9|12|15)\s*(dollars|per month|\/month|month)\b|\b(basic|premium|choose plan|pricing table|limited-time offer|50 percent off)\b/.test(
       visualText,
     );
   const wantsProductUi = mentionsProductUiOrPricing(visualText, company);
+  const irrelevantCoinOrCurrency =
+    /\b(money-coin\.gif|bank rossii|банк россии|russian coin|ruble|rouble|numismatic|commemorative coin|silver coin|central bank coin|coin animation)\b/.test(
+      visualText,
+    );
 
   if (fakeBrandOrDomain || fakePricing) {
     return "visual contains unsafe fake InterviewCoder branding or pricing";
+  }
+  if (irrelevantCoinOrCurrency) {
+    return "visual is irrelevant coin/currency imagery";
   }
   if (resolved.source !== "manual" && wantsProductUi) {
     return "product UI or pricing visuals must use a real manual screenshot, not generated/search B-roll";
   }
   return null;
+}
+
+function shouldPreferCuratedProofAsset(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  if (!plan) {
+    return false;
+  }
+  const source = `${plan.visualType} ${plan.searchQuery} ${plan.reactionQuery} ${plan.visualReason} ${segment.text}`.toLowerCase();
+  const curatedDomain =
+    /\b(linkedin|connection request|recruiter dm|ats|application portal|rejection|offer letter|salary negotiation|layoff|hiring freeze|github repo|system design|calendar invite|interview invite|leetcode|coding interview|screen share|screen sharing|webcam|zoom|follow up|ghosting|technical interview|algorithm problem|code screen|live coding)\b/i.test(source);
+  return curatedDomain && (
+    plan.visualType === "screenshot" ||
+    plan.visualType === "playbook_visual" ||
+    normalizeVisualType(plan.visualType) === "source_receipt" ||
+    hasCodingWorkflowText(source) ||
+    requiresRealScreenshot(source)
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -644,11 +1333,37 @@ function resolveBrollWindow(
   durationSec: number,
   anchorPhrase: string | null,
   isAnimated = false,
+  forceOpening = false,
+  targetWindow?: { startSec?: number; durationSec?: number },
 ): { start: number; end: number } {
   const animatedBonus = isAnimated ? 0.5 : 0;
 
   if (durationSec <= 1.1) {
     return { start: 0, end: durationSec };
+  }
+
+  if (targetWindow && typeof targetWindow.startSec === "number") {
+    const start = clamp(targetWindow.startSec, 0, Math.max(0, durationSec - 0.75));
+    const requestedHold =
+      typeof targetWindow.durationSec === "number"
+        ? targetWindow.durationSec
+        : isAnimated
+          ? 3.0
+          : 2.4;
+    const maxHold = isAnimated ? 3.6 : 3.0;
+    const hold = clamp(requestedHold + animatedBonus * 0.35, 0.9, maxHold);
+    return {
+      start,
+      end: clamp(start + hold, Math.min(durationSec, start + 0.75), durationSec),
+    };
+  }
+
+  if (forceOpening) {
+    const targetEnd = Math.min(durationSec, 3.2 + animatedBonus);
+    return {
+      start: 0,
+      end: Math.max(Math.min(durationSec, 1.25), targetEnd),
+    };
   }
 
   const phraseBounds =
@@ -658,18 +1373,20 @@ function resolveBrollWindow(
 
   if (phraseBounds) {
     const start = clamp(phraseBounds.start - 0.15, 0, durationSec);
-    const uncappedEnd = Math.max(phraseBounds.end + 1.2 + animatedBonus, start + 1.5);
+    const maxHold = isAnimated ? 3.2 : 2.6;
+    const uncappedEnd = Math.max(phraseBounds.end + 0.75 + animatedBonus, start + 1.2);
     const end = clamp(
       uncappedEnd,
       start + 0.3,
-      Math.min(durationSec, start + 4.0),
+      Math.min(durationSec, start + maxHold),
     );
     return { start, end };
   }
 
-  const defaultStart = clamp(durationSec * 0.1, 0, durationSec - 1.5);
+  const defaultStart = clamp(durationSec * 0.08, 0, durationSec - 1.2);
+  const maxDefaultHold = isAnimated ? 3.0 : 2.35;
   const defaultEnd = clamp(
-    Math.max(defaultStart + 1.5, durationSec * 0.88 + animatedBonus),
+    Math.max(defaultStart + 1.2, defaultStart + Math.min(maxDefaultHold, durationSec * 0.58 + animatedBonus)),
     defaultStart + 0.3,
     durationSec,
   );
@@ -682,11 +1399,9 @@ async function chooseBestImageCandidate(
   usedBrollUrls?: Set<string>,
 ): Promise<SearchImageCandidate | null> {
   const prepared: VisionCandidate[] = [];
+  const rankedCandidates = rankSearchImageCandidates(candidates, segment, usedBrollUrls);
 
-  for (const candidate of candidates) {
-    if (usedBrollUrls?.has(candidate.imageUrl)) {
-      continue;
-    }
+  for (const candidate of rankedCandidates) {
     if (looksLikeGenericStockCandidate(candidate)) {
       continue;
     }
@@ -697,7 +1412,7 @@ async function chooseBestImageCandidate(
     }
 
     prepared.push({ ...candidate, downloaded });
-    if (prepared.length >= 3) {
+    if (prepared.length >= VISION_REVIEW_LIMIT) {
       break;
     }
   }
@@ -714,8 +1429,10 @@ async function chooseBestImageCandidate(
     "The image will appear briefly in the top half of a vertical video.",
     "Accept screenshots only when the line is about apps, phones, websites, messages, camera rolls, or real source pages.",
     "Reject blurry, low-quality, heavily watermarked, collaged, or unrelated images.",
-    "Reject generic stock portraits, headache/stress photos, white-background square photos, fake UI, fake pricing, chart-only images, text-only images, icon boards, and anything that looks AI-generated.",
-    "Prefer image-first brainrot-native cutaways: real company photos, real person photos, phone camera-roll screens, payout/phone screenshots, Family-Guy-adjacent reaction stills, GIF-like reactions, job posting screenshots, or concrete human scenes.",
+    "Reject generic stock portraits, headache/stress photos, white-background square photos, fake UI, fake pricing, chart-only images, text-only images, icon boards, meme captions, speech bubbles, dialogue panels, and anything that looks AI-generated.",
+    "The winner must be instantly understandable in under 2 seconds and make the line feel more viral, not merely relevant.",
+    "Prefer images that create curiosity, proof, or emotional contrast: real screenshots, recognizable source context, absurd job-market evidence, concrete product/resource pages, or a visually funny human situation.",
+    "Prefer image-first brainrot-native cutaways: real company photos, real person photos, phone camera-roll screens, payout/phone screenshots, generated Peter/Stewie reaction stills, GIF-like reactions, job posting screenshots, or concrete human scenes.",
     "If the visual role is company_visual, the winner must clearly relate to the named company.",
     "If the visual role is person_visual, the winner must clearly show or identify the named real person.",
     "If the visual role is data_visual, prefer human/money/job-market visuals or real screenshots with context. Do not choose abstract charts unless the screenshot itself is the source.",
@@ -723,7 +1440,7 @@ async function chooseBestImageCandidate(
   ].join("\n");
 
   try {
-    const result = await openaiStructuredOutput<VisionResult>({
+    const result = await openaiBrollStructuredOutput<VisionResult>({
       prompt,
       schemaName: "broll_candidate_choice",
       maxOutputTokens: 1400,
@@ -794,18 +1511,93 @@ async function chooseBestImageCandidate(
   }
 }
 
+async function reviewGeneratedBrollForText(
+  bytes: Buffer,
+  prompt: string,
+): Promise<GeneratedBrollTextReview> {
+  try {
+    return await openaiBrollStructuredOutput<GeneratedBrollTextReview>({
+      prompt: [
+        "Review this generated B-roll candidate for visible text.",
+        "Return usable=false if the image contains any readable or pseudo-readable words, letters, numbers, subtitles, captions, labels, UI copy, chart labels, sign text, speech bubbles, thought bubbles, logo text, or watermark text.",
+        "Be strict: reject comic panels with dialogue balloons, meme captions, posters, sticky notes, whiteboard writing, screen text, job-board text, badges, or any letters/numbers even if the content is only partly readable.",
+        "Accept only picture-only B-roll: people, objects, blank screens, abstract unreadable interface blocks, expressions, and physical scenes.",
+        "Generation prompt, for context only:",
+        prompt,
+      ].join("\n"),
+      schemaName: "generated_broll_text_review",
+      maxOutputTokens: 700,
+      imageInputs: [
+        {
+          label: "Generated B-roll candidate",
+          dataUrl: bufferToDataUrl(bytes, "image/png"),
+        },
+      ],
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          usable: { type: "boolean" },
+          hasVisibleText: { type: "boolean" },
+          hasSpeechBubble: { type: "boolean" },
+          hasReadableLettersOrNumbers: { type: "boolean" },
+          hasLogoOrWatermarkText: { type: "boolean" },
+          notes: { type: "string" },
+        },
+        required: [
+          "usable",
+          "hasVisibleText",
+          "hasSpeechBubble",
+          "hasReadableLettersOrNumbers",
+          "hasLogoOrWatermarkText",
+          "notes",
+        ],
+      },
+    });
+  } catch (error) {
+    console.warn(
+      "[broll] Generated-image text review failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return {
+      usable: false,
+      hasVisibleText: true,
+      hasSpeechBubble: false,
+      hasReadableLettersOrNumbers: true,
+      hasLogoOrWatermarkText: false,
+      notes: "Text review failed; rejecting generated B-roll to avoid text-on-image artifacts.",
+    };
+  }
+}
+
 async function resolveManualBroll(
   fileName: string,
 ): Promise<{ url: string; source: "manual"; mediaType: "image" | "gif" | "video" }> {
-  const assetPath = path.join(ASSETS_DIR, fileName);
+  const parts = fileName.split(/[\\/]+/).filter(Boolean);
+  if (
+    path.isAbsolute(fileName) ||
+    parts.length === 0 ||
+    parts.some((part) => !SAFE_ASSET_SEGMENT.test(part))
+  ) {
+    throw new Error("Manual B-roll path must be a safe path inside public/assets.");
+  }
+
+  const root = path.resolve(ASSETS_DIR);
+  const assetPath = path.resolve(root, ...parts);
+  if (assetPath === root || !assetPath.startsWith(`${root}${path.sep}`)) {
+    throw new Error("Manual B-roll path must stay inside public/assets.");
+  }
+
+  const assetUrlPath = parts.join("/");
+  const lowerUrlPath = assetUrlPath.toLowerCase();
   await access(assetPath);
-  const mediaType = fileName.toLowerCase().endsWith(".mp4")
+  const mediaType = lowerUrlPath.endsWith(".mp4")
     ? "video"
-    : fileName.toLowerCase().endsWith(".gif")
+    : lowerUrlPath.endsWith(".gif")
       ? "gif"
       : "image";
   return {
-    url: `/assets/${fileName}`,
+    url: `/assets/${assetUrlPath}`,
     source: "manual",
     mediaType,
   };
@@ -866,16 +1658,23 @@ function canAutoUseLocalReactionAsset(asset: LocalReactionAsset): boolean {
 }
 
 function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): number {
-  const haystack = normalizeForMatch(
+  const haystack = normalizeLooseText(
     [
       asset.category,
       asset.title,
       ...asset.tags,
     ].join(" "),
   );
-  const query = normalizeForMatch(queryText);
+  const query = normalizeLooseText(queryText);
   const queryWords = query.split(/\s+/).filter((word) => word.length >= 3);
   let score = Math.max(0, Math.min(10, ((asset.priority ?? 0) - 80) / 2));
+  if (/\.(mp4|webm|mov)$/i.test(asset.file)) {
+    score += 2.5;
+  } else if (/\.gif$/i.test(asset.file)) {
+    score -= 3;
+  } else if (/\.svg$/i.test(asset.file)) {
+    score += 1.5;
+  }
   for (const word of queryWords) {
     if (haystack.includes(word)) {
       score += 3;
@@ -884,8 +1683,8 @@ function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): 
 
   const categoryBoosts: Array<[RegExp, string[]]> = [
     [/\b(wait|waiting|slow|timeout|deadline|timer|clock|stuck|queue)\b/i, ["waiting", "loading"]],
-    [/\b(confused|what|question|huh|math|lost|side eye|suspicious|fishy|calculation|numbers?)\b/i, ["confused", "confusion", "confused_math", "thinking", "side_eye", "shocked", "comment_chaos"]],
-    [/\b(facepalm|mistake|dumb|stupid|again|brutal|diabolical)\b/i, ["facepalm", "side_eye", "shocked", "cooked"]],
+    [/\b(confused|what|question|huh|math|lost|side eye|suspicious|fishy|calculation|numbers?|awkward|dude|bro|stage|chewing)\b/i, ["confused", "confusion", "confused_math", "thinking", "side_eye", "shocked", "comment_chaos"]],
+    [/\b(facepalm|mistake|dumb|stupid|again|brutal|diabolical|awkward|stage|chewing)\b/i, ["facepalm", "side_eye", "shocked", "cooked"]],
     [/\b(cooked|over|doomed|rip|dead|destroyed|wrecked|damage|brutal|job market)\b/i, ["cooked", "facepalm", "shocked"]],
     [/\b(brain|mind|freeze|blank|think|thinking|forgot|choke|processing|buffering|mind blown|realization|wild|insane)\b/i, ["brain", "thinking", "confusion", "mind_blown", "brain_freeze", "brain_buffering"]],
     [/\b(panic|crash|error|bug|fail|failed|meltdown|code|leetcode|typing|keyboard|debug|computer|terminal)\b/i, ["panic", "computer_reaction", "computer_meltdown", "loading", "typing", "typing_fast", "typing_panic", "error_meltdown"]],
@@ -899,7 +1698,7 @@ function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): 
     [/\b(delulu|cope|copium|denial|fantasy|manifest|dream|believe|wishful)\b/i, ["copium", "side_eye"]],
     [/\b(npc|loop|automated|robotic|copy paste|same answer|same thing|repetitive)\b/i, ["npc_loop", "typing_panic"]],
     [/\b(drama|controversy|fight|watching|popcorn|messy|called out)\b/i, ["popcorn_drama", "comment_chaos"]],
-    [/\b(phone|camera roll|scroll|feed|creator|record|recording|video data|voice data|dataset|training data|contributor|luel)\b/i, ["doomscroll", "main_character", "empty_wallet", "receipt_leak"]],
+    [/\b(phone|camera roll|scroll|feed|creator|record|recording|video data|voice data|dataset|training data|contributor|luel|kled|photos?|upload)\b/i, ["doomscroll", "main_character", "empty_wallet", "receipt_leak"]],
   ];
 
   for (const [pattern, categories] of categoryBoosts) {
@@ -953,7 +1752,17 @@ async function resolveLocalReactionBroll(
       return hashA.localeCompare(hashB);
     });
 
-  const winner = candidates[0];
+  const bestScore = candidates[0]?.score ?? 0;
+  const strongPool = candidates
+    .filter((candidate) => candidate.score >= Math.max(5, bestScore - 3))
+    .slice(0, 3);
+  const winner =
+    strongPool.length > 0
+      ? strongPool[
+          Number.parseInt(hashValue(`${segment.id}:${queryText}:local-reaction`).slice(0, 8), 16) %
+            strongPool.length
+        ]
+      : candidates[0];
   if (!winner || winner.score < 5) {
     return null;
   }
@@ -986,11 +1795,34 @@ async function resolveReactionClipBroll(
     return null;
   }
 
-  const klipyCandidates = await searchKlipyGifs(reactionQuery, 8);
-  for (const candidate of klipyCandidates.slice(0, 4)) {
-    if (usedBrollUrls?.has(candidate.mp4Url)) continue;
-    const aspectRatio = candidate.width > 0 && candidate.height > 0 ? candidate.width / candidate.height : 1;
-    if (aspectRatio > 2.2 || aspectRatio < 0.35 || candidate.duration < 0.5) continue;
+  const localReaction = await resolveLocalReactionBroll(segment, usedBrollUrls);
+  if (localReaction) {
+    return localReaction;
+  }
+
+  let klipyCandidates: Awaited<ReturnType<typeof searchKlipyGifs>> = [];
+  try {
+    klipyCandidates = await searchKlipyGifs(reactionQuery, 8);
+  } catch (error) {
+    console.warn(
+      "[broll] Klipy reaction search failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const klipyPool = klipyCandidates
+    .slice(0, 8)
+    .filter((candidate) => {
+      if (usedBrollUrls?.has(candidate.mp4Url)) return false;
+      const aspectRatio = candidate.width > 0 && candidate.height > 0 ? candidate.width / candidate.height : 1;
+      return aspectRatio <= 2.2 && aspectRatio >= 0.35 && candidate.duration >= 0.5;
+    })
+    .sort((left, right) =>
+      hashValue(`${segment.id}:${reactionQuery}:${left.mp4Url}`).localeCompare(
+        hashValue(`${segment.id}:${reactionQuery}:${right.mp4Url}`),
+      ),
+    )
+    .slice(0, 4);
+  for (const candidate of klipyPool) {
     const downloaded = await fetchMedia(candidate.mp4Url);
     if (!downloaded) continue;
     const url = await cacheImageBytes(candidate.mp4Url, downloaded.bytes, downloaded.mimeType);
@@ -1003,11 +1835,29 @@ async function resolveReactionClipBroll(
     };
   }
 
-  const giphyCandidates = await searchGiphyGifs(reactionQuery, 8);
-  for (const candidate of giphyCandidates.slice(0, 4)) {
-    if (usedBrollUrls?.has(candidate.mp4Url)) continue;
-    const aspectRatio = candidate.width > 0 && candidate.height > 0 ? candidate.width / candidate.height : 1;
-    if (aspectRatio > 2.2 || aspectRatio < 0.35) continue;
+  let giphyCandidates: Awaited<ReturnType<typeof searchGiphyGifs>> = [];
+  try {
+    giphyCandidates = await searchGiphyGifs(reactionQuery, 8);
+  } catch (error) {
+    console.warn(
+      "[broll] Giphy reaction search failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const giphyPool = giphyCandidates
+    .slice(0, 8)
+    .filter((candidate) => {
+      if (usedBrollUrls?.has(candidate.mp4Url)) return false;
+      const aspectRatio = candidate.width > 0 && candidate.height > 0 ? candidate.width / candidate.height : 1;
+      return aspectRatio <= 2.2 && aspectRatio >= 0.35;
+    })
+    .sort((left, right) =>
+      hashValue(`${segment.id}:${reactionQuery}:${left.mp4Url}`).localeCompare(
+        hashValue(`${segment.id}:${reactionQuery}:${right.mp4Url}`),
+      ),
+    )
+    .slice(0, 4);
+  for (const candidate of giphyPool) {
     const downloaded = await fetchMedia(candidate.mp4Url);
     if (!downloaded) continue;
     const url = await cacheImageBytes(candidate.mp4Url, downloaded.bytes, downloaded.mimeType);
@@ -1020,33 +1870,210 @@ async function resolveReactionClipBroll(
     };
   }
 
-  return resolveLocalReactionBroll(segment, usedBrollUrls);
+  return null;
 }
 
-async function resolveAutoBroll(
+function isProductBridgeText(text: string): boolean {
+  return /\b(interviewcoder|interview coder|discount|interviewpeter20|coupon|promo code|use code|dm you|comment below)\b/i.test(text);
+}
+
+function hasConcreteCompanyText(text: string): boolean {
+  return /\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|claude|gemini|xai|tesla|linkedin|reddit|github|leetcode|hacker ?rank|coderpad|atlassian|databricks|salesforce|oracle|bloomberg|netflix|stripe|coinbase|uber|airbnb)\b/i.test(text);
+}
+
+function hasConcreteDataText(text: string): boolean {
+  return /\b\d+(?:\.\d+)?\s*(?:%|percent|k|m|million|billion|x|jobs|roles|offers|interviews|applications|candidates|people|employees|engineers|dollars|usd)?\b/i.test(text) ||
+    /\b(salary|pay|tc|comp|bonus|offer|layoff|laid off|hiring|headcount|ranking|ranked|market|growth|drop|increase|decrease)\b/i.test(text);
+}
+
+function shouldTryReactionBeforeGenerated(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  if (!plan || requiresGeneratedCharacterReaction(segment)) {
+    return false;
+  }
+  const source = `${segment.text} ${plan.searchQuery ?? ""} ${plan.reactionQuery ?? ""} ${plan.visualReason ?? ""}`;
+  const dataOrMoneyBeat =
+    plan.visualType === "data_visual" ||
+    plan.visualType === "chart" ||
+    hasConcreteDataText(source);
+  const memeEmotion =
+    /\b(shock|shocked|wild|insane|confused|what|huh|panic|meltdown|cooked|lost|vanish|cheap|money|salary|pay|offer|freeze|awkward)\b/i.test(
+      source,
+    );
+  return dataOrMoneyBeat && memeEmotion;
+}
+
+function shouldPreferReactionBroll(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  if (!plan) {
+    return false;
+  }
+  const source = `${segment.text} ${plan.searchQuery ?? ""} ${plan.reactionQuery ?? ""} ${plan.visualReason ?? ""}`;
+  return (
+    normalizeVisualType(plan.visualType) === "reaction_card" ||
+    /\b(wait|dude|bro|huh|what|no way|sounds like|that sounds|that is like|that's like|how do i|so how|freeze|panic|awkward|brutal|dragged|stage|chewing|statue|office furniture)\b/i.test(source)
+  );
+}
+
+function hasCodingWorkflowText(text: string): boolean {
+  return /\b(live coding|coding round|code screen|technical round|two pointers?|algorithm|system design|whiteboard|leetcode|debug|terminal|ide|complexity|edge cases?|screen share|interviewer)\b/i.test(text);
+}
+
+function requiresGeneratedCharacterReaction(segment: PlannedSegment): boolean {
+  const text = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""}`;
+  return /\b(peter|stewie)\b/i.test(text);
+}
+
+function hasSyntheticTextRisk(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  const source = `${segment.text} ${plan?.searchQuery ?? ""} ${plan?.reactionQuery ?? ""} ${plan?.generationPrompt ?? ""} ${plan?.visualReason ?? ""}`;
+  return /\b(cash|dollar|money|banknote|currency|paycheck|salary|offer letter|letter|document|resume|paper|notebook|receipt|whiteboard|keyboard|code|terminal|github|repo|screen|ui|dashboard|website|site|phone|camera roll|gallery|notification|comment|dm|linkedin|profile|settings|chart|graph)\b/i.test(source);
+}
+
+function googleImageFallbackQuery(segment: PlannedSegment): string {
+  const text = `${segment.text} ${segment.brollPlan?.visualReason ?? ""}`.toLowerCase();
+  const entity = (segment.text.match(/\b(Google|Amazon|Meta|Microsoft|OpenAI|Anthropic|Apple|Nvidia|LinkedIn|Reddit|GitHub|LeetCode|Oracle|Salesforce|Atlassian|Databricks|Stripe|Uber|Airbnb)\b/i)?.[0] ?? "").trim();
+  if (/\b(linkedin|connection request|recruiter|hiring manager|outreach|networking)\b/i.test(text)) {
+    return "LinkedIn connection request screenshot recruiter";
+  }
+  if (/\b(resume|application|ats|job board|job portal|ghosted|no reply)\b/i.test(text)) {
+    return "job application portal screenshot resume ATS";
+  }
+  if (/\b(live coding|coding round|leetcode|algorithm|debug|terminal|ide|whiteboard|code screen|technical round)\b/i.test(text)) {
+    return `${entity} coding interview laptop whiteboard screenshot`.trim();
+  }
+  if (/\b(camera|zoom|video call|live call|screen share|interview call)\b/i.test(text)) {
+    return "video interview call screenshot candidate";
+  }
+  if (/\b(salary|offer|pay|comp|bonus|tc|lowball|negotiat)\b/i.test(text)) {
+    return "salary negotiation offer letter blurred screenshot";
+  }
+  if (/\b(layoff|laid off|job cuts|headcount|severance)\b/i.test(text)) {
+    return `${entity} layoff news screenshot`.trim();
+  }
+  if (entity) {
+    return `${entity} news screenshot jobs hiring`;
+  }
+  return segment.text
+    .replace(/^(Peter|Stewie):\s*/i, "")
+    .split(/\s+/)
+    .filter((word) => word.length >= 4)
+    .slice(0, 8)
+    .join(" ");
+}
+
+function shouldUseGoogleImageFallback(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  if (!plan) {
+    return false;
+  }
+  const source = `${segment.text} ${plan.searchQuery ?? ""} ${plan.visualReason ?? ""} ${plan.generationPrompt ?? ""}`;
+  return (
+    hasSyntheticTextRisk(segment) ||
+    hasConcreteCompanyText(source) ||
+    hasConcreteDataText(source) ||
+    hasCodingWorkflowText(source) ||
+    requiresRealScreenshot(source)
+  );
+}
+
+function shouldUseReactionClipFallback(segment: PlannedSegment): boolean {
+  const plan = segment.brollPlan;
+  if (!plan || requiresGeneratedCharacterReaction(segment)) {
+    return false;
+  }
+
+  const normalizedVisualType = normalizeVisualType(plan.visualType);
+  const source = `${segment.text} ${plan.searchQuery ?? ""} ${plan.reactionQuery ?? ""} ${plan.visualReason ?? ""}`;
+  const explicitReactionNeed =
+    /\b(reaction|meme|gif|shock|shocked|confused|confusion|panic|panicking|facepalm|huh|what the|no way|realization|realize|stunned|blank stare|side ?eye|smug|disbelief|cooked|freeze|meltdown|awkward|brutal|ridiculous|absurd|laugh|crying|sweating|scream|angry)\b/i.test(
+      source,
+    );
+  return (
+    normalizedVisualType === "reaction_card" ||
+    plan.visualType === "reaction" ||
+    plan.visualType === "reaction_meme" ||
+    shouldTryReactionBeforeGenerated(segment) ||
+    ((plan.visualType === "generated" || plan.visualType === "playbook_visual") && explicitReactionNeed)
+  );
+}
+
+function concreteOverridePlan(segment: PlannedSegment): PlannedBroll | null {
+  const original = segment.brollPlan;
+  if (!original || original.decisionSource === "manual") {
+    return null;
+  }
+  const text = segment.text.replace(/\s+/g, " ").trim();
+  if (!text || isProductBridgeText(text)) {
+    return null;
+  }
+  const reactionLike =
+    original.visualType === "reaction_meme" ||
+    original.visualType === "reaction" ||
+    original.visualType === "generated";
+  if (!reactionLike) {
+    return null;
+  }
+
+  const searchQuery = original.searchQuery || text.slice(0, 120);
+  const base = {
+    decisionSource: "inferred" as const,
+    reactionQuery: original.reactionQuery || "smart realization",
+    anchorPhrase: original.anchorPhrase,
+    targetStartSec: original.targetStartSec,
+    targetDurationSec: original.targetDurationSec,
+  };
+  if (hasConcreteCompanyText(text)) {
+    return {
+      ...base,
+      visualType: "company_visual",
+      searchQuery,
+      generationPrompt: "",
+      confidence: Math.max(original.confidence, 0.8),
+      visualReason: "Resolver override: named entity should use a concrete news/entity visual, not reaction filler.",
+    };
+  }
+  if (hasConcreteDataText(text)) {
+    return {
+      ...base,
+      visualType: "data_visual",
+      searchQuery,
+      generationPrompt: "A grounded short-form visual metaphor for a data or job-market claim. Show people reacting, blank phones, office contrast, abstract colored tokens, or blank abstract job-search screens. No charts, text cards, fake UI, cash, currency, logos, speech bubbles, labels, letters, or numbers.",
+      confidence: Math.max(original.confidence, 0.78),
+      visualReason: "Resolver override: data/job-market claim should become an image-first cutaway.",
+    };
+  }
+  if (hasCodingWorkflowText(text)) {
+    return {
+      ...base,
+      visualType: "playbook_visual",
+      searchQuery,
+      reactionQuery: "panic typing",
+      generationPrompt: "A grounded coding-interview cutaway about pressure and problem solving. Show a blank laptop screen, blank whiteboard, abstract object props, timer-like prop without numbers, or a candidate explaining under pressure. No readable text, fake product UI, charts, keyboard letters, logos, speech bubbles, letters, or numbers.",
+      confidence: Math.max(original.confidence, 0.78),
+      visualReason: "Resolver override: coding workflow should become an interview scene, not another reaction.",
+    };
+  }
+  return null;
+}
+
+async function resolveGeneratedBroll(
   company: CompanyConfig,
   segment: PlannedSegment,
-  usedBrollUrls?: Set<string>,
   visualStyle?: CreativeVisualStyle,
 ): Promise<{
   url: string;
-  source: "manual" | "brave" | "generated" | "klipy" | "giphy";
-  mediaType: "image" | "gif" | "video";
-  title?: string;
-  attributionUrl?: string;
-  attributionSource?: string;
+  source: "generated";
+  mediaType: "image";
+  title: string;
   query?: string;
 } | null> {
   const plan = segment.brollPlan;
-  if (!plan) {
-    return null;
-  }
-  if (plan.confidence < 0.45 || plan.visualType === "none") {
+  if (!plan || !canGenerateSyntheticBroll(segment, company)) {
     return null;
   }
 
   const normalizedVisualType = normalizeVisualType(plan.visualType);
-  const isReactionVisual = normalizedVisualType === "reaction_card";
   const contextText = `${segment.text} ${plan.searchQuery} ${plan.visualReason}`.trim();
   const isDataOrChartVisual =
     plan.visualType === "data_visual" ||
@@ -1057,63 +2084,7 @@ async function resolveAutoBroll(
     plan.visualType === "proof" ||
     plan.visualType === "proof_card" ||
     plan.visualType === "screenshot";
-  const preferSearchFirst = !isReactionVisual && shouldPreferSearchBroll(segment);
 
-  if (!preferSearchFirst) {
-    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
-    if (reactionClip) {
-      return reactionClip;
-    }
-  }
-
-  if (plan.searchQuery.trim() !== "" && !isReactionVisual) {
-    try {
-      const serpCandidates = await searchSerpApiImages(plan.searchQuery, 6);
-      const braveCandidates = await searchBraveImages(plan.searchQuery, 6);
-      const candidates: SearchImageCandidate[] = [
-        ...serpCandidates,
-        ...braveCandidates,
-      ];
-      const winner = await chooseBestImageCandidate(segment, candidates, usedBrollUrls);
-      if (winner) {
-        const downloaded = await fetchImage(winner.imageUrl);
-        if (downloaded && !validateImageBytes(downloaded.bytes, downloaded.mimeType)) {
-          console.warn(`[broll] Brave image failed magic-byte validation (${downloaded.mimeType}, ${downloaded.bytes.length}B), skipping.`);
-        } else if (downloaded) {
-          const url = await cacheImageBytes(
-            winner.imageUrl,
-            downloaded.bytes,
-            downloaded.mimeType,
-          );
-          return {
-            url,
-            source: "brave",
-            mediaType: "image",
-            title: winner.title,
-            attributionUrl: winner.pageUrl || undefined,
-            attributionSource: winner.source || undefined,
-            query: plan.searchQuery,
-          };
-        }
-      }
-    } catch (error) {
-      console.warn(
-        "[broll] Search fallback failed:",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-  }
-
-  if (preferSearchFirst) {
-    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
-    if (reactionClip) {
-      return reactionClip;
-    }
-  }
-
-  if (!canGenerateSyntheticBroll(segment, company)) {
-    return null;
-  }
   if (isDataOrChartVisual && !hasNonYearNumber(contextText)) {
     return null;
   }
@@ -1121,25 +2092,59 @@ async function resolveAutoBroll(
     return null;
   }
 
-  try {
-    const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
-    const safePrompt = [
-      syntheticPrompt,
-      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep it readable and grounded. Visuals may show generic unbranded phones, camera rolls, creators recording, microphones, laptops, payout moments, or everyday life footage. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, or fake branded app screens.",
+	  try {
+	    const syntheticPrompt = buildSyntheticBrollPrompt(segment, visualStyle);
+    const kledVisualInstruction =
+      company.id === "kled"
+        ? "For Kled, favor creator-side phone visuals: camera-roll grids with tiny unreadable thumbnails, hands holding a phone, generic payout notification shapes with no readable words or numbers, creator showing a purchase, food/activity/vacation thumbnails, or upload-progress motion implied with abstract blank UI blocks. Keep it clean, realistic, and side-hustle native."
+        : "";
+	    const basePrompt = [
+	      syntheticPrompt,
+      kledVisualInstruction,
+	      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep the composition visually clear, grounded, and fully framed with safe margins. Main subjects must be complete and centered enough for vertical short-form display: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies, and no cut-off key objects. Visuals may show generic unbranded blank phones, camera rolls without text, creators recording, microphones, blank laptops with abstract unreadable blocks, abstract reward moments without currency, everyday life footage, or Peter and Stewie reacting. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, cash, currency, banknotes, keyboards with lettered keys, documents with writing, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, fake branded app screens, speech bubbles, captions, labels, letters, or numbers.",
+      NO_TEXT_GENERATED_BROLL_INSTRUCTIONS,
     ].join(" ");
-    const bytes = await generateImageWithOpenAI(safePrompt);
-    if (!validateImageBytes(bytes, "image/png")) {
-      console.warn(`[broll] DALL-E image failed validation (${bytes.length}B), skipping B-roll for this segment.`);
-      return null;
+
+    for (let attempt = 1; attempt <= GENERATED_BROLL_MAX_ATTEMPTS; attempt++) {
+      const safePrompt =
+        attempt === 1
+          ? basePrompt
+          : [
+              basePrompt,
+              "STRICT RETRY: previous generated B-roll may have included text or poor framing. Make a fresh picture-only version using simple physical emotion, blank props, clear faces, and a single readable action. Avoid phones, laptops, keyboards, documents, cash, signs, charts, screens, panels, bubbles, labels, letters, numbers, UI text, whiteboard writing, and watermark text unless the object is completely blank and unreadable.",
+            ].join(" ");
+      const bytes = await generateImageWithOpenAI(safePrompt);
+      if (!validateImageBytes(bytes, "image/png")) {
+        console.warn(`[broll] Generated image failed validation (${bytes.length}B), retrying or skipping.`);
+        continue;
+      }
+
+      const textReview = await reviewGeneratedBrollForText(bytes, safePrompt);
+      if (
+        !textReview.usable ||
+        textReview.hasVisibleText ||
+        textReview.hasSpeechBubble ||
+        textReview.hasReadableLettersOrNumbers ||
+        textReview.hasLogoOrWatermarkText
+      ) {
+        console.warn(
+          `[broll] Generated image rejected for visible text on attempt ${attempt}: ${textReview.notes}`,
+        );
+        continue;
+      }
+
+      const url = await cacheImageBytes(`${safePrompt}:attempt-${attempt}`, bytes, "image/png");
+      return {
+        url,
+        source: "generated",
+        mediaType: "image",
+        query: generatedBrollQuery(segment),
+        title: generatedBrollTitle(plan),
+      };
     }
-    const url = await cacheImageBytes(safePrompt, bytes, "image/png");
-    return {
-      url,
-      source: "generated",
-      mediaType: "image",
-      query: plan.searchQuery || undefined,
-      title: "Generated B-roll",
-    };
+
+    console.warn(`[broll] Generated-image fallback rejected after ${GENERATED_BROLL_MAX_ATTEMPTS} no-text attempts.`);
+    return null;
   } catch (error) {
     console.warn(
       "[broll] Generated-image fallback failed:",
@@ -1149,10 +2154,126 @@ async function resolveAutoBroll(
   }
 }
 
-function shouldPreferSearchBroll(segment: PlannedSegment): boolean {
-  const text = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`.toLowerCase();
-  return /\b(github|repo|roadmap|certification|certificate|resume|site|website|platform|tool|app|dashboard|leetcode|system design|algorithm|code|terminal|salary|ranking|market|growth|percent|job board|linkedin|google|openai|anthropic|claude|gemini|startup|crunchbase|angel list)\b/.test(text) ||
-    /\b\d+(\.\d+)?\s*(x|%|percent|million|billion|k)\b/.test(text);
+async function resolveAutoBroll(
+  company: CompanyConfig,
+  segment: PlannedSegment,
+  usedBrollUrls?: Set<string>,
+  visualStyle?: CreativeVisualStyle,
+): Promise<{
+  url: string;
+  source: "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
+  mediaType: "image" | "gif" | "video";
+  title?: string;
+  attributionUrl?: string;
+  attributionSource?: string;
+  query?: string;
+} | null> {
+  const overridePlan = concreteOverridePlan(segment);
+  const activeSegment = overridePlan ? { ...segment, brollPlan: overridePlan } : segment;
+  const plan = activeSegment.brollPlan;
+  if (!plan) {
+    return null;
+  }
+  if (plan.confidence < 0.45 || plan.visualType === "none") {
+    return null;
+  }
+
+  const normalizedVisualType = normalizeVisualType(plan.visualType);
+  const isReactionVisual = normalizedVisualType === "reaction_card";
+
+  if (!isReactionVisual) {
+    const generated = await resolveGeneratedBroll(company, activeSegment, visualStyle);
+    if (generated) {
+      return generated;
+    }
+  }
+
+  const searchQuery =
+    plan.searchQuery.trim() ||
+    (shouldUseGoogleImageFallback(activeSegment) ? googleImageFallbackQuery(activeSegment) : "");
+
+  if (searchQuery.trim() !== "" && !isReactionVisual) {
+    try {
+      const searchSegment =
+        searchQuery === plan.searchQuery.trim()
+          ? activeSegment
+          : {
+              ...activeSegment,
+              brollPlan: {
+                ...plan,
+                searchQuery,
+                visualReason: `${plan.visualReason} Search fallback query inferred from line content.`,
+              },
+            };
+      try {
+        const serpCandidates = await searchSerpApiImages(searchQuery, SEARCH_CANDIDATE_LIMIT);
+        const winner = await chooseBestImageCandidate(searchSegment, serpCandidates, usedBrollUrls);
+        if (winner) {
+          const downloaded = await fetchImage(winner.imageUrl);
+          if (downloaded && !validateImageBytes(downloaded.bytes, downloaded.mimeType)) {
+            console.warn(`[broll] Google image failed magic-byte validation (${downloaded.mimeType}, ${downloaded.bytes.length}B), skipping.`);
+          } else if (downloaded) {
+            const url = await cacheImageBytes(
+              winner.imageUrl,
+              downloaded.bytes,
+              downloaded.mimeType,
+            );
+            return {
+              url,
+              source: "google",
+              mediaType: "image",
+              title: winner.title,
+              attributionUrl: winner.pageUrl || undefined,
+              attributionSource: winner.source || undefined,
+              query: searchQuery,
+            };
+          }
+        }
+      } catch (error) {
+        console.warn(
+          "[broll] Google image search failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      try {
+        const braveCandidates = await searchBraveImages(searchQuery, SEARCH_CANDIDATE_LIMIT);
+        const winner = await chooseBestImageCandidate(searchSegment, braveCandidates, usedBrollUrls);
+        if (winner) {
+          const downloaded = await fetchImage(winner.imageUrl);
+          if (downloaded && !validateImageBytes(downloaded.bytes, downloaded.mimeType)) {
+            console.warn(`[broll] Brave image failed magic-byte validation (${downloaded.mimeType}, ${downloaded.bytes.length}B), skipping.`);
+          } else if (downloaded) {
+            const url = await cacheImageBytes(
+              winner.imageUrl,
+              downloaded.bytes,
+              downloaded.mimeType,
+            );
+            return {
+              url,
+              source: "brave",
+              mediaType: "image",
+              title: winner.title,
+              attributionUrl: winner.pageUrl || undefined,
+              attributionSource: winner.source || undefined,
+              query: searchQuery,
+            };
+          }
+        }
+      } catch (error) {
+        console.warn(
+          "[broll] Brave image search failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    } catch (error) {
+      console.warn(
+        "[broll] Search fallback failed:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  return null;
 }
 
 export async function resolveBrollForSegment(params: {
@@ -1162,13 +2283,14 @@ export async function resolveBrollForSegment(params: {
   durationSec: number;
   usedBrollUrls?: Set<string>;
   visualStyle?: CreativeVisualStyle;
+  forceOpening?: boolean;
 }): Promise<RenderedBroll | null> {
-  const { company, segment, words, durationSec, usedBrollUrls, visualStyle } = params;
+  const { company, segment, words, durationSec, usedBrollUrls, visualStyle, forceOpening = false } = params;
 
   let resolved:
     | {
         url: string;
-        source: "manual" | "brave" | "generated" | "klipy" | "giphy";
+        source: "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
         mediaType: "image" | "gif" | "video";
         title?: string;
         attributionUrl?: string;
@@ -1188,6 +2310,71 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
+  if (!resolved && segment.brollPlan && explicitlyWantsProductScreenshot(segment, company)) {
+    const screenshot = await resolveProductScreenshotBroll(company.id, segment, usedBrollUrls);
+    if (screenshot) {
+      resolved = screenshot;
+    }
+  }
+
+  if (!resolved && segment.brollPlan && shouldPreferCuratedProofAsset(segment)) {
+    const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
+    if (userAsset) {
+      resolved = userAsset;
+    }
+  }
+
+  if (!resolved && segment.brollPlan && isProductBridgeText(segment.text)) {
+    const reactionClip = await resolveReactionClipBroll(
+      {
+        ...segment,
+        brollPlan: {
+          ...segment.brollPlan,
+          visualType: "reaction_meme",
+          searchQuery: "",
+          reactionQuery: "comment section replies dm notification coupon",
+          generationPrompt: "",
+          visualReason: `${segment.brollPlan.visualReason} CTA bridge should use a comment/DM reaction visual instead of generated text UI.`,
+        },
+      },
+      usedBrollUrls,
+    );
+    if (reactionClip) {
+      resolved = reactionClip;
+    }
+  }
+
+  if (!resolved && segment.brollPlan && shouldPreferReactionBroll(segment)) {
+    const reactionClip = await resolveReactionClipBroll(
+      {
+        ...segment,
+        brollPlan: {
+          ...segment.brollPlan,
+          visualType: "reaction_meme",
+          searchQuery: "",
+          reactionQuery: segment.brollPlan.reactionQuery || "confused shocked awkward reaction",
+          generationPrompt: "",
+          visualReason: `${segment.brollPlan.visualReason} Conversational reaction beats should use meme/reaction B-roll before generated scenes.`,
+        },
+      },
+      usedBrollUrls,
+    );
+    if (reactionClip) {
+      resolved = reactionClip;
+    }
+  }
+
+  if (!resolved && segment.brollPlan) {
+    resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
+  }
+
+  if (!resolved && segment.brollPlan) {
+    const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
+    if (userAsset) {
+      resolved = userAsset;
+    }
+  }
+
   if (!resolved) {
     const candidate = await resolveBrandBroll(segment, company, usedBrollUrls);
     if (candidate && !usedBrollUrls?.has(candidate.url)) {
@@ -1195,15 +2382,11 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved && segment.brollPlan && explicitlyWantsProductScreenshot(segment, company)) {
-    const screenshot = await resolveProductScreenshotBroll(company.id, usedBrollUrls);
-    if (screenshot) {
-      resolved = screenshot;
+  if (!resolved && segment.brollPlan && shouldUseReactionClipFallback(segment)) {
+    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
+    if (reactionClip) {
+      resolved = reactionClip;
     }
-  }
-
-  if (!resolved && segment.brollPlan) {
-    resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
   }
 
   if (!resolved && segment.brollPlan && ENABLE_TEXT_CARD_BROLL) {
@@ -1220,11 +2403,27 @@ export async function resolveBrollForSegment(params: {
     return null;
   }
 
+  const inferredAnchorPhrase =
+    segment.brollPlan?.anchorPhrase ??
+    inferResolvedBrollAnchorPhrase(segment, resolved);
+  const inferredAnchorFromResolved =
+    !segment.brollPlan?.anchorPhrase && Boolean(inferredAnchorPhrase);
+  const targetWindow = inferredAnchorFromResolved
+    ? {
+        durationSec: segment.brollPlan?.targetDurationSec,
+      }
+    : {
+        startSec: segment.brollPlan?.targetStartSec,
+        durationSec: segment.brollPlan?.targetDurationSec,
+      };
+
   const window = resolveBrollWindow(
     words,
     durationSec,
-    segment.brollPlan?.anchorPhrase ?? null,
+    inferredAnchorPhrase,
     resolved.mediaType === "video" || resolved.mediaType === "gif",
+    forceOpening,
+    targetWindow,
   );
 
   return {
@@ -1235,8 +2434,190 @@ export async function resolveBrollForSegment(params: {
     mediaType: resolved.mediaType,
     query: resolved.query,
     title: resolved.title,
-    anchorPhrase: segment.brollPlan?.anchorPhrase ?? null,
+    anchorPhrase: inferredAnchorPhrase,
     attributionUrl: resolved.attributionUrl,
     attributionSource: resolved.attributionSource,
   };
+}
+
+function inferResolvedBrollAnchorPhrase(
+  segment: PlannedSegment,
+  resolved: {
+    title?: string;
+    query?: string;
+  },
+): string | null {
+  const source = `${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""} ${resolved.query ?? ""} ${resolved.title ?? ""}`.toLowerCase();
+  const text = normalizeForMatch(segment.text);
+  const candidates: Array<{ signal: RegExp; phrases: string[] }> = [
+    {
+      signal: /\b(linkedin|connection request|recruiter dm|recruiter message|outreach)\b/i,
+      phrases: ["LinkedIn request", "connection request", "recruiter accepts"],
+    },
+    {
+      signal: /\b(live coding|coding call|screen share|screen sharing|video interview)\b/i,
+      phrases: ["live coding call", "live coding", "sharing my screen", "screen share"],
+    },
+    {
+      signal: /\b(algorithm problem|leetcode|lru cache|coding screen)\b/i,
+      phrases: ["algorithm problem", "live coding", "coding call"],
+    },
+    {
+      signal: /\b(interviewer|webcam|zoom|video call|meeting)\b/i,
+      phrases: ["interviewer watches", "every tiny pause", "video call"],
+    },
+    {
+      signal: /\b(comment|dm|discount|interviewpeter20)\b/i,
+      phrases: ["Comment LOOP below", "discount code", "DM you"],
+    },
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate.signal.test(source)) {
+      continue;
+    }
+    const phrase = candidate.phrases.find((item) => text.includes(normalizeForMatch(item)));
+    if (phrase) {
+      return phrase;
+    }
+  }
+
+  return null;
+}
+
+function trimOverlappingBrolls(
+  brolls: RenderedBroll[],
+  durationSec: number,
+): RenderedBroll[] {
+  const sorted = [...brolls].sort((left, right) => left.start - right.start);
+  const trimmed: RenderedBroll[] = [];
+  let cursor = 0;
+
+  for (const broll of sorted) {
+    const start = clamp(Math.max(broll.start, cursor), 0, durationSec);
+    const end = clamp(broll.end, start, durationSec);
+    if (end - start < 0.75) {
+      continue;
+    }
+    trimmed.push({
+      ...broll,
+      start: Math.round(start * 100) / 100,
+      end: Math.round(end * 100) / 100,
+    });
+    cursor = end;
+  }
+
+  return trimmed.slice(0, 4);
+}
+
+function rescueGeneratedBrollPlan(segment: PlannedSegment, failedPlan?: PlannedBroll): PlannedBroll {
+  const cleanText = segment.text.replace(/^(Peter|Stewie):\s*/i, "").replace(/\s+/g, " ").trim();
+  const planText = [
+    failedPlan?.searchQuery ?? "",
+    failedPlan?.reactionQuery ?? "",
+    failedPlan?.visualReason ?? "",
+    failedPlan?.generationPrompt ?? "",
+  ].join(" ");
+  const rescueSource = `${cleanText} ${planText}`;
+  const isCta = /\b(comment|dm|discount|interviewpeter20|promo|coupon|link|below|he'll dm|he will dm)\b/i.test(rescueSource);
+  const isCoding = hasCodingWorkflowText(rescueSource);
+  const isReaction =
+    /\b(wait|what|huh|no way|panic|freeze|confused|facepalm|realize|realization|shocked|cooked|brutal|ridiculous|absurd|insane)\b/i.test(
+      rescueSource,
+    );
+  const visualType: PlannedBroll["visualType"] = isCta || isReaction
+    ? "reaction_meme"
+    : isCoding
+      ? "playbook_visual"
+      : "generated";
+  const generationPrompt = isCta
+    ? "A close-up of a hand holding a blank phone with a blank notification shape, Peter pointing at it and Stewie looking smug nearby. Picture-only, fully framed, no readable text, no letters, no numbers, no logos, no captions, no speech bubbles."
+    : isReaction
+      ? "Peter and Stewie reacting to the current line: Peter is confused or suddenly worried, Stewie looks smug and unimpressed. Clean bright character reaction still, fully framed, no readable text, no letters, no numbers, no logos, no captions, no speech bubbles."
+      : isCoding
+        ? "A coding interview pressure scene: a candidate on a webcam call gestures at a completely blank laptop screen while an interviewer waits calmly; Peter looks overwhelmed and Stewie looks unimpressed. No readable text, no letters, no numbers, no code, no logos, no UI text, no captions."
+        : `A literal, concrete picture-only cutaway for this spoken line: ${cleanText}. Show one clear human action or emotional contrast in an office, interview room, job-search desk, or blank-device scene. No readable text, no letters, no numbers, no logos, no UI text, no charts, no captions, no speech bubbles.`;
+
+  return {
+    decisionSource: "inferred",
+    visualType,
+    searchQuery: (failedPlan?.searchQuery || cleanText).slice(0, 140),
+    reactionQuery: isCta
+      ? "comment section replies dm notification coupon"
+      : isReaction ? "confused shocked realization" : "job search realization",
+    generationPrompt,
+    anchorPhrase: failedPlan?.anchorPhrase ?? null,
+    confidence: 0.86,
+    visualReason: "Resolver rescue: previous B-roll options failed, so generate a line-specific picture-only cutaway instead of leaving a visual gap.",
+    targetStartSec: failedPlan?.targetStartSec ?? (failedPlan?.anchorPhrase ? undefined : 0),
+    targetDurationSec: failedPlan?.targetDurationSec ?? (segment.lineNumber === 1 ? 2.8 : 2.4),
+  };
+}
+
+export async function resolveBrollsForSegment(params: {
+  company: CompanyConfig;
+  segment: PlannedSegment;
+  words: Word[];
+  durationSec: number;
+  usedBrollUrls?: Set<string>;
+  visualStyle?: CreativeVisualStyle;
+}): Promise<RenderedBroll[]> {
+  const plans = params.segment.brollPlans?.length
+    ? params.segment.brollPlans
+    : params.segment.brollPlan
+      ? [params.segment.brollPlan]
+      : [];
+
+  const usedForSegment = new Set(params.usedBrollUrls ?? []);
+  const resolved: RenderedBroll[] = [];
+
+  for (const [planIndex, plan] of plans.slice(0, MAX_RESOLVED_BROLLS_PER_SEGMENT).entries()) {
+    let broll = await resolveBrollForSegment({
+      ...params,
+      segment: {
+        ...params.segment,
+        brollPlan: plan,
+      },
+      usedBrollUrls: usedForSegment,
+      forceOpening: params.segment.lineNumber === 1 && planIndex === 0 && resolved.length === 0,
+    });
+
+    if (!broll || usedForSegment.has(broll.url)) {
+      const rescuePlan = rescueGeneratedBrollPlan(params.segment, plan);
+      broll = await resolveBrollForSegment({
+        ...params,
+        segment: {
+          ...params.segment,
+          brollPlan: rescuePlan,
+        },
+        usedBrollUrls: usedForSegment,
+        forceOpening: params.segment.lineNumber === 1 && planIndex === 0 && resolved.length === 0,
+      });
+    }
+
+    if (!broll || usedForSegment.has(broll.url)) {
+      continue;
+    }
+    usedForSegment.add(broll.url);
+    resolved.push(broll);
+  }
+
+  if (resolved.length === 0) {
+    const rescuePlan = rescueGeneratedBrollPlan(params.segment);
+    const rescueBroll = await resolveBrollForSegment({
+      ...params,
+      segment: {
+        ...params.segment,
+        brollPlan: rescuePlan,
+      },
+      usedBrollUrls: usedForSegment,
+      forceOpening: params.segment.lineNumber === 1,
+    });
+    if (rescueBroll && !usedForSegment.has(rescueBroll.url)) {
+      usedForSegment.add(rescueBroll.url);
+      resolved.push(rescueBroll);
+    }
+  }
+
+  return trimOverlappingBrolls(resolved, params.durationSec).slice(0, MAX_RESOLVED_BROLLS_PER_SEGMENT);
 }

@@ -20,18 +20,18 @@ export const BackgroundLayer: React.FC<{
   const { fps } = useVideoConfig();
   const filter =
     visualStyle?.captionPalette === "mint-white"
-      ? "blur(2px) brightness(0.76) saturate(1.08)"
+      ? "brightness(1.13) contrast(1.06) saturate(1.18)"
       : visualStyle?.captionPalette === "sky-gold"
-        ? "blur(2px) brightness(0.78) saturate(1.02) hue-rotate(5deg)"
+        ? "brightness(1.12) contrast(1.06) saturate(1.17)"
         : visualStyle?.captionPalette === "pink-lemon"
-          ? "blur(2px) brightness(0.74) saturate(0.98) hue-rotate(-5deg)"
-          : "blur(2px) brightness(0.8)";
+          ? "brightness(1.12) contrast(1.06) saturate(1.17)"
+          : "brightness(1.12) contrast(1.06) saturate(1.18)";
   const mediaStyle = {
     width: "100%",
     height: "100%",
     objectFit: "cover" as const,
     filter,
-    transform: "scale(1.06)",
+    transform: "scale(1.01)",
   };
 
   const fallback = (
@@ -44,6 +44,7 @@ export const BackgroundLayer: React.FC<{
         delayRenderRetries={2}
         style={mediaStyle}
       />
+      <BackgroundScrim />
     </AbsoluteFill>
   );
 
@@ -69,6 +70,16 @@ export const BackgroundLayer: React.FC<{
         delayRenderRetries={2}
         style={mediaStyle}
       />
+      <BackgroundScrim />
     </AbsoluteFill>
   );
 };
+
+const BackgroundScrim: React.FC = () => (
+  <AbsoluteFill
+    style={{
+      background:
+        "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.03) 52%, rgba(0,0,0,0.1) 100%)",
+    }}
+  />
+);

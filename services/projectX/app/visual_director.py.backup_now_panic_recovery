@@ -1,0 +1,4054 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+import urllib.request
+import urllib.error
+from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+from typing import Any, Callable
+
+from .asset_ingest import PageCaptureError, RemoteAssetError, import_url_asset
+from .asset_search import AssetSearchError, search_asset_ideas
+from .comfly_client import ComflyError, chat_completion, extract_text
+from .config import VISUAL_DIRECTOR_DIR
+from .generated_visuals import GeneratedVisualError, generate_ai_scene_image, generate_data_visual_image, generate_evidence_composite_image, generate_motion_concept_clip
+from .pexels_client import PexelsError, download_pexels_asset, search_photos, search_videos
+from .tenor_client import TenorError, download_tenor_asset, search_gifs
+from .vectorengine_client import VectorEngineError, _encode_image_data_uri
+from .vectorengine_client import chat_completion as ve_chat_completion
+from .config import UPLOADS_DIR, VECTORENGINE_VISION_MODEL
+from .media_plan import suggest_placement
+from .scene_intelligence import apply_product_scene_adapter, _is_range_proof_scene, _prefers_generated_data_visual, _scene_prefers_compare_capture, build_retrieval_attempts, plan_sequence, policy_for_scene, rank_candidates_for_scene, sequence_priority, select_palette, filter_strategy_by_palette
+from .page_capture import capture_page_screenshot
+
+
+log = logging.getLogger("projectX.visual_director")
+DIRECTOR_REASONING_MODEL = "gemini-3.1-pro-preview"
+
+
+class VisualDirectorError(RuntimeError):
+    pass
+
+
+_IMAGE_DETAIL_PAGE_HOSTS = {
+    "unsplash.com",
+    "pexels.com",
+    "pixabay.com",
+    "freepik.com",
+    "shutterstock.com",
+    "istockphoto.com",
+    "gettyimages.com",
+    "alamy.com",
+}
+
+
+KNOWN_BRANDS = {
+    "adobe": "Adobe",
+    "amazon": "Amazon",
+    "anthropic": "Anthropic",
+    "apple": "Apple",
+    "chatgpt": "ChatGPT",
+    "claude": "Claude",
+    "cursor": "Cursor",
+    "figma": "Figma",
+    "gemini": "Gemini",
+    "github": "GitHub",
+    "google": "Google",
+    "google docs": "Google Docs",
+    "heygen": "HeyGen",
+    "notebooklm": "NotebookLM",
+    "intuit": "Intuit",
+    "interviewcoder": "InterviewCoder",
+    "levels.fyi": "Levels.fyi",
+    "linkedin": "LinkedIn",
+    "lovable": "Lovable",
+    "meta": "Meta",
+    "microsoft": "Microsoft",
+    "midjourney": "Midjourney",
+    "openai": "OpenAI",
+    "oracle": "Oracle",
+    "perplexity": "Perplexity",
+    "runway": "Runway",
+    "salesforce": "Salesforce",
+    "sap": "SAP",
+    "servicenow": "ServiceNow",
+    "shopify": "Shopify",
+    "synthesia": "Synthesia",
+    "twitter": "Twitter",
+    "youtube": "YouTube",
+}
+
+VISUAL_INTENT_HINTS = {
+    "pdf": ["pdf", "document", "paper", "file preview"],
+    "document": ["document", "report", "paper", "screenshot"],
+    "slides": ["slides", "presentation", "deck"],
+    "website": ["website", "homepage", "landing page", "product page"],
+    "dashboard": ["dashboard", "ui", "interface", "app screen"],
+    "chart": ["chart", "graph", "analytics"],
+    "code": ["code editor", "terminal", "developer screen"],
+    "video": ["video player", "timeline", "clip preview"],
+    "podcast": ["podcast player", "audio waveform", "conversation card"],
+}
+
+_NON_ENTITY_TERMS = {
+    "link",
+    "comment",
+    "comment link",
+    "plain english",
+    "official company pages",
+    "official page",
+    "official pages",
+    "data explorer",
+}
+
+
+def _matched_brand_terms(*parts: str) -> list[str]:
+    blob = " ".join(str(part or "") for part in parts).lower()
+    matched = [label for key, label in KNOWN_BRANDS.items() if key in blob]
+    return list(dict.fromkeys(matched))
+
+
+def _clean_entity_term(value: str) -> str:
+    text = " ".join(str(value or "").split()).strip(" ,.:;!?-")
+    if not text:
+        return ""
+    lowered = text.lower()
+    if lowered in _NON_ENTITY_TERMS:
+        return ""
+    if re.search(r"[<>/=]", text):
+        return ""
+    if len(text) > 48:
+        return ""
+    if len(text.split()) > 3 and "." not in text:
+        return ""
+    if not re.search(r"[a-z0-9]", lowered):
+        return ""
+    return text
+
+
+def _ve_extract_text(payload: dict[str, Any]) -> str:
+    choices = payload.get("choices") or []
+    if not choices:
+        return ""
+    message = choices[0].get("message") or {}
+    return str(message.get("content") or "").strip()
+
+
+def _run_with_deadline(fn: Callable[[], Any], *, deadline_seconds: float) -> Any:
+    result: dict[str, Any] = {}
+    error: dict[str, BaseException] = {}
+
+    def _runner() -> None:
+        try:
+            result["value"] = fn()
+        except BaseException as exc:  # pragma: no cover - worker exception forwarding
+            error["exc"] = exc
+
+    worker = threading.Thread(target=_runner, daemon=True)
+    worker.start()
+    worker.join(max(0.1, float(deadline_seconds or 0)))
+    if worker.is_alive():
+        raise TimeoutError(f"Director reasoning exceeded {deadline_seconds:.1f}s deadline.")
+    if "exc" in error:
+        raise error["exc"]
+    return result.get("value")
+
+
+def _director_reasoning_json(
+    *,
+    messages: list[dict[str, str]],
+    temperature: float,
+    request_timeout: int,
+    deadline_seconds: float,
+    retries: int = 1,
+    model: str = DIRECTOR_REASONING_MODEL,
+    log_label: str = "director_reasoning",
+) -> dict[str, Any]:
+    last_exc: BaseException | None = None
+    for attempt_index in range(max(1, retries + 1)):
+        try:
+            payload = _run_with_deadline(
+                lambda: ve_chat_completion(
+                    model=model,
+                    messages=messages,
+                    temperature=temperature,
+                    timeout=request_timeout,
+                ),
+                deadline_seconds=deadline_seconds,
+            )
+            return json.loads(_extract_json_object(_ve_extract_text(payload)))
+        except (TimeoutError, VectorEngineError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            last_exc = exc
+            log.warning(
+                "%s attempt %d/%d failed: %s",
+                log_label,
+                attempt_index + 1,
+                max(1, retries + 1),
+                exc,
+            )
+    raise VisualDirectorError(str(last_exc or "Director reasoning failed."))
+
+
+def _execution_json(
+    *,
+    messages: list[dict[str, str]],
+    timeout: int = 20,
+    deadline_seconds: float = 24,
+    retries: int = 0,
+    log_label: str = "execution_reasoning",
+) -> dict[str, Any]:
+    last_exc: BaseException | None = None
+    for attempt_index in range(max(1, retries + 1)):
+        try:
+            payload = _run_with_deadline(
+                lambda: ve_chat_completion(
+                    model=DIRECTOR_REASONING_MODEL,
+                    messages=messages,
+                    temperature=0,
+                    timeout=timeout,
+                ),
+                deadline_seconds=deadline_seconds,
+            )
+            return json.loads(_extract_json_object(_ve_extract_text(payload)))
+        except (TimeoutError, VectorEngineError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            last_exc = exc
+            log.warning(
+                "%s attempt %d/%d failed: %s",
+                log_label,
+                attempt_index + 1,
+                max(1, retries + 1),
+                exc,
+            )
+    raise VisualDirectorError(str(last_exc or "Execution reasoning failed."))
+
+
+def _quoted_terms(*parts: str) -> list[str]:
+    blob = " ".join(str(part or "") for part in parts)
+    matches = re.findall(r'"([^"]{3,80})"|\'([^\']{3,80})\'', blob)
+    values = []
+    for left, right in matches:
+        text = _clean_entity_term(left or right or "")
+        if text:
+            values.append(text)
+    return list(dict.fromkeys(values))
+
+
+def _is_hook_zone(scene_index: int) -> bool:
+    return scene_index <= 1
+
+
+def _is_high_value_scene_type(scene_type: str) -> bool:
+    return str(scene_type or "").lower() in {"proof", "brand_compare", "cta", "product_demo"}
+
+
+def _scene_mentions_product(scene: dict[str, Any], product_root: str) -> bool:
+    product_root = str(product_root or "").strip()
+    if not product_root:
+        return False
+    blob = " ".join(
+        str(value or "")
+        for value in (
+            scene.get("line"),
+            scene.get("visual"),
+            scene.get("purpose"),
+        )
+    ).lower()
+    host = urlparse(product_root).netloc.lower()
+    host_tokens = {
+        token
+        for token in re.split(r"[^a-z0-9]+", host)
+        if len(token) >= 3 and token not in {"www", "com", "net", "org", "app", "ai"}
+    }
+    return bool(host and host in blob) or any(token in blob for token in host_tokens)
+
+
+def _scene_blob_for_intent(value: dict[str, Any]) -> str:
+    return " ".join(
+        str(item or "")
+        for item in (
+            value.get("line"),
+            value.get("visual"),
+            value.get("purpose"),
+            value.get("sceneMeaning"),
+            value.get("visualIntent"),
+            value.get("query"),
+            value.get("acceptance"),
+        )
+    ).lower()
+
+
+def _is_explicit_cta_scene_blob(scene_blob: str) -> bool:
+    blob = str(scene_blob or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "comment",
+            "link",
+            "cta",
+            "sign up",
+            "signup",
+            "start free",
+            "try it",
+            "try this",
+            "check it out",
+            "visit ",
+            "go to ",
+            "website",
+            "send you the link",
+            "i'll send you the link",
+            "here's the site",
+        )
+    )
+
+
+def _is_mechanism_explainer_scene_blob(scene_blob: str) -> bool:
+    blob = str(scene_blob or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "what word comes next",
+            "next word",
+            "predict the next",
+            "predicts the next",
+            "predicting the next",
+            "next token",
+            "token prediction",
+            "autocomplete",
+            "auto complete",
+            "completing one word",
+            "reads your prompt and asks",
+            "finishes your sentence",
+        )
+    )
+
+
+def _is_product_bridge_scene_blob(scene_blob: str) -> bool:
+    blob = str(scene_blob or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "building entire products",
+            "build entire products",
+            "building products on top of it",
+            "products on top of it",
+            "developers are building",
+            "developer screen",
+            "code editor",
+            "api calls",
+            "terminal",
+            "workflow",
+            "product bridge",
+            "builder",
+        )
+    ) and not _is_explicit_cta_scene_blob(blob)
+
+
+def _scene_needs_real_product_ui(scene_blob: str) -> bool:
+    blob = str(scene_blob or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "real product",
+            "real website",
+            "real interface",
+            "real dashboard",
+            "real thing",
+            "homepage",
+            "landing page",
+            "site on screen",
+            "dashboard",
+            "interface",
+            "product page",
+            "website",
+            "open the site",
+            "show the website",
+            "show the product",
+            "product demo",
+            "walkthrough",
+            "click through",
+            "type into",
+            "enter prompt",
+        )
+    )
+
+
+def _intent_subtype_from_scene_blob(scene_blob: str, scene_type: str) -> str:
+    blob = str(scene_blob or "").lower()
+    normalized_type = str(scene_type or "").lower()
+    if _is_explicit_cta_scene_blob(blob):
+        return "cta"
+    if _is_mechanism_explainer_scene_blob(blob):
+        return "mechanism_explainer"
+    if _is_product_bridge_scene_blob(blob):
+        return "builder_workflow"
+    if normalized_type == "proof":
+        if any(token in blob for token in ("175 billion", "billion parameters", "parameters", "entire internet", "data streams", "massive scale", "network", "nodes")):
+            return "scale_visual_proof"
+        return "page_evidence"
+    if normalized_type == "product_demo":
+        return "product_demo"
+    if normalized_type == "reaction":
+        return "reaction"
+    return "concept"
+
+
+def _intent_structure_for_scene(scene: dict[str, Any], directive: dict[str, Any]) -> dict[str, Any]:
+    scene_blob = _scene_blob_for_intent(
+        {
+            "line": scene.get("line"),
+            "visual": scene.get("visual"),
+            "purpose": scene.get("purpose"),
+            "sceneMeaning": directive.get("sceneMeaning"),
+            "visualIntent": directive.get("visualIntent"),
+            "query": directive.get("query"),
+            "acceptance": directive.get("acceptance"),
+        }
+    )
+    scene_type = str(directive.get("sceneType") or "").lower()
+    subtype = _intent_subtype_from_scene_blob(scene_blob, scene_type)
+    target_visual = str(directive.get("visualIntent") or scene.get("visual") or scene.get("line") or "").strip()
+    must_have: list[str] = []
+    must_not: list[str] = []
+    visual_form = "image"
+    if subtype == "mechanism_explainer":
+        must_have = ["text generation", "typing", "word prediction"]
+        must_not = ["product homepage", "pricing", "landing page"]
+        visual_form = "concept_visual"
+    elif subtype == "builder_workflow":
+        must_have = ["developer", "code editor", "workflow"]
+        must_not = ["marketing landing page", "pricing page", "homepage hero"]
+        visual_form = "developer_workflow"
+    elif subtype == "scale_visual_proof":
+        must_have = ["massive scale", "network", "data", "servers"]
+        must_not = ["generic webpage", "landing page", "pricing page"]
+        visual_form = "scale_visual"
+    elif subtype == "page_evidence":
+        must_have = ["real page", "evidence", "screenshot"]
+        visual_form = "page"
+    elif subtype == "product_demo":
+        must_have = ["real product ui"]
+        must_not = ["generic office stock", "marketing unrelated page"]
+        visual_form = "product_ui"
+    elif subtype == "cta":
+        must_have = ["official product site"]
+        visual_form = "cta_page"
+    elif subtype == "reaction":
+        must_have = ["emotion", "reaction"]
+        visual_form = "reaction"
+    return {
+        "intentSubtype": subtype,
+        "targetVisual": target_visual,
+        "mustHaveElements": must_have,
+        "mustNotHaveElements": must_not,
+        "visualForm": visual_form,
+    }
+
+
+def _enforce_strategy_fit(scene: dict[str, Any], directive: dict[str, Any]) -> dict[str, Any]:
+    # Keep this hook as a soft future extension point, but do not let it
+    # override the director's chosen strategy. The 80-point baseline was more
+    # stable when execution could refine queries without silently re-routing
+    # the entire scene into another tool family.
+    return directive
+
+
+def _scene_requires_real_evidence(scene: dict[str, Any], directive: dict[str, Any]) -> bool:
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if scene_type in {"cta", "product_demo"}:
+        return True
+    blob = " ".join(
+        str(value or "")
+        for value in (
+            scene.get("line"),
+            scene.get("visual"),
+            scene.get("purpose"),
+            directive.get("query"),
+            directive.get("acceptance"),
+            directive.get("visualIntent"),
+            directive.get("sceneMeaning"),
+        )
+    ).lower()
+    required_terms = [str(item).strip() for item in list(directive.get("requiredTerms") or []) if str(item).strip()]
+    has_precise_number = bool(re.search(r"\$\s?\d|\b\d+(?:k|m|%)\b", blob))
+    references_real_ui = any(token in blob for token in ("website", "dashboard", "interface", "homepage", "landing page", "job board", "screenshot"))
+    if scene_type == "proof":
+        return has_precise_number or references_real_ui or bool(required_terms)
+    if scene_type in {"brand_compare", "brand_focus"}:
+        return has_precise_number or references_real_ui or len(required_terms) >= 2
+    return False
+
+
+def _is_direct_image_url(value: str) -> bool:
+    url = str(value or "").lower()
+    if re.search(r"\.(?:png|jpe?g|webp|gif)(?:\?|$)", url):
+        return True
+    if any(host in url for host in ("images.unsplash.com", "plus.unsplash.com", "images.pexels.com", "media.giphy.com")):
+        return True
+    if re.search(r"[?&](?:fm|format)=jpe?g\b|[?&](?:fm|format)=png\b|[?&](?:fm|format)=webp\b", url):
+        return True
+    return False
+
+
+def _hook_zone_preferences(scene: dict[str, Any], directive: dict[str, Any], scene_index: int, project_mode: str) -> dict[str, Any]:
+    if not _is_hook_zone(scene_index):
+        return {}
+    scene_type = str(directive.get("sceneType") or "").lower()
+    scene_intent = dict(scene.get("sceneIntent") or {})
+    evidence_need = str(scene_intent.get("evidence_need") or "medium").lower()
+    if evidence_need == "high":
+        return {}
+    preferences: dict[str, Any] = {
+        "hookZone": True,
+        "preferMotion": scene_type in {"reaction", "concept"},
+        "preferredStrategies": [],
+        "avoidStrategies": [],
+    }
+    if scene_type in {"reaction", "concept"}:
+        preferences["preferredStrategies"] = ["gif_search", "pexels_video", "generated_ai_image", "brave_image_search"]
+        preferences["avoidStrategies"] = ["generated_data_visual", "skip"]
+    elif scene_type == "brand_compare":
+        preferences["preferredStrategies"] = ["generated_ai_image", "brave_image_search", "gpt_search"]
+        preferences["avoidStrategies"] = ["generated_data_visual", "skip", "webpage_capture"]
+    if project_mode == "ad":
+        preferences["avoidStrategies"] = list(dict.fromkeys(list(preferences["avoidStrategies"]) + ["webpage_clip"]))
+    return preferences
+
+
+def _strip_character_names(value: str) -> str:
+    cleaned = re.sub(r"\b(stewie|peter|griffin|family guy|familyguy)\b", " ", str(value or ""), flags=re.IGNORECASE)
+    return " ".join(cleaned.split()).strip()
+
+
+def _sanitize_fast_mode_query(strategy: str, query: str, scene: dict[str, Any], topic: str) -> str:
+    sanitized = _strip_character_names(query)
+    if str(strategy or "").lower() == "gif_search" and not sanitized:
+        sanitized = _core_idea_query(scene, topic)
+    return sanitized or _core_idea_query(scene, topic)
+
+
+def _entity_constraints(topic: str, scene: dict[str, Any]) -> tuple[list[str], list[str]]:
+    # Prefer LLM-provided entities from sceneIntent
+    scene_intent = dict(scene.get("sceneIntent") or {})
+    intent_entities = [str(e).strip() for e in (scene_intent.get("entities") or []) if str(e).strip()]
+    if intent_entities:
+        required = list(dict.fromkeys(intent_entities))
+    else:
+        # Fallback to rule-based extraction
+        line = str(scene.get("line") or "")
+        visual = str(scene.get("visual") or "")
+        purpose = str(scene.get("purpose") or "")
+        line_required = _matched_brand_terms(line)
+        line_required.extend(_quoted_terms(line))
+        if line_required:
+            required = line_required
+        else:
+            required = _matched_brand_terms(visual, purpose)
+            required.extend(_quoted_terms(visual, purpose))
+        required = list(dict.fromkeys(required))
+    excluded: list[str] = []
+    if required:
+        required_lower = {item.lower() for item in required}
+        for label in KNOWN_BRANDS.values():
+            if label.lower() not in required_lower:
+                excluded.append(label)
+    return required, excluded
+
+
+def _visual_intent_terms(scene: dict[str, Any]) -> list[str]:
+    line = str(scene.get("line") or "").lower()
+    visual = _clean_visual_hint(str(scene.get("visual") or "")).lower()
+    purpose = str(scene.get("purpose") or "").lower()
+    blob = f"{line} {visual} {purpose}"
+    terms: list[str] = []
+    for key, hints in VISUAL_INTENT_HINTS.items():
+        if key in blob:
+            terms.extend(hints)
+    if any(token in blob for token in ("pdf", ".pdf", "paper", "research note", "research notes", "doc", "document")):
+        terms.extend(["pdf", "document", "file preview", "paper"])
+    if any(token in blob for token in ("screen", "interface", "ui", "app", "website", "homepage", "platform")):
+        terms.extend(["interface", "screenshot"])
+    if any(token in blob for token in ("audio", "podcast", "conversation", "listen")):
+        terms.extend(["audio", "podcast", "waveform"])
+    return list(dict.fromkeys(terms))
+
+
+def _execution_rewrite_directive(scene: dict[str, Any], directive: dict[str, Any]) -> dict[str, Any]:
+    strategy = str(directive.get("strategy") or "").lower()
+    if strategy in {"skip", "webpage_capture", "webpage_clip"}:
+        return directive
+    prompt = json.dumps(
+        {
+            "scene": {
+                "line": str(scene.get("line") or ""),
+                "visual": str(scene.get("visual") or ""),
+                "purpose": str(scene.get("purpose") or ""),
+            },
+            "directive": {
+                "sceneType": directive.get("sceneType"),
+                "strategy": directive.get("strategy"),
+                "query": directive.get("query"),
+                "targetVisual": directive.get("targetVisual"),
+                "mustHaveElements": directive.get("mustHaveElements") or [],
+                "mustNotHaveElements": directive.get("mustNotHaveElements") or [],
+                "visualForm": directive.get("visualForm"),
+                "intentSubtype": directive.get("intentSubtype"),
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    try:
+        parsed = _execution_json(
+            messages=[
+                {
+                "role": "system",
+                "content": (
+                        "You are an execution layer. Do not invent a new scene and do not change the tool family. "
+                        "Only rewrite the query so the current strategy can execute the director intent more literally. "
+                        "Return strict JSON only."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": prompt + '\n\nReturn {"query":"better executable query","why":"short"} . Preserve the original strategy.',
+                },
+            ],
+            timeout=18,
+            deadline_seconds=22,
+            retries=0,
+            log_label="execution_query_rewriter",
+        )
+        new_query = str(parsed.get("query") or "").strip()
+        if new_query:
+            directive["query"] = _strip_character_names(new_query)
+            directive["executionRewriteReason"] = str(parsed.get("why") or "")
+    except VisualDirectorError:
+        pass
+    return directive
+
+
+def _extract_json_object(raw: str) -> str:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+    start = text.find("{")
+    if start == -1:
+        return text
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : index + 1]
+    return text[start:]
+
+
+def _scene_blob(scene: dict[str, Any], index: int) -> str:
+    return (
+        f"Scene index {index}\n"
+        f"speaker: {scene.get('speaker')}\n"
+        f"purpose: {scene.get('purpose')}\n"
+        f"line: {scene.get('line')}\n"
+        f"visual: {scene.get('visual')}\n"
+    )
+
+
+_CHARACTER_ACTION_PATTERNS = [
+    r"\bstewie\b",
+    r"\bpeter\b",
+    r"\bgriffin\b",
+    r"\bfamily guy\b",
+    r"\bsquinting\b",
+    r"\beyebrow raised\b",
+    r"\beyebrows raised\b",
+    r"\bleaning in\b",
+    r"\bstaring at\b",
+    r"\blooking at\b",
+    r"\blooking skeptical\b",
+    r"\bpoints? at\b",
+    r"\bpointing\b",
+    r"\bgesturing\b",
+    r"\bshrugging\b",
+    r"\bnodding\b",
+    r"\bsmirking\b",
+    r"\bmock-horrified\b",
+    r"\bcurious expression\b",
+    r"\bskeptical expression\b",
+    r"\barms crossed\b",
+    r"\beyebrow\b",
+    r"\bexpression\b",
+    r"\bside-eye(?:ing)?\b",
+]
+
+_VISUAL_SIGNAL_PATTERNS = [
+    r"\bchart\b",
+    r"\bbar chart\b",
+    r"\bgraph\b",
+    r"\bdashboard\b",
+    r"\binterface\b",
+    r"\bui\b",
+    r"\bwebsite\b",
+    r"\bhomepage\b",
+    r"\bproduct page\b",
+    r"\btext overlay\b",
+    r"\bcallout\b",
+    r"\bcomparison\b",
+    r"\bsplit screen\b",
+    r"\blogo\b",
+    r"\bheadline\b",
+    r"\bdocument\b",
+    r"\barticle\b",
+    r"\btable\b",
+    r"\branking\b",
+    r"\bmap\b",
+]
+
+
+def _clean_visual_hint(visual: str) -> str:
+    text = str(visual or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    for pattern in _CHARACTER_ACTION_PATTERNS:
+        lowered = re.sub(pattern, " ", lowered, flags=re.IGNORECASE)
+    lowered = re.sub(r"[^a-z0-9$%+.\- ]+", " ", lowered)
+    lowered = " ".join(lowered.split())
+    if not lowered:
+        return ""
+    has_signal = any(re.search(pattern, lowered, flags=re.IGNORECASE) for pattern in _VISUAL_SIGNAL_PATTERNS)
+    if not has_signal:
+        return ""
+    return lowered
+
+
+def _core_idea_query(scene: dict[str, Any], topic: str = "") -> str:
+    line = str(scene.get("line") or "").strip()
+    purpose = str(scene.get("purpose") or "").strip()
+    visual_hint = _clean_visual_hint(str(scene.get("visual") or ""))
+    required_terms, _ = _entity_constraints(topic, scene)
+    question_like = line.endswith("?")
+    text = line
+    text = re.sub(r"^[A-Z][A-Za-z0-9_-]{1,20}\.\s*", "", text)
+    text = re.sub(r"\b(is|are|was|were|do|does|did|can|could|should|would|will)\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(actually|really|just|like|wait|okay|so|then)\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"[^A-Za-z0-9$%+.\- ]+", " ", text)
+    text = " ".join(text.split())
+    for term in required_terms:
+        text = re.sub(rf"\b{re.escape(term)}\b", " ", text, flags=re.IGNORECASE)
+    text = " ".join(text.split())
+    parts: list[str] = []
+    if required_terms and not _is_range_proof_scene(scene):
+        parts.extend(required_terms)
+    if text:
+        parts.append(text)
+    if purpose and not question_like:
+        parts.append(purpose)
+    if visual_hint:
+        parts.append(visual_hint)
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        normalized = " ".join(str(part or "").split()).strip()
+        if not normalized:
+            continue
+        key = normalized.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(normalized)
+    query = " ".join(deduped).strip()
+    return query or " ".join(part for part in [line, purpose] if part).strip()
+
+
+def _topic_product_root(topic: str) -> str:
+    matches = re.findall(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:/[^\s]*)?\b", str(topic or "").lower())
+    for match in matches:
+        domain = str(match or "").strip().lower().strip(".")
+        if domain:
+            return f"https://{domain}"
+    return ""
+
+
+def _supporting_visual_query(scene: dict[str, Any]) -> str:
+    return _core_idea_query(scene)
+
+
+def _fallback_directive(
+    scene: dict[str, Any],
+    index: int,
+    *,
+    topic: str,
+    total_scenes: int,
+    project_mode: str,
+    search_mode: str,
+    uploaded_assets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    line = str(scene.get("line") or "")
+    visual = str(scene.get("visual") or "")
+    purpose = str(scene.get("purpose") or "")
+    cleaned_visual = _clean_visual_hint(visual)
+    blob = f"{line} {purpose} {cleaned_visual}".lower()
+    required_terms, excluded_terms = _entity_constraints(topic, scene)
+    intent_terms = _visual_intent_terms(scene)
+    profile = policy_for_scene(
+        scene,
+        topic=topic,
+        required_terms=required_terms,
+        project_mode=project_mode,
+        uploaded_assets=uploaded_assets,
+    )
+    strategy = str(profile.get("strategy") or "brave_image_search")
+    import_mode = str(profile.get("importMode") or "image")
+    placement = str(profile.get("placement") or "top-card")
+    motion = str(profile.get("motionTreatment") or "gentle-push")
+    preferred_search_mode = str(profile.get("searchMode") or search_mode or "image-first")
+    query = _core_idea_query(scene, topic)
+    if intent_terms:
+        query = " ".join([query, *intent_terms]).strip()
+    if required_terms and not _is_range_proof_scene(scene):
+        query = " ".join([*required_terms, query]).strip()
+    if strategy in ("webpage_capture", "webpage_clip") and not query.startswith(("http://", "https://")):
+        # No URL available — downgrade to image search
+        strategy = "serpapi_bing_images" if profile.get("needsEvidence") else "brave_image_search"
+        import_mode = "image"
+        placement = "top-card"
+        motion = "static" if profile.get("needsEvidence") else motion
+    return {
+        "sceneIndex": index,
+        "line": line,
+        "visual": visual,
+        "purpose": purpose,
+        "strategy": strategy,
+        "importMode": import_mode,
+        "placement": placement,
+        "searchMode": preferred_search_mode,
+        "motionTreatment": motion,
+        "query": query,
+        "requiredTerms": required_terms,
+        "excludedTerms": excluded_terms,
+        "intentTerms": intent_terms,
+        "sceneType": str(profile.get("sceneType") or "concept"),
+        "overlayImportance": str(profile.get("overlayImportance") or "medium"),
+        "sequencePriority": sequence_priority(profile, scene_index=index, total_scenes=max(1, total_scenes)),
+        "acceptance": str(profile.get("acceptance") or "Use a scene asset that directly matches the line and visual note."),
+        "reason": f"Scene intelligence fallback: {profile.get('sceneType') or 'concept'}",
+        **_intent_structure_for_scene(
+            scene,
+            {
+                "sceneType": str(profile.get("sceneType") or "concept"),
+                "query": query,
+                "acceptance": str(profile.get("acceptance") or ""),
+            },
+        ),
+    }
+
+
+def _fast_mode_defaults_for_strategy(strategy: str, fallback: dict[str, Any]) -> tuple[str, str, str]:
+    normalized = str(strategy or "").lower()
+    if normalized in {"gif_search", "pexels_video", "webpage_clip", "generated_motion_card"}:
+        import_mode = "clip"
+    else:
+        import_mode = "image"
+    if normalized == "gif_search":
+        motion = "graphic-motion"
+    elif normalized == "webpage_clip":
+        motion = "screen-flow"
+    elif normalized in {"webpage_capture", "generated_data_visual", "skip"}:
+        motion = "static"
+    else:
+        motion = str(fallback.get("motionTreatment") or "gentle-push")
+    placement = "top-card"
+    return import_mode, placement, motion
+
+
+def _apply_fast_mode_strategy_consistency(
+    directive: dict[str, Any],
+    *,
+    topic_product_root: str,
+) -> dict[str, Any]:
+    scene_type = str(directive.get("sceneType") or "").lower()
+    strategy = str(directive.get("strategy") or "").lower()
+    query = str(directive.get("query") or "").strip()
+    query_lower = query.lower()
+    visual_intent = str(directive.get("visualIntent") or "").lower()
+    scene_meaning = str(directive.get("sceneMeaning") or "").lower()
+    scene_blob = " ".join(
+        [
+            str(directive.get("line") or ""),
+            str(directive.get("visual") or ""),
+            str(directive.get("purpose") or ""),
+            scene_meaning,
+            visual_intent,
+            query_lower,
+        ]
+    ).lower()
+    product_root = str(topic_product_root or "").strip()
+    explicit_cta = _is_explicit_cta_scene_blob(scene_blob)
+    mechanism_explainer = _is_mechanism_explainer_scene_blob(scene_blob)
+    product_bridge = _is_product_bridge_scene_blob(scene_blob)
+    needs_real_product_ui = _scene_needs_real_product_ui(scene_blob)
+
+    if scene_type in {"cta", "product_demo"} and mechanism_explainer:
+        directive["sceneType"] = "concept"
+        directive["strategy"] = "generated_ai_image"
+        directive["importMode"] = "image"
+        directive["motionTreatment"] = "gentle-push"
+        directive["reason"] = "Mechanism-explainer scene should visualize the model behavior, not jump to the product website."
+        directive.pop("officialProductRoot", None)
+        return directive
+
+    if scene_type in {"cta", "product_demo"} and product_bridge and not _scene_mentions_product(directive, product_root):
+        directive["sceneType"] = "concept"
+        if strategy in {"webpage_capture", "webpage_clip"}:
+            directive["strategy"] = "generated_ai_image"
+            directive["importMode"] = "image"
+            directive["motionTreatment"] = "gentle-push"
+        directive["reason"] = "Product-bridge scene should show builders/workflow first; defer the official website until the true demo or CTA."
+        directive.pop("officialProductRoot", None)
+        return directive
+
+    if scene_type == "cta" and product_root and explicit_cta and strategy not in {"webpage_capture", "webpage_clip"}:
+        directive["strategy"] = "webpage_clip"
+        directive["query"] = product_root
+        directive["importMode"] = "clip"
+        directive["motionTreatment"] = "screen-flow"
+        directive["officialProductRoot"] = product_root
+        directive["reason"] = str(directive.get("reason") or "Fast mode semantic routing decision.")
+        return directive
+
+    if scene_type == "product_demo":
+        if product_root:
+            directive["officialProductRoot"] = product_root
+        if product_root and (needs_real_product_ui or query.startswith(("http://", "https://"))):
+            if strategy not in {"webpage_capture", "webpage_clip"}:
+                directive["strategy"] = "webpage_clip"
+                directive["query"] = product_root if not query.startswith(("http://", "https://")) else query
+                directive["importMode"] = "clip"
+                directive["motionTreatment"] = "screen-flow"
+                directive["reason"] = str(directive.get("reason") or "Fast mode semantic routing decision.")
+                return directive
+        elif not needs_real_product_ui and strategy in {"webpage_capture", "webpage_clip"}:
+            directive["sceneType"] = "concept"
+            directive["strategy"] = "generated_ai_image"
+            directive["importMode"] = "image"
+            directive["motionTreatment"] = "gentle-push"
+            directive["reason"] = "Product-related scene kept semantic instead of forcing an unrelated website clip."
+            directive.pop("officialProductRoot", None)
+        elif strategy in {"generated_ai_image", "generated_data_visual", "gif_search", "pexels_photo", "pexels_video"}:
+            directive["sceneType"] = "concept"
+
+    if scene_type == "reaction" and strategy in {"gpt_search", "brave_image_search", "serpapi_bing_images"} and not query.startswith(("http://", "https://")):
+        directive["strategy"] = "gif_search"
+        directive["importMode"] = "clip"
+        directive["motionTreatment"] = "graphic-motion"
+        return directive
+
+    if scene_type == "concept" and strategy in {"gpt_search", "webpage_capture", "webpage_clip"} and not query.startswith(("http://", "https://")):
+        directive["strategy"] = "generated_ai_image"
+        directive["importMode"] = "image"
+        directive["motionTreatment"] = "gentle-push"
+        return directive
+
+    if scene_type == "proof" and strategy == "generated_ai_image":
+        numbers_blob = " ".join(
+            [
+                str(directive.get("line") or ""),
+                str(directive.get("visual") or ""),
+                str(directive.get("purpose") or ""),
+                query,
+            ]
+        ).lower()
+        if any(token in numbers_blob for token in ("$", "%", "compare", "versus", "median", "price", "cost", "per call", "api calls")):
+            directive["strategy"] = "generated_data_visual"
+            directive["importMode"] = "image"
+            directive["motionTreatment"] = "static"
+    return directive
+
+
+def _resolved_strategy_from_asset(
+    directive: dict[str, Any],
+    asset: dict[str, Any],
+    *,
+    decision_source: str,
+) -> str:
+    original = str(directive.get("strategy") or "").lower()
+    filename = str(asset.get("filename") or "").lower()
+    media_type = str(asset.get("mediaType") or "").lower()
+    provider = str(asset.get("provider") or "").lower()
+    source = str(decision_source or asset.get("sourceUrl") or "").lower()
+    if source.startswith("generated:ai_data_visual") or filename.startswith("data_visual_"):
+        return "generated_data_visual"
+    if source.startswith("generated:deterministic_fallback"):
+        return "generated_data_visual"
+    if source.startswith("generated:ai_image") or source.startswith("vectorengine:") or filename.startswith("generated_"):
+        return "generated_ai_image"
+    if filename.endswith("_clip.mp4") or filename.endswith("_clip.webm"):
+        return "webpage_clip"
+    if filename.startswith("capture_") and media_type.startswith("image/"):
+        return "webpage_capture"
+    if provider == "tenor":
+        return "gif_search"
+    if provider == "pexels" and media_type.startswith("video/"):
+        return "pexels_video"
+    if provider == "pexels" and media_type.startswith("image/"):
+        return "pexels_photo"
+    if original:
+        return original
+    return "webpage_clip" if media_type.startswith("video/") else "webpage_capture"
+
+
+def _plan_directives_fast_semantic(
+    *,
+    topic: str,
+    plan: dict[str, Any],
+    project_mode: str,
+    search_mode: str,
+    uploaded_assets: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    scenes = list(plan.get("scenes") or [])
+    if not scenes:
+        return []
+
+    fallback_profiles = [
+        _fallback_directive(
+            scene,
+            index,
+            topic=topic,
+            total_scenes=len(scenes),
+            project_mode=project_mode,
+            search_mode=search_mode,
+            uploaded_assets=uploaded_assets,
+        )
+        for index, scene in enumerate(scenes)
+    ]
+    topic_product_root = _topic_product_root(topic)
+    scene_blocks = "\n\n".join(
+        [
+            "\n".join(
+                [
+                    f"Scene index {index}",
+                    f"Line: {str(scene.get('line') or '').strip()}",
+                    f"Visual note: {str(scene.get('visual') or '').strip()}",
+                    f"Purpose: {str(scene.get('purpose') or '').strip()}",
+                ]
+            )
+            for index, scene in enumerate(scenes)
+        ]
+    )
+    prompt = f"""
+You are the visual director for a short-form vertical video (9:16, Minecraft parkour background, Family Guy characters Peter and Stewie are already on screen as speakers).
+
+For each scene, think in three steps:
+
+STEP 1 — INTENT: Read the line in the full context of the script. Ask yourself: what does the speaker want the audience to FEEL or UNDERSTAND at this moment?
+- Is this line narrating an experience or emotion? → The audience needs an empathetic, visceral image.
+- Is this line proving a fact, comparing numbers, or presenting evidence? → The audience needs to see the proof.
+- Is this line showcasing a specific product, website, or interface? → The audience needs to see the real thing.
+- Is this line a call to action? → The audience needs to see where to go.
+- If this line is explaining HOW the model works, visualise the mechanism. Do NOT jump to the product website.
+- If this line is about developers building on top of AI, visualise builder workflow, code, API calls, or shipping product. This is a bridge scene, not automatically a CTA.
+
+STEP 2 — PICTURE: Based on that intent, what single image or clip should appear on screen? Describe it concretely. Do not describe the characters — they are already there.
+
+STEP 3 — TOOL: Pick the one tool that can best deliver that picture.
+
+Available tools:
+- gif_search: Animated reaction clips. Best for emotions, reactions, relatable moments.
+- pexels_photo: Professional stock photos. Best for real-world scenes, people, places, atmosphere.
+- pexels_video: Stock video clips. Best for motion, energy, activity.
+- webpage_capture: Browser screenshot of a URL. Best when the real website/page IS the visual.
+- webpage_clip: Animated browser scroll of a URL. Best for product demos, dashboards, real interfaces.
+- brave_image_search: Web image search. Best for specific named things (logos, products, public figures).
+- serpapi_bing_images: Alternative web image search. Same use as above.
+- gpt_search: AI-powered web search. Best for niche or hard-to-find visuals.
+- generated_ai_image: AI-generated image. Best when the ideal picture doesn't exist anywhere.
+- generated_data_visual: AI-generated chart/comparison graphic. ONLY when the line's PURPOSE is to prove or compare data.
+- skip: No extra visual needed. This is a valid high-quality directing choice for short connective dialogue, punchline setup, breathing room, or moments where Peter/Stewie plus the Minecraft background carry the beat better than a weak or cluttered overlay.
+
+How to think about this:
+- You are a Claude model. You understand language, metaphor, sarcasm, and subtext. Use that understanding. Do not match keywords — understand what the speaker MEANS.
+- Numbers and dollar amounts do NOT automatically mean data visuals. "$4,000 on API tokens" in a story is a shocked-reaction moment, not a chart. Only use generated_data_visual when the line is genuinely proving or comparing.
+- When a specific URL or website name is mentioned, prefer webpage_capture or webpage_clip.
+- A product website should appear only when the line truly needs the real product UI or a real CTA destination. Relevance alone is not enough.
+- If a line fails to get a good visual with one strategy, think about what ELSE could work. "1,000 API calls for $0.80" could be a data chart, but it could also be a gif of someone celebrating, or a pexels photo of coins. You have many tools — be creative.
+- Do not force media onto every sentence. A clean no-overlay beat is better than a generic stock photo, ugly fallback, or irrelevant AI image.
+- Peter and Stewie are already on screen. Never put their names in any query.
+
+Return strict JSON:
+{{
+  "scenes": [
+    {{
+      "sceneIndex": 0,
+      "sceneMeaning": "one short sentence describing the true visual meaning",
+      "visualIntent": "what should be shown on screen",
+      "targetVisual": "the exact visual to execute",
+      "mustHaveElements": ["what must be visible"],
+      "mustNotHaveElements": ["what would make the result wrong"],
+      "visualForm": "concept_visual|developer_workflow|scale_visual|page|product_ui|cta_page|reaction",
+      "strategy": "one allowed strategy",
+      "query": "search prompt, generation prompt, or real url",
+      "fallbackStrategy": "if your first choice fails, what else could work? different tool + different query",
+      "fallbackQuery": "the search/generation prompt for the fallback",
+      "requiredTerms": ["optional exact entities"],
+      "excludedTerms": ["optional exclusions"],
+      "acceptance": "what counts as a good result",
+      "reason": "why this medium is best"
+    }}
+  ]
+}}
+
+Topic: {topic}
+Project mode: {project_mode}
+Official product root: {topic_product_root or "none"}
+
+Scenes:
+{scene_blocks}
+""".strip()
+
+    planned: dict[int, dict[str, Any]] = {}
+    try:
+        parsed = _director_reasoning_json(
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You are a visual director. Think in three steps: intent, picture, tool. Return exact JSON only.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            request_timeout=45,
+            deadline_seconds=55,
+            retries=1,
+            log_label="fast_semantic_director",
+        )
+        planned = {
+            int(item.get("sceneIndex")): dict(item)
+            for item in list(parsed.get("scenes") or [])
+            if isinstance(item, dict) and isinstance(item.get("sceneIndex"), int)
+        }
+        log.info("fast_semantic_director planned=%d/%d scenes via LLM", len(planned), len(scenes))
+    except VisualDirectorError as exc:
+        log.warning("fast_semantic_director LLM failed, using fallback: %s", exc)
+        planned = {}
+
+    final_directives: list[dict[str, Any]] = []
+    for index, scene in enumerate(scenes):
+        fallback = dict(fallback_profiles[index])
+        llm = dict(planned.get(index) or {})
+        directive = dict(fallback)
+        directive["line"] = str(scene.get("line") or fallback.get("line") or "")
+        directive["visual"] = str(scene.get("visual") or fallback.get("visual") or "")
+        directive["purpose"] = str(scene.get("purpose") or fallback.get("purpose") or "")
+
+        raw_strategy = str(llm.get("strategy") or fallback.get("strategy") or "skip").lower()
+        allowed_strategies = {
+            "gif_search",
+            "pexels_photo",
+            "pexels_video",
+            "webpage_capture",
+            "webpage_clip",
+            "brave_image_search",
+            "serpapi_bing_images",
+            "gpt_search",
+            "generated_ai_image",
+            "generated_data_visual",
+            "generated_motion_card",
+            "skip",
+        }
+        if raw_strategy not in allowed_strategies:
+            raw_strategy = str(fallback.get("strategy") or "skip")
+        import_mode, placement, motion = _fast_mode_defaults_for_strategy(raw_strategy, fallback)
+
+        directive["strategy"] = raw_strategy
+        directive["importMode"] = import_mode
+        directive["placement"] = placement
+        directive["motionTreatment"] = motion
+        directive["shouldOverlay"] = raw_strategy != "skip"
+        if raw_strategy == "skip":
+            directive["overlayImportance"] = "none"
+            directive["sequenceNote"] = "clean beat"
+        directive["query"] = _sanitize_fast_mode_query(
+            raw_strategy,
+            str(llm.get("query") or fallback.get("query") or _core_idea_query(scene, topic)).strip(),
+            scene,
+            topic,
+        )
+        directive["requiredTerms"] = [str(item).strip() for item in list(llm.get("requiredTerms") or fallback.get("requiredTerms") or []) if str(item).strip()]
+        directive["excludedTerms"] = [str(item).strip() for item in list(llm.get("excludedTerms") or fallback.get("excludedTerms") or []) if str(item).strip()]
+        directive["acceptance"] = str(llm.get("acceptance") or fallback.get("acceptance") or "Directly match the line meaning.")
+        # LLM-provided fallback: if the primary strategy fails, try this instead
+        fb_strategy = str(llm.get("fallbackStrategy") or "").lower()
+        if fb_strategy and fb_strategy in allowed_strategies and fb_strategy != "skip":
+            directive["fallbackStrategy"] = fb_strategy
+            directive["fallbackQuery"] = _sanitize_fast_mode_query(
+                fb_strategy,
+                str(llm.get("fallbackQuery") or "").strip(),
+                scene,
+                topic,
+            )
+        directive["reason"] = str(llm.get("reason") or "Fast mode semantic routing decision.")
+        directive["sceneMeaning"] = _strip_character_names(str(llm.get("sceneMeaning") or ""))
+        directive["visualIntent"] = _strip_character_names(str(llm.get("visualIntent") or ""))
+        directive["targetVisual"] = _strip_character_names(str(llm.get("targetVisual") or directive.get("visualIntent") or scene.get("visual") or ""))
+        directive["mustHaveElements"] = [str(item).strip() for item in list(llm.get("mustHaveElements") or []) if str(item).strip()]
+        directive["mustNotHaveElements"] = [str(item).strip() for item in list(llm.get("mustNotHaveElements") or []) if str(item).strip()]
+        directive["visualForm"] = str(llm.get("visualForm") or fallback.get("visualForm") or "")
+        directive["searchMode"] = "none" if raw_strategy in {"generated_ai_image", "generated_data_visual", "skip"} else ("web-first" if raw_strategy in {"webpage_capture", "webpage_clip", "gpt_search"} else "image-first")
+        directive = _apply_fast_mode_strategy_consistency(
+            directive,
+            topic_product_root=topic_product_root,
+        )
+        directive.update({k: v for k, v in _intent_structure_for_scene(scene, directive).items() if not directive.get(k)})
+        directive = _execution_rewrite_directive(scene, directive)
+        directive = _enforce_strategy_fit(scene, directive)
+        strategy_after = str(directive.get("strategy") or "").lower()
+        import_mode, placement, motion = _fast_mode_defaults_for_strategy(strategy_after, fallback)
+        directive["importMode"] = import_mode
+        directive["placement"] = placement
+        directive["motionTreatment"] = motion
+        directive["searchMode"] = "none" if strategy_after in {"generated_ai_image", "generated_data_visual", "skip"} else ("web-first" if strategy_after in {"webpage_capture", "webpage_clip", "gpt_search"} else "image-first")
+
+        scene_type = str(directive.get("sceneType") or "").lower()
+        if scene_type == "cta" and topic_product_root and strategy_after not in {"webpage_capture", "webpage_clip"}:
+            directive["strategy"] = "webpage_clip"
+            directive["importMode"] = "clip"
+            directive["motionTreatment"] = "screen-flow"
+            directive["query"] = topic_product_root
+            directive["officialProductRoot"] = topic_product_root
+        elif scene_type == "product_demo" and topic_product_root:
+            directive["officialProductRoot"] = topic_product_root
+
+        if _is_hook_zone(index) and scene_type in {"product_demo", "cta"} and not _scene_mentions_product(scene, topic_product_root):
+            directive["sceneType"] = "concept"
+            directive["strategy"] = "generated_ai_image"
+            directive["importMode"] = "image"
+            directive["placement"] = "top-card"
+            directive["motionTreatment"] = "gentle-push"
+            directive["searchMode"] = "none"
+            directive["query"] = _sanitize_fast_mode_query("generated_ai_image", str(scene.get("visual") or scene.get("line") or ""), scene, topic)
+            directive["reason"] = "Hook-zone scene stays topic-first; product reveal is deferred until the bridge."
+            directive.pop("officialProductRoot", None)
+
+        final_directives.append(directive)
+
+    return _normalize_directive_sequence(final_directives)
+
+
+def _plan_directives_fast(
+    *,
+    topic: str,
+    plan: dict[str, Any],
+    project_mode: str,
+    search_mode: str,
+    uploaded_assets: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    return _plan_directives_fast_semantic(
+        topic=topic,
+        plan=plan,
+        project_mode=project_mode,
+        search_mode=search_mode,
+        uploaded_assets=uploaded_assets,
+    )
+
+
+def _plan_directives(
+    *,
+    topic: str,
+    plan: dict[str, Any],
+    project_mode: str,
+    search_mode: str,
+    uploaded_assets: list[dict[str, Any]],
+    scene_engine_mode: str = "pro",
+) -> list[dict[str, Any]]:
+    if str(scene_engine_mode or "pro").lower() == "fast":
+        return _plan_directives_fast(
+            topic=topic,
+            plan=plan,
+            project_mode=project_mode,
+            search_mode=search_mode,
+            uploaded_assets=uploaded_assets,
+        )
+    scenes = list(plan.get("scenes") or [])
+    if not scenes:
+        return []
+    _active_palette = select_palette(scenes, topic=topic, project_mode=project_mode)
+    fallback_profiles = [
+        _fallback_directive(
+            scene,
+            index,
+            topic=topic,
+            total_scenes=len(scenes),
+            project_mode=project_mode,
+            search_mode=search_mode,
+            uploaded_assets=uploaded_assets,
+        )
+        for index, scene in enumerate(scenes)
+    ]
+    sequenced_profiles = plan_sequence(fallback_profiles)
+    narrative = "\n\n".join(_scene_blob(scene, index) for index, scene in enumerate(scenes))
+    prompt = f"""
+You are the visual director for a vertical short-form video pipeline (9:16, Minecraft background, Family Guy characters Stewie and Peter already on screen).
+
+Your job: read every scene and decide EXACTLY which sourcing tool to call, what query to use, or whether the scene is stronger with no overlay. Pick the most specific, highest-signal option available. Do not default to generic strategies and do not force clutter into clean dialogue beats.
+
+═══════════════════════════════════════════
+AVAILABLE TOOLS — you must know all of these
+═══════════════════════════════════════════
+
+1. pexels_photo
+   What: High-quality stock photos.
+   Best at: Real people, emotion, offices, cities, newsy atmosphere, broad topic illustration, lifestyle context.
+   Less good at: Exact brand visuals, exact dashboards, precise charts, exact named pages, fine-print evidence.
+   importMode: image
+   placement: top-card
+
+2. pexels_video
+   What: High-quality stock video clips.
+   Best at: Motion, atmosphere, activity, momentum, working scenes, city movement, energy.
+   Less good at: Precise product UI, precise brand proof, exact statistics.
+   importMode: clip
+   placement: top-card
+
+3. webpage_capture
+   What: Takes a browser screenshot of a specific URL.
+   Best at: Real websites, app UI, dashboards, product pages, articles, rankings, exact visual evidence.
+   Less good at: Pure emotion beats or generic concepts where no page matters.
+   importMode: image
+   placement: top-card
+   NOTE: The query must be a real URL.
+
+4. webpage_clip
+   What: Records a scrolling browser clip of a specific URL.
+   Best at: Product walkthroughs, page tours, long pages, article scrolls, showing interaction or exploration.
+   Less good at: Static comparison moments where one clean frame is enough.
+   importMode: clip
+   placement: top-card
+   NOTE: The query must be a real URL.
+
+5. brave_image_search
+   What: Brave image search across the open web.
+   Best at: Brand images, public media images, entity-specific visuals, screenshots found on the web, exact company or product references.
+   Less good at: Curated cinematic stock atmosphere.
+   importMode: image
+   placement: top-card
+
+6. serpapi_bing_images
+   What: Bing Images via SerpApi.
+   Best at: Brand/entity image discovery, public company visuals, product-related imagery, alternate web image sourcing when other search feels thin.
+   Less good at: Curated stock feel and exact webpage proof.
+   importMode: image
+   placement: top-card
+
+7. gif_search
+   What: Reaction-style moving media for emotional beats.
+   Best at: Shock, confusion, celebration, laughter, chaos, emphasis.
+   Less good at: Explaining facts, charts, pages, or exact brands.
+   importMode: clip
+   placement: top-card
+   NOTE: Query the emotion or action visually, not the Family Guy character name.
+
+8. generated_data_visual
+   What: Deterministic generated data visual rendered by code, not a generic AI card.
+   Best at: Exact dollar figures, named-company bar charts, range/spread arrows, simple category-vs-company concept graphics.
+   Less good at: Real product UI, live proof pages, emotional reaction beats.
+   importMode: image
+   placement: top-card
+
+9. generated_motion_card
+   What: AI-generated animated text card.
+   Best at: Last-resort abstract concepts only.
+   Less good at: Nearly everything else.
+   ⚠️  CRITICAL: Avoid this unless the scene is genuinely impossible to illustrate with a real page, real image, real product UI, real chart, real brand, or a clean empty beat.
+       If the alternative is a weak or ugly generated card, prefer skip.
+   importMode: clip
+   placement: top-card
+
+10. skip
+   What: Leave this scene with no overlay media.
+   Best at: Short dialogue beats, reaction moments where the characters already carry the scene, or places where extra media would add clutter.
+
+═══════════════════════════════════════════
+DECISION RULES
+═══════════════════════════════════════════
+
+- READ the scene line + visual note carefully. The visual note is the brief.
+- MATCH the visual form, not just the topic.
+- Prefer the tool whose strengths best match the scene. Use exact pages when the scene wants a page; use open-web image discovery when the scene wants a specific entity or brand visual; use stock when the scene wants mood, people, or atmosphere.
+- Prefer motion when the scene feels active, emotional, or demonstrative.
+- For product, company, or platform scenes, preserve the exact entity. Do not drift into an adjacent brand.
+- For brand_compare scenes showing multiple logos, brands, or side-by-side concepts: prefer generated_data_visual to create a clean designed comparison card. Do NOT search for generic stock photos.
+- For abstract concept scenes (metaphors, counters, explosions, multiplying): prefer generated_data_visual or brave_image_search for a strong conceptual image. Pexels rarely has abstract tech concepts.
+- For scenes with dollar figures, ranges, spreads, or simple charts: use generated_data_visual when the spoken line already contains the exact values.
+- For product demo / CTA scenes: always use webpage_capture or webpage_clip of the real product page.
+- For scenes with rankings or claims that need external proof: use webpage_capture or image search and preserve the exact entity.
+- For character-only reaction scenes, search for the emotion or situation, not the Family Guy character.
+- generated_motion_card: treat as the rarest option in the system. If a real photo, video, webpage, screenshot, or even an intentional empty beat would work, do not use a generated card.
+- skip is a valid high-quality choice when extra media would distract, weaken the joke, or add a generic visual just to fill space.
+- NEVER source Family Guy / Stewie / Peter art. They are already rendered on screen.
+
+═══════════════════════════════════════════
+OUTPUT FORMAT — strict JSON
+═══════════════════════════════════════════
+
+{{
+  "scenes": [
+    {{
+      "sceneIndex": 0,
+      "strategy": "pexels_photo|pexels_video|webpage_capture|webpage_clip|brave_image_search|serpapi_bing_images|gif_search|generated_data_visual|generated_motion_card|skip",
+      "importMode": "image|clip",
+      "placement": "top-card",
+      "motionTreatment": "gentle-push|screen-flow|graphic-motion|static",
+      "query": "exact search query OR exact URL for webpage strategies",
+      "requiredTerms": ["entity names that must appear in result"],
+      "excludedTerms": ["competitor/adjacent brands to exclude"],
+      "acceptance": "one line: what makes a good result for this scene",
+      "reason": "one line: why this strategy was chosen"
+    }}
+  ]
+}}
+
+IMPORTANT: sceneIndex must be 0-based (first scene = 0, second = 1, etc.) matching the "Scene index N" labels above.
+
+Topic: {topic}
+Project mode: {project_mode}
+Uploaded assets available: {len(uploaded_assets)}
+
+Scenes:
+{narrative}
+""".strip()
+
+    try:
+        parsed = _director_reasoning_json(
+            messages=[
+                {"role": "system", "content": "You are a ruthless visual director. Choose only high-signal scene sourcing strategies and return exact JSON. Peter and Stewie are already on screen, so do not source Family Guy reaction assets."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.35,
+            request_timeout=30,
+            deadline_seconds=40,
+            retries=1,
+            log_label="pro_director_planner",
+        )
+        directives = list(parsed.get("scenes") or [])
+    except VisualDirectorError:
+        directives = []
+
+    by_index = {
+        int(item.get("sceneIndex")): item
+        for item in directives
+        if isinstance(item, dict) and isinstance(item.get("sceneIndex"), int)
+    }
+    final_directives: list[dict[str, Any]] = []
+    for index, scene in enumerate(scenes):
+        fallback = sequenced_profiles[index] if index < len(sequenced_profiles) else fallback_profiles[index]
+        model_directive = dict(by_index.get(index) or {})
+        directive = dict(fallback)
+        directive.update(model_directive)
+        directive.setdefault("sceneIndex", index)
+        directive.setdefault("strategy", "web_image")
+        directive.setdefault("importMode", "image")
+        directive.setdefault("placement", "top-card")
+        directive.setdefault("searchMode", search_mode or "mixed")
+        directive.setdefault("motionTreatment", "gentle-push")
+        directive.setdefault("query", fallback["query"])
+        directive.setdefault("requiredTerms", list(fallback.get("requiredTerms") or []))
+        directive.setdefault("excludedTerms", list(fallback.get("excludedTerms") or []))
+        directive.setdefault("intentTerms", list(fallback.get("intentTerms") or []))
+        directive.setdefault("sceneType", str(fallback.get("sceneType") or "concept"))
+        directive.setdefault("overlayImportance", str(fallback.get("overlayImportance") or "medium"))
+        directive.setdefault("sequencePriority", int(fallback.get("sequencePriority") or 50))
+        directive.setdefault("shouldOverlay", bool(fallback.get("shouldOverlay", True)))
+        directive.setdefault("sequenceNote", str(fallback.get("sequenceNote") or "overlay"))
+        directive.setdefault("acceptance", "Directly match the scene line and visual note.")
+        directive.setdefault("reason", "Visual director decision.")
+        directive["sceneType"] = str(fallback.get("sceneType") or directive.get("sceneType") or "concept")
+        directive["overlayImportance"] = str(fallback.get("overlayImportance") or directive.get("overlayImportance") or "medium")
+        directive["sequencePriority"] = int(fallback.get("sequencePriority") or directive.get("sequencePriority") or 50)
+
+        scene_type_lower = str(directive["sceneType"] or "").lower()
+        hook_zone = _is_hook_zone(index)
+        high_value_scene = _is_high_value_scene_type(scene_type_lower)
+        if str(directive.get("strategy") or "") == "generated_motion_card" and directive["sceneType"] != "concept":
+            directive["strategy"] = str(fallback.get("strategy") or "skip")
+            directive["query"] = str(fallback.get("query") or "")
+            directive["importMode"] = str(fallback.get("importMode") or "image")
+            directive["placement"] = str(fallback.get("placement") or "top-card")
+            directive["motionTreatment"] = str(fallback.get("motionTreatment") or "static")
+            directive["reason"] = str(fallback.get("reason") or "Visual director fallback decision.")
+        if high_value_scene and str(directive.get("strategy") or "") == "skip":
+            directive["strategy"] = str(fallback.get("strategy") or "skip")
+            directive["query"] = str(fallback.get("query") or "")
+            directive["importMode"] = str(fallback.get("importMode") or "image")
+            directive["placement"] = str(fallback.get("placement") or "top-card")
+            directive["motionTreatment"] = str(fallback.get("motionTreatment") or "gentle-push")
+            directive["reason"] = str(fallback.get("reason") or directive.get("reason") or "Visual director fallback decision.")
+
+        # Scene entities are authoritative. Do not let topic-level product names or model drift
+        # leak into every scene's required/excluded term set.
+        scene_required_terms, scene_excluded_terms = _entity_constraints(topic, scene)
+        directive["requiredTerms"] = scene_required_terms
+        directive["excludedTerms"] = scene_excluded_terms
+
+        if not directive.get("shouldOverlay") and str(directive.get("strategy") or "") not in {"existing_asset"}:
+            directive["strategy"] = "skip"
+            directive["importMode"] = "image"
+            directive["motionTreatment"] = "static"
+            directive["reason"] = str(directive.get("reason") or "Visual director decision.")
+        elif scene_type_lower == "reaction" and project_mode == "ad" and not hook_zone:
+            directive["strategy"] = "skip"
+            directive["importMode"] = "image"
+            directive["placement"] = "top-card"
+            directive["motionTreatment"] = "static"
+            directive["shouldOverlay"] = False
+            directive["reason"] = "Ad-mode reaction beat left clean; generic stock reactions lower scene quality."
+
+        directive = apply_product_scene_adapter(directive, scene=scene, topic=topic)
+        topic_product_root = _topic_product_root(topic)
+        scene_blob_for_product = " ".join(
+            str(value or "")
+            for value in (
+                scene.get("line"),
+                scene.get("visual"),
+                scene.get("purpose"),
+                directive.get("query"),
+            )
+        ).lower()
+        product_host = urlparse(topic_product_root).netloc.lower() if topic_product_root else ""
+        product_name_tokens = {
+            token
+            for token in re.split(r"[^a-z0-9]+", product_host.lower())
+            if len(token) >= 3 and token not in {"www", "com", "net", "org", "app"}
+        }
+        product_scene_signal = bool(topic_product_root) and (
+            product_host in scene_blob_for_product
+            or any(token in scene_blob_for_product for token in product_name_tokens)
+            or _is_explicit_cta_scene_blob(scene_blob_for_product)
+        )
+        scene_blob_for_semantics = _scene_blob_for_intent(
+            {
+                "line": scene.get("line"),
+                "visual": scene.get("visual"),
+                "purpose": scene.get("purpose"),
+                "query": directive.get("query"),
+                "sceneMeaning": directive.get("sceneMeaning"),
+                "visualIntent": directive.get("visualIntent"),
+            }
+        )
+        if product_scene_signal and project_mode == "ad" and not _is_hook_zone(index) and str(directive.get("sceneType") or "").lower() in {"concept", "brand_focus", "cta"}:
+            if _is_explicit_cta_scene_blob(scene_blob_for_semantics):
+                directive["sceneType"] = "cta"
+                directive["strategy"] = "webpage_clip"
+                directive["importMode"] = "clip"
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "screen-flow"
+                directive["officialProductRoot"] = topic_product_root
+                directive["query"] = topic_product_root
+                directive["reason"] = "Ad CTA scene anchored to the official product host."
+            elif _scene_needs_real_product_ui(scene_blob_for_semantics):
+                directive["sceneType"] = "product_demo"
+                directive["strategy"] = "webpage_clip"
+                directive["importMode"] = "clip"
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "screen-flow"
+                directive["officialProductRoot"] = topic_product_root
+                directive["query"] = str(directive.get("query") or _core_idea_query(scene, topic))
+                directive["reason"] = "Ad product-demo scene asks for the real product UI."
+        if topic_product_root and str(directive.get("sceneType") or "").lower() == "cta":
+            query_value = str(directive.get("query") or "")
+            if _is_explicit_cta_scene_blob(scene_blob_for_semantics) and (
+                not query_value.startswith(("http://", "https://")) or urlparse(query_value).netloc.lower() != urlparse(topic_product_root).netloc.lower()
+            ):
+                directive["strategy"] = "webpage_clip"
+                directive["importMode"] = "clip"
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "screen-flow"
+                directive["query"] = topic_product_root
+                directive["officialProductRoot"] = topic_product_root
+                directive["reason"] = "CTA scene anchored to the official product host."
+        elif topic_product_root and str(directive.get("sceneType") or "").lower() == "product_demo":
+            if _scene_needs_real_product_ui(scene_blob_for_semantics):
+                directive["officialProductRoot"] = topic_product_root
+            if not str(directive.get("query") or "").strip():
+                directive["query"] = _core_idea_query(scene, topic)
+            directive["reason"] = str(directive.get("reason") or "Product demo keeps semantic retrieval while preferring the official host.")
+        elif topic_product_root and str(directive.get("sceneType") or "").lower() == "brand_focus":
+            query_value = str(directive.get("query") or "")
+            if not query_value.startswith(("http://", "https://")):
+                directive["strategy"] = "webpage_capture"
+                directive["importMode"] = "image"
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "static"
+                directive["query"] = topic_product_root
+                directive["officialProductRoot"] = topic_product_root
+                directive["reason"] = "Brand scene anchored to the official product host."
+        scene_type_lower = str(directive.get("sceneType") or "").lower()
+        hook_zone = _is_hook_zone(index)
+        hook_preferences = _hook_zone_preferences(scene, directive, index, project_mode)
+        if hook_preferences:
+            directive.update({k: v for k, v in hook_preferences.items() if v})
+            current_strategy = str(directive.get("strategy") or "")
+            preferred = list(directive.get("preferredStrategies") or [])
+            avoid = set(str(item or "") for item in list(directive.get("avoidStrategies") or []))
+            if current_strategy in avoid and preferred:
+                next_strategy = preferred[0]
+                directive["strategy"] = next_strategy
+                directive["query"] = str(directive.get("query") or _core_idea_query(scene, topic))
+                if next_strategy in {"gif_search", "pexels_video"}:
+                    directive["importMode"] = "clip"
+                    directive["motionTreatment"] = "graphic-motion" if next_strategy == "gif_search" else "static"
+                    directive["searchMode"] = "image-first"
+                elif next_strategy == "generated_ai_image":
+                    directive["importMode"] = "image"
+                    directive["motionTreatment"] = "gentle-push"
+                    directive["searchMode"] = "none"
+                directive["reason"] = "Hook-zone preference router moved the scene away from a low-retention visual strategy."
+        if _prefers_generated_data_visual(scene, str(directive.get("sceneType") or "")) and str(directive.get("strategy") or "") not in {"gif_search", "generated_ai_image"}:
+            directive["strategy"] = "generated_data_visual"
+            directive["importMode"] = "image"
+            directive["placement"] = "top-card"
+            directive["motionTreatment"] = "static"
+            directive["searchMode"] = "none"
+            directive["reason"] = "Data scene uses a deterministic top-card visual instead of brittle web evidence."
+        elif str(directive.get("sceneType") or "").lower() == "reaction" and str(directive.get("strategy") or "") == "skip" and bool(directive.get("shouldOverlay", True)):
+            directive["strategy"] = "pexels_video" if project_mode == "ad" else "gif_search"
+            directive["importMode"] = "clip"
+            directive["placement"] = "top-card"
+            directive["motionTreatment"] = "static" if directive["strategy"] == "pexels_video" else "graphic-motion"
+            directive["searchMode"] = "image-first"
+            directive["query"] = _core_idea_query(scene, topic)
+            directive["reason"] = "Reaction beat uses moving media instead of an unresolved skip."
+
+        if (
+            not _scene_requires_real_evidence(scene, directive)
+            and str(directive.get("sceneType") or "").lower() in {"proof", "brand_compare", "brand_focus"}
+            and str(directive.get("strategy") or "").lower() in {"webpage_capture", "webpage_clip", "gpt_search", "generated_data_visual"}
+        ):
+            directive["sceneType"] = "concept"
+            directive["strategy"] = "generated_ai_image"
+            directive["importMode"] = "image"
+            directive["placement"] = "top-card"
+            directive["motionTreatment"] = "gentle-push"
+            directive["searchMode"] = "none"
+            directive["reason"] = "Conceptual evidence beat uses an AI-composed visual instead of forcing brittle hard-proof sourcing."
+        # Apply global visual palette constraint
+        if _active_palette and not (hook_zone and str(directive.get("strategy") or "") in {"gif_search", "pexels_video", "generated_ai_image"}):
+            directive["strategy"] = filter_strategy_by_palette(str(directive.get("strategy") or ""), _active_palette)
+            directive.setdefault("visualPalette", _active_palette)
+        final_directives.append(directive)
+    return _normalize_directive_sequence(final_directives)
+
+
+def _directive_visual_family(directive: dict[str, Any]) -> str:
+    strategy = str(directive.get("strategy") or "").lower()
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if strategy in {"skip", ""}:
+        return "clean"
+    if strategy in {"webpage_clip", "pexels_video", "gif_search"}:
+        return "motion"
+    if strategy == "generated_data_visual":
+        return f"data-{str(directive.get('dataVisualKind') or scene_type or 'generic').lower()}"
+    if strategy == "evidence_composite":
+        return f"evidence-{str(directive.get('compositeVariant') or 'composite').lower()}"
+    if strategy in {"webpage_capture", "existing_asset"}:
+        return "screen"
+    if strategy in {"generated_ai_image", "generated_motion_card"}:
+        return "generated"
+    if scene_type in {"proof", "brand_compare", "brand_focus"}:
+        return "evidence"
+    if scene_type == "reaction":
+        return "reaction"
+    if scene_type == "concept":
+        return "concept"
+    return "image"
+
+
+def _normalize_directive_sequence(directives: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if not directives:
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    last_family = ""
+    consecutive_family = 0
+    last_strategy = ""
+    consecutive_strategy = 0
+
+    for directive in directives:
+        current = dict(directive)
+        family = _directive_visual_family(current)
+        strategy = str(current.get("strategy") or "").lower()
+        scene_type = str(current.get("sceneType") or "").lower()
+        should_overlay = bool(current.get("shouldOverlay", True))
+
+        consecutive_family = consecutive_family + 1 if family == last_family and family else 1
+        consecutive_strategy = consecutive_strategy + 1 if strategy == last_strategy and strategy else 1
+
+        if should_overlay:
+            if family == "motion" and consecutive_family >= 3 and scene_type != "cta":
+                current["strategy"] = "skip" if scene_type == "reaction" else "brave_image_search"
+                current["importMode"] = "image"
+                current["placement"] = "top-card"
+                current["motionTreatment"] = "static"
+                current["reason"] = f"{current.get('reason') or 'Visual director decision.'} Sequence normalized away from repetitive motion."
+            elif family == "screen" and consecutive_family >= 3 and scene_type not in {"cta", "product_demo"} and not (
+                str(current.get("query") or "").startswith(("http://", "https://")) and int(current.get("sequencePriority") or 0) >= 95
+            ):
+                current["strategy"] = "brave_image_search" if scene_type in {"brand_compare", "brand_focus"} else "serpapi_bing_images"
+                current["importMode"] = "image"
+                current["placement"] = "top-card"
+                current["motionTreatment"] = "gentle-push" if scene_type in {"brand_compare", "brand_focus"} else "static"
+                current["searchMode"] = "image-first"
+                current["reason"] = f"{current.get('reason') or 'Visual director decision.'} Sequence normalized away from repetitive screen captures."
+            elif strategy == "gif_search" and consecutive_strategy >= 2:
+                if bool(current.get("hookZone")):
+                    current["strategy"] = "generated_ai_image" if str(current.get("sceneType") or "").lower() == "concept" else "pexels_video"
+                    current["importMode"] = "image" if current["strategy"] == "generated_ai_image" else "clip"
+                    current["placement"] = "top-card"
+                    current["motionTreatment"] = "gentle-push" if current["strategy"] == "generated_ai_image" else "static"
+                    current["searchMode"] = "none" if current["strategy"] == "generated_ai_image" else "image-first"
+                    current["reason"] = f"{current.get('reason') or 'Visual director decision.'} Sequence normalized away from repetitive GIF beats without collapsing the hook scene."
+                else:
+                    current["strategy"] = "skip"
+                    current["importMode"] = "image"
+                    current["placement"] = "top-card"
+                    current["motionTreatment"] = "static"
+                    current["reason"] = f"{current.get('reason') or 'Visual director decision.'} Sequence normalized away from repetitive GIF beats."
+            elif family == "generated" and strategy == "generated_motion_card":
+                current["strategy"] = "pexels_photo" if scene_type == "concept" else "skip"
+                current["importMode"] = "image"
+                current["placement"] = "top-card"
+                current["motionTreatment"] = "static"
+                current["reason"] = f"{current.get('reason') or 'Visual director decision.'} Sequence normalized away from generated fallback overuse."
+
+        normalized.append(current)
+        last_family = _directive_visual_family(current)
+        last_strategy = str(current.get("strategy") or "").lower()
+
+    return normalized
+
+
+def _fetch_preview_image(url: str, *, timeout: int = 10) -> Path | None:
+    """Download a candidate image to a temp path for vision scoring. Returns None on failure."""
+    import tempfile, os
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            content_type = str(resp.headers.get("Content-Type") or "").lower()
+            # Only handle images (skip videos — too large to preview)
+            if not content_type.startswith("image/"):
+                return None
+            data = resp.read(2 * 1024 * 1024)  # cap at 2MB
+        suffix = ".jpg" if "jpeg" in content_type or "jpg" in content_type else ".png"
+        fd, tmp_path = tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        Path(tmp_path).write_bytes(data)
+        return Path(tmp_path)
+    except Exception:
+        return None
+
+
+def _vision_score_candidate(
+    image_path: Path,
+    scene_line: str,
+    scene_visual: str,
+    scene_purpose: str,
+    *,
+    scene_type: str = "",
+    required_entities: list[str] | None = None,
+) -> tuple[int, str]:
+    """Ask Gemini to score how well an image matches the scene. Returns (score 0-10, reason)."""
+    try:
+        data_uri = _encode_image_data_uri(image_path)
+    except VectorEngineError:
+        return 0, "Image encoding failed."
+
+    # Build scene-type-specific validation question
+    entity_check = ""
+    if required_entities:
+        joined = ", ".join(required_entities)
+        if scene_type == "proof":
+            entity_check = f"\nCRITICAL CHECK: Does this image contain data, charts, or evidence about {joined}? If not, score <= 4."
+        elif scene_type == "brand_compare":
+            entity_check = f"\nCRITICAL CHECK: Does this image show content from BOTH {joined}? If only one or neither is visible, score <= 3."
+        elif scene_type == "product_demo":
+            entity_check = f"\nCRITICAL CHECK: Does this image show a product interface or dashboard? If it's just a logo or stock photo, score <= 4."
+        elif scene_type == "brand_focus":
+            entity_check = f"\nCRITICAL CHECK: Does this image clearly represent {joined}? If the brand is not recognizable, score <= 4."
+
+    prompt = f"""You are a visual editor for a short-form video. Rate how well this image matches the scene.
+
+Scene line: "{scene_line}"
+Visual brief: "{scene_visual}"
+Scene purpose: "{scene_purpose}"
+{entity_check}
+Score the image from 0 to 10:
+- 9-10: Perfect match — directly illustrates the specific content (right company, right concept, right emotion)
+- 7-8: Good match — clearly related, adds visual value
+- 5-6: Weak match — loosely related, generic
+- 3-4: Poor match — off-topic or misleading
+- 0-2: Wrong — irrelevant, character art, SVG logo, or error page
+
+Return strict JSON only:
+{{"score": 7, "reason": "short reason"}}"""
+
+    try:
+        payload = ve_chat_completion(
+            model=VECTORENGINE_VISION_MODEL,
+            temperature=0,
+            timeout=20,
+            messages=[{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": data_uri}},
+                ],
+            }],
+        )
+        choices = payload.get("choices") or []
+        raw = str((choices[0].get("message") or {}).get("content") or "").strip()
+        # Extract JSON
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            parsed = json.loads(raw[start:end + 1])
+            score = max(0, min(10, int(parsed.get("score", 0))))
+            reason = str(parsed.get("reason") or "")
+            return score, reason
+    except (VectorEngineError, json.JSONDecodeError, ValueError, TypeError, KeyError):
+        pass
+    return 0, "Vision scoring failed."
+
+
+def _tokenize_relevance_text(*parts: str) -> set[str]:
+    tokens = set()
+    for part in parts:
+        for token in re.findall(r"[a-z0-9.+-]{3,}", str(part or "").lower()):
+            if token not in {"with", "from", "that", "this", "they", "them", "their", "about"}:
+                tokens.add(token)
+    return tokens
+
+
+def _heuristic_candidate_score(scene: dict[str, Any], directive: dict[str, Any], candidate: dict[str, Any]) -> tuple[int, str]:
+    line = str(scene.get("line") or "")
+    visual = str(scene.get("visual") or "")
+    purpose = str(scene.get("purpose") or "")
+    candidate_title = str(candidate.get("title") or "")
+    candidate_rationale = str(candidate.get("rationale") or "")
+    candidate_url = str(candidate.get("url") or "")
+    candidate_blob = " ".join([candidate_title, candidate_rationale, candidate_url]).lower()
+    query = str(directive.get("query") or "")
+
+    score = 0
+    reasons: list[str] = []
+    required_terms = [str(item).lower() for item in (directive.get("requiredTerms") or []) if str(item).strip()]
+    excluded_terms = [str(item).lower() for item in (directive.get("excludedTerms") or []) if str(item).strip()]
+    must_have = [str(item).lower() for item in (directive.get("mustHaveElements") or []) if str(item).strip()]
+    must_not = [str(item).lower() for item in (directive.get("mustNotHaveElements") or []) if str(item).strip()]
+    target_visual = str(directive.get("targetVisual") or directive.get("visualIntent") or "").lower()
+    visual_form = str(directive.get("visualForm") or "").lower()
+    intent_subtype = str(directive.get("intentSubtype") or "").lower()
+
+    if any(term and term in candidate_blob for term in required_terms):
+        score += 6
+        reasons.append("matched required entity")
+    candidate_tokens = _tokenize_relevance_text(candidate_title, candidate_rationale, candidate_url)
+    if any(term and term in candidate_blob for term in excluded_terms):
+        score -= 8
+        reasons.append("contains excluded entity")
+    must_have_hits = [term for term in must_have if term and term in candidate_blob]
+    if must_have_hits:
+        score += min(8, len(must_have_hits) * 2)
+        reasons.append("matched execution cues: " + ", ".join(must_have_hits[:3]))
+    elif must_have:
+        score -= min(6, len(must_have))
+        reasons.append("missing execution cues")
+    if any(term and term in candidate_blob for term in must_not):
+        score -= 10
+        reasons.append("contains forbidden execution cues")
+    if target_visual:
+        target_tokens = _tokenize_relevance_text(target_visual)
+        target_overlap = sorted(target_tokens & candidate_tokens)
+        if target_overlap:
+            score += min(6, len(target_overlap))
+            reasons.append("target visual overlap: " + ", ".join(target_overlap[:3]))
+    scene_tokens = _tokenize_relevance_text(line, visual, purpose, query)
+    overlap = sorted(scene_tokens & candidate_tokens)
+    if overlap:
+        score += min(5, len(overlap))
+        reasons.append("shared terms: " + ", ".join(overlap[:3]))
+
+    source_type = str(candidate.get("source_type") or "").lower()
+    asset_type = str(candidate.get("asset_type") or "").lower()
+    scene_type = str(directive.get("sceneType") or "").lower()
+    preferred_strategies = {str(item or "").lower() for item in list(directive.get("preferredStrategies") or []) if str(item or "").strip()}
+    avoid_strategies = {str(item or "").lower() for item in list(directive.get("avoidStrategies") or []) if str(item or "").strip()}
+    if source_type in {"brand", "documentation"}:
+        score += 2
+        reasons.append("credible source")
+    if asset_type in {"screenshot", "image", "photo"}:
+        score += 1
+    if asset_type == "video":
+        score -= 1
+    if candidate_url.lower().endswith(".svg"):
+        score -= 4
+        reasons.append("svg asset")
+
+    candidate_strategy_hint = ""
+    if source_type == "gif" or asset_type == "gif" or "tenor.com" in candidate_url or "giphy.com" in candidate_url:
+        candidate_strategy_hint = "gif_search"
+    elif asset_type == "video":
+        candidate_strategy_hint = "pexels_video"
+    elif source_type in {"webpage", "documentation", "screenshot"}:
+        candidate_strategy_hint = "webpage_capture"
+    elif source_type in {"brand", "image"}:
+        candidate_strategy_hint = "brave_image_search"
+    if candidate_strategy_hint in preferred_strategies:
+        score += 4
+        reasons.append(f"preferred for hook zone: {candidate_strategy_hint}")
+    if candidate_strategy_hint in avoid_strategies:
+        score -= 5
+        reasons.append(f"deprioritized for hook zone: {candidate_strategy_hint}")
+
+    has_ui_signal = _has_product_ui_signal(candidate_blob)
+    if scene_type in {"product_demo", "cta"}:
+        if has_ui_signal:
+            score += 6
+            reasons.append("product ui signal")
+        if _looks_generic_product_context(candidate_blob) and not has_ui_signal:
+            score -= 10
+            reasons.append("generic office context")
+    if scene_type in {"proof", "product_demo", "cta", "brand_compare", "brand_focus"} and _looks_academic_or_template_junk(candidate_blob):
+        score -= 14
+        reasons.append("academic/template junk")
+    if intent_subtype == "builder_workflow" and any(token in candidate_blob for token in ("landing page", "pricing", "homepage", "hero section")):
+        score -= 10
+        reasons.append("builder workflow drifted to marketing page")
+    if intent_subtype == "scale_visual_proof" and source_type in {"webpage", "documentation", "screenshot"}:
+        score -= 8
+        reasons.append("scale proof drifted to webpage")
+    if intent_subtype == "mechanism_explainer" and source_type in {"webpage", "documentation", "screenshot"}:
+        score -= 8
+        reasons.append("mechanism explainer drifted to webpage")
+    if visual_form == "developer_workflow" and not any(token in candidate_blob for token in ("developer", "coding", "code", "terminal", "editor", "screen")):
+        score -= 6
+        reasons.append("missing developer workflow cues")
+
+    return score, "; ".join(reasons) or "Heuristic default."
+
+
+def _candidate_text_blob(candidate: dict[str, Any]) -> str:
+    return " ".join(
+        [
+            str(candidate.get("title") or ""),
+            str(candidate.get("rationale") or ""),
+            str(candidate.get("url") or ""),
+            str(candidate.get("page_url") or ""),
+        ]
+    ).lower()
+
+
+def _expected_product_host(directive: dict[str, Any], scene: dict[str, Any]) -> str:
+    blob = " ".join(
+        [
+            str(directive.get("query") or ""),
+            str(directive.get("acceptance") or ""),
+            str(directive.get("reason") or ""),
+            str(scene.get("line") or ""),
+            str(scene.get("visual") or ""),
+            str(scene.get("purpose") or ""),
+        ]
+    ).lower()
+    matches = re.findall(r"\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?:/[^\s]*)?\b", blob)
+    for match in matches:
+        host = str(match or "").strip().lower().strip(".")
+        if host:
+            return host
+    return ""
+
+
+def _required_term_hits(candidate: dict[str, Any], required_terms: list[str]) -> tuple[int, int]:
+    if not required_terms:
+        return 0, 0
+    blob = _candidate_text_blob(candidate)
+    matched = 0
+    for term in required_terms:
+        normalized = str(term or "").strip().lower()
+        if normalized and normalized in blob:
+            matched += 1
+    return matched, len(required_terms)
+
+
+def _needs_evidence_signal(directive: dict[str, Any], scene: dict[str, Any]) -> bool:
+    """Check if scene requires quantitative/evidence-based content."""
+    blob = " ".join(
+        [
+            str(directive.get("query") or ""),
+            str(directive.get("acceptance") or ""),
+            str(scene.get("line") or ""),
+            str(scene.get("visual") or ""),
+            str(scene.get("purpose") or ""),
+        ]
+    ).lower()
+    return bool(
+        "$" in blob
+        or re.search(r"\b\d+(?:\.\d+)?[kKmMbB%]\b", blob)
+        or re.search(r"\b(chart|graph|ranking|report|data|statistics|comparison|versus)\b", blob)
+    )
+
+
+def _has_evidence_signal(candidate: dict[str, Any]) -> bool:
+    """Check if candidate contains quantitative/evidence content."""
+    blob = _candidate_text_blob(candidate)
+    return bool(
+        "$" in blob
+        or re.search(r"\b\d+(?:\.\d+)?[kKmMbB%]\b", blob)
+        or re.search(r"\b(chart|graph|ranking|report|data|statistics|table|dashboard)\b", blob)
+    )
+
+
+def _has_product_ui_signal(value: str) -> bool:
+    blob = str(value or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "dashboard",
+            "pricing",
+            "interface",
+            "ui",
+            "screen",
+            "screenshot",
+            "platform",
+            "product page",
+            "homepage",
+            "app",
+            "workspace",
+            "console",
+            "analytics",
+            "usage",
+            "api",
+            "tokens",
+        )
+    )
+
+
+def _looks_generic_product_context(value: str) -> bool:
+    blob = str(value or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "office",
+            "meeting",
+            "teamwork",
+            "coworker",
+            "coworking",
+            "conference room",
+            "business people",
+            "startup team",
+            "laptop on desk",
+            "workspace photo",
+            "collaboration",
+            "brainstorming",
+            "corporate",
+            "generic",
+            "stock photo",
+            "stock image",
+            "person working",
+        )
+    )
+
+
+def _looks_academic_or_template_junk(value: str) -> bool:
+    blob = str(value or "").lower()
+    return any(
+        token in blob
+        for token in (
+            "worksheet",
+            "teacher",
+            "classroom",
+            "mystery picture",
+            "lesson plan",
+            "printable",
+            "math activity",
+            "tes resources",
+            "twinkl",
+            "teachers pay teachers",
+        )
+    )
+
+
+def _passes_candidate_quality_gate(
+    *,
+    candidate: dict[str, Any],
+    directive: dict[str, Any],
+    scene: dict[str, Any],
+    pick_reason: str,
+) -> tuple[bool, str]:
+    required_terms = [str(item).strip() for item in list(directive.get("requiredTerms") or []) if str(item).strip()]
+    strategy = str(directive.get("strategy") or "")
+    directive_query = str(directive.get("query") or "")
+    candidate_blob = _candidate_text_blob(candidate)
+    is_page_evidence = strategy in {"webpage_capture", "webpage_clip"} or any(
+        token in candidate_blob for token in ("chart", "ranking", "report", "data", "statistics", "table")
+    )
+    matched_required, total_required = _required_term_hits(candidate, required_terms)
+    minimum_required_hits = min(total_required, 2)
+    compare_capture = _scene_prefers_compare_capture(scene, required_terms)
+    range_proof_scene = _is_range_proof_scene(scene)
+    if is_page_evidence and total_required >= 2:
+        minimum_required_hits = 1
+    if compare_capture and total_required >= 2:
+        minimum_required_hits = 2
+    if total_required >= 2 and matched_required < minimum_required_hits:
+        return False, f"Rejected weak entity match ({matched_required}/{total_required})."
+    if total_required == 1 and matched_required < 1:
+        return False, "Rejected candidate missing required entity."
+
+    scene_intent = dict(scene.get("sceneIntent") or {})
+    evidence_need = str(scene_intent.get("evidence_need") or "medium").lower()
+
+    if evidence_need != "low" and _needs_evidence_signal(directive, scene) and not _has_evidence_signal(candidate) and not is_page_evidence:
+        return False, "Rejected candidate missing evidence signal."
+
+    if range_proof_scene and evidence_need == "high":
+        chart_like = any(
+            token in candidate_blob
+            for token in ("chart", "graph", "bar", "table", "ranking", "data visualization")
+        )
+        if not chart_like and not (is_page_evidence and _has_evidence_signal(candidate)):
+            return False, "Rejected range-proof candidate missing structured evidence."
+        if total_required >= 2 and is_page_evidence:
+            # Check that page shows content relevant to both required entities
+            if matched_required < 2:
+                return False, "Rejected range-proof page that does not cover both required entities."
+
+    scene_type = str(directive.get("sceneType") or "").lower()
+    intent_subtype = str(directive.get("intentSubtype") or "").lower()
+    expected_product_host = _expected_product_host(directive, scene)
+    actual_url_for_host = str(candidate.get("url") or candidate.get("sourceUrl") or "")
+    actual_host_for_gate = _source_host(actual_url_for_host)
+    official_product_host_for_gate = _source_host(str(directive.get("officialProductRoot") or ""))
+    if strategy == "webpage_clip" and actual_host_for_gate in _IMAGE_DETAIL_PAGE_HOSTS:
+        return False, "Rejected image-site detail page as webpage clip; import the media or generate a visual instead."
+    if intent_subtype in {"mechanism_explainer", "builder_workflow", "scale_visual_proof"} and strategy in {"webpage_capture", "webpage_clip"} and not directive_query.startswith(("http://", "https://")):
+        return False, "Rejected webpage asset for an intent that should be visualized semantically, not as a page."
+    if (
+        strategy in {"webpage_capture", "webpage_clip"}
+        and scene_type in {"reaction", "concept", "transition"}
+        and not directive_query.startswith(("http://", "https://"))
+        and actual_host_for_gate
+        and actual_host_for_gate != official_product_host_for_gate
+    ):
+        return False, "Rejected generic webpage capture for a non-product/non-evidence scene."
+    if expected_product_host and scene_type in {"cta", "product_demo", "brand_focus", "brand_compare"}:
+        if expected_product_host not in candidate_blob:
+            return False, f"Rejected candidate missing expected product host ({expected_product_host})."
+    if directive_query.startswith("http"):
+        expected = urlparse(directive_query)
+        actual_url = str(candidate.get("url") or candidate.get("sourceUrl") or "")
+        actual = urlparse(actual_url) if actual_url else None
+        expected_host = str(expected.netloc or "").lower()
+        actual_host = str(actual.netloc or "").lower() if actual else ""
+        expected_path = expected.path.rstrip("/")
+        actual_path = (actual.path.rstrip("/") if actual else "")
+        if expected_host and actual_host and expected_host != actual_host and scene_type in {"cta", "product_demo", "brand_focus"}:
+            return False, "Rejected product scene that drifted away from the official host."
+        if scene_type == "cta":
+            if "/data" in expected_path and "/data" not in actual_path:
+                return False, "Rejected CTA capture that drifted away from the product data page."
+            if "/explorer" in expected_path and "/explorer" not in actual_path:
+                return False, "Rejected CTA capture that drifted away from the Explorer page."
+        if "/leaderboard/" in expected_path and "/leaderboard/" not in actual_path:
+            return False, "Rejected proof that drifted away from the expected page path."
+        expected_compare = parse_qs(expected.query).get("compare", [])
+        if expected_compare and "compare=" not in actual_url:
+            return False, "Rejected proof that drifted away from the expected comparison page."
+    if "compare=" in candidate_blob and scene_type in {"proof", "brand_compare"} and total_required >= 2:
+        required_lower = [term.lower() for term in required_terms]
+        compare_hits = sum(1 for term in required_lower if term and term in candidate_blob)
+        minimum_compare_hits = 2 if compare_capture or scene_type == "brand_compare" else min(total_required, 2)
+        if compare_hits < minimum_compare_hits:
+            return False, f"Rejected compare page missing required company set ({compare_hits}/{total_required})."
+
+    reason_lower = str(pick_reason or "").lower()
+    vision_match = re.search(r"\[vision:(\d+)/10\]", reason_lower)
+    if vision_match and int(vision_match.group(1)) < 6:
+        return False, f"Rejected low vision score ({vision_match.group(1)}/10)."
+
+    heuristic_match = re.search(r"\[heuristic:(-?\d+)\]", reason_lower)
+    if heuristic_match and int(heuristic_match.group(1)) < 7 and total_required:
+        return False, f"Rejected low heuristic score ({heuristic_match.group(1)})."
+
+    if scene_type in {"product_demo", "cta"}:
+        actual_url = str(candidate.get("url") or candidate.get("sourceUrl") or "")
+        actual_host = _source_host(actual_url)
+        expected_host = _source_host(directive_query)
+        official_product_host = _source_host(str(directive.get("officialProductRoot") or ""))
+        scene_engine_mode = str(directive.get("sceneEngineMode") or "pro").lower()
+        has_ui_signal = _has_product_ui_signal(candidate_blob)
+        scene_blob = " ".join(
+            [
+                str(scene.get("line") or ""),
+                str(scene.get("visual") or ""),
+                str(scene.get("purpose") or ""),
+                str(directive.get("sceneMeaning") or ""),
+                str(directive.get("visualIntent") or ""),
+            ]
+        ).lower()
+        explicit_cta = _is_explicit_cta_scene_blob(scene_blob)
+        needs_real_ui = _scene_needs_real_product_ui(scene_blob)
+        if actual_host and official_product_host and actual_host == official_product_host:
+            if scene_type == "cta" and not explicit_cta:
+                return False, "Rejected official product page for a scene that is not a true CTA."
+            if scene_type == "product_demo" and not needs_real_ui:
+                return False, "Rejected official product page for a scene that does not actually need the real product UI."
+        if _looks_generic_product_context(candidate_blob) and not has_ui_signal:
+            return False, "Rejected generic office/lifestyle asset for a product scene."
+        if _looks_academic_or_template_junk(candidate_blob):
+            return False, "Rejected academic/template image for a product scene."
+        if (
+            scene_type == "product_demo"
+            and any(token in actual_url.lower() for token in ("/docs", "/doc", "/guide", "/reference", "/api"))
+            and not any(token in scene_blob for token in ("docs", "documentation", "guide", "api reference", "developer docs"))
+        ):
+            return False, "Rejected documentation page for a product demo scene."
+        if scene_engine_mode == "fast" and scene_type == "product_demo" and official_product_host and actual_host and actual_host != official_product_host:
+            return False, "Rejected non-official host for fast-mode product demo."
+        if expected_host and actual_host and actual_host != expected_host and not has_ui_signal:
+            return False, "Rejected off-host product scene without UI evidence."
+        if strategy not in {"webpage_capture", "webpage_clip"} and expected_host and expected_host not in candidate_blob and not has_ui_signal:
+            return False, "Rejected product scene that is neither official-host nor clear UI."
+
+    if scene_type in {"proof", "brand_compare", "brand_focus"} and _looks_academic_or_template_junk(candidate_blob):
+        return False, "Rejected irrelevant academic/template asset."
+    if intent_subtype == "builder_workflow" and any(token in candidate_blob for token in ("landing page", "pricing", "hero section", "homepage")):
+        return False, "Rejected marketing page for builder-workflow scene."
+    if intent_subtype == "scale_visual_proof" and any(token in candidate_blob for token in ("landing page", "pricing", "homepage")):
+        return False, "Rejected marketing page for scale-proof scene."
+
+    return True, ""
+
+
+def _pick_candidate(scene: dict[str, Any], directive: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
+    if not candidates:
+        return {"pickIndex": -1, "reason": "No candidates found."}
+
+    scene_line = str(scene.get("line") or "")
+    scene_visual = str(scene.get("visual") or "")
+    scene_purpose = str(scene.get("purpose") or "")
+    _pick_scene_type = str(directive.get("sceneType") or "")
+    _pick_required_entities = [str(t).strip() for t in list(directive.get("requiredTerms") or []) if str(t).strip()]
+    top_candidates = candidates[:3]
+    if len(top_candidates) == 1:
+        return {"pickIndex": 0, "reason": "Only one candidate was available."}
+
+    # ── Vision scoring: score each image candidate with Gemini ──
+    vision_scores: list[tuple[int, str]] = []
+    any_image_scored = False
+    vision_deadline = time.monotonic() + 18  # keep scene-level selection responsive
+    for item in top_candidates:
+        if time.monotonic() > vision_deadline:
+            vision_scores.append((-1, "timeout — vision scoring budget exceeded"))
+            continue
+        url = str(item.get("url") or "")
+        asset_type = str(item.get("asset_type") or "")
+        # Only score static images — skip videos (too large, format issues)
+        if asset_type in ("video",) or url.lower().endswith((".mp4", ".webm", ".gif")):
+            vision_scores.append((-1, "skipped — video asset"))
+            continue
+        tmp = _fetch_preview_image(url)
+        if tmp is None:
+            vision_scores.append((-1, "preview fetch failed"))
+            continue
+        try:
+            score, reason = _vision_score_candidate(
+                tmp, scene_line, scene_visual, scene_purpose,
+                scene_type=_pick_scene_type,
+                required_entities=_pick_required_entities,
+            )
+            vision_scores.append((score, reason))
+            any_image_scored = True
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    # If we got real vision scores, pick the highest-scoring candidate
+    # Higher threshold for evidence-heavy scene types
+    if any_image_scored:
+        best_index = -1
+        min_vision_score = 5 if _pick_scene_type in {"proof", "brand_compare"} else 3
+        best_score = min_vision_score
+        best_reason = ""
+        for i, (score, reason) in enumerate(vision_scores):
+            if score > best_score:
+                best_score = score
+                best_index = i
+                best_reason = reason
+        if best_index >= 0:
+            return {"pickIndex": best_index, "reason": f"[vision:{best_score}/10] {best_reason}"}
+
+    heuristic_best_index = 0
+    heuristic_best_score = -10_000
+    heuristic_best_reason = ""
+    for index, item in enumerate(top_candidates):
+        score, reason = _heuristic_candidate_score(scene, directive, item)
+        if score > heuristic_best_score:
+            heuristic_best_index = index
+            heuristic_best_score = score
+            heuristic_best_reason = reason
+    if heuristic_best_score >= 3:
+        return {
+            "pickIndex": heuristic_best_index,
+            "reason": f"[heuristic:{heuristic_best_score}] {heuristic_best_reason}",
+        }
+
+    # ── Fallback: text-only ranking via Claude (original logic) ──
+    scene_brief = {
+        "line": scene_line,
+        "visual": scene_visual,
+        "purpose": scene_purpose,
+    }
+    prompt = json.dumps(
+        {
+            "scene": scene_brief,
+            "directive": directive,
+            "candidates": [
+                {
+                    "index": index,
+                    "title": item.get("title"),
+                    "asset_type": item.get("asset_type"),
+                    "source_type": item.get("source_type"),
+                    "url": item.get("url"),
+                    "rationale": item.get("rationale"),
+                }
+                for index, item in enumerate(top_candidates)
+            ],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    try:
+        parsed = _execution_json(
+            messages=[
+                {"role": "system", "content": "You are the execution selector. Pick the single candidate that most literally executes the director intent. Reject marketing pages, vague related images, and assets that miss must-have elements. Return strict JSON only."},
+                {"role": "user", "content": prompt + '\n\nReturn {"pickIndex": number, "reason": "short"} with -1 meaning reject all.'},
+            ],
+            timeout=15,
+            deadline_seconds=18,
+            retries=0,
+            log_label="execution_candidate_selector",
+        )
+        pick_index = int(parsed.get("pickIndex", -1))
+        if 0 <= pick_index < len(top_candidates):
+            return {"pickIndex": pick_index, "reason": str(parsed.get("reason") or "")}
+    except VisualDirectorError:
+        pass
+    return {"pickIndex": 0, "reason": "Defaulted to the top ranked candidate."}
+
+
+def _candidate_order(scene: dict[str, Any], directive: dict[str, Any], candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ranked: list[dict[str, Any]] = []
+    for index, candidate in enumerate(list(candidates or [])[:5]):
+        score, reason = _heuristic_candidate_score(scene, directive, candidate)
+        matched_required, total_required = _required_term_hits(candidate, list(directive.get("requiredTerms") or []))
+        if total_required:
+            score += matched_required * 3
+        if _needs_evidence_signal(directive, scene) and _has_evidence_signal(candidate):
+            score += 3
+            reason = "; ".join(filter(None, [reason, "matched evidence signal"]))
+        ranked.append(
+            {
+                "index": index,
+                "score": score,
+                "reason": reason or "ranked by heuristic",
+            }
+        )
+    ranked.sort(key=lambda item: item["score"], reverse=True)
+    return ranked
+
+
+def _should_use_generated_visual(scene: dict[str, Any], directive: dict[str, Any]) -> bool:
+    strategy = str(directive.get("strategy") or "")
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if strategy == "generated_motion_card":
+        return scene_type == "concept"
+    if strategy in {"webpage_capture", "webpage_clip", "brave_image_search", "serpapi_bing_images", "gpt_search", "doubao_search"}:
+        return False
+    if scene_type not in {"concept"}:
+        return False
+    if list(directive.get("requiredTerms") or []):
+        return False
+    blob = " ".join(
+        [
+            str(scene.get("line") or ""),
+            str(scene.get("visual") or ""),
+            str(scene.get("purpose") or ""),
+            str(directive.get("acceptance") or ""),
+        ]
+    ).lower()
+    return any(token in blob for token in ("abstract", "concept", "metaphor", "impossible", "visualize a feeling"))
+
+
+def _should_try_ai_image(scene: dict[str, Any], directive: dict[str, Any]) -> bool:
+    scene_type = str(directive.get("sceneType") or "").lower()
+    fallback_mode = str(directive.get("fallbackMode") or "").lower()
+    if scene_type in {"transition"}:
+        return False
+    if scene_type == "reaction" and str(directive.get("strategy") or "") == "skip":
+        return False
+    if fallback_mode == "skip":
+        return False
+    if scene_type in {"proof", "product_demo", "cta", "brand_compare", "brand_focus"}:
+        return False
+    if list(directive.get("requiredTerms") or []) and scene_type not in {"concept", "reaction"}:
+        return False
+    blob = " ".join(
+        [
+            str(scene.get("line") or ""),
+            str(scene.get("visual") or ""),
+            str(scene.get("purpose") or ""),
+            str(directive.get("acceptance") or ""),
+            str(directive.get("reason") or ""),
+        ]
+    ).lower()
+    if any(token in blob for token in ("abstract", "concept", "metaphor", "impossible", "visualize a feeling", "editorial", "illustration")):
+        return True
+    return fallback_mode == "ai-image-first" or scene_type in {"concept"}
+
+
+def _asset_passes_basic_judge(asset: dict[str, Any], directive: dict[str, Any]) -> tuple[bool, str]:
+    media_type = str(asset.get("mediaType") or "").lower()
+    filename = str(asset.get("filename") or "").lower()
+    size = int(asset.get("size") or 0)
+    source_url = str(asset.get("sourceUrl") or "").lower()
+    title_blob = " ".join(
+        [
+            str(asset.get("filename") or ""),
+            str(asset.get("label") or ""),
+            source_url,
+        ]
+    ).lower()
+    provider = str(asset.get("provider") or "").lower()
+    expected_mode = str(directive.get("importMode") or "image")
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if media_type == "image/svg+xml" or filename.endswith(".svg"):
+        return False, "Rejected thin SVG asset."
+    # Allow Tenor GIFs through — they are intentionally sourced reaction media
+    if provider != "tenor" and any(token in source_url for token in ("tenor.com", "gifdb.com", "imgflip.com", "giphy.com", "family-guy", "stewie", "peter-griffin", "familyguy")):
+        return False, "Rejected reaction meme / character-source asset."
+    if any(
+        token in title_blob
+        for token in (
+            "domain is for sale",
+            "buy this domain",
+            "this domain is for sale",
+            "domain for sale",
+            "afternic",
+            "dan.com",
+            "sedo",
+            "hugedomains",
+            "parkingcrew",
+            "bodis",
+            "coming soon",
+            "under construction",
+        )
+    ):
+        return False, "Rejected parked domain / placeholder page."
+    if expected_mode == "clip" and not (media_type.startswith("video/") or media_type == "image/gif"):
+        return False, "Expected moving material but got a still asset."
+    if expected_mode == "image" and not (media_type.startswith("image/") or media_type.startswith("video/")):
+        return False, "Unsupported media type."
+    if not media_type.startswith("video/") and media_type != "image/gif" and size and size < 6_000:
+        return False, "Asset file is too small to be useful."
+    if scene_type in {"product_demo", "cta"} and _looks_generic_product_context(title_blob) and not _has_product_ui_signal(title_blob):
+        return False, "Rejected generic office/lifestyle asset for a product scene."
+    if scene_type in {"proof", "product_demo", "cta", "brand_compare", "brand_focus"} and _looks_academic_or_template_junk(title_blob):
+        return False, "Rejected academic/template junk asset."
+    return True, "Approved by basic media judge."
+
+
+def _try_page_motion_fallback(
+    *,
+    url: str,
+    directive: dict[str, Any],
+    decision: dict[str, Any],
+) -> dict[str, Any] | None:
+    strategy = str(directive.get("strategy") or "").lower()
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if strategy != "webpage_clip" or not url.startswith(("http://", "https://")):
+        return None
+    try:
+        screenshot_asset = import_url_asset(
+            url=url,
+            mode="image",
+            device="desktop",
+            force_browser=not _is_direct_image_url(url),
+        )
+    except (PageCaptureError, RemoteAssetError, ValueError):
+        return None
+    if not screenshot_asset:
+        return None
+    judge_directive = dict(directive)
+    judge_directive["importMode"] = "image"
+    ok, judge_reason = _asset_passes_basic_judge(screenshot_asset, judge_directive)
+    if not ok:
+        decision["judge"] = judge_reason
+        return None
+    directive["strategy"] = "webpage_capture"
+    directive["importMode"] = "image"
+    directive["motionTreatment"] = "static"
+    if scene_type == "cta":
+        directive["placement"] = "top-card"
+    decision["judge"] = "Page clip was unavailable; accepted a real webpage screenshot instead of leaving the scene empty."
+    decision["sourceUrl"] = url
+    return screenshot_asset
+
+
+def _pick_existing_asset(uploaded_assets: list[dict[str, Any]], used_asset_ids: set[str]) -> dict[str, Any] | None:
+    for asset in uploaded_assets:
+        asset_id = str(asset.get("id") or "")
+        if asset_id and asset_id not in used_asset_ids:
+            return asset
+    return None
+
+
+def _try_evidence_composite(scene: dict[str, Any], directive: dict[str, Any]) -> dict[str, Any] | None:
+    source_specs = list(directive.get("evidenceCompositeUrls") or [])
+    if len(source_specs) < 2:
+        return None
+    panels: list[dict[str, str]] = []
+    for spec in source_specs[:3]:
+        source_url = str(spec.get("url") or "").strip()
+        label = str(spec.get("label") or "").strip()
+        if not source_url:
+            continue
+        try:
+            capture_path = capture_page_screenshot(url=source_url, device="Desktop Chrome", wait_ms=2200)
+        except PageCaptureError:
+            continue
+        panels.append(
+            {
+                "label": label,
+                "imagePath": str(capture_path),
+                "sourceUrl": source_url,
+            }
+        )
+    if len(panels) < 2:
+        return None
+    return generate_evidence_composite_image(
+        title=str(scene.get("line") or ""),
+        subtitle=str(scene.get("visual") or scene.get("purpose") or ""),
+        panels=panels,
+    )
+
+
+def _should_prefer_evidence_composite(directive: dict[str, Any], scene: dict[str, Any]) -> bool:
+    # Composite evidence is a rescue path, not the default visual language.
+    # Prefer real pages/screenshots first; only build composites after cleaner
+    # source attempts fail.
+    return False
+
+
+def _search_candidates_for_attempt(
+    *,
+    attempt: dict[str, Any],
+    default_provider: str,
+    default_search_mode: str,
+) -> tuple[list[dict[str, Any]], str]:
+    strategy = str(attempt.get("strategy") or "").strip()
+    query = str(attempt.get("query") or "").strip()
+    if not query:
+        return [], ""
+    provider_attempts: list[str] = []
+    override = {
+        "brave_image_search": "brave_image_search",
+        "serpapi_bing_images": "serpapi_bing_images",
+        "gpt_search": "gpt_search",
+        "doubao_search": "doubao_search",
+        "pexels_photo": "pexels_photo",
+        "pexels_video": "pexels_video",
+    }.get(strategy, "")
+    for provider_name in (override, default_provider, "brave_image_search", "gpt_search"):
+        provider_name = str(provider_name or "").strip()
+        if provider_name and provider_name not in provider_attempts:
+            provider_attempts.append(provider_name)
+    last_label = ""
+    for provider_name in provider_attempts:
+        try:
+            search_payload = search_asset_ideas(
+                query=query,
+                provider=provider_name,
+                count=8,
+                search_mode=str(attempt.get("searchMode") or default_search_mode or "mixed"),
+                required_terms=list(attempt.get("requiredTerms") or []),
+                excluded_terms=list(attempt.get("excludedTerms") or []),
+            )
+            candidates = list((search_payload.get("payload") or {}).get("results") or [])
+            last_label = f"{provider_name} returned {len(candidates)} candidates."
+            if candidates:
+                return candidates, last_label
+        except AssetSearchError:
+            continue
+    return [], last_label
+
+
+def _should_force_browser_capture(
+    candidate: dict[str, Any],
+    *,
+    scene_type: str,
+    strategy: str,
+    import_mode: str,
+) -> bool:
+    if import_mode != "image":
+        return False
+    if strategy in {"webpage_capture", "webpage_clip"}:
+        return True
+    source_type = str(candidate.get("source_type") or "").lower()
+    url = str(candidate.get("url") or "").lower()
+    title = str(candidate.get("title") or "").lower()
+    if re.search(r"\.(png|jpe?g|webp|gif)(\?|$)", url):
+        return False
+    if source_type in {"webpage", "documentation", "screenshot"}:
+        return True
+    if any(token in url for token in ("docs.", "/pricing", "/features", "/dashboard", "/explorer", "/compare", "/report")):
+        return True
+    if scene_type in {"proof", "cta", "product_demo"} and any(token in title for token in ("salary", "compensation", "dashboard", "pricing", "report", "data explorer", "compare")):
+        return True
+    return False
+
+
+def _source_host(value: str) -> str:
+    try:
+        host = str(urlparse(str(value or "")).netloc or "").lower()
+    except Exception:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _scene_execution_debug(
+    *,
+    scene: dict[str, Any],
+    directive: dict[str, Any],
+    decision: dict[str, Any],
+) -> dict[str, Any]:
+    scene_blob = _scene_blob_for_intent(
+        {
+            "line": scene.get("line"),
+            "visual": scene.get("visual"),
+            "purpose": scene.get("purpose"),
+            "sceneMeaning": directive.get("sceneMeaning"),
+            "visualIntent": directive.get("visualIntent"),
+            "query": directive.get("query"),
+            "acceptance": directive.get("acceptance"),
+        }
+    )
+    strategy = str(directive.get("strategy") or "").lower()
+    scene_type = str(directive.get("sceneType") or "").lower()
+    source_url = str(decision.get("sourceUrl") or "")
+    source_host = _source_host(source_url)
+    official_host = _source_host(str(directive.get("officialProductRoot") or ""))
+    selected_label = str(decision.get("selectedLabel") or "")
+    judge = str(decision.get("judge") or "")
+
+    score = 8.0
+    notes: list[str] = []
+
+    if str(decision.get("status") or "") != "approved":
+        score = 2.0
+        notes.append("Scene did not finish with an approved asset.")
+    if "Only one candidate was available." in judge:
+        score -= 1.0
+        notes.append("Execution was forced by a weak candidate pool.")
+    if "Fixed by review director." in judge:
+        score -= 0.5
+        notes.append("Original execution missed; reviewer had to repair it.")
+    if "Generated an AI scene image" in judge or source_url.startswith("generated:"):
+        notes.append("Execution used AI generation rather than external search.")
+    if strategy in {"webpage_capture", "webpage_clip"} and official_host and source_host == official_host:
+        if scene_type == "cta":
+            notes.append("Official product host matches a real CTA scene.")
+        elif scene_type == "product_demo" and _scene_needs_real_product_ui(scene_blob):
+            notes.append("Official product host matches a real product-demo scene.")
+        else:
+            score -= 4.0
+            notes.append("Official product host was used even though the scene intent did not require the real product UI.")
+    if scene_type == "concept" and strategy in {"webpage_capture", "webpage_clip"}:
+        score -= 3.0
+        notes.append("Concept scene drifted into a webpage asset instead of a semantic visual.")
+    if scene_type == "proof" and strategy == "webpage_capture" and any(host in source_host for host in ("envato.com", "elements.envato.com")):
+        score -= 3.5
+        notes.append("Proof scene landed on a marketplace/webpage screenshot instead of a stronger evidence visual.")
+    if scene_type == "proof" and strategy in {"pexels_photo", "pexels_video"}:
+        score -= 1.5
+        notes.append("Proof scene fell back to stock media; evidence strength is lower.")
+    if scene_type == "reaction" and strategy == "skip":
+        notes.append("Director intentionally left this as a clean reaction beat.")
+    if scene_type == "concept" and _is_product_bridge_scene_blob(scene_blob) and strategy in {"brave_image_search", "serpapi_bing_images", "gpt_search"} and any(
+        token in source_url.lower() for token in ("landing", "pricing", "homepage", "hero")
+    ):
+        score -= 2.5
+        notes.append("Bridge scene search result drifted toward a marketing/product page instead of builder workflow.")
+    if scene_type == "concept" and _is_mechanism_explainer_scene_blob(scene_blob) and strategy not in {"generated_ai_image", "gif_search", "pexels_video", "pexels_photo", "skip"}:
+        score -= 2.0
+        notes.append("Mechanism-explainer scene used a weak asset form for the intended explanation.")
+    if scene_type == "product_demo" and strategy == "webpage_clip" and official_host and source_host == official_host:
+        notes.append("Product demo is showing the official site as intended.")
+    if scene_type == "cta" and strategy == "webpage_clip" and official_host and source_host == official_host:
+        notes.append("CTA is using the official product site as intended.")
+
+    score = max(1.0, min(10.0, round(score, 1)))
+    headline = (
+        "Execution closely matches the director intent."
+        if score >= 8.5
+        else "Execution is usable but not perfectly aligned with the director intent."
+        if score >= 6.5
+        else "Execution drifted away from the director intent."
+    )
+    return {
+        "score": score,
+        "headline": headline,
+        "notes": notes,
+        "targetVisual": str(directive.get("visualIntent") or scene.get("visual") or ""),
+        "sceneMeaning": str(directive.get("sceneMeaning") or ""),
+        "query": str(directive.get("query") or ""),
+        "strategy": strategy,
+        "sceneType": scene_type,
+        "selectedLabel": selected_label,
+        "sourceHost": source_host,
+    }
+
+
+def _should_reject_for_low_diversity(
+    *,
+    source_url: str,
+    scene_type: str,
+    scene_index: int,
+    previous_scene_host: str,
+    host_counts: dict[str, int],
+) -> bool:
+    host = _source_host(source_url)
+    if not host:
+        return False
+    if scene_type in {"cta", "product_demo"}:
+        return False
+    prior_count = int(host_counts.get(host) or 0)
+    if previous_scene_host and previous_scene_host == host and scene_type in {"proof", "brand_compare", "brand_focus", "product_demo"}:
+        return True
+    if prior_count >= 2 and scene_type in {"proof", "brand_compare", "brand_focus"}:
+        return True
+    if prior_count >= 2 and scene_type != "cta":
+        return True
+    return False
+
+
+def _decision_visual_family(decision: dict[str, Any]) -> str:
+    directive = dict(decision.get("directive") or {})
+    strategy = str(directive.get("strategy") or "").lower()
+    scene_type = str(directive.get("sceneType") or "").lower()
+    if strategy in {"skip", ""}:
+        return "clean"
+    if strategy in {"webpage_clip", "pexels_video", "gif_search"}:
+        return "motion"
+    if strategy == "generated_data_visual":
+        return f"data-{str(directive.get('dataVisualKind') or scene_type or 'generic').lower()}"
+    if strategy == "evidence_composite":
+        return f"evidence-{str(directive.get('compositeVariant') or 'composite').lower()}"
+    if strategy in {"webpage_capture", "existing_asset"}:
+        return "screen"
+    if strategy in {"generated_ai_image", "generated_motion_card"}:
+        return "generated"
+    if scene_type in {"proof", "brand_compare", "brand_focus"}:
+        return "evidence"
+    if scene_type == "reaction":
+        return "reaction"
+    if scene_type == "concept":
+        return "concept"
+    return "image"
+
+
+def _scene_directive_blob(scene: dict[str, Any], directive: dict[str, Any]) -> str:
+    return " ".join(
+        str(value or "")
+        for value in (
+            scene.get("line"),
+            scene.get("visual"),
+            scene.get("purpose"),
+            directive.get("query"),
+            directive.get("reason"),
+            directive.get("acceptance"),
+        )
+    ).lower()
+
+
+def _requires_visual_asset(scene: dict[str, Any], directive: dict[str, Any]) -> bool:
+    scene_type = str(directive.get("sceneType") or "").lower()
+    strategy = str(directive.get("strategy") or "").lower()
+    if scene_type in {"proof", "brand_compare", "brand_focus", "product_demo", "cta"}:
+        return True
+    if strategy in {
+        "generated_data_visual",
+        "generated_ai_image",
+        "webpage_capture",
+        "webpage_clip",
+        "evidence_composite",
+        "existing_asset",
+    }:
+        return True
+    blob = _scene_directive_blob(scene, directive)
+    if "$" in blob or "%" in blob or re.search(r"\b\d+(?:k|m|%)\b", blob):
+        return True
+    return bool(
+        re.search(
+            r"\b(chart|graph|bar|table|screenshot|screen|website|dashboard|demo|pricing|logo|product|data|report|visualize|show)\b",
+            blob,
+        )
+    )
+
+
+def _review_director(
+    *,
+    scene_decisions: list[dict[str, Any]],
+    scenes: list[dict[str, Any]],
+    topic: str,
+    project_mode: str,
+) -> list[dict[str, Any]]:
+    """Claude reviews the full cut, Gemini vision-checks approved images, returns fixes for weak scenes."""
+    # ── Step 1: Gemini vision check on approved image assets ──
+    vision_failures: dict[int, str] = {}
+    for item in scene_decisions:
+        if str(item.get("status") or "") != "approved":
+            continue
+        idx = int(item.get("sceneIndex", -1))
+        filename = str(item.get("selectedLabel") or "")
+        if not filename or not filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            continue
+        asset_path = UPLOADS_DIR / filename
+        if not asset_path.exists():
+            continue
+        scene = scenes[idx] if 0 <= idx < len(scenes) else {}
+        line = str(scene.get("line") or "")
+        visual = str(scene.get("visual") or "")
+        try:
+            data_uri = _encode_image_data_uri(asset_path)
+        except VectorEngineError:
+            continue
+        vision_prompt = f"""Look at this image. It is supposed to be the visual for this line in a short video:
+
+Line: "{line}"
+Visual brief: "{visual}"
+
+Answer these questions:
+1. Does this image clearly relate to what the line is saying? (yes/no)
+2. Is the image readable and clear, not blurry, blank, or showing an error page? (yes/no)
+3. If it's a webpage screenshot, does it show the main content (not a cookie popup, login wall, or footer)? (yes/no/not-a-webpage)
+
+Return JSON: {{"pass": true/false, "reason": "short reason"}}"""
+        try:
+            payload = ve_chat_completion(
+                model="gemini-3.1-flash-preview",
+                temperature=0,
+                timeout=15,
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": vision_prompt},
+                        {"type": "image_url", "image_url": {"url": data_uri}},
+                    ],
+                }],
+            )
+            choices = payload.get("choices") or []
+            raw = str((choices[0].get("message") or {}).get("content") or "").strip()
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start >= 0 and end > start:
+                parsed = json.loads(raw[start:end + 1])
+                if not parsed.get("pass", True):
+                    vision_failures[idx] = str(parsed.get("reason") or "Vision check failed")
+                    log.info("review_director vision_fail: index=%d reason=%s", idx, vision_failures[idx])
+        except (VectorEngineError, json.JSONDecodeError, ValueError, TypeError, KeyError):
+            pass
+
+    # ── Step 2: Build summary for Claude review ──
+    scene_summaries: list[str] = []
+    has_problems = False
+    for item in scene_decisions:
+        idx = int(item.get("sceneIndex", -1))
+        status = item.get("status", "?")
+        dr = item.get("directive") or {}
+        strategy = dr.get("strategy", "?")
+        source = str(item.get("sourceUrl") or "")[:60]
+        meaning = dr.get("sceneMeaning", "")
+        line = scenes[idx].get("line", "") if 0 <= idx < len(scenes) else ""
+        judge = item.get("judge", "")
+        debug = _scene_execution_debug(
+            scene=scenes[idx] if 0 <= idx < len(scenes) else {},
+            directive=dr,
+            decision=item,
+        ) if 0 <= idx < len(scenes) else {}
+
+        summary = f"Scene {idx}: status={status}, strategy={strategy}, line={str(line)[:60]}"
+        if meaning:
+            summary += f", meaning={meaning}"
+        if source:
+            summary += f", source={source}"
+        if judge:
+            summary += f", judge={str(judge)[:60]}"
+        if debug:
+            summary += f", executionScore={debug.get('score')}, target={str(debug.get('targetVisual') or '')[:60]}"
+            notes = list(debug.get("notes") or [])
+            if notes:
+                summary += f", executionNotes={'; '.join(str(n) for n in notes[:2])}"
+        if idx in vision_failures:
+            summary += f", VISION_FAILED={vision_failures[idx]}"
+            has_problems = True
+        scene_summaries.append(summary)
+
+        if status != "approved" or "deterministic_fallback" in source:
+            has_problems = True
+        # Approved but no actual asset = empty white screen
+        if status == "approved" and not item.get("selectedAssetId") and not item.get("cleanBeat"):
+            has_problems = True
+        if status == "approved" and item.get("budgetDeferred") and not item.get("selectedAssetId"):
+            summary += ", EMPTY_SCENE=approved but no visual asset, screen is blank"
+            has_problems = True
+        if debug and float(debug.get("score") or 0) < 7.0:
+            has_problems = True
+
+    if not has_problems:
+        return []
+
+    prompt = f"""You are a review director. You just watched the first cut of a short-form video and some scenes have problems.
+
+Your job: look at every scene below. Fix scenes that are:
+- pending, empty, or failed
+- using a deterministic fallback
+- marked VISION_FAILED (Gemini looked at the image and said it doesn't match)
+- marked EMPTY_SCENE (approved but has no visual asset — the audience sees a blank screen)
+
+Think about what the LINE means in context, not what keywords it contains.
+
+Available strategies: gif_search, pexels_photo, pexels_video, webpage_capture, webpage_clip, brave_image_search, serpapi_bing_images, gpt_search, generated_ai_image
+
+Topic: {topic}
+Project mode: {project_mode}
+
+Current cut:
+{chr(10).join(scene_summaries)}
+
+Return JSON with ONLY the scenes that need fixing:
+{{
+  "fixes": [
+    {{
+      "sceneIndex": 1,
+      "strategy": "gif_search",
+      "query": "the actual search query",
+      "reason": "why this will work better"
+    }}
+  ]
+}}
+
+If all scenes are fine, return {{"fixes": []}}.
+Do NOT fix scenes that are already approved with good assets and passed vision check."""
+
+    try:
+        payload = ve_chat_completion(
+            model=DIRECTOR_REASONING_MODEL,
+            messages=[
+                {"role": "system", "content": "You are a review director. Fix weak scenes with better strategies. Return exact JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            timeout=60,
+        )
+        parsed = json.loads(_extract_json_object(_ve_extract_text(payload)))
+        fixes = list(parsed.get("fixes") or [])
+        log.info("review_director: %d fix(es) suggested, %d vision failures", len(fixes), len(vision_failures))
+        return [f for f in fixes if isinstance(f, dict) and "sceneIndex" in f]
+    except (VectorEngineError, json.JSONDecodeError, ValueError, TypeError) as exc:
+        log.warning("review_director LLM failed: %s", exc)
+        return []
+
+
+def _video_level_qa(
+    *,
+    scene_decisions: list[dict[str, Any]],
+    imported_assets: list[dict[str, Any]],
+    total_scenes: int,
+) -> dict[str, Any]:
+    approved = [item for item in scene_decisions if str(item.get("status") or "") == "approved"]
+    pending = [item for item in scene_decisions if str(item.get("status") or "") == "pending"]
+    unresolved = [item for item in scene_decisions if str(item.get("status") or "") == "unresolved"]
+    empty = [item for item in scene_decisions if str(item.get("status") or "") == "empty"]
+
+    issues: list[str] = []
+    strengths: list[str] = []
+    flagged_scenes: list[int] = []
+
+    approved_ratio = (len(approved) / float(max(1, total_scenes))) if total_scenes else 0.0
+    if approved_ratio >= 0.85:
+        strengths.append("Most scenes were approved with media.")
+    elif approved_ratio >= 0.65:
+        strengths.append("A majority of scenes were approved, but some gaps remain.")
+    else:
+        issues.append("Too many scenes were left unresolved or unfilled.")
+
+    if empty or unresolved:
+        indexes = [int(item.get("sceneIndex") or 0) for item in [*empty, *unresolved]]
+        flagged_scenes.extend(indexes)
+        issues.append(f"Scenes without a strong final asset: {indexes}.")
+
+    if pending:
+        indexes = [int(item.get("sceneIndex") or 0) for item in pending]
+        flagged_scenes.extend(indexes)
+        issues.append(f"Scenes still pending manual or secondary review: {indexes}.")
+
+    families = [_decision_visual_family(item) for item in approved]
+    longest_family_run = 0
+    current_run = 0
+    previous_family = ""
+    for family in families:
+        current_run = current_run + 1 if family == previous_family else 1
+        longest_family_run = max(longest_family_run, current_run)
+        previous_family = family
+    if longest_family_run >= 3:
+        issues.append("The cut still has a repetitive visual rhythm in consecutive approved scenes.")
+    elif longest_family_run <= 2 and approved:
+        strengths.append("Approved scenes show at least some visual-form variation.")
+
+    generated_count = sum(1 for item in approved if _decision_visual_family(item).startswith(("generated", "data-")))
+    fallback_count = sum(
+        1 for item in approved
+        if str((item.get("directive") or {}).get("strategy") or "").lower() == "generated_data_visual"
+        and str(item.get("sourceUrl") or "").startswith("generated:")
+    )
+    if fallback_count >= 2:
+        issues.append(f"Too many scenes ({fallback_count}) rely on deterministic generated fallback visuals.")
+    if generated_count >= 2:
+        issues.append("Generated fallback is still overused for a high-quality output.")
+    elif generated_count == 0 and approved:
+        strengths.append("No generated fallback was needed in the approved scenes.")
+
+    source_hosts: dict[str, int] = {}
+    host_urls: dict[str, set[str]] = {}
+    for item in approved:
+        source_url = str(item.get("sourceUrl") or "")
+        host = _source_host(source_url)
+        if host:
+            source_hosts[host] = int(source_hosts.get(host) or 0) + 1
+            host_urls.setdefault(host, set()).add(source_url)
+    dominant_host = ""
+    dominant_count = 0
+    if source_hosts:
+        dominant_host, dominant_count = max(source_hosts.items(), key=lambda pair: pair[1])
+        dominant_unique_urls = len(host_urls.get(dominant_host) or set())
+        if dominant_count >= max(3, round(len(approved) * 0.6)) and dominant_unique_urls <= 2:
+            issues.append(f"One source still dominates too much of the final cut: {dominant_host}.")
+        elif dominant_count >= max(3, round(len(approved) * 0.6)):
+            strengths.append("A trusted source provides multiple distinct proof pages without repeating the exact same asset.")
+        else:
+            strengths.append("Approved scenes draw from a reasonably diverse set of sources.")
+
+    weak_evidence_indexes: list[int] = []
+    for item in approved:
+        directive = dict(item.get("directive") or {})
+        scene_type = str(directive.get("sceneType") or "").lower()
+        strategy = str(directive.get("strategy") or "").lower()
+        requires_real_evidence = (
+            scene_type in {"cta", "product_demo"}
+            or (
+                scene_type in {"proof", "brand_compare", "brand_focus"}
+                and (
+                    bool(list(directive.get("requiredTerms") or []))
+                    or bool(re.search(r"\$\s?\d|\b\d+(?:k|m|%)\b", " ".join(
+                        str(value or "")
+                        for value in (
+                            directive.get("line"),
+                            directive.get("visual"),
+                            directive.get("purpose"),
+                            directive.get("query"),
+                            directive.get("acceptance"),
+                        )
+                    ).lower()))
+                    or any(token in " ".join(
+                        str(value or "")
+                        for value in (
+                            directive.get("visual"),
+                            directive.get("acceptance"),
+                            directive.get("sceneMeaning"),
+                            directive.get("visualIntent"),
+                        )
+                    ).lower() for token in ("website", "dashboard", "interface", "homepage", "job board", "screenshot"))
+                )
+            )
+        )
+        if requires_real_evidence and strategy in {"generated_ai_image", "generated_motion_card", "generated_data_visual", "skip"}:
+            weak_evidence_indexes.append(int(item.get("sceneIndex") or 0))
+    if weak_evidence_indexes:
+        flagged_scenes.extend(weak_evidence_indexes)
+        issues.append(f"High-value scenes are still using weak visual forms: {sorted(set(weak_evidence_indexes))}.")
+
+    cta_real = any(
+        str((item.get("directive") or {}).get("sceneType") or "").lower() == "cta"
+        and str((item.get("directive") or {}).get("strategy") or "").lower() in {"webpage_clip", "webpage_capture", "existing_asset", "evidence_composite"}
+        for item in approved
+    )
+    if cta_real:
+        strengths.append("CTA scenes are using real product-facing material instead of synthetic fallback.")
+
+    score = 100
+    score -= len(empty) * 12
+    score -= len(unresolved) * 14
+    score -= len(pending) * 6
+    score -= max(0, longest_family_run - 2) * 8
+    score -= generated_count * 10
+    score -= fallback_count * 8
+    dominant_unique_urls = len(host_urls.get(dominant_host) or set()) if dominant_host else 0
+    if dominant_count >= max(3, round(len(approved) * 0.6)) and dominant_unique_urls <= 2:
+        score -= 10
+    if weak_evidence_indexes:
+        score -= min(18, len(weak_evidence_indexes) * 6)
+    score = max(0, min(100, score))
+
+    readiness = "strong" if score >= 78 else ("mixed" if score >= 55 else "weak")
+    summary = (
+        "High-confidence cut with healthy visual coverage."
+        if readiness == "strong"
+        else "Mixed-quality cut: some scenes are strong, but key weaknesses remain."
+        if readiness == "mixed"
+        else "Weak cut: too many unresolved or repetitive scenes remain."
+    )
+
+    return {
+        "score": score,
+        "readiness": readiness,
+        "summary": summary,
+        "approvedCount": len(approved),
+        "pendingCount": len(pending),
+        "emptyCount": len(empty),
+        "unresolvedCount": len(unresolved),
+        "generatedCount": generated_count,
+        "fallbackCount": fallback_count,
+        "dominantHost": dominant_host,
+        "flaggedScenes": sorted(set(flagged_scenes)),
+        "issues": issues,
+        "strengths": strengths,
+    }
+
+
+def run_visual_director(
+    *,
+    topic: str,
+    plan: dict[str, Any],
+    project_mode: str = "growth",
+    scene_engine_mode: str = "pro",
+    search_provider: str = "gpt_search",
+    search_mode: str = "image-first",
+    uploaded_assets: list[dict[str, Any]] | None = None,
+    max_imports: int | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    scenes = list((plan or {}).get("scenes") or [])
+    if not scenes:
+        return {"sceneDecisions": [], "importedAssets": [], "reportPath": ""}
+
+    uploaded_assets = list(uploaded_assets or [])
+    directives = _plan_directives(
+        topic=topic,
+        plan=plan,
+        project_mode=project_mode,
+        scene_engine_mode=scene_engine_mode,
+        search_mode=search_mode,
+        uploaded_assets=uploaded_assets,
+    )
+    for directive in directives:
+        if isinstance(directive, dict):
+            directive["sceneEngineMode"] = scene_engine_mode
+    imported_assets: list[dict[str, Any]] = []
+    scene_decisions: list[dict[str, Any]] = []
+    search_leads: list[dict[str, Any]] = []
+    used_asset_ids: set[str] = set()
+    accepted_host_counts: dict[str, int] = {}
+    previous_scene_host = ""
+    max_imports = int(max_imports or 0)
+    active_scene_indices: set[int] | None = None
+    if max_imports > 0 and len(scenes) > max_imports:
+        product_root = _topic_product_root(topic)
+        product_host = urlparse(product_root).netloc.lower() if product_root else ""
+        product_tokens = {
+            token.lower()
+            for token in re.split(r"[^a-zA-Z0-9]+", product_host)
+            if len(token) >= 3 and token not in {"www", "com", "net", "org", "app", "ai"}
+        }
+        conversion_tokens = {
+            "api",
+            "cheap",
+            "cheaper",
+            "cost",
+            "pricing",
+            "comment",
+            "link",
+            "send",
+            "cta",
+            "try",
+            "start",
+        }
+        scored_indices: list[tuple[int, int]] = []
+        forced_indices: set[int] = set()
+        for index, directive in enumerate(directives[: len(scenes)]):
+            if not bool(directive.get("shouldOverlay", True)):
+                scene_blob = " ".join(
+                    str(value or "")
+                    for value in (
+                        scenes[index].get("line"),
+                        scenes[index].get("visual"),
+                        scenes[index].get("purpose"),
+                    )
+                ).lower()
+                scene_type = str(directive.get("sceneType") or "").lower()
+                if scene_type not in {"cta", "product_demo"} and not any(token in scene_blob for token in conversion_tokens):
+                    continue
+            scene = scenes[index] if index < len(scenes) else {}
+            scene_blob = " ".join(
+                str(value or "")
+                for value in (
+                    scene.get("line"),
+                    scene.get("visual"),
+                    scene.get("purpose"),
+                    directive.get("query"),
+                    directive.get("reason"),
+                )
+            ).lower()
+            scene_type = str(directive.get("sceneType") or "").lower()
+            strategy = str(directive.get("strategy") or "").lower()
+            if strategy == "skip" and scene_type not in {"cta", "product_demo"} and not any(token in scene_blob for token in conversion_tokens):
+                continue
+            priority = int(directive.get("sequencePriority") or 0)
+            score = priority
+            if scene_type == "cta":
+                score += 1000
+                forced_indices.add(index)
+            elif scene_type == "product_demo":
+                score += 900
+                forced_indices.add(index)
+            elif scene_type in {"proof", "brand_compare", "brand_focus"}:
+                score += 180
+            elif scene_type == "concept":
+                score += 60
+            if strategy == "generated_data_visual":
+                score += 520
+                forced_indices.add(index)
+            if product_host and product_host in scene_blob:
+                score += 450
+                forced_indices.add(index)
+            if any(token in scene_blob for token in product_tokens):
+                score += 220
+            if any(token in scene_blob for token in conversion_tokens):
+                score += 240
+                if index >= max(0, len(scenes) - 3):
+                    forced_indices.add(index)
+            if project_mode == "ad" and index >= max(0, len(scenes) - 2):
+                score += 180
+            scored_indices.append((score, index))
+        scored_indices.sort(key=lambda item: (-item[0], item[1]))
+        active_scene_indices = set(forced_indices)
+        for _, index in scored_indices:
+            if len(active_scene_indices) >= max_imports:
+                break
+            active_scene_indices.add(index)
+        if project_mode == "ad" and not any(
+            str(directives[index].get("sceneType") or "").lower() == "cta"
+            for index in active_scene_indices
+        ):
+            cta_indices = [
+                index
+                for index, directive in enumerate(directives[: len(scenes)])
+                if str(directive.get("sceneType") or "").lower() == "cta"
+            ]
+            if cta_indices and active_scene_indices:
+                lowest_active = sorted(
+                    active_scene_indices,
+                    key=lambda item: next((score for score, idx in scored_indices if idx == item), 0),
+                )[0]
+                active_scene_indices.discard(lowest_active)
+                active_scene_indices.add(cta_indices[-1])
+        log.info(
+            "visual_director budget: topic=%r scenes=%d max_imports=%d active=%s",
+            topic[:120],
+            len(scenes),
+            max_imports,
+            sorted(active_scene_indices),
+        )
+
+    if progress_callback:
+        try:
+            progress_callback({
+                "stage": "sourcing",
+                "message": "Visual director is sourcing scene candidates.",
+                "current": 0,
+                "total": len(scenes),
+            })
+        except Exception:
+            pass
+
+    for scene_index, scene in enumerate(scenes):
+        if progress_callback:
+            try:
+                progress_callback({
+                    "stage": "scene",
+                    "message": f"Sourcing scene {scene_index + 1} of {len(scenes)}.",
+                    "current": scene_index + 1,
+                    "total": len(scenes),
+                    "sceneIndex": scene_index,
+                })
+            except Exception:
+                pass
+        directive = directives[scene_index] if scene_index < len(directives) else _fallback_directive(
+            scene,
+            scene_index,
+            topic=topic,
+            total_scenes=len(scenes),
+            project_mode=project_mode,
+            search_mode=search_mode,
+            uploaded_assets=uploaded_assets,
+        )
+        decision = {
+            "sceneIndex": scene_index,
+            "directive": directive,
+            "status": "pending",
+            "selectedAssetId": "",
+            "selectedLabel": "",
+            "judge": "",
+            "reason": directive.get("reason") or "",
+            "sourceUrl": "",
+        }
+        log.info(
+            "visual_director scene_start: index=%d type=%s strategy=%s query=%r",
+            scene_index,
+            str(directive.get("sceneType") or ""),
+            str(directive.get("strategy") or ""),
+            str(directive.get("query") or "")[:160],
+        )
+        if str(directive.get("strategy") or "") == "skip" and not bool(directive.get("shouldOverlay", True)):
+            decision["status"] = "approved"
+            decision["judge"] = "Intentional clean beat with no overlay."
+            decision["cleanBeat"] = True
+            scene_decisions.append(decision)
+            log.info(
+                "visual_director scene_done: index=%d status=%s asset=%s judge=%r",
+                scene_index,
+                decision["status"],
+                "",
+                decision.get("judge") or "",
+            )
+            continue
+        if active_scene_indices is not None and scene_index not in active_scene_indices:
+            if _requires_visual_asset(scene, directive) or (
+                scene_engine_mode == "fast" and bool(directive.get("shouldOverlay", True))
+            ):
+                decision["status"] = "pending"
+                decision["judge"] = f"Deferred by auto-source budget; this scene still needs a visual pass beyond the top {max_imports} scenes."
+            else:
+                decision["status"] = "approved"
+                decision["judge"] = f"Budget kept this optional overlay clean; reserved deep sourcing for top {max_imports} scenes."
+                decision["cleanBeat"] = True
+                decision["budgetDeferred"] = True
+            scene_decisions.append(decision)
+            log.info("visual_director scene_skip_budget: index=%d status=%s", scene_index, decision["status"])
+            continue
+
+        picked_asset: dict[str, Any] | None = None
+        if directive.get("strategy") == "existing_asset":
+            picked_asset = _pick_existing_asset(uploaded_assets, used_asset_ids)
+            if picked_asset:
+                decision["status"] = "approved"
+                decision["judge"] = "Reused an uploaded asset."
+        elif directive.get("strategy") == "generated_data_visual":
+            try:
+                picked_asset = generate_data_visual_image(
+                    title=str(scene.get("line") or ""),
+                    subtitle=str(scene.get("visual") or ""),
+                    accent=str(scene.get("purpose") or "DATA VISUAL"),
+                    scene_type=str(directive.get("sceneType") or "proof"),
+                )
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "static"
+                directive["dataVisualKind"] = str(picked_asset.get("visualKind") or "")
+                gen_mode = str(picked_asset.get("generationMode") or "deterministic")
+                if "ai_full" in gen_mode:
+                    decision["sourceUrl"] = "generated:ai_data_visual"
+                    picked_asset["sourceUrl"] = "generated:ai_data_visual"
+                    decision["judge"] = f"Generated AI data visual ({gen_mode})."
+                else:
+                    decision["sourceUrl"] = "generated:deterministic_fallback"
+                    picked_asset["sourceUrl"] = "generated:deterministic_fallback"
+                    decision["judge"] = f"Deterministic fallback data visual ({gen_mode})."
+                    scene_type = str(directive.get("sceneType") or "").lower()
+                    if scene_engine_mode == "fast" or _is_hook_zone(scene_index) or _is_high_value_scene_type(scene_type):
+                        decision["status"] = "pending"
+                        decision["weakApproved"] = True
+                        decision["qualityFlags"] = ["deterministic_fallback_rejected"]
+                        decision["retryReason"] = "Deterministic fallback is not acceptable for fast mode, hook, or high-value scenes."
+                        picked_asset = None
+            except GeneratedVisualError as exc:
+                decision["judge"] = f"Data visual generation failed: {exc}"
+        elif directive.get("strategy") == "generated_ai_image":
+            try:
+                picked_asset = generate_ai_scene_image(
+                    title=str(scene.get("line") or ""),
+                    subtitle=str(scene.get("visual") or ""),
+                    accent=str(scene.get("purpose") or "VISUAL"),
+                    scene_type=str(directive.get("sceneType") or "concept"),
+                )
+                directive["placement"] = "top-card"
+                directive["motionTreatment"] = "gentle-push"
+                decision["sourceUrl"] = str(picked_asset.get("sourceUrl") or "generated:ai_image")
+                decision["judge"] = "Generated an AI scene image from the director prompt."
+            except GeneratedVisualError as exc:
+                decision["judge"] = f"AI image generation failed: {exc}"
+        elif directive.get("strategy") == "gif_search":
+            # ── gif_search: Tenor (if key available) → Pexels video fallback ──
+            gif_query = str(directive.get("query") or "")
+            try:
+                gif_results = search_gifs(gif_query, count=5)
+                search_leads.extend(gif_results)
+                decision["judge"] = f"GIF search returned {len(gif_results)} candidates."
+            except TenorError as exc:
+                gif_results = []
+                decision["judge"] = f"GIF search failed: {exc}"
+            # If Tenor/Giphy returned nothing, fall back to Pexels video for the same query
+            if not gif_results:
+                try:
+                    gif_results = search_videos(gif_query, count=5)
+                    search_leads.extend(gif_results)
+                    decision["judge"] = f"gif_search fallback to Pexels video: {len(gif_results)} candidates."
+                except PexelsError:
+                    gif_results = []
+            if gif_results:
+                try:
+                    pick = _pick_candidate(scene, directive, gif_results)
+                except Exception:
+                    pick = {"pickIndex": 0, "reason": "Fell back to the top GIF candidate after picker error."}
+                pick_index = int(pick.get("pickIndex", -1))
+                if 0 <= pick_index < len(gif_results):
+                    picked_metadata = gif_results[pick_index]
+                    decision["reason"] = str(pick.get("reason") or decision["reason"])
+                    provider = str(picked_metadata.get("provider") or "")
+                    try:
+                        if provider == "tenor":
+                            picked_asset = download_tenor_asset(str(picked_metadata.get("url") or ""))
+                        else:
+                            picked_asset = download_pexels_asset(str(picked_metadata.get("url") or ""))
+                        if picked_asset:
+                            ok, judge_reason = _asset_passes_basic_judge(picked_asset, directive)
+                            decision["judge"] = judge_reason
+                            if not ok:
+                                picked_asset = None
+                            else:
+                                decision["sourceUrl"] = str(picked_metadata.get("url") or "")
+                    except (TenorError, PexelsError) as exc:
+                        decision["judge"] = f"GIF download failed: {exc}"
+            if picked_asset is None:
+                # Final fallback: Pexels photo
+                try:
+                    photo_results = search_photos(gif_query, count=3)
+                    if photo_results:
+                        picked_asset = download_pexels_asset(str(photo_results[0].get("url") or ""))
+                        decision["judge"] = "gif_search final fallback: Pexels photo."
+                        decision["sourceUrl"] = str(photo_results[0].get("url") or "")
+                except PexelsError:
+                    pass
+        if picked_asset is None and directive.get("strategy") != "skip":
+            if picked_asset is None and _should_prefer_evidence_composite(directive, scene):
+                try:
+                    picked_asset = _try_evidence_composite(scene, directive)
+                    if picked_asset:
+                        directive["strategy"] = "evidence_composite"
+                        directive["compositeVariant"] = str(picked_asset.get("compositeVariant") or "composite")
+                        directive["placement"] = "top-card"
+                        directive["motionTreatment"] = "static"
+                        decision["judge"] = "Preferred a composite built from multiple real proof pages."
+                        decision["sourceUrl"] = str(picked_asset.get("sourceUrl") or "")
+                except GeneratedVisualError as exc:
+                    decision["judge"] = f"Evidence composite failed: {exc}"
+
+            attempts = build_retrieval_attempts(
+                scene,
+                directive,
+                topic=topic,
+                default_provider=search_provider,
+                default_search_mode=search_mode,
+            )
+            for attempt in attempts:
+                if picked_asset:
+                    break
+                attempt_strategy = str(attempt.get("strategy") or "")
+                attempt_query = str(attempt.get("query") or "")
+                attempt_import_mode = str(attempt.get("importMode") or directive.get("importMode") or "image")
+
+                if attempt_strategy in {"webpage_capture", "webpage_clip"} and attempt_query.startswith(("http://", "https://")):
+                    try:
+                        direct_image = _is_direct_image_url(attempt_query)
+                        picked_asset = import_url_asset(
+                            url=attempt_query,
+                            mode="image" if direct_image else ("clip" if attempt_strategy == "webpage_clip" else "image"),
+                            device="desktop",
+                            force_browser=not direct_image,
+                        )
+                        if picked_asset:
+                            ok, judge_reason = _asset_passes_basic_judge(picked_asset, directive)
+                            decision["judge"] = judge_reason
+                            if ok:
+                                decision["sourceUrl"] = attempt_query
+                                decision["reason"] = str(decision.get("reason") or directive.get("reason") or "")
+                                break
+                            if judge_reason == "Expected moving material but got a still asset.":
+                                fallback_asset = _try_page_motion_fallback(
+                                    url=attempt_query,
+                                    directive=directive,
+                                    decision=decision,
+                                )
+                                if fallback_asset:
+                                    picked_asset = fallback_asset
+                                    decision["reason"] = str(decision.get("reason") or directive.get("reason") or "")
+                                    break
+                            picked_asset = None
+                    except (PageCaptureError, RemoteAssetError, ValueError):
+                        picked_asset = None
+                        decision["judge"] = f"Page capture failed for {attempt_query[:80]}"
+                    continue
+
+                candidates, judge_note = _search_candidates_for_attempt(
+                    attempt=attempt,
+                    default_provider=search_provider,
+                    default_search_mode=search_mode,
+                )
+                if judge_note:
+                    decision["judge"] = judge_note
+                if not candidates:
+                    continue
+                search_leads.extend(candidates)
+                ranked_candidates = rank_candidates_for_scene(
+                    scene,
+                    {**directive, **attempt},
+                    candidates,
+                    topic=topic,
+                    project_mode=project_mode,
+                    uploaded_assets=uploaded_assets,
+                )
+                candidate_attempts = ranked_candidates[:4] or [{"index": 0, "score": 0, "reasons": ["default candidate order"], "candidate": candidates[0]}]
+                for candidate_attempt in candidate_attempts:
+                    candidate_index = int(candidate_attempt.get("index", 0))
+                    if not (0 <= candidate_index < len(candidates)):
+                        continue
+                    if not bool(candidate_attempt.get("keep", True)):
+                        decision["judge"] = f"Rejected by scene-type ranking threshold ({int(candidate_attempt.get('score') or 0)}/{int(candidate_attempt.get('threshold') or 0)})."
+                        continue
+                    picked_metadata = candidates[candidate_index]
+                    try:
+                        pick = _pick_candidate(scene, {**directive, **attempt}, [picked_metadata])
+                    except Exception:
+                        pick = {"pickIndex": 0, "reason": "Fell back to ranked candidate."}
+                    ranked_reason = "; ".join(candidate_attempt.get("reasons") or []) or "ranked candidate"
+                    pick_reason = str(pick.get("reason") or ranked_reason or decision["reason"])
+                    allowed, gate_reason = _passes_candidate_quality_gate(
+                        candidate=picked_metadata,
+                        directive={**directive, **attempt},
+                        scene=scene,
+                        pick_reason=pick_reason,
+                    )
+                    if not allowed:
+                        decision["judge"] = gate_reason
+                        continue
+                    candidate_source_url = str(picked_metadata.get("url") or "")
+                    scene_type = str(directive.get("sceneType") or "")
+                    if _should_reject_for_low_diversity(
+                        source_url=candidate_source_url,
+                        scene_type=scene_type,
+                        scene_index=scene_index,
+                        previous_scene_host=previous_scene_host,
+                        host_counts=accepted_host_counts,
+                    ):
+                        decision["judge"] = "Rejected repetitive source; looking for a more diverse scene."
+                        continue
+                    provider = str(picked_metadata.get("provider") or "")
+                    try:
+                        if provider == "pexels":
+                            picked_asset = download_pexels_asset(str(picked_metadata.get("url") or ""))
+                        else:
+                            candidate_url = str(picked_metadata.get("url") or "")
+                            direct_image = _is_direct_image_url(candidate_url)
+                            force_browser = False if direct_image else _should_force_browser_capture(
+                                picked_metadata,
+                                scene_type=scene_type,
+                                strategy=attempt_strategy,
+                                import_mode=attempt_import_mode,
+                            )
+                            picked_asset = import_url_asset(
+                                url=candidate_url,
+                                mode="image" if direct_image else attempt_import_mode,
+                                device="desktop",
+                                force_browser=force_browser,
+                            )
+                    except (ValueError, PageCaptureError, RemoteAssetError, PexelsError):
+                        picked_asset = None
+                    if not picked_asset:
+                        continue
+                    ok, judge_reason = _asset_passes_basic_judge(picked_asset, {**directive, **attempt})
+                    decision["judge"] = judge_reason
+                    if not ok:
+                        if judge_reason == "Expected moving material but got a still asset.":
+                            motion_directive = {**directive, **attempt}
+                            fallback_asset = _try_page_motion_fallback(
+                                url=str(picked_metadata.get("url") or ""),
+                                directive=motion_directive,
+                                decision=decision,
+                            )
+                            if fallback_asset:
+                                picked_asset = fallback_asset
+                                directive["strategy"] = str(motion_directive.get("strategy") or directive.get("strategy") or "")
+                                directive["importMode"] = str(motion_directive.get("importMode") or directive.get("importMode") or "image")
+                                directive["motionTreatment"] = str(motion_directive.get("motionTreatment") or directive.get("motionTreatment") or "static")
+                                decision["reason"] = pick_reason
+                                decision["sourceUrl"] = str(picked_metadata.get("url") or "")
+                                directive["query"] = attempt_query
+                                break
+                        picked_asset = None
+                        continue
+                    decision["reason"] = pick_reason
+                    decision["sourceUrl"] = candidate_source_url
+                    directive["strategy"] = attempt_strategy or str(directive.get("strategy") or "")
+                    directive["query"] = attempt_query
+                    break
+
+            if picked_asset is None:
+                try:
+                    picked_asset = _try_evidence_composite(scene, directive)
+                    if picked_asset:
+                        directive["strategy"] = "evidence_composite"
+                        directive["compositeVariant"] = str(picked_asset.get("compositeVariant") or "composite")
+                        directive["placement"] = "top-card"
+                        directive["motionTreatment"] = "static"
+                        decision["judge"] = "Built a composite from multiple real proof pages."
+                        decision["sourceUrl"] = str(picked_asset.get("sourceUrl") or "")
+                except GeneratedVisualError as exc:
+                    decision["judge"] = f"Evidence composite failed: {exc}"
+
+            if picked_asset is None:
+                scene_type_for_fallback = str(directive.get("sceneType") or "").lower()
+                official_root_for_fallback = str(directive.get("officialProductRoot") or "").strip()
+                if not official_root_for_fallback:
+                    query_root = str(directive.get("query") or "").strip()
+                    if query_root.startswith(("http://", "https://")):
+                        official_root_for_fallback = query_root
+                if scene_type_for_fallback == "product_demo" and official_root_for_fallback and not _is_hook_zone(scene_index):
+                    try:
+                        product_name = urlparse(official_root_for_fallback).netloc.replace("www.", "")
+                        picked_asset = generate_ai_scene_image(
+                            title=str(scene.get("line") or ""),
+                            subtitle=(
+                                f"Create a clean product UI cutaway for {product_name}. "
+                                f"Show a modern coding interview assistant interface with problem-solving steps, edge cases, "
+                                f"and a subtle call-to-action. Do not use fake browser chrome or random stock-photo pages."
+                            ),
+                            accent=str(scene.get("purpose") or "PRODUCT DEMO"),
+                            scene_type="product_demo",
+                        )
+                        directive["strategy"] = "generated_ai_image"
+                        directive["placement"] = "top-card"
+                        directive["motionTreatment"] = "gentle-push"
+                        decision["sourceUrl"] = "generated:product_demo_fallback"
+                        decision["judge"] = "Generated AI product-demo fallback after official page capture/search failed."
+                    except GeneratedVisualError as exc:
+                        decision["judge"] = f"AI product fallback failed: {exc}"
+                if picked_asset is None and scene_type_for_fallback == "cta" and official_root_for_fallback:
+                    try:
+                        screenshot_asset = import_url_asset(
+                            url=official_root_for_fallback,
+                            mode="image",
+                            device="desktop",
+                            force_browser=True,
+                        )
+                        if screenshot_asset:
+                            ok, judge_reason = _asset_passes_basic_judge(screenshot_asset, directive)
+                            decision["judge"] = judge_reason
+                            if ok:
+                                picked_asset = screenshot_asset
+                                directive["strategy"] = "webpage_capture"
+                                directive["placement"] = "top-card"
+                                directive["motionTreatment"] = "static"
+                                decision["sourceUrl"] = official_root_for_fallback
+                    except (ValueError, PageCaptureError, RemoteAssetError):
+                        pass
+                if picked_asset is None and scene_type_for_fallback != "cta" and _should_try_ai_image(scene, directive):
+                    try:
+                        picked_asset = generate_ai_scene_image(
+                            title=str(scene.get("line") or ""),
+                            subtitle=str(scene.get("visual") or ""),
+                            accent=str(scene.get("purpose") or "VISUAL"),
+                            scene_type=str(directive.get("sceneType") or "concept"),
+                        )
+                        directive["strategy"] = "generated_ai_image"
+                        directive["placement"] = "top-card"
+                        directive["motionTreatment"] = "gentle-push"
+                        decision["judge"] = "Generated an AI fallback image."
+                    except GeneratedVisualError as exc:
+                        decision["judge"] = f"AI image fallback failed: {exc}"
+                if picked_asset is None and _should_use_generated_visual(scene, directive):
+                    try:
+                        picked_asset = generate_motion_concept_clip(
+                            title=str(scene.get("line") or ""),
+                            subtitle=str(scene.get("visual") or ""),
+                            accent=str(scene.get("purpose") or "VISUAL"),
+                        )
+                        directive["placement"] = "top-card"
+                        directive["motionTreatment"] = "graphic-motion"
+                        decision["judge"] = "Generated a fallback motion concept clip."
+                    except GeneratedVisualError as exc:
+                        decision["status"] = "unresolved"
+                        decision["judge"] = str(exc)
+                if picked_asset is None:
+                    decision["status"] = "empty"
+                    if not decision.get("judge"):
+                        decision["judge"] = "No strong asset found; left scene without overlay."
+
+        if picked_asset:
+            asset_id = str(picked_asset.get("id") or "")
+            if asset_id:
+                used_asset_ids.add(asset_id)
+            decision_source = str(decision.get("sourceUrl") or picked_asset.get("sourceUrl") or "")
+            resolved_strategy = _resolved_strategy_from_asset(
+                directive,
+                picked_asset,
+                decision_source=decision_source,
+            )
+            directive["resolvedStrategy"] = resolved_strategy
+            if resolved_strategy and resolved_strategy != str(directive.get("strategy") or "").lower():
+                directive["strategy"] = resolved_strategy
+                import_mode, placement_hint, motion_hint = _fast_mode_defaults_for_strategy(resolved_strategy, directive)
+                directive["importMode"] = import_mode
+                directive["motionTreatment"] = motion_hint
+                if not str(directive.get("placement") or "").strip():
+                    directive["placement"] = placement_hint
+            decision["resolvedStrategy"] = resolved_strategy
+            host = _source_host(decision_source)
+            if host:
+                accepted_host_counts[host] = int(accepted_host_counts.get(host) or 0) + 1
+                previous_scene_host = host
+            picked_asset["suggestedSceneIndex"] = scene_index
+            strategy = str(directive.get("strategy") or "")
+            placement = str(directive.get("placement") or "top-card")
+            # Override placement based on actual file dimensions
+            placement = suggest_placement(picked_asset, ad_enabled=bool((plan.get("bridge") or {}).get("enabled")), scene=scenes[scene_index] if scene_index < len(scenes) else None)
+            picked_asset["directorPlacement"] = placement
+            picked_asset["motionTreatment"] = str(directive.get("motionTreatment") or "gentle-push")
+            picked_asset["directorStrategy"] = strategy
+            picked_asset["directorReason"] = str(decision.get("reason") or "")
+            picked_asset["directorJudge"] = str(decision.get("judge") or "")
+            imported_assets.append(picked_asset)
+            decision["status"] = "approved"
+            decision["selectedAssetId"] = asset_id
+            decision["selectedLabel"] = str(picked_asset.get("filename") or "")
+
+        scene_decisions.append(decision)
+        log.info(
+            "visual_director scene_done: index=%d status=%s asset=%s judge=%r",
+            scene_index,
+            str(decision.get("status") or ""),
+            str(decision.get("selectedAssetId") or ""),
+            str(decision.get("judge") or "")[:180],
+        )
+
+    qa_summary = _video_level_qa(
+        scene_decisions=scene_decisions,
+        imported_assets=imported_assets,
+        total_scenes=len(scenes),
+    )
+
+    # ── Review Director: Claude reviews the full cut and fixes weak scenes ──
+    if scene_engine_mode == "fast":
+        fixes = _review_director(
+            scene_decisions=scene_decisions,
+            scenes=scenes,
+            topic=topic,
+            project_mode=project_mode,
+        )
+        if fixes:
+            log.info("review_director returned %d fix(es), re-executing", len(fixes))
+            fix_indices = {int(f.get("sceneIndex", -1)) for f in fixes}
+            fix_map = {int(f.get("sceneIndex", -1)): f for f in fixes}
+            # Update directives for fixed scenes
+            for fix_index, fix in fix_map.items():
+                if fix_index < 0 or fix_index >= len(directives):
+                    continue
+                original_decision = next((d for d in scene_decisions if d.get("sceneIndex") == fix_index), None)
+                if not original_decision:
+                    continue
+                status = str(original_decision.get("status") or "")
+                has_asset = bool(original_decision.get("selectedAssetId"))
+                is_fallback = "deterministic_fallback" in str(original_decision.get("sourceUrl") or "")
+                if status == "approved" and has_asset and not is_fallback:
+                    fix_indices.discard(fix_index)
+                    continue
+                new_strategy = str(fix.get("strategy") or "").lower()
+                new_query = str(fix.get("query") or "").strip()
+                if not new_strategy or not new_query:
+                    fix_indices.discard(fix_index)
+                    continue
+                d = directives[fix_index]
+                d["strategy"] = new_strategy
+                d["query"] = _sanitize_fast_mode_query(new_strategy, new_query, scenes[fix_index], topic)
+                im, pl, mo = _fast_mode_defaults_for_strategy(new_strategy, d)
+                d["importMode"] = im
+                d["placement"] = pl
+                d["motionTreatment"] = mo
+                d["searchMode"] = "none" if new_strategy in {"generated_ai_image", "generated_data_visual", "skip"} else ("web-first" if new_strategy in {"webpage_capture", "webpage_clip", "gpt_search"} else "image-first")
+
+            # Second pass: re-execute only the fixed scenes through the same loop
+            if fix_indices:
+                for scene_index, scene in enumerate(scenes):
+                    if scene_index not in fix_indices:
+                        continue
+                    directive = directives[scene_index]
+                    decision = {
+                        "sceneIndex": scene_index,
+                        "directive": directive,
+                        "status": "pending",
+                        "selectedAssetId": "",
+                        "selectedLabel": "",
+                        "judge": "",
+                        "reason": "Review director retry",
+                        "sourceUrl": "",
+                    }
+                    log.info(
+                        "review_director re-execute: index=%d strategy=%s query=%r",
+                        scene_index, directive.get("strategy"), str(directive.get("query") or "")[:80],
+                    )
+                    picked_asset = None
+                    # ── Execute the strategy (same logic as main loop) ──
+                    if directive.get("strategy") == "gif_search":
+                        gif_query = str(directive.get("query") or "")
+                        try:
+                            gif_results = search_gifs(gif_query, count=5)
+                        except TenorError:
+                            gif_results = []
+                        if not gif_results:
+                            try:
+                                gif_results = search_videos(gif_query, count=5)
+                            except PexelsError:
+                                gif_results = []
+                        if gif_results:
+                            try:
+                                pick = _pick_candidate(scene, directive, gif_results)
+                            except Exception:
+                                pick = {"pickIndex": 0, "reason": "Fallback to top candidate."}
+                            pick_index = int(pick.get("pickIndex", -1))
+                            if 0 <= pick_index < len(gif_results):
+                                picked_metadata = gif_results[pick_index]
+                                provider = str(picked_metadata.get("provider") or "")
+                                try:
+                                    if provider == "tenor":
+                                        picked_asset = download_tenor_asset(str(picked_metadata.get("url") or ""))
+                                    else:
+                                        picked_asset = download_pexels_asset(str(picked_metadata.get("url") or ""))
+                                    if picked_asset:
+                                        ok, judge_reason = _asset_passes_basic_judge(picked_asset, directive)
+                                        decision["judge"] = judge_reason
+                                        if not ok:
+                                            picked_asset = None
+                                        else:
+                                            decision["sourceUrl"] = str(picked_metadata.get("url") or "")
+                                except (TenorError, PexelsError):
+                                    pass
+                    elif directive.get("strategy") in {"pexels_photo", "pexels_video"}:
+                        query = str(directive.get("query") or "")
+                        try:
+                            if directive["strategy"] == "pexels_photo":
+                                results = search_photos(query, count=5)
+                            else:
+                                results = search_videos(query, count=5)
+                            if results:
+                                picked_asset = download_pexels_asset(str(results[0].get("url") or ""))
+                                decision["sourceUrl"] = str(results[0].get("url") or "")
+                                decision["judge"] = "Review director pexels result."
+                        except PexelsError:
+                            pass
+                    elif directive.get("strategy") == "generated_ai_image":
+                        try:
+                            picked_asset = generate_ai_scene_image(
+                                title=str(scene.get("line") or ""),
+                                subtitle=str(directive.get("query") or scene.get("visual") or ""),
+                                accent=str(scene.get("purpose") or "VISUAL"),
+                                scene_type=str(directive.get("sceneType") or "concept"),
+                            )
+                            decision["sourceUrl"] = "generated:ai_image"
+                            decision["judge"] = "Review director generated AI image."
+                        except GeneratedVisualError:
+                            pass
+                    elif directive.get("strategy") in {"brave_image_search", "serpapi_bing_images", "gpt_search"}:
+                        try:
+                            results = _search_candidates_for_attempt(
+                                attempt={"provider": directive["strategy"], "query": str(directive.get("query") or ""), "searchMode": str(directive.get("searchMode") or "image-first")},
+                                default_provider=str(directive.get("strategy") or "gpt_search"),
+                                default_search_mode="image-first",
+                            )
+                            if results:
+                                try:
+                                    pick = _pick_candidate(scene, directive, results)
+                                except Exception:
+                                    pick = {"pickIndex": 0, "reason": "Fallback."}
+                                pick_index = int(pick.get("pickIndex", -1))
+                                if 0 <= pick_index < len(results):
+                                    picked_metadata = results[pick_index]
+                                    picked_asset = download_pexels_asset(str(picked_metadata.get("url") or ""))
+                                    if picked_asset:
+                                        decision["sourceUrl"] = str(picked_metadata.get("url") or "")
+                                        decision["judge"] = "Review director search result."
+                        except Exception:
+                            pass
+
+                    if picked_asset:
+                        asset_id = str(picked_asset.get("assetId") or f"fix_{uuid.uuid4().hex[:8]}")
+                        used_asset_ids.add(asset_id)
+                        picked_asset["suggestedSceneIndex"] = scene_index
+                        picked_asset["directorPlacement"] = str(directive.get("placement") or "top-card")
+                        picked_asset["motionTreatment"] = str(directive.get("motionTreatment") or "gentle-push")
+                        picked_asset["directorStrategy"] = str(directive.get("strategy") or "")
+                        picked_asset["directorJudge"] = "Fixed by review director."
+                        imported_assets.append(picked_asset)
+                        decision["status"] = "approved"
+                        decision["selectedAssetId"] = asset_id
+                        decision["selectedLabel"] = str(picked_asset.get("filename") or "")
+                        decision["judge"] = "Fixed by review director."
+                        # Replace old decision
+                        for i, d in enumerate(scene_decisions):
+                            if d.get("sceneIndex") == scene_index:
+                                scene_decisions[i] = decision
+                                break
+                        log.info("review_director fixed: index=%d asset=%s", scene_index, asset_id)
+                    else:
+                        log.info("review_director fix failed: index=%d", scene_index)
+
+                # Re-run QA after fixes
+                qa_summary = _video_level_qa(
+                    scene_decisions=scene_decisions,
+                    imported_assets=imported_assets,
+                    total_scenes=len(scenes),
+                )
+
+    for item in scene_decisions:
+        scene_index = int(item.get("sceneIndex") or -1)
+        scene = scenes[scene_index] if 0 <= scene_index < len(scenes) else {}
+        directive = dict(item.get("directive") or {})
+        item["executionDebug"] = _scene_execution_debug(
+            scene=scene,
+            directive=directive,
+            decision=item,
+        )
+
+    if progress_callback:
+        try:
+            progress_callback({
+                "stage": "qa",
+                "message": "Visual director is running final QA and review.",
+                "current": len(scenes),
+                "total": len(scenes),
+            })
+        except Exception:
+            pass
+
+    # Flag weak scenes with suggested retry strategies for the frontend
+    retry_suggestions: list[dict[str, Any]] = []
+    for decision in scene_decisions:
+        status = str(decision.get("status") or "")
+        directive = dict(decision.get("directive") or {})
+        old_strategy = str(directive.get("strategy") or "")
+        source_url = str(decision.get("sourceUrl") or "")
+
+        needs_retry = False
+        reason = ""
+        if status in {"pending", "empty", "unresolved"}:
+            needs_retry = True
+            reason = f"Scene is {status}"
+        elif status == "approved" and "deterministic_fallback" in source_url:
+            needs_retry = True
+            reason = "Approved but using deterministic fallback visual"
+        elif status == "approved" and old_strategy == "generated_data_visual" and "ai_full" not in str(decision.get("judge") or ""):
+            needs_retry = True
+            reason = "Approved but AI generation may have failed silently"
+
+        if not needs_retry:
+            continue
+
+        # Prefer LLM-provided fallback over hardcoded rules
+        directive = dict(decision.get("directive") or {})
+        suggested = str(directive.get("fallbackStrategy") or "").lower()
+        if not suggested or suggested == old_strategy:
+            suggested = "gif_search"
+        retry_suggestions.append({
+            "sceneIndex": int(decision.get("sceneIndex") or 0),
+            "currentStrategy": old_strategy,
+            "suggestedRetryStrategy": suggested,
+            "suggestedRetryQuery": str(directive.get("fallbackQuery") or ""),
+            "status": status,
+            "reason": reason,
+        })
+    if retry_suggestions:
+        qa_summary["retrySuggestions"] = retry_suggestions
+        qa_summary["issues"].append(f"{len(retry_suggestions)} scene(s) could benefit from retry with alternative strategy.")
+
+    VISUAL_DIRECTOR_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = VISUAL_DIRECTOR_DIR / f"director_{uuid.uuid4().hex[:8]}.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "topic": topic,
+                "projectMode": project_mode,
+                "sceneEngineMode": scene_engine_mode,
+                "sceneDecisions": scene_decisions,
+                "importedAssets": imported_assets,
+                "qaSummary": qa_summary,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    log.info(
+        "visual_director complete: report=%s approved=%d imported=%d qa=%s",
+        report_path,
+        sum(1 for item in scene_decisions if item.get("status") == "approved"),
+        len(imported_assets),
+        qa_summary.get("score"),
+    )
+    return {
+        "sceneDecisions": scene_decisions,
+        "importedAssets": imported_assets,
+        "reportPath": str(report_path),
+        "searchLeads": search_leads,
+        "qaSummary": qa_summary,
+        "sceneEngineMode": scene_engine_mode,
+    }

@@ -24,7 +24,7 @@ const ACRONYM_PRONUNCIATIONS = new Map<string, string>([
   ["DSA", "data structures and algorithms"],
   ["CS", "computer science"],
   ["LLM", "L L M"],
-  ["AI", "A I"],
+  ["AI", "A.I."],
 ]);
 
 function stripJunkTokens(text: string): string {
@@ -37,9 +37,14 @@ function stripJunkTokens(text: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/[—–]/g, ", ")
+    .replace(/\b(\d+)\.\s+(\d+)\b/g, "$1.$2")
     .replace(/([a-z])\.([A-Z])/g, "$1. $2")
     .replace(/([a-z])\.([a-z])/g, "$1. $2")
-    .replace(/([.!?])(?=\S)/g, "$1 ")
+    .replace(/([.!?])(?=\S)/g, (match, punctuation: string, offset: number, source: string) =>
+      /\d/.test(source[offset - 1] ?? "") && /\d/.test(source[offset + 1] ?? "")
+        ? punctuation
+        : `${match} `,
+    )
     .replace(/[#*@]/g, " ")
     .replace(/&/g, " and ")
     .replace(/(?<=\d),(?=\d)/g, "")
@@ -154,6 +159,13 @@ function expandCaptionTokenForSpeech(token: string, changes: string[]): string[]
   if (numericSlash) {
     addChange(changes, "expanded slash number");
     return withSuffix([numericSlash[1], "out", "of", numericSlash[2]], suffix);
+  }
+
+  const decimal = core.match(/^(\d+)\.(\d+)$/);
+  if (decimal) {
+    addChange(changes, "expanded decimal");
+    const decimalWords = decimal[2].split("").map((digit) => (digit === "0" ? "oh" : digit));
+    return withSuffix([decimal[1], "point", ...decimalWords], suffix);
   }
 
   const level = core.match(/^L(\d+)$/i);

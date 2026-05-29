@@ -5,15 +5,21 @@ import { promisify } from "node:util";
 import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
-import { getCompanyConfig } from "@/config/brand";
+import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { openaiVisionStructuredOutput } from "@/lib/openai";
 import { repairFrameCaptionTimelines } from "@/lib/toFrameSegments";
 import {
+  GENERATED_BACKGROUNDS_DIR,
   GENERATED_DIR,
+  generatedAssetUrl,
   getGeneratedPropsPath,
   getGeneratedRenderPath,
   resolveGeneratedPath,
+  type RenderOutputScope,
 } from "@/lib/generatedPaths";
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
+import { OPENING_FRAME_ASSET_PARTS } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
   type MainCompositionInputProps,
@@ -27,20 +33,88 @@ export const maxDuration = 600;
 
 const ENTRY_POINT = path.join(process.cwd(), "remotion", "index.ts");
 const COMPOSITION_ID = "Main";
-const RENDER_CONCURRENCY = Math.max(1, Math.min(4, os.cpus().length - 1));
+const CPU_COUNT = os.cpus().length;
+const DEFAULT_RENDER_CONCURRENCY = Math.max(1, Math.min(8, CPU_COUNT - 1));
+const RENDER_CONCURRENCY = Math.max(
+  1,
+  Math.min(
+    CPU_COUNT,
+    Number(process.env.REMOTION_RENDER_CONCURRENCY ?? DEFAULT_RENDER_CONCURRENCY) || DEFAULT_RENDER_CONCURRENCY,
+  ),
+);
 const DRAFT_RENDER_SCALE = 0.85;
 const DRAFT_RENDER_CRF = 25;
 const FINAL_RENDER_CRF = 20;
 const MIN_ACCEPTABLE_RENDER_FPS = 29.5;
+const RENDER_LOCK_STALE_MS = 20 * 60 * 1000;
+const DISABLED_RENDER_BACKGROUND_IDS = new Set(["background-015"]);
+const PREFERRED_RENDER_BACKGROUND_IDS = [
+  "background-032",
+  "background-033",
+  "background-020",
+  "background-024",
+  "background-030",
+  "background-043",
+  "background-018",
+  "background-019",
+  "background-022",
+];
 const execFileAsync = promisify(execFile);
+
+type RenderFrameQa = {
+  qaScore: number;
+  bestCoverFrameId?: string;
+  bestCoverTimestampSec?: number;
+  issues: string[];
+  notes: string;
+  sampledFrames: Array<{
+    frameId: string;
+    timestampSec: number;
+    url?: string;
+  }>;
+};
 
 type G = typeof globalThis & {
   __remotionBundleUrl?: string;
   __remotionBundleKey?: string;
   __remotionIsRendering?: boolean;
+  __remotionRenderStartedAt?: number;
 };
 
 const g = globalThis as G;
+
+type RenderRequestBody = {
+  companyId?: unknown;
+  variantId?: unknown;
+  quality?: "draft" | "final";
+  smoke?: unknown;
+  scope?: unknown;
+  outputScope?: unknown;
+  title?: unknown;
+  keyword?: unknown;
+  script?: unknown;
+  caption?: unknown;
+  dmTemplate?: unknown;
+  sourceUrl?: unknown;
+};
+
+function isBundlerServiceFailure(message: string): boolean {
+  return (
+    /esbuild/i.test(message) ||
+    /module build failed/i.test(message) ||
+    /service (was stopped|is no longer running)/i.test(message)
+  );
+}
+
+function parseRenderScope(
+  body: Pick<RenderRequestBody, "smoke" | "scope" | "outputScope">,
+): RenderOutputScope {
+  return body.smoke === true ||
+    body.scope === "smoke" ||
+    body.outputScope === "smoke"
+    ? "smoke"
+    : "production";
+}
 
 function encodeSse(event: string, data: unknown): Uint8Array {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -82,6 +156,206 @@ async function probeVideoFps(filePath: string): Promise<number | null> {
   }
 }
 
+async function probeVideoDuration(filePath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      filePath,
+    ]);
+    const parsed = Number(stdout.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderPublicUrl(filePath: string): string | undefined {
+  const relative = path.relative(GENERATED_DIR, filePath);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    return undefined;
+  }
+  return `/generated/${relative.split(path.sep).map((part) => encodeURIComponent(part)).join("/")}`;
+}
+
+async function extractStillFrame(params: {
+  inputPath: string;
+  outputPath: string;
+  timestampSec: number;
+}): Promise<void> {
+  await mkdir(path.dirname(params.outputPath), { recursive: true });
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-ss",
+    String(Math.max(0, params.timestampSec)),
+    "-i",
+    params.inputPath,
+    "-frames:v",
+    "1",
+    "-q:v",
+    "2",
+    params.outputPath,
+  ]);
+}
+
+function sampleRenderTimestamps(durationSec: number): number[] {
+  const safeDuration = Math.max(0.5, durationSec);
+  return Array.from(new Set([
+    0.4,
+    1.2,
+    2.5,
+    Math.min(5, safeDuration * 0.08),
+    safeDuration * 0.25,
+    safeDuration * 0.5,
+    safeDuration * 0.75,
+    Math.max(0.4, safeDuration - 1),
+  ].map((value) => Math.round(Math.min(Math.max(0.2, value), Math.max(0.2, safeDuration - 0.2)) * 10) / 10)));
+}
+
+async function frameDataUrl(filePath: string): Promise<string> {
+  const bytes = await readFile(filePath);
+  return `data:image/jpeg;base64,${bytes.toString("base64")}`;
+}
+
+async function analyzeRenderedFrames(params: {
+  outputPath: string;
+  companyId: string;
+  variantId: string;
+  durationSec: number | null;
+}): Promise<{ qa: RenderFrameQa; posterUrl?: string }> {
+  const durationSec = params.durationSec ?? 90;
+  const scopedName = path.basename(params.outputPath, ".mp4");
+  const renderDir = path.dirname(params.outputPath);
+  const frameDir = path.join(renderDir, `${scopedName}-frames`);
+  const timestamps = sampleRenderTimestamps(durationSec);
+  const frames: RenderFrameQa["sampledFrames"] = [];
+
+  for (let index = 0; index < timestamps.length; index++) {
+    const timestampSec = timestamps[index];
+    const frameId = `frame-${String(index + 1).padStart(2, "0")}`;
+    const frameFile = `${frameId}-${Math.round(timestampSec * 1000)}.jpg`;
+    const outputPath = path.join(frameDir, frameFile);
+    try {
+      await extractStillFrame({ inputPath: params.outputPath, outputPath, timestampSec });
+      frames.push({
+        frameId,
+        timestampSec,
+        url: renderPublicUrl(outputPath),
+      });
+    } catch (error) {
+      console.warn(
+        `[render] frame extraction skipped at ${timestampSec}s: ${
+          error instanceof Error ? error.message.split("\n")[0] : String(error)
+        }`,
+      );
+    }
+  }
+
+  if (frames.length === 0) {
+    return {
+      qa: {
+        qaScore: 50,
+        issues: ["Could not extract render QA frames."],
+        notes: "Render completed, but frame QA could not sample stills.",
+        sampledFrames: [],
+      },
+    };
+  }
+
+  const posterPath = path.join(renderDir, `${scopedName}-poster.jpg`);
+  const openingFrame = frames.find((frame) => frame.timestampSec <= 2.5) ?? frames[0];
+  const openingFramePath = path.join(frameDir, `${openingFrame.frameId}-${Math.round(openingFrame.timestampSec * 1000)}.jpg`);
+
+  if (!process.env.OPENAI_API_KEY) {
+    await copyFile(openingFramePath, posterPath);
+    return {
+      posterUrl: renderPublicUrl(posterPath),
+      qa: {
+        qaScore: 70,
+        bestCoverFrameId: openingFrame.frameId,
+        bestCoverTimestampSec: openingFrame.timestampSec,
+        issues: [],
+        notes: "Frame QA used heuristic cover selection because OPENAI_API_KEY is unavailable.",
+        sampledFrames: frames,
+      },
+    };
+  }
+
+  try {
+    const result = await openaiVisionStructuredOutput<{
+      qaScore: number;
+      bestCoverFrameId: string;
+      issues: string[];
+      notes: string;
+    }>({
+      frames: await Promise.all(
+        frames.map(async (frame) => ({
+          frameId: frame.frameId,
+          timestampSec: frame.timestampSec,
+          dataUrl: await frameDataUrl(path.join(frameDir, `${frame.frameId}-${Math.round(frame.timestampSec * 1000)}.jpg`)),
+        })),
+      ),
+      prompt: [
+        "Review these sampled frames from a vertical short-form video render.",
+        "Choose the best cover frame and flag visible quality problems.",
+        "qaScore must be an integer from 0 to 100, where 90 is excellent, 70 is publishable, and 50 is weak.",
+        "Score harshly for blank frames, unreadable captions, captions covering faces or B-roll, tiny/irrelevant B-roll, broken media, or visually boring first frames.",
+        "Do not penalize visible Minecraft parkour background just because a half of the frame is background; the background is part of the format unless it is blank, frozen, or visually dead.",
+        "Prefer a cover frame from the first 3 seconds if it is visually strong. It should make someone stop scrolling.",
+        "Return concise issues only when actionable.",
+      ].join("\n"),
+      schemaName: "render_frame_qa",
+      maxOutputTokens: 900,
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          qaScore: { type: "number" },
+          bestCoverFrameId: { type: "string" },
+          issues: { type: "array", items: { type: "string" }, maxItems: 6 },
+          notes: { type: "string" },
+        },
+        required: ["qaScore", "bestCoverFrameId", "issues", "notes"],
+      },
+    });
+    const winner = frames.find((frame) => frame.frameId === result.bestCoverFrameId) ?? openingFrame;
+    const rawQaScore = Number.isFinite(result.qaScore) ? result.qaScore : 0;
+    const normalizedQaScore = rawQaScore > 0 && rawQaScore <= 10 ? rawQaScore * 10 : rawQaScore;
+    await copyFile(
+      path.join(frameDir, `${winner.frameId}-${Math.round(winner.timestampSec * 1000)}.jpg`),
+      posterPath,
+    );
+    return {
+      posterUrl: renderPublicUrl(posterPath),
+      qa: {
+        qaScore: Math.max(0, Math.min(100, Math.round(normalizedQaScore))),
+        bestCoverFrameId: winner.frameId,
+        bestCoverTimestampSec: winner.timestampSec,
+        issues: result.issues.filter((issue) => typeof issue === "string").slice(0, 6),
+        notes: result.notes,
+        sampledFrames: frames,
+      },
+    };
+  } catch (error) {
+    await copyFile(openingFramePath, posterPath);
+    return {
+      posterUrl: renderPublicUrl(posterPath),
+      qa: {
+        qaScore: 70,
+        bestCoverFrameId: openingFrame.frameId,
+        bestCoverTimestampSec: openingFrame.timestampSec,
+        issues: ["Vision QA failed; using heuristic cover frame."],
+        notes: error instanceof Error ? error.message : String(error),
+        sampledFrames: frames,
+      },
+    };
+  }
+}
+
 async function loadInputProps(filePath: string): Promise<MainCompositionInputProps> {
   const raw = await readFile(filePath, "utf8");
   const props = JSON.parse(raw) as MainCompositionInputProps;
@@ -111,6 +385,120 @@ function normalizeInputPropsForCompany(
   };
 }
 
+function stableIndex(seed: string, length: number): number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % length;
+}
+
+async function repairDisabledRenderBackground(
+  props: MainCompositionInputProps,
+  variantId: string,
+): Promise<MainCompositionInputProps> {
+  if (!props.background || !DISABLED_RENDER_BACKGROUND_IDS.has(props.background.id)) {
+    return props;
+  }
+
+  let cachedFiles: string[];
+  try {
+    cachedFiles = await readdir(GENERATED_BACKGROUNDS_DIR);
+  } catch {
+    return {
+      ...props,
+      background: null,
+    };
+  }
+
+  const cachedIds = new Set(
+    cachedFiles
+      .filter((file) => /^background-[\w-]+\.mp4$/.test(file))
+      .map((file) => file.replace(/\.mp4$/, "")),
+  );
+  const options = PREFERRED_RENDER_BACKGROUND_IDS
+    .filter((id) => cachedIds.has(id) && !DISABLED_RENDER_BACKGROUND_IDS.has(id))
+    .map((id) => BACKGROUND_VIDEOS.find((background) => background.id === id))
+    .filter((background): background is NonNullable<typeof background> => Boolean(background));
+  if (options.length === 0) {
+    return {
+      ...props,
+      background: null,
+    };
+  }
+
+  const picked = options[stableIndex(`${variantId}:${props.background.id}`, options.length)];
+  const maxStartSec = Math.max(0, picked.durationSec - 120);
+  const startSec = maxStartSec > 12
+    ? 12 + (stableIndex(`${variantId}:${picked.id}:start`, 10_000) / 10_000) * (maxStartSec - 12)
+    : 0;
+  return {
+    ...props,
+    background: {
+      id: picked.id,
+      path: generatedAssetUrl("backgrounds", `${picked.id}.mp4`),
+      startSec,
+    },
+    visualStyle: props.visualStyle
+      ? {
+          ...props.visualStyle,
+          backgroundId: picked.id,
+          backgroundStartBucket: Math.floor(startSec / 10),
+          backgroundTags: picked.tags ?? [],
+        }
+      : props.visualStyle,
+  };
+}
+
+function normalizeBrollCaptionLayout(
+  props: MainCompositionInputProps,
+): MainCompositionInputProps {
+  let changed = false;
+  const segments = props.segments.map((segment) => {
+    const hasBroll = Boolean(segment.broll || segment.brolls?.length);
+    if (!hasBroll || segment.captionGroups.length === 0) {
+      return segment;
+    }
+
+    const captionGroups = segment.captionGroups.map((group) => {
+      const yPercent = group.layout.yPercent ?? 66;
+      const nextY = yPercent < 40 ? yPercent : 48;
+      const nextMaxWidth = Math.min(group.layout.maxWidth ?? 1040, 1040);
+      const nextFontSize = Math.min(164, Math.max(group.layout.fontSize, Math.round(group.layout.fontSize * 1.1)));
+      if (
+        nextY === yPercent &&
+        nextMaxWidth === group.layout.maxWidth &&
+        nextFontSize === group.layout.fontSize
+      ) {
+        return group;
+      }
+      changed = true;
+      return {
+        ...group,
+        layout: {
+          ...group.layout,
+          yPercent: nextY,
+          maxWidth: nextMaxWidth,
+          fontSize: nextFontSize,
+        },
+      };
+    });
+
+    return {
+      ...segment,
+      captionGroups,
+    };
+  });
+
+  return changed
+    ? {
+        ...props,
+        segments,
+      }
+    : props;
+}
+
 async function collectLatestMtimeMs(target: string): Promise<number> {
   const info = await stat(target);
   if (!info.isDirectory()) {
@@ -136,6 +524,7 @@ async function getRemotionBundleKey(): Promise<string> {
     path.join(process.cwd(), "config", "brand.ts"),
     path.join(process.cwd(), "config", "characters.ts"),
     path.join(process.cwd(), "lib", "types.ts"),
+    path.join(process.cwd(), "lib", "openingFrame.ts"),
   ];
   const mtimes = await Promise.all(watchedPaths.map((target) => collectLatestMtimeMs(target)));
   return mtimes.map((mtime) => Math.round(mtime)).join(":");
@@ -159,8 +548,10 @@ function collectReferencedGeneratedAssets(
   for (const segment of props.segments) {
     const audioParts = generatedUrlToParts(segment.audioUrl);
     if (audioParts) assets.push(audioParts);
-    const brollParts = generatedUrlToParts(segment.broll?.url);
-    if (brollParts) assets.push(brollParts);
+    for (const broll of segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : []) {
+      const brollParts = generatedUrlToParts(broll.url);
+      if (brollParts) assets.push(brollParts);
+    }
   }
   const backgroundParts = generatedUrlToParts(props.background?.path);
   if (backgroundParts) assets.push(backgroundParts);
@@ -192,13 +583,33 @@ function assetUrlToParts(url: string | undefined | null): string[] | null {
     .filter(Boolean);
 }
 
+const CHARACTER_ASSET_CANDIDATES = [
+  "peter.png",
+  "peter.webp",
+  "peter.jpg",
+  "peter.jpeg",
+  "stewie.png",
+  "stewie.webp",
+  "stewie.jpg",
+  "stewie.jpeg",
+];
+
+function isOptionalCharacterAssetParts(parts: string[]): boolean {
+  const filename = parts.at(-1)?.toLowerCase();
+  return Boolean(filename && CHARACTER_ASSET_CANDIDATES.includes(filename));
+}
+
 function collectReferencedPublicAssets(props: MainCompositionInputProps): string[][] {
-  const assets: string[][] = [["stewie.png"]];
-  assets.push([props.companyAssetFolder, "peter.png"]);
+  const assets: string[][] = [["stewie.png"], [...OPENING_FRAME_ASSET_PARTS]];
+  for (const filename of CHARACTER_ASSET_CANDIDATES) {
+    assets.push([filename], [props.companyAssetFolder, filename]);
+  }
 
   for (const segment of props.segments) {
-    const brollParts = assetUrlToParts(segment.broll?.url);
-    if (brollParts) assets.push(brollParts);
+    for (const broll of segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : []) {
+      const brollParts = assetUrlToParts(broll.url);
+      if (brollParts) assets.push(brollParts);
+    }
   }
 
   const seen = new Set<string>();
@@ -246,43 +657,30 @@ async function syncReferencedPublicAssets(
   for (const parts of collectReferencedPublicAssets(props)) {
     const source = path.join(srcAssetsDir, ...parts);
     const destination = path.join(dstAssetsDir, ...parts);
-    await stat(source);
+    try {
+      await stat(source);
+    } catch (error) {
+      if (isOptionalCharacterAssetParts(parts)) {
+        continue;
+      }
+      throw error;
+    }
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(source, destination);
   }
 }
 
 export async function POST(req: Request) {
-  let body: {
-    companyId?: unknown;
-    variantId?: unknown;
-    quality?: "draft" | "final";
-    title?: unknown;
-    keyword?: unknown;
-    script?: unknown;
-    caption?: unknown;
-    dmTemplate?: unknown;
-    sourceUrl?: unknown;
-  } = {};
+  let body: RenderRequestBody = {};
   try {
-    body = (await req.json()) as {
-      companyId?: unknown;
-      variantId?: unknown;
-      quality?: "draft" | "final";
-      title?: unknown;
-      keyword?: unknown;
-      script?: unknown;
-      caption?: unknown;
-      dmTemplate?: unknown;
-      sourceUrl?: unknown;
-    };
+    body = (await req.json()) as RenderRequestBody;
   } catch {
   }
 
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }
@@ -296,8 +694,9 @@ export async function POST(req: Request) {
   const variantId = body.variantId;
 
   const quality = body.quality === "draft" ? "draft" : "final";
+  const renderScope = parseRenderScope(body);
   const inputPropsPath = getGeneratedPropsPath(company.id, variantId);
-  const outputPath = getGeneratedRenderPath(company.id, variantId);
+  const outputPath = getGeneratedRenderPath(company.id, variantId, renderScope);
 
   try {
     await stat(inputPropsPath);
@@ -309,18 +708,53 @@ export async function POST(req: Request) {
   }
 
   if (g.__remotionIsRendering) {
-    return Response.json(
-      { error: "A render is already in progress." },
-      { status: 409 },
+    const lockAgeMs =
+      typeof g.__remotionRenderStartedAt === "number"
+        ? Date.now() - g.__remotionRenderStartedAt
+        : Number.POSITIVE_INFINITY;
+    if (lockAgeMs <= RENDER_LOCK_STALE_MS) {
+      return Response.json(
+        { error: "A render is already in progress." },
+        { status: 409 },
+      );
+    }
+    console.warn(
+      `[render] Clearing stale render lock after ${
+        Number.isFinite(lockAgeMs) ? Math.round(lockAgeMs / 1000) : "unknown"
+      }s.`,
     );
   }
 
   g.__remotionIsRendering = true;
+  g.__remotionRenderStartedAt = Date.now();
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (event: string, data: unknown) => {
-        controller.enqueue(encodeSse(event, data));
+      let closed = false;
+      req.signal.addEventListener("abort", () => {
+        closed = true;
+      });
+      const send = (event: string, data: unknown): boolean => {
+        if (closed) {
+          return false;
+        }
+        try {
+          controller.enqueue(encodeSse(event, data));
+          return true;
+        } catch {
+          closed = true;
+          return false;
+        }
+      };
+      const close = () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+        }
       };
 
       try {
@@ -330,8 +764,10 @@ export async function POST(req: Request) {
             `Generated props belong to ${rawInputProps.companyId}, not ${company.id}.`,
           );
         }
-        const inputProps = repairFrameCaptionTimelines(
-          normalizeInputPropsForCompany(rawInputProps, company),
+        const companyInputProps = normalizeInputPropsForCompany(rawInputProps, company);
+        const backgroundSafeProps = await repairDisabledRenderBackground(companyInputProps, variantId);
+        const inputProps = normalizeBrollCaptionLayout(
+          repairFrameCaptionTimelines(backgroundSafeProps),
         );
 
         const bundleKey = await getRemotionBundleKey();
@@ -374,6 +810,8 @@ export async function POST(req: Request) {
         });
 
         send("progress", { progress: 0.05, stage: "rendering" });
+        let lastRenderProgressBucket = -1;
+        let lastRenderProgressStage = "";
         await mkdir(path.dirname(outputPath), { recursive: true });
         await renderMedia({
           composition,
@@ -394,15 +832,35 @@ export async function POST(req: Request) {
           concurrency: RENDER_CONCURRENCY,
           timeoutInMilliseconds: 180_000,
           onProgress: ({ progress, stitchStage }) => {
+            const normalizedProgress = 0.05 + progress * 0.95;
+            const stage = stitchStage === "muxing" ? "muxing" : "rendering";
+            const progressBucket = Math.floor(normalizedProgress * 100);
+            if (
+              stage === lastRenderProgressStage &&
+              progressBucket < 100 &&
+              progressBucket < lastRenderProgressBucket + 3
+            ) {
+              return;
+            }
+            lastRenderProgressBucket = progressBucket;
+            lastRenderProgressStage = stage;
             send("progress", {
-              progress: 0.05 + progress * 0.95,
-              stage: stitchStage === "muxing" ? "muxing" : "rendering",
+              progress: normalizedProgress,
+              stage,
             });
           },
         });
 
         const { size } = await stat(outputPath);
         const fps = await probeVideoFps(outputPath);
+        const durationSec = await probeVideoDuration(outputPath);
+        send("progress", { progress: 0.98, stage: "frame QA" });
+        const frameQa = await analyzeRenderedFrames({
+          outputPath,
+          companyId: company.id,
+          variantId,
+          durationSec,
+        });
         const warnings =
           typeof fps === "number" && fps < MIN_ACCEPTABLE_RENDER_FPS
             ? [
@@ -412,15 +870,24 @@ export async function POST(req: Request) {
                 },
               ]
             : [];
-        recordCreativeUsage({
-          companyId: company.id,
-          variantId,
-          visualStyle: inputProps.visualStyle,
-        });
+        if (frameQa.qa.qaScore < 70) {
+          warnings.push({
+            code: "render_frame_qa_warning",
+            message: `Render frame QA score ${frameQa.qa.qaScore}: ${frameQa.qa.issues.slice(0, 2).join(" ") || frameQa.qa.notes}`,
+          });
+        }
+        if (renderScope === "production") {
+          recordCreativeUsage({
+            companyId: company.id,
+            variantId,
+            visualStyle: inputProps.visualStyle,
+          });
+        }
         const renderedAt = new Date().toISOString();
         const postText = await writeRenderedPostTextFile({
           companyId: company.id,
           variantId,
+          scope: renderScope,
           title: typeof body.title === "string" ? body.title : undefined,
           keyword: typeof body.keyword === "string" ? body.keyword : undefined,
           script: typeof body.script === "string" ? body.script : undefined,
@@ -429,24 +896,33 @@ export async function POST(req: Request) {
           sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
           renderedAt,
         });
+        const scopeQuery = renderScope === "smoke" ? "&scope=smoke" : "";
         send("done", {
           sizeBytes: size,
           fps,
           warnings,
+          posterUrl: frameQa.posterUrl,
+          renderFrameQa: frameQa.qa,
+          renderScope,
           visualStyle: inputProps.visualStyle,
           postTextUrl: `/api/render/file?companyId=${encodeURIComponent(
             company.id,
-          )}&variantId=${encodeURIComponent(variantId)}&format=text`,
+          )}&variantId=${encodeURIComponent(variantId)}&format=text${scopeQuery}`,
           videoFilename: postText.videoFilename,
           keyword: postText.keyword,
         });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : String(error);
+        if (isBundlerServiceFailure(message)) {
+          g.__remotionBundleUrl = undefined;
+          g.__remotionBundleKey = undefined;
+        }
         send("error", { message });
       } finally {
         g.__remotionIsRendering = false;
-        controller.close();
+        g.__remotionRenderStartedAt = undefined;
+        close();
       }
     },
   });

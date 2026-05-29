@@ -4,9 +4,31 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { CompanyId } from "@/config/brand";
-import { getGeneratedRenderPostTextPath } from "@/lib/generatedPaths";
+import {
+  getGeneratedRenderPostTextPath,
+  type RenderOutputScope,
+} from "@/lib/generatedPaths";
 
 const FALLBACK_KEYWORD = "VIDEO";
+const RESERVED_KEYWORDS = new Set([
+  "A",
+  "AN",
+  "AND",
+  "ARE",
+  "FOR",
+  "FROM",
+  "IN",
+  "IT",
+  "OF",
+  "ON",
+  "OR",
+  "THE",
+  "THIS",
+  "TO",
+  "WITH",
+  "YOU",
+  "YOUR",
+]);
 
 export type RenderPostTextInfo = {
   title?: string;
@@ -37,13 +59,16 @@ export function normalizeRenderKeyword(value: string | undefined | null): string
     .replace(/[^a-z0-9]+/gi, "")
     .toUpperCase();
   if (normalized.length < 2) return null;
-  return normalized.slice(0, 24);
+  const keyword = normalized.slice(0, 24);
+  if (RESERVED_KEYWORDS.has(keyword)) return null;
+  return keyword;
 }
 
 export function extractRenderKeyword(value: string | undefined | null): string | null {
   if (!value) return null;
   const patterns = [
     /\bcomment\s+([a-z0-9]{2,24})\s+below\b/i,
+    /\breply\s+["“]?([a-z0-9]{2,24})["”]?\b/i,
     /\bkeyword\s*:\s*([a-z0-9]{2,24})\b/i,
   ];
   for (const pattern of patterns) {
@@ -61,10 +86,10 @@ export function resolveRenderKeyword(input: {
   dmTemplate?: string | null;
 }): string | null {
   return (
-    normalizeRenderKeyword(input.keyword) ??
     extractRenderKeyword(input.script) ??
+    extractRenderKeyword(input.dmTemplate) ??
     extractRenderKeyword(input.caption) ??
-    extractRenderKeyword(input.dmTemplate)
+    normalizeRenderKeyword(input.keyword)
   );
 }
 
@@ -90,6 +115,7 @@ function section(title: string, value: string | undefined | null): string {
 export async function writeRenderedPostTextFile(input: {
   companyId: CompanyId;
   variantId: string;
+  scope?: RenderOutputScope;
   title?: string | null;
   keyword?: string | null;
   script?: string | null;
@@ -113,7 +139,11 @@ export async function writeRenderedPostTextFile(input: {
     date: Number.isNaN(renderedDate.valueOf()) ? new Date() : renderedDate,
   })}.mp4`;
 
-  const filePath = getGeneratedRenderPostTextPath(input.companyId, input.variantId);
+  const filePath = getGeneratedRenderPostTextPath(
+    input.companyId,
+    input.variantId,
+    input.scope,
+  );
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(
     filePath,
@@ -151,9 +181,13 @@ function readBlock(raw: string, label: string): string | undefined {
 export async function readRenderedPostTextInfo(
   companyId: CompanyId,
   variantId: string,
+  scope: RenderOutputScope = "production",
 ): Promise<RenderPostTextInfo | null> {
   try {
-    const raw = await readFile(getGeneratedRenderPostTextPath(companyId, variantId), "utf8");
+    const raw = await readFile(
+      getGeneratedRenderPostTextPath(companyId, variantId, scope),
+      "utf8",
+    );
     return {
       title: readBlock(raw, "TITLE"),
       keyword: normalizeRenderKeyword(readBlock(raw, "KEYWORD")) ?? undefined,

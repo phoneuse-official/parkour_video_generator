@@ -5,6 +5,7 @@ const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 const DEFAULT_MAX_BYTES = 8_000_000;
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 export type DownloadedMedia = {
   bytes: Buffer;
@@ -79,14 +80,72 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
+function isHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+async function readResponseBufferWithLimit(
+  response: Response,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return null;
+  }
+
+  if (!response.body) {
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return bytes.length > 0 && bytes.length <= maxBytes ? bytes : null;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (!value) {
+      continue;
+    }
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(Buffer.from(value));
+  }
+
+  return total > 0 ? Buffer.concat(chunks, total) : null;
+}
+
 export async function fetchMedia(
   url: string,
   options: {
     accept?: string;
     maxBytes?: number;
     includeDataUrl?: boolean;
+    timeoutMs?: number;
   } = {},
 ): Promise<DownloadedMedia | null> {
+  if (!isHttpUrl(url)) {
+    return null;
+  }
+
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  );
+
   try {
     const response = await fetch(url, {
       headers: {
@@ -94,6 +153,7 @@ export async function fetchMedia(
         "User-Agent": DEFAULT_USER_AGENT,
       },
       redirect: "follow",
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -105,9 +165,8 @@ export async function fetchMedia(
       return null;
     }
 
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    if (bytes.length === 0 || bytes.length > maxBytes) {
+    const bytes = await readResponseBufferWithLimit(response, maxBytes);
+    if (!bytes) {
       return null;
     }
 
@@ -120,6 +179,8 @@ export async function fetchMedia(
     };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

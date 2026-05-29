@@ -1,10 +1,10 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import {
   getGeneratedRenderPath,
   getGeneratedRenderPostTextPath,
+  type RenderOutputScope,
 } from "@/lib/generatedPaths";
 import {
   formatRenderDownloadBaseName,
@@ -21,12 +21,69 @@ function safeDate(value: string | undefined, fallback: Date): Date {
   return Number.isNaN(parsed.valueOf()) ? fallback : parsed;
 }
 
+function parseRenderScope(searchParams: URLSearchParams): RenderOutputScope {
+  const rawScope = searchParams.get("scope") ?? searchParams.get("outputScope");
+  const rawSmoke = searchParams.get("smoke");
+  return rawScope === "smoke" || rawSmoke === "1" || rawSmoke === "true"
+    ? "smoke"
+    : "production";
+}
+
+function fileStream(req: Request, filePath: string): ReadableStream<Uint8Array> {
+  const nodeStream = createReadStream(filePath);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      const abort = () => {
+        closed = true;
+        nodeStream.destroy();
+      };
+      const close = () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+        }
+      };
+      req.signal.addEventListener("abort", abort, { once: true });
+      nodeStream.on("data", (chunk: string | Buffer) => {
+        if (closed) {
+          return;
+        }
+        try {
+          controller.enqueue(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        } catch {
+          closed = true;
+          nodeStream.destroy();
+        }
+      });
+      nodeStream.on("end", close);
+      nodeStream.on("error", (error) => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.error(error);
+        } catch {
+        }
+      });
+    },
+    cancel() {
+      nodeStream.destroy();
+    },
+  });
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const company = getCompanyConfig(searchParams.get("companyId"));
   if (!company) {
     return Response.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }
@@ -40,10 +97,15 @@ export async function GET(req: Request) {
   }
 
   const format = searchParams.get("format");
-  const postInfo = await readRenderedPostTextInfo(company.id, variantId);
+  const renderScope = parseRenderScope(searchParams);
+  const postInfo = await readRenderedPostTextInfo(company.id, variantId, renderScope);
 
   if (format === "text" || format === "post") {
-    const postTextPath = getGeneratedRenderPostTextPath(company.id, variantId);
+    const postTextPath = getGeneratedRenderPostTextPath(
+      company.id,
+      variantId,
+      renderScope,
+    );
     let textStats;
     try {
       textStats = await stat(postTextPath);
@@ -60,8 +122,7 @@ export async function GET(req: Request) {
       keyword: postInfo?.keyword,
       date: safeDate(postInfo?.renderedAt, textStats.mtime),
     });
-    const nodeStream = createReadStream(postTextPath);
-    const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+    const webStream = fileStream(req, postTextPath);
     return new Response(webStream, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
@@ -72,7 +133,7 @@ export async function GET(req: Request) {
     });
   }
 
-  const outputPath = getGeneratedRenderPath(company.id, variantId);
+  const outputPath = getGeneratedRenderPath(company.id, variantId, renderScope);
 
   let stats;
   try {
@@ -92,8 +153,7 @@ export async function GET(req: Request) {
       keyword: postInfo?.keyword,
       date: safeDate(postInfo?.renderedAt, stats.mtime),
     })}.mp4`;
-  const nodeStream = createReadStream(outputPath);
-  const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+  const webStream = fileStream(req, outputPath);
 
   return new Response(webStream, {
     headers: {

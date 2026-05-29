@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import difflib
+import http.client
 import json
 import math
 import re
@@ -219,7 +220,7 @@ def chat_completion(content: list[dict[str, object]], api_base: str, api_key: st
                 last_error = RuntimeError(f"{model} HTTP {exc.code}: {body or exc.reason}")
                 if exc.code in (400, 401, 403, 404, 422):
                     break
-            except urllib.error.URLError as exc:
+            except (urllib.error.URLError, http.client.RemoteDisconnected, ConnectionResetError, TimeoutError) as exc:
                 last_error = exc
             time.sleep(min(45, 3 * (2**attempt)))
         if last_error:

@@ -7,11 +7,13 @@ import type { CompanyId } from "@/config/brand";
 import { getCompanyScopedVariantId } from "@/lib/variant";
 
 const DEFAULT_GENERATED_DIR = path.join(
-  /*turbopackIgnore: true*/ process.cwd(),
-  "public",
-  "generated",
+  /*turbopackIgnore: true*/ process.env.HOME ?? process.cwd(),
+  "Movies",
+  "InterviewPeterTool",
 );
-const SAFE_GENERATED_SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const SAFE_GENERATED_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/;
+
+export type RenderOutputScope = "production" | "smoke";
 
 export const GENERATED_DIR =
   process.env.GENERATED_DIR?.trim() || DEFAULT_GENERATED_DIR;
@@ -30,6 +32,10 @@ export const GENERATED_BACKGROUNDS_DIR = path.join(
 export const GENERATED_RENDERS_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
   "renders",
+);
+export const GENERATED_SMOKE_RENDERS_DIR = path.join(
+  /*turbopackIgnore: true*/ GENERATED_RENDERS_DIR,
+  "_smoke",
 );
 export const GENERATED_PROPS_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
@@ -74,12 +80,17 @@ export function getGeneratedPropsPath(
   );
 }
 
+function getGeneratedRenderDir(scope: RenderOutputScope = "production"): string {
+  return scope === "smoke" ? GENERATED_SMOKE_RENDERS_DIR : GENERATED_RENDERS_DIR;
+}
+
 export function getGeneratedRenderPath(
   companyId: CompanyId,
   variantId: string,
+  scope: RenderOutputScope = "production",
 ): string {
   return path.join(
-    /*turbopackIgnore: true*/ GENERATED_RENDERS_DIR,
+    /*turbopackIgnore: true*/ getGeneratedRenderDir(scope),
     `${getCompanyScopedVariantId(companyId, variantId)}.mp4`,
   );
 }
@@ -87,9 +98,10 @@ export function getGeneratedRenderPath(
 export function getGeneratedRenderPostTextPath(
   companyId: CompanyId,
   variantId: string,
+  scope: RenderOutputScope = "production",
 ): string {
   return path.join(
-    /*turbopackIgnore: true*/ GENERATED_RENDERS_DIR,
+    /*turbopackIgnore: true*/ getGeneratedRenderDir(scope),
     `${getCompanyScopedVariantId(companyId, variantId)}.txt`,
   );
 }
@@ -100,6 +112,7 @@ export async function ensureGeneratedDirs(): Promise<void> {
     GENERATED_BROLL_DIR,
     GENERATED_BACKGROUNDS_DIR,
     GENERATED_RENDERS_DIR,
+    GENERATED_SMOKE_RENDERS_DIR,
     GENERATED_PROPS_DIR,
     GENERATED_HISTORY_DIR,
   ].map((dir) => mkdir(dir, { recursive: true })));

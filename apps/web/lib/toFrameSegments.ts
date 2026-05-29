@@ -194,8 +194,8 @@ function groupWords(
 ): FrameCaptionGroup[] {
   const chunks: Array<FrameSegment["words"]> = [];
   let current: FrameSegment["words"] = [];
-  const maxVisualWidth = 18.5;
-  const maxWordsPerGroup = 5;
+  const maxVisualWidth = 14.8;
+  const maxWordsPerGroup = 3;
   const minWordsPerGroup = 2;
 
   for (const word of words) {
@@ -270,13 +270,13 @@ function groupWords(
     const hasExpandedToken = hasHardToken(chunk);
     const fontSize = Math.round(
       Math.max(
-        58,
+        78,
         Math.min(
-          108,
-          116 -
-            Math.max(0, width - 9) * 4.8 -
-            Math.max(0, longest - 10) * 4.1 -
-            (hasExpandedToken ? 4 : 0),
+          164,
+          164 -
+            Math.max(0, width - 9) * 5.0 -
+            Math.max(0, longest - 10) * 4.4 -
+            (hasExpandedToken ? 5 : 0),
         ),
       ),
     );
@@ -304,31 +304,39 @@ function groupWords(
     const speakerIsPeter = speaker === "peter";
     const sideX = preset === "lower-left" ? 6 : preset === "lower-right" ? 94 : 50;
     const sideAlign = preset === "lower-left" ? "left" : preset === "lower-right" ? "right" : "center";
+    const centeredBrollCaption = {
+      xPercent: 50,
+      yPercent: 48,
+      maxWidth: 1040,
+      textAlign: "center" as const,
+      anchor: "center" as const,
+    };
     const layoutByPreset: Pick<
       FrameCaptionGroup["layout"],
       "xPercent" | "yPercent" | "maxWidth" | "textAlign" | "anchor"
-    > =
-      preset === "top-center"
-        ? { xPercent: 50, yPercent: 16, maxWidth: 980, textAlign: "center", anchor: "center" }
+    > = options.hasBroll
+      ? centeredBrollCaption
+      : preset === "top-center"
+        ? { xPercent: 50, yPercent: 36, maxWidth: 1040, textAlign: "center", anchor: "center" }
         : preset === "lower-left" || preset === "lower-right"
-          ? { xPercent: sideX, yPercent: options.hasBroll ? 62 : 55, maxWidth: 780, textAlign: sideAlign, anchor: sideAlign }
+          ? { xPercent: sideX, yPercent: 56, maxWidth: 820, textAlign: sideAlign, anchor: sideAlign }
           : preset === "speaker-split"
             ? {
                 xPercent: speakerIsPeter ? 6 : 94,
-                yPercent: options.hasBroll ? 62 : speakerIsPeter ? 55 : 18,
-                maxWidth: 760,
+                yPercent: speakerIsPeter ? 55 : 18,
+                maxWidth: 820,
                 textAlign: speakerIsPeter ? "left" : "right",
                 anchor: speakerIsPeter ? "left" : "right",
               }
             : preset === "broll-aware"
               ? {
                   xPercent: 50,
-                  yPercent: options.hasBroll ? 66 : 44,
-                  maxWidth: options.hasBroll ? 920 : 1000,
+                  yPercent: 44,
+                  maxWidth: 1040,
                   textAlign: "center",
                   anchor: "center",
                 }
-              : { xPercent: 50, yPercent: options.hasBroll ? 55 : 48, maxWidth: 1000, textAlign: "center", anchor: "center" };
+              : { xPercent: 50, yPercent: 50, maxWidth: 1040, textAlign: "center", anchor: "center" };
 
     return {
       fontSize,
@@ -505,20 +513,21 @@ export function toFrameSegments(
     accSec += seg.durationSec;
     const endFrame = Math.round(accSec * fps);
     const durationInFrames = Math.max(1, endFrame - startFrame);
-    const broll = seg.broll
-      ? (() => {
-          const startFrame = Math.max(0, Math.round(seg.broll.start * fps));
-          const endFrame = Math.min(
-            durationInFrames,
-            Math.max(startFrame + 1, Math.round(seg.broll.end * fps)),
-          );
-          return {
-            ...seg.broll,
-            startFrame,
-            endFrame,
-          };
-        })()
-      : null;
+    const brolls = (seg.brolls?.length ? seg.brolls : seg.broll ? [seg.broll] : [])
+      .map((item) => {
+        const startFrame = Math.max(0, Math.round(item.start * fps));
+        const endFrame = Math.min(
+          durationInFrames,
+          Math.max(startFrame + 1, Math.round(item.end * fps)),
+        );
+        return {
+          ...item,
+          startFrame,
+          endFrame,
+        };
+      })
+      .filter((item) => item.endFrame > item.startFrame);
+    const broll = brolls[0] ?? null;
     const rawWords = seg.words.map((w) => {
       const rawStartFrame = Math.round(w.start * fps);
       const startFrame = Math.max(
@@ -553,6 +562,7 @@ export function toFrameSegments(
       audioUrl: seg.audioUrl,
       durationInFrames,
       broll,
+      brolls,
       words,
       captionGroups,
     };

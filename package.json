@@ -8,11 +8,19 @@
     "lint": "pnpm --filter @parkourforge/web lint",
     "typecheck": "pnpm --filter @parkourforge/web typecheck",
     "worker:dev": "cd services/video-worker && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8789",
+    "projectx:dev": "cd services/projectX && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8790",
+    "studio-worker:dev": "pnpm projectx:dev",
     "probe:backgrounds": "pnpm --filter @parkourforge/web exec node scripts/probe-backgrounds.mjs",
     "auto:produce": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts",
+    "production:worker": "pnpm --filter @parkourforge/web exec tsx scripts/production-worker.ts",
+    "production:daily100": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts -- --limit=100 --variants=1 --quality=draft",
+    "discovery:scan": "pnpm --filter @parkourforge/web exec tsx scripts/discovery-scan.ts",
+    "discovery:performance": "pnpm --filter @parkourforge/web exec tsx scripts/analyze-performance.ts",
+    "scripts:build-company-plans": "pnpm --filter @parkourforge/web exec tsx scripts/build-company-script-plans.ts",
+    "test:web": "pnpm --filter @parkourforge/web test",
     "test:e2e": "playwright test",
-    "test:python": ".venv/bin/python -m unittest discover -s services/video-worker/tests",
-    "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test:python && .venv/bin/python -m compileall -q services/video-worker/app vendor/Minecraft vendor/proven-video vendor/subtitle-tools"
+    "test:python": ".venv/bin/python -m unittest discover -s services/video-worker/tests && PYTHONPATH=services/projectX .venv/bin/python -m unittest discover -s services/projectX/tests",
+    "verify": "pnpm lint && pnpm typecheck && pnpm build && pnpm test:web && pnpm test:python && .venv/bin/python -m compileall -q services/video-worker/app services/projectX/app vendor/Minecraft vendor/proven-video vendor/subtitle-tools"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

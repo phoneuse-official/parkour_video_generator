@@ -1,0 +1,251 @@
+{
+  "version": "2026-04-29-instagram-competitor-set-v3",
+  "sourceAccounts": [
+    "algorithmswithpeter",
+    "griffins.tech",
+    "technerd_stewie",
+    "fullstackpeter",
+    "aiengineerpeter",
+    "technerdpeter",
+    "petercodelogic",
+    "awspeter",
+    "cyberwithru"
+  ],
+  "formatOnlyAccounts": [
+    "imammpeter",
+    "sheikhthehedgehog",
+    "doneformoreai"
+  ],
+  "sampleSize": {
+    "reels": 600,
+    "method": "public Instagram reel metadata ranked by play_count, with comment_count and like_count used to separate reach from engagement; non-tech format-only accounts are used for pacing/format awareness, not topic strategy"
+  },
+  "lanes": [
+    {
+      "id": "hidden_fix_loss_aversion",
+      "name": "Hidden fix / loss aversion",
+      "description": "Expose a hidden setting, default, or system behavior that wastes money, speed, privacy, or status.",
+      "rules": [
+        "Open with a pain the viewer already feels.",
+        "Reveal a hidden culprit, not a generic explanation.",
+        "Promise a simple fix or unlock.",
+        "Use concrete platforms such as Windows, Wi-Fi, BIOS, RAM, browser, GitHub, or phone settings."
+      ],
+      "examples": [
+        {
+          "account": "griffins.tech",
+          "plays": 4230844,
+          "url": "https://www.instagram.com/reel/DXNLQs1iMGJ/",
+          "hook": "Stop wasting money on expensive routers... Your internet might NOT be slow."
+        },
+        {
+          "account": "griffins.tech",
+          "plays": 3153641,
+          "url": "https://www.instagram.com/reel/DW7HP-CiJKo/",
+          "hook": "Windows has been selling YOUR internet to strangers."
+        },
+        {
+          "account": "algorithmswithpeter",
+          "plays": 2002064,
+          "url": "https://www.instagram.com/reel/DXEdBWQghq6/",
+          "hook": "Paying for fast internet... but still lagging?"
+        },
+        {
+          "account": "petercodelogic",
+          "plays": 2757480,
+          "url": "https://www.instagram.com/reel/DVoZT5kiutw/",
+          "hook": "Clearing your browser history does not delete your search history from Google's servers."
+        },
+        {
+          "account": "petercodelogic",
+          "plays": 1765727,
+          "url": "https://www.instagram.com/reel/DXHqSoVkq3U/",
+          "hook": "Your new laptop is likely throttled by Windows' default power plan."
+        }
+      ]
+    },
+    {
+      "id": "privacy_threat_cleanup_lead_magnet",
+      "name": "Privacy threat / cleanup lead magnet",
+      "description": "Expose a scary but fixable digital footprint issue, then convert with a checklist, guide, or exact steps.",
+      "rules": [
+        "Open with a direct threat to privacy, identity, search history, deleted files, location, accounts, or doxxing risk.",
+        "Make the hidden page, tool, or retained data feel concrete and checkable.",
+        "Use one comment keyword tied to a specific cleanup checklist or step-by-step guide.",
+        "Avoid vague fearmongering; always give a fix path."
+      ],
+      "examples": [
+        {
+          "account": "cyberwithru",
+          "plays": 1654127,
+          "comments": 8158,
+          "url": "https://www.instagram.com/reel/DR6N84JDoa3/",
+          "hook": "Your deleted search history is still stored in a hidden page most people never check."
+        },
+        {
+          "account": "cyberwithru",
+          "plays": 782580,
+          "comments": 5044,
+          "url": "https://www.instagram.com/reel/DWVO944D2_X/",
+          "hook": "You're way easier to find online than you think."
+        },
+        {
+          "account": "cyberwithru",
+          "plays": 16864,
+          "comments": 343,
+          "url": "https://www.instagram.com/reel/DSeL7k1DrAD/",
+          "hook": "Deleting an account does not erase your data."
+        }
+      ]
+    },
+    {
+      "id": "cloud_cost_devops_pain",
+      "name": "Cloud cost / devops pain",
+      "description": "Expose hidden cloud costs, architecture traps, and interview-style infrastructure misunderstandings.",
+      "rules": [
+        "Open with a painful bill, broken deployment, or interview question.",
+        "Name the exact cloud service or architecture concept.",
+        "Reveal the hidden cost or behavior before explaining the fix.",
+        "Use diagrams, console screens, billing screenshots, or before/after architecture visuals."
+      ],
+      "examples": [
+        {
+          "account": "awspeter",
+          "plays": 139753,
+          "url": "https://www.instagram.com/reel/DVV9iJrEQBb/",
+          "hook": "Hidden EC2 Instance charges."
+        },
+        {
+          "account": "awspeter",
+          "plays": 73787,
+          "url": "https://www.instagram.com/reel/DWW4HBejzk1/",
+          "hook": "AWS interview question: VPC Endpoint usage explained."
+        },
+        {
+          "account": "awspeter",
+          "plays": 6761,
+          "url": "https://www.instagram.com/reel/DWcDaCxj0v_/",
+          "hook": "Using NAT Gateway can make your AWS bill high."
+        }
+      ]
+    },
+    {
+      "id": "free_ai_tool_lead_magnet",
+      "name": "Free AI tool / lead magnet",
+      "description": "Show a free, unlimited, open-source, or newly released AI tool and convert with a comment keyword.",
+      "rules": [
+        "Use words like free, no API credits, no limits, open-source, setup guide only when true.",
+        "Make the reward specific enough to comment for.",
+        "The CTA should name one keyword and one concrete deliverable.",
+        "Show the actual tool UI, setup flow, or result demo."
+      ],
+      "examples": [
+        {
+          "account": "technerd_stewie",
+          "plays": 4922498,
+          "url": "https://www.instagram.com/reel/DTfcyauDDND/",
+          "hook": "Google dropped 7 FREE AI tools that are changing the game."
+        },
+        {
+          "account": "technerd_stewie",
+          "plays": 2557178,
+          "url": "https://www.instagram.com/reel/DV58CuHChJM/",
+          "hook": "Comment LOCAL and I'll send the setup. Claude Code is now completely free."
+        },
+        {
+          "account": "algorithmswithpeter",
+          "plays": 158936,
+          "comments": 9110,
+          "url": "https://www.instagram.com/reel/DWWRm3Dkp5t/",
+          "hook": "A 17-year-old built an AI tool going head-to-head with Cursor and Lovable, completely free and unlimited."
+        }
+      ]
+    },
+    {
+      "id": "big_technical_mystery",
+      "name": "Big technical mystery",
+      "description": "Explain invisible engineering behind a famous product, game, or real-world system.",
+      "rules": [
+        "Start with a familiar object or product.",
+        "Ask how it performs an impossible-looking task.",
+        "Reveal the mechanism in simple visual steps.",
+        "Avoid starting with vocabulary definitions."
+      ],
+      "examples": [
+        {
+          "account": "fullstackpeter",
+          "plays": 4734222,
+          "url": "https://www.instagram.com/reel/DJw9BYQTKQS/",
+          "hook": "How does Fortnite keep 100 players, non-stop building, and a shrinking storm all in sync?"
+        },
+        {
+          "account": "fullstackpeter",
+          "plays": 3690245,
+          "url": "https://www.instagram.com/reel/DOEUqcwE39e/",
+          "hook": "How does a wall of lava lamps protect millions of websites on the internet?"
+        },
+        {
+          "account": "fullstackpeter",
+          "plays": 975906,
+          "url": "https://www.instagram.com/reel/DKIVMpAzXrj/",
+          "hook": "What is the difference between a VM and a Docker container?"
+        }
+      ]
+    },
+    {
+      "id": "ai_engineer_pain",
+      "name": "AI engineer workflow pain",
+      "description": "Narrower but high-intent developer pain around RAG, agents, local LLMs, search, context, and production AI.",
+      "rules": [
+        "Frame the hook as a painful developer question.",
+        "Use real numbers, failure modes, and workflows.",
+        "Show before/after output or a simple architecture diagram.",
+        "Optimize for qualified interest, not only maximum reach."
+      ],
+      "examples": [
+        {
+          "account": "aiengineerpeter",
+          "plays": 403855,
+          "url": "https://www.instagram.com/reel/DP13jZNiO5L/",
+          "hook": "How do I chunk 20,000 docs so my RAG stops hallucinating?"
+        },
+        {
+          "account": "aiengineerpeter",
+          "plays": 353774,
+          "url": "https://www.instagram.com/reel/DLVpDG9BmqB/",
+          "hook": "If no one's Googling anymore, how do I get my content into a ChatGPT answer?"
+        },
+        {
+          "account": "technerdpeter",
+          "plays": 871923,
+          "url": "https://www.instagram.com/reel/DKEjzAShOTL/",
+          "hook": "How to run LLMs locally?"
+        }
+      ]
+    }
+  ],
+  "scriptCriticRules": [
+    "Reject a first scene that starts with a generic definition.",
+    "Reject a hook that has no threat, mystery, free opportunity, or concrete pain.",
+    "Reject a script that does not name a specific product, platform, number, or workflow by scene 2.",
+    "Reject an ad bridge that feels bolted on instead of solving the pain created earlier.",
+    "For lead-magnet scripts, require one clear comment keyword and one concrete deliverable.",
+    "For explainers, require a famous product, game, or real-world system as the anchor when possible.",
+    "Peter must deliver reveals; Stewie must represent the viewer's confusion, skepticism, fear, or desire."
+  ],
+  "visualDirectorRules": [
+    "Hidden-fix lane should prioritize settings screens, warning states, before/after comparisons, performance meters, and clear arrows.",
+    "Free-tool lane should prioritize product UI, setup steps, result demos, and proof that the tool exists.",
+    "Big-mystery lane should start from the familiar product/game/system, then show simplified mechanism visuals.",
+    "AI-engineer lane should prioritize terminal/editor shots, workflow diagrams, error states, before/after outputs, and real docs/UI.",
+    "Cloud-cost lane should prioritize cloud console pages, billing numbers, architecture diagrams, network paths, and before/after cost comparisons.",
+    "Privacy-cleanup lane should prioritize account setting screens, data retention pages, OSINT examples, checklist visuals, and before/after cleanup steps.",
+    "Do not use random website screenshots when the scene asks for a product proof, tool UI, or precise workflow."
+  ],
+  "formatOnlyFindings": [
+    "Family Guy plus Minecraft can carry non-tech ideas to very large reach, but topic quality still matters for this product.",
+    "Taboo, embarrassing, or high-tension questions create very strong stop power; for tech, translate this into privacy leaks, wasted money, hidden defaults, career risk, and embarrassing mistakes.",
+    "Manufacturing/process/engineering spectacle can create extremely high reach when the first frame shows something visually unusual; for this product, use that as a b-roll lesson rather than a script-topic source.",
+    "Do not import non-tech subject matter into CreatorForge script strategy; only use the pacing and hook-tension lesson."
+  ]
+}

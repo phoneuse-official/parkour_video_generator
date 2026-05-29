@@ -124,20 +124,30 @@ export function selectStandardBackgroundVideo(params: {
       const usableStartSec = background.usableStartSec ?? 0;
       const usableEndSec = background.usableEndSec ?? background.durationSec;
       return usableStartSec < usableEndSec && usableEndSec - usableStartSec >= requiredSec;
-    })
-    .sort((left, right) => left.id.localeCompare(right.id));
+    });
 
-  const background = eligibleBackgrounds[0];
-  if (!background) {
+  if (eligibleBackgrounds.length === 0) {
     console.warn(
       `No standard background eligible for ${params.companyId} at ${requiredSec.toFixed(1)}s; falling back.`,
     );
     return null;
   }
 
+  const background = randomItem(eligibleBackgrounds);
+
+  const usableStartSec = background.usableStartSec ?? 0;
+  const usableEndSec = background.usableEndSec ?? background.durationSec;
+  const maxStartSec = usableEndSec - requiredSec;
+  const startSec =
+    usableStartSec + Math.random() * Math.max(0, maxStartSec - usableStartSec);
+
+  console.info(
+    `Standard background pick: ${background.id} startSec=${startSec.toFixed(1)} eligible=${eligibleBackgrounds.length}/${BACKGROUND_VIDEOS.length} company=${params.companyId}`,
+  );
+
   return {
     id: background.id,
     path: background.path,
-    startSec: background.usableStartSec ?? 0,
+    startSec,
   };
 }

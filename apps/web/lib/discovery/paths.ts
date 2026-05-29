@@ -5,11 +5,11 @@ import path from "node:path";
 
 export const DISCOVERY_DATA_DIR =
   process.env.DISCOVERY_DATA_DIR?.trim() ||
-  path.join(/*turbopackIgnore: true*/ os.homedir(), ".parkourforge", "discovery");
+  path.join(/*turbopackIgnore: true*/ os.tmpdir(), "minicraft-parkour-discovery");
 
 export const DISCOVERY_PERFORMANCE_DIR =
   process.env.DISCOVERY_PERFORMANCE_DIR?.trim() ||
-  DISCOVERY_DATA_DIR;
+  path.join(/*turbopackIgnore: true*/ os.homedir(), ".minicraft-parkour");
 
 export const DISCOVERY_QUEUE_PATH = path.join(
   /*turbopackIgnore: true*/ DISCOVERY_DATA_DIR,

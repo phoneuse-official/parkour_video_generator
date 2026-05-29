@@ -42,6 +42,8 @@ import type {
   VideoPerformance,
 } from "./types";
 
+const DISCOVERY_LOCK_STALE_MS = 10 * 60 * 1000;
+
 export class DiscoveryLockError extends Error {
   constructor() {
     super("Discovery scan already in progress.");
@@ -113,7 +115,21 @@ export async function withDiscoveryLock<T>(fn: () => Promise<T>): Promise<T> {
     handle = await open(DISCOVERY_LOCK_PATH, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
     await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
   } catch {
-    throw new DiscoveryLockError();
+    try {
+      const lockStat = await stat(DISCOVERY_LOCK_PATH);
+      if (Date.now() - lockStat.mtimeMs > DISCOVERY_LOCK_STALE_MS) {
+        await unlink(DISCOVERY_LOCK_PATH);
+        handle = await open(DISCOVERY_LOCK_PATH, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
+        await handle.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString(), recoveredStaleLock: true }));
+      } else {
+        throw new DiscoveryLockError();
+      }
+    } catch (error) {
+      if (error instanceof DiscoveryLockError) {
+        throw error;
+      }
+      throw new DiscoveryLockError();
+    }
   } finally {
     await handle?.close().catch(() => undefined);
   }
@@ -225,13 +241,19 @@ export async function countDailyUsage(kind: DiscoveryUsageLogLine["kind"]): Prom
 }
 
 export function defaultScores(): CandidateScores {
+  const zeroByCompany = Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, 0]),
+  ) as Record<CompanyId, number>;
+  const reasonByCompany = Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, ""]),
+  ) as Record<CompanyId, string>;
   return {
     engagementVelocity: 0,
     hookQuality: 0,
-    topicFit: { interviewcoder: 0, cluely: 0, luel: 0 },
-    bridgeable: { interviewcoder: 0, cluely: 0, luel: 0 },
-    compositeScore: { interviewcoder: 0, cluely: 0, luel: 0 },
-    reasons: { interviewcoder: "", cluely: "", luel: "" },
+    topicFit: { ...zeroByCompany },
+    bridgeable: { ...zeroByCompany },
+    compositeScore: { ...zeroByCompany },
+    reasons: { ...reasonByCompany },
   };
 }
 
@@ -292,11 +314,9 @@ export function mergeCandidates(
     byId.set(item.candidate.id, {
       candidate: item.candidate,
       scores: item.scores,
-      statusByCompany: {
-        interviewcoder: "new",
-        cluely: "new",
-        luel: "new",
-      },
+      statusByCompany: Object.fromEntries(
+        Object.keys(COMPANY_CONFIGS).map((companyId) => [companyId, "new"]),
+      ) as QueueEntry["statusByCompany"],
       scoredAt: now,
       updatedAt: now,
     });
@@ -304,16 +324,8 @@ export function mergeCandidates(
 
   const entries = expireQueueEntries(Array.from(byId.values()), freshnessHours)
     .sort((left, right) => {
-      const leftScore = Math.max(
-        left.scores.compositeScore.interviewcoder,
-        left.scores.compositeScore.cluely,
-        left.scores.compositeScore.luel,
-      );
-      const rightScore = Math.max(
-        right.scores.compositeScore.interviewcoder,
-        right.scores.compositeScore.cluely,
-        right.scores.compositeScore.luel,
-      );
+      const leftScore = Math.max(...Object.values(left.scores.compositeScore));
+      const rightScore = Math.max(...Object.values(right.scores.compositeScore));
       return rightScore - leftScore || right.updatedAt.localeCompare(left.updatedAt);
     })
     .slice(0, 500);

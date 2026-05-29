@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { resolveBrollForSegment } from "@/lib/broll";
@@ -145,7 +145,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }

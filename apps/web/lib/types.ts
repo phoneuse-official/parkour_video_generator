@@ -5,7 +5,7 @@ import type { BridgePlan } from "@/lib/discovery/types";
 
 export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";
-export type BrollSource = "manual" | "brave" | "generated" | "klipy" | "giphy";
+export type BrollSource = "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
 export type BrollMediaType = "image" | "gif" | "video";
 
 export type SelectedBackgroundVideo = {
@@ -114,7 +114,7 @@ export type InputSegment = {
 };
 
 export type PlannedBroll = {
-  decisionSource: "manual" | "inferred";
+  decisionSource: "manual" | "inferred" | "director";
   visualType:
     | "company_visual"
     | "person_visual"
@@ -137,6 +137,8 @@ export type PlannedBroll = {
   anchorPhrase: string | null;
   confidence: number;
   visualReason: string;
+  targetStartSec?: number;
+  targetDurationSec?: number;
 };
 
 export type PlannedSegment = {
@@ -150,6 +152,7 @@ export type PlannedSegment = {
   highlightPhrases: string[];
   highlightSource: HighlightSource;
   brollPlan: PlannedBroll | null;
+  brollPlans?: PlannedBroll[];
 };
 
 export type RenderedBroll = {
@@ -179,6 +182,7 @@ export type RenderedSegment = {
   audioUrl: string;
   durationSec: number;
   broll: RenderedBroll | null;
+  brolls?: RenderedBroll[];
   words: Word[];
 };
 
@@ -230,6 +234,10 @@ export type GenerateResponse = {
       };
       maxVisualGapSeconds?: number;
       brollStyleWarnings?: string[];
+      openingVisualScore?: number;
+      openingVisualWarnings?: string[];
+      visualDiversityScore?: number;
+      visualDiversityWarnings?: string[];
     };
     creativeDiversity?: {
       profileSlot: number;
@@ -286,6 +294,7 @@ export type FrameSegment = {
   audioUrl: string;
   durationInFrames: number;
   broll: FrameBroll | null;
+  brolls?: FrameBroll[];
   words: FrameWord[];
   captionGroups: FrameCaptionGroup[];
 };
@@ -357,6 +366,8 @@ export type ScriptQualityV2Report = {
   readyToRender: boolean;
   hookScore: number;
   sourceGroundingScore: number;
+  sourceFidelityScore?: number;
+  actionabilityScore?: number;
   voiceScore: number;
   punchlineScore: number;
   tierFitScore: number;
@@ -364,6 +375,8 @@ export type ScriptQualityV2Report = {
   dmScore: number;
   keywordScore: number;
   pacingScore?: number;
+  firstThreeSecondsScore?: number;
+  socialResponseScore?: number;
   viralPotentialScore?: number;
   viralCandidate?: boolean;
   issues: string[];
@@ -388,6 +401,8 @@ export type ViralScriptVariant = {
   scriptQualityReport?: ScriptQualityV2Report;
   readyToRender?: boolean;
   viralPotentialScore?: number;
+  firstThreeSecondsScore?: number;
+  socialResponseScore?: number;
   viralCandidate?: boolean;
   rejectReason?: string;
 };

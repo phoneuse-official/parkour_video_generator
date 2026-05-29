@@ -1,16 +1,12 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { Download, Film } from "lucide-react";
+import { Library } from "lucide-react";
+import { LibraryFilters } from "@/components/library/library-filters";
+import { ProjectCard } from "@/components/library/project-card";
+import { type LibraryRender, RenderCard } from "@/components/library/render-card";
+import { readProjects } from "@/lib/projects/store";
 
-type ProjectRender = {
-  id: string;
-  title: string;
-  engine: "remotion" | "worker-ffmpeg";
-  href: string;
-  sizeBytes: number;
-  updatedAt: string;
-  parentJobId?: string;
-};
+export const dynamic = "force-dynamic";
 
 async function listMp4Files(root: string): Promise<string[]> {
   try {
@@ -33,7 +29,7 @@ async function listMp4Files(root: string): Promise<string[]> {
   }
 }
 
-async function buildRenderList(): Promise<ProjectRender[]> {
+async function buildRenderList(): Promise<LibraryRender[]> {
   const generatedRenderDir = path.join(process.cwd(), "public", "generated", "renders");
   const workerRuntimeDir =
     process.env.VIDEO_WORKER_RUNTIME_DIR ||
@@ -45,7 +41,7 @@ async function buildRenderList(): Promise<ProjectRender[]> {
   const workerFiles = await listMp4Files(workerJobsDir);
 
   const remotion = await Promise.all(
-    remotionFiles.map(async (filePath): Promise<ProjectRender> => {
+    remotionFiles.map(async (filePath): Promise<LibraryRender> => {
       const info = await stat(filePath);
       const filename = path.basename(filePath);
       return {
@@ -60,7 +56,7 @@ async function buildRenderList(): Promise<ProjectRender[]> {
   );
 
   const worker = await Promise.all(
-    workerFiles.map(async (filePath): Promise<ProjectRender> => {
+    workerFiles.map(async (filePath): Promise<LibraryRender> => {
       const info = await stat(filePath);
       const relative = path.relative(workerJobsDir, filePath);
       const parts = relative.split(path.sep);
@@ -83,61 +79,52 @@ async function buildRenderList(): Promise<ProjectRender[]> {
   );
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) {
-    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  }
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export default async function ProjectsPage() {
-  const renders = await buildRenderList();
+  const [projects, renders] = await Promise.all([readProjects(), buildRenderList()]);
 
   return (
     <main className="min-h-screen p-6">
-      <div className="mx-auto max-w-7xl">
+      <div className="mx-auto flex max-w-7xl flex-col gap-5">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white">
-            <Film className="h-4 w-4" />
+            <Library className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold">Projects</h1>
+            <h1 className="text-xl font-semibold">Library</h1>
             <p className="text-xs text-muted-foreground">
-              Remotion renders and source-video worker outputs.
+              Drafts, renders, exports, and performance from every production workflow.
             </p>
           </div>
         </div>
 
+        <LibraryFilters />
+
+        <section className="grid gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Projects</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Drafts appear here before scripts or renders exist.
+            </p>
+          </div>
+          {projects.map((project) => (
+            <ProjectCard key={project.id} project={project} />
+          ))}
+          {projects.length === 0 && (
+            <div className="rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
+              No draft projects yet. Create one from the Create page.
+            </div>
+          )}
+        </section>
+
         <div className="grid gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Renders</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Finished MP4s from Remotion and the source-video worker.
+            </p>
+          </div>
           {renders.map((render) => (
-            <article
-              key={render.id}
-              className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-sm font-semibold">{render.title}</h2>
-                  <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                    {render.engine}
-                  </span>
-                  {render.parentJobId && (
-                    <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                      parent {render.parentJobId}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString()}
-                </p>
-              </div>
-              <a
-                href={render.href}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
-              >
-                <Download className="h-4 w-4" />
-                Download
-              </a>
-            </article>
+            <RenderCard key={render.id} render={render} />
           ))}
           {renders.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">

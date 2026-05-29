@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AutoCraft Studio — Create Minecraft Video</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+
+      <!-- ── Sidebar ── -->
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <p class="eyebrow">AutoCraft</p>
+          <h1>Video Studio</h1>
+          <p class="subtle">Reference-driven scripts, scene control, and final render in one place.</p>
+        </div>
+
+        <nav class="sidebar-nav">
+          <button type="button" class="nav-link active" data-step-link="setupStep">Step 1 · Setup</button>
+          <button type="button" class="nav-link" data-step-link="castStep">Step 2 · Character</button>
+          <button type="button" class="nav-link" data-step-link="scriptStep">Step 3 · Script</button>
+          <button type="button" class="nav-link" data-step-link="mediaStep">Step 4 · Scenes</button>
+          <button type="button" class="nav-link" data-step-link="previewStep">Step 5 · Preview</button>
+        </nav>
+
+        <div class="sidebar-card">
+          <strong>How it works</strong>
+          <div class="subtle">Lock the idea → shape the cast → refine the script → control every scene → render your video.</div>
+        </div>
+      </aside>
+
+      <!-- ── Workspace ── -->
+      <div class="workspace">
+
+        <!-- Topbar -->
+        <header class="topbar">
+          <div class="topbar-step">
+            <p id="currentStepKicker" class="eyebrow">Step 1 / 5</p>
+            <h2 id="currentStepTitle">Setup</h2>
+            <p id="currentStepHint" class="subtle">Define the input, style, and background first.</p>
+          </div>
+          <div class="topbar-right">
+            <div class="badge" id="modelBadge"></div>
+            <div class="actions topbar-actions">
+              <button id="prevStep" class="ghost" type="button">← Back</button>
+              <button id="nextStep" class="ghost" type="button">Next →</button>
+              <button id="generatePlan" type="button">Generate</button>
+              <button id="refreshMediaPlan" class="ghost" type="button">Refresh</button>
+              <button id="renderMvp" type="button">Render</button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Steps -->
+        <main class="workspace-stack">
+
+          <!-- ── Step 1: Setup ── -->
+          <section id="setupStep" class="step-panel wizard-step">
+            <div class="step-head">
+              <div>
+                <p class="step-kicker">Step 1 / Setup</p>
+                <h3>What is this video about?</h3>
+                <p class="subtle">Start with a topic or paste a script, then pick the mode, style, duration, and background gameplay.</p>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="field">
+                <label>Input mode</label>
+                <div id="inputModes" class="segmented"></div>
+              </div>
+
+              <div id="topicInputWrap" class="field">
+                <label>Topic / Prompt</label>
+                <textarea id="topicInput" rows="4" placeholder="Example: Why AI coding interviews feel impossible now"></textarea>
+              </div>
+
+              <div id="scriptInputWrap" class="field">
+                <label>Your script</label>
+                <textarea id="scriptInput" rows="8" placeholder="Paste a full script if you want to skip topic-based generation"></textarea>
+              </div>
+
+              <div id="referenceInputWrap" class="optional-block" hidden>
+                <div class="field">
+                  <label>Reference video</label>
+                  <p class="subtle">Paste an Instagram reel URL or upload a local video. The system will extract transcript timing and source clips automatically.</p>
+                </div>
+                <div class="stack">
+                  <input id="referenceUrl" placeholder="https://www.instagram.com/reel/..." />
+                  <label class="upload">
+                    <input id="referenceVideoUpload" type="file" accept="video/*" />
+                    Upload reference video
+                  </label>
+                  <label class="field">
+                    <span>Selected uploaded video</span>
+                    <select id="referenceAssetSelect">
+                      <option value="">None</option>
+                    </select>
+                  </label>
+                  <p id="referenceStatus" class="subtle">No reference source selected.</p>
+                  <div class="field">
+                    <label>Audio mode</label>
+                    <div id="referenceAudioModes" class="segmented"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="two-up">
+                <div class="field">
+                  <label>Video mode</label>
+                  <div id="projectModes" class="choices compact-choices"></div>
+                </div>
+                <div class="field">
+                  <label>Video style</label>
+                  <div id="styles" class="choices compact-choices"></div>
+                </div>
+              </div>
+
+              <div class="two-up">
+                <div class="field">
+                  <label>Scene engine</label>
+                  <div id="sceneEngineModes" class="choices compact-choices"></div>
+                </div>
+                <div class="field">
+                  <label>Duration</label>
+                  <div id="durations" class="segmented"></div>
+                </div>
+              </div>
+
+              <div class="field">
+                <label>Background gameplay</label>
+                <div id="backgrounds" class="segmented"></div>
+              </div>
+
+              <div id="softAdPanel" class="optional-block">
+                <div class="field">
+                  <label>Soft ad brief</label>
+                  <p class="subtle">Only used when the mode is Soft Ad.</p>
+                </div>
+                <div class="stack">
+                  <input id="productName" placeholder="Product name" />
+                  <textarea id="productSummary" rows="4" placeholder="Product summary"></textarea>
+                  <input id="productUrl" placeholder="Product website URL" />
+                  <input id="targetAudience" placeholder="Target audience" />
+                  <input id="ctaText" placeholder="CTA" />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── Step 2: Character ── -->
+          <section id="castStep" class="step-panel wizard-step">
+            <div class="step-head">
+              <div>
+                <p class="step-kicker">Step 2 / Character</p>
+                <h3>Cast, captions, and voice preview</h3>
+                <p class="subtle">Confirm the character setup and subtitle look before generating the final media plan.</p>
+              </div>
+            </div>
+
+            <div class="two-up">
+              <div class="field">
+                <label>Your cast</label>
+                <div id="characters" class="choices"></div>
+              </div>
+
+              <div class="stack">
+                <div class="field">
+                  <label>Caption style</label>
+                  <div id="subtitleTemplates" class="choices compact-choices"></div>
+                </div>
+                <div class="field">
+                  <label>Caption position</label>
+                  <div id="subtitlePositions" class="segmented"></div>
+                </div>
+                <div class="field">
+                  <label>Sound effects</label>
+                  <div id="soundEffectModes" class="segmented"></div>
+                </div>
+                <div class="field">
+                  <label>Voice preview</label>
+                  <textarea id="previewText" rows="5">Wait, this is exactly why people are using tools like this before interviews.</textarea>
+                  <div class="actions">
+                    <button id="previewStewie" type="button">Preview Stewie</button>
+                    <button id="previewPeter" class="ghost" type="button">Preview Peter</button>
+                  </div>
+                  <p id="previewStatus" class="subtle"></p>
+                  <audio id="previewAudio" controls preload="none"></audio>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── Step 3: Script ── -->
+          <section id="scriptStep" class="step-panel wizard-step">
+            <div class="step-head">
+              <div>
+                <p class="step-kicker">Step 3 / Script</p>
+                <h3>Hooks and scene script</h3>
+                <p class="subtle">Generate the script, then review the hooks, scene lines, and bridge notes.</p>
+              </div>
+            </div>
+
+            <p id="scriptStatus" class="subtle">No script generated yet.</p>
+            <div class="script-layout">
+              <div class="subpanel">
+                <div class="subpanel-head">
+                  <h4>Full Script</h4>
+                  <span class="subtle">Scene-by-scene lines and visuals</span>
+                </div>
+                <div class="actions">
+                  <button id="regenerateScript" type="button">Regenerate Script</button>
+                  <button id="addScene" class="ghost" type="button">+ Add Scene</button>
+                </div>
+                <div id="results" class="results empty">No plan yet.</div>
+              </div>
+
+              <div class="stack">
+                <div class="subpanel">
+                  <div class="subpanel-head">
+                    <h4>Top Hooks</h4>
+                    <span class="subtle">Click a hook to apply it to Scene 1</span>
+                  </div>
+                  <div class="actions">
+                    <button id="regenerateHooks" class="ghost" type="button">Regenerate Hooks</button>
+                  </div>
+                  <div id="hookResults" class="results empty">No hooks yet.</div>
+                </div>
+
+                <div class="subpanel">
+                  <div class="subpanel-head">
+                    <h4>Bridge &amp; Notes</h4>
+                    <span class="subtle">Bridge text, CTA, and extra notes</span>
+                  </div>
+                  <div id="planMeta" class="results empty">No bridge or notes yet.</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── Step 4: Scenes & Media ── -->
+          <section id="mediaStep" class="step-panel wizard-step">
+            <div class="step-head">
+              <div>
+                <p class="step-kicker">Step 4 / Scenes &amp; Media</p>
+                <h3>Assign visuals per scene</h3>
+                <p class="subtle">The visual director auto-selects scene assets first. Use the controls below only when you want to override something.</p>
+              </div>
+            </div>
+            <p id="directorStatus" class="subtle">Visual director has not run yet.</p>
+            <div style="margin-bottom:8px">
+              <button id="fixSceneAssets" class="ghost" type="button" style="font-size:0.82rem">Fix Scene Assignments</button>
+            </div>
+            <div id="directorProgress" class="director-progress" hidden>
+              <span class="director-spinner"></span>
+              <span id="directorProgressText">Visual director is working...</span>
+            </div>
+
+            <div class="media-layout">
+              <div class="stack">
+                <div class="subpanel">
+                  <div class="subpanel-head">
+                    <h4>Asset Library</h4>
+                    <span class="subtle">Assets available for scene assignment</span>
+                  </div>
+                  <div class="actions">
+                    <label class="upload">
+                      <input id="assetUpload" type="file" multiple accept="image/*,video/*,.pdf" />
+                      Upload assets
+                    </label>
+                    <button id="clearAssets" class="ghost" type="button" style="color:#c0392b">Clear All</button>
+                  </div>
+                  <div id="assets" class="results empty">No assets uploaded.</div>
+                </div>
+
+                <div class="subpanel">
+                  <div class="subpanel-head">
+                    <h4>Manual Visual Tools</h4>
+                    <span class="subtle">Override the director's choices</span>
+                  </div>
+                  <div class="stack">
+                    <input id="searchQuery" placeholder="Search visuals for a scene or topic" />
+                    <div id="searchProviders" class="segmented"></div>
+                    <div id="searchModes" class="segmented"></div>
+                    <div class="actions">
+                      <button id="searchAssets" type="button">Search Assets</button>
+                      <button id="searchAndImport" class="ghost" type="button">Search + Import Top 2</button>
+                      <button id="autoSourceAssets" class="ghost" type="button">Run Visual Director</button>
+                    </div>
+                    <input id="captureUrl" placeholder="https://example.com" />
+                    <div class="actions">
+                      <button id="captureDesktop" type="button">Desktop Shot</button>
+                      <button id="captureMobile" class="ghost" type="button">Mobile Shot</button>
+                      <button id="captureClip" class="ghost" type="button">Page Clip</button>
+                    </div>
+                    <p id="captureStatus" class="subtle"></p>
+                    <p id="searchStatus" class="subtle"></p>
+                    <div id="searchResults" class="results empty">No search results yet.</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="subpanel scene-editor-panel">
+                <div class="subpanel-head">
+                  <h4>Scene Editor</h4>
+                  <span class="subtle">Edit line, visual note, and assigned media per scene</span>
+                </div>
+                <div id="mediaPlanResults" class="results empty">No scene media planned yet.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ── Step 5: Preview ── -->
+          <section id="previewStep" class="step-panel wizard-step">
+            <div class="step-head">
+              <div>
+                <p class="step-kicker">Step 5 / Preview</p>
+                <h3>Render and review</h3>
+                <p class="subtle">Render the current state of the project and review the output before exporting.</p>
+              </div>
+            </div>
+
+            <div class="preview-layout">
+              <div class="preview-frame">
+                <video id="renderPreview" controls preload="none"></video>
+                <p class="subtle" id="renderStatus">No render yet.</p>
+                <a id="renderLink" class="render-link" href="#" target="_blank" hidden>Open rendered video</a>
+              </div>
+
+              <div class="subpanel">
+                <div class="subpanel-head">
+                  <h4>Current Output</h4>
+                  <span class="subtle">The latest render will appear here.</span>
+                </div>
+                <div class="stack">
+                  <div class="info-card">
+                    <strong>How to use this section</strong>
+                    <div class="subtle">1. Generate the script. 2. Tune each scene in Scene Editor. 3. Render. 4. Review the video here.</div>
+                  </div>
+                  <div class="info-card">
+                    <strong>Current behavior</strong>
+                    <div class="subtle">The render uses the current scene text, visual notes, subtitle settings, background, and manual media overrides.</div>
+                  </div>
+                  <div class="info-card">
+                    <strong>Start a new project</strong>
+                    <div class="subtle">Clears the current script, scenes, assets, and render — takes you back to Step 1.</div>
+                    <div class="actions" style="margin-top:10px">
+                      <button id="resetProject" style="background:#c0392b;color:#fff;border-color:#c0392b" type="button">Reset &amp; Start Over</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+        </main>
+      </div>
+    </div>
+
+    <script src="/static/app.js?v=20260420-atlas-quality-gate" defer></script>
+  </body>
+</html>

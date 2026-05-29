@@ -5,7 +5,7 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 
 export const metadata: Metadata = {
   title: "ParkourForge - Minecraft Parkour Video Studio",
-  description: "Create Minecraft parkour shorts with script generation, remix rendering, discovery, and Remotion previews.",
+  description: "Create Minecraft parkour shorts with script generation, remix rendering, ideas, and Remotion previews.",
   icons: { icon: "/favicon.ico" },
 };
 

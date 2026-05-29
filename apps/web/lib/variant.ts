@@ -7,6 +7,8 @@ export type VideoVariant = {
   caption?: string;
   dmTemplate?: string;
   keyword?: string;
+  sourceUrl?: string;
+  postText?: string;
   enableBroll: boolean;
   recommended?: boolean;
 };

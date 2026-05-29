@@ -37,3 +37,5 @@ Copy `.env.example` to `.env.local` for local secrets. Do not commit generated m
 
 - [Local single machine setup](docs/LOCAL_SINGLE_MACHINE_SETUP.md)
 - [Secrets and assets](docs/SECRETS_AND_ASSETS.md)
+- [Unified product UX](docs/UNIFIED_PRODUCT_UX.md)
+- [Feature parity ledger](docs/FEATURE_PARITY_LEDGER.md)

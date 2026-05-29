@@ -1,0 +1,179 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import Module from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+describe("Daily100 production queue", () => {
+  it("keeps the Production API available when sqlite is missing from the local Node runtime", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+    const originalGetBuiltinModule = process.getBuiltinModule;
+    const moduleLoader = Module as unknown as {
+      _load: (request: string, parent?: unknown, isMain?: boolean) => unknown;
+    };
+    const originalLoad = moduleLoader._load;
+
+    Object.defineProperty(process, "getBuiltinModule", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    moduleLoader._load = function patchedLoad(request, parent, isMain) {
+      if (request === "node:sqlite") {
+        throw new Error("No such built-in module: node:sqlite");
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const route = await import(`../app/api/production/daily100/route.ts?nosqlite=${Date.now()}`);
+      const response = await route.GET(new Request("http://localhost/api/production/daily100"));
+      const body = (await response.json()) as { job?: unknown };
+
+      assert.equal(response.status, 200);
+      assert.equal(body.job, null);
+    } finally {
+      moduleLoader._load = originalLoad;
+      Object.defineProperty(process, "getBuiltinModule", {
+        value: originalGetBuiltinModule,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("shows stop-requested fallback jobs as stopped so a new production run can start", async () => {
+    const generatedDir = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+    process.env.GENERATED_DIR = generatedDir;
+    const { PRODUCTION_JOBS_PATH } = await import("../lib/generatedPaths");
+    await mkdir(path.dirname(PRODUCTION_JOBS_PATH), { recursive: true });
+    await writeFile(
+      PRODUCTION_JOBS_PATH,
+      JSON.stringify({
+        version: 1,
+        jobs: [
+          {
+            id: "daily-stopped",
+            kind: "daily100",
+            status: "running",
+            companyId: "interviewcoder",
+            productionMode: "fast",
+            renderQuality: "draft",
+            targetVideos: 10,
+            batchSize: 5,
+            maxBatches: 4,
+            scanFirst: true,
+            startedAt: "2026-05-29T00:00:00.000Z",
+            updatedAt: "2026-05-29T00:01:00.000Z",
+            producedCount: 0,
+            readyToPostCount: 0,
+            viralCandidateCount: 0,
+            failedBatchCount: 0,
+            currentBatch: 1,
+            etaMinutes: null,
+            averageRenderMinutes: null,
+            bottleneckStage: "scan",
+            preparedQueueCount: 0,
+            renderQueueCount: 0,
+            failureSummary: [],
+            lastMessage: "Stop requested.",
+            stopRequested: true,
+            batches: [],
+            recentEvents: [],
+            errors: [],
+          },
+        ],
+      }),
+    );
+
+    const originalGetBuiltinModule = process.getBuiltinModule;
+    const moduleLoader = Module as unknown as {
+      _load: (request: string, parent?: unknown, isMain?: boolean) => unknown;
+    };
+    const originalLoad = moduleLoader._load;
+    Object.defineProperty(process, "getBuiltinModule", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    moduleLoader._load = function patchedLoad(request, parent, isMain) {
+      if (request === "node:sqlite") {
+        throw new Error("No such built-in module: node:sqlite");
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    try {
+      const route = await import(`../app/api/production/daily100/route.ts?stopped=${Date.now()}`);
+      const response = await route.GET(new Request("http://localhost/api/production/daily100"));
+      const body = (await response.json()) as {
+        job?: { status?: string; queueDepths?: { source?: number } };
+      };
+
+      assert.equal(response.status, 200);
+      assert.equal(body.job?.status, "stopped");
+      assert.equal(body.job?.queueDepths?.source, 0);
+    } finally {
+      moduleLoader._load = originalLoad;
+      Object.defineProperty(process, "getBuiltinModule", {
+        value: originalGetBuiltinModule,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("loads sqlite when process.getBuiltinModule is unavailable in bundled route runtimes", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+    const originalGetBuiltinModule = process.getBuiltinModule;
+    Object.defineProperty(process, "getBuiltinModule", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      const queue = await import(`../lib/productionQueue.ts?bundled=${Date.now()}`);
+      const job = queue.createDaily100Job({
+        companyId: "interviewcoder",
+        productionMode: "fast",
+        targetVideos: 1,
+        batchSize: 1,
+        scanFirst: false,
+      });
+
+      assert.equal(job.status, "running");
+      assert.equal(job.queueDepths.source, 1);
+    } finally {
+      Object.defineProperty(process, "getBuiltinModule", {
+        value: originalGetBuiltinModule,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it("creates a queued Daily100 job with source work", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+
+    const queue = await import(`../lib/productionQueue.ts?test=${Date.now()}`);
+    const job = queue.createDaily100Job({
+      companyId: "interviewcoder",
+      productionMode: "fast",
+      targetVideos: 7,
+      batchSize: 3,
+      scanFirst: true,
+    });
+
+    assert.equal(job.kind, "daily100");
+    assert.equal(job.status, "running");
+    assert.equal(job.targetVideos, 7);
+    assert.equal(job.batchSize, 3);
+    assert.equal(job.queueDepths.source, 1);
+    assert.equal(queue.getLatestProductionJob()?.id, job.id);
+
+    const stopped = queue.requestStopProductionJob(job.id);
+    assert.equal(stopped?.status, "stopped");
+  });
+});

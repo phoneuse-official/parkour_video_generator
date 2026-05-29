@@ -1,24 +1,39 @@
 import { NextResponse } from "next/server";
-import { isCompanyId } from "@/config/brand";
-import { transformSocialPostToScripts } from "@/lib/socialTransform";
-import type { SocialSourcePost } from "@/lib/types";
+
+import {
+  isDiscoveryLockError,
+  transformSocialPost,
+  validateSocialTransformRequest,
+} from "@/lib/socialTransform";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function statusForError(error: unknown): number {
+  if (isDiscoveryLockError(error)) {
+    return 409;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return message.startsWith("`") ? 400 : 500;
+}
+
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => ({}));
-  if (!isCompanyId(body.companyId)) {
-    return NextResponse.json({ error: "Invalid companyId." }, { status: 400 });
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Body must be JSON with a `post` field." },
+      { status: 400 },
+    );
   }
-  const post = body.post as SocialSourcePost | undefined;
-  if (!post?.postText) {
-    return NextResponse.json({ error: "post.postText is required." }, { status: 400 });
+
+  try {
+    const request = validateSocialTransformRequest(body);
+    const response = await transformSocialPost(request);
+    return NextResponse.json(response);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json({ error: message }, { status: statusForError(error) });
   }
-  return NextResponse.json(
-    await transformSocialPostToScripts({
-      companyId: body.companyId,
-      post,
-    }),
-  );
 }

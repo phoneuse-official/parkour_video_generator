@@ -1,7 +1,6 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { Readable } from "node:stream";
 
 import { resolveGeneratedPath } from "@/lib/generatedPaths";
 
@@ -30,8 +29,57 @@ function contentTypeFor(filePath: string): string | null {
   }
 }
 
+function fileStream(req: Request, filePath: string): ReadableStream<Uint8Array> {
+  const nodeStream = createReadStream(filePath);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      let closed = false;
+      const abort = () => {
+        closed = true;
+        nodeStream.destroy();
+      };
+      const close = () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+        }
+      };
+      req.signal.addEventListener("abort", abort, { once: true });
+      nodeStream.on("data", (chunk: string | Buffer) => {
+        if (closed) {
+          return;
+        }
+        try {
+          controller.enqueue(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        } catch {
+          closed = true;
+          nodeStream.destroy();
+        }
+      });
+      nodeStream.on("end", close);
+      nodeStream.on("error", (error) => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        try {
+          controller.error(error);
+        } catch {
+        }
+      });
+    },
+    cancel() {
+      nodeStream.destroy();
+    },
+  });
+}
+
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path: fileParts } = await params;
@@ -57,8 +105,7 @@ export async function GET(
     );
   }
 
-  const nodeStream = createReadStream(filePath);
-  const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+  const webStream = fileStream(req, filePath);
 
   return new Response(webStream, {
     headers: {

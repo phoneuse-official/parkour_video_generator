@@ -6,9 +6,20 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { getCharacter } from "@/config/characters";
 import type { CharacterPresetId } from "@/lib/types";
+
+function companyCharacterAssetCandidates(
+  speaker: string,
+  companyAssetFolder: string,
+  globalImageFile: string,
+): string[] {
+  const companyCandidates = ["png", "webp", "jpg", "jpeg"].map(
+    (extension) => `assets/${companyAssetFolder}/${speaker}.${extension}`,
+  );
+  return Array.from(new Set([...companyCandidates, `assets/${globalImageFile}`]));
+}
 
 /**
  * Bottom-center character cutout. Springs in from below at segment start.
@@ -21,28 +32,34 @@ export const CharacterLayer: React.FC<{
   characterPreset?: CharacterPresetId;
 }> = ({ speaker, companyAssetFolder, characterPreset = "peter-left-stewie-right" }) => {
   const frame = useCurrentFrame();
-  const [useBrowserAssetFallback, setUseBrowserAssetFallback] = useState(false);
+  const [assetCandidateState, setAssetCandidateState] = useState({ key: "", index: 0 });
 
   const character = getCharacter(speaker);
+  const assetCandidates = useMemo(
+    () => companyCharacterAssetCandidates(speaker, companyAssetFolder, character?.imageFile ?? "peter.jpg"),
+    [character?.imageFile, companyAssetFolder, speaker],
+  );
+  const assetKey = `${speaker}:${companyAssetFolder}:${character?.imageFile ?? ""}`;
+  const assetCandidateIndex = assetCandidateState.key === assetKey ? assetCandidateState.index : 0;
   if (!character) {
     // Graceful fallback — shouldn't happen if the API validated the speaker.
     return null;
   }
 
   const isPeter = speaker === "peter";
-  const baseScale = isPeter ? 1.2 : 0.8;
+  const baseScale = isPeter ? 1.08 : 0.92;
   const preset = characterPreset;
   const swapped = preset === "peter-right-stewie-left";
   const reactionCorner = preset === "reaction-corner";
   const activeSideLarge = preset === "active-side-large";
   const peterOnRight = swapped || activeSideLarge;
-  const stewieOnRight = !swapped;
+  const stewieOnRight = !(swapped || activeSideLarge);
   const onRight = isPeter ? peterOnRight : stewieOnRight;
   const characterScale =
     baseScale *
-    (reactionCorner ? 0.78 : activeSideLarge ? 0.98 : 0.94);
-  const sideOffsetPx = reactionCorner ? 34 : activeSideLarge ? 42 : 72;
-  const verticalOffsetPx = reactionCorner ? 42 : 58;
+    (reactionCorner ? 0.98 : activeSideLarge ? 1.08 : 1.02);
+  const sideOffsetPx = reactionCorner ? 16 : activeSideLarge ? 18 : 22;
+  const verticalOffsetPx = reactionCorner ? -8 : -10;
 
   // Keep character motion subtle. Large per-line springs read as stutter
   // because this layer lives inside each dialogue <Sequence>.
@@ -54,11 +71,7 @@ export const CharacterLayer: React.FC<{
   const fadeIn = interpolate(frame, [0, 4], [0, 1], {
     extrapolateRight: "clamp",
   });
-  const imagePath =
-    speaker === "peter"
-      ? `assets/${companyAssetFolder}/peter.png`
-      : `assets/${character.imageFile}`;
-  const browserAssetPath = `/${imagePath}`;
+  const imagePath = assetCandidates[Math.min(assetCandidateIndex, assetCandidates.length - 1)];
 
   return (
     <AbsoluteFill
@@ -67,11 +80,14 @@ export const CharacterLayer: React.FC<{
       }}
     >
       <Img
-        src={useBrowserAssetFallback ? browserAssetPath : staticFile(imagePath)}
+        src={staticFile(imagePath)}
         onError={
-          useBrowserAssetFallback
+          assetCandidateIndex >= assetCandidates.length - 1
             ? undefined
-            : () => setUseBrowserAssetFallback(true)
+            : () => setAssetCandidateState({
+                key: assetKey,
+                index: Math.min(assetCandidateIndex + 1, assetCandidates.length - 1),
+              })
         }
         delayRenderTimeoutInMilliseconds={120000}
         delayRenderRetries={2}
@@ -80,11 +96,11 @@ export const CharacterLayer: React.FC<{
           ...(onRight ? { right: sideOffsetPx } : { left: sideOffsetPx }),
           bottom: verticalOffsetPx,
           maxHeight: reactionCorner
-            ? isPeter ? "28%" : "32%"
-            : isPeter ? "36%" : "42%",
+            ? isPeter ? "34%" : "36%"
+            : isPeter ? "40%" : "41%",
           maxWidth: reactionCorner
-            ? isPeter ? "30%" : "34%"
-            : isPeter ? "38%" : "44%",
+            ? isPeter ? "40%" : "42%"
+            : isPeter ? "54%" : "46%",
           objectFit: "contain",
           transform: `translateY(${translateY + idleBob}px) scale(${characterScale})`,
           transformOrigin: onRight ? "bottom right" : "bottom left",

@@ -1,0 +1,410 @@
+{
+  "createdAt": "2026-05-13T00:00:00.000Z",
+  "instructions": "Drop image/video files into public/assets/user-broll and add entries to assets. The resolver matches triggers against script text, B-roll search query, reaction query, generation prompt, and visual reason.",
+  "assets": [
+    {
+      "file": "linkedin-recruiter-dm-01.png",
+      "title": "LinkedIn recruiter connection request grid",
+      "triggers": [
+        "linkedin connection request",
+        "connection request",
+        "recruiter dm",
+        "recruiter message",
+        "manager dm",
+        "hr message",
+        "networking outreach",
+        "recruiter outreach",
+        "accept request",
+        "linkedin outreach"
+      ],
+      "avoid": ["leetcode", "offer letter", "layoff", "hiring freeze", "calendar invite", "ats rejection"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "linkedin-recruiter-dm-02.png",
+      "title": "Single LinkedIn recruiter DM card",
+      "triggers": [
+        "linkedin connection request",
+        "connection request",
+        "recruiter dm",
+        "recruiter message",
+        "manager dm",
+        "hr message",
+        "networking outreach",
+        "quick conversation",
+        "accept request",
+        "linkedin outreach"
+      ],
+      "avoid": ["leetcode", "offer letter", "layoff", "hiring freeze", "calendar invite", "ats rejection"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "ats-rejection-application-portal-01.png",
+      "title": "ATS rejection application portal",
+      "triggers": [
+        "ats rejection",
+        "application portal",
+        "job application rejection",
+        "rejection email",
+        "thank you for your interest",
+        "move forward with other candidates",
+        "application status",
+        "job portal",
+        "resume rejected",
+        "other candidates"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "linkedin connection"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "ats-rejection-application-portal-02.png",
+      "title": "Northway application rejection page",
+      "triggers": [
+        "ats rejection",
+        "application portal",
+        "job application rejection",
+        "rejection email",
+        "thank you for your application",
+        "move forward with other candidates",
+        "application status",
+        "job portal",
+        "resume rejected",
+        "keep your application on file"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "linkedin connection"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "leetcode-coding-screen-01.png",
+      "title": "LeetCode coding interview screen",
+      "triggers": [
+        "leetcode",
+        "coding interview screen",
+        "live coding",
+        "technical interview",
+        "algorithm problem",
+        "code screen",
+        "coding round",
+        "run submit",
+        "debug code",
+        "two pointers",
+        "3sum",
+        "longest substring"
+      ],
+      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "leetcode-coding-screen-02.png",
+      "title": "LeetCode LRU Cache solved screen",
+      "triggers": [
+        "leetcode",
+        "coding interview screen",
+        "live coding",
+        "technical interview",
+        "algorithm problem",
+        "code screen",
+        "coding round",
+        "run submit",
+        "debug code",
+        "lru cache",
+        "accepted solution",
+        "data structure"
+      ],
+      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "video-interview-screen-share-01.png",
+      "title": "Video interview screen share panic",
+      "triggers": [
+        "screen share panic",
+        "screen sharing interview",
+        "leetcode zoom interview",
+        "coding interview screen share",
+        "video interview screen share",
+        "technical interview call",
+        "live coding call",
+        "interviewer chat",
+        "shared screen",
+        "camera turns on"
+      ],
+      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "video-interview-screen-share-02.png",
+      "title": "Backend interview screen share with system design",
+      "triggers": [
+        "screen share panic",
+        "screen sharing interview",
+        "system design interview call",
+        "coding interview screen share",
+        "video interview screen share",
+        "technical interview call",
+        "live coding call",
+        "interviewer chat",
+        "shared screen",
+        "backend engineer interview"
+      ],
+      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "offer-letter-salary-negotiation-01.png",
+      "title": "Offer letter and recruiter compensation chat",
+      "triggers": [
+        "offer letter",
+        "salary negotiation",
+        "compensation negotiation",
+        "recruiter offer",
+        "lowball offer",
+        "ctc",
+        "base salary",
+        "bonus",
+        "negotiation chat",
+        "revised offer"
+      ],
+      "avoid": ["rejection", "layoff", "hiring freeze", "ats rejection"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "offer-letter-salary-negotiation-02.png",
+      "title": "Offer letter PDF salary negotiation",
+      "triggers": [
+        "offer letter",
+        "salary negotiation",
+        "compensation negotiation",
+        "recruiter offer",
+        "lowball offer",
+        "ctc",
+        "base salary",
+        "stock options",
+        "negotiation chat",
+        "revised offer"
+      ],
+      "avoid": ["rejection", "layoff", "hiring freeze", "ats rejection"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "layoff-hiring-freeze-01.png",
+      "title": "Slack layoff and hiring freeze announcement",
+      "triggers": [
+        "layoff news",
+        "hiring freeze",
+        "job cuts",
+        "headcount reduction",
+        "company announcement",
+        "slack layoff",
+        "leadership team",
+        "reduce headcount",
+        "macroeconomic headwinds",
+        "difficult news"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "leetcode"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "layoff-hiring-freeze-02.png",
+      "title": "Tech news layoff and hiring freeze article",
+      "triggers": [
+        "layoff news",
+        "hiring freeze",
+        "job cuts",
+        "headcount reduction",
+        "tech news layoff",
+        "company announcement",
+        "reduce headcount",
+        "macroeconomic headwinds",
+        "workplace news",
+        "about 12 percent"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "leetcode"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "github-system-design-whiteboard-01.png",
+      "title": "GitHub system design repo and whiteboard",
+      "triggers": [
+        "github repo",
+        "system design whiteboard",
+        "system design primer",
+        "architecture diagram",
+        "whiteboard diagram",
+        "backend system design",
+        "repository stars",
+        "redis cache",
+        "load balancer",
+        "message queue"
+      ],
+      "avoid": ["leetcode", "offer letter", "linkedin connection"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "github-system-design-whiteboard-02.png",
+      "title": "Backend system design GitHub repo and high-level design",
+      "triggers": [
+        "github repo",
+        "system design whiteboard",
+        "backend system design",
+        "architecture diagram",
+        "whiteboard diagram",
+        "repository stars",
+        "instagram feed design",
+        "redis cache",
+        "load balancer",
+        "high level design"
+      ],
+      "avoid": ["leetcode", "offer letter", "linkedin connection"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "calendar-interview-invite-01.png",
+      "title": "Interview invite email with add to calendar",
+      "triggers": [
+        "calendar invite",
+        "interview invite",
+        "google calendar interview",
+        "add to calendar",
+        "interview on your calendar",
+        "join with google meet",
+        "interview schedule",
+        "video interview invite",
+        "calendar event",
+        "reschedule"
+      ],
+      "avoid": ["offer letter", "rejection", "linkedin connection", "layoff"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "calendar-interview-invite-02.png",
+      "title": "Google Calendar software engineer interview event",
+      "triggers": [
+        "calendar invite",
+        "interview invite",
+        "google calendar interview",
+        "calendar event",
+        "join with google meet",
+        "interview schedule",
+        "video interview invite",
+        "awaiting response",
+        "technical discussion",
+        "ten minutes before"
+      ],
+      "avoid": ["offer letter", "rejection", "linkedin connection", "layoff"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "recruiter-ghosting-follow-up-01.png",
+      "title": "Recruiter follow-up email template",
+      "triggers": [
+        "recruiter ghosting",
+        "follow up email",
+        "following up",
+        "no response",
+        "waiting for feedback",
+        "hiring manager follow up",
+        "any updates",
+        "next steps",
+        "ghosted",
+        "where things stand"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "layoff", "leetcode"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "recruiter-ghosting-follow-up-02.png",
+      "title": "Checking-in recruiter follow-up email",
+      "triggers": [
+        "recruiter ghosting",
+        "checking in",
+        "follow up email",
+        "following up",
+        "no response",
+        "waiting for feedback",
+        "hiring manager follow up",
+        "any updates",
+        "next steps",
+        "ghosted"
+      ],
+      "avoid": ["offer letter", "salary negotiation", "layoff", "leetcode"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "webcam-on-meeting-zoom-call-01.png",
+      "title": "Webcam-on Zoom call",
+      "triggers": [
+        "webcam on meeting",
+        "zoom call",
+        "camera on",
+        "video call",
+        "webcam interview",
+        "meeting camera",
+        "candidate on camera",
+        "interviewer call",
+        "wave on zoom",
+        "live call"
+      ],
+      "avoid": ["screen share", "leetcode", "offer letter", "calendar invite"],
+      "priority": 98,
+      "source": "user generated asset",
+      "autoUse": true
+    },
+    {
+      "file": "webcam-on-meeting-zoom-call-02.png",
+      "title": "Zoom meeting greeting",
+      "triggers": [
+        "webcam on meeting",
+        "zoom call",
+        "camera on",
+        "video call",
+        "webcam interview",
+        "meeting camera",
+        "candidate on camera",
+        "interviewer call",
+        "wave on zoom",
+        "live call"
+      ],
+      "avoid": ["screen share", "leetcode", "offer letter", "calendar invite"],
+      "priority": 96,
+      "source": "user generated asset",
+      "autoUse": true
+    }
+  ]
+}

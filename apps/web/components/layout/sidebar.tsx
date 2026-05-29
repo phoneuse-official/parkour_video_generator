@@ -6,16 +6,48 @@ import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
 import {
-  Sparkles, RefreshCw, Compass, FolderOpen, Settings, CreditCard,
-  ChevronLeft, ChevronRight, Zap, Plus, Sun, Moon,
+  Compass,
+  CreditCard,
+  ChevronLeft,
+  ChevronRight,
+  FolderOpen,
+  Moon,
+  PenTool,
+  Plus,
+  Settings,
+  Sun,
+  Zap,
 } from "lucide-react";
 
 const navItems = [
-  { id: "studio" as const, label: "Studio", icon: Sparkles, href: "/studio", description: "Create from scratch" },
-  { id: "remix" as const, label: "Remix", icon: RefreshCw, href: "/remix", description: "Transform videos" },
-  { id: "discovery" as const, label: "Discovery", icon: Compass, href: "/discovery", description: "Find winning ideas" },
-  { id: "projects" as const, label: "Projects", icon: FolderOpen, href: "/projects", description: "Video library" },
-  { id: "settings" as const, label: "Settings", icon: Settings, href: "/settings", description: "Account & billing" },
+  {
+    id: "create" as const,
+    label: "Create",
+    icon: PenTool,
+    href: "/create",
+    description: "Script or remix",
+  },
+  {
+    id: "discovery" as const,
+    label: "Ideas",
+    icon: Compass,
+    href: "/discovery",
+    description: "Source angles",
+  },
+  {
+    id: "projects" as const,
+    label: "Library",
+    icon: FolderOpen,
+    href: "/projects",
+    description: "Review and export",
+  },
+  {
+    id: "settings" as const,
+    label: "Settings",
+    icon: Settings,
+    href: "/settings",
+    description: "Diagnostics",
+  },
 ];
 
 export function Sidebar() {
@@ -32,7 +64,7 @@ export function Sidebar() {
             <Zap className="w-4 h-4 text-white" />
           </div>
           {!sidebarCollapsed && (
-            <span className="text-sm font-bold tracking-tight whitespace-nowrap text-foreground">
+            <span className="text-sm font-bold whitespace-nowrap text-foreground">
               ParkourForge
             </span>
           )}
@@ -41,9 +73,9 @@ export function Sidebar() {
 
       {/* Quick Create */}
       <div className={cn("px-2 pt-3 pb-1", sidebarCollapsed && "px-2")}>
-        <Link href="/studio" className={cn("flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition-all", sidebarCollapsed ? "px-2" : "px-3")}>
+        <Link href="/create" className={cn("flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition-all", sidebarCollapsed ? "px-2" : "px-3")}>
           <Plus className="w-3.5 h-3.5" />
-          {!sidebarCollapsed && "New Parkour"}
+          {!sidebarCollapsed && "New Project"}
         </Link>
       </div>
 

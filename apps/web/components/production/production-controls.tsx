@@ -1,0 +1,256 @@
+"use client";
+
+import { Pause, Play, RefreshCw, Search, Square, StepForward } from "lucide-react";
+
+export type ProductionQueueDepths = {
+  source: number;
+  script: number;
+  prepare: number;
+  render: number;
+  upload: number;
+};
+
+export type ProductionJobClient = {
+  id: string;
+  status: "running" | "completed" | "failed" | "stopped";
+  targetVideos?: number;
+  batchSize?: number;
+  maxBatches?: number;
+  productionMode?: "fast" | "quality";
+  renderQuality?: "draft" | "final";
+  scanFirst?: boolean;
+  producedCount?: number;
+  readyToPostCount?: number;
+  viralCandidateCount?: number;
+  failedBatchCount?: number;
+  currentBatch?: number;
+  queueDepths?: Partial<ProductionQueueDepths>;
+  lastMessage?: string;
+  stopRequested?: boolean;
+  renderPaused?: boolean;
+};
+
+export type ProductionSettings = {
+  targetVideos: number;
+  batchSize: number;
+  maxBatches: number;
+  productionMode: "fast" | "quality";
+  renderQuality: "draft" | "final";
+  scanFirst: boolean;
+};
+
+type ProductionControlsProps = {
+  job: ProductionJobClient | null;
+  settings: ProductionSettings;
+  loading: boolean;
+  error: string | null;
+  onSettingsChange: (settings: ProductionSettings) => void;
+  onRefresh: () => void;
+  onStart: () => void;
+  onStop: () => void;
+  onPauseRender: () => void;
+  onResumeRender: () => void;
+};
+
+const volumeTargets = [
+  { label: "Daily10", value: 10 },
+  { label: "Daily25", value: 25 },
+  { label: "Daily50", value: 50 },
+  { label: "Daily100", value: 100 },
+];
+const renderModes: Array<ProductionSettings["productionMode"]> = ["fast", "quality"];
+const outputModes: Array<ProductionSettings["renderQuality"]> = ["draft", "final"];
+
+function selectionClass(active: boolean) {
+  return active
+    ? "border-blue-500 bg-blue-600 text-white"
+    : "border-border text-foreground hover:bg-muted";
+}
+
+export function ProductionControls({
+  job,
+  settings,
+  loading,
+  error,
+  onSettingsChange,
+  onRefresh,
+  onStart,
+  onStop,
+  onPauseRender,
+  onResumeRender,
+}: ProductionControlsProps) {
+  const isRunning = job?.status === "running";
+
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">Daily100</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Queue source discovery, script generation, render prep, upload, and posting review.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={loading}
+          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <RefreshCw className="h-4 w-4" />
+          Refresh
+        </button>
+      </div>
+
+      <div className="mt-5 grid gap-4">
+        <div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">Target videos</div>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {volumeTargets.map((target) => (
+              <button
+                key={target.label}
+                type="button"
+                aria-pressed={settings.targetVideos === target.value}
+                onClick={() =>
+                  onSettingsChange({
+                    ...settings,
+                    targetVideos: target.value,
+                    maxBatches: Math.ceil(target.value / settings.batchSize) + 8,
+                  })
+                }
+                className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                  settings.targetVideos === target.value,
+                )}`}
+              >
+                {target.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <div className="text-xs font-semibold uppercase text-muted-foreground">Render mode</div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {renderModes.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={settings.productionMode === mode}
+                  onClick={() => onSettingsChange({ ...settings, productionMode: mode })}
+                  className={`h-10 rounded-lg border px-3 text-sm font-semibold capitalize transition ${selectionClass(
+                    settings.productionMode === mode,
+                  )}`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs font-semibold uppercase text-muted-foreground">Output</div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {outputModes.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={settings.renderQuality === mode}
+                  onClick={() => onSettingsChange({ ...settings, renderQuality: mode })}
+                  className={`h-10 rounded-lg border px-3 text-sm font-semibold capitalize transition ${selectionClass(
+                    settings.renderQuality === mode,
+                  )}`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            aria-pressed={settings.scanFirst}
+            onClick={() => onSettingsChange({ ...settings, scanFirst: !settings.scanFirst })}
+            className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+              settings.scanFirst,
+            )}`}
+          >
+            <Search className="h-4 w-4" />
+            Scan first
+          </button>
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={loading || isRunning}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Play className="h-4 w-4" />
+            Start Daily100
+          </button>
+          <button
+            type="button"
+            onClick={onPauseRender}
+            disabled={loading || !isRunning || job?.renderPaused}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Pause className="h-4 w-4" />
+            Pause render
+          </button>
+          <button
+            type="button"
+            onClick={onResumeRender}
+            disabled={loading || !isRunning || !job?.renderPaused}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <StepForward className="h-4 w-4" />
+            Resume render
+          </button>
+          <button
+            type="button"
+            onClick={onStop}
+            disabled={loading || !isRunning}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Square className="h-4 w-4" />
+            Stop
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
+            {error}
+          </div>
+        )}
+
+        <div className="grid gap-3 rounded-lg bg-background p-3 text-sm sm:grid-cols-4">
+          <div>
+            <div className="text-xs text-muted-foreground">Status</div>
+            <div className="mt-1 font-semibold capitalize">{job?.status ?? "No job"}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Produced</div>
+            <div className="mt-1 font-semibold">
+              {job?.producedCount ?? 0}/{job?.targetVideos ?? settings.targetVideos}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Ready</div>
+            <div className="mt-1 font-semibold">{job?.readyToPostCount ?? 0}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">Batch</div>
+            <div className="mt-1 font-semibold">
+              {job?.currentBatch ?? 0}/{job?.maxBatches ?? settings.maxBatches}
+            </div>
+          </div>
+        </div>
+
+        {job?.lastMessage && (
+          <p className="rounded-lg bg-background p-3 text-sm text-muted-foreground">
+            {job.lastMessage}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

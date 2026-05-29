@@ -47,9 +47,17 @@ function parseCardBroll(url: string): CardBrollPayload | null {
   return null;
 }
 
+function percentToPixels(value: string, total: number, fallback: number): number {
+  const match = value.match(/^(\d+(?:\.\d+)?)%$/);
+  if (!match) {
+    return fallback;
+  }
+  return Math.round((Number(match[1]) / 100) * total);
+}
+
 /**
- * Top-half B-roll image popup. It only renders during the configured
- * sub-window inside the current segment.
+ * Large top cutaway. B-roll is paid-for visual context, so it should fill its
+ * slot cleanly instead of sitting inside a framed card with dead space.
  */
 export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVisualStyle }> = ({
   broll,
@@ -57,11 +65,10 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const maxDisplayFrames = Math.round(fps * (broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.6));
+  const visualEndFrame = Math.min(broll.endFrame, broll.startFrame + maxDisplayFrames);
 
-  if (frame < broll.startFrame || frame >= broll.endFrame) {
-    return null;
-  }
-  if (broll.url.startsWith("card://")) {
+  if (frame < broll.startFrame || frame >= visualEndFrame) {
     return null;
   }
 
@@ -72,22 +79,13 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
     config: { damping: 10, stiffness: 200, mass: 0.5 },
   });
   const introScale = 0.92 + enter * 0.08;
-  const progress = interpolate(
-    localFrame,
-    [0, Math.max(1, broll.endFrame - broll.startFrame)],
-    [0, 1],
-    { extrapolateRight: "clamp" },
-  );
-  const kenBurnsScale = 1 + progress * 0.035;
-  const translateX = progress * 6;
   const outroOpacity = interpolate(
     localFrame,
-    [Math.max(0, broll.endFrame - broll.startFrame - 4), Math.max(1, broll.endFrame - broll.startFrame)],
+    [Math.max(0, visualEndFrame - broll.startFrame - 4), Math.max(1, visualEndFrame - broll.startFrame)],
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
   const scale = introScale;
-  const brollStyle = visualStyle?.brollStyle ?? "mixed-fast";
   const motionPreset = visualStyle?.motionPreset ?? "subtle-zoom";
   const impactShake =
     localFrame < 10 && (cardLikeUrl(broll.url) || motionPreset === "pop-shake")
@@ -98,71 +96,21 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
 
   const card = parseCardBroll(broll.url);
   const src = broll.url.startsWith("/") ? broll.url.slice(1) : broll.url;
-  const isLocalReactionAsset = /(^|\/)assets\/reactions\//.test(broll.url);
-  const isScreenshot =
-    Boolean(card) ||
-    (broll.source === "manual" && !isLocalReactionAsset) ||
-    /\b(screenshot|website|dashboard|github|repo|chart|pricing|app|ui)\b/i.test(
-      `${broll.title ?? ""} ${broll.query ?? ""}`,
-    );
 
   const mediaStyle = {
     width: "100%",
     height: "100%",
-    objectFit: (isScreenshot ? "contain" : "cover") as "contain" | "cover",
-    borderRadius: 14,
-    transform: isScreenshot ? undefined : `translateX(${translateX}px) scale(${kenBurnsScale})`,
+    objectFit: "contain" as const,
+    objectPosition: "center top",
+    borderRadius: 0,
   };
-  const frameConfig =
-    brollStyle === "editorial-real"
-      ? {
-          width: "86%",
-          height: "40%",
-          paddingTop: 86,
-          border: "3px solid rgba(255,255,255,0.34)",
-          background: "rgba(6, 8, 12, 0.88)",
-          radius: 12,
-          rotate: -0.4,
-        }
-      : brollStyle === "familyguy-cartoon"
-        ? {
-            width: "84%",
-            height: "41%",
-            paddingTop: 70,
-            border: "5px solid rgba(250, 204, 21, 0.88)",
-            background: "rgba(10, 12, 16, 0.86)",
-            radius: 22,
-            rotate: 0.8,
-          }
-        : brollStyle === "meme-reaction"
-          ? {
-              width: "82%",
-              height: "38%",
-              paddingTop: 92,
-              border: "5px solid rgba(251, 113, 133, 0.82)",
-              background: "rgba(10, 8, 14, 0.84)",
-              radius: 26,
-              rotate: Math.sin(localFrame * 0.12) * 1.2,
-            }
-          : brollStyle === "data-heavy"
-            ? {
-                width: "90%",
-                height: "39%",
-                paddingTop: 72,
-                border: "4px solid rgba(52, 211, 153, 0.82)",
-                background: "rgba(3, 14, 12, 0.9)",
-                radius: 14,
-                rotate: 0,
-              }
-            : {
-                width: "88%",
-                height: "42%",
-                paddingTop: 70,
-                border: "4px solid rgba(255, 215, 0, 0.78)",
-                background: "rgba(8, 8, 10, 0.88)",
-                radius: 18,
-                rotate: Math.sin(localFrame * 0.08) * 0.5,
-              };
+  const frameConfig = {
+    width: "100%",
+    height: "62%",
+    paddingTop: 0,
+    radius: 0,
+    rotate: 0,
+  };
 
   const renderMedia = () => {
     if (card) {
@@ -346,9 +294,9 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
         return (
           <Gif
             src={staticFile(src)}
-            width={Math.round(1080 * 0.94)}
-            height={Math.round(1920 * 0.46)}
-            fit="cover"
+            width={percentToPixels(frameConfig.width, 1080, 860)}
+            height={percentToPixels(frameConfig.height, 1920, 560)}
+            fit="contain"
           />
         );
       default:
@@ -376,10 +324,10 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
           justifyContent: "center",
           alignItems: "center",
           overflow: "hidden",
-          background: frameConfig.background,
-          border: frameConfig.border,
-          boxShadow: "0 18px 45px rgba(0,0,0,0.58)",
-          padding: isScreenshot ? 14 : 0,
+          background: "transparent",
+          border: "none",
+          boxShadow: "none",
+          padding: 0,
         }}
       >
         {renderMedia()}

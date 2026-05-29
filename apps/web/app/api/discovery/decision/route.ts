@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/store";
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { registerRenderedKeyword } from "@/lib/keywordRegistry";
@@ -42,9 +42,13 @@ export async function PATCH(req: Request) {
     publishNotes?: unknown;
     renderFps?: unknown;
     renderWarnings?: unknown;
+    posterUrl?: unknown;
+    renderFrameQa?: unknown;
     keyword?: unknown;
     scriptScore?: unknown;
     scriptIssues?: unknown;
+    firstThreeSecondsScore?: unknown;
+    socialResponseScore?: unknown;
     viralPotentialScore?: unknown;
     viralCandidate?: unknown;
     visualBeats?: unknown;
@@ -71,7 +75,7 @@ export async function PATCH(req: Request) {
   const company = getCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
-      { error: "`companyId` must be one of: interviewcoder, cluely, luel." },
+      { error: companyIdErrorMessage() },
       { status: 400 },
     );
   }
@@ -169,6 +173,47 @@ export async function PATCH(req: Request) {
                           message: warning.message,
                         }))
                     : undefined,
+                posterUrl:
+                  typeof body.posterUrl === "string" ? body.posterUrl : undefined,
+                renderFrameQa:
+                  typeof body.renderFrameQa === "object" &&
+                  body.renderFrameQa !== null &&
+                  typeof (body.renderFrameQa as { qaScore?: unknown }).qaScore === "number"
+                    ? {
+                        qaScore: (body.renderFrameQa as { qaScore: number }).qaScore,
+                        bestCoverFrameId:
+                          typeof (body.renderFrameQa as { bestCoverFrameId?: unknown }).bestCoverFrameId === "string"
+                            ? (body.renderFrameQa as { bestCoverFrameId: string }).bestCoverFrameId
+                            : undefined,
+                        bestCoverTimestampSec:
+                          typeof (body.renderFrameQa as { bestCoverTimestampSec?: unknown }).bestCoverTimestampSec === "number"
+                            ? (body.renderFrameQa as { bestCoverTimestampSec: number }).bestCoverTimestampSec
+                            : undefined,
+                        issues:
+                          Array.isArray((body.renderFrameQa as { issues?: unknown }).issues)
+                            ? (body.renderFrameQa as { issues: unknown[] }).issues.filter(
+                                (item): item is string => typeof item === "string",
+                              )
+                            : [],
+                        notes:
+                          typeof (body.renderFrameQa as { notes?: unknown }).notes === "string"
+                            ? (body.renderFrameQa as { notes: string }).notes
+                            : "",
+                        sampledFrames:
+                          Array.isArray((body.renderFrameQa as { sampledFrames?: unknown }).sampledFrames)
+                            ? (body.renderFrameQa as { sampledFrames: unknown[] }).sampledFrames
+                                .filter((frame): frame is { frameId: string; timestampSec: number; url?: string } => (
+                                  typeof (frame as { frameId?: unknown }).frameId === "string" &&
+                                  typeof (frame as { timestampSec?: unknown }).timestampSec === "number"
+                                ))
+                                .map((frame) => ({
+                                  frameId: frame.frameId,
+                                  timestampSec: frame.timestampSec,
+                                  url: typeof frame.url === "string" ? frame.url : undefined,
+                                }))
+                            : undefined,
+                      }
+                    : undefined,
                 keyword: typeof body.keyword === "string" ? body.keyword : undefined,
                 scriptScore:
                   typeof body.scriptScore === "number" ? body.scriptScore : undefined,
@@ -177,6 +222,14 @@ export async function PATCH(req: Request) {
                     ? body.scriptIssues.filter(
                         (issue): issue is string => typeof issue === "string",
                       )
+                    : undefined,
+                firstThreeSecondsScore:
+                  typeof body.firstThreeSecondsScore === "number"
+                    ? body.firstThreeSecondsScore
+                    : undefined,
+                socialResponseScore:
+                  typeof body.socialResponseScore === "number"
+                    ? body.socialResponseScore
                     : undefined,
                 viralPotentialScore:
                   typeof body.viralPotentialScore === "number"
@@ -241,6 +294,26 @@ export async function PATCH(req: Request) {
                         brollStyleWarnings:
                           Array.isArray((body.visualBeats as { brollStyleWarnings?: unknown }).brollStyleWarnings)
                             ? (body.visualBeats as { brollStyleWarnings: unknown[] }).brollStyleWarnings.filter(
+                                (item): item is string => typeof item === "string",
+                              )
+                            : undefined,
+                        openingVisualScore:
+                          typeof (body.visualBeats as { openingVisualScore?: unknown }).openingVisualScore === "number"
+                            ? (body.visualBeats as { openingVisualScore: number }).openingVisualScore
+                            : undefined,
+                        openingVisualWarnings:
+                          Array.isArray((body.visualBeats as { openingVisualWarnings?: unknown }).openingVisualWarnings)
+                            ? (body.visualBeats as { openingVisualWarnings: unknown[] }).openingVisualWarnings.filter(
+                                (item): item is string => typeof item === "string",
+                              )
+                            : undefined,
+                        visualDiversityScore:
+                          typeof (body.visualBeats as { visualDiversityScore?: unknown }).visualDiversityScore === "number"
+                            ? (body.visualBeats as { visualDiversityScore: number }).visualDiversityScore
+                            : undefined,
+                        visualDiversityWarnings:
+                          Array.isArray((body.visualBeats as { visualDiversityWarnings?: unknown }).visualDiversityWarnings)
+                            ? (body.visualBeats as { visualDiversityWarnings: unknown[] }).visualDiversityWarnings.filter(
                                 (item): item is string => typeof item === "string",
                               )
                             : undefined,

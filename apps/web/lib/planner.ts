@@ -2,7 +2,7 @@ import "server-only";
 
 import { CHARACTERS, listCharacterNames } from "@/config/characters";
 import type { CompanyConfig } from "@/config/brand";
-import { openaiStructuredOutput } from "./openai";
+import { openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import type {
   HighlightSource,
@@ -180,12 +180,365 @@ function sanitizeVisualType(value: string | undefined): PlannedBroll["visualType
   return "none";
 }
 
+function isRetentionCriticalSegment(segment: PlannedSegment, index: number): boolean {
+  const text = segment.text.toLowerCase();
+  return (
+    index <= 2 ||
+    /\b(wait|what|no way|nobody|secret|trap|mistake|red flag|scam|lie|ghosted|rejected|cooked|broken|unfair|doesn't add up|not normal|should be illegal)\b/i.test(text)
+  );
+}
+
+function isProductBridgeSegment(segment: PlannedSegment): boolean {
+  const text = segment.text.toLowerCase();
+  return /\b(interviewcoder|interview coder|luel|kled|discount|code|dm you|comment\b|tool|system|assistant|live|real time|structure|marketplace|rights-cleared|training data|camera roll|payout|upload photos)\b/i.test(text);
+}
+
+function compactVisualText(value: string, maxLength = 180): string {
+  const compact = value.replace(/\s+/g, " ").trim();
+  return compact.length > maxLength
+    ? `${compact.slice(0, maxLength - 3).trim()}...`
+    : compact;
+}
+
+function hasDataSignal(text: string): boolean {
+  return /\b\d+(?:\.\d+)?\s*(?:%|percent|k|m|million|billion|x|jobs|roles|offers|interviews|applications|candidates|people|employees|engineers|dollars|usd)?\b/i.test(text) ||
+    /\b(salary|pay|tc|comp|bonus|offer|layoff|laid off|hiring|headcount|ranking|ranked|market|growth|drop|increase|decrease)\b/i.test(text);
+}
+
+function hasCompanySignal(text: string): boolean {
+  return /\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|claude|gemini|xai|tesla|linkedin|reddit|github|leetcode|hacker ?rank|coderpad|atlassian|databricks|salesforce|oracle|bloomberg|netflix|stripe|coinbase|uber|airbnb|paypal|venmo|solana|interviewcoder|interview coder|cluely|luel|kled|makeugc|gpt images?|nano banana|seedance|kling|sora|veo|capcut|filmora|pinterest|instagram|tiktok)\b/i.test(text);
+}
+
+function hasScreenshotSignal(text: string): boolean {
+  return /\b(github|repo|roadmap|certification|certificate|job board|posting|post|thread|linkedin|reddit|website|site|platform|app|tool|dashboard|terminal|leetcode|hacker ?rank|coderpad)\b/i.test(text);
+}
+
+function hasCodingWorkflowSignal(text: string): boolean {
+  return /\b(live coding|coding round|code screen|technical round|two pointers?|algorithm|system design|whiteboard|leetcode|debug|terminal|ide|complexity|edge cases?|screen share|interviewer)\b/i.test(text);
+}
+
+function hasHowToWorkflowSignal(text: string): boolean {
+  return /\b(step|workflow|start with|then|next|upload|paste|choose|select|generate|create|make|turn|animate|lock|add|export|polish|prompt stack|reference images?|screenshots?|hero image|product refs?|lip sync|handheld|grain|shake|timeline|caption overlays?)\b/i.test(text);
+}
+
+function workflowSearchQuery(text: string): string {
+  if (/\b(makeugc)\b/i.test(text)) return "MakeUGC AI UGC workflow product interface";
+  if (/\b(gpt images?|nano banana)\b/i.test(text)) return "GPT Images 2.0 AI image generation interface";
+  if (/\b(seedance)\b/i.test(text)) return "Seedance 2.0 image to video AI interface";
+  if (/\b(capcut|filmora)\b/i.test(text)) return "CapCut mobile video editor timeline captions effects";
+  if (/\b(pinterest|instagram|tiktok|references?|screenshots?)\b/i.test(text)) return "UGC reference screenshots moodboard phone gallery";
+  if (/\b(upload|product|phone|record|holding)\b/i.test(text)) return "creator filming product with phone UGC";
+  return text.replace(/[{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function hasReactionSignal(text: string): boolean {
+  return /\b(wait|what|no way|bro|secret|trap|mistake|red flag|scam|lie|ghosted|rejected|cooked|broken|unfair|panic|blank|freeze|choke|caught|undetectable|invisible|cheat|cheating|wild|insane|crazy|shocked|confused|smug|peter|stewie)\b/i.test(text);
+}
+
+function reactionQueryForText(text: string): string {
+  if (/\b(money|salary|pay|offer|bonus|payout|discount)\b/i.test(text)) {
+    return "money shock";
+  }
+  if (/\b(ghosted|waiting|no reply|recruiter)\b/i.test(text)) {
+    return "waiting confusion";
+  }
+  if (/\b(cheat|cheating|undetectable|invisible|secret|caught)\b/i.test(text)) {
+    return "secret reaction";
+  }
+  if (/\b(fail|failed|panic|blank|freeze|choke|leetcode|code|bug)\b/i.test(text)) {
+    return "panic typing";
+  }
+  if (/\b(red flag|scam|lie|trap|unfair|rejected)\b/i.test(text)) {
+    return "side eye";
+  }
+  return "shocked reaction";
+}
+
+function createHeuristicBrollPlan(
+  segment: PlannedSegment,
+  index: number,
+): PlannedBroll | null {
+  if (segment.brollPlan) {
+    return segment.brollPlan;
+  }
+
+  const text = compactVisualText(segment.text);
+  if (!text) {
+    return null;
+  }
+
+  const anchorPhrase =
+    sanitizeAnchorPhrase(segment.highlightPhrases[0] ?? "", segment.text) ??
+    sanitizeAnchorPhrase(text.split(/\s+/).slice(0, 5).join(" "), segment.text);
+  const searchQuery = text
+    .replace(/[{}]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  const reactionQuery = reactionQueryForText(text);
+
+  if (isProductBridgeSegment(segment)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "reaction_meme",
+      searchQuery: "",
+      reactionQuery: "smart realization",
+      generationPrompt: "Peter and Stewie react to a product-payoff moment where interview pressure suddenly becomes manageable. Peter has a sudden realization; Stewie looks confident and unimpressed, like he knew the trick already. No speech bubbles, captions, labels, logos, fake app UI, pricing, letters, or numbers.",
+      anchorPhrase,
+      confidence: 0.8,
+      visualReason: "Heuristic fallback: product bridge needs a memorable reaction instead of a text card.",
+    };
+  }
+
+  const concretePlan = createConcreteBrollPlan(segment, anchorPhrase, searchQuery, reactionQuery);
+  if (concretePlan) {
+    return concretePlan;
+  }
+
+  if (index <= 1 || hasReactionSignal(text)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "reaction_meme",
+      searchQuery: "",
+      reactionQuery,
+      generationPrompt: "Peter and Stewie react to a shocking job-market or interview-pressure moment. Peter looks shocked, confused, or panicked; Stewie looks smug, skeptical, and sharply unimpressed. Keep it clean, expressive, and image-first. No speech bubbles, captions, labels, letters, numbers, signs, or UI text.",
+      anchorPhrase,
+      confidence: index <= 1 ? 0.92 : 0.82,
+      visualReason: "Heuristic fallback: strong opening or reaction beat needs a visual.",
+    };
+  }
+
+  return {
+    decisionSource: "inferred",
+    visualType: "generated",
+    searchQuery: "",
+    reactionQuery,
+    generationPrompt: "A grounded comedic cutaway for a job-market or interview-pressure beat. Use an office, phone, laptop, waiting-room, or Peter and Stewie reaction scene. No speech bubbles, captions, labels, readable text, charts, logos, letters, numbers, or fake product UI.",
+    anchorPhrase,
+    confidence: 0.66,
+    visualReason: "Heuristic fallback: minimum visual density guardrail.",
+  };
+}
+
+function createConcreteBrollPlan(
+  segment: PlannedSegment,
+  anchorPhrase: string | null,
+  searchQuery: string,
+  reactionQuery: string,
+): PlannedBroll | null {
+  const text = compactVisualText(segment.text);
+  if (!text || isProductBridgeSegment(segment)) {
+    return null;
+  }
+
+  if (hasHowToWorkflowSignal(text)) {
+    const query = workflowSearchQuery(text);
+    const hasTool = hasCompanySignal(text) || /\b(makeugc|gpt images?|seedance|capcut|filmora|pinterest|instagram|tiktok)\b/i.test(text);
+    return {
+      decisionSource: "inferred",
+      visualType: hasTool || hasScreenshotSignal(text) ? "screenshot" : "generated",
+      searchQuery: query,
+      reactionQuery: "tutorial focus",
+      generationPrompt: hasTool
+        ? ""
+        : "A concrete how-to workflow cutaway: a creator using a phone, laptop, reference images, product sample, or video editing timeline. Picture-first, practical, and bright. No readable text, captions, labels, logos, letters, numbers, or fake app UI.",
+      anchorPhrase,
+      confidence: 0.84,
+      visualReason: "Heuristic fallback: workflow step needs a matched tutorial visual, not a generic reaction.",
+    };
+  }
+
+  if (hasCompanySignal(text)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "company_visual",
+      searchQuery,
+      reactionQuery,
+      generationPrompt: "",
+      anchorPhrase,
+      confidence: 0.78,
+      visualReason: "Heuristic fallback: named company or platform is a concrete visual anchor.",
+    };
+  }
+
+  if (hasScreenshotSignal(text)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "screenshot",
+      searchQuery,
+      reactionQuery,
+      generationPrompt: "",
+      anchorPhrase,
+      confidence: 0.76,
+      visualReason: "Heuristic fallback: concrete website, app, repo, or tool line should use a real visual.",
+    };
+  }
+
+  if (hasDataSignal(text)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "data_visual",
+      searchQuery,
+      reactionQuery,
+      generationPrompt: "A grounded short-form visual metaphor for a data or job-market shock. Show people, phones, money pressure, office contrast, or blank abstract job-search screens. No charts, text cards, labels, letters, numbers, signs, or fake UI.",
+      anchorPhrase,
+      confidence: 0.74,
+      visualReason: "Heuristic fallback: data or job-market line needs an image-first cutaway.",
+    };
+  }
+
+  if (hasCodingWorkflowSignal(text)) {
+    return {
+      decisionSource: "inferred",
+      visualType: "playbook_visual",
+      searchQuery,
+      reactionQuery: "panic typing",
+      generationPrompt: "A grounded coding-interview cutaway about pressure and problem solving. Show a laptop, blank whiteboard, abstract object diagram, timer-like prop without numbers, or a candidate explaining under pressure. No readable text, fake product UI, charts, logos, letters, or numbers.",
+      anchorPhrase,
+      confidence: 0.77,
+      visualReason: "Heuristic fallback: coding workflow should become an interview scene, not another reaction.",
+    };
+  }
+
+  return null;
+}
+
+function segmentVisualPriority(segment: PlannedSegment, index: number): number {
+  return (
+    (index === 0 ? 10 : 0) +
+    (index <= 2 ? 4 : 0) +
+    (isRetentionCriticalSegment(segment, index) ? 3 : 0) +
+    (isProductBridgeSegment(segment) ? 2.5 : 0) +
+    (hasCompanySignal(segment.text) ? 2 : 0) +
+    (hasDataSignal(segment.text) ? 1.8 : 0) +
+    (hasScreenshotSignal(segment.text) ? 1.6 : 0) +
+    (hasHowToWorkflowSignal(segment.text) ? 2.2 : 0) +
+    (hasCodingWorkflowSignal(segment.text) ? 1.5 : 0) +
+    (hasReactionSignal(segment.text) ? 1.4 : 0)
+  );
+}
+
+function ensureMinimumBrollPlans(segments: PlannedSegment[]): PlannedSegment[] {
+  if (segments.length === 0) {
+    return segments;
+  }
+
+  const existingAutoCount = segments.filter(
+    (segment) => segment.brollPlan && segment.brollPlan.decisionSource !== "manual",
+  ).length;
+  const manualCount = segments.filter((segment) => segment.brollPlan?.decisionSource === "manual").length;
+  const minimumAutoCount =
+    existingAutoCount > 0
+      ? Math.min(segments.length - manualCount, Math.max(5, Math.ceil(segments.length * 0.7)))
+      : Math.min(segments.length - manualCount, Math.max(5, Math.ceil(segments.length * 0.76)));
+
+  const selected = new Set<number>();
+  if (!segments[0]?.brollPlan || segments[0].brollPlan.decisionSource !== "manual") {
+    selected.add(0);
+  }
+
+  const bucketCount = Math.max(1, minimumAutoCount);
+  for (let bucket = 0; bucket < bucketCount; bucket++) {
+    const start = Math.floor((bucket * segments.length) / bucketCount);
+    const end = Math.max(start + 1, Math.floor(((bucket + 1) * segments.length) / bucketCount));
+    const winner = segments
+      .map((segment, index) => ({ segment, index }))
+      .filter(({ segment, index }) =>
+        index >= start &&
+        index < end &&
+        segment.brollPlan?.decisionSource !== "manual",
+      )
+      .sort((left, right) => segmentVisualPriority(right.segment, right.index) - segmentVisualPriority(left.segment, left.index))[0];
+    if (winner) {
+      selected.add(winner.index);
+    }
+  }
+
+  for (const item of segments
+    .map((segment, index) => ({ segment, index }))
+    .filter(({ segment }) => segment.brollPlan?.decisionSource !== "manual")
+    .sort((left, right) => segmentVisualPriority(right.segment, right.index) - segmentVisualPriority(left.segment, left.index))) {
+    const autoCount = segments.filter((segment, index) =>
+      index === item.index
+        ? selected.has(index)
+        : segment.brollPlan && segment.brollPlan.decisionSource !== "manual",
+    ).length;
+    if (autoCount >= minimumAutoCount) {
+      break;
+    }
+    selected.add(item.index);
+  }
+
+  return segments.map((segment, index) => {
+    if (!selected.has(index) || segment.brollPlan) {
+      return segment;
+    }
+    return {
+      ...segment,
+      brollPlan: createHeuristicBrollPlan(segment, index),
+    };
+  });
+}
+
+function diversifyBrollPlans(segments: PlannedSegment[]): PlannedSegment[] {
+  const autoPlans = segments.filter(
+    (segment) => segment.brollPlan?.decisionSource === "inferred",
+  );
+  if (autoPlans.length < 3) {
+    return segments;
+  }
+
+  const isReactionHeavy = (segment: PlannedSegment) =>
+    segment.brollPlan?.visualType === "reaction_meme" ||
+    segment.brollPlan?.visualType === "reaction" ||
+    segment.brollPlan?.visualType === "generated";
+
+  return segments.map((segment) => {
+    if (
+      segment.brollPlan?.decisionSource !== "inferred" ||
+      !isReactionHeavy(segment) ||
+      isProductBridgeSegment(segment)
+    ) {
+      return segment;
+    }
+
+    const text = compactVisualText(segment.text);
+    const searchQuery = text
+      .replace(/[{}]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120);
+    const anchorPhrase =
+      segment.brollPlan.anchorPhrase ??
+      sanitizeAnchorPhrase(segment.highlightPhrases[0] ?? "", segment.text) ??
+      sanitizeAnchorPhrase(text.split(/\s+/).slice(0, 5).join(" "), segment.text);
+    const concretePlan = createConcreteBrollPlan(
+      segment,
+      anchorPhrase,
+      searchQuery,
+      segment.brollPlan.reactionQuery || reactionQueryForText(text),
+    );
+    if (!concretePlan) {
+      return segment;
+    }
+
+    return {
+      ...segment,
+      brollPlan: {
+        ...concretePlan,
+        confidence: Math.max(concretePlan.confidence, segment.brollPlan.confidence - 0.04),
+        visualReason: `${concretePlan.visualReason} Diversity override from overused reaction B-roll.`,
+      },
+    };
+  });
+}
+
 function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
   const targetAutoBroll = Math.min(
     segments.length,
-    Math.max(6, Math.min(14, Math.ceil(segments.length / 1.8))),
+    Math.max(6, Math.ceil(segments.length * 0.78)),
   );
-  const maxAutoBroll = Math.min(segments.length, Math.max(targetAutoBroll, 14));
+  const maxAutoBroll = Math.min(segments.length, Math.max(targetAutoBroll, Math.ceil(segments.length * 0.9)));
   const manualCount = segments.filter((segment) => segment.manualBroll).length;
   const targetInferredBroll = Math.max(0, targetAutoBroll - manualCount);
   const scored = segments
@@ -213,7 +566,9 @@ function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
         ...item,
         score:
           (item.segment.brollPlan?.confidence ?? 0) +
-          (priority[item.segment.brollPlan?.visualType ?? "none"] ?? 0),
+          (priority[item.segment.brollPlan?.visualType ?? "none"] ?? 0) +
+          (isRetentionCriticalSegment(item.segment, item.index) ? 2.7 : 0) +
+          (isProductBridgeSegment(item.segment) ? 1.6 : 0),
       };
     });
 
@@ -235,6 +590,20 @@ function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
       break;
     }
     keep.add(item.index);
+  }
+
+  const openingWinner = scored
+    .filter((item) => item.index <= 2)
+    .sort((left, right) => right.score - left.score)[0];
+  if (openingWinner && openingWinner.score >= 4.5) {
+    keep.add(openingWinner.index);
+  }
+
+  const bridgeWinner = scored
+    .filter((item) => isProductBridgeSegment(item.segment))
+    .sort((left, right) => right.score - left.score)[0];
+  if (bridgeWinner && bridgeWinner.score >= 4.5) {
+    keep.add(bridgeWinner.index);
   }
 
   return segments.map((segment, index) =>
@@ -265,13 +634,20 @@ export async function planSegments(
     "- If manualSpeaker is present, keep that speaker exactly.",
     "- If manualHighlightPhrases is non-empty, keep only those exact phrases and do not invent new ones.",
     "- If manualBroll is present, treat B-roll as enabled and focus on the best anchor phrase for timing.",
-    "- B-roll should feel like imagination fuel, not a compliance board. Quality5 should be visually alive, but balanced: realistic tech workplace, news/editorial, or adult animated sitcom energy.",
+    "- B-roll should feel like imagination fuel, not a compliance board. Quality5 should be visually alive, but balanced: realistic tech workplace, news/editorial, or clean character-driven cartoon energy.",
     "- Never plan typography-only B-roll. No source receipt boards, data cards, chart cards, icon boards, checklist slides, or generic text panels. Captions already handle words; B-roll must be a picture, GIF, video, screenshot, or cinematic/generated scene.",
-    "- Reference style: top-half cutaway like a phone camera roll, a person recording on a phone, a bank-account/payout moment, or a Family-Guy-adjacent reaction still. The B-roll should give the viewer an image to imagine, not another block of text to read.",
-    "- Across a 90-second script, plan B-roll roughly every 1-2 dialogue lines. A 15-19 line script should usually have 8-12 meaningful B-roll beats.",
+    "- Generated B-roll must be picture-only. Do not put any readable words, letters, numbers, subtitles, captions, labels, UI copy, chart labels, signs, speech bubbles, thought bubbles, logo text, or watermark text in the image.",
+    "- brollGenerationPrompt must never quote or include the spoken dialogue. Describe only the physical scene/action/emotion. The caption layer will handle all words.",
+    "- If the visual uses a laptop, phone, whiteboard, paper, job board, sign, chart, or screen, keep it blank or use abstract unreadable blocks/shapes. No readable characters.",
+    "- Reference style: compact top-half cutaway like a phone camera roll, a person recording on a phone, a bank-account/payout moment, a punchy reaction GIF, or a generated Peter/Stewie reaction still. The B-roll should give the viewer an image to imagine, not another block of text to read.",
+    "- Across a 55-70 second script, plan B-roll on most concrete dialogue lines. A 9-12 line script should usually have 7-10 meaningful B-roll beats, not a few long visuals stretched across unrelated lines.",
     "- Spread B-roll across the whole script. Do not put most visuals in the first third. The middle and final third also need visual beats.",
+    "- B-roll timing must be tightly anchored: choose the exact phrase that the visual explains. If the next sentence changes topic, the B-roll should end instead of lingering.",
     "- Enable B-roll only for concrete visual anchors: real companies, real people, websites, GitHub repos, stats, salary numbers, headcount deltas, phone moments, payout moments, creator recording moments, or strong Peter reaction beats.",
     "- Viral proof/tutorial overlay mode: the strongest B-roll often looks like a real screenshot, app screen, task screen, payout screen, camera-roll example, real-world phone shot, or reaction still. The viewer should feel they are seeing the thing being explained.",
+    "- High-fidelity workflow mode: when a line is a step, tool, prompt stack, reference collection, upload, generation, animation, or editor-polish beat, the B-roll must show that exact step. Do not replace workflow steps with generic shock/reaction GIFs.",
+    "- For AI UGC workflow lines, prefer concrete visuals in this order: MakeUGC/tool page, reference screenshots/moodboard, GPT Images image generation, Seedance image-to-video, CapCut/Filmora editor timeline, before/after phone UGC, comment/DM resource.",
+    "- If a workflow line names GPT Images, Seedance, CapCut, Filmora, MakeUGC, Pinterest, Instagram, or TikTok, use screenshot/company_visual with that tool name in the search query.",
     "- For how-to, resource, platform, tool, marketplace, payout, dataset, app, website, or step-by-step lines, prefer screenshot/company_visual/generated/reaction_meme over source_receipt/playbook_visual.",
     "- For phone/data marketplace stories, show concrete user-side visuals: camera roll grid, person recording audio or video, hands holding a phone, creator upload moment, payout/bank-account moment, or clean marketplace vibe. Avoid text-heavy receipts.",
     "- Do not use abstract generated charts. Numbers should become people, money, phones, job boards, scale contrast, or real screenshots.",
@@ -279,25 +655,25 @@ export async function planSegments(
     "- brollVisualType must be one of: company_visual, person_visual, data_visual, source_receipt, reaction_meme, playbook_visual, generated, none. Prefer generated/reaction_meme/company_visual/data_visual over source_receipt/playbook_visual unless a real screenshot is clearly necessary.",
     "- Use company_visual when the line names a real company. The search query must include the company plus the concrete context, e.g. 'Microsoft layoffs news', 'NVIDIA new grad salary posting', 'Atlassian AI layoffs', 'Luel AI training data marketplace'.",
     "- Use person_visual when the line names a real person. The search query must include the real person and company/topic, e.g. 'Sam Altman OpenAI interview'. If search fails, generated metaphor/caricature energy is acceptable; avoid photorealistic fake portraits.",
-    "- Use data_visual for clean numeric contradictions, salary/ranking/headcount/pay deltas, or two-number comparisons. The visual should be image-first, not a chart/card. The search query should include the key number and subject.",
+    "- Use data_visual for clean numeric contradictions, salary/ranking/headcount/pay deltas, or two-number comparisons. The visual should be image-first, not a chart/card. The search query should include the key number and subject. If the line's real emotion is confusion, loss, or disbelief, set brollReactionQuery to a GIF-native phrase like 'confused math', 'money vanish', or 'mind blown reaction' so the resolver can use a meme clip instead of a stiff generated scene.",
     "- Use source_receipt only when a real screenshot/source page is essential. Never use it for generic dialogue, weak sentences, or as fallback.",
-    "- Use reaction_meme for Peter shock/confusion/panic/diabolical/money/rejection lines. Use a 2-4 word meme query. If no GIF exists, a cursed/generated reaction visual is acceptable.",
+    "- Use reaction_meme for shock/confusion/panic/diabolical/money/rejection lines. If the line explicitly needs Peter/Stewie, use a generated Peter/Stewie character reaction; otherwise a punchy GIF-style meme reaction is often better.",
     "- Use playbook_visual rarely. It must be a scene/metaphor like maze, hallway, waiting room, messy desk, or inbox chaos. Never a checklist/text slide.",
     "- Do not use proof_card, data_card, playbook_card, source receipt cards, or any card fallback. A card with words is worse than no B-roll.",
     "- Use generated prompts for grounded comedic metaphors: office chaos, phone camera roll, creator filming a task, bank account shock, hiring committee maze, job board confusion, resume pile, LeetCode arcade, recruiter ghost, money pressure, waiting room, etc.",
-    "- Generated visuals should be either semi-realistic editorial or adult animated sitcom style. Avoid psychedelic hallucination, toxic gas, giant emoji mascots, huge smiley faces, hellscapes, gore, demonic imagery, nightmare faces, and red/orange dominated palettes.",
+    "- Generated visuals should be either semi-realistic editorial or clean character-driven cartoon style. Avoid psychedelic hallucination, toxic gas, giant emoji mascots, huge smiley faces, hellscapes, gore, demonic imagery, nightmare faces, and red/orange dominated palettes.",
     "- Do not generate fake product UI, pricing pages, login pages, checkout screens, or offer graphics. InterviewCoder fake pricing remains forbidden.",
     "- highlightPhrases must be short phrases copied from the line text, not summaries.",
     "- brollAnchorPhrase must be a short phrase from the line text. Use an empty string if no specific anchor is appropriate.",
     "- brollSearchQuery should be concise and visual, suitable for an image search engine. It must name the company/person/data topic when present.",
     "- Prefer screenshot_app style search queries for concrete sites, repos, roadmaps, certifications, tool lists, and proof.",
     "- Prefer human/money/job-market/phone queries for growth, rankings, salary, market size, or percentages. Avoid chart/data-card queries.",
-    "- Prefer meme/reaction queries for panic, confusion, rejection, disbelief, unemployment, or punchlines.",
-    "- brollReactionQuery should find a reaction GIF or short meme clip matching the emotional tone of the line, not the literal content.",
-    "- Good brollReactionQuery examples: 'mind blown reaction', 'counting money celebration', 'shocked face meme', 'confused math lady', 'mic drop'.",
+    "- Prefer reaction GIF language for generic panic, confusion, rejection, disbelief, unemployment, or punchlines. Prefer generated Peter/Stewie reaction prompts only when Peter/Stewie themselves are the visual subject.",
+    "- brollReactionQuery is only a short fallback search phrase if generated B-roll fails; match the emotional tone of the line, not the literal content.",
+    "- Good brollReactionQuery examples: 'mind blown reaction', 'counting money celebration', 'shocked face', 'confused math', 'mic drop'.",
     "- Bad brollReactionQuery examples: 'salary comparison chart', 'enterprise SaaS office', 'pay cut concept'.",
     "- brollReactionQuery should be 2-4 words maximum, focused on reaction, emotion, or meme language.",
-    "- brollGenerationPrompt should be vivid when search/GIF might be weak. Make it funny, concrete, and visual, but not extreme, trippy, or acid-colored. Avoid plain stock-photo wording.",
+    "- brollGenerationPrompt should be vivid when search/GIF might be weak. Make it funny, concrete, and visual, but not extreme, trippy, acid-colored, or text-based. Do not include quote marks or dialogue snippets.",
     "- Never generate product screenshots, pricing pages, login pages, app UI, checkout screens, website mocks, logos, or branded offer graphics.",
     "- For brand/product/pricing/website lines, leave brollGenerationPrompt empty. Use search/manual assets only.",
     "- Prefer alternating speakers across loose dialogue when it feels natural.",
@@ -314,6 +690,17 @@ export async function planSegments(
           "- Generated Luel visuals must look clean, editorial, and credible. No spammy money graphics, no neon doom, no psychedelic AI blobs, no fake website UI.",
           "- Best Luel visual anchors: phone camera roll, creator recording a dataset, hands holding a phone, microphone/voice recording, everyday walking/cooking footage, payout/bank-account moment, enterprise data buyer, and clean creator marketplace vibe.",
           "- Avoid Luel text boards, source receipt boards, chart cards, icon diagrams, fake product UI, and generic corporate slides. Prefer picture-first cutaways like the reference edit.",
+        ].join("\n")
+      : "",
+    company?.id === "kled"
+      ? [
+          "Kled-specific B-roll rules:",
+          "- Kled is a consumer side-hustle/camera-roll app. Visuals should feel phone-first, creator-side, and TikTok-native.",
+          "- Best Kled visual anchors: phone camera roll grid, PayPal/Venmo/bank payout notification, hand holding phone, item bought with payout, upload progress, food photos, vacation photos, activity videos, street-interview setup, creator reaction.",
+          "- If a line says 300 dollars, 1000 dollars, paid, payout, PayPal, Venmo, bank, or bought this for free, use payout proof or purchase proof visual treatment.",
+          "- If a line says normal photos, camera roll, food, activities, vacations, or daily life, use camera-roll/photo-grid or real-life creator visuals.",
+          "- Do not use text boards, source receipts, charts, enterprise diagrams, corporate data slides, doom visuals, or abstract AI pipeline visuals for Kled.",
+          "- Generated Kled visuals should be semi-realistic creator/TikTok scenes or clean Family-Guy-adjacent cartoon scenes. No psychedelic money explosion, no toxic gas, no adult implication, no fake Kled UI.",
         ].join("\n")
       : "",
     "",
@@ -345,7 +732,7 @@ export async function planSegments(
   ].join("\n");
 
   try {
-    const plan = await openaiStructuredOutput<PlannerResponse>({
+    const plan = await openaiBrollStructuredOutput<PlannerResponse>({
       prompt: plannerPrompt,
       schemaName: "segment_plan",
       maxOutputTokens: 2200,
@@ -480,12 +867,12 @@ export async function planSegments(
         brollPlan,
       };
     });
-    return applyBrollBudget(plannedSegments);
+    return applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(plannedSegments)));
   } catch (error) {
     console.warn(
       "[planner] Falling back to heuristic planning:",
       error instanceof Error ? error.message : String(error),
     );
-    return buildFallbackPlan(segments);
+    return applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(buildFallbackPlan(segments))));
   }
 }

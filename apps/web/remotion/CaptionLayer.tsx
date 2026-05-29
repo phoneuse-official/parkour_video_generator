@@ -160,16 +160,23 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
 
   // Highlighted: multi-color emphasis with the same thick black stroke.
   // Normal: bright yellow with the same stroke.
-  const fontSize = activeGroup.layout?.fontSize ?? 96;
+  const fontSize = Math.min(166, Math.round((activeGroup.layout?.fontSize ?? 108) * 1.22));
   const rows = wordsByRows(activeGroup);
   const theme = CAPTION_THEMES[activeGroup.layout?.themeId ?? "classic-yellow"];
   const xPercent = activeGroup.layout?.xPercent ?? 50;
-  const yPercent = activeGroup.layout?.yPercent ?? 52;
+  const rawYPercent = activeGroup.layout?.yPercent ?? 50;
+  const yPercent =
+    rawYPercent > 62
+      ? 48
+      : rawYPercent < 30
+        ? 36
+        : Math.max(40, Math.min(56, rawYPercent));
   const anchor = activeGroup.layout?.anchor ?? "center";
   const translateX =
     anchor === "left" ? "0%" : anchor === "right" ? "-100%" : "-50%";
-  const maxWidth = activeGroup.layout?.maxWidth ?? 1000;
+  const maxWidth = Math.min(1040, activeGroup.layout?.maxWidth ?? 1040);
   const textAlign = activeGroup.layout?.textAlign ?? "center";
+  const captionHeight = Math.ceil(fontSize * (rows.length > 1 ? 2.12 : 1.34));
 
   return (
     <AbsoluteFill
@@ -193,12 +200,12 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           textShadow: theme.shadow,
           textTransform: "uppercase",
           letterSpacing: 0,
-          padding: "0 44px",
+          padding: `${Math.max(10, Math.round(fontSize * 0.08))}px 20px`,
           textAlign,
           width: maxWidth,
           maxWidth,
-          minHeight: 250,
-          maxHeight: 340,
+          minHeight: captionHeight,
+          maxHeight: Math.max(captionHeight, 330),
           lineHeight: 1.02,
           display: "flex",
           flexDirection: "column",
@@ -206,6 +213,9 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           alignContent: "center",
           rowGap: Math.max(2, fontSize * 0.02),
           overflow: "hidden",
+          background: "transparent",
+          borderRadius: 0,
+          boxShadow: "none",
         }}
       >
         {rows.map((row, rowIndex) => (

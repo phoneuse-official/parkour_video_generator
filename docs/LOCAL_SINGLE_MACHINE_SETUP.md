@@ -25,6 +25,7 @@ From the repo root:
 pnpm install
 python3 -m venv .venv
 .venv/bin/pip install -r services/video-worker/requirements.txt
+.venv/bin/pip install -r services/projectX/requirements.txt
 cp .env.example .env.local
 ```
 
@@ -51,7 +52,7 @@ The current local background filenames expected by the copied config are:
 
 ## Start
 
-Run both services:
+Run all services:
 
 ```bash
 ./start.sh full
@@ -69,6 +70,12 @@ Run only the worker:
 ./start.sh worker
 ```
 
+Run the web app plus ProjectX Studio worker:
+
+```bash
+./start.sh studio
+```
+
 Open:
 
 ```text
@@ -81,6 +88,12 @@ The worker health endpoint is:
 http://localhost:8789/api/health
 ```
 
+The ProjectX Studio bootstrap endpoint is:
+
+```text
+http://localhost:8790/api/bootstrap
+```
+
 ## Verification
 
 Run the main local gates:
@@ -89,6 +102,7 @@ Run the main local gates:
 pnpm typecheck
 pnpm build
 .venv/bin/python -m compileall -q services/video-worker/app vendor/Minecraft vendor/proven-video vendor/subtitle-tools
+PYTHONPATH=services/projectX .venv/bin/python -m unittest discover -s services/projectX/tests
 ```
 
 For the Discovery dry-run path:

@@ -1,4 +1,4 @@
-export type CompanyId = "interviewcoder" | "cluely" | "luel";
+export type CompanyId = "interviewcoder" | "cluely" | "luel" | "kled";
 
 export type CompanyConfig = {
   id: CompanyId;
@@ -14,6 +14,8 @@ export type CompanyConfig = {
   productDescription: string;
   websiteUrl?: string;
   officialFacts?: string[];
+  clientAuthorizedClaims?: string[];
+  scriptFormatExamples?: string[];
   scriptGuardrails?: string[];
   contentAngles: string[];
   contentFocusInstruction: string;
@@ -44,39 +46,43 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
     voiceDescription:
       "sharp, practical, interview-focused, tactical, and slightly chaotic",
     productDescription:
-      "InterviewCoder helps candidates handle coding interviews with real-time structure, solution reasoning, edge cases, complexity analysis, and tradeoff guidance.",
+      "InterviewCoder is an undetectable AI interview assistant that gives candidates real-time help during interviews, including screenshot-to-solution coding support, audio understanding, invisible overlay guidance, structure, edge cases, complexity analysis, and tradeoff reasoning.",
     contentAngles: [
       "coding interview panic",
       "LeetCode brain freeze",
       "system design pressure",
+      "undetectable interview AI",
       "technical round cheat sheet",
       "interview confidence unlock",
       "edge case rescue",
+      "screen-share invisible assistant",
       "algorithm explanation shortcut",
       "live coding survival",
     ],
     contentFocusInstruction:
-      "Prefer interview pressure, blanking under stress, missed edge cases, recruiter screens, live coding panic, or system design confusion over calm product explanation.",
+      "Prefer viral tech/job-market stories, interview pressure, blanking under stress, missed edge cases, recruiter screens, live coding panic, system design confusion, or undetectable interview-assistant angles over calm product explanation.",
     bridgeLines: [
       "So InterviewCoder is what stops me from freezing in the live round",
       "So InterviewCoder helps me turn panic into an actual solution plan",
       "So InterviewCoder catches the edge cases before the interviewer does",
       "So InterviewCoder gives me the approach, tradeoffs, and complexity while I talk",
+      "So InterviewCoder is the invisible backup brain during the interview",
     ],
     productSolutionLines: [
       "Exactly. InterviewCoder gives you the structure while the clock is melting your brain",
       "Exactly. InterviewCoder helps with the approach, edge cases, and tradeoffs in real time",
       "Exactly. InterviewCoder turns the question into steps you can actually explain",
       "Exactly. InterviewCoder keeps you from rambling when the interviewer goes silent",
+      "Exactly. InterviewCoder stays invisible while it helps you survive the live round",
     ],
     productHookLine:
       "InterviewCoder is the backup brain for coding interviews.",
     engagementStrategy: [
       "Open with high-urgency job-market hooks like 'being unemployed in 2026 is a crime', 'nobody will tell you this', or 'this free resource can land you a job faster'.",
       "Use comment/save utility bait: underrated job sites, GitHub repos, free certifications, resume cheats, roadmaps, and tool lists.",
-      "Turn free resources, GitHub repos, roadmaps, cheat sheets, AI hiring shifts, and tool comparisons into the middle proof.",
+      "Turn hot tech news, layoffs, AI hiring shifts, free resources, GitHub repos, roadmaps, cheat sheets, and tool comparisons into the middle proof.",
       "Use the payoff pattern: the resource gets you into the interview, InterviewCoder gets you through the live round.",
-      "Frame InterviewCoder around live panic, explaining tradeoffs out loud, edge cases, and not going mute under pressure.",
+      "Frame InterviewCoder around undetectable help, live panic, explaining tradeoffs out loud, edge cases, and not going mute under pressure.",
     ],
     brollStrategy: [
       "Target B-roll on roughly 60% of lines; the 60 analyzed reels averaged 58% B-roll frames.",
@@ -85,14 +91,14 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
       "Use code, terminal, system-design diagrams, charts, and screenshot text when the line claims technical credibility or gives a list.",
       "Keep each B-roll flash short, around 2 seconds, and anchor it to the exact phrase being spoken.",
     ],
-    discountCtaText: "Use interviewpeter20 for 20% discount.",
+    discountCtaText: "Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.",
     defaultScript: `Peter: Bro, you can grind LeetCode all day and still get rejected.
 Stewie: Wait, you solved the problem and still fumbled the interview?
 Peter: Yeah. I knew the code, then went full mute explaining tradeoffs.
 Stewie: So the cheat sheet gets you ready, but the live round still cooks you.
-Peter: Exactly. InterviewCoder helps with the approach, edge cases, and complexity while I talk.
-Stewie: A backup brain for the part where humans start judging you.
-Peter: Use interviewpeter20 for 20% discount.`,
+Stewie: Exactly. InterviewCoder helps with the approach, edge cases, and complexity while you talk.
+Peter: So it is a backup brain for the part where humans judge me?
+Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`,
     defaultManualPost: `Most candidates do not fail coding interviews because they know nothing.
 
 They fail because the timer starts, pressure hits, and their thoughts stop coming out in a clean order.
@@ -104,7 +110,7 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
       "Peter: The sites get you interviews, but the live coding round is where people freeze.",
       "Stewie: So I finally get the call and forget what an array is.",
       "Peter: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
-      "Stewie: The resource gets you in. InterviewCoder gets you through it. Use interviewpeter20 for 20% discount.",
+      "Stewie: The resource gets you in. InterviewCoder gets you through it. Comment FREEZE below for the live-round checklist plus interviewpeter20.",
     ],
   },
   cluely: {
@@ -148,7 +154,7 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
     productHookLine:
       "Cluely is real-time help for interviews, meetings, and calls.",
     engagementStrategy: [
-      "Open with job-market urgency, hidden opportunities, free certifications, resume cheats, or underrated sites.",
+      "Open with job-market urgency, hidden opportunities, free certifications, resume fixes, or underrated sites.",
       "Use comment-bait utility framing: the viewer should feel they need to save, comment, or DM to get the list.",
       "Make the middle a fast list of concrete resources, roles, platforms, or career sectors.",
       "Use the payoff pattern: the opportunity gets attention, Cluely helps the viewer answer live when the call happens.",
@@ -161,14 +167,14 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
       "Use chart/data visuals when the line mentions growth, rankings, salary, or market size.",
       "Use generated images for futuristic AI or robot concepts; avoid generic stock unless no proof visual exists.",
     ],
-    discountCtaText: "Use cluelypeter20 for 20% discount.",
+    discountCtaText: "Comment CALL below. He'll DM you call checklist plus cluelypeter20.",
     defaultScript: `Peter: Being unprepared on a live call in 2026 is a crime.
 Stewie: Fantastic. My boss asks one question and I become a loading screen.
 Peter: The opportunity is everywhere, but the call is where people freeze.
 Stewie: So I find the job, then immediately forget how language works.
-Peter: Cluely helps understand the conversation and gives prompts in real time.
-Stewie: A live backup brain for interviews and meetings.
-Peter: Use cluelypeter20 for 20% discount.`,
+Stewie: Cluely helps understand the conversation and gives prompts in real time.
+Peter: So it is a live backup brain before my mouth explodes?
+Stewie: Comment CALL below. He'll DM you call checklist plus cluelypeter20.`,
     defaultManualPost: `Most people do not freeze on calls because they are unprepared.
 
 They freeze because the moment gets live, the pressure spikes, and they cannot turn thoughts into the right words fast enough.
@@ -180,7 +186,7 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
       "Peter: The sites get you interviews, but the live call is where people freeze.",
       "Stewie: So I finally get the call and instantly forget my own resume.",
       "Peter: Cluely gives real-time context and prompts while the conversation happens.",
-      "Stewie: The opportunity gets you in. Cluely helps you answer. Use cluelypeter20 for 20% discount.",
+      "Stewie: The opportunity gets you in. Cluely helps you answer. Comment CALL below for the call checklist plus cluelypeter20.",
     ],
   },
   luel: {
@@ -283,6 +289,119 @@ Luel helps teams source AI training data through a marketplace and collection en
       "Stewie: The model gets trained. The data gets licensed. Try not to embarrass yourself.",
     ],
   },
+  kled: {
+    id: "kled",
+    name: "Kled",
+    mentionAliases: ["Kled", "Kled AI", "kled.ai"],
+    defaultAuthor: "Kled",
+    defaultCompany: "Kled",
+    defaultLinkedinUrl: "",
+    followHandle: "Kled Peter",
+    discountCode: "KLED",
+    assetFolder: "kled",
+    websiteUrl: "https://www.kled.ai",
+    voiceDescription:
+      "side-hustle native, payout-reveal driven, creator-friendly, phone-first, and slightly suspicious in a funny way",
+    productDescription:
+      "Kled is a human data marketplace for AI training where people can turn camera-roll photos, videos, files, and non-public content into paid training data for AI companies with consent. Kled supports uploads from phones and cloud storage and mentions fast payouts through PayPal, Venmo, and Solana.",
+    officialFacts: [
+      "Kled pays users for data.",
+      "Kled connects camera-roll and non-public content to AI companies with user consent.",
+      "Kled supports uploads from phones and cloud storage.",
+      "Kled mentions fast payouts via PayPal, Venmo, and Solana.",
+      "Kled positions itself as a human data marketplace for AI training.",
+      "Kled lets people upload photos, videos, files, and everyday camera-roll content.",
+    ],
+    clientAuthorizedClaims: [
+      "A Kled client-provided ad hook may say someone made 300 dollars in 2 minutes.",
+      "A Kled client-provided ad hook may say someone made 1000 dollars from normal camera-roll photos.",
+      "A Kled client-provided ad hook may show a PayPal or bank notification payout reveal.",
+      "A Kled client-provided ad hook may say someone got an item for free after uploading camera-roll photos.",
+      "Kled client-provided hooks may clarify that the photos are normal camera-roll photos, food, activities, vacations, and daily life.",
+    ],
+    scriptFormatExamples: [
+      "Payout reveal: lead with the number, show the PayPal or bank notification, then explain the upload.",
+      "Things I wish I knew sooner: normal camera-roll photos can become AI training data income.",
+      "I got this for free: show the item bought with payout, then reveal the upload mechanic.",
+      "Normal photos clarification: not those photos, normal camera-roll photos like food, activities, and vacations.",
+      "Street interview hook: ask what app pays people for camera-roll photos, then reveal Kled.",
+    ],
+    scriptGuardrails: [
+      "Kled is a client brand. Do not make scam, spam, guaranteed-income, adult, or get-rich-quick claims.",
+      "Do not imply guaranteed earnings, instant wealth, passive income, no work, secret cash, or a risk-free side hustle.",
+      "Do not invent earnings beyond the Kled client-authorized ad examples or verified proof in the source.",
+      "Do not turn the 'not those photos' joke into adult, sexual, OnlyFans, NSFW, or suggestive framing.",
+      "Do not imply Kled scrapes private data, bypasses consent, or sells stolen content.",
+      "Never mention InterviewCoder, Cluely, Luel, discounts, interview prep, or unrelated product language in Kled scripts.",
+      "Keep the frame consumer-side: camera roll, photos, videos, files, uploads, payout reveal, and AI training data.",
+    ],
+    contentAngles: [
+      "get paid for photos",
+      "camera roll income",
+      "AI training data side hustle",
+      "PayPal payout reveal",
+      "bank notification reveal",
+      "upload photos get paid",
+      "phone photos for AI training",
+      "normal camera-roll photos",
+      "things I wish I knew sooner",
+      "I got this for free",
+      "street interview side hustle",
+      "creator camera roll",
+    ],
+    contentFocusInstruction:
+      "Prefer consumer side-hustle hooks, payout reveals, phone camera-roll uploads, normal photos, activity/vacation/food content, and AI companies paying for human data over enterprise data procurement or generic AI news.",
+    bridgeLines: [
+      "So Kled is where my camera roll turns into paid AI training data",
+      "So Kled lets normal people upload normal photos and get paid when AI companies need them",
+      "So Kled is the marketplace between my phone and the AI labs begging for human data",
+      "So Kled is basically the side-hustle layer for photos, videos, and files I already have",
+    ],
+    productSolutionLines: [
+      "Exactly. Kled turns normal camera-roll content into data AI companies can pay for",
+      "Exactly. Kled lets you upload photos, videos, and files instead of letting platforms capture all the value",
+      "Exactly. Kled connects human data people already have with AI companies that need training samples",
+      "Exactly. Kled is the phone-first marketplace for getting paid when your content becomes useful training data",
+    ],
+    productHookLine:
+      "Kled turns normal camera-roll content into paid AI training data.",
+    engagementStrategy: [
+      "Open with a payout number or object proof first, then explain the upload mechanic.",
+      "Use creator-native phrasing: I wish I knew this sooner, I just got paid for my photos, and not the photos you are thinking of.",
+      "Make the hidden-discovery feeling strong: the viewer should feel their camera roll has unused value.",
+      "Keep the payoff practical: upload normal photos, videos, or files, then get paid through Kled when tasks match.",
+      "Use Kled as the clear app reveal, not a discount pitch or enterprise product explanation.",
+    ],
+    brollStrategy: [
+      "Prioritize phone camera roll grids, PayPal or bank payout notifications, hands holding a phone, upload progress, items bought with payout, food/activity/vacation photos, and creator reaction shots.",
+      "Use image-first, creator-side cutaways. No text boards, charts, source receipt cards, enterprise diagrams, corporate data slides, or doom visuals.",
+      "If a line uses 300 dollars or 1000 dollars, prefer proof-style phone notification, bank balance, Venmo/PayPal-style payout, or a creator showing the purchase.",
+      "For normal photos lines, show food, gym, walking, vacation, pet, commute, desk, and camera-roll thumbnails, not abstract AI concepts.",
+      "B-roll should feel like a TikTok side-hustle edit: quick, human, phone-first, and not corporate.",
+    ],
+    discountCtaText: "Comment KLED below. He'll DM you the camera-roll payout checklist.",
+    defaultScript: `Stewie: Peter, your camera roll might be worth more than your resume.
+Peter: Wait, my blurry lunch photos are valuable now?
+Stewie: Somehow, yes. AI companies need human photos, videos, files, and daily-life data that did not come from the public internet.
+Peter: So not weird photos. Just normal camera roll stuff?
+Stewie: Precisely. Kled connects that normal content to AI companies that pay for training data. Your phone is sitting on a paycheck.
+Peter: Bro, where do I upload the sandwich evidence?
+Stewie: Comment KLED below. He'll DM you the camera-roll payout checklist.`,
+    defaultManualPost: `Most people think their camera roll is just random clutter.
+
+AI companies need real human photos, videos, files, and everyday activity data for training.
+
+Kled helps people upload normal camera-roll content and get paid when AI companies need that kind of data.`,
+    integrationExample: [
+      "Stewie: Peter, someone said they got paid for normal camera-roll photos.",
+      "Peter: Wait, normal photos? Like food and vacation stuff?",
+      "Stewie: Yes, not the photos your tiny brain immediately imagined.",
+      "Peter: So the AI labs need my boring life now.",
+      "Stewie: Correct. Kled turns phone photos, videos, and files into training data AI companies can pay for.",
+      "Peter: My camera roll is sitting on a paycheck.",
+      "Stewie: Comment KLED below. He'll DM you the payout checklist. Try not to embarrass yourself.",
+    ],
+  },
 };
 
 function normalizeCompanyText(text: string): string {
@@ -298,6 +417,10 @@ export function isCompanyId(value: unknown): value is CompanyId {
 
 export function getCompanyConfig(value: unknown): CompanyConfig | null {
   return isCompanyId(value) ? COMPANY_CONFIGS[value] : null;
+}
+
+export function companyIdErrorMessage(): string {
+  return `\`companyId\` must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
 }
 
 export function textMentionsCompany(
