@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -45,6 +46,57 @@ class RemoteWorkerSecurityTests(unittest.TestCase):
 
         self.assertEqual(raised.exception.status_code, 400)
         self.assertIn("outside the worker upload directory", str(raised.exception.detail))
+
+    def test_extract_worker_bundle_allows_safe_bundle_at_size_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jobs_dir = Path(tmp_dir) / "jobs"
+            bundle = Path(tmp_dir) / "bundle.zip"
+            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("output.txt", b"1234")
+
+            with (
+                mock.patch.object(worker_main, "JOBS_DIR", jobs_dir),
+                mock.patch.object(worker_main, "MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES", 4, create=True),
+                mock.patch.object(worker_main, "MAX_WORKER_BUNDLE_FILES", 1, create=True),
+            ):
+                extracted = worker_main._extract_worker_bundle("job_123", bundle)
+
+            self.assertEqual((extracted / "output.txt").read_bytes(), b"1234")
+
+    def test_extract_worker_bundle_rejects_uncompressed_size_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jobs_dir = Path(tmp_dir) / "jobs"
+            bundle = Path(tmp_dir) / "bundle.zip"
+            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("output.txt", b"12345")
+
+            with (
+                mock.patch.object(worker_main, "JOBS_DIR", jobs_dir),
+                mock.patch.object(worker_main, "MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES", 4, create=True),
+                self.assertRaises(HTTPException) as raised,
+            ):
+                worker_main._extract_worker_bundle("job_123", bundle)
+
+            self.assertEqual(raised.exception.status_code, 413)
+            self.assertEqual(list((jobs_dir / "job_123").iterdir()), [])
+
+    def test_extract_worker_bundle_rejects_file_count_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jobs_dir = Path(tmp_dir) / "jobs"
+            bundle = Path(tmp_dir) / "bundle.zip"
+            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("a.txt", b"a")
+                archive.writestr("b.txt", b"b")
+
+            with (
+                mock.patch.object(worker_main, "JOBS_DIR", jobs_dir),
+                mock.patch.object(worker_main, "MAX_WORKER_BUNDLE_FILES", 1, create=True),
+                self.assertRaises(HTTPException) as raised,
+            ):
+                worker_main._extract_worker_bundle("job_123", bundle)
+
+            self.assertEqual(raised.exception.status_code, 413)
+            self.assertEqual(list((jobs_dir / "job_123").iterdir()), [])
 
 
 if __name__ == "__main__":

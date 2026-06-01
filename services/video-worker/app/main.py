@@ -85,6 +85,19 @@ SCRIPT_INPUT_OPTIONS = [
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
 LOCAL_CORS_ORIGIN_REGEX = r"^https?://(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$"
+SOURCE_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+SOURCE_UPLOAD_MAX_BYTES = 1_000_000_000
+SOURCE_UPLOAD_CHUNK_BYTES = 1024 * 1024
+MEDIA_LIBRARY_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+MEDIA_LIBRARY_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+MEDIA_LIBRARY_UPLOAD_ALLOWED_SUFFIXES = MEDIA_LIBRARY_IMAGE_SUFFIXES | MEDIA_LIBRARY_VIDEO_SUFFIXES
+MEDIA_LIBRARY_UPLOAD_MAX_BYTES = 500_000_000
+MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES = 1024 * 1024
+CHARACTER_UPLOAD_ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+CHARACTER_UPLOAD_MAX_BYTES = 25_000_000
+CHARACTER_UPLOAD_CHUNK_BYTES = 1024 * 1024
+MAX_WORKER_BUNDLE_FILES = 2_000
+MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES = 2_000_000_000
 
 
 class IntakeRequest(BaseModel):
@@ -211,6 +224,142 @@ VOICE_PROFILE_LABELS = {
 def _safe_slug(value: str, fallback: str = "character") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(value or "").strip().lower()).strip("_")
     return cleaned or fallback
+
+
+def _source_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in SOURCE_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload an MP4, MOV, M4V, or WEBM source video.")
+    return suffix
+
+
+def _copy_source_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(SOURCE_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > SOURCE_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded source video is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded source video is empty.")
+    return total
+
+
+def _media_library_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in MEDIA_LIBRARY_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload a PNG, JPG, GIF, WEBP, MP4, MOV, M4V, or WEBM media file.",
+        )
+    return suffix
+
+
+def _copy_media_library_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MEDIA_LIBRARY_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded media file is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded media file is empty.")
+    return total
+
+
+def _validate_media_library_upload(target_path: Path, suffix: str) -> None:
+    try:
+        if suffix in MEDIA_LIBRARY_IMAGE_SUFFIXES:
+            from PIL import Image
+
+            with Image.open(target_path) as image:
+                image.verify()
+        else:
+            ffprobe_duration(str(target_path))
+    except Exception as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Upload a valid media file.") from exc
+
+
+def _character_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in CHARACTER_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WEBP character image.")
+    return suffix
+
+
+def _copy_character_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(CHARACTER_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > CHARACTER_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded character image is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded character image is empty.")
+    return total
+
+
+def _validate_character_upload(target_path: Path) -> None:
+    try:
+        from PIL import Image
+
+        with Image.open(target_path) as image:
+            image.verify()
+    except Exception as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Upload a valid character image.") from exc
 
 
 def _custom_character_options() -> list[dict[str, Any]]:
@@ -1143,16 +1292,14 @@ async def upload_character(
     normalized_slot = str(slot or "").strip().lower()
     if normalized_slot not in {"left", "right"}:
         raise HTTPException(status_code=400, detail="Character slot must be left or right.")
-    suffix = Path(file.filename or "character.png").suffix.lower() or ".png"
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WEBP character image.")
+    suffix = _character_upload_suffix(file.filename)
     CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     base_label = label.strip() or Path(file.filename or "Brand character").stem
     brand_slug = _safe_slug(brandName or base_label, "brand")
     character_id = f"{brand_slug}_{normalized_slot}_{uuid.uuid4().hex[:6]}"
     target_path = CHARACTER_UPLOADS_DIR / f"{character_id}{suffix}"
-    with target_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
+    _copy_character_upload(file, target_path)
+    _validate_character_upload(target_path)
 
     existing = _custom_character_options()
     record = {
@@ -1196,12 +1343,19 @@ def intake(request: IntakeRequest) -> dict[str, Any]:
 
 @app.post("/api/intake/upload")
 async def intake_upload(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
+    suffix = _source_upload_suffix(file.filename)
     target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
     target_path = UPLOADS_DIR / target_name
-    with target_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
-    duration_sec = ffprobe_duration(str(target_path))
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    _copy_source_upload(file, target_path)
+    try:
+        duration_sec = ffprobe_duration(str(target_path))
+    except Exception as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Upload a valid source video file.") from exc
     label = "Uploaded file"
     if duration_sec > 0:
         total = max(0, round(duration_sec))
@@ -1263,16 +1417,19 @@ def get_media_library() -> dict[str, Any]:
 
 @app.post("/api/media-library/upload")
 async def upload_media_library_asset(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = Path(file.filename or "library_upload.bin").suffix or ".bin"
+    suffix = _media_library_upload_suffix(file.filename)
     temp_name = f"library_upload_{uuid.uuid4().hex[:8]}{suffix}"
     temp_path = MEDIA_LIBRARY_DIR / temp_name
-    with temp_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
-    asset = media_library_asset_from_file(temp_path, original_name=file.filename or temp_name)
+    MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    _copy_media_library_upload(file, temp_path)
+    _validate_media_library_upload(temp_path, suffix)
     try:
-        temp_path.unlink(missing_ok=True)
-    except Exception:
-        pass
+        asset = media_library_asset_from_file(temp_path, original_name=file.filename or temp_name)
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
     return {"ok": True, "asset": asset}
 
 
@@ -1869,11 +2026,22 @@ def _zip_work_dir(job_id: str, work_dir: Path) -> Path:
 def _extract_worker_bundle(job_id: str, bundle_path: Path) -> Path:
     target_dir = JOBS_DIR / job_id
     target_dir.mkdir(parents=True, exist_ok=True)
+    target_root = target_dir.resolve()
     with zipfile.ZipFile(bundle_path) as archive:
+        file_count = 0
+        total_size = 0
         for member in archive.infolist():
             member_path = (target_dir / member.filename).resolve()
-            if target_dir.resolve() not in member_path.parents and member_path != target_dir.resolve():
+            if target_root not in member_path.parents and member_path != target_root:
                 raise HTTPException(status_code=400, detail="Invalid bundle path.")
+            if member.is_dir():
+                continue
+            file_count += 1
+            if file_count > MAX_WORKER_BUNDLE_FILES:
+                raise HTTPException(status_code=413, detail="Worker bundle contains too many files.")
+            total_size += int(member.file_size or 0)
+            if total_size > MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES:
+                raise HTTPException(status_code=413, detail="Worker bundle is too large.")
         archive.extractall(target_dir)
     return target_dir
 

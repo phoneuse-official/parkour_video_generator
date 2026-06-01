@@ -12,6 +12,9 @@ from pathlib import Path
 from .config import UPLOADS_DIR
 from .url_safety import PublicUrlError, open_public_url, validate_public_http_url
 
+MAX_REMOTE_ASSET_BYTES = 50_000_000
+REMOTE_ASSET_CHUNK_BYTES = 1024 * 1024
+
 
 class RemoteAssetError(RuntimeError):
     pass
@@ -71,6 +74,47 @@ def _suffix_from_response(url: str, content_type: str) -> str:
     return path_suffix or ".bin"
 
 
+def _declared_content_length(resp) -> int | None:
+    raw = str(resp.headers.get("Content-Length") or "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def _write_response_body_with_limit(resp, target_path: Path) -> int:
+    declared = _declared_content_length(resp)
+    if declared is not None and declared > MAX_REMOTE_ASSET_BYTES:
+        raise RemoteAssetError("Remote asset is too large.")
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = resp.read(REMOTE_ASSET_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_REMOTE_ASSET_BYTES:
+                    raise RemoteAssetError("Remote asset is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise RemoteAssetError("Remote asset is empty.")
+    return total
+
+
 def download_remote_asset(*, url: str, timeout: int = 45) -> dict[str, str | int]:
     safe_url = validate_public_http_url(url)
     req = urllib.request.Request(
@@ -90,7 +134,7 @@ def download_remote_asset(*, url: str, timeout: int = 45) -> dict[str, str | int
             suffix = _suffix_from_response(final_url, content_type)
             target_name = f"remote_{uuid.uuid4().hex[:8]}{suffix}"
             target_path = UPLOADS_DIR / target_name
-            target_path.write_bytes(resp.read())
+            size = _write_response_body_with_limit(resp, target_path)
     except PublicUrlError:
         raise
     except urllib.error.URLError as exc:
@@ -103,5 +147,5 @@ def download_remote_asset(*, url: str, timeout: int = 45) -> dict[str, str | int
         "mediaType": content_type.split(";")[0].strip(),
         "url": f"/api/uploads/{target_path.name}",
         "previewImageUrl": f"/api/uploads/{target_path.name}" if content_type.startswith("image/") else "",
-        "size": target_path.stat().st_size,
+        "size": size,
     }
