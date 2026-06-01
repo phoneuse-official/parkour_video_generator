@@ -7,6 +7,7 @@ import type {
   SubtitleTemplate,
   ProjectMode,
   ScriptInputMode,
+  SubtitlePosition,
   EditorState,
   ProjectFolder,
   CompletedTask,
@@ -50,8 +51,8 @@ interface AppState {
   setSelectedCharacterIds: (ids: string[]) => void;
   subtitleTemplateId: string;
   setSubtitleTemplateId: (id: string) => void;
-  subtitlePosition: "bottom" | "center" | "none";
-  setSubtitlePosition: (pos: "bottom" | "center" | "none") => void;
+  subtitlePosition: SubtitlePosition;
+  setSubtitlePosition: (pos: SubtitlePosition) => void;
   projectMode: ProjectMode;
   setProjectMode: (mode: ProjectMode) => void;
   scriptInputMode: ScriptInputMode;
@@ -134,7 +135,7 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedCharacterIds: (selectedCharacterIds) => set({ selectedCharacterIds }),
   subtitleTemplateId: "signal-yellow",
   setSubtitleTemplateId: (subtitleTemplateId) => set({ subtitleTemplateId }),
-  subtitlePosition: "bottom",
+  subtitlePosition: "safe",
   setSubtitlePosition: (subtitlePosition) => set({ subtitlePosition }),
   projectMode: "growth",
   setProjectMode: (projectMode) => set({ projectMode }),

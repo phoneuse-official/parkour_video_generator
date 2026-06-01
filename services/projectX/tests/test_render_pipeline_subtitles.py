@@ -1,7 +1,7 @@
 import unittest
 import sys
 
-from app import render_pipeline
+from app import render_pipeline, subtitle_burner
 
 
 class BuildWordSubtitleSegmentsTest(unittest.TestCase):
@@ -45,6 +45,9 @@ class BuildWordSubtitleSegmentsTest(unittest.TestCase):
             "render pipeline exposes subtitle burner interpreter resolver",
         )
         self.assertEqual(render_pipeline._subtitle_burner_python(), sys.executable)
+
+    def test_subtitle_burner_accepts_safe_position(self) -> None:
+        self.assertEqual(subtitle_burner.subtitle_y_ratio("safe"), 0.62)
 
 
 if __name__ == "__main__":

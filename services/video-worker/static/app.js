@@ -6,7 +6,7 @@ const state = {
   inputType: null,
   selectedCharacterIds: ["stewie_clean", "peter_clean"],
   subtitleTemplateId: "signal-yellow",
-  subtitlePosition: "bottom",
+  subtitlePosition: "safe",
   projectMode: "growth",
   videoStyleId: "educational",
   scriptInputMode: "topic",
@@ -1077,7 +1077,7 @@ async function openBatchVariantsDialog(jobId) {
   // Find parent job's current settings as defaults
   const parentJob = state.jobs.find((j) => j.id === jobId);
   const defaultTemplate = parentJob?.subtitleTemplateId || "signal-yellow";
-  const defaultPosition = parentJob?.subtitlePosition || "bottom";
+  const defaultPosition = parentJob?.subtitlePosition || "safe";
 
   // Simple modal dialog
   const overlay = document.createElement("div");
@@ -1099,6 +1099,7 @@ async function openBatchVariantsDialog(jobId) {
       <label style="display:block;margin-bottom:24px;font-size:13px;color:#aaa;">
         Subtitle placement
         <select id="bv-position" style="display:block;width:100%;margin-top:6px;padding:8px 10px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#fff;font-size:14px;box-sizing:border-box;">
+          <option value="safe"${defaultPosition === "safe" ? " selected" : ""}>Safe lower-middle subtitles</option>
           <option value="bottom"${defaultPosition === "bottom" ? " selected" : ""}>Bottom subtitles</option>
           <option value="center"${defaultPosition === "center" ? " selected" : ""}>Center subtitles</option>
           <option value="none"${defaultPosition === "none" ? " selected" : ""}>No subtitles</option>

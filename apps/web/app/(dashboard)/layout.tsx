@@ -50,7 +50,7 @@ export default function DashboardLayout({
         { id: "studio-white", label: "Studio White", category: "static" },
         { id: "arc-blue", label: "Arc Blue", category: "static" },
       ],
-      subtitlePositions: ["bottom", "center", "none"],
+      subtitlePositions: ["safe", "bottom", "center", "none"],
       projectModes: [
         { id: "growth", label: "Growth" },
         { id: "ad", label: "Soft Ad" },

@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ins-dir", default=str(DEFAULT_INS_DIR))
     parser.add_argument("--skip-ins-copy", action="store_true")
     parser.add_argument("--template", default="signal-yellow")
-    parser.add_argument("--position", default="center", choices=["bottom", "center", "none"])
+    parser.add_argument("--position", default="center", choices=["bottom", "center", "safe", "none"])
     parser.add_argument("--case-video")
     parser.add_argument("--plan")
     return parser.parse_args()

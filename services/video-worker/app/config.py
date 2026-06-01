@@ -233,6 +233,7 @@ SUBTITLE_TEMPLATES = [
 ]
 
 SUBTITLE_POSITIONS = [
+    {"id": "safe", "name": "Safe lower-middle"},
     {"id": "bottom", "name": "Bottom"},
     {"id": "center", "name": "Center"},
     {"id": "none", "name": "No subtitles"},

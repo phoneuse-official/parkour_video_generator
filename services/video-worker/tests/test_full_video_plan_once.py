@@ -30,8 +30,9 @@ def keep_rect(
     confidence: float = 100.0,
     notes: str = "short",
     reviewer_passed: bool = False,
+    rect: dict[str, float | str] | None = None,
 ) -> dict[str, object]:
-    rect = {"shape": "rect", "x": 0.078, "y": 0.059, "w": 0.844, "h": 0.413}
+    rect = rect or {"shape": "rect", "x": 0.078, "y": 0.059, "w": 0.844, "h": 0.413}
     return {
         "time_sec": time_sec,
         "action": "keep_regions",
@@ -63,6 +64,34 @@ class FullVideoPlanOnceTests(unittest.TestCase):
 
         self.assertEqual(pruned[1]["action"], "keep_regions")
         self.assertEqual(events, [])
+
+    def test_conservative_prune_keeps_evidenced_source_material(self) -> None:
+        rows = [
+            full_green(0.0),
+            keep_rect(4.0, notes="The source material panel at the top of the frame is visible."),
+            full_green(8.0),
+        ]
+
+        pruned, events = planner.conservative_prune_rows(rows)
+
+        self.assertEqual(pruned[1]["action"], "keep_regions")
+        self.assertEqual(events, [])
+
+    def test_conservative_prune_removes_isolated_tiny_keep(self) -> None:
+        rows = [
+            full_green(20.0),
+            keep_rect(
+                24.0,
+                notes="The draft isolates a source UI panel.",
+                rect={"shape": "rect", "x": 0.187, "y": 0.315, "w": 0.626, "h": 0.06},
+            ),
+            full_green(28.0),
+        ]
+
+        pruned, events = planner.conservative_prune_rows(rows)
+
+        self.assertEqual(pruned[1]["action"], "full_green")
+        self.assertEqual(events[0]["rule"], "isolated_tiny_keep")
 
     def test_conservative_prune_keeps_transition_material_next_to_keep(self) -> None:
         rows = [full_green(28.0), keep_rect(32.0, notes="short"), keep_rect(36.0, notes="code panel")]

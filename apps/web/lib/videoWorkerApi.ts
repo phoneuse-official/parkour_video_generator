@@ -47,6 +47,17 @@ export function buildVideoWorkerUrl(
   return options.download ? appendDownloadQuery(url) : url;
 }
 
+export function buildBrowserVideoWorkerMediaUrl(path: string): string {
+  const value = path.trim();
+  if (!value || /^https?:\/\//i.test(value) || value.startsWith("data:")) {
+    return value;
+  }
+  if (value.startsWith("/api/")) {
+    return buildVideoWorkerUrl(value, { isBrowser: true });
+  }
+  return value;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = workerProxyHeaders(options?.headers);
   if (!headers.has("Content-Type")) {

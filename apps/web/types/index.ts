@@ -53,6 +53,7 @@ export interface SourceVideo {
 export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 export type ProjectMode = "growth" | "ad";
 export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
+export type SubtitlePosition = "bottom" | "center" | "safe" | "none";
 
 export interface Job {
   id: string;
@@ -73,7 +74,7 @@ export interface Job {
   errorMessage?: string;
   selectedCharacterIds: string[];
   subtitleTemplateId: string;
-  subtitlePosition: "bottom" | "center" | "none";
+  subtitlePosition: SubtitlePosition;
   resolution: string;
   projectMode: ProjectMode;
   videoStyleId?: string;
@@ -231,7 +232,7 @@ export interface CompletedTask {
   projectMode: ProjectMode;
   scriptInputMode?: ScriptInputMode;
   subtitleTemplateId?: string;
-  subtitlePosition?: "bottom" | "center" | "none";
+  subtitlePosition?: SubtitlePosition;
   folderId?: string;
 }
 

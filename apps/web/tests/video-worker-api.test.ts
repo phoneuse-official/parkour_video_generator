@@ -6,7 +6,10 @@ import {
   WORKER_PROXY_HEADER_VALUE,
   workerProxyHeaders,
 } from "../lib/workerProxyAccess";
-import { buildVideoWorkerUrl } from "../lib/videoWorkerApi";
+import {
+  buildBrowserVideoWorkerMediaUrl,
+  buildVideoWorkerUrl,
+} from "../lib/videoWorkerApi";
 
 describe("video worker API URLs", () => {
   it("uses the same-origin worker proxy for browser download URLs", () => {
@@ -23,5 +26,16 @@ describe("video worker API URLs", () => {
     const headers = workerProxyHeaders();
 
     assert.equal(headers.get(WORKER_PROXY_HEADER), WORKER_PROXY_HEADER_VALUE);
+  });
+
+  it("proxies worker media URLs returned by bootstrap", () => {
+    assert.equal(
+      buildBrowserVideoWorkerMediaUrl("/api/characters/stewie_clean/preview"),
+      "/api/worker/characters/stewie_clean/preview",
+    );
+    assert.equal(
+      buildBrowserVideoWorkerMediaUrl("/api/instagram-preview/DT8F5TPCRVg"),
+      "/api/worker/instagram-preview/DT8F5TPCRVg",
+    );
   });
 });

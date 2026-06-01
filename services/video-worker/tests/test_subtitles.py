@@ -100,6 +100,7 @@ class SubtitleParsingTests(unittest.TestCase):
 
     def test_subtitle_position_defaults_to_bottom_band(self) -> None:
         self.assertEqual(burn_subtitles.subtitle_y_ratio("center"), 0.35)
+        self.assertEqual(burn_subtitles.subtitle_y_ratio("safe"), 0.58)
         self.assertEqual(burn_subtitles.subtitle_y_ratio("bottom"), 0.84)
         self.assertEqual(burn_subtitles.subtitle_y_ratio("unknown"), 0.84)
 

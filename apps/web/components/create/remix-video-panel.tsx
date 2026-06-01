@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
-import { videoWorkerApi } from "@/lib/videoWorkerApi";
+import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
 import { useAppStore } from "@/stores/app-store";
 import type {
   Character,
@@ -85,7 +85,7 @@ function jobStatusValue(value: unknown): JobStatus {
 }
 
 function subtitlePositionValue(value: unknown): Job["subtitlePosition"] {
-  return value === "center" || value === "none" ? value : "bottom";
+  return value === "center" || value === "safe" || value === "none" ? value : "safe";
 }
 
 function projectModeValue(value: unknown): ProjectMode {
@@ -102,8 +102,8 @@ function normalizeSourceVideo(raw: unknown): SourceVideo {
     id: stringValue(source.id ?? source.shortcode, `source_${Date.now()}`),
     shortcode: optionalString(source.shortcode),
     caption: stringValue(source.caption ?? source.title),
-    posterUrl: stringValue(field(source, "posterUrl", "poster_url")),
-    previewUrl: stringValue(field(source, "previewUrl", "preview_url")),
+    posterUrl: buildBrowserVideoWorkerMediaUrl(stringValue(field(source, "posterUrl", "poster_url"))),
+    previewUrl: buildBrowserVideoWorkerMediaUrl(stringValue(field(source, "previewUrl", "preview_url"))),
     sourceType: sourceTypeValue(field(source, "sourceType", "source_type")),
     sourceLabel: stringValue(field(source, "sourceLabel", "source_label"), "Source video"),
     sourceRef: stringValue(field(source, "sourceRef", "source_ref")),
@@ -122,7 +122,7 @@ function normalizeCharacters(raw: unknown[]): Character[] {
       label: stringValue(character.label ?? character.name ?? character.id),
       slot: character.slot === "right" ? "right" : "left",
       assetPath: stringValue(field(character, "assetPath", "asset_path")),
-      previewUrl: stringValue(field(character, "previewUrl", "preview_url")),
+      previewUrl: buildBrowserVideoWorkerMediaUrl(stringValue(field(character, "previewUrl", "preview_url"))),
       voiceId: stringValue(field(character, "voiceId", "voice_id")),
       description: stringValue(character.description),
       brandName: optionalString(field(character, "brandName", "brand_name")),
@@ -598,9 +598,10 @@ export function RemixVideoPanel() {
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
               value={subtitlePosition}
               onChange={(event) =>
-                setSubtitlePosition(event.target.value as "bottom" | "center" | "none")
+                setSubtitlePosition(event.target.value as Job["subtitlePosition"])
               }
             >
+              <option value="safe">Safe lower-middle subtitles</option>
               <option value="bottom">Bottom subtitles</option>
               <option value="center">Center subtitles</option>
               <option value="none">No subtitles</option>
