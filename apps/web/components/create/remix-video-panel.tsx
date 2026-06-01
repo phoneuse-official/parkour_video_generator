@@ -14,81 +14,191 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 import { useAppStore } from "@/stores/app-store";
-import type { Character, Job, SourceVideo } from "@/types";
+import type {
+  Character,
+  CreditPack,
+  Job,
+  JobStatus,
+  ProjectMode,
+  ScriptInputMode,
+  SourceVideo,
+  SubtitleTemplate,
+} from "@/types";
 
-function normalizeSourceVideo(raw: any): SourceVideo {
+type ApiRecord = Record<string, unknown>;
+type RemixPreflightResult = Awaited<ReturnType<typeof videoWorkerApi.preflightRemix>>;
+
+const JOB_STATUSES: JobStatus[] = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"];
+const PROJECT_MODES: ProjectMode[] = ["growth", "ad"];
+const SCRIPT_INPUT_MODES: ScriptInputMode[] = ["topic", "script", "reference", "remix"];
+
+function isRecord(value: unknown): value is ApiRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asRecord(value: unknown): ApiRecord {
+  return isRecord(value) ? value : {};
+}
+
+function field(record: ApiRecord, camel: string, snake?: string): unknown {
+  return record[camel] ?? (snake ? record[snake] : undefined);
+}
+
+function stringValue(value: unknown, fallback = ""): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return fallback;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function numberValue(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => stringValue(item)).filter(Boolean) : [];
+}
+
+function arrayValue(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function sourceTypeValue(value: unknown): SourceVideo["sourceType"] {
+  return value === "upload" || value === "profile" ? value : "video";
+}
+
+function jobStatusValue(value: unknown): JobStatus {
+  return JOB_STATUSES.includes(value as JobStatus) ? (value as JobStatus) : "QUEUED";
+}
+
+function subtitlePositionValue(value: unknown): Job["subtitlePosition"] {
+  return value === "center" || value === "none" ? value : "bottom";
+}
+
+function projectModeValue(value: unknown): ProjectMode {
+  return PROJECT_MODES.includes(value as ProjectMode) ? (value as ProjectMode) : "growth";
+}
+
+function scriptInputModeValue(value: unknown): ScriptInputMode {
+  return SCRIPT_INPUT_MODES.includes(value as ScriptInputMode) ? (value as ScriptInputMode) : "topic";
+}
+
+function normalizeSourceVideo(raw: unknown): SourceVideo {
+  const source = asRecord(raw);
   return {
-    id: String(raw.id || raw.shortcode || `source_${Date.now()}`),
-    shortcode: raw.shortcode,
-    caption: raw.caption || raw.title || "",
-    posterUrl: raw.posterUrl || raw.poster_url || "",
-    previewUrl: raw.previewUrl || raw.preview_url || "",
-    sourceType: raw.sourceType || raw.source_type || "video",
-    sourceLabel: raw.sourceLabel || raw.source_label || "Source video",
-    sourceRef: raw.sourceRef || raw.source_ref || "",
-    durationLabel: raw.durationLabel || raw.duration_label || "",
-    durationSec: raw.durationSec || raw.duration_sec || 0,
-    timestamp: raw.timestamp || new Date().toISOString(),
-    publishedAt: raw.publishedAt || raw.published_at || "",
+    id: stringValue(source.id ?? source.shortcode, `source_${Date.now()}`),
+    shortcode: optionalString(source.shortcode),
+    caption: stringValue(source.caption ?? source.title),
+    posterUrl: stringValue(field(source, "posterUrl", "poster_url")),
+    previewUrl: stringValue(field(source, "previewUrl", "preview_url")),
+    sourceType: sourceTypeValue(field(source, "sourceType", "source_type")),
+    sourceLabel: stringValue(field(source, "sourceLabel", "source_label"), "Source video"),
+    sourceRef: stringValue(field(source, "sourceRef", "source_ref")),
+    durationLabel: stringValue(field(source, "durationLabel", "duration_label")),
+    durationSec: numberValue(field(source, "durationSec", "duration_sec")),
+    timestamp: stringValue(source.timestamp, new Date().toISOString()),
+    publishedAt: stringValue(field(source, "publishedAt", "published_at")),
   };
 }
 
-function normalizeCharacters(raw: any[]): Character[] {
-  return raw.map((character) => ({
-    id: String(character.id),
-    label: character.label || character.name || character.id,
-    slot: character.slot === "right" ? "right" : "left",
-    assetPath: character.assetPath || character.asset_path || "",
-    previewUrl: character.previewUrl || character.preview_url || "",
-    voiceId: character.voiceId || character.voice_id || "",
-    description: character.description || "",
-    brandName: character.brandName || character.brand_name || "",
-    kitId: character.kitId || character.kit_id || "",
-    uploaded: Boolean(character.uploaded),
-  }));
+function normalizeCharacters(raw: unknown[]): Character[] {
+  return raw.map((item) => {
+    const character = asRecord(item);
+    return {
+      id: stringValue(character.id),
+      label: stringValue(character.label ?? character.name ?? character.id),
+      slot: character.slot === "right" ? "right" : "left",
+      assetPath: stringValue(field(character, "assetPath", "asset_path")),
+      previewUrl: stringValue(field(character, "previewUrl", "preview_url")),
+      voiceId: stringValue(field(character, "voiceId", "voice_id")),
+      description: stringValue(character.description),
+      brandName: optionalString(field(character, "brandName", "brand_name")),
+      kitId: optionalString(field(character, "kitId", "kit_id")),
+      uploaded: Boolean(character.uploaded),
+    };
+  });
 }
 
-function normalizeJob(raw: any): Job {
+function normalizeSubtitleTemplate(raw: unknown): SubtitleTemplate {
+  const template = asRecord(raw);
+  const category = template.category === "karaoke" || template.category === "karaoke-solo"
+    ? template.category
+    : "static";
   return {
-    id: String(raw.id),
-    title: raw.title || raw.id || "Video job",
-    status: raw.status || "QUEUED",
-    phase: raw.phase || "",
-    progress: raw.progress || 0,
-    sourceVideoId: raw.sourceVideoId,
-    sourceType: raw.sourceType,
-    sourceLabel: raw.sourceLabel,
-    sourceRef: raw.sourceRef,
-    posterSeed: raw.posterSeed,
-    originalPath: raw.originalPath,
-    workDir: raw.workDir,
-    finalPath: raw.finalPath,
-    previewUrl: raw.previewUrl,
-    outputLabel: raw.outputLabel,
-    errorMessage: raw.errorMessage,
-    creditsCost: raw.creditsCost || 0,
-    creditsRefunded: Boolean(raw.creditsRefunded),
-    selectedCharacterIds: raw.selectedCharacterIds || [],
-    subtitleTemplateId: raw.subtitleTemplateId || "signal-yellow",
-    subtitlePosition: raw.subtitlePosition || "bottom",
-    resolution: raw.resolution || "1080x1920",
-    projectMode: raw.projectMode || "growth",
-    videoStyleId: raw.videoStyleId,
-    scriptInputMode: raw.scriptInputMode || "topic",
-    productName: raw.productName,
-    productSummary: raw.productSummary,
-    productUrl: raw.productUrl,
-    targetAudience: raw.targetAudience,
-    ctaText: raw.ctaText,
-    editorStateJson: raw.editorState ? JSON.stringify(raw.editorState) : raw.editorStateJson,
-    fixStateJson: raw.fixState ? JSON.stringify(raw.fixState) : raw.fixStateJson,
-    parentJobId: raw.parentJobId,
-    variantIndex: raw.variantIndex,
-    durationLabel: raw.durationLabel,
-    createdAt: raw.createdAt || new Date().toISOString(),
-    updatedAt: raw.updatedAt || new Date().toISOString(),
+    id: stringValue(template.id),
+    label: stringValue(template.label ?? template.name ?? template.id),
+    category,
+  };
+}
+
+function normalizeCreditPack(raw: unknown): CreditPack {
+  const pack = asRecord(raw);
+  return {
+    id: stringValue(pack.id),
+    credits: numberValue(pack.credits),
+    bonus: numberValue(pack.bonus ?? pack.bonusCredits),
+    price: stringValue(pack.price ?? pack.priceLabel, "$0"),
+    priceValue: numberValue(pack.priceValue),
+    popular: Boolean(pack.popular),
+  };
+}
+
+function normalizeJob(raw: unknown): Job {
+  const job = asRecord(raw);
+  return {
+    id: stringValue(job.id),
+    title: stringValue(job.title ?? job.id, "Video job"),
+    status: jobStatusValue(job.status),
+    phase: stringValue(job.phase),
+    progress: numberValue(job.progress),
+    sourceVideoId: optionalString(job.sourceVideoId),
+    sourceType: optionalString(job.sourceType),
+    sourceLabel: optionalString(job.sourceLabel),
+    sourceRef: optionalString(job.sourceRef),
+    posterSeed: optionalString(job.posterSeed),
+    originalPath: optionalString(job.originalPath),
+    workDir: optionalString(job.workDir),
+    finalPath: optionalString(job.finalPath),
+    previewUrl: optionalString(job.previewUrl),
+    outputLabel: optionalString(job.outputLabel),
+    errorMessage: optionalString(job.errorMessage),
+    creditsCost: numberValue(job.creditsCost),
+    creditsRefunded: Boolean(job.creditsRefunded),
+    selectedCharacterIds: stringArray(job.selectedCharacterIds),
+    subtitleTemplateId: stringValue(job.subtitleTemplateId, "signal-yellow"),
+    subtitlePosition: subtitlePositionValue(job.subtitlePosition),
+    resolution: stringValue(job.resolution, "1080x1920"),
+    projectMode: projectModeValue(job.projectMode),
+    videoStyleId: optionalString(job.videoStyleId),
+    scriptInputMode: scriptInputModeValue(job.scriptInputMode),
+    productName: optionalString(job.productName),
+    productSummary: optionalString(job.productSummary),
+    productUrl: optionalString(job.productUrl),
+    targetAudience: optionalString(job.targetAudience),
+    ctaText: optionalString(job.ctaText),
+    editorStateJson: isRecord(job.editorState)
+      ? JSON.stringify(job.editorState)
+      : optionalString(job.editorStateJson),
+    fixStateJson: isRecord(job.fixState) ? JSON.stringify(job.fixState) : optionalString(job.fixStateJson),
+    parentJobId: optionalString(job.parentJobId),
+    variantIndex: optionalNumber(job.variantIndex),
+    durationLabel: optionalString(job.durationLabel),
+    createdAt: stringValue(job.createdAt, new Date().toISOString()),
+    updatedAt: stringValue(job.updatedAt, new Date().toISOString()),
   };
 }
 
@@ -113,8 +223,11 @@ export function RemixVideoPanel() {
   const [sourceUrl, setSourceUrl] = useState("");
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
   const [variantCount, setVariantCount] = useState(1);
+  const [variationStrategy, setVariationStrategy] = useState<"balanced" | "same-settings">("balanced");
   const [busy, setBusy] = useState<string | null>(null);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [expandedErrorJobIds, setExpandedErrorJobIds] = useState<Set<string>>(new Set());
+  const [preflightResult, setPreflightResult] = useState<RemixPreflightResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeJobs = useMemo(
@@ -130,22 +243,11 @@ export function RemixVideoPanel() {
       setJobs(data.jobs.map(normalizeJob));
     }
     if (Array.isArray(data.characters) || Array.isArray(data.subtitleTemplates)) {
-      const normalizedCharacters = normalizeCharacters((data.characters as any[]) || []);
+      const normalizedCharacters = normalizeCharacters(arrayValue(data.characters));
       setConfig({
         characters: normalizedCharacters,
-        subtitleTemplates: ((data.subtitleTemplates as any[]) || []).map((template) => ({
-          id: template.id,
-          label: template.label || template.name || template.id,
-          category: template.category || "static",
-        })),
-        creditPacks: ((data.creditPacks as any[]) || []).map((pack) => ({
-          id: pack.id,
-          credits: pack.credits,
-          bonus: pack.bonus || pack.bonusCredits || 0,
-          price: pack.price || pack.priceLabel || "$0",
-          priceValue: pack.priceValue || 0,
-          popular: Boolean(pack.popular),
-        })),
+        subtitleTemplates: arrayValue(data.subtitleTemplates).map(normalizeSubtitleTemplate),
+        creditPacks: arrayValue(data.creditPacks).map(normalizeCreditPack),
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");
@@ -192,8 +294,8 @@ export function RemixVideoPanel() {
     }
     setBusy("parse");
     try {
-      const payload = (await videoWorkerApi.parseInstagram(sourceUrl.trim())) as any;
-      const videos = ((payload.videos || payload.sourceVideos || []) as any[]).map(normalizeSourceVideo);
+      const payload = asRecord(await videoWorkerApi.parseInstagram(sourceUrl.trim()));
+      const videos = arrayValue(payload.videos ?? payload.sourceVideos).map(normalizeSourceVideo);
       setSourceVideos(videos);
       setSelectedVideoIds(new Set(videos.map((video) => video.id)));
       toast.success(`Found ${videos.length} source video${videos.length === 1 ? "" : "s"}`);
@@ -211,8 +313,8 @@ export function RemixVideoPanel() {
     }
     setBusy("upload");
     try {
-      const payload = (await videoWorkerApi.uploadVideo(file)) as any;
-      const videos = ((payload.sourceVideos || payload.videos || []) as any[]).map(normalizeSourceVideo);
+      const payload = asRecord(await videoWorkerApi.uploadVideo(file));
+      const videos = arrayValue(payload.sourceVideos ?? payload.videos).map(normalizeSourceVideo);
       setSourceVideos([...sourceVideos, ...videos]);
       setSelectedVideoIds((current) => new Set([...current, ...videos.map((video) => video.id)]));
       toast.success(`Uploaded ${file.name}`);
@@ -247,7 +349,7 @@ export function RemixVideoPanel() {
           title: video.caption || video.sourceLabel || "Minecraft parkour source",
           selected: true,
         }));
-      const payload = (await videoWorkerApi.createJobs({
+      const requestPayload = {
         sourceVideos: selected,
         selectedCharacterIds,
         subtitleTemplateId,
@@ -256,8 +358,16 @@ export function RemixVideoPanel() {
         videoStyleId: "educational",
         scriptInputMode: "remix",
         variantCount,
-      })) as any;
-      setJobs(((payload.jobs || []) as any[]).map(normalizeJob));
+        variationStrategy,
+      };
+      const preflight = await videoWorkerApi.preflightRemix(requestPayload);
+      setPreflightResult(preflight);
+      if (!preflight.ok) {
+        toast.error(preflight.blockingIssues[0] || "Remix setup needs attention before queueing.");
+        return;
+      }
+      const payload = await videoWorkerApi.createJobs(requestPayload);
+      setJobs(arrayValue(payload.jobs).map(normalizeJob));
       toast.success(
         `Queued ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}.`,
       );
@@ -281,6 +391,18 @@ export function RemixVideoPanel() {
   };
 
   const previewJob = jobs.find((job) => job.id === previewJobId);
+
+  const toggleErrorDetails = (jobId: string) => {
+    setExpandedErrorJobIds((current) => {
+      const next = new Set(current);
+      if (next.has(jobId)) {
+        next.delete(jobId);
+      } else {
+        next.add(jobId);
+      }
+      return next;
+    });
+  };
 
   return (
       <div className="flex flex-col gap-6">
@@ -462,6 +584,51 @@ export function RemixVideoPanel() {
               ))}
             </div>
 
+            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              Variant mix
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                ["balanced", "Balanced mix"],
+                ["same-settings", "Same settings"],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setVariationStrategy(id as "balanced" | "same-settings")}
+                  className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    variationStrategy === id
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-border hover:bg-muted"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {preflightResult && (
+              <div
+                className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
+                  preflightResult.ok
+                    ? "border-green-500/30 bg-green-500/10 text-green-100"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                }`}
+              >
+                <div className="font-semibold">
+                  {preflightResult.ok ? "Remix setup ready" : "Remix setup needs attention"}
+                </div>
+                <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                  {(preflightResult.ok
+                    ? preflightResult.checks.slice(0, 3).map((check) => check.message)
+                    : preflightResult.blockingIssues.slice(0, 3)
+                  ).map((message) => (
+                    <li key={message}>{message}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={createJobs}
@@ -499,7 +666,40 @@ export function RemixVideoPanel() {
                       {job.status} - {job.phase || "Queued"} - {job.progress}%
                     </div>
                     {job.errorMessage && (
-                      <div className="mt-2 text-xs text-red-400">{job.errorMessage}</div>
+                      <div
+                        className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
+                          summarizeRemixJobError(job.errorMessage).tone === "warning"
+                            ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                            : "border-red-500/30 bg-red-500/10 text-red-100"
+                        }`}
+                      >
+                        {(() => {
+                          const summary = summarizeRemixJobError(job.errorMessage);
+                          const expanded = expandedErrorJobIds.has(job.id);
+                          return (
+                            <>
+                              <div className="font-semibold">{summary.title}</div>
+                              <p className="mt-1 leading-5 text-muted-foreground">
+                                {summary.message}
+                              </p>
+                              {summary.canShowDetails && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleErrorDetails(job.id)}
+                                  className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                                >
+                                  {expanded ? "Hide details" : "Show details"}
+                                </button>
+                              )}
+                              {expanded && (
+                                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
+                                  {job.errorMessage}
+                                </pre>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2">

@@ -1441,7 +1441,7 @@ def process_queued_job(job_id: str) -> None:
         background_output = work_dir / f"{job_id}_minecraft_bg_segment.mp4"
         debug_json = work_dir / f"{job_id}_compose_debug.json"
         compose_validation_json = compose_validation_log_path(work_dir, job_id)
-        background_video = select_minecraft_background(job_id)
+        background_video = _pick_background_for_master_row(row, job_id)
         subtitle_track = subtitle_track_path_for_job(work_dir)
         speaker_track = speaker_track_path_for_job(work_dir)
         if not _subtitle_track_has_segments(subtitle_track):
@@ -1694,6 +1694,14 @@ def _pick_background_for_variant(variant_index: int, parent_job_id: str, target_
     jitter = (seed % 10000) / 10000.0 * jitter_span
     start_sec = min(max_start, bucket_index * bucket_span + jitter)
     return bg, seed, start_sec
+
+
+def _pick_background_for_master_row(row, job_id: str) -> Path:
+    variant_index = int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] is not None else 0)
+    if variant_index <= 0:
+        return select_minecraft_background(job_id)
+    backgrounds = available_minecraft_backgrounds()
+    return backgrounds[(variant_index - 1) % len(backgrounds)]
 
 
 def _existing_artifact_path(artifacts: dict, keys: tuple[str, ...]) -> Path | None:

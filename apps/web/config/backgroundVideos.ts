@@ -23,19 +23,3 @@ export const BACKGROUND_VIDEOS: BackgroundVideo[] = LOCAL_BACKGROUND_VIDEOS.map(
     ...BACKGROUND_VIDEO_OVERRIDES[background.id],
   }),
 );
-
-export const BACKGROUND_BUCKET = "Parkour_background_videos";
-
-export function getBackgroundPublicUrl(path: string): string | null {
-  const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
-  if (!projectUrl) {
-    return null;
-  }
-
-  const encodedPath = path
-    .split("/")
-    .map((part) => encodeURIComponent(part))
-    .join("/");
-
-  return `${projectUrl}/storage/v1/object/public/${BACKGROUND_BUCKET}/${encodedPath}`;
-}

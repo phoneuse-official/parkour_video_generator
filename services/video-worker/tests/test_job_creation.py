@@ -43,6 +43,42 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(second["variant_index"], 2)
         self.assertNotEqual(first["poster_seed"], second["poster_seed"])
 
+    def test_balanced_variants_rotate_visual_settings(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="bottom",
+            variantCount=4,
+            variationStrategy="balanced",
+            projectMode="growth",
+            videoStyleId="educational",
+            scriptInputMode="remix",
+        )
+        source = {
+            "id": "source_reel",
+            "title": "Uploaded source",
+            "sourceType": "upload",
+            "sourceLabel": "Local file",
+            "sourceRef": "/uploads/source.mp4",
+            "previewUrl": "/api/uploads/source.mp4",
+        }
+
+        payloads = [
+            _queue_job_payload(source, request, variant_index=index, variant_count=4)
+            for index in range(1, 5)
+        ]
+
+        self.assertEqual(
+            [item["subtitle_position"] for item in payloads],
+            ["bottom", "center", "bottom", "center"],
+        )
+        self.assertEqual(
+            [item["video_style_id"] for item in payloads],
+            ["educational", "comedy", "educational", "comedy"],
+        )
+        self.assertIn("visual mix 2", payloads[1]["output_label"])
+
 
 if __name__ == "__main__":
     unittest.main()

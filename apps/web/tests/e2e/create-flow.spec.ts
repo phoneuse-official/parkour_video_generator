@@ -163,6 +163,7 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
 });
 
 test("remix URL intake can queue a worker job with default character tracks", async ({ page }) => {
+  const preflightRequests: Array<Record<string, unknown>> = [];
   const jobRequests: Array<Record<string, unknown>> = [];
 
   await page.route("**/api/bootstrap", async (route) => {
@@ -221,6 +222,26 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
+  await page.route("**/api/remix/preflight", async (route) => {
+    preflightRequests.push((await route.request().postDataJSON()) as Record<string, unknown>);
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        blockingIssues: [],
+        checks: [
+          {
+            id: "ffmpeg",
+            label: "FFmpeg",
+            ok: true,
+            required: true,
+            message: "Ready",
+          },
+        ],
+      }),
+    });
+  });
+
   await page.route("**/api/jobs", async (route) => {
     const body = (await route.request().postDataJSON()) as Record<string, unknown>;
     jobRequests.push(body);
@@ -264,9 +285,12 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await page.getByLabel("Variants per source").fill("4");
   await page.getByRole("button", { name: /Queue selected videos/i }).click();
 
+  await expect.poll(() => preflightRequests.length, { timeout: 5_000 }).toBe(1);
   await expect.poll(() => jobRequests.length, { timeout: 5_000 }).toBe(1);
+  expect(preflightRequests[0]?.variantCount).toBe(4);
   expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_clean"]);
   expect(jobRequests[0]?.variantCount).toBe(4);
+  expect(jobRequests[0]?.variationStrategy).toBe("balanced");
   await expect(page.getByText("QUEUED - Waiting for slot - 0%")).toBeVisible();
 });
 
@@ -335,4 +359,167 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
   await expect(dialog).toBeVisible();
   await expect(dialog.locator("video")).toHaveAttribute("src", /job_preview_test\/download/);
+});
+
+test("remix preflight failure stops queueing before worker jobs are created", async ({ page }) => {
+  let jobRequests = 0;
+
+  await page.route("**/api/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: { credits: 999 },
+        jobs: [],
+        transactions: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        creditPacks: [],
+      }),
+    });
+  });
+
+  await page.route("**/api/intake", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        sourceVideos: [
+          {
+            id: "source_upload",
+            title: "Uploaded source",
+            caption: "Uploaded source",
+            sourceType: "upload",
+            sourceLabel: "Local file",
+            sourceRef: "upload:source.mp4",
+            selected: true,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route("**/api/remix/preflight", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: false,
+        blockingIssues: ["HEYTOKEN_API_BASE and HEYTOKEN_API_KEY are missing from the root .env.local."],
+        checks: [
+          {
+            id: "provider-env",
+            label: "Gemini provider",
+            ok: false,
+            required: true,
+            message: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY are missing from the root .env.local.",
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route("**/api/jobs", async (route) => {
+    jobRequests += 1;
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Jobs should not be queued after failed preflight." }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByPlaceholder("Instagram URL or source URL").fill("https://example.com/source.mp4");
+  await page.getByRole("button", { name: /^Fetch$/ }).click();
+  await expect(page.getByText("Uploaded source")).toBeVisible();
+  await page.getByRole("button", { name: /Queue selected videos/i }).click();
+
+  await expect(page.getByText("Remix setup needs attention")).toBeVisible();
+  await expect(
+    page.getByLabel("Remix Video").locator("li").filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
+  ).toBeVisible();
+  expect(jobRequests).toBe(0);
+});
+
+test("remix failed jobs show readable recovery instead of raw traces", async ({ page }) => {
+  await page.route("**/api/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: { credits: 999 },
+        jobs: [
+          {
+            id: "job_failed_trace",
+            title: "Broken source variant",
+            status: "FAILED",
+            phase: "Failed",
+            progress: 8,
+            renderEngine: "worker-ffmpeg",
+            createdAt: "2026-05-29T00:00:00Z",
+            updatedAt: "2026-05-29T00:00:00Z",
+            errorMessage:
+              "Traceback FileNotFoundError: [Errno 2] No such file or directory: '/Users/me/parkourforge/services/video-worker/final_qa_v4/output.mp4'",
+            sourceType: "video",
+            sourceLabel: "Uploaded file",
+            creditsCost: 22,
+            creditsRefunded: true,
+            selectedCharacterIds: ["stewie_clean", "peter_clean"],
+            subtitleTemplateId: "signal-yellow",
+            subtitlePosition: "bottom",
+            resolution: "1080x1920",
+            projectMode: "growth",
+            scriptInputMode: "remix",
+          },
+        ],
+        transactions: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        creditPacks: [],
+      }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+
+  await expect(page.getByText("Missing worker artifact")).toBeVisible();
+  await expect(page.getByText(/Retry this job/i)).toBeVisible();
+  await expect(page.getByText(/Traceback|FileNotFoundError|\/Users\/me/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Show details/i })).toBeVisible();
 });

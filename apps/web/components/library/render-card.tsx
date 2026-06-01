@@ -1,4 +1,7 @@
-import { Download, RotateCcw, Send, Star } from "lucide-react";
+"use client";
+
+import { useState } from "react";
+import { Download, Eye, Star, X } from "lucide-react";
 
 export type LibraryRender = {
   id: string;
@@ -18,60 +21,106 @@ function formatBytes(bytes: number): string {
 }
 
 export function RenderCard({ render }: { render: LibraryRender }) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [best, setBest] = useState(false);
+
   return (
-    <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="truncate text-sm font-semibold">{render.title}</h2>
-          <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-            {render.engine}
-          </span>
-          <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-            quality pending
-          </span>
-          {render.parentJobId && (
+    <>
+      <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="truncate text-sm font-semibold">{render.title}</h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              parent {render.parentJobId}
+              {render.engine}
             </span>
-          )}
+            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+              ready to review
+            </span>
+            {best && (
+              <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-400">
+                best variant
+              </span>
+            )}
+            {render.parentJobId && (
+              <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                parent {render.parentJobId}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString()}
+          </p>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString()}
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setPreviewOpen(true)}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Preview
+          </button>
+          <button
+            type="button"
+            aria-pressed={best}
+            onClick={() => setBest((current) => !current)}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
+              best
+                ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                : "border-border hover:bg-muted"
+            }`}
+          >
+            <Star className="h-3.5 w-3.5" />
+            {best ? "Best" : "Mark best"}
+          </button>
+          <a
+            href={render.href}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-green-500 px-3 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download
+          </a>
+        </div>
+      </article>
+
+      {previewOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`render-preview-${render.id}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setPreviewOpen(false)}
         >
-          <Star className="h-3.5 w-3.5" />
-          Review
-        </button>
-        <button
-          type="button"
-          disabled
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Rerender
-        </button>
-        <button
-          type="button"
-          disabled
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
-        >
-          <Send className="h-3.5 w-3.5" />
-          Export
-        </button>
-        <a
-          href={render.href}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Download
-        </a>
-      </div>
-    </article>
+          <section
+            className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-lg border border-border bg-card shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div className="min-w-0">
+                <h2 id={`render-preview-${render.id}`} className="truncate text-base font-semibold">
+                  Preview render
+                </h2>
+                <p className="mt-1 truncate text-xs text-muted-foreground">{render.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                aria-label="Close preview"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid max-h-[calc(92vh-73px)] place-items-center overflow-auto bg-black p-4">
+              <video
+                src={render.href}
+                controls
+                className="aspect-[9/16] max-h-[78vh] w-full rounded-lg bg-black object-contain"
+              />
+            </div>
+          </section>
+        </div>
+      )}
+    </>
   );
 }

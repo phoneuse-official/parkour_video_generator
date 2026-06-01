@@ -50,6 +50,11 @@ test("production console exposes scale controls", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Daily100" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fast preview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Final quality" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Test renders" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Post-ready renders" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Find new ideas first" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start Daily100" })).toBeEnabled();
 
   await page.getByRole("button", { name: "Daily10", exact: true }).click();

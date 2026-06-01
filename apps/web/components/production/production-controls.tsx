@@ -67,8 +67,14 @@ const volumeTargets = [
   { label: "Daily50", value: 50 },
   { label: "Daily100", value: 100 },
 ];
-const renderModes: Array<ProductionSettings["productionMode"]> = ["fast", "quality"];
-const outputModes: Array<ProductionSettings["renderQuality"]> = ["draft", "final"];
+const renderModes: Array<{ id: ProductionSettings["productionMode"]; label: string }> = [
+  { id: "fast", label: "Fast preview" },
+  { id: "quality", label: "Final quality" },
+];
+const outputModes: Array<{ id: ProductionSettings["renderQuality"]; label: string }> = [
+  { id: "draft", label: "Test renders" },
+  { id: "final", label: "Post-ready renders" },
+];
 
 function selectionClass(active: boolean) {
   return active
@@ -143,15 +149,15 @@ export function ProductionControls({
             <div className="mt-2 grid grid-cols-2 gap-2">
               {renderModes.map((mode) => (
                 <button
-                  key={mode}
+                  key={mode.id}
                   type="button"
-                  aria-pressed={settings.productionMode === mode}
-                  onClick={() => onSettingsChange({ ...settings, productionMode: mode })}
-                  className={`h-10 rounded-lg border px-3 text-sm font-semibold capitalize transition ${selectionClass(
-                    settings.productionMode === mode,
+                  aria-pressed={settings.productionMode === mode.id}
+                  onClick={() => onSettingsChange({ ...settings, productionMode: mode.id })}
+                  className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                    settings.productionMode === mode.id,
                   )}`}
                 >
-                  {mode}
+                  {mode.label}
                 </button>
               ))}
             </div>
@@ -161,15 +167,15 @@ export function ProductionControls({
             <div className="mt-2 grid grid-cols-2 gap-2">
               {outputModes.map((mode) => (
                 <button
-                  key={mode}
+                  key={mode.id}
                   type="button"
-                  aria-pressed={settings.renderQuality === mode}
-                  onClick={() => onSettingsChange({ ...settings, renderQuality: mode })}
-                  className={`h-10 rounded-lg border px-3 text-sm font-semibold capitalize transition ${selectionClass(
-                    settings.renderQuality === mode,
+                  aria-pressed={settings.renderQuality === mode.id}
+                  onClick={() => onSettingsChange({ ...settings, renderQuality: mode.id })}
+                  className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                    settings.renderQuality === mode.id,
                   )}`}
                 >
-                  {mode}
+                  {mode.label}
                 </button>
               ))}
             </div>
@@ -186,7 +192,7 @@ export function ProductionControls({
             )}`}
           >
             <Search className="h-4 w-4" />
-            Scan first
+            Find new ideas first
           </button>
           <button
             type="button"

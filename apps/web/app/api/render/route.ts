@@ -797,16 +797,11 @@ export async function POST(req: Request) {
         await syncReferencedPublicAssets(inputProps, g.__remotionBundleUrl!);
         await syncReferencedGeneratedAssets(inputProps, g.__remotionBundleUrl!);
 
-        const envVariables = {
-          NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
-        };
-
         send("progress", { progress: 0.02, stage: "selecting" });
         const composition = await selectComposition({
           serveUrl: g.__remotionBundleUrl,
           id: COMPOSITION_ID,
           inputProps,
-          envVariables,
         });
 
         send("progress", { progress: 0.05, stage: "rendering" });
@@ -821,7 +816,6 @@ export async function POST(req: Request) {
           imageFormat: "jpeg",
           outputLocation: outputPath,
           inputProps,
-          envVariables,
           overwrite: true,
           jpegQuality: quality === "draft" ? 60 : 90,
           scale: quality === "draft" ? DRAFT_RENDER_SCALE : 1,

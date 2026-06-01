@@ -4,7 +4,6 @@ import {
   staticFile,
   useVideoConfig,
 } from "remotion";
-import { getBackgroundPublicUrl } from "@/config/backgroundVideos";
 import type { CreativeVisualStyle, SelectedBackgroundVideo } from "@/lib/types";
 
 /**
@@ -52,18 +51,13 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  const remoteSrc = background.path.startsWith("/generated/")
-    ? staticFile(background.path.replace(/^\/+/, ""))
-    : getBackgroundPublicUrl(background.path);
-
-  if (!remoteSrc) {
-    return fallback;
-  }
+  // Backgrounds are local-only; selection always returns a /generated/ path.
+  const src = staticFile(background.path.replace(/^\/+/, ""));
 
   return (
     <AbsoluteFill>
       <OffthreadVideo
-        src={remoteSrc}
+        src={src}
         startFrom={Math.round(background.startSec * fps)}
         muted
         delayRenderTimeoutInMilliseconds={180000}

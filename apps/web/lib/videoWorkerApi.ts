@@ -24,6 +24,21 @@ export const videoWorkerApi = {
   baseUrl: VIDEO_WORKER_BASE,
   health: () => request<{ ok: boolean }>("/api/health"),
   bootstrap: () => request<VideoWorkerBootstrap>("/api/bootstrap"),
+  preflightRemix: (payload: unknown) =>
+    request<{
+      ok: boolean;
+      blockingIssues: string[];
+      checks: Array<{
+        id: string;
+        label: string;
+        ok: boolean;
+        required: boolean;
+        message: string;
+      }>;
+    }>("/api/remix/preflight", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   parseInstagram: (value: string) =>
     request<unknown>("/api/intake", {
       method: "POST",

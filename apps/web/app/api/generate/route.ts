@@ -4,7 +4,7 @@ import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
-import { BACKGROUND_VIDEOS, getBackgroundPublicUrl } from "@/config/backgroundVideos";
+import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
@@ -441,8 +441,6 @@ async function measureMp3DurationSec(filePath: string): Promise<number | null> {
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 1;
-const MAX_BACKGROUND_BYTES = 250_000_000;
-const BACKGROUND_CACHE_TIMEOUT_MS = 45_000;
 const PUBLIC_GENERATED_BACKGROUNDS_DIR = path.join(
   process.cwd(),
   "public",
@@ -460,66 +458,6 @@ const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
   "background-022": 32,
   "background-033": 24,
 };
-
-async function readResponseBufferWithLimit(
-  response: Response,
-  maxBytes: number,
-): Promise<Buffer> {
-  const contentLength = Number(response.headers.get("content-length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
-    throw new Error(`background is too large (${contentLength} bytes)`);
-  }
-
-  if (!response.body) {
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > maxBytes) {
-      throw new Error(`invalid background size (${bytes.length} bytes)`);
-    }
-    return bytes;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    if (!value) {
-      continue;
-    }
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error(`background is too large (${total} bytes)`);
-    }
-    chunks.push(Buffer.from(value));
-  }
-
-  if (total === 0) {
-    throw new Error("invalid background size (0 bytes)");
-  }
-  return Buffer.concat(chunks, total);
-}
-
-async function downloadBackgroundBytes(remoteUrl: string): Promise<Buffer> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), BACKGROUND_CACHE_TIMEOUT_MS);
-  try {
-    const response = await fetch(remoteUrl, {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    return await readResponseBufferWithLimit(response, MAX_BACKGROUND_BYTES);
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 
 async function cacheBackgroundVideo(
   background: MainCompositionInputProps["background"],
@@ -574,48 +512,8 @@ async function cacheBackgroundVideo(
     }
   }
 
-  if (background.path.startsWith("/generated/")) {
-    return background;
-  }
-
-  const remoteUrl = getBackgroundPublicUrl(background.path);
-  if (!remoteUrl) {
-    const fallback = await cachedFallback();
-    return fallback ?? null;
-  }
-
-  const fileName = `${background.id}.mp4`;
-  const filePath = path.join(GENERATED_BACKGROUNDS_DIR, fileName);
-  try {
-    await stat(filePath);
-    return {
-      ...background,
-      path: generatedAssetUrl("backgrounds", fileName),
-    };
-  } catch {
-  }
-
-  try {
-    await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
-    const bytes = await downloadBackgroundBytes(remoteUrl);
-    await writeFile(filePath, bytes);
-    return {
-      ...background,
-      path: generatedAssetUrl("backgrounds", fileName),
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const fallback = await cachedFallback();
-    console.warn(
-      `[generate] Background cache failed for ${background.id}; ${
-        fallback
-          ? `using cached fallback ${fallback.id}`
-          : "using bundled fallback background"
-      }:`,
-      message,
-    );
-    return fallback;
-  }
+  // Backgrounds are local-only now; any other shape goes to the local fallback.
+  return (await cachedFallback()) ?? background;
 }
 
 function resolveHighlightIndices(

@@ -72,7 +72,7 @@ export interface SourceVideo {
 // ─── Jobs ───
 export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 export type ProjectMode = "growth" | "ad";
-export type ScriptInputMode = "topic" | "script" | "reference";
+export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
 
 export interface Job {
   id: string;

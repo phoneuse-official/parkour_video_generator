@@ -23,7 +23,25 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .ad_copy import build_soft_ad_seed
-from .config import CREDIT_PACKS, CHARACTER_OPTIONS, CHARACTER_UPLOADS_DIR, CHARACTER_UPLOADS_INDEX, JOBS_DIR, MEDIA_LIBRARY_DIR, PREVIEWS_DIR, PROJECTX_ROOT, RUNTIME_DIR, STATIC_DIR, SUBTITLE_POSITIONS, SUBTITLE_TEMPLATES, UPLOADS_DIR
+from .config import (
+    CREDIT_PACKS,
+    CHARACTER_OPTIONS,
+    CHARACTER_UPLOADS_DIR,
+    CHARACTER_UPLOADS_INDEX,
+    DOWNLOAD_INSTAGRAM_REEL,
+    ENV_FILE,
+    JOBS_DIR,
+    MEDIA_LIBRARY_DIR,
+    MINECRAFT_BACKGROUNDS,
+    PREVIEWS_DIR,
+    PROJECTX_ROOT,
+    RUN_PROVEN_PIPELINE,
+    RUNTIME_DIR,
+    STATIC_DIR,
+    SUBTITLE_POSITIONS,
+    SUBTITLE_TEMPLATES,
+    UPLOADS_DIR,
+)
 from .db import (
     claim_next_queued_job,
     delete_job,
@@ -80,6 +98,7 @@ class JobCreateRequest(BaseModel):
     subtitleTemplateId: str
     subtitlePosition: str
     variantCount: int = 1
+    variationStrategy: str = "balanced"
     projectMode: str = "growth"
     videoStyleId: str = "educational"
     scriptInputMode: str = "topic"
@@ -623,6 +642,110 @@ def editor_page() -> str:
 @app.get("/api/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
+
+
+def _preflight_check(check_id: str, label: str, ok: bool, required: bool, message: str) -> dict[str, Any]:
+    return {
+        "id": check_id,
+        "label": label,
+        "ok": ok,
+        "required": required,
+        "message": message,
+    }
+
+
+def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
+    env_values = _read_env_values(ENV_FILE)
+    provider_base = env_values.get("HEYTOKEN_API_BASE", "") or os.getenv("HEYTOKEN_API_BASE", "")
+    provider_key = env_values.get("HEYTOKEN_API_KEY", "") or os.getenv("HEYTOKEN_API_KEY", "")
+    selected_character_ids = [str(item).strip() for item in request.selectedCharacterIds if str(item).strip()]
+    known_character_ids = {str(item["id"]) for item in CHARACTER_OPTIONS}
+    unknown_character_ids = [item for item in selected_character_ids if item not in known_character_ids]
+    backgrounds = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
+
+    checks = [
+        _preflight_check(
+            "source-videos",
+            "Source videos",
+            len(request.sourceVideos) > 0,
+            True,
+            "At least one source video is selected." if request.sourceVideos else "Add or select at least one source video.",
+        ),
+        _preflight_check(
+            "characters",
+            "Character tracks",
+            len(selected_character_ids) == 2 and not unknown_character_ids,
+            True,
+            "Two character tracks are selected."
+            if len(selected_character_ids) == 2 and not unknown_character_ids
+            else "Select exactly two valid character tracks.",
+        ),
+        _preflight_check(
+            "variant-count",
+            "Variant count",
+            1 <= int(request.variantCount) <= 100,
+            True,
+            "Variant count is within the local worker range."
+            if 1 <= int(request.variantCount) <= 100
+            else "Use 1-100 variants per source.",
+        ),
+        _preflight_check(
+            "ffmpeg",
+            "FFmpeg",
+            bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe")),
+            True,
+            "FFmpeg and ffprobe are available."
+            if bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+            else "Install ffmpeg and ffprobe before running Remix jobs.",
+        ),
+        _preflight_check(
+            "provider-env",
+            "Gemini provider",
+            bool(provider_base and provider_key),
+            True,
+            "HEYTOKEN provider settings are loaded from the root env."
+            if bool(provider_base and provider_key)
+            else "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY are missing from the root .env.local.",
+        ),
+        _preflight_check(
+            "minecraft-backgrounds",
+            "Minecraft backgrounds",
+            len(backgrounds) > 0,
+            True,
+            f"{len(backgrounds)} Minecraft background file(s) are available."
+            if backgrounds
+            else "Add at least one Minecraft background under vendor/media/backgrounds.",
+        ),
+        _preflight_check(
+            "proven-pipeline",
+            "Precise video pipeline",
+            RUN_PROVEN_PIPELINE.exists(),
+            True,
+            "Precise video pipeline is present."
+            if RUN_PROVEN_PIPELINE.exists()
+            else f"Missing precise video pipeline: {RUN_PROVEN_PIPELINE}",
+        ),
+        _preflight_check(
+            "instagram-downloader",
+            "Source downloader",
+            DOWNLOAD_INSTAGRAM_REEL.exists(),
+            True,
+            "Source downloader is present."
+            if DOWNLOAD_INSTAGRAM_REEL.exists()
+            else f"Missing source downloader: {DOWNLOAD_INSTAGRAM_REEL}",
+        ),
+    ]
+    blocking_issues = [str(check["message"]) for check in checks if check["required"] and not check["ok"]]
+    return {
+        "ok": len(blocking_issues) == 0,
+        "blockingIssues": blocking_issues,
+        "checks": checks,
+    }
+
+
+@app.post("/api/remix/preflight")
+def remix_preflight(request: JobCreateRequest) -> dict[str, Any]:
+    return _remix_preflight_payload(request)
 
 
 @app.post("/api/worker/heartbeat")
@@ -1571,10 +1694,10 @@ def _read_secret_file(path: Path) -> str:
 
 
 def _worker_runtime_config_payload() -> dict[str, Any]:
-    env_values = _read_env_values(PROJECTX_ROOT.parent / "codex-video" / ".env")
+    env_values = _read_env_values(ENV_FILE)
     env: dict[str, str] = {}
     for key in ("HEYTOKEN_API_BASE", "HEYTOKEN_API_KEY"):
-        value = os.getenv(key) or env_values.get(key, "")
+        value = env_values.get(key, "") or os.getenv(key) or ""
         if value:
             env[key] = value
 
@@ -1633,9 +1756,19 @@ def _queue_job_payload(
     base_source_id = str(video.get("id") or job_id)
     base_title = str(video.get("title") or "Untitled video")
     title = base_title if variant_count <= 1 else f"{base_title} · variant {variant_index}"
+    balanced_variation = request.variationStrategy == "balanced" and variant_count > 1
+    subtitle_position = request.subtitlePosition
+    video_style_id = request.videoStyleId
+    if balanced_variation and variant_index % 2 == 0:
+        if subtitle_position != "none":
+            subtitle_position = "center" if subtitle_position != "center" else "bottom"
+        video_style_id = "comedy" if video_style_id != "comedy" else "educational"
     poster_seed = str(video.get("posterSeed") or base_source_id or job_id)
     if variant_count > 1:
         poster_seed = f"{poster_seed}:variant:{variant_index}:{job_id}"
+    output_label = f"{mode_label} · final render"
+    if balanced_variation:
+        output_label = f"{output_label} · visual mix {variant_index}"
     return {
         "id": job_id,
         "source_video_id": base_source_id if variant_count <= 1 else f"{base_source_id}_v{variant_index}",
@@ -1654,16 +1787,16 @@ def _queue_job_payload(
         "credits_cost": estimate_credits_for_video(video),
         "selected_character_ids": json.dumps(request.selectedCharacterIds),
         "subtitle_template_id": request.subtitleTemplateId,
-        "subtitle_position": request.subtitlePosition,
+        "subtitle_position": subtitle_position,
         "resolution": "1080x1920",
-        "output_label": f"{mode_label} · final render",
+        "output_label": output_label,
         "original_path": None,
         "work_dir": None,
         "final_path": None,
         "error_message": None,
         "credits_refunded": 0,
         "project_mode": request.projectMode,
-        "video_style_id": request.videoStyleId,
+        "video_style_id": video_style_id,
         "script_input_mode": request.scriptInputMode,
         "product_name": request.productName,
         "product_summary": request.productSummary,
