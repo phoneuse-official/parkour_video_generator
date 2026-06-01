@@ -45,7 +45,7 @@ from .db import (
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
-from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resolve_batch_case_artifacts, run_fix_segments_job, start_worker, stop_job, trigger_queue
+from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
 from .soft_ad_bridge import auto_source_soft_ad_editor_state, build_reference_soft_ad_editor_state, preflight_soft_ad_editor_state, render_soft_ad_scene_preview, render_soft_ad_tail_preview
 
 
@@ -79,6 +79,7 @@ class JobCreateRequest(BaseModel):
     selectedCharacterIds: list[str]
     subtitleTemplateId: str
     subtitlePosition: str
+    variantCount: int = 1
     projectMode: str = "growth"
     videoStyleId: str = "educational"
     scriptInputMode: str = "topic"
@@ -269,6 +270,16 @@ def _resolve_voice_id(speaker: str, requested: str | None) -> str:
     if requested:
         return VOICE_PROFILE_IDS.get(requested, requested)
     return "e91c4f5974f149478a35affe820d02ac" if speaker == "stewie" else "b1d36a18f8d84bd59dead30474cbe3d7"
+
+
+def _retry_should_preserve_work_dir(row, work_dir: Path | None) -> bool:
+    if work_dir is None or not work_dir.exists():
+        return False
+    if os.getenv("VIDEO_WORKER_PRESERVE_RETRY_CACHE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return False
+    job_id = str(row["id"] or "")
+    run_dir = work_dir / "proven_runtime" / job_id
+    return any(run_dir.glob("*_full_video_case_v4_precise.mp4"))
 
 
 def _recommended_voice_by_context(editor_state: dict[str, Any], row) -> dict[str, str]:
@@ -1610,13 +1621,25 @@ def _extract_worker_bundle(job_id: str, bundle_path: Path) -> Path:
     return target_dir
 
 
-def _queue_job_payload(video: dict[str, Any], request: JobCreateRequest) -> dict[str, Any]:
+def _queue_job_payload(
+    video: dict[str, Any],
+    request: JobCreateRequest,
+    *,
+    variant_index: int = 1,
+    variant_count: int = 1,
+) -> dict[str, Any]:
     job_id = f"job_{uuid.uuid4().hex[:8]}"
     mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
+    base_source_id = str(video.get("id") or job_id)
+    base_title = str(video.get("title") or "Untitled video")
+    title = base_title if variant_count <= 1 else f"{base_title} · variant {variant_index}"
+    poster_seed = str(video.get("posterSeed") or base_source_id or job_id)
+    if variant_count > 1:
+        poster_seed = f"{poster_seed}:variant:{variant_index}:{job_id}"
     return {
         "id": job_id,
-        "source_video_id": str(video.get("id") or job_id),
-        "title": str(video.get("title") or "Untitled video"),
+        "source_video_id": base_source_id if variant_count <= 1 else f"{base_source_id}_v{variant_index}",
+        "title": title,
         "status": "QUEUED",
         "phase": "Waiting for slot",
         "progress": 0,
@@ -1625,7 +1648,7 @@ def _queue_job_payload(video: dict[str, Any], request: JobCreateRequest) -> dict
         "duration_label": str(video.get("durationLabel") or "00:40"),
         "source_type": str(video.get("sourceType") or "video"),
         "source_label": str(video.get("sourceLabel") or "Instagram reel"),
-        "poster_seed": str(video.get("posterSeed") or job_id),
+        "poster_seed": poster_seed,
         "source_ref": str(video.get("sourceRef") or ""),
         "preview_url": str(video.get("previewUrl") or ""),
         "credits_cost": estimate_credits_for_video(video),
@@ -1647,6 +1670,7 @@ def _queue_job_payload(video: dict[str, Any], request: JobCreateRequest) -> dict
         "product_url": request.productUrl,
         "target_audience": request.targetAudience,
         "cta_text": request.ctaText,
+        "variant_index": variant_index if variant_count > 1 else None,
     }
 
 
@@ -1657,8 +1681,20 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Select at least one video.")
     if len(request.selectedCharacterIds) != 2:
         raise HTTPException(status_code=400, detail="Pick the two character tracks first.")
+    variant_count = max(1, min(100, int(request.variantCount or 1)))
+    if len(selected_videos) * variant_count > 100:
+        raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
     user = _require_user()
-    payloads = [_queue_job_payload(video, request) for video in selected_videos]
+    payloads = [
+        _queue_job_payload(
+            video,
+            request,
+            variant_index=variant_index,
+            variant_count=variant_count,
+        )
+        for video in selected_videos
+        for variant_index in range(1, variant_count + 1)
+    ]
     total_cost = sum(int(item["credits_cost"]) for item in payloads)
     if int(user["credits"]) < total_cost:
         raise HTTPException(status_code=400, detail="Not enough credits for the selected videos.")
@@ -1707,7 +1743,21 @@ def retry_job(job_id: str) -> dict[str, Any]:
         )
 
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
-    if work_dir and work_dir.exists():
+    if resumable_subtitle_base_video_for_row(row, work_dir):
+        update_job(
+            job_id,
+            {
+                "status": "PROCESSING",
+                "phase": "Subtitle Render",
+                "progress": 97,
+                "error_message": None,
+                "credits_refunded": 0,
+            },
+        )
+        threading.Thread(target=resume_subtitle_render_job, args=(job_id,), daemon=True).start()
+        return {"ok": True, "job": next((item for item in list_jobs() if item["id"] == job_id), None), "user": get_user()}
+
+    if work_dir and work_dir.exists() and not _retry_should_preserve_work_dir(row, work_dir):
         shutil.rmtree(work_dir)
 
     update_job(

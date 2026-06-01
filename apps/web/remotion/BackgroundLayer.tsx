@@ -1,7 +1,6 @@
 import {
   AbsoluteFill,
   OffthreadVideo,
-  Video,
   staticFile,
   useVideoConfig,
 } from "remotion";
@@ -36,10 +35,11 @@ export const BackgroundLayer: React.FC<{
 
   const fallback = (
     <AbsoluteFill>
-      <Video
+      {/* OffthreadVideo (not Video): the browser-driven <Video> element flickers
+          frame-to-frame during rendering; OffthreadVideo decodes deterministically. */}
+      <OffthreadVideo
         src={staticFile("assets/background.mp4")}
         muted
-        loop
         delayRenderTimeoutInMilliseconds={180000}
         delayRenderRetries={2}
         style={mediaStyle}

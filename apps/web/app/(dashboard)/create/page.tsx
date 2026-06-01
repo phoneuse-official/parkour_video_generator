@@ -2,8 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, FileText, Link2, Radio, Search, Upload } from "lucide-react";
-import { CreateDraftButton } from "@/components/create/create-draft-button";
+import { ArrowRight, FileText, Link2, Search, Upload } from "lucide-react";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
 import {
   STUDIO_HANDOFF_STORAGE_KEY,
@@ -13,7 +12,7 @@ import {
 import type { ProjectSourceKind } from "@/lib/projects/types";
 
 type CreateTab = "script" | "remix";
-type SeedType = "topic" | "script" | "url" | "idea";
+type SeedType = "idea" | "script" | "url";
 
 const seedOptions: Array<{
   id: SeedType;
@@ -21,17 +20,16 @@ const seedOptions: Array<{
   sourceKind: ProjectSourceKind;
   icon: typeof FileText;
 }> = [
-  { id: "topic", label: "Topic", sourceKind: "topic", icon: Radio },
-  { id: "script", label: "Paste script", sourceKind: "manual_script", icon: FileText },
   { id: "url", label: "From URL", sourceKind: "social_url", icon: Link2 },
   { id: "idea", label: "Idea", sourceKind: "discovery_candidate", icon: Search },
+  { id: "script", label: "Paste script", sourceKind: "manual_script", icon: FileText },
 ];
 
 const seedCopy: Record<SeedType, { title: string; placeholder: string; inputLabel: string }> = {
-  topic: {
-    title: "Script video from topic",
-    inputLabel: "Topic",
-    placeholder: "AI interview panic, job-market resource list, coding-round survival...",
+  idea: {
+    title: "Script video from idea",
+    inputLabel: "Idea",
+    placeholder: "AI interview panic, free coding resources, job-board trap, Meta AI interview news...",
   },
   script: {
     title: "Script video from pasted script",
@@ -42,11 +40,6 @@ const seedCopy: Record<SeedType, { title: string; placeholder: string; inputLabe
     title: "Script video from URL",
     inputLabel: "URL",
     placeholder: "https://www.linkedin.com/posts/...",
-  },
-  idea: {
-    title: "Script video from idea",
-    inputLabel: "Idea",
-    placeholder: "Paste or choose an idea from the Ideas inbox.",
   },
 };
 
@@ -59,14 +52,15 @@ function shortTitle(value: string, fallback: string) {
 export default function CreatePage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<CreateTab>("script");
-  const [seedType, setSeedType] = useState<SeedType>("topic");
+  const [seedType, setSeedType] = useState<SeedType>("url");
   const [seedValue, setSeedValue] = useState("");
   const [handoffError, setHandoffError] = useState("");
 
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
-    if (params.get("seed") === "idea") {
-      setSeedType("idea");
+    const seed = params.get("seed");
+    if (seed === "script" || seed === "url" || seed === "idea") {
+      setSeedType(seed);
     }
     const text = params.get("text");
     if (text) {
@@ -76,7 +70,7 @@ export default function CreatePage() {
 
   const activeSeed = seedOptions.find((option) => option.id === seedType) ?? seedOptions[0];
   const activeCopy = seedCopy[seedType];
-  const draftTitle = useMemo(
+  const handoffTitle = useMemo(
     () => shortTitle(seedValue, activeCopy.title),
     [activeCopy.title, seedValue],
   );
@@ -92,7 +86,7 @@ export default function CreatePage() {
     const handoff: StudioHandoff = {
       version: 1,
       sourceKind: activeSeed.sourceKind,
-      title: draftTitle,
+      title: handoffTitle,
       text,
       url: seedType === "url" ? text : undefined,
       autoBuild: true,
@@ -158,7 +152,7 @@ export default function CreatePage() {
             <div className="rounded-lg border border-border bg-card p-5">
               <fieldset>
                 <legend className="text-sm font-semibold">Start from</legend>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="mt-3 grid gap-2 sm:grid-cols-3">
                   {seedOptions.map((option) => (
                     <label
                       key={option.id}
@@ -218,18 +212,11 @@ export default function CreatePage() {
               )}
 
               <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <CreateDraftButton
-                  title={draftTitle}
-                  sourceKind={activeSeed.sourceKind}
-                  text={seedValue}
-                  url={seedType === "url" ? seedValue : undefined}
-                  platform={seedType === "url" ? "social" : undefined}
-                />
                 <button
                   type="button"
                   disabled={!canGenerateVariants}
                   onClick={handleGenerateVariants}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   Generate variants
                   <ArrowRight className="h-4 w-4" />

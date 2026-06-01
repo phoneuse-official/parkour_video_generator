@@ -11,6 +11,7 @@ import {
   StopCircle,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
@@ -111,6 +112,7 @@ export function RemixVideoPanel() {
   } = useAppStore();
   const [sourceUrl, setSourceUrl] = useState("");
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
+  const [variantCount, setVariantCount] = useState(1);
   const [busy, setBusy] = useState<string | null>(null);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -119,6 +121,8 @@ export function RemixVideoPanel() {
     () => jobs.filter((job) => job.status === "QUEUED" || job.status === "PROCESSING"),
     [jobs],
   );
+  const selectedSourceCount = selectedVideoIds.size;
+  const queuedVariantTotal = selectedSourceCount * variantCount;
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -126,8 +130,9 @@ export function RemixVideoPanel() {
       setJobs(data.jobs.map(normalizeJob));
     }
     if (Array.isArray(data.characters) || Array.isArray(data.subtitleTemplates)) {
+      const normalizedCharacters = normalizeCharacters((data.characters as any[]) || []);
       setConfig({
-        characters: normalizeCharacters((data.characters as any[]) || []),
+        characters: normalizedCharacters,
         subtitleTemplates: ((data.subtitleTemplates as any[]) || []).map((template) => ({
           id: template.id,
           label: template.label || template.name || template.id,
@@ -142,8 +147,15 @@ export function RemixVideoPanel() {
           popular: Boolean(pack.popular),
         })),
       });
+      if (selectedCharacterIds.length === 0) {
+        const left = normalizedCharacters.find((character) => character.slot === "left");
+        const right = normalizedCharacters.find((character) => character.slot === "right");
+        if (left && right) {
+          setSelectedCharacterIds([left.id, right.id]);
+        }
+      }
     }
-  }, [setConfig, setJobs]);
+  }, [selectedCharacterIds.length, setConfig, setJobs, setSelectedCharacterIds]);
 
   useEffect(() => {
     refreshBootstrap().catch((error) => {
@@ -160,6 +172,19 @@ export function RemixVideoPanel() {
     }, 4000);
     return () => window.clearInterval(interval);
   }, [activeJobs.length, refreshBootstrap]);
+
+  useEffect(() => {
+    if (!previewJobId) {
+      return;
+    }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPreviewJobId(null);
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [previewJobId]);
 
   const parseUrl = async () => {
     if (!sourceUrl.trim()) {
@@ -230,9 +255,12 @@ export function RemixVideoPanel() {
         projectMode,
         videoStyleId: "educational",
         scriptInputMode: "remix",
+        variantCount,
       })) as any;
       setJobs(((payload.jobs || []) as any[]).map(normalizeJob));
-      toast.success("Queued remix job.");
+      toast.success(
+        `Queued ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}.`,
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -394,6 +422,46 @@ export function RemixVideoPanel() {
               </select>
             </div>
 
+            <label
+              htmlFor="remix-variant-count"
+              className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+            >
+              Variants per source
+            </label>
+            <div className="grid grid-cols-[1fr_auto] gap-2">
+              <input
+                id="remix-variant-count"
+                type="number"
+                min={1}
+                max={100}
+                value={variantCount}
+                onChange={(event) => {
+                  const count = Number(event.target.value || "1");
+                  setVariantCount(Math.max(1, Math.min(100, count)));
+                }}
+                className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+              />
+              <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
+                {queuedVariantTotal || variantCount} total
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {[1, 3, 5, 10].map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  onClick={() => setVariantCount(count)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    variantCount === count
+                      ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                      : "border-border hover:bg-muted"
+                  }`}
+                >
+                  {count}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={createJobs}
@@ -490,7 +558,7 @@ export function RemixVideoPanel() {
                       }}
                       className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
                     >
-                      Batch
+                      More variants
                     </button>
                     <a
                       href={videoWorkerApi.fixUi(job.id)}
@@ -521,23 +589,42 @@ export function RemixVideoPanel() {
         </section>
 
         {previewJob && (
-          <section className="rounded-lg border border-border bg-card p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-semibold">Completed Preview</h2>
-              <button
-                type="button"
-                onClick={() => setPreviewJobId(null)}
-                className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
-              >
-                Close
-              </button>
-            </div>
-            <video
-              src={videoWorkerApi.downloadJob(previewJob.id)}
-              controls
-              className="aspect-[9/16] max-h-[70vh] w-full rounded-lg bg-black object-contain"
-            />
-          </section>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remix-preview-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setPreviewJobId(null)}
+          >
+            <section
+              className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-lg border border-border bg-card shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-border px-5 py-4">
+                <div>
+                  <h2 id="remix-preview-title" className="text-base font-semibold">
+                    Preview remix output
+                  </h2>
+                  <p className="mt-1 text-xs text-muted-foreground">{previewJob.title}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewJobId(null)}
+                  aria-label="Close preview"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="grid max-h-[calc(92vh-73px)] place-items-center overflow-auto bg-black p-4">
+                <video
+                  src={videoWorkerApi.downloadJob(previewJob.id)}
+                  controls
+                  className="aspect-[9/16] max-h-[78vh] w-full rounded-lg bg-black object-contain"
+                />
+              </div>
+            </section>
+          </div>
         )}
       </div>
   );

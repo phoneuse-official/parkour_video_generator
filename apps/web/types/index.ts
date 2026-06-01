@@ -115,7 +115,7 @@ export interface Job {
   updatedAt: string;
 }
 
-// ─── Script Plan (ProjectX) ───
+// ─── Script Plan ───
 export interface ScenePlan {
   speaker: string;
   purpose: string;

@@ -5,6 +5,28 @@ import os
 from pathlib import Path
 
 
+def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
+
+
 ROOT_DIR = Path(os.getenv("VIDEO_WORKER_ROOT_DIR", Path(__file__).resolve().parents[1]))
 REPO_ROOT = ROOT_DIR.parents[1]
 APP_DIR = ROOT_DIR / "app"
@@ -30,14 +52,14 @@ RUN_PROVEN_PIPELINE = PROVEN_ROUTE_ROOT / "run_proven_pipeline.py"
 PROVEN_PLANNER_TEMPERATURE = 0.3
 PROVEN_REVIEWER_TEMPERATURE = 0.0
 PROVEN_DIRECTOR_MODE = "dual"
-PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = 1.0
+PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 4.0, 0.5, 8.0)
 PROVEN_DIRECTOR_CLIP_RADIUS_SEC = 0.9
-PROVEN_DIRECTOR_MAX_WORKERS = 4
-PROVEN_MAX_RISK_POINTS = 9
-PROVEN_TIMELINE_CHUNK_SEC = 8.0
+PROVEN_DIRECTOR_MAX_WORKERS = _env_int("PROVEN_DIRECTOR_MAX_WORKERS", 4, 1, 8)
+PROVEN_MAX_RISK_POINTS = _env_int("PROVEN_MAX_RISK_POINTS", 5, 0, 12)
+PROVEN_TIMELINE_CHUNK_SEC = _env_float("PROVEN_TIMELINE_CHUNK_SEC", 64.0, 4.0, 120.0)
 
 PIPELINE_ROOT = Path(os.getenv("MINECRAFT_PIPELINE_ROOT", VENDOR_DIR / "Minecraft"))
-ENV_FILE = ROOT_DIR / ".env"
+ENV_FILE = REPO_ROOT / ".env.local"
 MEMORY_FILE = PIPELINE_ROOT / "case_only_memory.json"
 RUN_CASE_ONLY = PIPELINE_ROOT / "run_case_only_pipeline.py"
 DOWNLOAD_INSTAGRAM_REEL = PIPELINE_ROOT / "download_instagram_reel.py"

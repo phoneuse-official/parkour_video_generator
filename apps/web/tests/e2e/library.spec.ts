@@ -4,10 +4,11 @@ test("library page uses production language", async ({ page }) => {
   await page.goto("/projects");
   await expect(page.getByRole("heading", { name: "Library" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Renders" })).toBeVisible();
+  await expect(page.getByText(/No draft projects/i)).toHaveCount(0);
 });
 
-test("library can show draft projects", async ({ page, request }) => {
-  const title = `Draft from test ${Date.now()}`;
+test("library can show saved projects", async ({ page, request }) => {
+  const title = `Project from test ${Date.now()}`;
   const response = await request.post("/api/projects", {
     data: { title, sourceKind: "topic", text: "test topic" },
   });

@@ -3,12 +3,10 @@ export type ProjectSourceKind =
   | "manual_script"
   | "social_url"
   | "discovery_candidate"
-  | "instagram_or_upload"
-  | "reference_product";
+  | "instagram_or_upload";
 
 export type ProjectEngine =
   | "remotion"
-  | "projectx"
   | "video_worker"
   | "daily100";
 

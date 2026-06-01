@@ -154,7 +154,7 @@ export default function DiscoveryPage() {
             ))}
             {entries.length === 0 && (
               <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                No ideas yet. Run a scan after provider keys are configured, or start from Topic in Create.
+                No ideas yet. Run a scan after provider keys are configured, or paste an idea in Create.
               </div>
             )}
           </div>

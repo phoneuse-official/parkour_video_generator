@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 
 import type { Word } from "@/lib/types";
+import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 
-const URL = "https://api.openai.com/v1/audio/transcriptions";
+const URL = `${resolveOpenAIBaseUrl()}/audio/transcriptions`;
 
 type RawWord = { word: string; start: number; end: number };
 

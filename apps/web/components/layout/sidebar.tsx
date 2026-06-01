@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderOpen,
+  Gauge,
   Moon,
   PenTool,
   Plus,
@@ -33,6 +34,13 @@ const navItems = [
     icon: Compass,
     href: "/discovery",
     description: "Source angles",
+  },
+  {
+    id: "production" as const,
+    label: "Production",
+    icon: Gauge,
+    href: "/production",
+    description: "Daily100",
   },
   {
     id: "projects" as const,

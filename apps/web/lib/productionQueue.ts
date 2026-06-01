@@ -348,29 +348,40 @@ export function createDaily100Job(options: {
     ORDER BY started_at DESC
     LIMIT 1
   `).get();
+  const productionMode: AutoProduceMode = options.productionMode === "quality" ? "quality" : "fast";
+  const renderQuality = options.renderQuality === "final" ? "final" : "draft";
+  const modeLabel =
+    productionMode === "quality"
+      ? `${renderQuality} quality required-B-roll`
+      : `${renderQuality} fast no-B-roll`;
+
   if (existing?.id) {
     recoverStalledRunningJobs();
     const existingId = String(existing.id);
     const timestamp = nowIso();
     db.prepare(`
       UPDATE production_jobs
-      SET production_mode = 'quality',
-          render_quality = 'final',
+      SET production_mode = ?,
+          render_quality = ?,
           updated_at = ?,
-          last_message = 'Daily100 normalized to compact 55-70s final-quality required-B-roll mode.'
+          last_message = ?
       WHERE id = ?
-    `).run(timestamp, existingId);
+    `).run(
+      productionMode,
+      renderQuality,
+      timestamp,
+      `Daily100 settings updated to compact 55-70s ${modeLabel} mode.`,
+      existingId,
+    );
     appendEventSync(db, {
       jobId: existingId,
       stage: "job",
-      message: "Daily100 normalized to compact 55-70s final-quality required-B-roll mode.",
+      message: `Daily100 settings updated to compact 55-70s ${modeLabel} mode.`,
     });
     return getProductionJob(existingId)!;
   }
 
   const timestamp = nowIso();
-  const productionMode: AutoProduceMode = "quality";
-  const renderQuality = "final" as const;
   const targetVideos = clampInt(options.targetVideos, 100, 1, 150);
   const batchSize = clampInt(options.batchSize, 5, 1, 5);
   const maxBatches = clampInt(
@@ -400,7 +411,7 @@ export function createDaily100Job(options: {
       boolToInt(options.scanFirst !== false),
       timestamp,
       timestamp,
-      "Daily100 compact quality job queued for 55-70s videos with required B-roll and final renders. Start `npm run workers` if workers are not already running.",
+      `Daily100 compact ${modeLabel} job queued for 55-70s videos. Start \`pnpm production:worker\` if workers are not already running.`,
     );
     enqueueTaskSync(db, {
       jobId,
@@ -412,7 +423,7 @@ export function createDaily100Job(options: {
     appendEventSync(db, {
       jobId,
       stage: "job",
-      message: `Daily100 queued. Target ${targetVideos} compact 55-70s final-quality videos with required B-roll.`,
+      message: `Daily100 queued. Target ${targetVideos} compact 55-70s ${modeLabel} videos.`,
     });
     db.exec("COMMIT;");
   } catch (error) {
@@ -488,7 +499,16 @@ export function getProductionJob(jobId: string): ProductionJob | null {
 
 function summarizeJobRow(db: SqliteDatabase, row: Record<string, unknown>): ProductionJob {
   const jobId = String(row.id);
-  const queueDepths = getQueueDepthsForJob(db, jobId);
+  const status = String(row.status) as ProductionJobStatus;
+  const queueDepths = status === "running"
+    ? getQueueDepthsForJob(db, jobId)
+    : {
+        source: 0,
+        script: 0,
+        prepare: 0,
+        render: 0,
+        upload: 0,
+      };
   const events = db.prepare(`
     SELECT timestamp, stage, message, batch, candidate_id, title, progress
     FROM production_events
@@ -532,7 +552,7 @@ function summarizeJobRow(db: SqliteDatabase, row: Record<string, unknown>): Prod
   return {
     id: jobId,
     kind: "daily100",
-    status: String(row.status) as ProductionJobStatus,
+    status,
     companyId: String(row.company_id) as CompanyId,
     productionMode: String(row.production_mode) as AutoProduceMode,
     renderQuality: String(row.render_quality) === "final" ? "final" : "draft",

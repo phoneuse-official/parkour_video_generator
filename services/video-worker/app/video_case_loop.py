@@ -538,21 +538,29 @@ def extract_clip(source: Path, output: Path, start: float, end: float, scale_wid
 
 
 def extract_frame_image(source: Path, output: Path, target_time: float, scale_width: int = 720) -> None:
-    cap = cv2.VideoCapture(str(source))
-    if not cap.isOpened():
-        raise RuntimeError(f"Unable to open video: {source}")
-    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, target_time) * 1000.0)
-    ok, frame = cap.read()
-    cap.release()
-    if not ok or frame is None:
-        raise RuntimeError(f"Unable to extract frame at {target_time:.2f}s from {source}")
-    if scale_width > 0 and frame.shape[1] > scale_width:
-        scale = scale_width / float(frame.shape[1])
-        target_height = max(2, int(round(frame.shape[0] * scale)))
-        frame = cv2.resize(frame, (scale_width, target_height), interpolation=cv2.INTER_AREA)
+    # Decode via ffmpeg, not cv2.VideoCapture: OpenCV's bundled decoder cannot read
+    # MJPEG/HEVC sources (opens the container but read() returns no frame), which
+    # silently aborted the whole pipeline at the first frame grab.
     output.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(output), frame):
-        raise RuntimeError(f"Unable to write frame image: {output}")
+    target = max(0.0, target_time)
+    vf = f"scale='min({scale_width},iw)':-2" if scale_width > 0 else "scale=iw:-2"
+    run_process(
+        [
+            "ffmpeg",
+            "-y",
+            "-ss",
+            f"{target:.3f}",
+            "-i",
+            str(source),
+            "-frames:v",
+            "1",
+            "-vf",
+            vf,
+            str(output),
+        ]
+    )
+    if not output.exists() or output.stat().st_size == 0:
+        raise RuntimeError(f"Unable to extract frame at {target_time:.2f}s from {source}")
 
 
 def bbox_to_pixels(bbox: dict[str, float], width: int, height: int) -> tuple[int, int, int, int]:

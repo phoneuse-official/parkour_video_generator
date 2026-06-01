@@ -5,12 +5,17 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByRole("tab", { name: /Script Video/i })).toBeVisible();
   await expect(page.getByRole("tab", { name: /Remix Video/i })).toBeVisible();
   await expect(page.getByText("Start from")).toBeVisible();
-  await expect(page.getByRole("radio", { name: /Topic/i })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Topic/i })).toHaveCount(0);
+  await expect(page.getByRole("radio").nth(0)).toHaveAccessibleName(/From URL/i);
+  await expect(page.getByRole("radio", { name: /From URL/i })).toBeChecked();
   await expect(page.getByRole("radio", { name: /Paste script/i })).toBeVisible();
   await expect(page.getByRole("radio", { name: /From URL/i })).toBeVisible();
   await expect(page.getByRole("radio", { name: /Idea/i })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /URL/i })).toBeVisible();
   await expect(page.getByText("Reference/product")).toHaveCount(0);
   await expect(page.getByText("Manual script")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
+  await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
   await page.getByRole("tab", { name: /Remix Video/i }).click();
   await expect(page.getByRole("button", { name: /Upload MP4/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Fetch/i })).toBeVisible();
@@ -22,21 +27,21 @@ test("create can prefill from an idea", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: /Idea/i })).toHaveValue("AI interview panic");
 });
 
-test("create can save a draft project", async ({ page }) => {
+test("create goes straight to variant generation without draft creation", async ({ page }) => {
   await page.goto("/create");
-  await page.getByRole("textbox", { name: /Topic/i }).fill(`test topic ${Date.now()}`);
-  await Promise.all([
-    page.waitForResponse((response) =>
-      response.url().includes("/api/projects") &&
-      response.request().method() === "POST" &&
-      response.ok(),
-    ),
-    page.getByRole("button", { name: /Create draft/i }).click(),
-  ]);
-  await expect(page.getByText(/Draft saved/i)).toBeVisible({ timeout: 10000 });
+  await page.getByRole("textbox", { name: /URL/i }).fill(`https://example.com/test-${Date.now()}`);
+  await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Generate variants/i })).toBeEnabled();
 });
 
-test("generate variants carries the current seed into Studio", async ({ page }) => {
+test("generate variants rewrites ideas into Minecraft parkour scripts", async ({ page }) => {
+  const rewrittenScript = `Stewie: Your fake reference check just exposed the whole blacklist.
+Peter: Wait, one fake recruiter call proved your old boss was blocking you?
+Stewie: Exactly, because the same lie repeated twice is not a coincidence.
+Peter: So the resume was not the problem.
+Stewie: The hidden reference was the problem, and that changes the whole move.
+Peter: That is terrifying.
+Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   const mockGenerateResponse = {
     fps: 30,
     companyId: "interviewcoder",
@@ -46,8 +51,8 @@ test("generate variants carries the current seed into Studio", async ({ page }) 
       {
         id: "seg-000",
         lineNumber: 1,
-        text: "AI interview panic",
-        speaker: "peter",
+        text: "Your fake reference check just exposed the whole blacklist.",
+        speaker: "stewie",
         speakerSource: "manual",
         highlightPhrases: [],
         highlightSource: "none",
@@ -67,6 +72,67 @@ test("generate variants carries the current seed into Studio", async ({ page }) 
       captionWarnings: [],
     },
   };
+  const transformBodies: Array<Record<string, unknown>> = [];
+
+  await page.route("**/api/social/transform", async (route) => {
+    const transformBody = (await route.request().postDataJSON()) as Record<string, unknown>;
+    transformBodies.push(transformBody);
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        kind: "accepted",
+        companyId: "interviewcoder",
+        originalPost: transformBody.post,
+        recommendedVariantId: "story-proof",
+        variants: [
+          {
+            id: "story-proof",
+            angle: "Proof-first story",
+            title: "Blacklist proof loop",
+            hook: "Your fake reference check exposed the hidden blocker.",
+            script: rewrittenScript,
+            caption: "Your resume is not always the problem.",
+            cta: "Comment CHECKLIST and I will send the reference audit.",
+            visualBeats: ["Minecraft jump", "Receipts", "Lawyer note"],
+            score: 91,
+          },
+          {
+            id: "recruiter-call",
+            angle: "Recruiter call reveal",
+            title: "Reference trap",
+            hook: "One fake call showed the entire job search leak.",
+            script: rewrittenScript.replace("fake reference check", "recruiter test call"),
+            caption: "Audit the hidden parts of the hiring process.",
+            cta: "Comment AUDIT.",
+            visualBeats: ["Minecraft ladder", "Phone screen", "Notes"],
+            score: 88,
+          },
+          {
+            id: "hidden-boss",
+            angle: "Hidden boss blocker",
+            title: "Boss blacklist",
+            hook: "Your ex-boss can quietly ruin the funnel.",
+            script: rewrittenScript.replace("blacklist", "reference leak"),
+            caption: "Stop guessing why offers disappear.",
+            cta: "Comment OFFER.",
+            visualBeats: ["Bridge", "Inbox", "Checklist"],
+            score: 86,
+          },
+          {
+            id: "paper-trail",
+            angle: "Paper trail move",
+            title: "Document the leak",
+            hook: "The fix is not more applications. It is proof.",
+            script: rewrittenScript.replace("Document it", "Build the paper trail"),
+            caption: "Make the hidden blocker visible.",
+            cta: "Comment PROOF.",
+            visualBeats: ["Parkour sprint", "Document", "Export"],
+            score: 84,
+          },
+        ],
+      }),
+    });
+  });
 
   await page.route("**/api/generate", async (route) => {
     await route.fulfill({
@@ -80,6 +146,193 @@ test("generate variants carries the current seed into Studio", async ({ page }) 
   await page.getByText("Generate variants").click();
 
   await expect(page).toHaveURL(/\/studio/);
-  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(/AI interview panic/);
-  await expect(page.getByText("Best script - no B-roll")).toBeVisible();
+  await expect
+    .poll(() => transformBodies.length, { timeout: 5_000 })
+    .toBeGreaterThan(0);
+  const transformBody = transformBodies[0];
+  if (!transformBody) {
+    throw new Error("Expected Create handoff to call /api/social/transform.");
+  }
+  expect(transformBody.source).toBe("discovery");
+  expect((transformBody.post as { postText?: string }).postText).toBe("AI interview panic");
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
+    /Stewie: Your fake reference check/,
+  );
+  await expect(page.getByText("Blacklist proof loop")).toBeVisible();
+  await expect(page.getByText("Best script - no B-roll")).toHaveCount(0);
+});
+
+test("remix URL intake can queue a worker job with default character tracks", async ({ page }) => {
+  const jobRequests: Array<Record<string, unknown>> = [];
+
+  await page.route("**/api/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: { credits: 999 },
+        jobs: [],
+        transactions: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        creditPacks: [],
+      }),
+    });
+  });
+
+  await page.route("**/api/intake", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        inputType: "video",
+        inputValue: "https://www.instagram.com/p/DS-tWvXE8mn/",
+        sourceVideos: [
+          {
+            id: "reel_DS-tWvXE8mn",
+            title: "Instagram video DS-tWvXE8mn",
+            caption: "Instagram video DS-tWvXE8mn",
+            sourceType: "video",
+            sourceLabel: "Instagram video",
+            sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
+            previewUrl: "/api/instagram-preview/DS-tWvXE8mn",
+            durationLabel: "Duration pending",
+            selected: true,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.route("**/api/jobs", async (route) => {
+    const body = (await route.request().postDataJSON()) as Record<string, unknown>;
+    jobRequests.push(body);
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        jobs: [
+          {
+            id: "job_remix_test",
+            title: "Instagram video DS-tWvXE8mn",
+            status: "QUEUED",
+            phase: "Waiting for slot",
+            progress: 0,
+            renderEngine: "worker-ffmpeg",
+            createdAt: "2026-05-29T00:00:00Z",
+            updatedAt: "2026-05-29T00:00:00Z",
+            sourceType: "video",
+            sourceLabel: "Instagram video",
+            sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
+            creditsCost: 22,
+            creditsRefunded: false,
+            selectedCharacterIds: ["stewie_clean", "peter_clean"],
+            subtitleTemplateId: "signal-yellow",
+            subtitlePosition: "bottom",
+            resolution: "1080x1920",
+            projectMode: "growth",
+            scriptInputMode: "remix",
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByPlaceholder("Instagram URL or source URL").fill("https://www.instagram.com/p/DS-tWvXE8mn/");
+  await page.getByRole("button", { name: /^Fetch$/ }).click();
+
+  await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
+  await page.getByLabel("Variants per source").fill("4");
+  await page.getByRole("button", { name: /Queue selected videos/i }).click();
+
+  await expect.poll(() => jobRequests.length, { timeout: 5_000 }).toBe(1);
+  expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_clean"]);
+  expect(jobRequests[0]?.variantCount).toBe(4);
+  await expect(page.getByText("QUEUED - Waiting for slot - 0%")).toBeVisible();
+});
+
+test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
+  await page.route("**/api/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: { credits: 999 },
+        jobs: [
+          {
+            id: "job_preview_test",
+            title: "Completed source variant",
+            status: "COMPLETED",
+            phase: "Ready to review",
+            progress: 100,
+            renderEngine: "worker-ffmpeg",
+            createdAt: "2026-05-29T00:00:00Z",
+            updatedAt: "2026-05-29T00:00:00Z",
+            sourceType: "video",
+            sourceLabel: "Uploaded file",
+            sourceRef: "",
+            creditsCost: 22,
+            creditsRefunded: false,
+            selectedCharacterIds: ["stewie_clean", "peter_clean"],
+            subtitleTemplateId: "signal-yellow",
+            subtitlePosition: "bottom",
+            resolution: "1080x1920",
+            projectMode: "growth",
+            scriptInputMode: "remix",
+            previewUrl: "/api/jobs/job_preview_test/download",
+            finalPath: "/tmp/job_preview_test.mp4",
+          },
+        ],
+        transactions: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        creditPacks: [],
+      }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByRole("button", { name: /^Preview$/ }).click();
+
+  const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator("video")).toHaveAttribute("src", /job_preview_test\/download/);
 });

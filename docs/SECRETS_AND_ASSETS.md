@@ -7,8 +7,6 @@ Only `.env.example` should be committed. Real secrets, generated media, uploaded
 Use these paths for operator-machine files:
 
 ```text
-services/video-worker/.env
-apps/web/.env.local
 vendor/replicate/.env
 services/video-worker/runtime/*.txt
 services/projectX/runtime/*.txt
@@ -21,7 +19,9 @@ These files must not be committed.
 
 ## Root Web Environment
 
-For the Next.js app, copy:
+The repo uses the root `.env.local` as the single local environment source for the Next.js app, production workers, and video worker. Do not copy secrets into `apps/web/.env.local` or `services/video-worker/.env`; those package-local files are ignored by the dev launcher and should be treated as stale compatibility files.
+
+From the repo root, copy:
 
 ```bash
 cp .env.example .env.local
@@ -51,7 +51,7 @@ KLIPY_API_KEY=
 GIPHY_API_KEY=
 ```
 
-`./start.sh full` and `./start.sh worker` source `services/video-worker/.env` before starting Uvicorn so worker code that reads `os.environ` can see those keys.
+`pnpm run dev`, `pnpm production:worker`, `./start.sh full`, and `./start.sh worker` load the root `.env.local` before starting child processes.
 
 ## Generated Output
 

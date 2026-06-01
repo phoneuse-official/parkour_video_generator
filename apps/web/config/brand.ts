@@ -92,11 +92,11 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
       "Keep each B-roll flash short, around 2 seconds, and anchor it to the exact phrase being spoken.",
     ],
     discountCtaText: "Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.",
-    defaultScript: `Peter: Bro, you can grind LeetCode all day and still get rejected.
-Stewie: Wait, you solved the problem and still fumbled the interview?
-Peter: Yeah. I knew the code, then went full mute explaining tradeoffs.
-Stewie: So the cheat sheet gets you ready, but the live round still cooks you.
-Stewie: Exactly. InterviewCoder helps with the approach, edge cases, and complexity while you talk.
+    defaultScript: `Stewie: You can grind LeetCode all day and still lose the live round.
+Peter: Wait, I solve the problem and still get rejected?
+Stewie: Precisely. The code is only half the test. Explaining tradeoffs is where people crumble.
+Peter: Bro, my brain goes silent when the interviewer stares.
+Stewie: That is why InterviewCoder helps with approach, edge cases, and complexity while you talk.
 Peter: So it is a backup brain for the part where humans judge me?
 Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`,
     defaultManualPost: `Most candidates do not fail coding interviews because they know nothing.
@@ -105,12 +105,13 @@ They fail because the timer starts, pressure hits, and their thoughts stop comin
 
 InterviewCoder helps turn coding interview panic into structured approaches, edge cases, complexity analysis, and clearer explanations.`,
     integrationExample: [
-      "Peter: Being unemployed in 2026 is a crime because these underrated job sites are everywhere.",
-      "Stewie: Wonderful. So LinkedIn is just a landfill with networking features.",
-      "Peter: The sites get you interviews, but the live coding round is where people freeze.",
-      "Stewie: So I finally get the call and forget what an array is.",
-      "Peter: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
-      "Stewie: The resource gets you in. InterviewCoder gets you through it. Comment FREEZE below for the live-round checklist plus interviewpeter20.",
+      "Stewie: Underrated job sites are everywhere, but the live round is still the trap.",
+      "Peter: Wonderful. So LinkedIn is just a landfill with networking features?",
+      "Stewie: The sites get you interviews. The coding screen is where people freeze.",
+      "Peter: So I finally get the call and forget what an array is?",
+      "Stewie: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
+      "Peter: So the resource gets me in, and the backup brain gets me through it?",
+      "Stewie: Exactly. Comment FREEZE below for the live-round checklist plus interviewpeter20.",
     ],
   },
   cluely: {

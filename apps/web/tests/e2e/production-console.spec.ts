@@ -2,9 +2,11 @@ import { expect, test } from "@playwright/test";
 
 test("production console exposes scale controls", async ({ page }) => {
   let started = false;
+  const startPayloads: Array<Record<string, unknown>> = [];
   await page.route("**/api/production/daily100", async (route) => {
     if (route.request().method() === "POST") {
       started = true;
+      startPayloads.push((await route.request().postDataJSON()) as Record<string, unknown>);
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
@@ -46,11 +48,14 @@ test("production console exposes scale controls", async ({ page }) => {
 
   await page.goto("/production");
   await expect(page.getByRole("heading", { name: "Daily100" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Workers" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start Daily100" })).toBeEnabled();
 
-  await page.getByRole("button", { name: "Start Daily100" }).click();
+  await page.getByRole("button", { name: "Daily10", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Start Daily10", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Start Daily10", exact: true }).click();
+  expect(startPayloads[0]?.targetVideos).toBe(10);
   await expect(page.getByText("Daily100 queued for test.")).toBeVisible();
   await expect(page.getByText("1").first()).toBeVisible();
 });

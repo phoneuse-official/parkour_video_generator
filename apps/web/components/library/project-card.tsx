@@ -3,12 +3,22 @@ import { userFacingActionForEngine } from "@/lib/projects/engineAdapters";
 import type { Project } from "@/lib/projects/types";
 
 const sourceLabels: Record<Project["sourceKind"], string> = {
-  topic: "Topic",
+  topic: "Idea",
   manual_script: "Manual script",
   social_url: "Social URL",
   discovery_candidate: "Idea",
   instagram_or_upload: "Instagram/upload source",
-  reference_product: "Reference/product",
+};
+
+const statusLabels: Record<Project["status"], string> = {
+  draft: "saved",
+  scripted: "scripted",
+  variants_ready: "variants ready",
+  rendering: "rendering",
+  review: "review",
+  ready_to_post: "ready to post",
+  posted: "posted",
+  failed: "failed",
 };
 
 export function ProjectCard({ project }: { project: Project }) {
@@ -19,7 +29,7 @@ export function ProjectCard({ project }: { project: Project }) {
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-sm font-semibold">{project.title}</h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {project.status}
+              {statusLabels[project.status]}
             </span>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
               {sourceLabels[project.sourceKind]}

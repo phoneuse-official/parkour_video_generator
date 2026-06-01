@@ -92,7 +92,7 @@ export default async function ProjectsPage() {
           <div>
             <h1 className="text-xl font-semibold">Library</h1>
             <p className="text-xs text-muted-foreground">
-              Drafts, renders, exports, and performance from every production workflow.
+              Renders, exports, and performance from every production workflow.
             </p>
           </div>
         </div>
@@ -103,7 +103,7 @@ export default async function ProjectsPage() {
           <div>
             <h2 className="text-sm font-semibold">Projects</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Drafts appear here before scripts or renders exist.
+              Saved project records and generated variants appear here.
             </p>
           </div>
           {projects.map((project) => (
@@ -111,7 +111,7 @@ export default async function ProjectsPage() {
           ))}
           {projects.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
-              No draft projects yet. Create one from the Create page.
+              No saved project records yet. Finished renders will appear below.
             </div>
           )}
         </section>

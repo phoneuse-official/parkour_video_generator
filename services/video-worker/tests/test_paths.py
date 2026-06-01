@@ -17,6 +17,7 @@ class WorkerPathTests(unittest.TestCase):
         self.assertEqual(config.VENDOR_DIR, config.REPO_ROOT / "vendor")
         self.assertTrue(config.VENDOR_DIR.exists())
         self.assertEqual(config.RUNTIME_DIR, config.ROOT_DIR / ".runtime")
+        self.assertEqual(config.ENV_FILE, config.REPO_ROOT / ".env.local")
 
     def test_pipeline_entrypoints_point_at_vendored_sources(self) -> None:
         self.assertTrue(config.RUN_CASE_ONLY.exists())

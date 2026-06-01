@@ -9,6 +9,12 @@ import { claudeText } from "@/lib/_node/anthropicClient";
 import { xaiText } from "@/lib/_node/xaiClient";
 import { openaiText } from "@/lib/openai";
 import {
+  buildMinecraftParkourScriptGuidance,
+  hasInventedPersonalStory,
+  hasSpokenMinecraftFormatLeak,
+  hasUnsupportedBareIdeaClaims,
+} from "@/lib/minecraftParkourScriptGuidance";
+import {
   extractSourceDna,
   scoreActionability,
   scoreSourceFidelity,
@@ -484,6 +490,7 @@ function dmPreservesCompanyPath(dmTemplate: string, company: CompanyConfig): boo
 }
 
 function sourceHasNumberContext(sourceText: string, value: string, contextWords: string[]): boolean {
+  const normalizedValue = String(value ?? "").toLowerCase();
   const normalizeToken = (word: string) =>
     word
       .toLowerCase()
@@ -497,7 +504,7 @@ function sourceHasNumberContext(sourceText: string, value: string, contextWords:
     .replace(/[^a-z0-9.]+/g, " ");
   const usefulContext = contextWords
     .map(normalizeToken)
-    .filter((word) => word.length >= 4 && word !== value.toLowerCase());
+    .filter((word) => word.length >= 4 && word !== normalizedValue);
 
   return usefulContext.length === 0 || usefulContext.some((word) => normalizedSource.includes(word));
 }
@@ -798,6 +805,15 @@ function deterministicIssues(
   if (/\b(as brutal as your eating habits|eating habits|chicken fight|giant chicken|family guy)\b/i.test(script)) {
     issues.push("forced Family Guy garnish feels unnatural");
   }
+  if (hasSpokenMinecraftFormatLeak(script, sourceText)) {
+    issues.push("Minecraft parkour is the background, not the spoken topic; remove format-meta dialogue unless the source is actually about Minecraft");
+  }
+  if (hasInventedPersonalStory(script, sourceText)) {
+    issues.push("short ideas must not become invented first-person storytime; use an InterviewPeter-style public episode angle instead");
+  }
+  if (hasUnsupportedBareIdeaClaims(script, sourceText)) {
+    issues.push("short ideas must not become fake sourced news; keep unsupported claims generic and scenario-based");
+  }
 
   const wordCount = countScriptWords(script);
   if (company.id === "luel" || company.id === "kled") {
@@ -994,7 +1010,7 @@ function scorePacing(issues: string[]): number {
 
 function hardBlockingIssues(issues: string[]): string[] {
   return issues.filter((issue) =>
-    /meta instructions|brand name or domain was corrupted|banned TTS symbols|numbers must not contain commas|money and percentages must be spelled out|introduces numbers not present|fake InterviewCoder pricing|corrupted InterviewCoder|negative claims that InterviewCoder|Tier A .*must not mention InterviewCoder|CTA keyword .*already been used|must use Comment KEYWORD|variant must include|caption must include exactly 10|source has no verified numbers, but script uses vague|weak-verified sources may only use snippet facts|workflow source|source workflow|missing key tool|drops key source numbers|actionable steps|explains why instead of how|Luel client script sounds spammy|Luel DM template sounds spammy|Luel CTA sounds promotional|Luel script must use exactly|Luel 7-slot|Luel script too|Luel Slot 5/i.test(issue),
+    /meta instructions|Minecraft parkour is the background|short ideas must not become|brand name or domain was corrupted|banned TTS symbols|numbers must not contain commas|money and percentages must be spelled out|introduces numbers not present|fake InterviewCoder pricing|corrupted InterviewCoder|negative claims that InterviewCoder|Tier A .*must not mention InterviewCoder|CTA keyword .*already been used|must use Comment KEYWORD|variant must include|caption must include exactly 10|source has no verified numbers, but script uses vague|weak-verified sources may only use snippet facts|workflow source|source workflow|missing key tool|drops key source numbers|actionable steps|explains why instead of how|Luel client script sounds spammy|Luel DM template sounds spammy|Luel CTA sounds promotional|Luel script must use exactly|Luel 7-slot|Luel script too|Luel Slot 5/i.test(issue),
   );
 }
 
@@ -1239,6 +1255,10 @@ export async function evaluateScriptQuality(params: {
 
   const prompt = [
     "Judge this short-form video script like a ruthless TikTok/Reels creative director.",
+    buildMinecraftParkourScriptGuidance({
+      companyName: params.company.name,
+      sourceText: params.post.postText,
+    }),
     "Return only JSON with this exact shape:",
     '{"ok": boolean, "score": number, "hookScore": number, "naturalnessScore": number, "brandHardSellScore": number, "sourceGroundingScore": number, "notes": string, "issues": string[], "brandFit": "strong" | "soft" | "weak"}',
     "Scoring rules:",
@@ -1248,6 +1268,8 @@ export async function evaluateScriptQuality(params: {
     "- It is acceptable for brandFit to be weak if the script itself is strong and the product bridge would feel forced.",
     "- Fail any script that leaks prompt/instruction words into dialogue, such as screenshottable, CTA, slot, hook direction, placement tier, or source material standards.",
     "- Fail any script that invents statistics, counts, percentages, timelines, or company claims not present in the source post or official product facts.",
+    "- Fail scripts that invent a first-person story from a short idea. Bare ideas should become InterviewPeter-style public episode angles, not fake personal confessions.",
+    "- Fail scripts that turn a bare idea into fake sourced news about major companies, AI surveillance, exact platform behavior, or hidden policies.",
     "- Data must stay as Arabic numerals in the script: 145 hours, 62 companies, 9 months. Do not spell them out as words.",
     "- Fail Peter lines that sound smart, analytical, poetic, or abstract. Peter may repeat a number, self-reference, or ask a naive question.",
     "- Fail forced Family Guy jokes. Default to no garnish unless it lands naturally.",

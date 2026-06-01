@@ -18,6 +18,7 @@ import {
   type ScriptQualityReport,
 } from "@/lib/scriptQuality";
 import { extractVariantKeyword, usedScriptKeywords } from "@/lib/keywordRegistry";
+import { buildMinecraftParkourScriptGuidance } from "@/lib/minecraftParkourScriptGuidance";
 import { extractSourceDna, formatSourceDnaForPrompt, type SourceDna } from "@/lib/sourceDna";
 import { openaiStructuredOutput, openaiText } from "./openai";
 import type {
@@ -1055,6 +1056,10 @@ function buildPrompt(
   return [
     "You are turning a social post or technical source link into a short-form viral video script for a Minecraft parkour style video.",
     "This must feel like brainrot content for TikTok and Instagram Reels, but still grounded in the original source.",
+    buildMinecraftParkourScriptGuidance({
+      companyName: company.name,
+      sourceText: post.postText,
+    }),
     "The goal is to stop the scroll in the first 2 seconds.",
     "Do not open with a date, month, or timeline label unless the time itself is the controversy; lead with the conflict or pain.",
     "The script must stay relevant to the original source.",
@@ -1134,6 +1139,7 @@ function buildPrompt(
     `Strong solution examples: ${company.productSolutionLines.join(" | ")}`,
     "Do not bolt a generic CTA onto the end without teeing it up in the body of the script.",
     "Do not invent facts not grounded in the original post.",
+    "If the source is only a short idea, keep the episode scenario-based. Do not turn it into fake news about major companies, AI tracking behavior, or exact platform policies.",
     shortClientMode
       ? "Optimize for a client-safe 60 to 80 second vertical video."
       : "Optimize for retention in a 55-70 second vertical video.",
@@ -1157,7 +1163,7 @@ function buildPrompt(
           "Do not use any generic company bridge line unless it matches this approved plan.",
         ].join("\n")
       : "",
-    "Write lines that create obvious B-roll anchors: named tools, websites, repos, stats, lists, screenshots, panic reactions, or visual metaphors.",
+    "Write lines that create obvious caption and overlay anchors: named tools, websites, repos, stats, lists, receipts, panic reactions, or tiny visual metaphors.",
     "The highest-engagement pattern is not calm product explanation. It is useful internet-native bait first, then product payoff.",
     "Source DNA that must survive the rewrite:",
     formatSourceDnaForPrompt(sourceDna),
@@ -1661,7 +1667,18 @@ function scriptRhythmSummary(script: string): string {
 
 function buildClaudeStyleGuide(examples: ClaudeScriptExample[]): string {
   if (examples.length === 0) {
-    return "No user-approved Claude examples are loaded yet. Follow the production rules exactly.";
+    return [
+      "No user-approved Claude examples are loaded yet. Follow the production rules exactly.",
+      "Fallback InterviewPeter rhythm to emulate:",
+      "- Stewie opens with a sharp tech, job-market, AI, coding, resource, or platform claim.",
+      "- Peter interrupts with the dumb audience question in plain language.",
+      "- Stewie gives one concrete proof beat: named tool, site, company, role, interview moment, or visible mechanism.",
+      "- Peter turns the claim into a selfish panic line.",
+      "- Stewie reveals the practical move or pressure consequence.",
+      "- Peter asks where to get the resource or how to survive the live round.",
+      "- Stewie ends with a short comment CTA.",
+      "Do not use fake first-person storytime for bare ideas. A bare idea becomes a public episode angle, not a confession.",
+    ].join("\n");
   }
 
   return [
@@ -1807,7 +1824,7 @@ function clientKeywordInstruction(company: CompanyConfig): string {
   return "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.";
 }
 
-function buildInterviewWithPeterRules(company: CompanyConfig): string {
+function buildInterviewWithPeterRules(company: CompanyConfig, sourceText = ""): string {
   const luelShortMode = company.id === "luel";
   const kledShortMode = company.id === "kled";
   const shortClientMode = clientSevenSlotMode(company);
@@ -1816,6 +1833,10 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     "[SYSTEM RULES. DO NOT INCLUDE THIS SECTION IN OUTPUT]",
     `The product being promoted is ${company.name}.`,
     `Brand constants never change: Product name is ${company.name}.`,
+    buildMinecraftParkourScriptGuidance({
+      companyName: company.name,
+      sourceText,
+    }),
     company.websiteUrl
       ? `Official website for DM only: ${company.websiteUrl}. The domain must never appear in the spoken video script.`
       : "Do not put raw domains in the spoken video script.",
@@ -1884,8 +1905,9 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     "Line 2 should collide immediately: Peter misunderstands, compares it to something dumb, or asks the audience's obvious question.",
     "",
     "[RETENTION FORMULA]",
-    "Think like the high-performing reference videos: every 3 seconds needs a visual hook, and every 8 seconds needs a cognitive hook.",
+    "Think like high-performing parkour shorts: every 3 seconds needs a subtitle or reaction hook, and every 8 seconds needs a cognitive hook.",
     "Do not tell a calm story. Stack: conflict, dumb audience question, proof, contradiction, mechanism, consequence, product bridge, CTA.",
+    "For a short Create idea, do not invent a personal workplace story. Convert it into a high-retention InterviewPeter episode about a resource, warning, platform trap, AI shift, hiring mechanism, or live interview pressure.",
     "The mechanism must create an 'oh, that is why' moment. Examples: a default setting, hidden interviewer test, platform incentive, queue filter, screen-share pressure, or recruiter bottleneck.",
     "The script should feel useful enough to save or argue with, not merely funny.",
     "",
@@ -1922,7 +1944,7 @@ function buildInterviewWithPeterRules(company: CompanyConfig): string {
     "",
     "[CAPTION RULES]",
     "Caption must be all lowercase. First line is the hook. Use 1 to 2 emojis max. Include 10 hashtags across broad, mid, niche, and brand tags. Never include the CTA keyword in the caption.",
-    "visualBeats should be 5 to 8 concrete edit notes, not vibes. Include proof screenshot, logo, meme, settings/app screen, GitHub repo, or generated picture-only scene when relevant.",
+    "visualBeats should be 5 to 8 concrete optional overlay notes, not vibes. Use tiny receipt flashes, caption emphasis, character reactions, proof snippets, or generated picture-only inserts only when relevant; the Minecraft gameplay remains the visual bed.",
     "",
     "[DM TEMPLATE RULES]",
     `DM template must be about 15 lines max. Use data, action, tool sections.${company.websiteUrl ? ` Include ${company.websiteUrl}.` : ""}`,
@@ -1955,6 +1977,10 @@ async function claudeCreativePlan(params: {
   const sourceDnaText = formatSourceDnaForPrompt(params.sourceDna);
   const prompt = [
     "Analyze this input for a short-form Peter and Stewie video.",
+    buildMinecraftParkourScriptGuidance({
+      companyName: params.company.name,
+      sourceText: params.post.postText,
+    }),
     "Return only JSON with keys: sourceSummary, emotionalAngle, hookDirection, keyword, dataPoints, productBridge, viewerOutcome, workflowSteps, commonMistake, actionableAsset.",
     "Also return materialGrade and placementTier.",
     "Choose hookDirection from: outcome promise, workflow teardown, number contradiction, celebrity quote, counter-intuitive, real person story, prediction/trend, leak/exposure, capital flow.",
@@ -1980,14 +2006,17 @@ async function claudeCreativePlan(params: {
       : "Pick one short ALL CAPS keyword that viewers can comment easily. It must be 3 to 8 letters, one word, no numbers, no punctuation. Prefer words like FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, or BROKEN. Never pick long keywords like BRAINFREEZE or REQUIREMENTS.",
     clientAngleGuide(params.company),
     params.usedKeywords?.length ? `Used keywords that cannot be reused: ${params.usedKeywords.join(", ")}` : "",
-    "Do not invent facts. If the source lacks a hard number, make dataPoints about concrete named entities or claims.",
+    "Do not invent facts. If the source lacks a hard number, make dataPoints about concrete named entities or claims that are actually present.",
+    "For a short bare idea, do not create fake evidence. Use generic scenario language like 'when the interview starts' or 'the live screen hits', not claims about tech giants, company policies, AI surveillance, scoring systems, punishment, or algorithms unless the input says them.",
+    "Bare idea example. Good hookDirection: the freeze after the AI prompt hits. Bad hookDirection: AI bots score every pause.",
     luelShortMode
       ? "For Luel, always set placementTier to C unless source quality is D or brand safety is unsafe. Use Angle E as the safe fallback when no stronger angle is supported."
       : "",
     kledShortMode
       ? "For Kled, always set placementTier to C unless source quality is D or brand safety is unsafe. Prefer payout reveal, camera-roll income, or normal-photos angle. Use Kled client angle seeds when external source facts are thin."
       : "",
-    "If the source has no hard number and no named entity, mark materialGrade D unless the personal story is unusually concrete.",
+    "If the input is a short bare idea, keep it usable: choose a public episode angle instead of marking it as a fake source transcript.",
+    "If the source has no hard number and no named entity, mark materialGrade D unless the personal story is unusually concrete or the input is a short Create idea that can become a resource, warning, or hiring-mechanism episode.",
     "Use verified facts only. The hardFacts object is the boundary for numbers, named entities, time anchors, and source URLs.",
     params.sourceQuality
       ? `Source verification: ${params.sourceQuality.verificationLevel}. Source grade: ${params.sourceQuality.grade}. Warnings: ${params.sourceQuality.warnings.join("; ") || "none"}.`
@@ -2029,7 +2058,7 @@ async function claudeHookPlan(params: {
   const luelShortMode = params.company.id === "luel";
   const kledShortMode = params.company.id === "kled";
   const prompt = [
-    buildInterviewWithPeterRules(params.company),
+    buildInterviewWithPeterRules(params.company, params.post.postText),
     "Generate 3 possible Stewie opening hooks for this plan.",
     "Each hook must be 9 to 18 words and must not use banned TTS symbols.",
     "Start with the controversy itself. Do not use Peter, picture this, Picture it, Imagine this, Today, This week, or In 2026 as an opener.",
@@ -2087,14 +2116,21 @@ async function claudeDraftScripts(params: {
   const kledShortMode = params.company.id === "kled";
   const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
-    buildInterviewWithPeterRules(params.company),
+    buildInterviewWithPeterRules(params.company, params.post.postText),
     buildClaudeStyleGuide(params.examples),
+    buildMinecraftParkourScriptGuidance({
+      companyName: params.company.name,
+      sourceText: params.post.postText,
+    }),
     "Write exactly 3 variants.",
     shortClientMode
       ? `Each variant must follow the ${params.company.name} 7-slot structure with exactly 7 dialogue lines.`
       : "Each variant must follow the compact 55-70 second debate ladder in 9 to 12 dialogue lines.",
     "The script field must contain ONLY dialogue lines beginning with Stewie: or Peter:. No commentary and no tier labels inside the script.",
     "Use the viral reference formula: first second conflict, Peter dumb audience question, Stewie short proof, Peter disbelief, Stewie mechanism, Peter plain-English reframe, Stewie consequence or product bridge, CTA.",
+    "If the input is just an idea, do not write a fake personal confession or fake sourced news. Make the variant a resource, warning, list, platform trap, generic scenario, or interview-pressure episode.",
+    "Bare idea rule: do not say tech giants, major tech firms, algorithms track every pause, AI bots dock you, AI systems punish blanks, eye flicks, curveball panels, or company policy changes unless those exact facts are in the input.",
+    "For a bare idea, good line 1: The scariest AI interview moment is the freeze after the question. Bad line 1: AI-driven interviews punish every blank.",
     params.sourceDna.isWorkflowLike
       ? [
           "HIGH-FIDELITY X WORKFLOW MODE:",
@@ -2110,7 +2146,7 @@ async function claudeDraftScripts(params: {
         ].filter(Boolean).join("\n")
       : "",
     "Keep one beat per dialogue line. Do not make Stewie explain setup, proof, mechanism, and consequence in one paragraph.",
-    "Every 3 to 5 seconds should imply a new B-roll target: proof screenshot, logo, meme reaction, app/settings screen, repo, product image, or picture-only generated scene.",
+    "Every 3 to 5 seconds should imply a new retention beat in the spoken script or captions. Use proof screenshots, logos, meme reactions, app screens, repos, or picture-only inserts only as optional overlays.",
     "Line 1 must use one of the approved hook ideas as a short conflict-first sentence. Do not stretch the hook into a full paragraph.",
     "Line 1 must not start with Peter, picture this, Picture it, Imagine this, Today, This week, In 2026, or On May.",
     "Line 2 must be Peter's immediate dumb translation of the hook, not analysis.",
@@ -2133,7 +2169,7 @@ async function claudeDraftScripts(params: {
       ? "Use the short format to make one clean client-safe point. Do not add filler."
       : "Use the compact format to keep one source-backed argument, one Peter reframe, one payoff, and no repeated setup.",
     "Keep data as Arabic numerals. Write 145, 62, and 9 months, not one hundred forty five, sixty two, or nine months when they are data.",
-    "Never invent stats. If the input has no verified percentage or count, write a story-driven hook using the source's real concrete details instead of making one up.",
+    "Never invent stats. If the input has no verified percentage or count, write a scenario-driven hook using the source's real concrete words instead of making one up.",
     "Do not default to time-anchor openings like today, this week, 2026, or on May. Use time only when the timing itself is the controversy. A painful contradiction, unfair trap, or shocking outcome is usually stronger.",
     params.sourceQuality
       ? `Verified hardFacts: ${JSON.stringify(params.sourceQuality.hardFacts, null, 2)}`
@@ -2167,7 +2203,7 @@ async function claudeDraftScripts(params: {
     "Even for Tier C, do not insert feature-copy paragraphs in the middle of the script. The product belongs as a payoff, not a brochure.",
     "For InterviewCoder, the bridge should sound like: ignored, ignored, then suddenly the live call or coding screen arrives and Peter freezes. That is where the tool logically enters.",
     "Never end a Peter question with a bare discount. Bad: Peter asks how not to freeze, then Stewie says He'll DM you the discount. Good: Stewie first frames the live-round survival resource, then mentions the discount as the bonus.",
-    "visualBeats must describe concrete edit targets in order. Bad: emotional chaos. Good: GitHub repo screenshot, Peter confused GIF, coding screen close-up, live-call panic, comment UI.",
+    "visualBeats must describe concrete optional overlay targets in order. Bad: emotional chaos. Good: tiny GitHub receipt flash, Peter confused reaction, coding screen close-up, live-call panic caption, comment UI.",
     params.sourceDna.isWorkflowLike
       ? "For workflow sources, visualBeats must mirror the step order: receipt/promise, reference collection, tool 1 screen, tool 2 screen, editor polish, comment/DM resource. Do not fill key step beats with generic reaction GIFs."
       : "",
@@ -2226,13 +2262,18 @@ async function punchUpClaudeVariant(params: {
   const kledShortMode = params.company.id === "kled";
   const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
-    buildInterviewWithPeterRules(params.company),
+    buildInterviewWithPeterRules(params.company, params.post.postText),
+    buildMinecraftParkourScriptGuidance({
+      companyName: params.company.name,
+      sourceText: params.post.postText,
+    }),
     "Rewrite this single variant to fix the judge issues.",
     shortClientMode
       ? "Keep exactly 7 dialogue lines. Target 180 to 230 spoken words, acceptable 160 to 250."
       : "Keep 9 to 12 dialogue lines. Target 130 to 190 spoken words, acceptable 120 to 220.",
     "Make the hook sharper, Peter dumber, Stewie more aristocratic and condescending, and the brand less hard-sell.",
-    "Make it edit-ready: one beat per line, a new visual target every 3 to 5 seconds, and a clear mechanism reveal before the CTA.",
+    "Make it parkour-ready: one spoken beat per line, a new subtitle or reaction beat every 3 to 5 seconds, and a clear mechanism reveal before the CTA.",
+    "If the current variant invented a first-person workplace confession or fake sourced news from a short idea, replace it with an InterviewPeter episode angle: resource, warning, list, platform trap, generic scenario, or live interview pressure.",
     params.sourceDna.isWorkflowLike
       ? [
           "This repair must restore source fidelity.",
@@ -2320,6 +2361,10 @@ function buildTargetedRepairChecklist(issues: string[]): string[] {
   if (/leaked prompt|meta instructions|instruction words/i.test(joined)) {
     checklist.push("Remove all meta words from spoken dialogue, including hook, CTA, punchline, placement tier, source standards, and screenshottable.");
   }
+  if (/Minecraft parkour is the background|format-meta|spoken topic/i.test(joined)) {
+    checklist.push("Remove all dialogue that explains Minecraft, parkour, background gameplay, subtitles, or the edit format. Keep the story/conflict as the spoken topic.");
+    checklist.push("Rewrite the opening as the source drama itself, not a description of why parkour videos work.");
+  }
   if (/CTA keyword|already been used|must use Comment/i.test(joined)) {
     checklist.push("Replace the CTA with: Comment SHORTWORD below and He'll DM you the relevant checklist or breakdown. Use one unused 3-8 letter ALL CAPS keyword.");
   }
@@ -2357,6 +2402,11 @@ function buildTargetedRepairChecklist(issues: string[]): string[] {
   }
   if (/numbers not present|named entities not present|pseudo-statistical|weak-verified|invent/i.test(joined)) {
     checklist.push("Remove invented names and numbers. Use only verified hardFacts or the exact input text.");
+  }
+  if (/short ideas must not become|fake sourced news|first-person storytime|bare idea/i.test(joined)) {
+    checklist.push("Treat the input as an idea brief, not evidence. Use scenario language, not sourced claims.");
+    checklist.push("Delete invented mechanics such as AI scores every pause, AI panels toss curveballs, tech giants use bots, hidden tracking, or eye movement claims unless the input says them.");
+    checklist.push("Good bare-idea opening: The scariest AI interview moment is the freeze after the question.");
   }
   if (/script too short/i.test(joined)) {
     checklist.push("Add one concrete source beat or sharper product bridge, but keep the script inside 120 to 220 spoken words.");

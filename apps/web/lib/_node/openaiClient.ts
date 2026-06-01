@@ -2,7 +2,9 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const OPENAI_API_BASE = "https://api.openai.com/v1";
+import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+
+const OPENAI_API_BASE = resolveOpenAIBaseUrl();
 const DEFAULT_STRUCTURED_MODEL =
   process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
 const DEFAULT_TEXT_MODEL =

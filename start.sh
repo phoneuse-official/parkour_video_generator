@@ -4,6 +4,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-full}"
 PYTHON_BIN="$SCRIPT_DIR/.venv/bin/python"
+ROOT_ENV_FILE="$SCRIPT_DIR/.env.local"
 
 if [ ! -x "$PYTHON_BIN" ]; then
   PYTHON_BIN="python3"
@@ -24,6 +25,12 @@ if [ "$MODE" != "full" ] && [ "$MODE" != "web" ] && [ "$MODE" != "worker" ] && [
   exit 1
 fi
 
+if [ -f "$ROOT_ENV_FILE" ]; then
+  set -a
+  . "$ROOT_ENV_FILE"
+  set +a
+fi
+
 cleanup()
 {
   if [ -n "$WORKER_PID" ]; then
@@ -40,12 +47,6 @@ trap "cleanup; exit 0" INT TERM EXIT
 
 if [ "$MODE" = "full" ] || [ "$MODE" = "worker" ]; then
   cd "$SCRIPT_DIR/services/video-worker"
-  WORKER_ENV_FILE="$SCRIPT_DIR/services/video-worker/.env"
-  if [ -f "$WORKER_ENV_FILE" ]; then
-    set -a
-    . "$WORKER_ENV_FILE"
-    set +a
-  fi
   mkdir -p .runtime/uploads .runtime/previews .runtime/jobs .runtime/page_captures .runtime/media_library
   "$PYTHON_BIN" -m uvicorn app.main:app --host 127.0.0.1 --port 8789 &
   WORKER_PID=$!

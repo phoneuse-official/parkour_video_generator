@@ -28,6 +28,15 @@ export type ProductionJobClient = {
   lastMessage?: string;
   stopRequested?: boolean;
   renderPaused?: boolean;
+  recentEvents?: Array<{
+    timestamp: string;
+    stage: string;
+    message: string;
+    batch?: number;
+    candidateId?: string;
+    title?: string | null;
+    progress?: number;
+  }>;
 };
 
 export type ProductionSettings = {
@@ -80,6 +89,7 @@ export function ProductionControls({
   onResumeRender,
 }: ProductionControlsProps) {
   const isRunning = job?.status === "running";
+  const startLabel = `Start Daily${settings.targetVideos}`;
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
@@ -185,7 +195,7 @@ export function ProductionControls({
             className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Play className="h-4 w-4" />
-            Start Daily100
+            {startLabel}
           </button>
           <button
             type="button"

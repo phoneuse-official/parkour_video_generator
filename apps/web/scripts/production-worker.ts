@@ -13,6 +13,10 @@ import {
   type ProductionStage,
   type ProductionTask,
 } from "@/lib/productionQueue";
+import {
+  removeProductionWorkerHeartbeat,
+  writeProductionWorkerHeartbeat,
+} from "@/lib/productionWorkerHeartbeat";
 import type { CompanyId } from "@/config/brand";
 
 type QueueEntryDto = {
@@ -194,6 +198,7 @@ const BASE_URL =
   process.env.PRODUCTION_WORKER_BASE_URL ?? process.env.AUTO_PRODUCE_BASE_URL ?? "http://127.0.0.1:3000";
 const WORKER_ID = `worker-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
 const POLL_MS = Number(process.env.PRODUCTION_WORKER_POLL_MS ?? 1200);
+const HEARTBEAT_MS = Number(process.env.PRODUCTION_WORKER_HEARTBEAT_MS ?? 5000);
 const SOURCE_LOW_WATER = Number(process.env.PRODUCTION_SOURCE_LOW_WATER ?? 24);
 const SOURCE_REFILL_MS = Number(process.env.PRODUCTION_SOURCE_REFILL_MS ?? 120000);
 const SOURCE_SCRIPT_REVISION = process.env.PRODUCTION_SCRIPT_REVISION ?? "v20260512c";
@@ -216,6 +221,18 @@ function isTransientFetchFailure(message: string): boolean {
 }
 
 let stopping = false;
+const startedAt = new Date().toISOString();
+
+function writeHeartbeat(): void {
+  writeProductionWorkerHeartbeat({
+    workerId: WORKER_ID,
+    pid: process.pid,
+    startedAt,
+    updatedAt: new Date().toISOString(),
+    baseUrl: BASE_URL,
+    concurrency: CONCURRENCY,
+  });
+}
 
 process.on("SIGINT", () => {
   stopping = true;
@@ -230,6 +247,27 @@ function joinUrl(path: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /database is locked|SQLITE_BUSY|SQLITE_LOCKED/i.test(message);
+}
+
+async function recoverStalledRunningJobsWithRetry(): Promise<number> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      return recoverStalledRunningJobs();
+    } catch (error) {
+      lastError = error;
+      if (!isSqliteBusyError(error) || attempt === 9) {
+        throw error;
+      }
+      await sleep(350 * (attempt + 1));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
 async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
@@ -632,10 +670,15 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
   const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
     `/api/discovery/queue?company=${job.companyId}&limit=200`,
   );
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedBeforeEnqueue: true });
+    return;
+  }
   let enqueued = 0;
   const candidates = queue.entries
-    .filter((entry) => isUsableSourceCandidate(entry, job.companyId))
-    .sort((left, right) => rankSourceCandidate(left, right, job.companyId))
+    .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId))
+    .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId))
     .slice(0, 100);
   for (const entry of candidates) {
     if (enqueueTask({
@@ -685,7 +728,7 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
         source: "discovery",
         mode: "full",
         intensity: "aggressive",
-        allowWeakBridge: false,
+        allowWeakBridge: job.productionMode === "fast",
       }),
     });
   if (rewrite.kind === "rejected") {
@@ -718,7 +761,7 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
   enqueueTask({
     jobId: task.jobId,
     stage: "prepare",
-    payload: { entry, variant, variantId, enableBroll: true },
+    payload: { entry, variant, variantId, enableBroll: job.productionMode === "quality" },
     uniqueKey: `${task.jobId}:prepare:${variantId}`,
     maxAttempts: 8,
   });
@@ -732,23 +775,13 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
     completeTask(task.id);
     return;
   }
+  const enableBroll = job.productionMode === "quality" && task.payload.enableBroll !== false;
   appendProductionEvent(task.jobId, {
     stage: "prepare",
     candidateId: entry.candidate.id,
     title: entry.candidate.title,
-    message: `${task.payload.enableBroll === false ? "Preparing no-B-roll props" : "Preparing TTS/B-roll/props"}: ${variantId}`,
+    message: `${enableBroll ? "Preparing TTS/B-roll/props" : "Preparing fast no-B-roll props"}: ${variantId}`,
   });
-  if (task.payload.enableBroll === false) {
-    const message = "Daily100 production cannot prepare a no-B-roll video.";
-    appendProductionEvent(task.jobId, {
-      stage: "skip",
-      candidateId: entry.candidate.id,
-      title: entry.candidate.title,
-      message,
-    });
-    skipTask(task.id, message);
-    return;
-  }
   const heartbeat = setInterval(() => heartbeatTask(task.id, WORKER_ID), 60_000);
   try {
     const generatePayload = await readSseUntilDone<GeneratePayload>("/api/generate", {
@@ -757,12 +790,12 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
       sourceUrl: entry.candidate.url,
       postText: [entry.candidate.title, entry.candidate.text].filter(Boolean).join("\n\n"),
       variantId,
-      enableBroll: true,
+      enableBroll,
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
     });
-    const brollIssues = brollQualityGate(generatePayload);
-    if (brollIssues.length > 0) {
+    const brollIssues = enableBroll ? brollQualityGate(generatePayload) : [];
+    if (job.productionMode === "quality" && brollIssues.length > 0) {
       const message = `Quality B-roll gate failed for ${variantId}: ${brollIssues.slice(0, 3).join(" ")}`;
       appendProductionEvent(task.jobId, {
         stage: "skip",
@@ -813,7 +846,7 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
       {
         companyId: job.companyId,
         variantId,
-        quality: "final",
+        quality: job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft"),
         title: variant.title,
         keyword: variant.keyword,
         script: variant.script,
@@ -976,13 +1009,18 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     completeTask(task.id);
     return;
   }
-  const notes = qualityNotes(generatePayload, renderPayload, variant);
+  const renderQuality = job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft");
+  const notes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
   const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
-  const readyToPost = notes.length === 0 && variant.viralCandidate === true;
+  const readyToPost =
+    renderQuality === "final" &&
+    notes.length === 0 &&
+    variant.viralCandidate === true;
+  const shouldCountProduced = renderQuality === "draft" || readyToPost;
   const publishScore = readyToPost
     ? 90
     : Math.max(35, 72 - notes.length * 5 - (variant.viralCandidate === true ? 0 : 10));
-  if (!readyToPost) {
+  if (!shouldCountProduced) {
     await patchRenderedDecision({
       jobId: task.jobId,
       job,
@@ -1140,7 +1178,7 @@ async function main() {
     console.log(`[workers] check ok. sqlite queue loaded. baseUrl=${BASE_URL}`);
     return;
   }
-  const recovered = recoverStalledRunningJobs();
+  const recovered = await recoverStalledRunningJobsWithRetry();
   if (process.argv.includes("--recover")) {
     console.log(`[workers] recovered ${recovered} stalled/transient tasks.`);
     return;
@@ -1148,6 +1186,8 @@ async function main() {
   if (recovered > 0) {
     console.log(`[workers] recovered ${recovered} stalled/transient tasks before starting loops.`);
   }
+  writeHeartbeat();
+  const heartbeatTimer = setInterval(writeHeartbeat, HEARTBEAT_MS);
 
   const loops: Promise<void>[] = [];
   for (const stage of Object.keys(CONCURRENCY) as ProductionStage[]) {
@@ -1159,8 +1199,13 @@ async function main() {
     `[workers] started ${loops.length} workers against ${BASE_URL}. ` +
       `source=${CONCURRENCY.source} script=${CONCURRENCY.script} prepare=${CONCURRENCY.prepare} render=${CONCURRENCY.render} upload=${CONCURRENCY.upload}`,
   );
-  await Promise.all(loops);
-  console.log("[workers] stopped.");
+  try {
+    await Promise.all(loops);
+    console.log("[workers] stopped.");
+  } finally {
+    clearInterval(heartbeatTimer);
+    removeProductionWorkerHeartbeat(WORKER_ID);
+  }
 }
 
 main().catch((error) => {

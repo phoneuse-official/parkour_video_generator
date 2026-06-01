@@ -12,14 +12,13 @@ import {
 const healthItems = [
   { label: "Web app", status: "Online", tone: "success" },
   { label: "Video worker", status: "Check in Settings", tone: "muted" },
-  { label: "Studio worker", status: "Run ProjectX", tone: "warning" },
   { label: "Provider keys", status: "Review", tone: "muted" },
 ];
 
 const nextActions = [
   {
     title: "Start a project",
-    description: "Choose a topic, social URL, upload, or reference workflow.",
+    description: "Choose a script seed or upload a source video.",
     href: "/create",
     icon: PenTool,
   },
@@ -37,7 +36,7 @@ const nextActions = [
   },
   {
     title: "Review library",
-    description: "Inspect drafts, renders, exports, and ready-to-post videos.",
+    description: "Inspect renders, exports, and ready-to-post videos.",
     href: "/projects",
     icon: Library,
   },
@@ -60,7 +59,7 @@ export default function CommandCenterPage() {
           </p>
         </div>
 
-        <section className="grid gap-3 md:grid-cols-4">
+        <section className="grid gap-3 md:grid-cols-3">
           {healthItems.map((item) => (
             <article key={item.label} className="rounded-lg border border-border bg-card p-4">
               <div className="flex items-center justify-between gap-3">
@@ -104,7 +103,7 @@ export default function CommandCenterPage() {
             <h2 className="text-base font-semibold">Today</h2>
             <div className="mt-4 grid gap-3">
               {[
-                ["Draft projects", "0"],
+                ["Projects", "0"],
                 ["Ready to review", "0"],
                 ["Failed jobs", "0"],
                 ["Ready to post", "0"],

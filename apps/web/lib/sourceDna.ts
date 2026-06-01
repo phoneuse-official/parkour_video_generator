@@ -160,13 +160,30 @@ export function formatSourceDnaForPrompt(dna: SourceDna): string {
   );
 }
 
-function normalizeForCoverage(value: string): string {
-  return value.toLowerCase().replace(/[$,]/g, "").replace(/\s+/g, " ");
+function coverageValue(value: unknown): string | null {
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (value && typeof value === "object" && "value" in value) {
+    const nested = (value as { value?: unknown }).value;
+    if (typeof nested === "string" || typeof nested === "number") {
+      return String(nested);
+    }
+  }
+  return null;
 }
 
-function coversNumber(script: string, value: string): boolean {
+function normalizeForCoverage(value: unknown): string {
+  return String(value ?? "").toLowerCase().replace(/[$,]/g, "").replace(/\s+/g, " ");
+}
+
+function coversNumber(script: string, value: unknown): boolean {
+  const normalizedValue = coverageValue(value);
+  if (!normalizedValue) {
+    return false;
+  }
   const normalized = normalizeForCoverage(script);
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = normalizedValue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`\\b${escaped}\\b`).test(normalized);
 }
 
@@ -220,7 +237,10 @@ export function sourceDnaCoverageIssues(script: string, dna: SourceDna): string[
   const coveredNumbers = dna.mustKeepNumbers.filter((value) => coversNumber(script, value));
   const requiredNumberCount = Math.min(3, dna.mustKeepNumbers.length);
   if (coveredNumbers.length < requiredNumberCount) {
-    const missing = dna.mustKeepNumbers.filter((value) => !coveredNumbers.includes(value)).slice(0, 4);
+    const missing = dna.mustKeepNumbers
+      .filter((value) => !coveredNumbers.includes(value))
+      .map((value) => coverageValue(value) ?? String(value))
+      .slice(0, 4);
     issues.push(`workflow source drops key source numbers: ${missing.join(", ")}`);
   }
 

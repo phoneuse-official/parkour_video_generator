@@ -1,6 +1,7 @@
 import "server-only";
 
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 
 let loaded = false;
 
@@ -9,7 +10,9 @@ export async function loadEnvFiles(): Promise<void> {
     return;
   }
 
-  const candidates = [".env.local", ".env"];
+  const repoRoot = await findRepoRoot(process.cwd());
+  const values: Record<string, string> = {};
+  const candidates = [path.join(repoRoot, ".env"), path.join(repoRoot, ".env.local")];
 
   for (const filePath of candidates) {
     try {
@@ -34,13 +37,33 @@ export async function loadEnvFiles(): Promise<void> {
           value = value.slice(1, -1);
         }
 
-        if (!(key in process.env)) {
-          process.env[key] = value;
-        }
+        values[key] = value;
       }
     } catch {
     }
   }
 
+  for (const [key, value] of Object.entries(values)) {
+    if (!(key in process.env)) {
+      process.env[key] = value;
+    }
+  }
+
   loaded = true;
+}
+
+async function findRepoRoot(cwd: string): Promise<string> {
+  let current = path.resolve(cwd);
+  while (true) {
+    try {
+      await readFile(path.join(current, "pnpm-workspace.yaml"), "utf8");
+      return current;
+    } catch {
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return path.resolve(cwd);
+    }
+    current = parent;
+  }
 }

@@ -8,10 +8,20 @@ import {
   type ProductionSettings,
 } from "@/components/production/production-controls";
 import { QueueDepths } from "@/components/production/queue-depths";
-import { WorkerStatus } from "@/components/production/worker-status";
+import { RecentActivity } from "@/components/production/recent-activity";
+import {
+  WorkerStatus,
+  type ProductionWorkerStatus,
+  type VideoWorkerStatus,
+} from "@/components/production/worker-status";
+import { videoWorkerApi } from "@/lib/videoWorkerApi";
 
 type Daily100Response = {
   job?: ProductionJobClient | null;
+  error?: string;
+};
+
+type ProductionWorkersResponse = ProductionWorkerStatus & {
   error?: string;
 };
 
@@ -37,11 +47,38 @@ export function ProductionDashboard() {
   const [job, setJob] = useState<ProductionJobClient | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [videoWorkerStatus, setVideoWorkerStatus] = useState<VideoWorkerStatus>("checking");
+  const [productionWorkerStatus, setProductionWorkerStatus] = useState<ProductionWorkerStatus>({
+    count: 0,
+    runtime: "unknown",
+  });
+
+  const refreshVideoWorker = useCallback(async () => {
+    setVideoWorkerStatus("checking");
+    try {
+      const health = await videoWorkerApi.health();
+      setVideoWorkerStatus(health.ok ? "online" : "offline");
+    } catch {
+      setVideoWorkerStatus("offline");
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      void refreshVideoWorker();
+      void fetch("/api/production/workers", { cache: "no-store" })
+        .then((response) => response.json())
+        .then((data: ProductionWorkersResponse) => {
+          setProductionWorkerStatus({
+            count: data.count ?? 0,
+            runtime: data.runtime ?? "unknown",
+          });
+        })
+        .catch(() => {
+          setProductionWorkerStatus({ count: 0, runtime: "unknown" });
+        });
       const response = await fetch("/api/production/daily100", { cache: "no-store" });
       setJob(await parseDaily100Response(response));
     } catch (err) {
@@ -49,7 +86,7 @@ export function ProductionDashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshVideoWorker]);
 
   const postAction = useCallback(
     async (body: Record<string, unknown>) => {
@@ -75,6 +112,13 @@ export function ProductionDashboard() {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
+
   return (
     <>
       <div className="grid gap-4 xl:grid-cols-[1fr_0.85fr]">
@@ -90,10 +134,15 @@ export function ProductionDashboard() {
           onPauseRender={() => postAction({ action: "pause-render", jobId: job?.id })}
           onResumeRender={() => postAction({ action: "resume-render", jobId: job?.id })}
         />
-        <WorkerStatus job={job} />
+        <WorkerStatus
+          job={job}
+          videoWorkerStatus={videoWorkerStatus}
+          productionWorkerStatus={productionWorkerStatus}
+        />
       </div>
 
       <QueueDepths depths={job?.queueDepths} />
+      <RecentActivity events={job?.recentEvents} />
     </>
   );
 }

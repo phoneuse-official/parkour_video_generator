@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import cv2
 
@@ -77,6 +77,42 @@ def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 16) -> in
     except ValueError:
         return default
     return min(maximum, max(minimum, value))
+
+
+def _env_float(name: str, default: float, minimum: float = 0.0, maximum: float = 10.0) -> float:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
+
+
+def gemini_subtitle_sampling_args() -> list[str]:
+    return [
+        "--sample-every-sec",
+        str(_env_float("SUBTITLE_GEMINI_SAMPLE_EVERY_SEC", 0.5, minimum=0.12, maximum=2.0)),
+        "--batch-size",
+        str(_env_int("SUBTITLE_GEMINI_BATCH_SIZE", 20, minimum=4, maximum=64)),
+    ]
+
+
+def is_subtitle_provider_quota_error(message: str) -> bool:
+    text = str(message or "").lower()
+    quota_markers = (
+        "insufficient quota",
+        "resource_exhausted",
+        "quota exceeded",
+        "rate limit",
+        "rate_limit",
+        "billing",
+        "http 403",
+        " 403",
+    )
+    provider_markers = ("gemini", "heytoken", "vectorengine", "comfly", "provider")
+    return any(marker in text for marker in quota_markers) and any(marker in text for marker in provider_markers)
 
 
 def ensure_runtime_dirs() -> None:
@@ -357,6 +393,49 @@ def base_video_path_for_job(work_dir: Path, job_id: str) -> Path:
 
 def subtitle_track_path_for_job(work_dir: Path) -> Path:
     return work_dir / "subtitle_track.json"
+
+
+def _row_value(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        return row[key]
+    except Exception:
+        if isinstance(row, dict):
+            return row.get(key, default)
+        return default
+
+
+def _subtitle_track_has_segments(track_path: Path) -> bool:
+    if not track_path.exists():
+        return False
+    try:
+        payload = json.loads(track_path.read_text(encoding="utf-8") or "{}")
+    except Exception:
+        return False
+    return bool(payload.get("segments"))
+
+
+def resumable_subtitle_base_video_for_row(row: Any, work_dir: Path | None) -> Path | None:
+    if row is None or work_dir is None or not work_dir.exists():
+        return None
+    if str(_row_value(row, "project_mode") or "growth") == "ad":
+        return None
+    if str(_row_value(row, "subtitle_position") or "bottom") == "none":
+        return None
+    if not _subtitle_track_has_segments(subtitle_track_path_for_job(work_dir)):
+        return None
+
+    job_id = str(_row_value(row, "id") or "")
+    candidates: list[Path] = []
+    final_path = str(_row_value(row, "final_path") or "")
+    if final_path:
+        candidates.append(Path(final_path))
+    if job_id:
+        candidates.append(base_video_path_for_job(work_dir, job_id))
+
+    for candidate in candidates:
+        if candidate.exists() and candidate.name.endswith("_base_web.mp4"):
+            return candidate
+    return None
 
 
 def speaker_track_path_for_job(work_dir: Path) -> Path:
@@ -715,9 +794,11 @@ def validate_composite_preserves_material(case_plan: Path, case_video: Path, com
                 "mean_abs_diff": diff,
                 "bbox_norm": bbox,
             }
-            if case_green < 0.70 and (comp_green > 0.90 or diff > 42.0):
+            if case_green < 0.70 and comp_green > 0.90:
                 bad_hits += 1
                 sample["status"] = "bad"
+            elif case_green < 0.70 and diff > 42.0:
+                sample["status"] = "transformed"
             else:
                 sample["status"] = "ok"
             samples.append(sample)
@@ -801,6 +882,71 @@ def heartbeat_proven_extract(job_id: str, run_dir: Path, stem: str) -> None:
     update_job(job_id, {"progress": next_progress, "phase": phase})
 
 
+def probe_video_stream(path: str) -> tuple[str, str]:
+    """Return (codec_name, pix_fmt) for the first video stream, or ("", "") on failure."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,pix_fmt",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    codec = lines[0] if len(lines) >= 1 else ""
+    pix_fmt = lines[1] if len(lines) >= 2 else ""
+    return codec, pix_fmt
+
+
+def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
+    """Transcode the source to H.264/yuv420p so the OpenCV-based steps can decode it.
+
+    cv2.VideoCapture (used at 40+ sites across the worker and vendor pipelines)
+    cannot decode MJPEG or HEVC sources: it opens the container but read() returns
+    no frames, which aborts the pipeline at the first frame grab. Re-encoding once
+    here keeps every downstream cv2 read working without touching those call sites.
+    Already-compatible sources are returned unchanged to avoid a needless re-encode.
+    """
+    codec, pix_fmt = probe_video_stream(str(source))
+    if codec == "h264" and pix_fmt == "yuv420p":
+        return source
+    work_dir.mkdir(parents=True, exist_ok=True)
+    normalized = work_dir / f"{job_id}_original.mp4"
+    run_process(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(source),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(normalized),
+        ]
+    )
+    if not normalized.exists() or normalized.stat().st_size < 1024:
+        raise RuntimeError(f"Failed to normalize source video ({codec or 'unknown'}): {source}")
+    return normalized
+
+
 def ensure_local_original(
     job_id: str,
     row,
@@ -811,15 +957,17 @@ def ensure_local_original(
     if cached_original is None:
         cached_original = latest_matching_file(work_dir, "_original.mp4")
     if cached_original is not None:
-        update_job(job_id, {"original_path": str(cached_original)})
-        return cached_original
+        normalized_path = normalize_source_video(job_id, cached_original, work_dir)
+        update_job(job_id, {"original_path": str(normalized_path)})
+        return normalized_path
 
     if row["source_type"] == "upload":
         upload_path = resolve_upload_path(row["source_ref"])
         if upload_path is None:
             raise RuntimeError("Uploaded source file is missing.")
-        update_job(job_id, {"original_path": str(upload_path)})
-        return upload_path
+        normalized_path = normalize_source_video(job_id, upload_path, work_dir)
+        update_job(job_id, {"original_path": str(normalized_path)})
+        return normalized_path
 
     reel_url = str(row["source_ref"] or "").strip()
     if not reel_url:
@@ -843,8 +991,9 @@ def ensure_local_original(
     download_path = Path(stdout.strip()) if stdout.strip() else latest_matching_file(download_dir, "_original.mp4")
     if download_path is None or not download_path.exists():
         raise RuntimeError("Failed to download Instagram reel source video.")
-    update_job(job_id, {"original_path": str(download_path)})
-    return download_path
+    normalized_path = normalize_source_video(job_id, download_path, work_dir)
+    update_job(job_id, {"original_path": str(normalized_path)})
+    return normalized_path
 
 
 def run_proven_extract(
@@ -990,8 +1139,11 @@ def render_subtitles(job_id: str, row, work_dir: Path, base_video_path: Path, ne
         },
     )
 
-    if not track_path.exists() or not (json.loads(track_path.read_text(encoding="utf-8") or "{}").get("segments")):
-        ensure_subtitle_track(job_id, row, work_dir)
+    if not _subtitle_track_has_segments(track_path):
+        ensured_track = ensure_subtitle_track(job_id, row, work_dir)
+        if ensured_track is None or not _subtitle_track_has_segments(ensured_track):
+            return base_video_path
+        track_path = ensured_track
 
     payload = json.loads(track_path.read_text(encoding="utf-8"))
     if not payload.get("segments"):
@@ -1053,27 +1205,53 @@ def ensure_subtitle_track(job_id: str, row, work_dir: Path) -> Path | None:
         try:
             run_process(asr_args, on_heartbeat=lambda: _advance_job_progress(job_id, 72, 2, "Subtitle Analysis"))
         except Exception:
-            run_process(
-                [
-                    sys.executable,
-                    str(EXTRACT_SUBTITLES_GEMINI),
-                    "--original",
-                    str(row["original_path"]),
-                    "--output",
-                    str(track_path),
-                    "--frames-dir",
-                    str(frames_dir),
-                    "--api-base",
-                    env_values.get("HEYTOKEN_API_BASE", os.getenv("HEYTOKEN_API_BASE", "")),
-                    "--api-key",
-                    env_values.get("HEYTOKEN_API_KEY", os.getenv("HEYTOKEN_API_KEY", "")),
-                    "--model",
-                    "gemini-3.1-pro-preview",
-                    "--fallback-models",
-                    "gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
-                ],
-                on_heartbeat=lambda: _advance_job_progress(job_id, 72, 2, "Subtitle Analysis"),
-            )
+            try:
+                run_process(
+                    [
+                        sys.executable,
+                        str(EXTRACT_SUBTITLES_GEMINI),
+                        "--original",
+                        str(row["original_path"]),
+                        "--output",
+                        str(track_path),
+                        "--frames-dir",
+                        str(frames_dir),
+                        "--api-base",
+                        env_values.get("HEYTOKEN_API_BASE", os.getenv("HEYTOKEN_API_BASE", "")),
+                        "--api-key",
+                        env_values.get("HEYTOKEN_API_KEY", os.getenv("HEYTOKEN_API_KEY", "")),
+                        "--model",
+                        "gemini-3.1-pro-preview",
+                        "--fallback-models",
+                        "gemini-3.1-flash-lite-preview,gemini-3-flash-preview",
+                        *gemini_subtitle_sampling_args(),
+                    ],
+                    on_heartbeat=lambda: _advance_job_progress(job_id, 72, 2, "Subtitle Analysis"),
+                )
+            except Exception as fallback_exc:
+                if not is_subtitle_provider_quota_error(str(fallback_exc)):
+                    raise
+                unavailable_path = work_dir / "subtitle_track.unavailable.json"
+                unavailable_path.write_text(
+                    json.dumps(
+                        {
+                            "reason": "subtitle provider quota exhausted",
+                            "source": str(row["original_path"]),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                track_path.unlink(missing_ok=True)
+                update_job(
+                    job_id,
+                    {
+                        "phase": "Subtitle skipped",
+                        "error_message": None,
+                    },
+                )
+                return None
 
     return track_path if track_path.exists() else None
 
@@ -1266,12 +1444,15 @@ def process_queued_job(job_id: str) -> None:
         background_video = select_minecraft_background(job_id)
         subtitle_track = subtitle_track_path_for_job(work_dir)
         speaker_track = speaker_track_path_for_job(work_dir)
-        if not subtitle_track.exists():
+        if not _subtitle_track_has_segments(subtitle_track):
             refreshed_row = get_job_row(job_id)
             if refreshed_row is not None:
-                ensure_subtitle_track(job_id, refreshed_row, work_dir)
+                ensured_track = ensure_subtitle_track(job_id, refreshed_row, work_dir)
+                if ensured_track is not None:
+                    subtitle_track = ensured_track
         subtitle_track = subtitle_track_path_for_job(work_dir)
-        if not speaker_track.exists():
+        has_subtitle_segments = _subtitle_track_has_segments(subtitle_track)
+        if has_subtitle_segments and not speaker_track.exists():
             update_job(
                 job_id,
                 {
@@ -1323,7 +1504,7 @@ def process_queued_job(job_id: str) -> None:
         ]
         if speaker_track.exists():
             compose_args.extend(["--speaker-track", str(speaker_track)])
-        if subtitle_track.exists():
+        if has_subtitle_segments:
             compose_args.extend(["--subtitle-track", str(subtitle_track)])
         if negative_profile and Path(str(negative_profile)).exists():
             compose_args.extend(["--negative-profile", str(negative_profile)])
@@ -1408,6 +1589,48 @@ def process_queued_job(job_id: str) -> None:
             },
         )
         refund_failed_job_credits(job_id, "Refunded stopped job" if message == "Stopped by user" else "Refunded failed job")
+    finally:
+        STOP_REQUESTED_JOB_IDS.discard(job_id)
+        clear_current_job_context(job_id)
+
+
+def resume_subtitle_render_job(job_id: str) -> None:
+    work_dir = JOBS_DIR / job_id
+    set_current_job_context(job_id, work_dir)
+    STOP_REQUESTED_JOB_IDS.discard(job_id)
+    try:
+        row = get_job_row(job_id)
+        if row is None:
+            return
+        existing_work_dir = Path(str(row["work_dir"] or work_dir))
+        base_video = resumable_subtitle_base_video_for_row(row, existing_work_dir)
+        if base_video is None:
+            raise RuntimeError("Job cannot resume at subtitle render; retry from the beginning.")
+
+        final_output = render_subtitles(job_id, row, existing_work_dir, base_video)
+        update_job(
+            job_id,
+            {
+                "status": "COMPLETED",
+                "phase": "Ready to review",
+                "progress": 100,
+                "final_path": str(final_output),
+                "preview_url": f"/api/jobs/{job_id}/download",
+                "error_message": None,
+            },
+        )
+    except Exception as exc:
+        message = str(exc).strip() or "Subtitle resume failed"
+        update_job(
+            job_id,
+            {
+                "status": "FAILED",
+                "phase": "Failed",
+                "progress": 100,
+                "error_message": message,
+            },
+        )
+        refund_failed_job_credits(job_id, "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)

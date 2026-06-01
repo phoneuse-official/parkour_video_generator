@@ -12,11 +12,6 @@ const services = [
     detail: "Expected at http://127.0.0.1:8789 when `pnpm worker:dev` is running.",
   },
   {
-    name: "Studio worker",
-    status: "manual start",
-    detail: "Expected at http://127.0.0.1:8790 when `pnpm projectx:dev` or `./start.sh studio` is running.",
-  },
-  {
     name: "Windows worker",
     status: "optional",
     detail: "Only required for Windows-specific rendering/publishing integrations.",

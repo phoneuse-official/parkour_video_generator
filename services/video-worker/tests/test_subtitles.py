@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 import http.client
 import json
+import os
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -10,8 +12,10 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+WORKER_ROOT = REPO_ROOT / "services" / "video-worker"
 BURN_SUBTITLES = REPO_ROOT / "vendor" / "subtitle-tools" / "burn_subtitles.py"
 EXTRACT_SUBTITLES = REPO_ROOT / "vendor" / "subtitle-tools" / "extract_subtitles_with_gemini.py"
+sys.path.insert(0, str(WORKER_ROOT))
 
 spec = importlib.util.spec_from_file_location("burn_subtitles", BURN_SUBTITLES)
 assert spec and spec.loader
@@ -22,6 +26,9 @@ extract_spec = importlib.util.spec_from_file_location("extract_subtitles_with_ge
 assert extract_spec and extract_spec.loader
 extract_subtitles = importlib.util.module_from_spec(extract_spec)
 extract_spec.loader.exec_module(extract_subtitles)
+
+from app import pipeline as worker_pipeline  # noqa: E402
+from app.pipeline import gemini_subtitle_sampling_args, is_subtitle_provider_quota_error  # noqa: E402
 
 
 class _FakeResponse:
@@ -36,6 +43,12 @@ class _FakeResponse:
 
 
 class SubtitleParsingTests(unittest.TestCase):
+    def test_karaoke_subtitle_renderer_dependency_is_available(self) -> None:
+        self.assertIsNotNone(
+            importlib.util.find_spec("PIL"),
+            "karaoke subtitle templates require Pillow/PIL in the worker environment",
+        )
+
     def test_json_segments_are_normalized_and_collapsed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             track_path = Path(tmp_dir) / "track.json"
@@ -105,6 +118,74 @@ class SubtitleParsingTests(unittest.TestCase):
 
         self.assertEqual(raw, "{\"frames\": []}")
         self.assertEqual(attempts["count"], 2)
+
+    def test_gemini_subtitle_fallback_uses_operator_sized_batches(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                gemini_subtitle_sampling_args(),
+                ["--sample-every-sec", "0.5", "--batch-size", "20"],
+            )
+
+    def test_gemini_subtitle_fallback_bounds_env_overrides(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "SUBTITLE_GEMINI_SAMPLE_EVERY_SEC": "0.01",
+                "SUBTITLE_GEMINI_BATCH_SIZE": "999",
+            },
+            clear=True,
+        ):
+            self.assertEqual(
+                gemini_subtitle_sampling_args(),
+                ["--sample-every-sec", "0.12", "--batch-size", "64"],
+            )
+
+    def test_provider_quota_error_detection(self) -> None:
+        self.assertTrue(
+            is_subtitle_provider_quota_error(
+                "HTTP 403 from Gemini provider: insufficient quota for this model"
+            )
+        )
+        self.assertFalse(is_subtitle_provider_quota_error("ffmpeg failed because input file is missing"))
+
+    def test_subtitle_quota_failure_degrades_to_no_track(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            row = {"original_path": str(work_dir / "source.mp4")}
+            with mock.patch.object(
+                worker_pipeline,
+                "run_process",
+                side_effect=[
+                    RuntimeError("local ASR failed"),
+                    RuntimeError("HTTP 403 from Gemini provider: insufficient quota"),
+                ],
+            ), mock.patch.object(worker_pipeline, "update_job") as update_job:
+                result = worker_pipeline.ensure_subtitle_track("job-quota", row, work_dir)
+
+            self.assertIsNone(result)
+            self.assertFalse((work_dir / "subtitle_track.json").exists())
+            self.assertTrue((work_dir / "subtitle_track.unavailable.json").exists())
+            update_job.assert_called()
+
+    def test_render_subtitles_returns_base_video_when_track_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            base_video = work_dir / "base.mp4"
+            base_video.write_bytes(b"not-a-real-video")
+            row = {
+                "original_path": str(work_dir / "source.mp4"),
+                "subtitle_template_id": "signal-yellow",
+                "subtitle_position": "bottom",
+            }
+
+            with mock.patch.object(worker_pipeline, "update_job"), mock.patch.object(
+                worker_pipeline,
+                "ensure_subtitle_track",
+                return_value=None,
+            ):
+                result = worker_pipeline.render_subtitles("job-no-track", row, work_dir, base_video)
+
+            self.assertEqual(result, base_video)
 
 
 if __name__ == "__main__":

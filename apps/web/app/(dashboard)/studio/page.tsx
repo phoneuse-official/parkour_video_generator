@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Sparkles, Workflow } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import {
   COMPANY_CONFIGS,
   DEFAULT_COMPANY_ID,
@@ -21,18 +21,27 @@ import type {
   ViralRewriteAcceptedResponse,
   ViralRewriteResponse,
 } from "@/lib/types";
-import { studioWorkerApi } from "@/lib/studioWorkerApi";
 import type { VideoVariant } from "@/lib/variant";
 
-const SAMPLE_SCRIPT = `Peter: Minecraft parkour videos work because the background keeps your brain awake.
-Stewie: So the viewer is learning and dissociating at the same time.
-Peter: Exactly. Now we add proof, subtitles, and clean B-roll so it feels native.
-Stewie: Horrifyingly effective.`;
+const SAMPLE_SCRIPT = `Stewie: Free coding resources are useless if you still freeze on the live screen.
+Peter: Wait, so the website gets me ready but the interviewer still cooks me?
+Stewie: Exactly. LeetCode practice is calm. The real round is a pressure test.
+Peter: Bro, my brain turns into mashed potatoes when they watch me code.
+Stewie: That is the trap. You need patterns before the call and backup during it.
+Peter: So I need the study list and the panic plan?
+Stewie: Precisely. Preparation gets you in. Structure gets you through.
+Peter: Where do I grab the panic plan?
+Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
 
-const ALT_SCRIPT = `Peter: The trick is simple. Keep the Minecraft parkour moving while the idea lands.
-Stewie: A dopamine treadmill with subtitles. Disturbingly elegant.
-Peter: Then we add one visual proof beat so the viewer trusts the claim.
-Stewie: Fine. I hate that it works.`;
+const ALT_SCRIPT = `Stewie: AI hiring did not make interviews easier. It moved the bar.
+Peter: Wait, so using AI just makes them ask harder questions?
+Stewie: Correct. Syntax is cheaper now, so they judge reasoning, tradeoffs, and edge cases.
+Peter: Great, I can barely explain why my code works.
+Stewie: That is the modern screen. One blank pause makes you look cooked.
+Peter: So the problem is not just solving it?
+Stewie: No. It is explaining the path while the clock is eating you alive.
+Peter: How do I not go silent?
+Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
 
 function createVariantRunId() {
   const random =
@@ -49,26 +58,11 @@ type SourceUrlStatus =
   | { kind: "ready"; message: string }
   | { kind: "error"; message: string };
 
-type StudioEngineMode = "remotion" | "projectx";
-
-type ProjectXStatus =
+type HandoffStatus =
   | { kind: "idle" }
   | { kind: "loading"; message: string }
   | { kind: "ready"; message: string }
   | { kind: "error"; message: string };
-
-type HandoffStatus =
-  | { kind: "idle" }
-  | { kind: "ready"; message: string };
-
-function projectXErrorMessage(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  if (/failed to fetch|fetch failed|load failed|networkerror/i.test(message)) {
-    return "ProjectX worker is offline. Run `pnpm projectx:dev` or `./start.sh studio` from the repo root, then try again.";
-  }
-
-  return message;
-}
 
 function variantIdSlug(value: string, fallback: string) {
   const slug = value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -107,6 +101,33 @@ function sourceLabelForPost(post: SocialSourcePost) {
   if (platform === "github") return "GitHub";
   if (platform === "linkedin") return "LinkedIn";
   return "source";
+}
+
+function createHandoffSourcePost(
+  handoff: NonNullable<ReturnType<typeof parseStudioHandoff>>,
+  postText: string,
+): SocialSourcePost {
+  const sourceUrl =
+    handoff.url ?? `manual://create/${handoff.sourceKind}/${handoff.createdAt}`;
+
+  return {
+    sourcePlatform: "web",
+    sourceUrl,
+    canonicalUrl: handoff.url ?? null,
+    authorName: "ParkourForge Create",
+    authorHeadline: null,
+    companyName: null,
+    postText,
+    postDate: null,
+    reactionCount: null,
+    commentCount: null,
+    shareCount: null,
+    media: [],
+    raw: {
+      sourceKind: handoff.sourceKind,
+      title: handoff.title,
+    },
+  };
 }
 
 function updateVariantCardAtIndex(
@@ -183,12 +204,8 @@ export default function StudioPage() {
     useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [script, setScript] = useState(SAMPLE_SCRIPT);
   const [alternateScript, setAlternateScript] = useState(ALT_SCRIPT);
-  const [engineMode, setEngineMode] = useState<StudioEngineMode>("remotion");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceUrlStatus, setSourceUrlStatus] = useState<SourceUrlStatus>({
-    kind: "idle",
-  });
-  const [projectXStatus, setProjectXStatus] = useState<ProjectXStatus>({
     kind: "idle",
   });
   const [handoffStatus, setHandoffStatus] = useState<HandoffStatus>({
@@ -207,33 +224,6 @@ export default function StudioPage() {
     const timeout = window.setTimeout(() => setCopyValue(null), 1800);
     return () => window.clearTimeout(timeout);
   }, [copyValue]);
-
-  useEffect(() => {
-    if (engineMode !== "projectx") {
-      return;
-    }
-
-    let cancelled = false;
-    setProjectXStatus({ kind: "loading", message: "Checking ProjectX worker..." });
-
-    studioWorkerApi
-      .bootstrap()
-      .then(() => {
-        if (cancelled) return;
-        setProjectXStatus({
-          kind: "ready",
-          message: `ProjectX worker connected at ${studioWorkerApi.baseUrl()}.`,
-        });
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setProjectXStatus({ kind: "error", message: projectXErrorMessage(error) });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [engineMode]);
 
   const generateVariantPreview = useCallback(
     async (variant: VideoVariant, cardIndex: number) => {
@@ -370,73 +360,17 @@ export default function StudioPage() {
     startPreviewGeneration(nextCards);
   }, [alternateScript, createVariantCards, script, startPreviewGeneration]);
 
-  useEffect(() => {
-    const handoff = parseStudioHandoff(
-      window.sessionStorage.getItem(STUDIO_HANDOFF_STORAGE_KEY),
-    );
-    if (!handoff) {
-      return;
-    }
-
-    window.sessionStorage.removeItem(STUDIO_HANDOFF_STORAGE_KEY);
-    const baseText = handoff.text.trim();
-    if (!baseText) {
-      return;
-    }
-
-    setScript(baseText);
-    setAlternateScript(baseText);
-    if (handoff.url) {
-      setSourceUrl(handoff.url);
-    }
-    setHandoffStatus({
-      kind: "ready",
-      message: `Loaded from Create: ${handoff.title}`,
-    });
-
-    if (handoff.autoBuild) {
-      startPreviewGeneration(createVariantCards(baseText, baseText));
-    }
-  }, [createVariantCards, startPreviewGeneration]);
-
-  const handleGenerateFromUrl = useCallback(async () => {
-    const trimmedUrl = sourceUrl.trim();
-    if (!trimmedUrl) {
-      setSourceUrlStatus({
-        kind: "error",
-        message: "Paste a LinkedIn, Reddit, X, or GitHub URL first.",
-      });
-      return;
-    }
-
-    setSourceUrlStatus({ kind: "loading", message: "Extracting source post..." });
-
-    try {
-      const extractResponse = await fetch("/api/linkedin/extract", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: trimmedUrl }),
-      });
-      const extractJson = (await extractResponse.json().catch(() => ({}))) as
-        | Partial<LinkedinExtractResponse>
-        | { error?: string };
-
-      if (!extractResponse.ok || !("post" in extractJson) || !extractJson.post) {
-        throw new Error(
-          "error" in extractJson && extractJson.error
-            ? extractJson.error
-            : `Extraction failed with HTTP ${extractResponse.status}.`,
-        );
-      }
-
-      setSourceUrlStatus({ kind: "loading", message: "Turning source into scripts..." });
+  const transformPostIntoVariants = useCallback(
+    async (post: SocialSourcePost, source: "manual" | "discovery") => {
       const transformResponse = await fetch("/api/social/transform", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           companyId: selectedCompanyId,
-          post: extractJson.post,
-          source: "manual",
+          post,
+          source,
+          mode: "full",
+          intensity: "aggressive",
           force: true,
           allowWeakBridge: true,
         }),
@@ -458,11 +392,10 @@ export default function StudioPage() {
           transformJson.bridgePlan?.judgeReasoning ??
           transformJson.sourceQuality?.issues.join(" ") ??
           "The source was rejected by the rewrite guard.";
-        setSourceUrlStatus({ kind: "error", message: details });
-        return;
+        throw new Error(details);
       }
 
-      const nextCards = buildCardsFromAcceptedRewrite(transformJson, extractJson.post);
+      const nextCards = buildCardsFromAcceptedRewrite(transformJson, post);
       if (nextCards.length === 0) {
         throw new Error("Transform returned no scripts.");
       }
@@ -470,9 +403,152 @@ export default function StudioPage() {
       setScript(transformJson.variants[0]?.script ?? "");
       setAlternateScript(transformJson.variants[1]?.script ?? transformJson.variants[0]?.script ?? "");
       startPreviewGeneration(nextCards);
+
+      return nextCards.length;
+    },
+    [selectedCompanyId, startPreviewGeneration],
+  );
+
+  const generateVariantsFromUrl = useCallback(
+    async (trimmedUrl: string, onStage?: (message: string) => void) => {
+      onStage?.("Extracting source post...");
+      const extractResponse = await fetch("/api/linkedin/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: trimmedUrl }),
+      });
+      const extractJson = (await extractResponse.json().catch(() => ({}))) as
+        | Partial<LinkedinExtractResponse>
+        | { error?: string };
+
+      if (!extractResponse.ok || !("post" in extractJson) || !extractJson.post) {
+        throw new Error(
+          "error" in extractJson && extractJson.error
+            ? extractJson.error
+            : `Extraction failed with HTTP ${extractResponse.status}.`,
+        );
+      }
+
+      onStage?.("Turning source into Minecraft scripts...");
+      const count = await transformPostIntoVariants(extractJson.post, "manual");
+
+      return { count, post: extractJson.post };
+    },
+    [transformPostIntoVariants],
+  );
+
+  useEffect(() => {
+    const handoff = parseStudioHandoff(
+      window.sessionStorage.getItem(STUDIO_HANDOFF_STORAGE_KEY),
+    );
+    if (!handoff) {
+      return;
+    }
+
+    window.sessionStorage.removeItem(STUDIO_HANDOFF_STORAGE_KEY);
+    const baseText = handoff.text.trim();
+    if (!baseText) {
+      return;
+    }
+
+    if (handoff.url) {
+      setSourceUrl(handoff.url);
+    }
+
+    if (handoff.sourceKind === "manual_script") {
+      setScript(baseText);
+      setAlternateScript(baseText);
+      setHandoffStatus({
+        kind: "ready",
+        message: `Loaded pasted script from Create: ${handoff.title}`,
+      });
+
+      if (handoff.autoBuild) {
+        startPreviewGeneration(createVariantCards(baseText, baseText));
+      }
+      return;
+    }
+
+    if (!handoff.autoBuild) {
+      setScript(baseText);
+      setAlternateScript(baseText);
+      setHandoffStatus({
+        kind: "ready",
+        message: `Loaded from Create: ${handoff.title}`,
+      });
+      return;
+    }
+
+    setScript("");
+    setAlternateScript("");
+
+    if (handoff.sourceKind === "social_url") {
+      const url = handoff.url ?? baseText;
+      setSourceUrl(url);
+      setHandoffStatus({
+        kind: "loading",
+        message: "Extracting URL from Create...",
+      });
+      void generateVariantsFromUrl(url, (message) =>
+        setHandoffStatus({ kind: "loading", message }),
+      )
+        .then(({ count, post }) => {
+          setHandoffStatus({
+            kind: "ready",
+            message: `Generated ${count} Minecraft scripts from ${sourceLabelForPost(post)}.`,
+          });
+        })
+        .catch((error) => {
+          setHandoffStatus({
+            kind: "error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+      return;
+    }
+
+    const sourcePost = createHandoffSourcePost(handoff, baseText);
+    setHandoffStatus({
+      kind: "loading",
+      message: "Rewriting Create idea into Minecraft parkour scripts...",
+    });
+    void transformPostIntoVariants(sourcePost, "discovery")
+      .then((count) => {
+        setHandoffStatus({
+          kind: "ready",
+          message: `Generated ${count} Minecraft scripts from Create idea.`,
+        });
+      })
+      .catch((error) => {
+        setHandoffStatus({
+          kind: "error",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
+  }, [
+    createVariantCards,
+    generateVariantsFromUrl,
+    startPreviewGeneration,
+    transformPostIntoVariants,
+  ]);
+
+  const handleGenerateFromUrl = useCallback(async () => {
+    const trimmedUrl = sourceUrl.trim();
+    if (!trimmedUrl) {
+      setSourceUrlStatus({
+        kind: "error",
+        message: "Paste a LinkedIn, Reddit, X, or GitHub URL first.",
+      });
+      return;
+    }
+
+    try {
+      const { count, post } = await generateVariantsFromUrl(trimmedUrl, (message) =>
+        setSourceUrlStatus({ kind: "loading", message }),
+      );
       setSourceUrlStatus({
         kind: "ready",
-        message: `Generated ${nextCards.length} variants from ${sourceLabelForPost(extractJson.post)}.`,
+        message: `Generated ${count} variants from ${sourceLabelForPost(post)}.`,
       });
     } catch (error) {
       setSourceUrlStatus({
@@ -480,40 +556,7 @@ export default function StudioPage() {
         message: error instanceof Error ? error.message : String(error),
       });
     }
-  }, [selectedCompanyId, sourceUrl, startPreviewGeneration]);
-
-  const handlePlanInProjectX = useCallback(async () => {
-    const sourceText = script.trim();
-    if (!sourceText) {
-      setProjectXStatus({
-        kind: "error",
-        message: "Paste a topic or script before planning in ProjectX.",
-      });
-      return;
-    }
-
-    setProjectXStatus({ kind: "loading", message: "Planning in ProjectX..." });
-    try {
-      const response = await studioWorkerApi.planScript({
-        inputMode: "script",
-        scriptText: sourceText,
-        projectMode: "growth",
-        styleId: "educational",
-        durationId: "30",
-        scriptIntent: "auto",
-      });
-      const sceneCount = response.plan?.scenes?.length ?? 0;
-      setProjectXStatus({
-        kind: "ready",
-        message: `ProjectX planned ${sceneCount} scenes with ${response.model ?? "the studio model"}.`,
-      });
-    } catch (error) {
-      setProjectXStatus({
-        kind: "error",
-        message: projectXErrorMessage(error),
-      });
-    }
-  }, [script]);
+  }, [generateVariantsFromUrl, sourceUrl]);
 
   const handleRenderVariant = useCallback(
     async (variantId: string) => {
@@ -637,46 +680,25 @@ export default function StudioPage() {
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
-                <h1 className="text-xl font-semibold">Studio</h1>
+                <h1 className="text-xl font-semibold">Script Video</h1>
                 <p className="text-xs text-muted-foreground">
-                  Manual script to four Minecraft parkour variants.
+                  Script to four Minecraft parkour variants.
                 </p>
               </div>
             </div>
-            {handoffStatus.kind === "ready" && (
-              <p className="mb-4 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-blue-300">
+            {handoffStatus.kind !== "idle" && (
+              <p
+                className={`mb-4 rounded-lg border px-3 py-2 text-sm ${
+                  handoffStatus.kind === "error"
+                    ? "border-red-500/30 bg-red-500/10 text-red-300"
+                    : handoffStatus.kind === "loading"
+                      ? "border-yellow-500/30 bg-yellow-500/10 text-yellow-200"
+                      : "border-blue-500/30 bg-blue-500/10 text-blue-300"
+                }`}
+              >
                 {handoffStatus.message}
               </p>
             )}
-
-            <div className="mb-4 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={engineMode === "remotion"}
-                onClick={() => setEngineMode("remotion")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${
-                  engineMode === "remotion"
-                    ? "border-blue-500 bg-blue-600 text-white"
-                    : "border-border text-foreground hover:bg-muted"
-                }`}
-              >
-                <Sparkles className="h-4 w-4" />
-                Remotion variants
-              </button>
-              <button
-                type="button"
-                aria-pressed={engineMode === "projectx"}
-                onClick={() => setEngineMode("projectx")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${
-                  engineMode === "projectx"
-                    ? "border-blue-500 bg-blue-600 text-white"
-                    : "border-border text-foreground hover:bg-muted"
-                }`}
-              >
-                <Workflow className="h-4 w-4" />
-                ProjectX studio
-              </button>
-            </div>
 
             <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
               Company
@@ -798,29 +820,7 @@ export default function StudioPage() {
               >
                 Reset sample
               </button>
-              {engineMode === "projectx" && (
-                <button
-                  type="button"
-                  onClick={() => void handlePlanInProjectX()}
-                  disabled={projectXStatus.kind === "loading"}
-                  className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Workflow className="h-4 w-4" />
-                  {projectXStatus.kind === "loading"
-                    ? projectXStatus.message
-                    : "Plan in ProjectX"}
-                </button>
-              )}
             </div>
-            {engineMode === "projectx" && projectXStatus.kind !== "idle" && (
-              <p
-                className={`mt-3 rounded-lg bg-background p-3 text-sm ${
-                  projectXStatus.kind === "ready" ? "text-emerald-400" : "text-red-400"
-                }`}
-              >
-                {projectXStatus.message}
-              </p>
-            )}
           </div>
         </section>
 

@@ -1,0 +1,104 @@
+import { Activity, Clock3 } from "lucide-react";
+
+export type ProductionActivityEvent = {
+  timestamp: string;
+  stage: string;
+  message: string;
+  batch?: number;
+  candidateId?: string;
+  title?: string | null;
+  progress?: number;
+};
+
+export type ActivityRow = {
+  key: string;
+  timeLabel: string;
+  stage: string;
+  message: string;
+  detail: string | null;
+  progressLabel: string | null;
+};
+
+function formatTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) {
+    return "--:--:--";
+  }
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function formatActivityRows(events?: ProductionActivityEvent[]): ActivityRow[] {
+  return [...(events ?? [])]
+    .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime())
+    .slice(0, 24)
+    .map((event, index) => ({
+      key: `${event.timestamp}-${event.stage}-${index}`,
+      timeLabel: formatTime(event.timestamp),
+      stage: event.stage,
+      message: event.message,
+      detail: [
+        event.batch ? `batch ${event.batch}` : "",
+        event.candidateId ? event.candidateId : "",
+      ].filter(Boolean).join(" - ") || null,
+      progressLabel:
+        typeof event.progress === "number"
+          ? `${Math.round(Math.max(0, Math.min(1, event.progress)) * 100)}%`
+          : null,
+    }));
+}
+
+export function RecentActivity({ events }: { events?: ProductionActivityEvent[] }) {
+  const rows = formatActivityRows(events);
+
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold">Recent Activity</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Live queue, script, render, and skip events from the current production run.
+          </p>
+        </div>
+        <Activity className="h-4 w-4 text-blue-400" />
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="mt-4 rounded-lg bg-background p-4 text-sm text-muted-foreground">
+          No production events yet.
+        </div>
+      ) : (
+        <div className="mt-4 max-h-96 overflow-y-auto rounded-lg bg-background">
+          {rows.map((row) => (
+            <div
+              key={row.key}
+              className="grid gap-3 border-b border-border/60 p-3 last:border-b-0 sm:grid-cols-[88px_96px_1fr_auto]"
+            >
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Clock3 className="h-3.5 w-3.5" />
+                {row.timeLabel}
+              </div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-blue-300">
+                {row.stage}
+              </div>
+              <div className="min-w-0">
+                <div className="break-words text-sm leading-5 text-foreground">{row.message}</div>
+                {row.detail && (
+                  <div className="mt-1 text-xs text-muted-foreground">{row.detail}</div>
+                )}
+              </div>
+              {row.progressLabel && (
+                <div className="text-xs font-semibold text-muted-foreground">{row.progressLabel}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

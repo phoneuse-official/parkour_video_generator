@@ -7,7 +7,6 @@ const SOURCE_KINDS: ProjectSourceKind[] = [
   "social_url",
   "discovery_candidate",
   "instagram_or_upload",
-  "reference_product",
 ];
 
 type ProjectInput = Record<string, unknown>;

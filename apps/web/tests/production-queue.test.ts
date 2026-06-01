@@ -161,6 +161,7 @@ describe("Daily100 production queue", () => {
     const job = queue.createDaily100Job({
       companyId: "interviewcoder",
       productionMode: "fast",
+      renderQuality: "draft",
       targetVideos: 7,
       batchSize: 3,
       scanFirst: true,
@@ -168,6 +169,8 @@ describe("Daily100 production queue", () => {
 
     assert.equal(job.kind, "daily100");
     assert.equal(job.status, "running");
+    assert.equal(job.productionMode, "fast");
+    assert.equal(job.renderQuality, "draft");
     assert.equal(job.targetVideos, 7);
     assert.equal(job.batchSize, 3);
     assert.equal(job.queueDepths.source, 1);
@@ -175,5 +178,35 @@ describe("Daily100 production queue", () => {
 
     const stopped = queue.requestStopProductionJob(job.id);
     assert.equal(stopped?.status, "stopped");
+  });
+
+  it("does not show delayed queued work for stopped sqlite jobs", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+
+    const queue = await import(`../lib/productionQueue.ts?stopped-queue=${Date.now()}`);
+    const job = queue.createDaily100Job({
+      companyId: "interviewcoder",
+      productionMode: "fast",
+      targetVideos: 3,
+      batchSize: 1,
+      scanFirst: true,
+    });
+    queue.requestStopProductionJob(job.id);
+    queue.enqueueTask({
+      jobId: job.id,
+      stage: "script",
+      payload: {},
+      uniqueKey: `${job.id}:post-stop-script`,
+    });
+
+    const stopped = queue.getProductionJob(job.id);
+    assert.equal(stopped?.status, "stopped");
+    assert.deepEqual(stopped?.queueDepths, {
+      source: 0,
+      script: 0,
+      prepare: 0,
+      render: 0,
+      upload: 0,
+    });
   });
 });

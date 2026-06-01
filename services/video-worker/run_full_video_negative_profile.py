@@ -115,11 +115,29 @@ def _is_timeout_like_error(exc: Exception) -> bool:
     return "timed out" in text or "timeout" in text or "read operation timed out" in text
 
 
+def _use_llm_negative_profile() -> bool:
+    return os.getenv("PROVEN_NEGATIVE_PROFILE_LLM", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def main() -> int:
     args = parse_args()
     original = Path(args.original)
     work_dir = Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
+
+    duration, _width, _height, _fps = video_duration(original)
+
+    raw_path = work_dir / f"{original.stem}_negative_profile_raw.txt"
+    parsed_path = work_dir / f"{original.stem}_negative_profile.json"
+
+    if not _use_llm_negative_profile():
+        parsed = build_template_match_negative_profile(original, _width, _height)
+        parsed["fallback_reason"] = "negative_profile_llm_disabled"
+        parsed["template_match_fallback"] = True
+        raw_path.write_text("negative_profile_llm_disabled\n", encoding="utf-8")
+        parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(json.dumps({"raw": str(raw_path), "profile": str(parsed_path)}, ensure_ascii=False, indent=2))
+        return 0
 
     env_values = read_env_file(ENV_FILE)
     api_base = os.getenv("HEYTOKEN_API_BASE") or env_values.get("HEYTOKEN_API_BASE", "")
@@ -127,7 +145,6 @@ def main() -> int:
     if not api_base or not api_key:
         raise RuntimeError("Gemini API credentials are missing from the environment file.")
 
-    duration, _width, _height, _fps = video_duration(original)
     models = model_sequence(args.model, args.fallback_models)
 
     review_video = work_dir / f"{original.stem}_negative_profile_review.mp4"
@@ -138,8 +155,6 @@ def main() -> int:
     content.append({"type": "text", "text": "Reference 1: full original review video."})
     content.append(video_content(review_video, api_base=api_base))
 
-    raw_path = work_dir / f"{original.stem}_negative_profile_raw.txt"
-    parsed_path = work_dir / f"{original.stem}_negative_profile.json"
     try:
         try:
             raw_text = chat_completion(

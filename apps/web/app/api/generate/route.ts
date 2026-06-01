@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
@@ -29,6 +29,10 @@ import {
   getGeneratedPropsPath,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
+import {
+  generatedBackgroundFileName,
+  pickCachedBackgroundFallback,
+} from "@/lib/backgroundCacheFallback";
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import type {
@@ -439,6 +443,12 @@ const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"]
 const GENERATE_CONCURRENCY = 1;
 const MAX_BACKGROUND_BYTES = 250_000_000;
 const BACKGROUND_CACHE_TIMEOUT_MS = 45_000;
+const PUBLIC_GENERATED_BACKGROUNDS_DIR = path.join(
+  process.cwd(),
+  "public",
+  "generated",
+  "backgrounds",
+);
 const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
   "background-020": 100,
   "background-024": 94,
@@ -450,15 +460,6 @@ const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
   "background-022": 32,
   "background-033": 24,
 };
-
-function stableBackgroundIndex(seed: string, count: number): number {
-  let hash = 2166136261;
-  for (let index = 0; index < seed.length; index++) {
-    hash ^= seed.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return Math.abs(hash) % Math.max(1, count);
-}
 
 async function readResponseBufferWithLimit(
   response: Response,
@@ -523,13 +524,64 @@ async function downloadBackgroundBytes(remoteUrl: string): Promise<Buffer> {
 async function cacheBackgroundVideo(
   background: MainCompositionInputProps["background"],
 ): Promise<MainCompositionInputProps["background"]> {
-  if (!background || background.path.startsWith("/generated/")) {
+  if (!background) {
+    return background;
+  }
+
+  const cachedFallback = async () => {
+    try {
+      await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
+      const files = (await readdir(GENERATED_BACKGROUNDS_DIR)).sort();
+      return pickCachedBackgroundFallback({
+        requested: background,
+        cachedFiles: files,
+        backgroundVideos: BACKGROUND_VIDEOS,
+        qualityById: LOCAL_BACKGROUND_QUALITY,
+      });
+    } catch {
+    }
+    return null;
+  };
+
+  const generatedFileName = generatedBackgroundFileName(background.path);
+  if (generatedFileName) {
+    const generatedFilePath = path.join(GENERATED_BACKGROUNDS_DIR, generatedFileName);
+    try {
+      await stat(generatedFilePath);
+      return background;
+    } catch {
+    }
+
+    try {
+      const bundledFilePath = path.join(PUBLIC_GENERATED_BACKGROUNDS_DIR, generatedFileName);
+      await stat(bundledFilePath);
+      await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
+      await copyFile(bundledFilePath, generatedFilePath);
+      return background;
+    } catch {
+    }
+
+    try {
+      const fallback = await cachedFallback();
+      console.warn(
+        `[generate] Generated background ${generatedFileName} is missing; ${
+          fallback ? `using cached fallback ${fallback.id}` : "using bundled fallback background"
+        }`,
+      );
+      return fallback;
+    } catch {
+      return null;
+    }
+  }
+
+  if (background.path.startsWith("/generated/")) {
     return background;
   }
 
   const remoteUrl = getBackgroundPublicUrl(background.path);
   if (!remoteUrl) {
-    return background;
+    const fallback = await cachedFallback();
+    return fallback ?? null;
   }
 
   const fileName = `${background.id}.mp4`;
@@ -542,45 +594,6 @@ async function cacheBackgroundVideo(
     };
   } catch {
   }
-
-  const cachedFallback = async () => {
-    try {
-      const files = (await readdir(GENERATED_BACKGROUNDS_DIR))
-        .filter((file) => /^background-[\w-]+\.mp4$/.test(file))
-        .sort();
-      const options = files
-        .map((file) => {
-          const id = file.replace(/\.mp4$/, "");
-          const config = BACKGROUND_VIDEOS.find((item) => item.id === id);
-          return config ? { config, file } : null;
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null);
-      if (options.length === 0) {
-        return null;
-      }
-      const ranked = options
-        .map((option) => ({
-          ...option,
-          quality: LOCAL_BACKGROUND_QUALITY[option.config.id] ?? 60,
-        }))
-        .sort((left, right) => right.quality - left.quality || left.file.localeCompare(right.file));
-      const goodOptions = ranked.filter((option) => option.quality >= 70);
-      const pool = goodOptions.length > 0 ? goodOptions : ranked;
-      const picked = pool[stableBackgroundIndex(`${background.id}:${background.startSec}`, pool.length)];
-      const maxStartSec = Math.max(0, picked.config.durationSec - 120);
-      const startUnit =
-        stableBackgroundIndex(`${background.id}:${background.startSec}:${picked.config.id}:start`, 10_000) /
-        10_000;
-      const startSec = maxStartSec > 12 ? 12 + startUnit * (maxStartSec - 12) : 0;
-      return {
-        id: picked.config.id,
-        path: generatedAssetUrl("backgrounds", picked.file),
-        startSec,
-      };
-    } catch {
-    }
-    return null;
-  };
 
   try {
     await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });

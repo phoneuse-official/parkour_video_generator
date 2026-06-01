@@ -13,17 +13,13 @@ describe("project engine adapters", () => {
     assert.equal(preferredEngineForSource("instagram_or_upload"), "video_worker");
   });
 
-  it("routes reference product workflows to ProjectX", () => {
-    assert.equal(preferredEngineForSource("reference_product"), "projectx");
-  });
-
   it("uses user-facing labels instead of engine labels", () => {
-    assert.equal(userFacingActionForEngine("projectx"), "Build studio video");
+    assert.equal(userFacingActionForEngine("remotion"), "Make variants");
   });
 });
 
 describe("draft project factory", () => {
-  it("creates a sanitized draft project from create input", () => {
+  it("falls back to Script Video when removed reference/product input is submitted", () => {
     const project = createDraftProjectFromInput(
       {
         title: "  Product reference  ",
@@ -40,8 +36,8 @@ describe("draft project factory", () => {
     assert.equal(project.id, "project-test");
     assert.equal(project.title, "Product reference");
     assert.equal(project.companyId, "interviewcoder");
-    assert.equal(project.sourceKind, "reference_product");
-    assert.equal(project.engine, "projectx");
+    assert.equal(project.sourceKind, "topic");
+    assert.equal(project.engine, "remotion");
     assert.equal(project.status, "draft");
     assert.equal(project.source.text, "Use this landing page.");
     assert.equal(project.source.url, "https://example.com");
