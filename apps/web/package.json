@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/*.test.ts",
+    "backgrounds:upload:supabase": "tsx scripts/upload-supabase-backgrounds.ts",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
   },

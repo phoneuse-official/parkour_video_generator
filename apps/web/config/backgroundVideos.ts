@@ -1,6 +1,6 @@
 import type { CompanyId } from "@/config/brand";
-import { LOCAL_BACKGROUND_VIDEOS } from "@/config/backgroundVideos.local";
 import { BACKGROUND_VIDEO_OVERRIDES } from "@/config/backgroundVideos.manual";
+import { resolveConfiguredBackgroundVideos } from "@/config/backgroundVideos.supabase";
 
 export type GeneratedBackgroundVideo = {
   id: string;
@@ -17,7 +17,7 @@ export type BackgroundVideoOverride = {
 
 export type BackgroundVideo = GeneratedBackgroundVideo & BackgroundVideoOverride;
 
-export const BACKGROUND_VIDEOS: BackgroundVideo[] = LOCAL_BACKGROUND_VIDEOS.map(
+export const BACKGROUND_VIDEOS: BackgroundVideo[] = resolveConfiguredBackgroundVideos().map(
   (background) => ({
     ...background,
     ...BACKGROUND_VIDEO_OVERRIDES[background.id],

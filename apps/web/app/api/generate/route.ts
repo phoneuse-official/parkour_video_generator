@@ -31,6 +31,7 @@ import {
 } from "@/lib/generatedPaths";
 import {
   generatedBackgroundFileName,
+  isRemoteBackgroundPath,
   pickCachedBackgroundFallback,
 } from "@/lib/backgroundCacheFallback";
 import { updateHistorySelection } from "@/lib/history";
@@ -463,6 +464,9 @@ async function cacheBackgroundVideo(
   background: MainCompositionInputProps["background"],
 ): Promise<MainCompositionInputProps["background"]> {
   if (!background) {
+    return background;
+  }
+  if (isRemoteBackgroundPath(background.path)) {
     return background;
   }
 

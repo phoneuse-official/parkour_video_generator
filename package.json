@@ -15,6 +15,7 @@
     "auto:produce": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts",
     "production:worker": "node scripts/run-production-worker.mjs",
     "production:daily100": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts -- --limit=100 --variants=1 --quality=draft",
+    "backgrounds:upload:supabase": "pnpm --filter @parkourforge/web backgrounds:upload:supabase",
     "discovery:scan": "pnpm --filter @parkourforge/web exec tsx scripts/discovery-scan.ts",
     "discovery:performance": "pnpm --filter @parkourforge/web exec tsx scripts/analyze-performance.ts",
     "scripts:build-company-plans": "pnpm --filter @parkourforge/web exec tsx scripts/build-company-script-plans.ts",

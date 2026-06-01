@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { pickCachedBackgroundFallback } from "../lib/backgroundCacheFallback";
+import { isRemoteBackgroundPath, pickCachedBackgroundFallback } from "../lib/backgroundCacheFallback";
 
 describe("background cache fallback", () => {
   it("does not keep a missing generated background path when cached videos exist", () => {
@@ -35,5 +35,15 @@ describe("background cache fallback", () => {
     assert.match(fallback.path, /^\/generated\/backgrounds\/background-(018|020|043)\.mp4$/);
     assert.equal(fallback.path.endsWith(`${fallback.id}.mp4`), true);
     assert.equal(fallback.startSec >= 0, true);
+  });
+
+  it("recognizes Supabase public URLs as remote background paths", () => {
+    assert.equal(
+      isRemoteBackgroundPath(
+        "https://example-project.supabase.co/storage/v1/object/public/minecraft_parkour_backgrounds/backgrounds/background-201.mp4",
+      ),
+      true,
+    );
+    assert.equal(isRemoteBackgroundPath("/generated/backgrounds/background-201.mp4"), false);
   });
 });

@@ -15,6 +15,10 @@ export function generatedBackgroundFileName(path: string): string | null {
   return match?.[1] ?? null;
 }
 
+export function isRemoteBackgroundPath(path: string): boolean {
+  return /^https?:\/\//i.test(path);
+}
+
 export function pickCachedBackgroundFallback(params: {
   requested: SelectedBackgroundVideo;
   cachedFiles: string[];

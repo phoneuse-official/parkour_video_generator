@@ -4,6 +4,7 @@ import {
   staticFile,
   useVideoConfig,
 } from "remotion";
+import { isRemoteBackgroundPath } from "@/lib/backgroundCacheFallback";
 import type { CreativeVisualStyle, SelectedBackgroundVideo } from "@/lib/types";
 
 /**
@@ -51,8 +52,9 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  // Backgrounds are local-only; selection always returns a /generated/ path.
-  const src = staticFile(background.path.replace(/^\/+/, ""));
+  const src = isRemoteBackgroundPath(background.path)
+    ? background.path
+    : staticFile(background.path.replace(/^\/+/, ""));
 
   return (
     <AbsoluteFill>
