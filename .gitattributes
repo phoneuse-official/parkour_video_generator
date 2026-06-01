@@ -1,1 +1,2 @@
 vendor/media/backgrounds/*.mp4 filter=lfs diff=lfs merge=lfs -text
+apps/web/public/generated/backgrounds/*.mp4 filter=lfs diff=lfs merge=lfs -text

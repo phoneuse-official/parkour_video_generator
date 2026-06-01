@@ -12,7 +12,7 @@ playwright-report
 *.pyc
 __pycache__
 public/generated
-apps/web/public/generated
+apps/web/public/generated/*
 services/video-worker/.runtime
 services/video-worker/runtime
 services/projectX/runtime
@@ -20,6 +20,11 @@ vendor/replicate/.env
 vendor/codex-video/.env
 vendor/projectX/runtime
 *.mp4
+!apps/web/public/generated/backgrounds/
+!apps/web/public/generated/backgrounds/background-201.mp4
+!apps/web/public/generated/backgrounds/background-202.mp4
+!apps/web/public/generated/backgrounds/background-203.mp4
+!apps/web/public/generated/backgrounds/background-204.mp4
 !vendor/media/backgrounds/*.mp4
 *.mov
 *.wav
