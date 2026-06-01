@@ -213,6 +213,10 @@ export function RemixVideoPanel() {
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [expandedErrorJobIds, setExpandedErrorJobIds] = useState<Set<string>>(new Set());
   const [preflightResult, setPreflightResult] = useState<RemixPreflightResult | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<{
+    tone: "info" | "success" | "error";
+    message: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeJobs = useMemo(
@@ -323,14 +327,24 @@ export function RemixVideoPanel() {
       return;
     }
     setBusy("upload");
+    setUploadStatus({ tone: "info", message: `Uploading ${file.name}...` });
     try {
       const payload = asRecord(await videoWorkerApi.uploadVideo(file));
       const videos = arrayValue(payload.sourceVideos ?? payload.videos).map(normalizeSourceVideo);
+      if (videos.length === 0) {
+        throw new Error("Upload finished, but no source video was returned.");
+      }
       setSourceVideos([...sourceVideos, ...videos]);
       setSelectedVideoIds((current) => new Set([...current, ...videos.map((video) => video.id)]));
+      setUploadStatus({
+        tone: "success",
+        message: `Uploaded ${videos.length} local video${videos.length === 1 ? "" : "s"} from ${file.name}.`,
+      });
       toast.success(`Uploaded ${file.name}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setUploadStatus({ tone: "error", message });
+      toast.error(message);
     } finally {
       setBusy(null);
       if (fileInputRef.current) {
@@ -441,22 +455,39 @@ export function RemixVideoPanel() {
               </button>
             </div>
             <div className="mt-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="video/*"
-                onChange={uploadVideo}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={busy === "upload"}
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+              <label
+                role="button"
+                aria-disabled={busy === "upload"}
+                className={`relative inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold ${
+                  busy === "upload" ? "opacity-50" : "cursor-pointer hover:bg-muted"
+                }`}
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/*"
+                  onChange={uploadVideo}
+                  disabled={busy === "upload"}
+                  aria-label="Upload MP4"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                />
                 <Upload className="h-4 w-4" />
-                Upload MP4
-              </button>
+                {busy === "upload" ? "Uploading..." : "Upload MP4"}
+              </label>
+              {uploadStatus && (
+                <div
+                  role={uploadStatus.tone === "error" ? "alert" : "status"}
+                  className={`mt-2 text-xs ${
+                    uploadStatus.tone === "error"
+                      ? "text-red-300"
+                      : uploadStatus.tone === "success"
+                        ? "text-green-300"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  {uploadStatus.message}
+                </div>
+              )}
             </div>
 
             <div className="mt-5 grid gap-3">

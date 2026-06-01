@@ -292,6 +292,133 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await expect(page.getByText("QUEUED - Waiting for slot - 0%")).toBeVisible();
 });
 
+test("remix upload adds and selects a local source video", async ({ page }) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+      }),
+    });
+  });
+
+  await page.route("**/api/worker/intake/upload", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        inputType: "upload",
+        inputValue: "clip.mp4",
+        sourceVideos: [
+          {
+            id: "upload_video_test",
+            title: "Uploaded source",
+            caption: "Uploaded source",
+            sourceType: "upload",
+            sourceLabel: "Local file",
+            sourceRef: "upload:clip.mp4",
+            previewUrl: "/api/uploads/clip.mp4",
+            durationLabel: "00:12",
+            selected: true,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByLabel("Upload MP4").setInputFiles({
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fake mp4 bytes"),
+  });
+
+  await expect(page.getByText("Uploaded 1 local video from clip.mp4.")).toBeVisible();
+  const sourceCard = page.locator("label").filter({ hasText: "Uploaded source" });
+  await expect(sourceCard).toBeVisible();
+  await expect(sourceCard.getByRole("checkbox")).toBeChecked();
+});
+
+test("remix upload shows readable text for non-JSON server failures", async ({ page }) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+      }),
+    });
+  });
+
+  await page.route("**/api/worker/intake/upload", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/html",
+      body: "<html>Internal Server Error</html>",
+    });
+  });
+  await page.route("**/api/local-upload", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/html",
+      body: "<html>Internal Server Error</html>",
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByLabel("Upload MP4").setInputFiles({
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fake mp4 bytes"),
+  });
+
+  await expect(page.getByLabel("Remix Video").getByRole("alert")).toHaveText("Upload failed with HTTP 500");
+});
+
 test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
   await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({

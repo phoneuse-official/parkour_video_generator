@@ -9,6 +9,7 @@ import {
 import {
   buildBrowserVideoWorkerMediaUrl,
   buildVideoWorkerUrl,
+  videoWorkerApi,
 } from "../lib/videoWorkerApi";
 
 describe("video worker API URLs", () => {
@@ -37,5 +38,86 @@ describe("video worker API URLs", () => {
       buildBrowserVideoWorkerMediaUrl("/api/instagram-preview/DT8F5TPCRVg"),
       "/api/worker/instagram-preview/DT8F5TPCRVg",
     );
+  });
+
+  it("uses worker JSON error messages for failed uploads", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "Upload failed while processing the video." }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () => videoWorkerApi.uploadVideo(new File(["fake"], "clip.mp4", { type: "video/mp4" })),
+        /Upload failed while processing the video/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("falls back to local upload when the worker returns a legacy plain 500", async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      calls.push(String(input));
+      if (calls.length === 1) {
+        return new Response("Internal Server Error", {
+          status: 500,
+          headers: { "Content-Type": "text/plain" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          inputType: "upload",
+          inputValue: "clip.mp4",
+          sourceVideos: [
+            {
+              id: "upload_video_test",
+              sourceType: "upload",
+              sourceLabel: "Local file",
+              sourceRef: "upload:clip.mp4",
+            },
+          ],
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
+    }) as typeof fetch;
+
+    try {
+      const body = await videoWorkerApi.uploadVideo(
+        new File(["fake"], "clip.mp4", { type: "video/mp4" }),
+      );
+
+      assert.equal(calls.length, 2);
+      assert.match(calls[0] ?? "", /\/api\/intake\/upload$/);
+      assert.equal(calls[1], "/api/local-upload");
+      assert.equal((body as { inputType?: string }).inputType, "upload");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("uses a readable fallback when both upload paths return non-JSON failures", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("<html>Internal Server Error</html>", {
+        status: 500,
+        headers: { "Content-Type": "text/html" },
+      })) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () => videoWorkerApi.uploadVideo(new File(["fake"], "clip.mp4", { type: "video/mp4" })),
+        /Upload failed with HTTP 500/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

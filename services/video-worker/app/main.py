@@ -1343,19 +1343,29 @@ def intake(request: IntakeRequest) -> dict[str, Any]:
 
 @app.post("/api/intake/upload")
 async def intake_upload(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = _source_upload_suffix(file.filename)
-    target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
-    target_path = UPLOADS_DIR / target_name
-    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    _copy_source_upload(file, target_path)
     try:
-        duration_sec = ffprobe_duration(str(target_path))
+        suffix = _source_upload_suffix(file.filename)
+        target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
+        target_path = UPLOADS_DIR / target_name
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        _copy_source_upload(file, target_path)
+        try:
+            duration_sec = ffprobe_duration(str(target_path))
+        except Exception as exc:
+            try:
+                target_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise HTTPException(status_code=400, detail="Upload a valid source video file.") from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         try:
-            target_path.unlink(missing_ok=True)
+            if "target_path" in locals():
+                target_path.unlink(missing_ok=True)
         except Exception:
             pass
-        raise HTTPException(status_code=400, detail="Upload a valid source video file.") from exc
+        raise HTTPException(status_code=500, detail="Upload failed while processing the video.") from exc
     label = "Uploaded file"
     if duration_sec > 0:
         total = max(0, round(duration_sec))
@@ -2447,3 +2457,9 @@ def fix_status(job_id: str) -> dict[str, Any]:
 @app.exception_handler(HTTPException)
 def http_exception_handler(_, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
+
+
+@app.exception_handler(Exception)
+def unhandled_exception_handler(_, exc: Exception):
+    detail = str(exc).strip() or "Internal server error."
+    return JSONResponse(status_code=500, content={"error": detail})

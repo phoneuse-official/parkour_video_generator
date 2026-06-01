@@ -125,6 +125,25 @@ class IntakeUploadValidationTests(unittest.TestCase):
             self.assertIn("valid source video", response.json()["error"])
             self.assertEqual(list(uploads_dir.iterdir()), [])
 
+    def test_unhandled_upload_processing_error_returns_json_500(self) -> None:
+        client = TestClient(worker_main.app, client=("127.0.0.1", 50000), raise_server_exceptions=False)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            uploads_dir = Path(tmp_dir)
+            with (
+                mock.patch.object(worker_main, "UPLOADS_DIR", uploads_dir),
+                mock.patch.object(worker_main, "_copy_source_upload", side_effect=RuntimeError("disk write failed")),
+                mock.patch.object(worker_main, "ffprobe_duration", return_value=12.0) as ffprobe,
+            ):
+                response = client.post(
+                    "/api/intake/upload",
+                    files={"file": ("clip.mp4", b"fake mp4 bytes", "video/mp4")},
+                )
+
+            self.assertEqual(response.status_code, 500)
+            self.assertIn("Upload failed while processing the video", response.json()["error"])
+            self.assertEqual(list(uploads_dir.iterdir()), [])
+            ffprobe.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

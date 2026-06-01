@@ -24,6 +24,91 @@ function appendDownloadQuery(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}download=1`;
 }
 
+async function readResponseBody(res: Response): Promise<unknown> {
+  const text = await res.text().catch(() => "");
+  if (!text) {
+    return {};
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+function responseErrorMessage(body: unknown, status: number, fallbackPrefix: string): string {
+  if (typeof body === "object" && body !== null) {
+    const record = body as Record<string, unknown>;
+    for (const key of ["detail", "error", "message"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) {
+        return value;
+      }
+    }
+  }
+  if (typeof body === "string" && body.trim() && !body.trimStart().startsWith("<")) {
+    return body.trim();
+  }
+  return `${fallbackPrefix} with HTTP ${status}`;
+}
+
+class UploadRequestError extends Error {
+  status: number;
+  fallbackAllowed: boolean;
+
+  constructor(message: string, status: number, fallbackAllowed: boolean) {
+    super(message);
+    this.status = status;
+    this.fallbackAllowed = fallbackAllowed;
+  }
+}
+
+function hasReadableServerMessage(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) {
+    return false;
+  }
+  const record = body as Record<string, unknown>;
+  return ["error", "detail", "message"].some((key) => {
+    const value = record[key];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+}
+
+function allowsLocalUploadFallback(body: unknown, status: number, message: string): boolean {
+  if (status < 500 || hasReadableServerMessage(body)) {
+    return false;
+  }
+  return (
+    typeof body === "string" ||
+    message === "Internal Server Error" ||
+    message === `Upload failed with HTTP ${status}`
+  );
+}
+
+async function uploadFileTo(
+  path: string,
+  file: File,
+  headers?: HeadersInit,
+): Promise<unknown> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(path, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  const body = await readResponseBody(res);
+  if (!res.ok) {
+    const message = responseErrorMessage(body, res.status, "Upload failed");
+    throw new UploadRequestError(
+      message,
+      res.status,
+      allowsLocalUploadFallback(body, res.status, message),
+    );
+  }
+  return body;
+}
+
 export function buildVideoWorkerUrl(
   path: string,
   options: BuildVideoWorkerUrlOptions = {},
@@ -101,20 +186,18 @@ export const videoWorkerApi = {
       body: JSON.stringify({ value }),
     }),
   uploadVideo: async (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch(buildVideoWorkerUrl("/api/intake/upload"), {
-      method: "POST",
-      headers: workerProxyHeaders(),
-      body: form,
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(
-        body.detail || body.error || body.message || `HTTP ${res.status}`,
+    try {
+      return await uploadFileTo(
+        buildVideoWorkerUrl("/api/intake/upload"),
+        file,
+        workerProxyHeaders(),
       );
+    } catch (error) {
+      if (!(error instanceof UploadRequestError) || !error.fallbackAllowed) {
+        throw error;
+      }
+      return uploadFileTo("/api/local-upload", file);
     }
-    return body as unknown;
   },
   createJobs: (payload: unknown) =>
     request<{ jobs: VideoJob[] }>("/api/jobs", {
