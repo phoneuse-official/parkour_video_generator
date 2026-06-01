@@ -9,7 +9,7 @@
     "lint": "pnpm --filter @parkourforge/web lint",
     "typecheck": "pnpm --filter @parkourforge/web typecheck",
     "worker:dev": "cd services/video-worker && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${VIDEO_WORKER_PORT:-8789}",
-    "projectx:dev": "cd services/projectX && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8790",
+    "projectx:dev": "cd services/projectX && ../../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port ${PROJECTX_PORT:-8790}",
     "studio-worker:dev": "pnpm projectx:dev",
     "probe:backgrounds": "pnpm --filter @parkourforge/web exec node scripts/probe-backgrounds.mjs",
     "auto:produce": "pnpm --filter @parkourforge/web exec tsx scripts/auto-produce.ts",
