@@ -19,8 +19,8 @@ services/projectX/runtime
 vendor/replicate/.env
 vendor/codex-video/.env
 vendor/projectX/runtime
-vendor/media/backgrounds/*.mp4
 *.mp4
+!vendor/media/backgrounds/*.mp4
 *.mov
 *.wav
 *.mp3
