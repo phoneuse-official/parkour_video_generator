@@ -1,10 +1,52 @@
 import type { VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
 
-const VIDEO_WORKER_BASE =
+const DIRECT_VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
+const WORKER_PROXY_BASE = "/api/worker";
+
+type BuildVideoWorkerUrlOptions = {
+  isBrowser?: boolean;
+  publicBase?: string;
+  download?: boolean;
+};
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "");
+}
+
+function normalizePath(path: string): string {
+  return path.startsWith("/") ? path : `/${path}`;
+}
+
+function appendDownloadQuery(url: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}download=1`;
+}
+
+export function buildVideoWorkerUrl(
+  path: string,
+  options: BuildVideoWorkerUrlOptions = {},
+): string {
+  const isBrowser =
+    options.isBrowser ?? typeof window !== "undefined";
+  const normalizedPath = normalizePath(path);
+
+  if (isBrowser) {
+    const proxiedPath = normalizedPath.startsWith("/api/worker/")
+      ? normalizedPath.slice("/api/worker".length)
+      : normalizedPath.startsWith("/api/")
+        ? normalizedPath.slice("/api".length)
+        : normalizedPath;
+    const url = `${WORKER_PROXY_BASE}${proxiedPath}`;
+    return options.download ? appendDownloadQuery(url) : url;
+  }
+
+  const base = normalizeBaseUrl(options.publicBase ?? DIRECT_VIDEO_WORKER_BASE);
+  const url = `${base}${normalizedPath}`;
+  return options.download ? appendDownloadQuery(url) : url;
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${VIDEO_WORKER_BASE}${path}`, {
+  const res = await fetch(buildVideoWorkerUrl(path), {
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -21,7 +63,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export const videoWorkerApi = {
-  baseUrl: VIDEO_WORKER_BASE,
+  baseUrl: buildVideoWorkerUrl(""),
   health: () => request<{ ok: boolean }>("/api/health"),
   bootstrap: () => request<VideoWorkerBootstrap>("/api/bootstrap"),
   preflightRemix: (payload: unknown) =>
@@ -47,7 +89,7 @@ export const videoWorkerApi = {
   uploadVideo: async (file: File) => {
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`${VIDEO_WORKER_BASE}/api/intake/upload`, {
+    const res = await fetch(buildVideoWorkerUrl("/api/intake/upload"), {
       method: "POST",
       body: form,
     });
@@ -89,7 +131,9 @@ export const videoWorkerApi = {
       body: JSON.stringify({ segments }),
     }),
   fixUi: (jobId: string) =>
-    `${VIDEO_WORKER_BASE}/fix?job=${encodeURIComponent(jobId)}`,
+    `${normalizeBaseUrl(DIRECT_VIDEO_WORKER_BASE)}/fix?job=${encodeURIComponent(jobId)}`,
   downloadJob: (jobId: string) =>
-    `${VIDEO_WORKER_BASE}/api/jobs/${encodeURIComponent(jobId)}/download`,
+    buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
+      download: true,
+    }),
 };
