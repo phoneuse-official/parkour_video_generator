@@ -166,7 +166,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
   const preflightRequests: Array<Record<string, unknown>> = [];
   const jobRequests: Array<Record<string, unknown>> = [];
 
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -197,7 +197,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.route("**/api/intake", async (route) => {
+  await page.route("**/api/worker/intake", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -220,7 +220,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.route("**/api/remix/preflight", async (route) => {
+  await page.route("**/api/worker/remix/preflight", async (route) => {
     preflightRequests.push((await route.request().postDataJSON()) as Record<string, unknown>);
     await route.fulfill({
       contentType: "application/json",
@@ -240,7 +240,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.route("**/api/jobs", async (route) => {
+  await page.route("**/api/worker/jobs", async (route) => {
     const body = (await route.request().postDataJSON()) as Record<string, unknown>;
     jobRequests.push(body);
     await route.fulfill({
@@ -293,7 +293,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
 });
 
 test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -358,7 +358,7 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
 test("remix preflight failure stops queueing before worker jobs are created", async ({ page }) => {
   let jobRequests = 0;
 
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -389,7 +389,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.route("**/api/intake", async (route) => {
+  await page.route("**/api/worker/intake", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -408,7 +408,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.route("**/api/remix/preflight", async (route) => {
+  await page.route("**/api/worker/remix/preflight", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -427,7 +427,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.route("**/api/jobs", async (route) => {
+  await page.route("**/api/worker/jobs", async (route) => {
     jobRequests += 1;
     await route.fulfill({
       status: 500,
@@ -453,7 +453,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
 });
 
 test("remix failed jobs show readable recovery instead of raw traces", async ({ page }) => {
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({

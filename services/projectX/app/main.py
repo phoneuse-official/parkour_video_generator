@@ -4,6 +4,8 @@ import json
 import logging
 import math
 import os
+import hmac
+import ipaddress
 import re
 import sqlite3
 import subprocess
@@ -64,6 +66,7 @@ from .generated_visuals import GeneratedVisualError, generate_ai_scene_image
 from .render_pipeline import _estimate_scene_duration, build_audio_plan, render_mvp_video
 from .reference_video import ReferenceVideoError, run_reference_pipeline
 from .tenor_client import TenorError, download_tenor_asset
+from .url_safety import PublicUrlError, validate_public_http_url
 from .vectorengine_client import VectorEngineError
 from .vectorengine_client import chat_completion as vector_chat_completion
 from .script_critic import annotate_plan_with_viral_metadata, parse_director_script
@@ -77,6 +80,8 @@ SCRIPT_MODEL = "claude-sonnet-4-6"
 SCRIPT_FALLBACK_MODEL = "gemini-3.1-pro-preview"
 SCRIPT_COMPARE_MODEL = SUB2API_GEMINI_TEXT_MODEL
 UPLOAD_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm"}
+LOCAL_CORS_ORIGIN_REGEX = r"^https?://(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$"
+STUDIO_ACCESS_TOKEN_ENV_VARS = ("PROJECTX_API_TOKEN", "STUDIO_WORKER_TOKEN")
 
 logging.basicConfig(
     level=logging.INFO,
@@ -1085,10 +1090,59 @@ def _build_scene_asset_query(topic: str, scene: dict[str, Any]) -> str:
     return query
 
 
+def _configured_studio_access_token() -> str:
+    for env_name in STUDIO_ACCESS_TOKEN_ENV_VARS:
+        token = os.getenv(env_name, "").strip()
+        if token:
+            return token
+    return ""
+
+
+def _is_loopback_client_host(host: str | None) -> bool:
+    if not host:
+        return False
+    normalized = host.strip()
+    if normalized.lower() == "localhost":
+        return True
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    ipv4_mapped = getattr(address, "ipv4_mapped", None)
+    return bool(ipv4_mapped and ipv4_mapped.is_loopback)
+
+
+def _has_valid_studio_access_token(header_token: str | None, authorization: str | None) -> bool:
+    configured_token = _configured_studio_access_token()
+    if not configured_token:
+        return False
+    candidates: list[str] = []
+    if header_token:
+        candidates.append(header_token.strip())
+    if authorization and authorization.lower().startswith("bearer "):
+        candidates.append(authorization[7:].strip())
+    return any(candidate and hmac.compare_digest(candidate, configured_token) for candidate in candidates)
+
+
+def _studio_access_denial_reason(client_host: str | None, header_token: str | None, authorization: str | None) -> str | None:
+    if _is_loopback_client_host(client_host):
+        return None
+    if _has_valid_studio_access_token(header_token, authorization):
+        return None
+    if _configured_studio_access_token():
+        return "Remote Studio worker access requires a valid token."
+    return "Remote Studio worker access is disabled unless PROJECTX_API_TOKEN or STUDIO_WORKER_TOKEN is set."
+
+
 app = FastAPI(title="ParkourForge Studio Worker")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[],
+    allow_origin_regex=LOCAL_CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -1099,6 +1153,19 @@ RENDER_WORKER_STARTED = False
 RENDER_WORKER_LOCK = threading.Lock()
 AUTO_SOURCE_WORKER_STARTED = False
 AUTO_SOURCE_WORKER_LOCK = threading.Lock()
+
+
+@app.middleware("http")
+async def studio_access_middleware(request: Request, call_next):
+    client_host = request.client.host if request.client else None
+    denial_reason = _studio_access_denial_reason(
+        client_host,
+        request.headers.get("x-projectx-token"),
+        request.headers.get("authorization"),
+    )
+    if denial_reason:
+        return JSONResponse({"detail": denial_reason}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -1681,9 +1748,10 @@ def upload_file(filename: str):
 
 @app.post("/api/page/capture")
 def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
-    url = request.url.strip()
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="Provide a full http(s) URL.")
+    try:
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     device = "iPhone 13" if request.device == "mobile" else "Desktop Chrome"
     try:
         capture_path = capture_page_screenshot(url=url, device=device)
@@ -1702,9 +1770,10 @@ def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
 
 @app.post("/api/page/clip")
 def page_clip(request: PageCaptureRequest) -> dict[str, Any]:
-    url = request.url.strip()
-    if not url.startswith(("http://", "https://")):
-        raise HTTPException(status_code=400, detail="Provide a full http(s) URL.")
+    try:
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     device = "iPhone 13" if request.device == "mobile" else "Desktop Chrome"
     try:
         capture_path, clip_path = capture_page_clip(url=url, device=device)
@@ -1757,7 +1826,10 @@ def asset_search(request: AssetSearchRequest) -> dict[str, Any]:
 
 @app.post("/api/assets/import-url")
 def import_url_asset(request: ImportUrlRequest) -> dict[str, Any]:
-    url = request.url.strip()
+    try:
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if request.mode == "clip" and (
         "giphy.com/media/" in url
         or "tenor.com/" in url

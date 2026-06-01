@@ -1,4 +1,6 @@
 import { access, mkdir, writeFile } from "node:fs/promises";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import path from "node:path";
 
 const DEFAULT_USER_AGENT =
@@ -6,6 +8,7 @@ const DEFAULT_USER_AGENT =
   "(KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 const DEFAULT_MAX_BYTES = 8_000_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
+const MAX_REDIRECTS = 5;
 
 export type DownloadedMedia = {
   bytes: Buffer;
@@ -89,6 +92,109 @@ function isHttpUrl(url: string): boolean {
   }
 }
 
+function normalizedHostname(hostname: string): string {
+  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+export function isPublicIpAddress(address: string): boolean {
+  const normalized = normalizedHostname(address);
+  if (isIP(normalized) === 4) {
+    const parts = normalized.split(".").map((part) => Number(part));
+    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
+      return false;
+    }
+    const [a, b] = parts;
+    return !(
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a === 169 && b === 254 ||
+      a === 172 && b >= 16 && b <= 31 ||
+      a === 192 && b === 168 ||
+      a === 100 && b >= 64 && b <= 127 ||
+      a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2) ||
+      a === 198 && (b === 18 || b === 19 || (b === 51 && parts[2] === 100)) ||
+      a === 203 && b === 0 && parts[2] === 113 ||
+      a >= 224
+    );
+  }
+  if (isIP(normalized) === 6) {
+    const lower = normalized.toLowerCase();
+    if (lower.startsWith("::ffff:")) {
+      return isPublicIpAddress(lower.slice("::ffff:".length));
+    }
+    return !(
+      lower === "::" ||
+      lower === "::1" ||
+      lower.startsWith("fc") ||
+      lower.startsWith("fd") ||
+      /^fe[89ab]/.test(lower) ||
+      lower.startsWith("2001:db8:")
+    );
+  }
+  return false;
+}
+
+async function publicHttpUrl(url: string): Promise<URL | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const hostname = normalizedHostname(parsed.hostname);
+  if (
+    hostname === "localhost" ||
+    hostname === "localhost.localdomain" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local")
+  ) {
+    return null;
+  }
+  if (isIP(hostname)) {
+    return isPublicIpAddress(hostname) ? parsed : null;
+  }
+  try {
+    const addresses = await lookup(hostname, { all: true });
+    if (addresses.length === 0 || addresses.some((item) => !isPublicIpAddress(item.address))) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return parsed;
+}
+
+async function fetchPublicHttpUrl(
+  url: string,
+  init: RequestInit,
+): Promise<Response | null> {
+  let currentUrl = url;
+  for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount += 1) {
+    const parsed = await publicHttpUrl(currentUrl);
+    if (!parsed) {
+      return null;
+    }
+    const response = await fetch(parsed, {
+      ...init,
+      redirect: "manual",
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) {
+      return response;
+    }
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location || redirectCount >= MAX_REDIRECTS) {
+      return null;
+    }
+    currentUrl = new URL(location, parsed).toString();
+  }
+  return null;
+}
+
 async function readResponseBufferWithLimit(
   response: Response,
   maxBytes: number,
@@ -147,20 +253,22 @@ export async function fetchMedia(
   );
 
   try {
-    const response = await fetch(url, {
+    const response = await fetchPublicHttpUrl(url, {
       headers: {
         Accept: options.accept ?? "video/mp4,image/gif,image/*,*/*;q=0.8",
         "User-Agent": DEFAULT_USER_AGENT,
       },
-      redirect: "follow",
       signal: controller.signal,
     });
+    if (!response) {
+      return null;
+    }
 
     if (!response.ok) {
       return null;
     }
 
-    const mimeType = inferMimeType(url, response.headers.get("content-type"));
+    const mimeType = inferMimeType(response.url || url, response.headers.get("content-type"));
     if (!mimeType) {
       return null;
     }

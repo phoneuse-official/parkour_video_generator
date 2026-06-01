@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import {
+  WORKER_PROXY_HEADER,
+  WORKER_PROXY_HEADER_VALUE,
+  workerProxyHeaders,
+} from "../lib/workerProxyAccess";
 import { buildVideoWorkerUrl } from "../lib/videoWorkerApi";
 
 describe("video worker API URLs", () => {
@@ -12,5 +17,11 @@ describe("video worker API URLs", () => {
     });
 
     assert.equal(url, "/api/worker/jobs/job_78c8a14a/download?download=1");
+  });
+
+  it("adds the local proxy header for worker fetch requests", () => {
+    const headers = workerProxyHeaders();
+
+    assert.equal(headers.get(WORKER_PROXY_HEADER), WORKER_PROXY_HEADER_VALUE);
   });
 });

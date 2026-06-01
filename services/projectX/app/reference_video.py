@@ -49,6 +49,7 @@ from .media_plan import resolve_asset_path
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .reference_content_extract import ReferenceContentExtractError, extract_content_layer_sample
 from .script_critic import annotate_plan_with_viral_metadata
+from .url_safety import PublicUrlError, open_public_url, validate_public_http_url
 from .vectorengine_client import VectorEngineError, detect_source_box
 
 
@@ -509,11 +510,13 @@ def _reference_tts_text(text: str) -> str:
 
 def _product_site_context(ad_brief: dict[str, Any]) -> str:
     product_url = str((ad_brief or {}).get("productUrl") or "").strip()
-    if not product_url.startswith(("http://", "https://")):
+    try:
+        safe_url = validate_public_http_url(product_url)
+    except PublicUrlError:
         return ""
     try:
-        request = Request(product_url, headers={"user-agent": INSTAGRAM_USER_AGENT})
-        with urlopen(request, timeout=20) as response:
+        request = Request(safe_url, headers={"user-agent": INSTAGRAM_USER_AGENT})
+        with open_public_url(request, timeout=20) as response:
             content_type = str(response.headers.get("Content-Type") or "")
             raw = response.read(300_000).decode("utf-8", errors="ignore")
         if "html" not in content_type.lower() and "<html" not in raw.lower():

@@ -1,5 +1,7 @@
 import type { VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
 
+import { workerProxyHeaders } from "@/lib/workerProxyAccess";
+
 const DIRECT_VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
 const WORKER_PROXY_BASE = "/api/worker";
@@ -46,12 +48,13 @@ export function buildVideoWorkerUrl(
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = workerProxyHeaders(options?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const res = await fetch(buildVideoWorkerUrl(path), {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
+    headers,
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -91,6 +94,7 @@ export const videoWorkerApi = {
     form.append("file", file);
     const res = await fetch(buildVideoWorkerUrl("/api/intake/upload"), {
       method: "POST",
+      headers: workerProxyHeaders(),
       body: form,
     });
     const body = await res.json().catch(() => ({}));

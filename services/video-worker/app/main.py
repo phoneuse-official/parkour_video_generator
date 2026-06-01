@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import hmac
 import importlib.util
+import ipaddress
 import os
 import re
 import shutil
@@ -60,6 +62,7 @@ from .media_library import ensure_media_library, list_media_library_assets, medi
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
 from .soft_ad_bridge import auto_source_soft_ad_editor_state, build_reference_soft_ad_editor_state, preflight_soft_ad_editor_state, render_soft_ad_scene_preview, render_soft_ad_tail_preview
+from .url_safety import PublicUrlError, validate_public_http_url
 
 
 PROJECT_MODES = [
@@ -81,6 +84,7 @@ SCRIPT_INPUT_OPTIONS = [
 ]
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
+LOCAL_CORS_ORIGIN_REGEX = r"^https?://(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$"
 
 
 class IntakeRequest(BaseModel):
@@ -628,15 +632,71 @@ def _sync_job_from_disk(row) -> None:
         threading.Thread(target=_build_editor_state_async, args=(job_id,), daemon=True).start()
 
 
+def _configured_remote_worker_token() -> str:
+    return os.getenv("CODEX_REMOTE_WORKER_TOKEN", "").strip()
+
+
+def _has_valid_remote_worker_token(token: str | None) -> bool:
+    expected = _configured_remote_worker_token()
+    if not expected:
+        return False
+    candidate = str(token or "").strip()
+    return bool(candidate and hmac.compare_digest(candidate, expected))
+
+
+def _is_loopback_client_host(host: str | None) -> bool:
+    if not host:
+        return False
+    normalized = host.strip()
+    if normalized.lower() == "localhost":
+        return True
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    ipv4_mapped = getattr(address, "ipv4_mapped", None)
+    return bool(ipv4_mapped and ipv4_mapped.is_loopback)
+
+
+def _video_worker_access_denial_reason(path: str, client_host: str | None, worker_token: str | None) -> str | None:
+    if _is_loopback_client_host(client_host):
+        return None
+    if path.startswith("/api/worker/"):
+        if _has_valid_remote_worker_token(worker_token):
+            return None
+        if _configured_remote_worker_token():
+            return "Remote worker API access requires a valid token."
+        return "Remote worker API is not configured."
+    return "Remote video worker access is limited to localhost."
+
+
 app = FastAPI(title="ParkourForge Worker")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[],
+    allow_origin_regex=LOCAL_CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def video_worker_access_middleware(request, call_next):
+    client_host = request.client.host if request.client else None
+    denial_reason = _video_worker_access_denial_reason(
+        request.url.path,
+        client_host,
+        request.headers.get("x-worker-token"),
+    )
+    if denial_reason:
+        return JSONResponse({"detail": denial_reason}, status_code=403)
+    return await call_next(request)
 
 
 @app.on_event("startup")
@@ -1574,7 +1634,11 @@ def job_video_preview(job_id: str, filename: str):
 @app.post("/api/page/capture")
 def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
     try:
-        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        capture_path = capture_page_screenshot(url=url, device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
     except PageCaptureError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
@@ -1588,8 +1652,12 @@ def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
 @app.post("/api/page/clip")
 def page_clip(request: PageCaptureRequest) -> dict[str, Any]:
     try:
-        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
-        clip_path = render_page_clip(source_url=request.url.strip())
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        capture_path = capture_page_screenshot(url=url, device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+        clip_path = render_page_clip(source_url=url)
     except PageCaptureError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
@@ -1640,10 +1708,9 @@ def _worker_state_path() -> Path:
 
 
 def _require_worker_token(token: str) -> None:
-    expected = os.getenv("CODEX_REMOTE_WORKER_TOKEN", "").strip()
-    if not expected:
+    if not _configured_remote_worker_token():
         raise HTTPException(status_code=503, detail="Remote worker API is not configured.")
-    if not token or token.strip() != expected:
+    if not _has_valid_remote_worker_token(token):
         raise HTTPException(status_code=401, detail="Invalid worker token.")
 
 
