@@ -18,7 +18,7 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
   await page.getByRole("tab", { name: /Remix Video/i }).click();
   await expect(page.getByRole("button", { name: /Upload MP4/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Fetch/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Load URL/i })).toBeVisible();
 });
 
 test("create can prefill from an idea", async ({ page }) => {
@@ -170,9 +170,8 @@ test("remix URL intake can queue a worker job with default character tracks", as
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -194,7 +193,6 @@ test("remix URL intake can queue a worker job with default character tracks", as
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
@@ -262,8 +260,6 @@ test("remix URL intake can queue a worker job with default character tracks", as
             sourceType: "video",
             sourceLabel: "Instagram video",
             sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
-            creditsCost: 22,
-            creditsRefunded: false,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -278,8 +274,10 @@ test("remix URL intake can queue a worker job with default character tracks", as
 
   await page.goto("/create");
   await page.getByRole("tab", { name: /Remix Video/i }).click();
-  await page.getByPlaceholder("Instagram URL or source URL").fill("https://www.instagram.com/p/DS-tWvXE8mn/");
-  await page.getByRole("button", { name: /^Fetch$/ }).click();
+  await page
+    .getByPlaceholder("Instagram reel, profile, or direct video URL")
+    .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
+  await page.getByRole("button", { name: /^Load URL$/ }).click();
 
   await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
   await page.getByLabel("Variants per source").fill("4");
@@ -299,7 +297,7 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [
           {
             id: "job_preview_test",
@@ -313,8 +311,6 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
             sourceType: "video",
             sourceLabel: "Uploaded file",
             sourceRef: "",
-            creditsCost: 22,
-            creditsRefunded: false,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -325,7 +321,6 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
             finalPath: "/tmp/job_preview_test.mp4",
           },
         ],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -347,7 +342,6 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
@@ -368,9 +362,8 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -392,7 +385,6 @@ test("remix preflight failure stops queueing before worker jobs are created", as
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
@@ -446,8 +438,10 @@ test("remix preflight failure stops queueing before worker jobs are created", as
 
   await page.goto("/create");
   await page.getByRole("tab", { name: /Remix Video/i }).click();
-  await page.getByPlaceholder("Instagram URL or source URL").fill("https://example.com/source.mp4");
-  await page.getByRole("button", { name: /^Fetch$/ }).click();
+  await page
+    .getByPlaceholder("Instagram reel, profile, or direct video URL")
+    .fill("https://example.com/source.mp4");
+  await page.getByRole("button", { name: /^Load URL$/ }).click();
   await expect(page.getByText("Uploaded source")).toBeVisible();
   await page.getByRole("button", { name: /Queue selected videos/i }).click();
 
@@ -463,7 +457,7 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [
           {
             id: "job_failed_trace",
@@ -478,8 +472,6 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
               "Traceback FileNotFoundError: [Errno 2] No such file or directory: '/Users/me/parkourforge/services/video-worker/final_qa_v4/output.mp4'",
             sourceType: "video",
             sourceLabel: "Uploaded file",
-            creditsCost: 22,
-            creditsRefunded: true,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -488,7 +480,6 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
             scriptInputMode: "remix",
           },
         ],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -510,7 +501,6 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });

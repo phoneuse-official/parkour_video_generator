@@ -52,6 +52,7 @@ class RemixPreflightTests(unittest.TestCase):
                 mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
             ):
@@ -81,6 +82,7 @@ class RemixPreflightTests(unittest.TestCase):
                 mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
             ):
@@ -88,6 +90,65 @@ class RemixPreflightTests(unittest.TestCase):
 
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["blockingIssues"], [])
+
+    def test_preflight_blocks_two_right_side_peter_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            bg = root / "background.mp4"
+            script = root / "run_proven_pipeline.py"
+            downloader = root / "download_instagram_reel.py"
+            env_file = root / ".env.local"
+            bg.write_bytes(b"fake")
+            script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            env_file.write_text(
+                "HEYTOKEN_API_BASE=https://root.example/v1\nHEYTOKEN_API_KEY=root-key\n",
+                encoding="utf-8",
+            )
+            request = valid_request()
+            request.selectedCharacterIds = ["peter_clean", "peter_kled"]
+
+            with (
+                mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
+                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
+                mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
+                mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(worker_main, "_local_asr_available", return_value=True),
+                mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
+            ):
+                payload = worker_main._remix_preflight_payload(request)
+
+        self.assertFalse(payload["ok"])
+        self.assertIn("one left character track and one Peter appearance", " ".join(payload["blockingIssues"]))
+
+    def test_preflight_blocks_queue_when_local_asr_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            bg = root / "background.mp4"
+            script = root / "run_proven_pipeline.py"
+            downloader = root / "download_instagram_reel.py"
+            env_file = root / ".env.local"
+            bg.write_bytes(b"fake")
+            script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            env_file.write_text(
+                "HEYTOKEN_API_BASE=https://root.example/v1\nHEYTOKEN_API_KEY=root-key\n",
+                encoding="utf-8",
+            )
+
+            with (
+                mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
+                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
+                mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
+                mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(worker_main, "_local_asr_available", return_value=False),
+                mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
+            ):
+                payload = worker_main._remix_preflight_payload(valid_request())
+
+        self.assertFalse(payload["ok"])
+        self.assertIn("Install video worker requirements", " ".join(payload["blockingIssues"]))
 
 
 if __name__ == "__main__":

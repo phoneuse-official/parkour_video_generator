@@ -288,15 +288,15 @@ function renderSegments() {
     div.innerHTML = `
       <span class="fix-segment-time">${escHtml(fmt(seg.start))} → ${escHtml(fmt(seg.end))}</span>
       <select class="fix-segment-type" data-idx="${i}">
-        <option value="">— 问题类型 —</option>
-        <option value="background_leak"   ${seg.issue_type==="background_leak"?"selected":""}>背景混入</option>
-        <option value="overtrimmed"       ${seg.issue_type==="overtrimmed"?"selected":""}>素材被过度裁剪</option>
-        <option value="subtitle_leak"     ${seg.issue_type==="subtitle_leak"?"selected":""}>字幕残留</option>
-        <option value="character_leak"    ${seg.issue_type==="character_leak"?"selected":""}>角色残留</option>
-        <option value="other"             ${seg.issue_type==="other"?"selected":""}>其他</option>
+        <option value="">Issue type</option>
+        <option value="background_leak"   ${seg.issue_type==="background_leak"?"selected":""}>Background leak</option>
+        <option value="overtrimmed"       ${seg.issue_type==="overtrimmed"?"selected":""}>Source over-trimmed</option>
+        <option value="subtitle_leak"     ${seg.issue_type==="subtitle_leak"?"selected":""}>Old subtitle remains</option>
+        <option value="character_leak"    ${seg.issue_type==="character_leak"?"selected":""}>Character remains</option>
+        <option value="other"             ${seg.issue_type==="other"?"selected":""}>Other issue</option>
       </select>
-      <button class="fix-segment-seek" data-idx="${i}" title="跳转到此处">▶</button>
-      <button class="fix-segment-del"  data-idx="${i}" title="删除">×</button>
+      <button class="fix-segment-seek" data-idx="${i}" title="Jump to this range">▶</button>
+      <button class="fix-segment-del"  data-idx="${i}" title="Delete range">×</button>
     `;
     div.querySelector(".fix-segment-type").addEventListener("change", e => {
       state.markedSegments[i].issue_type = e.target.value;
@@ -316,13 +316,13 @@ function updateSubmitBtn() {
 
 // Manual add button
 addBtn.addEventListener("click", () => {
-  const startStr = prompt("起始时间（秒）", "0");
+  const startStr = prompt("Start time in seconds", "0");
   if (startStr === null) return;
-  const endStr = prompt("结束时间（秒）", "3");
+  const endStr = prompt("End time in seconds", "3");
   if (endStr === null) return;
   const start = parseFloat(startStr);
   const end   = parseFloat(endStr);
-  if (isNaN(start) || isNaN(end) || end <= start) { alert("时间范围无效"); return; }
+  if (isNaN(start) || isNaN(end) || end <= start) { alert("Invalid time range."); return; }
   addSegment(parseFloat(start.toFixed(2)), parseFloat(end.toFixed(2)));
 });
 
@@ -340,7 +340,7 @@ submitBtn.addEventListener("click", async () => {
     enterProcessingMode({ status: "processing", progress: 0, segments: state.markedSegments.map(s => ({ ...s, status: "pending", issues_found: 0 })) });
     startPolling();
   } catch (e) {
-    alert("提交失败：" + e.message);
+    alert("Submit failed: " + e.message);
     submitBtn.disabled = false;
   }
 });
@@ -360,13 +360,13 @@ function renderStatusBody(fixState) {
   const progress = fixState.progress || 0;
 
   let html = `
-    <div class="fix-overall-progress">整体进度：${progress}%</div>
+    <div class="fix-overall-progress">Overall progress: ${progress}%</div>
     <div class="fix-progress-bar"><div class="fix-progress-fill" style="width:${progress}%"></div></div>
   `;
 
   segs.forEach((seg, i) => {
     const dotClass = seg.status === "done" ? "done" : seg.status === "auditing" ? "auditing" : seg.status === "failed" ? "failed" : "pending";
-    const label = seg.status === "done" ? `发现 ${seg.issues_found || 0} 个问题` : seg.status === "auditing" ? "分析中…" : seg.status === "failed" ? "失败" : "等待";
+    const label = seg.status === "done" ? `${seg.issues_found || 0} issue(s) found` : seg.status === "auditing" ? "Analyzing..." : seg.status === "failed" ? "Failed" : "Waiting";
     html += `
       <div class="fix-status-row">
         <div class="fix-status-dot ${escHtml(dotClass)}"></div>
@@ -377,18 +377,18 @@ function renderStatusBody(fixState) {
   });
 
   if (fixState.status === "completed") {
-    const note = fixState.note || `修复完成，共处理 ${fixState.issues_found || 0} 个问题`;
+    const note = fixState.note || `Repair complete. Processed ${fixState.issues_found || 0} issue(s).`;
     html += `
       <p style="margin-top:12px;color:#22cc66;font-size:13px;">✓ ${escHtml(note)}</p>
       <div class="fix-result-actions">
-        <a class="action-btn" href="${escHtml(fixState.fixed_video_url || `/api/jobs/${state.jobId}/download?download=1`)}" download>下载修复版本</a>
-        <button class="action-btn primary" id="batchFromFixedBtn" type="button">用此版本批量生成</button>
-        <button class="action-btn" id="reAnnotateBtn" type="button">重新标注</button>
+        <a class="action-btn" href="${escHtml(fixState.fixed_video_url || `/api/jobs/${state.jobId}/download?download=1`)}" download>Download repaired video</a>
+        <button class="action-btn primary" id="batchFromFixedBtn" type="button">Create variants from this version</button>
+        <button class="action-btn" id="reAnnotateBtn" type="button">Mark more ranges</button>
       </div>
     `;
   } else if (fixState.status === "failed") {
-    html += `<p style="margin-top:12px;color:#ff4444;font-size:13px;">✗ 修复失败：${escHtml(fixState.error || "未知错误")}</p>`;
-    html += `<div class="fix-result-actions"><button class="action-btn" id="retryFixBtn" type="button">重试</button></div>`;
+    html += `<p style="margin-top:12px;color:#ff4444;font-size:13px;">Repair failed: ${escHtml(fixState.error || "Unknown error")}</p>`;
+    html += `<div class="fix-result-actions"><button class="action-btn" id="retryFixBtn" type="button">Retry</button></div>`;
   }
 
   statusBody.innerHTML = html;
@@ -443,20 +443,20 @@ function startPolling() {
 
 // ── Batch from fixed ──────────────────────────────────────────────────────────
 async function openBatchFromFixed() {
-  const countStr = prompt("生成几个背景变体？（1-10）", "3");
+  const countStr = prompt("How many background variants? (1-10)", "3");
   if (!countStr) return;
   const count = parseInt(countStr, 10);
-  if (!count || count < 1 || count > 10) { alert("请输入 1-10 之间的数字"); return; }
+  if (!count || count < 1 || count > 10) { alert("Enter a number from 1 to 10."); return; }
   try {
     await api(`/api/jobs/${state.jobId}/batch-variants`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ count }),
     });
-    alert(`已创建 ${count} 个变体任务，返回主页查看进度。`);
+    alert(`Created ${count} variant job(s). Returning to the queue.`);
     location.href = "/";
   } catch (e) {
-    alert("创建失败：" + e.message);
+    alert("Create variants failed: " + e.message);
   }
 }
 

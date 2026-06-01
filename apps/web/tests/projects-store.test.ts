@@ -68,6 +68,20 @@ describe("draft project factory", () => {
 });
 
 describe("project storage", () => {
+  it("does not create a project from invalid JSON", async () => {
+    const route = await import(`../app/api/projects/route.ts?invalid=${Date.now()}`);
+    const response = await route.POST(
+      new Request("http://localhost/api/projects", {
+        method: "POST",
+        body: "{",
+      }),
+    );
+    const body = (await response.json()) as { error?: string };
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error, "Body must be JSON.");
+  });
+
   it("keeps local draft data out of the watched public asset tree", () => {
     assert.equal(path.basename(DEFAULT_PROJECTS_DIR), "projects");
     assert.equal(path.basename(path.dirname(DEFAULT_PROJECTS_DIR)), ".parkourforge");

@@ -17,12 +17,10 @@ export type VideoWorkerBootstrap = {
   user: unknown;
   jobs: unknown[];
   sourceVideos?: SourceVideo[];
-  transactions: unknown[];
   characters: unknown[];
   subtitleTemplates: unknown[];
   subtitlePositions: unknown[];
   projectModes: unknown[];
   videoStyles: unknown[];
   scriptInputOptions: unknown[];
-  creditPacks: unknown[];
 };

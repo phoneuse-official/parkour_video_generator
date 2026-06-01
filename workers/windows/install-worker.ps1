@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $Root
 
-Write-Host "CreatorForge Windows worker installer" -ForegroundColor Cyan
+Write-Host "ParkourForge Windows worker installer" -ForegroundColor Cyan
 Write-Host "Project: $Root"
 
 function Test-Cmd($Name) {
@@ -51,4 +51,3 @@ if (-not (Test-Path ".env.worker")) {
 
 Write-Host ""
 Write-Host "Done. Start with: workers\windows\start-worker.bat" -ForegroundColor Green
-

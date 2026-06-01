@@ -29,6 +29,17 @@ function parseRenderScope(searchParams: URLSearchParams): RenderOutputScope {
     : "production";
 }
 
+function contentDispositionAttachment(filename: string): string {
+  const safeFilename =
+    filename
+      .split(/\r?\n/)[0]
+      .replace(/[\r\n"]/g, "")
+      .replace(/[\\/]/g, "-")
+      .replace(/[^\x20-\x7E]/g, "")
+      .trim() || "download";
+  return `attachment; filename="${safeFilename}"`;
+}
+
 function fileStream(req: Request, filePath: string): ReadableStream<Uint8Array> {
   const nodeStream = createReadStream(filePath);
   return new ReadableStream<Uint8Array>({
@@ -127,7 +138,7 @@ export async function GET(req: Request) {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Content-Length": String(textStats.size),
-        "Content-Disposition": `attachment; filename="${textBaseName}.txt"`,
+        "Content-Disposition": contentDispositionAttachment(`${textBaseName}.txt`),
         "Cache-Control": "no-store",
       },
     });
@@ -159,7 +170,7 @@ export async function GET(req: Request) {
     headers: {
       "Content-Type": "video/mp4",
       "Content-Length": String(stats.size),
-      "Content-Disposition": `attachment; filename="${filename}"`,
+      "Content-Disposition": contentDispositionAttachment(filename),
       "Cache-Control": "no-store",
     },
   });

@@ -57,6 +57,12 @@ def count_raw_files(run_dir: Path) -> int:
     return sum(1 for _ in run_dir.rglob("*_raw.txt"))
 
 
+def export_video_path(run_dir: Path, filename: str) -> Path:
+    export_dir = run_dir / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    return export_dir / filename
+
+
 def main() -> int:
     args = parse_args()
     original = Path(args.original).resolve()
@@ -214,14 +220,15 @@ def main() -> int:
         )
     )
 
-    desktop_video = Path("/Users/jfg/Desktop") / f"{stem}_{tag}_auto_v3_boundary.mp4"
-    shutil.copy2(video_v3, desktop_video)
+    exported_video = export_video_path(run_dir, f"{stem}_{tag}_auto_v3_boundary.mp4")
+    shutil.copy2(video_v3, exported_video)
 
     targeted_payload = read_json(targeted_audit_v1)
     report = {
         "original": str(original),
         "run_dir": str(run_dir),
-        "desktop_video": str(desktop_video),
+        "exported_video": str(exported_video),
+        "desktop_video": str(exported_video),
         "steps": steps,
         "durations": {step["name"]: step["seconds"] for step in steps},
         "total_seconds": round(sum(float(step["seconds"]) for step in steps), 3),

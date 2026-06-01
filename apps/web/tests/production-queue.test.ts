@@ -6,6 +6,22 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 describe("Daily100 production queue", () => {
+  it("does not start production work when the POST body is invalid JSON", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+    const route = await import(`../app/api/production/daily100/route.ts?invalid=${Date.now()}`);
+
+    const response = await route.POST(
+      new Request("http://localhost/api/production/daily100", {
+        method: "POST",
+        body: "{",
+      }),
+    );
+    const body = (await response.json()) as { error?: string };
+
+    assert.equal(response.status, 400);
+    assert.equal(body.error, "Body must be JSON.");
+  });
+
   it("keeps the Production API available when sqlite is missing from the local Node runtime", async () => {
     process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
     const originalGetBuiltinModule = process.getBuiltinModule;

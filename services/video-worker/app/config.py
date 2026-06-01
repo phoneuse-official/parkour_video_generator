@@ -32,7 +32,7 @@ REPO_ROOT = ROOT_DIR.parents[1]
 APP_DIR = ROOT_DIR / "app"
 STATIC_DIR = ROOT_DIR / "static"
 SCRIPTS_DIR = ROOT_DIR / "scripts"
-PROJECTX_ROOT = Path(os.getenv("PROJECTX_ROOT_DIR", str(REPO_ROOT / "vendor" / "projectX")))
+PROJECTX_ROOT = Path(os.getenv("PROJECTX_ROOT_DIR", str(REPO_ROOT / "services" / "projectX")))
 VENDOR_DIR = REPO_ROOT / "vendor"
 RUNTIME_DIR = Path(os.getenv("VIDEO_WORKER_RUNTIME_DIR", str(ROOT_DIR / ".runtime")))
 UPLOADS_DIR = RUNTIME_DIR / "uploads"
@@ -52,7 +52,7 @@ RUN_PROVEN_PIPELINE = PROVEN_ROUTE_ROOT / "run_proven_pipeline.py"
 PROVEN_PLANNER_TEMPERATURE = 0.3
 PROVEN_REVIEWER_TEMPERATURE = 0.0
 PROVEN_DIRECTOR_MODE = "dual"
-PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 4.0, 0.5, 8.0)
+PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 1.0, 0.5, 8.0)
 PROVEN_DIRECTOR_CLIP_RADIUS_SEC = 0.9
 PROVEN_DIRECTOR_MAX_WORKERS = _env_int("PROVEN_DIRECTOR_MAX_WORKERS", 4, 1, 8)
 PROVEN_MAX_RISK_POINTS = _env_int("PROVEN_MAX_RISK_POINTS", 5, 0, 12)
@@ -141,6 +141,27 @@ CHARACTER_OPTIONS = [
         "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_hoodie_v1_transparent.png"),
         "description": "Brand hoodie Peter variant for the right track.",
     },
+    {
+        "id": "peter_interviewcoder",
+        "name": "InterviewCoder Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_interviewcoder_yellow_transparent.png"),
+        "description": "Yellow InterviewCoder shirt Peter for the right track.",
+    },
+    {
+        "id": "peter_levels_fyi",
+        "name": "levels.fyi Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_levels_fyi_hoodie_transparent.png"),
+        "description": "Black levels.fyi hoodie Peter for the right track.",
+    },
+    {
+        "id": "peter_kled",
+        "name": "KLED Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_kled_white_transparent.png"),
+        "description": "White KLED shirt Peter for the right track.",
+    },
 ]
 
 SUBTITLE_TEMPLATES = [
@@ -217,20 +238,13 @@ SUBTITLE_POSITIONS = [
     {"id": "none", "name": "No subtitles"},
 ]
 
-CREDIT_PACKS = [
-    {"id": "pack_120", "credits": 120, "bonus_credits": 0, "price_label": "$29"},
-    {"id": "pack_360", "credits": 360, "bonus_credits": 30, "price_label": "$79"},
-    {"id": "pack_1200", "credits": 1200, "bonus_credits": 180, "price_label": "$199"},
-]
-
 DEFAULT_USER = {
     "id": "demo_user_01",
     "name": "Maya Chen",
     "email": "maya@videocoding.ai",
     "tier": "CREATOR",
-    "credits": 999,
     "provider": "google",
     "billing_status": "ACTIVE",
-    "plan_name": "Creator Credit Wallet",
-    "renewal_label": "Top up anytime",
+    "plan_name": "Local Studio",
+    "renewal_label": "Single-machine v1",
 }

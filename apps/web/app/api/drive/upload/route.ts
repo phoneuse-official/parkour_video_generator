@@ -71,6 +71,10 @@ export async function POST(req: Request) {
     createdAt: new Date().toISOString(),
   });
 
+  if (upload.status === "disabled") {
+    return NextResponse.json({ upload });
+  }
+
   const driveMetadata =
     upload.status === "uploaded"
       ? {
@@ -97,6 +101,15 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (upload.status === "failed") {
+      return NextResponse.json(
+        {
+          upload,
+          metadataUpdateError: message,
+        },
+        { status: 502 },
+      );
+    }
     return NextResponse.json(
       {
         upload,

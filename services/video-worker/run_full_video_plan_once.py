@@ -188,14 +188,6 @@ def frames_to_segments_payload(frame_plan: dict[str, object], duration_sec: floa
 
 def choose_effective_sample_every(duration: float, requested_sample_every_sec: float) -> float:
     sample_every_sec = max(0.1, float(requested_sample_every_sec))
-    if sample_every_sec > 1.0:
-        return round(sample_every_sec, 3)
-    if duration >= 90.0:
-        return 2.0
-    if duration >= 55.0:
-        return 1.75
-    if duration >= 40.0:
-        return 1.5
     return round(sample_every_sec, 3)
 
 
@@ -611,6 +603,9 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
         right = rows[index + 1]
         if str(current.get("action") or "") != "keep_regions":
             continue
+        reviewer_passed = bool(current.get("reviewer_passed"))
+        if reviewer_passed and float(current.get("confidence") or 0.0) >= 90.0:
+            continue
         left_action = str(left.get("action") or "full_green")
         right_action = str(right.get("action") or "full_green")
         if left_action != "full_green" and right_action != "full_green":
@@ -623,8 +618,8 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
         generic_reason = reason_is_suspiciously_generic(current)
         reviewer_fallback = row_has_reviewer_fallback(current)
         isolated = left_action == "full_green" and right_action == "full_green"
-        transition_large_keep = width >= 0.8 and height >= 0.34 and (isolated or generic_reason)
-        weak_transition_keep = generic_reason and (isolated or left_action == "full_green" or right_action == "full_green")
+        transition_large_keep = width >= 0.8 and height >= 0.34 and isolated
+        weak_transition_keep = generic_reason and isolated
         reviewer_fallback_keep = reviewer_fallback and width >= 0.8 and height >= 0.34
         if not (transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
             continue

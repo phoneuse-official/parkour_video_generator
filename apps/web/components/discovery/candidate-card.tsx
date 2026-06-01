@@ -21,9 +21,13 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
     <article className="rounded-lg border border-border bg-background p-4">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="rounded bg-muted px-2 py-1 uppercase">{entry.candidate.platform}</span>
-        <span className="rounded bg-muted px-2 py-1">score {formatScore(entry.scores.compositeScore[companyId])}</span>
+        <span className="rounded bg-muted px-2 py-1">
+          Fit score {formatScore(entry.scores.compositeScore[companyId])}
+        </span>
         {entry.scores.materialGrade && (
-          <span className="rounded bg-muted px-2 py-1">grade {entry.scores.materialGrade}</span>
+          <span className="rounded bg-muted px-2 py-1">
+            Material grade {entry.scores.materialGrade}
+          </span>
         )}
       </div>
 

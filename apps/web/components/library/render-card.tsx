@@ -26,10 +26,12 @@ export function RenderCard({ render }: { render: LibraryRender }) {
 
   return (
     <>
-      <article className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
-        <div className="min-w-0">
+      <article className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="truncate text-sm font-semibold">{render.title}</h2>
+            <h2 className="min-w-0 max-w-full break-all text-sm font-semibold md:line-clamp-1">
+              {render.title}
+            </h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
               {render.engine}
             </span>
@@ -42,7 +44,7 @@ export function RenderCard({ render }: { render: LibraryRender }) {
               </span>
             )}
             {render.parentJobId && (
-              <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+              <span className="max-w-full break-all rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
                 parent {render.parentJobId}
               </span>
             )}
@@ -51,7 +53,7 @@ export function RenderCard({ render }: { render: LibraryRender }) {
             {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString()}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setPreviewOpen(true)}

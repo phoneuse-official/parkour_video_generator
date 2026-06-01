@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import html
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import uuid
 from pathlib import Path
@@ -27,12 +29,17 @@ from .config import (
     PROVEN_REVIEWER_TEMPERATURE,
     PROVEN_RUNNER,
     PROVEN_TIMELINE_CHUNK_SEC,
+    CODEX_VIDEO_ROOT,
     CODEX_ASR_PYTHON,
     CODEX_ASR_SCRIPT,
+    GENERATED_VISUALS_DIR,
+    PAGE_CLIPS_DIR,
     REFERENCE_CLIPS_DIR,
     REFERENCE_PRECISE_DIR,
     REFERENCE_TRANSCRIPTS_DIR,
     REFERENCE_VIDEOS_DIR,
+    RUNTIME_DIR,
+    UPLOADS_DIR,
     VECTORENGINE_API_KEY_FILE,
     VECTORENGINE_BASE_URL,
     load_secret,
@@ -50,6 +57,20 @@ INSTAGRAM_USER_AGENT = "Mozilla/5.0"
 ASR_PYTHON = CODEX_ASR_PYTHON
 ASR_SCRIPT = CODEX_ASR_SCRIPT
 REFERENCE_CONTENT_CACHE_VERSION = 3
+REFERENCE_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+REFERENCE_ASSET_ROOTS = (
+    UPLOADS_DIR,
+    REFERENCE_VIDEOS_DIR,
+    REFERENCE_CLIPS_DIR,
+    REFERENCE_PRECISE_DIR,
+    PAGE_CLIPS_DIR,
+    GENERATED_VISUALS_DIR,
+)
+REFERENCE_LOCAL_ROOTS = (
+    *REFERENCE_ASSET_ROOTS,
+    RUNTIME_DIR,
+    CODEX_VIDEO_ROOT,
+)
 
 
 class ReferenceVideoError(RuntimeError):
@@ -90,6 +111,86 @@ def _content_fingerprint(video_path: Path) -> str:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _validate_reference_video_path(path: Path, *, allowed_roots: tuple[Path, ...], source_label: str) -> Path:
+    resolved = path.expanduser().resolve()
+    if resolved.suffix.lower() not in REFERENCE_VIDEO_SUFFIXES:
+        raise ReferenceVideoError("Reference video must be an .mp4, .mov, .m4v, or .webm file.")
+    if not resolved.exists() or not resolved.is_file():
+        raise ReferenceVideoError(f"{source_label} is not available on disk.")
+    if not any(_is_relative_to(resolved, root) for root in allowed_roots):
+        raise ReferenceVideoError(f"{source_label} must be inside a project media directory.")
+    return resolved
+
+
+def _resolve_reference_asset_path(record: dict[str, Any]) -> Path | None:
+    errors: list[str] = []
+    url_record = dict(record)
+    url_record.pop("path", None)
+    source_path = resolve_asset_path(url_record)
+    if source_path:
+        try:
+            return _validate_reference_video_path(
+                source_path,
+                allowed_roots=REFERENCE_ASSET_ROOTS,
+                source_label="Selected reference video file",
+            )
+        except ReferenceVideoError as exc:
+            errors.append(str(exc))
+    direct_path = str(record.get("path") or "").strip()
+    if direct_path:
+        return _validate_reference_video_path(
+            Path(direct_path),
+            allowed_roots=REFERENCE_ASSET_ROOTS,
+            source_label="Selected reference video file",
+        )
+    if errors:
+        raise ReferenceVideoError(errors[0])
+    return None
+
+
+def _remote_host_addresses(hostname: str) -> list[ipaddress._BaseAddress]:
+    try:
+        return [ipaddress.ip_address(hostname.strip("[]"))]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ReferenceVideoError("Could not resolve remote reference host.") from exc
+    addresses: list[ipaddress._BaseAddress] = []
+    for info in infos:
+        try:
+            addresses.append(ipaddress.ip_address(str(info[4][0])))
+        except (IndexError, ValueError):
+            continue
+    if not addresses:
+        raise ReferenceVideoError("Could not resolve remote reference host.")
+    return addresses
+
+
+def _validate_remote_reference_url(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ReferenceVideoError("Remote reference URL must be a full http(s) video URL.")
+    suffix = Path(parsed.path).suffix.lower() or ".mp4"
+    if suffix not in REFERENCE_VIDEO_SUFFIXES:
+        raise ReferenceVideoError("Remote reference URL must point to an .mp4, .mov, .m4v, or .webm file.")
+    hostname = parsed.hostname.lower()
+    if hostname in {"localhost"} or hostname.endswith(".local"):
+        raise ReferenceVideoError("Remote reference URLs must point to a public internet host.")
+    if any(not address.is_global for address in _remote_host_addresses(hostname)):
+        raise ReferenceVideoError("Remote reference URLs must point to a public internet host.")
+    return suffix
 
 
 def _reference_cache_tag(video_path: Path) -> str:
@@ -155,14 +256,20 @@ def _download_url_to_path(url: str, target: Path) -> Path:
     return target
 
 
-def stage_reference_video(*, source_url: str = "", reference_asset_id: str = "", assets: list[dict[str, Any]] | None = None) -> tuple[Path, dict[str, Any]]:
+def stage_reference_video(
+    *,
+    source_url: str = "",
+    reference_asset_id: str = "",
+    assets: list[dict[str, Any]] | None = None,
+    allow_local_path: bool = False,
+) -> tuple[Path, dict[str, Any]]:
     REFERENCE_VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
     if reference_asset_id:
         record = next((item for item in (assets or []) if str(item.get("id") or "") == reference_asset_id), None)
         if not record:
             raise ReferenceVideoError("Selected reference video is missing from the asset library.")
-        source_path = resolve_asset_path(record)
-        if not source_path or not source_path.exists():
+        source_path = _resolve_reference_asset_path(record)
+        if not source_path:
             raise ReferenceVideoError("Selected reference video file is not available on disk.")
         return source_path, {
             "type": "upload",
@@ -180,6 +287,7 @@ def stage_reference_video(*, source_url: str = "", reference_asset_id: str = "",
         target = REFERENCE_VIDEOS_DIR / f"{shortcode}.mp4"
         if not target.exists() or target.stat().st_size <= 0:
             video_url = resolve_instagram_preview_url(shortcode)
+            _validate_remote_reference_url(video_url)
             _download_url_to_path(video_url, target)
         return target, {
             "type": "instagram",
@@ -187,16 +295,22 @@ def stage_reference_video(*, source_url: str = "", reference_asset_id: str = "",
             "shortcode": shortcode,
         }
 
-    path = Path(cleaned)
-    if path.exists() and path.is_file():
-        return path, {"type": "local-path", "sourceUrl": cleaned}
-
     if cleaned.startswith(("http://", "https://")):
-        parsed_url = urlparse(cleaned)
-        suffix = Path(parsed_url.path).suffix or ".mp4"
+        suffix = _validate_remote_reference_url(cleaned)
         target = REFERENCE_VIDEOS_DIR / f"reference_{uuid.uuid4().hex[:8]}{suffix}"
         _download_url_to_path(cleaned, target)
         return target, {"type": "remote-video", "sourceUrl": cleaned}
+
+    path = Path(cleaned).expanduser()
+    if path.exists() and path.is_file():
+        if not allow_local_path:
+            raise ReferenceVideoError("Local reference paths are only available to trusted local bridge jobs. Upload the video instead.")
+        source_path = _validate_reference_video_path(
+            path,
+            allowed_roots=REFERENCE_LOCAL_ROOTS,
+            source_label="Local reference video",
+        )
+        return source_path, {"type": "local-path", "sourceUrl": str(source_path)}
 
     raise ReferenceVideoError("Unsupported reference source. Use an Instagram reel URL or upload a video.")
 
@@ -2997,11 +3111,13 @@ def run_reference_pipeline(
     project_mode: str = "growth",
     ad_brief: dict[str, Any] | None = None,
     style_id: str = "educational",
+    allow_local_path: bool = False,
 ) -> dict[str, Any]:
     source_path, source_meta = stage_reference_video(
         source_url=source_url,
         reference_asset_id=reference_asset_id,
         assets=assets or [],
+        allow_local_path=allow_local_path,
     )
     transcript_payload, transcript_path = extract_reference_transcript(source_path)
     scenes = build_reference_scenes(transcript_payload)

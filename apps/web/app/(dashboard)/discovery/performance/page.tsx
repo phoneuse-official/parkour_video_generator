@@ -90,25 +90,58 @@ export default function PerformancePage() {
 
         <section className="rounded-lg border border-border bg-card p-5">
           <div className="grid gap-3 md:grid-cols-3">
-            <input className="rounded-lg border border-border bg-background px-3 py-2" placeholder="sourcePostId" value={draft.sourcePostId} onChange={(event) => setDraft({ ...draft, sourcePostId: event.target.value })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" placeholder="bridgePlanId" value={draft.bridgePlanId} onChange={(event) => setDraft({ ...draft, bridgePlanId: event.target.value })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" placeholder="variantId" value={draft.variantId} onChange={(event) => setDraft({ ...draft, variantId: event.target.value })} />
-            <select className="rounded-lg border border-border bg-background px-3 py-2" value={draft.companyId} onChange={(event) => setDraft({ ...draft, companyId: event.target.value as CompanyId })}>
-              <option value="interviewcoder">InterviewCoder</option>
-              <option value="cluely">Cluely</option>
-              <option value="luel">Luel</option>
-            </select>
-            <select className="rounded-lg border border-border bg-background px-3 py-2" value={draft.publishedTo} onChange={(event) => setDraft({ ...draft, publishedTo: event.target.value as VideoPerformance["publishedTo"] })}>
-              <option value="tiktok">TikTok</option>
-              <option value="instagram">Instagram</option>
-              <option value="youtube">YouTube</option>
-            </select>
-            <input className="rounded-lg border border-border bg-background px-3 py-2" placeholder="publishedUrl" value={draft.publishedUrl} onChange={(event) => setDraft({ ...draft, publishedUrl: event.target.value })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" type="date" value={draft.publishedAt.slice(0, 10)} onChange={(event) => setDraft({ ...draft, publishedAt: event.target.value })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" type="number" placeholder="views" value={draft.metrics.views} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, views: Number(event.target.value) } })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" type="number" placeholder="likes" value={draft.metrics.likes} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, likes: Number(event.target.value) } })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" type="number" placeholder="comments" value={draft.metrics.comments} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, comments: Number(event.target.value) } })} />
-            <input className="rounded-lg border border-border bg-background px-3 py-2" type="number" placeholder="shares" value={draft.metrics.shares} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, shares: Number(event.target.value) } })} />
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Source post
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" placeholder="Source post ID" value={draft.sourcePostId} onChange={(event) => setDraft({ ...draft, sourcePostId: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Bridge plan
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" placeholder="Bridge plan ID" value={draft.bridgePlanId} onChange={(event) => setDraft({ ...draft, bridgePlanId: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Variant
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" placeholder="Variant ID" value={draft.variantId} onChange={(event) => setDraft({ ...draft, variantId: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Brand
+              <select className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" value={draft.companyId} onChange={(event) => setDraft({ ...draft, companyId: event.target.value as CompanyId })}>
+                <option value="interviewcoder">InterviewCoder</option>
+                <option value="cluely">Cluely</option>
+                <option value="luel">Luel</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Platform
+              <select className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" value={draft.publishedTo} onChange={(event) => setDraft({ ...draft, publishedTo: event.target.value as VideoPerformance["publishedTo"] })}>
+                <option value="tiktok">TikTok</option>
+                <option value="instagram">Instagram</option>
+                <option value="youtube">YouTube</option>
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Published URL
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" placeholder="https://..." value={draft.publishedUrl} onChange={(event) => setDraft({ ...draft, publishedUrl: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Published date
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" type="date" value={draft.publishedAt.slice(0, 10)} onChange={(event) => setDraft({ ...draft, publishedAt: event.target.value })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Views
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" type="number" value={draft.metrics.views} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, views: Number(event.target.value) } })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Likes
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" type="number" value={draft.metrics.likes} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, likes: Number(event.target.value) } })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Comments
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" type="number" value={draft.metrics.comments} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, comments: Number(event.target.value) } })} />
+            </label>
+            <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              Shares
+              <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" type="number" value={draft.metrics.shares} onChange={(event) => setDraft({ ...draft, metrics: { ...draft.metrics, shares: Number(event.target.value) } })} />
+            </label>
           </div>
           <div className="mt-4 flex items-center gap-3">
             <button className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500" onClick={() => void save()}>
@@ -118,8 +151,8 @@ export default function PerformancePage() {
           </div>
         </section>
 
-        <section className="overflow-hidden rounded-lg border border-border bg-card">
-          <table className="w-full text-left text-sm">
+        <section className="overflow-x-auto rounded-lg border border-border bg-card">
+          <table className="min-w-[640px] w-full text-left text-sm">
             <thead className="bg-background text-xs uppercase text-muted-foreground">
               <tr>
                 <th className="p-3">Source</th>

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+
+describe("render file route", () => {
+  it("sanitizes download filenames read from render metadata", async () => {
+    const generatedDir = await mkdtemp(path.join(tmpdir(), "parkourforge-render-file-"));
+    const originalGeneratedDir = process.env.GENERATED_DIR;
+    process.env.GENERATED_DIR = generatedDir;
+
+    try {
+      const { getGeneratedRenderPath, getGeneratedRenderPostTextPath } = await import(
+        `../lib/generatedPaths.ts?renderFile=${Date.now()}`
+      );
+      const variantId = "malicious-name";
+      const videoPath = getGeneratedRenderPath("interviewcoder", variantId);
+      const textPath = getGeneratedRenderPostTextPath("interviewcoder", variantId);
+      await mkdir(path.dirname(videoPath), { recursive: true });
+      await writeFile(videoPath, Buffer.from("fake mp4"));
+      await writeFile(
+        textPath,
+        [
+          "TITLE:",
+          "Header safety test",
+          "",
+          "VIDEO:",
+          "bad\"",
+          "X-Injected: yes.mp4",
+          "",
+          "RENDERED AT:",
+          "2026-06-01T00:00:00.000Z",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      const route = await import(`../app/api/render/file/route.ts?renderFile=${Date.now()}`);
+      const response = await route.GET(
+        new Request(
+          `http://localhost/api/render/file?companyId=interviewcoder&variantId=${variantId}`,
+        ),
+      );
+
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "video/mp4");
+      const disposition = response.headers.get("content-disposition") ?? "";
+      assert.match(disposition, /^attachment; filename="/);
+      assert.doesNotMatch(disposition, /[\r\n]/);
+      assert.doesNotMatch(disposition, /X-Injected/);
+      const filename = disposition.replace(/^attachment; filename="/, "").replace(/"$/, "");
+      assert.doesNotMatch(filename, /"/);
+    } finally {
+      if (originalGeneratedDir === undefined) {
+        delete process.env.GENERATED_DIR;
+      } else {
+        process.env.GENERATED_DIR = originalGeneratedDir;
+      }
+    }
+  });
+});

@@ -19,14 +19,12 @@ export default function DashboardLayout({
         name: "Creator",
         email: "creator@parkourforge.local",
         tier: "CREATOR",
-        credits: 999,
         provider: "local",
         billingStatus: "ACTIVE",
         planName: "Local Studio",
         renewalLabel: "Single-machine v1",
       },
       jobs: [],
-      transactions: [],
       characters: [
         {
           id: "stewie_clean",
@@ -67,11 +65,6 @@ export default function DashboardLayout({
         { id: "script", label: "Script" },
         { id: "reference", label: "Reference" },
       ],
-      creditPacks: [
-        { id: "pack_120", credits: 120, bonus: 0, price: "$29", priceValue: 29 },
-        { id: "pack_360", credits: 360, bonus: 30, price: "$79", priceValue: 79, popular: true },
-        { id: "pack_1200", credits: 1200, bonus: 180, price: "$199", priceValue: 199 },
-      ],
       folders: [],
       completedTasks: [],
     });
@@ -98,7 +91,7 @@ export default function DashboardLayout({
       <main
         className={cn(
           "transition-all duration-300 min-h-screen",
-          sidebarCollapsed ? "ml-[64px]" : "ml-[220px]",
+          sidebarCollapsed ? "ml-[64px]" : "ml-[64px] md:ml-[220px]",
         )}
       >
         {children}

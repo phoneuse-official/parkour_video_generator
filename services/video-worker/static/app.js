@@ -1,7 +1,6 @@
 const state = {
   user: null,
   jobs: [],
-  transactions: [],
   sourceVideos: [],
   sourceInput: "",
   inputType: null,
@@ -22,7 +21,6 @@ const state = {
   projectModes: [],
   videoStyles: [],
   scriptInputOptions: [],
-  creditPacks: [],
   artifactMap: {},
   sourceVisibleCount: 12,
   queueVisibleCount: 5,
@@ -34,8 +32,11 @@ const state = {
   editorDirty: false,
 };
 
+const STORAGE_KEY = "parkourforge-worker-state";
+const LEGACY_STORAGE_KEY = "codex-video-state";
+
 const els = {
-  walletCard: document.getElementById("walletCard"),
+  workspaceCard: document.getElementById("workspaceCard"),
   intakeForm: document.getElementById("intakeForm"),
   sourceInput: document.getElementById("sourceInput"),
   uploadInput: document.getElementById("uploadInput"),
@@ -139,7 +140,7 @@ function jobElapsedLabel(job) {
 
 function saveLocalState() {
   localStorage.setItem(
-    "codex-video-state",
+    STORAGE_KEY,
     JSON.stringify({
       projectMode: state.projectMode,
       videoStyleId: state.videoStyleId,
@@ -161,7 +162,7 @@ function saveLocalState() {
 
 function restoreLocalState() {
   try {
-    const raw = localStorage.getItem("codex-video-state");
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return;
     const parsed = JSON.parse(raw);
     state.projectMode = parsed.projectMode || state.projectMode;
@@ -614,19 +615,19 @@ function renderEditorPanel() {
   renderEditorScenes();
 }
 
-function renderWallet() {
+function renderWorkspaceStatus() {
   if (!state.user) {
-    els.walletCard.innerHTML = "";
+    els.workspaceCard.innerHTML = "";
     return;
   }
   const queued = state.jobs.filter((job) => job.status === "QUEUED").length;
   const processing = state.jobs.filter((job) => job.status === "PROCESSING").length;
   const failed = state.jobs.filter((job) => job.status === "FAILED").length;
-  els.walletCard.innerHTML = `
+  els.workspaceCard.innerHTML = `
     <p class="eyebrow">Workspace</p>
     <h2>${state.jobs.length} tracked runs</h2>
     <p class="subtle">${processing} processing · ${queued} queued · ${failed} failed</p>
-    <p class="subtle">${escapeHtml(state.user.credits)} credits · ${escapeHtml(state.user.planName)}</p>
+    <p class="subtle">${escapeHtml(state.user.planName)}</p>
   `;
 }
 
@@ -909,8 +910,8 @@ function renderJobs() {
         actionSpecs.push({ key: "download", label: "Download", className: "action-btn" });
       }
       if (job.projectMode === "growth" && !isVariant) {
-        actionSpecs.push({ key: "fix", label: "Fix", className: "action-btn" });
-        actionSpecs.push({ key: "batch", label: "批量生成", className: "action-btn primary" });
+        actionSpecs.push({ key: "fix", label: "Fix segments", className: "action-btn" });
+        actionSpecs.push({ key: "batch", label: "Create variants", className: "action-btn primary" });
       }
     }
     if (job.status === "FAILED") {
@@ -949,7 +950,7 @@ function renderJobs() {
       </div>
       <div class="job-details ${expanded ? "" : "hidden"}">
         <p class="job-path"><span>Output</span><code>${escapeHtml(job.outputLabel || "")}</code></p>
-        ${job.parentJobId ? `<p class="job-path"><span>来源</span><code>变体 #${job.variantIndex ?? ""} · 原始 job: ${escapeHtml(job.parentJobId)}</code></p>` : ""}
+        ${job.parentJobId ? `<p class="job-path"><span>Source</span><code>Variant #${job.variantIndex ?? ""} · Parent job: ${escapeHtml(job.parentJobId)}</code></p>` : ""}
         ${job.originalPath ? `<p class="job-path"><span>Original</span><code>${escapeHtml(job.originalPath)}</code></p>` : ""}
         ${job.workDir ? `<p class="job-path"><span>Work dir</span><code>${escapeHtml(job.workDir)}</code></p>` : ""}
         ${job.finalPath ? `<p class="job-path"><span>Final</span><code>${escapeHtml(job.finalPath)}</code></p>` : ""}
@@ -1005,8 +1006,8 @@ function renderWorkspaceNotes() {
   const selected = state.sourceVideos.filter((item) => item.selected).length;
   const notes = [
     {
-      title: "Mode",
-      detail: `${state.projectMode}`,
+      title: "Output mode",
+      detail: state.projectMode === "ad" ? "Soft Ad" : "Growth",
     },
     {
       title: "Selection",
@@ -1033,12 +1034,6 @@ function renderWorkspaceNotes() {
       });
     }
   }
-  state.transactions.slice(0, 4).forEach((txn) => {
-    notes.push({
-      title: txn.label,
-      detail: `${txn.creditsDelta > 0 ? "+" : ""}${txn.creditsDelta} · ${txn.createdAt}`,
-    });
-  });
   els.packsList.innerHTML = notes
     .map(
       (note) => `
@@ -1089,29 +1084,29 @@ async function openBatchVariantsDialog(jobId) {
   overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;";
   overlay.innerHTML = `
     <div style="background:#1a1a1a;border:1px solid #333;border-radius:12px;padding:28px;width:320px;color:#fff;font-family:inherit;">
-      <h3 style="margin:0 0 20px;font-size:16px;">批量生成背景变体</h3>
+      <h3 style="margin:0 0 20px;font-size:16px;">Create background variants</h3>
       <label style="display:block;margin-bottom:12px;font-size:13px;color:#aaa;">
-        数量
+        Number of variants
         <input id="bv-count" type="number" min="1" max="100" value="3"
           style="display:block;width:100%;margin-top:6px;padding:8px 10px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#fff;font-size:14px;box-sizing:border-box;">
       </label>
       <label style="display:block;margin-bottom:12px;font-size:13px;color:#aaa;">
-        字幕样式
+        Subtitle style
         <select id="bv-template" style="display:block;width:100%;margin-top:6px;padding:8px 10px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#fff;font-size:14px;box-sizing:border-box;">
           ${templates.map((t) => `<option value="${t.id}"${t.id === defaultTemplate ? " selected" : ""}>${t.name}</option>`).join("")}
         </select>
       </label>
       <label style="display:block;margin-bottom:24px;font-size:13px;color:#aaa;">
-        字幕位置
+        Subtitle placement
         <select id="bv-position" style="display:block;width:100%;margin-top:6px;padding:8px 10px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#fff;font-size:14px;box-sizing:border-box;">
-          <option value="bottom"${defaultPosition === "bottom" ? " selected" : ""}>底部</option>
-          <option value="center"${defaultPosition === "center" ? " selected" : ""}>中间</option>
-          <option value="none"${defaultPosition === "none" ? " selected" : ""}>无字幕</option>
+          <option value="bottom"${defaultPosition === "bottom" ? " selected" : ""}>Bottom subtitles</option>
+          <option value="center"${defaultPosition === "center" ? " selected" : ""}>Center subtitles</option>
+          <option value="none"${defaultPosition === "none" ? " selected" : ""}>No subtitles</option>
         </select>
       </label>
       <div style="display:flex;gap:10px;justify-content:flex-end;">
-        <button id="bv-cancel" type="button" style="padding:8px 18px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#aaa;cursor:pointer;font-size:13px;">取消</button>
-        <button id="bv-confirm" type="button" style="padding:8px 18px;background:#0066ff;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">生成</button>
+        <button id="bv-cancel" type="button" style="padding:8px 18px;background:#2a2a2a;border:1px solid #444;border-radius:6px;color:#aaa;cursor:pointer;font-size:13px;">Cancel</button>
+        <button id="bv-confirm" type="button" style="padding:8px 18px;background:#0066ff;border:none;border-radius:6px;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Create</button>
       </div>
     </div>
   `;
@@ -1128,7 +1123,7 @@ async function openBatchVariantsDialog(jobId) {
       const subtitlePosition = overlay.querySelector("#bv-position").value;
       overlay.remove();
       if (!count || count < 1 || count > 100) {
-        alert("请输入 1 到 100 之间的数字。");
+        alert("Enter a number from 1 to 100.");
         resolve(null);
         return;
       }
@@ -1150,14 +1145,12 @@ async function loadBootstrap() {
   const payload = await request("/api/bootstrap");
   state.user = payload.user || null;
   state.jobs = payload.jobs || [];
-  state.transactions = payload.transactions || [];
   state.characters = payload.characters || [];
   state.subtitleTemplates = payload.subtitleTemplates || [];
   state.subtitlePositions = payload.subtitlePositions || [];
   state.projectModes = payload.projectModes || [];
   state.videoStyles = payload.videoStyles || [];
   state.scriptInputOptions = payload.scriptInputOptions || [];
-  state.creditPacks = payload.creditPacks || [];
   if (state.activeEditorJobId && !state.jobs.some((job) => job.id === state.activeEditorJobId)) {
     state.activeEditorJobId = null;
     state.editorState = null;
@@ -1174,7 +1167,7 @@ async function loadBootstrap() {
     state.scriptInputMode = state.scriptInputOptions[0].id;
   }
 
-  renderWallet();
+  renderWorkspaceStatus();
   renderPanels();
   renderProjectModes();
   renderVideoStyles();

@@ -17,8 +17,8 @@ const backgrounds = [
 
 export default function SettingsPage() {
   return (
-    <main className="min-h-screen p-6">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6">
+    <main className="min-h-screen p-4 sm:p-6">
+      <div className="mx-auto flex min-w-0 max-w-7xl flex-col gap-6">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white">
             <Settings className="h-4 w-4" />
@@ -34,26 +34,26 @@ export default function SettingsPage() {
         <ServiceHealth />
         <ProviderStatus />
 
-        <section className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-lg border border-border bg-card p-5">
+        <section className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
             <h2 className="text-base font-semibold">Local paths</h2>
             <div className="mt-4 grid gap-3">
               {localPaths.map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-background p-3">
                   <div className="text-xs text-muted-foreground">{label}</div>
-                  <div className="mt-1 break-words text-sm font-semibold">{value}</div>
+                  <div className="mt-1 break-all text-sm font-semibold">{value}</div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-5">
+          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
             <h2 className="text-base font-semibold">Backgrounds</h2>
             <div className="mt-4 grid gap-3">
               {backgrounds.map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-background p-3">
                   <div className="text-xs text-muted-foreground">{label}</div>
-                  <div className="mt-1 break-words text-sm font-semibold">{value}</div>
+                  <div className="mt-1 break-all text-sm font-semibold">{value}</div>
                 </div>
               ))}
             </div>

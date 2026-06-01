@@ -4,31 +4,11 @@ export interface User {
   name: string;
   email: string;
   tier: "FREE" | "CREATOR" | "PRO" | "TEAM";
-  credits: number;
   avatarUrl?: string;
   provider: string;
   billingStatus: "ACTIVE" | "INACTIVE" | "TRIAL";
   planName: string;
   renewalLabel?: string;
-}
-
-// ─── Credits & Transactions ───
-export interface Transaction {
-  id: string;
-  kind: "topup" | "debit" | "refund";
-  label: string;
-  creditsDelta: number;
-  amountLabel?: string;
-  createdAt: string;
-}
-
-export interface CreditPack {
-  id: string;
-  credits: number;
-  bonus: number;
-  price: string;
-  priceValue: number;
-  popular?: boolean;
 }
 
 // ─── Characters ───
@@ -91,8 +71,6 @@ export interface Job {
   previewUrl?: string;
   outputLabel?: string;
   errorMessage?: string;
-  creditsCost: number;
-  creditsRefunded: boolean;
   selectedCharacterIds: string[];
   subtitleTemplateId: string;
   subtitlePosition: "bottom" | "center" | "none";
@@ -261,14 +239,12 @@ export interface CompletedTask {
 export interface BootstrapData {
   user: User;
   jobs: Job[];
-  transactions: Transaction[];
   characters: Character[];
   subtitleTemplates: SubtitleTemplate[];
   subtitlePositions: string[];
   projectModes: { id: ProjectMode; label: string }[];
   videoStyles: { id: string; label: string }[];
   scriptInputOptions: { id: ScriptInputMode; label: string }[];
-  creditPacks: CreditPack[];
   folders: ProjectFolder[];
   completedTasks: CompletedTask[];
 }

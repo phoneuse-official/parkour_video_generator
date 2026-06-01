@@ -8,9 +8,51 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .config import GENERATED_VISUALS_DIR, PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR, REFERENCE_CLIPS_DIR, UPLOADS_DIR
+from .config import (
+    CODEX_VIDEO_ROOT,
+    GENERATED_VISUALS_DIR,
+    PAGE_CAPTURES_DIR,
+    PAGE_CLIPS_DIR,
+    REFERENCE_CLIPS_DIR,
+    REFERENCE_PRECISE_DIR,
+    REFERENCE_VIDEOS_DIR,
+    RUNTIME_DIR,
+    UPLOADS_DIR,
+)
 
 log = logging.getLogger("projectX.media_plan")
+MEDIA_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".mp4", ".mov", ".m4v", ".webm"}
+MEDIA_ASSET_ROOTS = (
+    UPLOADS_DIR,
+    PAGE_CAPTURES_DIR,
+    PAGE_CLIPS_DIR,
+    GENERATED_VISUALS_DIR,
+    REFERENCE_CLIPS_DIR,
+    REFERENCE_VIDEOS_DIR,
+    REFERENCE_PRECISE_DIR,
+    RUNTIME_DIR,
+    CODEX_VIDEO_ROOT,
+)
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _safe_media_asset_path(path: Path) -> Path | None:
+    resolved = path.expanduser().resolve()
+    if resolved.suffix.lower() not in MEDIA_ASSET_SUFFIXES:
+        return None
+    if not resolved.exists() or not resolved.is_file():
+        return None
+    if not any(_is_relative_to(resolved, root) for root in MEDIA_ASSET_ROOTS):
+        log.warning("Ignoring media asset path outside project media roots: %s", resolved)
+        return None
+    return resolved
 
 
 def _image_dimensions(path: Path) -> tuple[int, int] | None:
@@ -72,8 +114,8 @@ def _video_dimensions(path: Path) -> tuple[int, int] | None:
 def resolve_asset_path(asset: dict[str, Any]) -> Path | None:
     direct_path = str(asset.get("path") or "").strip()
     if direct_path:
-        path = Path(direct_path)
-        if path.exists():
+        path = _safe_media_asset_path(Path(direct_path))
+        if path:
             return path
     url = str(asset.get("url") or "")
     if url.startswith("http://") or url.startswith("https://"):
@@ -81,15 +123,15 @@ def resolve_asset_path(asset: dict[str, Any]) -> Path | None:
         if parsed.hostname in {"127.0.0.1", "localhost", "0.0.0.0"}:
             url = parsed.path
     if url.startswith("/api/uploads/"):
-        return UPLOADS_DIR / Path(url).name
+        return _safe_media_asset_path(UPLOADS_DIR / Path(url).name)
     if url.startswith("/api/page/captures/"):
-        return PAGE_CAPTURES_DIR / Path(url).name
+        return _safe_media_asset_path(PAGE_CAPTURES_DIR / Path(url).name)
     if url.startswith("/api/page/clips/"):
-        return PAGE_CLIPS_DIR / Path(url).name
+        return _safe_media_asset_path(PAGE_CLIPS_DIR / Path(url).name)
     if url.startswith("/api/generated-assets/"):
-        return GENERATED_VISUALS_DIR / Path(url).name
+        return _safe_media_asset_path(GENERATED_VISUALS_DIR / Path(url).name)
     if url.startswith("/api/reference/clips/"):
-        return REFERENCE_CLIPS_DIR / Path(url).name
+        return _safe_media_asset_path(REFERENCE_CLIPS_DIR / Path(url).name)
     return None
 
 

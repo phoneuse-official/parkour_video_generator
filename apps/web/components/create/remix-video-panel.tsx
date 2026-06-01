@@ -19,7 +19,6 @@ import { videoWorkerApi } from "@/lib/videoWorkerApi";
 import { useAppStore } from "@/stores/app-store";
 import type {
   Character,
-  CreditPack,
   Job,
   JobStatus,
   ProjectMode,
@@ -145,18 +144,6 @@ function normalizeSubtitleTemplate(raw: unknown): SubtitleTemplate {
   };
 }
 
-function normalizeCreditPack(raw: unknown): CreditPack {
-  const pack = asRecord(raw);
-  return {
-    id: stringValue(pack.id),
-    credits: numberValue(pack.credits),
-    bonus: numberValue(pack.bonus ?? pack.bonusCredits),
-    price: stringValue(pack.price ?? pack.priceLabel, "$0"),
-    priceValue: numberValue(pack.priceValue),
-    popular: Boolean(pack.popular),
-  };
-}
-
 function normalizeJob(raw: unknown): Job {
   const job = asRecord(raw);
   return {
@@ -176,8 +163,6 @@ function normalizeJob(raw: unknown): Job {
     previewUrl: optionalString(job.previewUrl),
     outputLabel: optionalString(job.outputLabel),
     errorMessage: optionalString(job.errorMessage),
-    creditsCost: numberValue(job.creditsCost),
-    creditsRefunded: Boolean(job.creditsRefunded),
     selectedCharacterIds: stringArray(job.selectedCharacterIds),
     subtitleTemplateId: stringValue(job.subtitleTemplateId, "signal-yellow"),
     subtitlePosition: subtitlePositionValue(job.subtitlePosition),
@@ -234,8 +219,23 @@ export function RemixVideoPanel() {
     () => jobs.filter((job) => job.status === "QUEUED" || job.status === "PROCESSING"),
     [jobs],
   );
+  const characterById = useMemo(
+    () => new Map(characters.map((character) => [character.id, character])),
+    [characters],
+  );
+  const leftCharacters = useMemo(
+    () => characters.filter((character) => character.slot === "left"),
+    [characters],
+  );
+  const peterCharacters = useMemo(
+    () => characters.filter((character) => character.slot === "right"),
+    [characters],
+  );
+  const selectedLeftCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "left") ?? "";
+  const selectedPeterCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? "";
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
+  const canQueue = selectedSourceCount > 0 && Boolean(selectedLeftCharacterId && selectedPeterCharacterId) && busy === null;
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -247,7 +247,6 @@ export function RemixVideoPanel() {
       setConfig({
         characters: normalizedCharacters,
         subtitleTemplates: arrayValue(data.subtitleTemplates).map(normalizeSubtitleTemplate),
-        creditPacks: arrayValue(data.creditPacks).map(normalizeCreditPack),
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");
@@ -264,6 +263,18 @@ export function RemixVideoPanel() {
       toast.error(error instanceof Error ? error.message : String(error));
     });
   }, [refreshBootstrap]);
+
+  useEffect(() => {
+    if (characters.length === 0) {
+      return;
+    }
+    const left = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "left") ?? leftCharacters[0]?.id ?? "";
+    const right = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? peterCharacters[0]?.id ?? "";
+    const next = [left, right].filter(Boolean);
+    if (next.length > 0 && next.join("|") !== selectedCharacterIds.join("|")) {
+      setSelectedCharacterIds(next);
+    }
+  }, [characterById, characters.length, leftCharacters, peterCharacters, selectedCharacterIds, setSelectedCharacterIds]);
 
   useEffect(() => {
     if (activeJobs.length === 0) {
@@ -329,15 +340,18 @@ export function RemixVideoPanel() {
   };
 
   const toggleCharacter = (characterId: string) => {
-    const current = selectedCharacterIds.includes(characterId)
-      ? selectedCharacterIds.filter((id) => id !== characterId)
-      : [...selectedCharacterIds, characterId].slice(-2);
-    setSelectedCharacterIds(current);
+    const character = characterById.get(characterId);
+    if (!character) {
+      return;
+    }
+    const left = character.slot === "left" ? characterId : selectedLeftCharacterId || leftCharacters[0]?.id || "";
+    const right = character.slot === "right" ? characterId : selectedPeterCharacterId || peterCharacters[0]?.id || "";
+    setSelectedCharacterIds([left, right].filter(Boolean));
   };
 
   const createJobs = async () => {
-    if (selectedVideoIds.size === 0 || selectedCharacterIds.length !== 2) {
-      toast.error("Select at least one source video and exactly two characters.");
+    if (selectedVideoIds.size === 0 || !selectedLeftCharacterId || !selectedPeterCharacterId) {
+      toast.error("Select at least one source video and one Peter appearance.");
       return;
     }
     setBusy("queue");
@@ -351,7 +365,7 @@ export function RemixVideoPanel() {
         }));
       const requestPayload = {
         sourceVideos: selected,
-        selectedCharacterIds,
+        selectedCharacterIds: [selectedLeftCharacterId, selectedPeterCharacterId],
         subtitleTemplateId,
         subtitlePosition,
         projectMode,
@@ -406,24 +420,24 @@ export function RemixVideoPanel() {
 
   return (
       <div className="flex flex-col gap-6">
-        <section className="grid gap-4 lg:grid-cols-[1fr_0.9fr]">
-          <div className="rounded-lg border border-border bg-card p-5">
-            <h2 className="mb-4 text-base font-semibold">Source Intake</h2>
-            <div className="flex gap-2">
+        <section className="grid min-w-0 gap-4 lg:grid-cols-[1fr_0.9fr]">
+          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
+            <h2 className="mb-4 text-base font-semibold">Source videos</h2>
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
               <input
                 className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                 value={sourceUrl}
                 onChange={(event) => setSourceUrl(event.target.value)}
-                placeholder="Instagram URL or source URL"
+                placeholder="Instagram reel, profile, or direct video URL"
               />
               <button
                 type="button"
                 onClick={parseUrl}
                 disabled={busy === "parse"}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
               >
                 <Link2 className="h-4 w-4" />
-                Fetch
+                Load URL
               </button>
             </div>
             <div className="mt-3">
@@ -478,24 +492,68 @@ export function RemixVideoPanel() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-5">
-            <h2 className="mb-4 text-base font-semibold">Render Setup</h2>
-            <div className="grid grid-cols-2 gap-3">
-              {characters.map((character) => (
-                <button
-                  key={character.id}
-                  type="button"
-                  onClick={() => toggleCharacter(character.id)}
-                  className={`rounded-lg border p-3 text-left text-sm transition ${
-                    selectedCharacterIds.includes(character.id)
-                      ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                      : "border-border bg-background hover:bg-muted"
-                  }`}
-                >
-                  <div className="font-medium">{character.label}</div>
-                  <div className="text-xs text-muted-foreground">{character.slot}</div>
-                </button>
-              ))}
+          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
+            <h2 className="mb-4 text-base font-semibold">Render settings</h2>
+            <div className="grid gap-4">
+              <div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                  Left track
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  {leftCharacters.map((character) => (
+                    <button
+                      key={character.id}
+                      type="button"
+                      onClick={() => toggleCharacter(character.id)}
+                      className={`rounded-lg border p-3 text-left text-sm transition ${
+                        selectedLeftCharacterId === character.id
+                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                          : "border-border bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {character.previewUrl ? (
+                        <div
+                          aria-hidden="true"
+                          className="mb-3 aspect-[3/4] max-h-32 rounded-md border border-border bg-muted bg-contain bg-center bg-no-repeat"
+                          style={{ backgroundImage: `url(${character.previewUrl})` }}
+                        />
+                      ) : null}
+                      <div className="font-medium">{character.label}</div>
+                      <div className="text-xs text-muted-foreground">{character.description}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                  Peter appearance
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {peterCharacters.map((character) => (
+                    <button
+                      key={character.id}
+                      type="button"
+                      onClick={() => toggleCharacter(character.id)}
+                      className={`rounded-lg border p-3 text-left text-sm transition ${
+                        selectedPeterCharacterId === character.id
+                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                          : "border-border bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {character.previewUrl ? (
+                        <div
+                          aria-hidden="true"
+                          className="mb-3 aspect-[3/4] max-h-36 rounded-md border border-border bg-muted bg-contain bg-center bg-no-repeat"
+                          style={{ backgroundImage: `url(${character.previewUrl})` }}
+                        />
+                      ) : null}
+                      <div className="font-medium">{character.label}</div>
+                      <div className="text-xs text-muted-foreground">{character.description}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
@@ -514,9 +572,9 @@ export function RemixVideoPanel() {
             </select>
 
             <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Mode
+              Output mode
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {(["growth", "ad"] as const).map((mode) => (
                 <button
                   key={mode}
@@ -531,18 +589,22 @@ export function RemixVideoPanel() {
                   {mode === "growth" ? "Growth" : "Soft Ad"}
                 </button>
               ))}
-              <select
-                className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                value={subtitlePosition}
-                onChange={(event) =>
-                  setSubtitlePosition(event.target.value as "bottom" | "center" | "none")
-                }
-              >
-                <option value="bottom">Bottom</option>
-                <option value="center">Center</option>
-                <option value="none">None</option>
-              </select>
             </div>
+
+            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+              Subtitle placement
+            </label>
+            <select
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+              value={subtitlePosition}
+              onChange={(event) =>
+                setSubtitlePosition(event.target.value as "bottom" | "center" | "none")
+              }
+            >
+              <option value="bottom">Bottom subtitles</option>
+              <option value="center">Center subtitles</option>
+              <option value="none">No subtitles</option>
+            </select>
 
             <label
               htmlFor="remix-variant-count"
@@ -618,12 +680,23 @@ export function RemixVideoPanel() {
                 <div className="font-semibold">
                   {preflightResult.ok ? "Remix setup ready" : "Remix setup needs attention"}
                 </div>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-                  {(preflightResult.ok
-                    ? preflightResult.checks.slice(0, 3).map((check) => check.message)
-                    : preflightResult.blockingIssues.slice(0, 3)
-                  ).map((message) => (
-                    <li key={message}>{message}</li>
+                <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                  {preflightResult.checks.map((check) => (
+                    <li key={check.id} className="flex gap-2">
+                      <span
+                        className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
+                          check.ok
+                            ? "border-green-500/40 text-green-300"
+                            : "border-amber-500/40 text-amber-300"
+                        }`}
+                      >
+                        {check.ok ? "OK" : "FIX"}
+                      </span>
+                      <span>
+                        <span className="font-medium text-foreground">{check.label}: </span>
+                        {check.message}
+                      </span>
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -632,7 +705,7 @@ export function RemixVideoPanel() {
             <button
               type="button"
               onClick={createJobs}
-              disabled={busy === "queue"}
+              disabled={!canQueue}
               className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
@@ -641,7 +714,7 @@ export function RemixVideoPanel() {
           </div>
         </section>
 
-        <section className="rounded-lg border border-border bg-card p-5">
+        <section className="min-w-0 rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold">Jobs</h2>
             <button
@@ -655,7 +728,7 @@ export function RemixVideoPanel() {
           </div>
           <div className="grid gap-3">
             {jobs.map((job) => (
-              <article key={job.id} className="rounded-lg border border-border bg-background p-4">
+              <article key={job.id} className="min-w-0 rounded-lg border border-border bg-background p-4">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
                     <div className="flex items-center gap-2">
@@ -741,33 +814,37 @@ export function RemixVideoPanel() {
                         Stop
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const count = Number(window.prompt("How many variants?", "3") || "0");
-                        if (count > 0) {
-                          void runJobAction("batch", () =>
-                            videoWorkerApi.batchVariants(job.id, {
-                              count,
-                              subtitleTemplateId,
-                              subtitlePosition,
-                              selectedCharacterIds,
-                            }),
-                          );
-                        }
-                      }}
-                      className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                    >
-                      More variants
-                    </button>
-                    <a
-                      href={videoWorkerApi.fixUi(job.id)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                    >
-                      Fix
-                    </a>
+                    {job.status === "COMPLETED" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const count = Number(window.prompt("How many new variants?", "3") || "0");
+                          if (count > 0) {
+                            void runJobAction("batch", () =>
+                              videoWorkerApi.batchVariants(job.id, {
+                                count,
+                                subtitleTemplateId,
+                                subtitlePosition,
+                                selectedCharacterIds,
+                              }),
+                            );
+                          }
+                        }}
+                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                      >
+                        Create variants
+                      </button>
+                    )}
+                    {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
+                      <a
+                        href={videoWorkerApi.fixUi(job.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                      >
+                        Fix segments
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => runJobAction("delete", () => videoWorkerApi.deleteJob(job.id))}

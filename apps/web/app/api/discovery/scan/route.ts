@@ -21,11 +21,28 @@ function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
   return providers.length > 0 ? providers : undefined;
 }
 
-export async function POST(req: Request) {
-  let body: { providers?: unknown; dryRun?: unknown; resetQueue?: unknown } = {};
+async function readOptionalJson(req: Request): Promise<{
+  body: { providers?: unknown; dryRun?: unknown; resetQueue?: unknown };
+  invalid: boolean;
+}> {
+  const text = await req.text();
+  if (text.trim() === "") {
+    return { body: {}, invalid: false };
+  }
   try {
-    body = (await req.json()) as typeof body;
+    return {
+      body: JSON.parse(text) as { providers?: unknown; dryRun?: unknown; resetQueue?: unknown },
+      invalid: false,
+    };
   } catch {
+    return { body: {}, invalid: true };
+  }
+}
+
+export async function POST(req: Request) {
+  const { body, invalid } = await readOptionalJson(req);
+  if (invalid) {
+    return NextResponse.json({ error: "Body must be valid JSON." }, { status: 400 });
   }
 
   try {

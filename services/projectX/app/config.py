@@ -32,7 +32,7 @@ PIPELINE_ROOT = Path(os.getenv("MINECRAFT_PIPELINE_ROOT", VENDOR_DIR / "Minecraf
 REPLICATE_ROOT = Path(os.getenv("REPLICATE_ROOT", VENDOR_DIR / "replicate"))
 PROVEN_PIPELINE_ROOT = Path(os.getenv("PROVEN_PIPELINE_ROOT", VENDOR_DIR / "proven-video"))
 PROVEN_RUNNER = PROVEN_PIPELINE_ROOT / "run_proven_pipeline.py"
-CODEX_VIDEO_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", ROOT_DIR.parent / "codex-video"))
+CODEX_VIDEO_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", ROOT_DIR.parent / "video-worker"))
 CODEX_ASR_PYTHON = Path(os.getenv("CODEX_ASR_PYTHON", CODEX_VIDEO_ROOT / ".venv-asr" / "bin" / "python"))
 CODEX_ASR_SCRIPT = Path(os.getenv("CODEX_ASR_SCRIPT", CODEX_VIDEO_ROOT / "run_extract_subtitles_asr.py"))
 LOCAL_BURN_SUBTITLES = APP_DIR / "subtitle_burner.py"
@@ -107,6 +107,36 @@ CHARACTERS = [
         "role": "authority",
         "description": "Peter in hoodie — right-track payoff voice.",
         "asset_path": os.getenv("PETER_HOODIE_ASSET_PATH", str(VENDOR_DIR / "media" / "images" / "IMG_0999-removebg-preview.png")),
+        "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
+    },
+    {
+        "id": "peter_interviewcoder",
+        "name": "InterviewCoder Peter",
+        "slot": "right",
+        "voice_id": "b1d36a18f8d84bd59dead30474cbe3d7",
+        "role": "authority",
+        "description": "Peter in the yellow InterviewCoder shirt.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_interviewcoder_yellow_transparent.png"),
+        "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
+    },
+    {
+        "id": "peter_levels_fyi",
+        "name": "levels.fyi Peter",
+        "slot": "right",
+        "voice_id": "b1d36a18f8d84bd59dead30474cbe3d7",
+        "role": "authority",
+        "description": "Peter in the black levels.fyi hoodie.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_levels_fyi_hoodie_transparent.png"),
+        "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
+    },
+    {
+        "id": "peter_kled",
+        "name": "KLED Peter",
+        "slot": "right",
+        "voice_id": "b1d36a18f8d84bd59dead30474cbe3d7",
+        "role": "authority",
+        "description": "Peter in the white KLED shirt.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_kled_white_transparent.png"),
         "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
     },
 ]

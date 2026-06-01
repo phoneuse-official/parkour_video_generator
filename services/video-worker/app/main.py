@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 import re
 import shutil
@@ -24,10 +25,10 @@ from pydantic import BaseModel, Field
 
 from .ad_copy import build_soft_ad_seed
 from .config import (
-    CREDIT_PACKS,
     CHARACTER_OPTIONS,
     CHARACTER_UPLOADS_DIR,
     CHARACTER_UPLOADS_INDEX,
+    ASR_PYTHON,
     DOWNLOAD_INSTAGRAM_REEL,
     ENV_FILE,
     JOBS_DIR,
@@ -45,20 +46,14 @@ from .config import (
 from .db import (
     claim_next_queued_job,
     delete_job,
-    estimate_credits_for_video,
     get_job_row,
     get_user,
     init_db,
     insert_job,
-    insert_transaction,
     row_to_job,
     now_iso,
     list_jobs,
-    list_transactions,
-    now_label,
-    top_up_wallet,
     update_job,
-    update_user_credits,
 )
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
@@ -107,10 +102,6 @@ class JobCreateRequest(BaseModel):
     productUrl: str = ""
     targetAudience: str = ""
     ctaText: str = ""
-
-
-class TopUpRequest(BaseModel):
-    packId: str
 
 
 class BatchVariantsRequest(BaseModel):
@@ -274,9 +265,14 @@ def _write_custom_character_options(characters: list[dict[str, Any]]) -> None:
 
 
 def _projectx_secret(path_name: str) -> str:
-    direct = os.environ.get(path_name.upper())
-    if direct:
-        return direct.strip()
+    env_names = [
+        Path(path_name).stem.upper(),
+        path_name.upper().replace(".", "_"),
+    ]
+    for env_name in env_names:
+        direct = os.environ.get(env_name)
+        if direct:
+            return direct.strip()
     key_path = PROJECTX_ROOT / "runtime" / path_name
     try:
         return key_path.read_text(encoding="utf-8").strip()
@@ -289,6 +285,45 @@ def _resolve_voice_id(speaker: str, requested: str | None) -> str:
     if requested:
         return VOICE_PROFILE_IDS.get(requested, requested)
     return "e91c4f5974f149478a35affe820d02ac" if speaker == "stewie" else "b1d36a18f8d84bd59dead30474cbe3d7"
+
+
+def _synthesize_fish_audio_preview(text: str, voice_id: str, target: Path, speed: float) -> None:
+    api_key = _projectx_secret("fish_audio_api_key.txt")
+    if not api_key:
+        raise RuntimeError("Fish Audio API key is not configured.")
+    payload = json.dumps(
+        {
+            "text": text,
+            "reference_id": voice_id,
+            "format": "mp3",
+            "prosody": {"speed": max(0.5, min(2.0, float(speed))), "volume": 0},
+        }
+    ).encode("utf-8")
+    base_url = os.getenv("FISH_AUDIO_BASE_URL", "https://api.fish.audio/v1").rstrip("/")
+    model = os.getenv("FISH_AUDIO_MODEL", "s2-pro")
+    request = urllib.request.Request(
+        f"{base_url}/tts",
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "model": model,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            content_type = response.headers.get("Content-Type", "")
+            body = response.read()
+            if "audio/" not in content_type:
+                detail = body.decode("utf-8", errors="replace")[:240]
+                raise RuntimeError(f"Fish Audio returned non-audio content: {detail}")
+            target.write_bytes(body)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Fish Audio HTTP {exc.code}: {body[:320]}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"Fish Audio request failed: {exc.reason}") from exc
 
 
 def _retry_should_preserve_work_dir(row, work_dir: Path | None) -> bool:
@@ -593,7 +628,7 @@ def _sync_job_from_disk(row) -> None:
         threading.Thread(target=_build_editor_state_async, args=(job_id,), daemon=True).start()
 
 
-app = FastAPI(title="Codex Video")
+app = FastAPI(title="ParkourForge Worker")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -625,10 +660,10 @@ def startup() -> None:
 def index() -> str:
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
-        "<title>CreatorForge Remix API</title></head>"
+        "<title>ParkourForge Worker API</title></head>"
         "<body style='font-family: system-ui; padding: 32px;'>"
-        "<h1>CreatorForge Remix API</h1>"
-        "<p>This port serves the Remix API. Open the product at "
+        "<h1>ParkourForge Worker API</h1>"
+        "<p>This port serves the local video worker API. Open the product at "
         "<a href='http://127.0.0.1:3000/remix'>http://127.0.0.1:3000/remix</a>.</p>"
         "</body></html>"
     )
@@ -654,13 +689,38 @@ def _preflight_check(check_id: str, label: str, ok: bool, required: bool, messag
     }
 
 
+def _local_asr_available() -> bool:
+    if ASR_PYTHON.exists():
+        try:
+            result = subprocess.run(
+                [
+                    str(ASR_PYTHON),
+                    "-c",
+                    "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
 def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     env_values = _read_env_values(ENV_FILE)
     provider_base = env_values.get("HEYTOKEN_API_BASE", "") or os.getenv("HEYTOKEN_API_BASE", "")
     provider_key = env_values.get("HEYTOKEN_API_KEY", "") or os.getenv("HEYTOKEN_API_KEY", "")
+    local_asr_ready = _local_asr_available()
     selected_character_ids = [str(item).strip() for item in request.selectedCharacterIds if str(item).strip()]
-    known_character_ids = {str(item["id"]) for item in CHARACTER_OPTIONS}
-    unknown_character_ids = [item for item in selected_character_ids if item not in known_character_ids]
+    available_characters = {str(item["id"]): item for item in _all_character_options()}
+    unknown_character_ids = [item for item in selected_character_ids if item not in available_characters]
+    valid_character_ids = [item for item in selected_character_ids if item in available_characters]
+    left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
+    right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
+    valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
     backgrounds = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
 
     checks = [
@@ -674,11 +734,11 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
         _preflight_check(
             "characters",
             "Character tracks",
-            len(selected_character_ids) == 2 and not unknown_character_ids,
+            valid_character_pair,
             True,
-            "Two character tracks are selected."
-            if len(selected_character_ids) == 2 and not unknown_character_ids
-            else "Select exactly two valid character tracks.",
+            "One left character track and one Peter appearance are selected."
+            if valid_character_pair
+            else "Select one left character track and one Peter appearance.",
         ),
         _preflight_check(
             "variant-count",
@@ -697,6 +757,15 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             "FFmpeg and ffprobe are available."
             if bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
             else "Install ffmpeg and ffprobe before running Remix jobs.",
+        ),
+        _preflight_check(
+            "local-asr",
+            "Local ASR",
+            local_asr_ready,
+            True,
+            "faster-whisper is available for local subtitle timing."
+            if local_asr_ready
+            else "Install video worker requirements again: .venv/bin/pip install -r services/video-worker/requirements.txt",
         ),
         _preflight_check(
             "provider-env",
@@ -910,12 +979,24 @@ def worker_job_complete(
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    final_path = Path(request.finalUploadPath) if request.finalUploadPath else None
-    if final_path is None or not final_path.exists():
-        raise HTTPException(status_code=400, detail="Uploaded final video is missing.")
-    bundle_path = Path(request.bundleUploadPath) if request.bundleUploadPath else None
+    final_path = _worker_uploaded_path(
+        job_id,
+        "final",
+        request.finalUploadPath,
+        missing_detail="Uploaded final video is missing.",
+    )
+    bundle_path = (
+        _worker_uploaded_path(
+            job_id,
+            "bundle",
+            request.bundleUploadPath,
+            missing_detail="Uploaded bundle is missing.",
+        )
+        if request.bundleUploadPath
+        else None
+    )
     work_dir = None
-    if bundle_path and bundle_path.exists():
+    if bundle_path is not None:
         work_dir = _extract_worker_bundle(job_id, bundle_path)
     update_job(
         job_id,
@@ -967,11 +1048,9 @@ def bootstrap() -> dict[str, Any]:
     return {
         "user": get_user(),
         "jobs": list_jobs(),
-        "transactions": list_transactions(),
         "characters": characters,
         "subtitleTemplates": SUBTITLE_TEMPLATES,
         "subtitlePositions": SUBTITLE_POSITIONS,
-        "creditPacks": CREDIT_PACKS,
         "projectModes": PROJECT_MODES,
         "videoStyles": VIDEO_STYLE_OPTIONS,
         "durationOptions": DURATION_OPTIONS,
@@ -1346,29 +1425,10 @@ def scene_audio_preview(job_id: str, request: SceneAudioPreviewRequest) -> dict[
     if not text:
         raise HTTPException(status_code=400, detail="Scene line is empty.")
     target = preview_dir / f"{slug}.mp3"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            str(PROJECTX_ROOT.parent / "codex-video" / "scripts" / "projectx_fish_preview_bridge.py"),
-            "--text",
-            text,
-            "--voice-id",
-            voice_id,
-            "--output-name",
-            target.name,
-            "--speed",
-            str(speed),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    if completed.returncode != 0:
-        raise HTTPException(status_code=502, detail=(completed.stderr or completed.stdout or "Fish preview failed").strip())
-    payload = json.loads(completed.stdout or "{}")
-    source_path = Path(str(payload.get("path") or ""))
-    if not source_path.exists():
-        raise HTTPException(status_code=502, detail="Fish preview file was not created.")
-    target.write_bytes(source_path.read_bytes())
+    try:
+        _synthesize_fish_audio_preview(text, voice_id, target, speed)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
         "ok": True,
         "jobId": job_id,
@@ -1569,13 +1629,6 @@ def instagram_preview(shortcode: str):
     return FileResponse(target)
 
 
-def _require_user() -> dict[str, Any]:
-    user = get_user()
-    if user is None:
-        raise HTTPException(status_code=500, detail="Workspace user is missing.")
-    return user
-
-
 def _worker_uploads_dir() -> Path:
     path = RUNTIME_DIR / "remote_worker_uploads"
     path.mkdir(parents=True, exist_ok=True)
@@ -1607,6 +1660,20 @@ def _safe_worker_relative(value: str, fallback: str) -> str:
     parts = [part for part in raw.split("/") if part and part not in {".", ".."}]
     safe = "/".join(re.sub(r"[^a-zA-Z0-9._-]+", "_", part) for part in parts)
     return safe or fallback
+
+
+def _worker_uploaded_path(job_id: str, kind: str, value: str, *, missing_detail: str) -> Path:
+    if not str(value or "").strip():
+        raise HTTPException(status_code=400, detail=missing_detail)
+    root = (_worker_uploads_dir() / job_id / _safe_slug(kind, "artifact")).resolve()
+    candidate = Path(str(value)).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Uploaded worker file is outside the worker upload directory.") from exc
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=400, detail=missing_detail)
+    return candidate
 
 
 def _record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> None:
@@ -1711,7 +1778,7 @@ def _worker_runtime_config_payload() -> dict[str, Any]:
     ):
         value = _read_secret_file(runtime_dir / name)
         if value:
-            files[f"backend/projectX/runtime/{name}"] = value
+            files[f"services/projectX/runtime/{name}"] = value
     return {"env": env, "files": files}
 
 
@@ -1784,7 +1851,6 @@ def _queue_job_payload(
         "poster_seed": poster_seed,
         "source_ref": str(video.get("sourceRef") or ""),
         "preview_url": str(video.get("previewUrl") or ""),
-        "credits_cost": estimate_credits_for_video(video),
         "selected_character_ids": json.dumps(request.selectedCharacterIds),
         "subtitle_template_id": request.subtitleTemplateId,
         "subtitle_position": subtitle_position,
@@ -1794,7 +1860,6 @@ def _queue_job_payload(
         "work_dir": None,
         "final_path": None,
         "error_message": None,
-        "credits_refunded": 0,
         "project_mode": request.projectMode,
         "video_style_id": video_style_id,
         "script_input_mode": request.scriptInputMode,
@@ -1817,7 +1882,6 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
-    user = _require_user()
     payloads = [
         _queue_job_payload(
             video,
@@ -1828,25 +1892,10 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         for video in selected_videos
         for variant_index in range(1, variant_count + 1)
     ]
-    total_cost = sum(int(item["credits_cost"]) for item in payloads)
-    if int(user["credits"]) < total_cost:
-        raise HTTPException(status_code=400, detail="Not enough credits for the selected videos.")
-
-    update_user_credits(int(user["credits"]) - total_cost)
     for payload in payloads:
         insert_job(payload)
-        insert_transaction(
-            {
-                "id": f"txn_{payload['id']}",
-                "kind": "debit",
-                "label": f"Queued render: {payload['title'][:48]}",
-                "credits_delta": -int(payload["credits_cost"]),
-                "amount_label": f"{payload['credits_cost']} credits",
-                "created_at": now_label(),
-            }
-        )
     trigger_queue()
-    return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
+    return {"ok": True, "jobs": list_jobs(), "user": get_user()}
 
 
 @app.post("/api/jobs/{job_id}/retry")
@@ -1857,24 +1906,6 @@ def retry_job(job_id: str) -> dict[str, Any]:
     if row["status"] == "PROCESSING":
         raise HTTPException(status_code=400, detail="Stop the job before retrying it.")
 
-    user = _require_user()
-    credits_cost = int(row["credits_cost"] or 0)
-    credits_refunded = int(row["credits_refunded"] or 0)
-    if credits_refunded == 1:
-        if int(user["credits"]) < credits_cost:
-            raise HTTPException(status_code=400, detail="Not enough credits to retry this job.")
-        update_user_credits(int(user["credits"]) - credits_cost)
-        insert_transaction(
-            {
-                "id": f"txn_retry_{job_id}_{uuid.uuid4().hex[:6]}",
-                "kind": "debit",
-                "label": f"Retry render: {str(row['title'])[:48]}",
-                "credits_delta": -credits_cost,
-                "amount_label": f"{credits_cost} credits",
-                "created_at": now_label(),
-            }
-        )
-
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
     if resumable_subtitle_base_video_for_row(row, work_dir):
         update_job(
@@ -1884,7 +1915,6 @@ def retry_job(job_id: str) -> dict[str, Any]:
                 "phase": "Subtitle Render",
                 "progress": 97,
                 "error_message": None,
-                "credits_refunded": 0,
             },
         )
         threading.Thread(target=resume_subtitle_render_job, args=(job_id,), daemon=True).start()
@@ -1902,7 +1932,6 @@ def retry_job(job_id: str) -> dict[str, Any]:
             "created_at": now_iso(),
             "error_message": None,
             "final_path": None,
-            "credits_refunded": 0,
         },
     )
     trigger_queue()
@@ -1936,14 +1965,6 @@ def remove_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Stop the job before removing it.")
     delete_job(job_id)
     return {"ok": True}
-
-
-@app.post("/api/wallet/top-up")
-def wallet_top_up(request: TopUpRequest) -> dict[str, Any]:
-    user, transactions = top_up_wallet(request.packId)
-    if user is None:
-        raise HTTPException(status_code=400, detail="Invalid credit pack.")
-    return {"ok": True, "user": user, "transactions": transactions}
 
 
 def _work_dir_artifacts(job_id: str) -> list[dict[str, str]]:
@@ -2119,7 +2140,6 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "poster_seed": str(row["poster_seed"] or variant_id),
                 "source_ref": row["source_ref"],
                 "preview_url": row["preview_url"],
-                "credits_cost": 0,
                 "selected_character_ids": selected_character_ids_json,
                 "subtitle_template_id": subtitle_template,
                 "subtitle_position": subtitle_position,
@@ -2129,7 +2149,6 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "work_dir": None,
                 "final_path": None,
                 "error_message": None,
-                "credits_refunded": 0,
                 "project_mode": project_mode,
                 "video_style_id": str(row["video_style_id"] or "educational"),
                 "script_input_mode": str(row["script_input_mode"] or "topic"),

@@ -26,7 +26,7 @@ from .config import (
 from .fish_audio import synthesize_preview
 
 log = logging.getLogger("projectX.render")
-from .media_plan import build_media_plan
+from .media_plan import _safe_media_asset_path, build_media_plan
 from .sfx import SfxError, mix_sfx_with_dialogue
 
 
@@ -570,6 +570,13 @@ def build_audio_plan(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _reference_source_path(plan: dict[str, Any]) -> Path | None:
+    source_url = str((((plan or {}).get("reference") or {}).get("source") or {}).get("sourceUrl") or "").strip()
+    if not source_url:
+        return None
+    return _safe_media_asset_path(Path(source_url))
+
+
 _ASR_PYTHON = CODEX_ASR_PYTHON
 _ASR_SCRIPT = Path(__file__).parent / "asr_align.py"
 
@@ -962,8 +969,8 @@ def render_mvp_video(
     fallback_tts_speed = _clamp_tts_multiplier((tts_settings or {}).get("speedMultiplier", 1.0))
     soft_ad_mode = bool((tts_settings or {}).get("softAdMode"))
     voice_overrides = dict((tts_settings or {}).get("voiceBySpeaker") or {})
-    reference_source_path = Path(str((((plan or {}).get("reference") or {}).get("source") or {}).get("sourceUrl") or ""))
-    has_reference_source_audio = reference_source_path.exists() and reference_source_path.is_file()
+    reference_source_path = _reference_source_path(plan)
+    has_reference_source_audio = reference_source_path is not None
 
     segment_wavs: list[Path] = []
     scene_voice_meta: list[dict[str, Any]] = []

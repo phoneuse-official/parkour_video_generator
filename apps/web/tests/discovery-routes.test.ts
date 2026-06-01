@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+describe("discovery API routes", () => {
+  it("does not start a discovery scan when the POST body is malformed JSON", async () => {
+    const route = await import(`../app/api/discovery/scan/route.ts?invalid=${Date.now()}`);
+
+    const response = await route.POST(
+      new Request("http://localhost/api/discovery/scan", {
+        method: "POST",
+        body: "{not-json",
+      }),
+    );
+    const payload = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.match(payload.error, /valid JSON/i);
+  });
+
+  it("does not start auto-produce work when the POST body is malformed JSON", async () => {
+    const route = await import(`../app/api/discovery/auto-produce/route.ts?invalid=${Date.now()}`);
+
+    const response = await route.POST(
+      new Request("http://localhost/api/discovery/auto-produce", {
+        method: "POST",
+        body: "{not-json",
+      }),
+    );
+    const payload = await response.json();
+
+    assert.equal(response.status, 400);
+    assert.match(payload.error, /valid JSON/i);
+  });
+});

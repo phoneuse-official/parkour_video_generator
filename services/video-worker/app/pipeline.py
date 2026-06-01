@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,7 +50,7 @@ from .config import (
     available_minecraft_backgrounds,
     select_minecraft_background,
 )
-from .db import claim_next_queued_job, get_job_row, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import claim_next_queued_job, get_job_row, requeue_processing_jobs, update_job
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 
 
@@ -113,6 +114,15 @@ def is_subtitle_provider_quota_error(message: str) -> bool:
     )
     provider_markers = ("gemini", "heytoken", "vectorengine", "comfly", "provider")
     return any(marker in text for marker in quota_markers) and any(marker in text for marker in provider_markers)
+
+
+def child_process_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env_values = read_env_file(ENV_FILE)
+    for key, value in env_values.items():
+        if key and value:
+            env[key] = value
+    return env
 
 
 def ensure_runtime_dirs() -> None:
@@ -348,7 +358,7 @@ def run_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ.copy(),
+        env=child_process_env(),
         start_new_session=True,
     )
     register_active_process(current_job_id, current_work_dir, process)
@@ -1588,7 +1598,6 @@ def process_queued_job(job_id: str) -> None:
                 "error_message": message,
             },
         )
-        refund_failed_job_credits(job_id, "Refunded stopped job" if message == "Stopped by user" else "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -1630,7 +1639,6 @@ def resume_subtitle_render_job(job_id: str) -> None:
                 "error_message": message,
             },
         )
-        refund_failed_job_credits(job_id, "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -1987,7 +1995,7 @@ def start_worker() -> None:
             thread = threading.Thread(
                 target=queue_loop,
                 args=(lane,),
-                name=f"codex-video-queue-{lane}-{index + 1}",
+                name=f"parkourforge-queue-{lane}-{index + 1}",
                 daemon=True,
             )
             thread.start()
@@ -2289,7 +2297,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
             "original": str(original_path),
             "segments": segments,
             "issues_found": len(all_audit_issues),
-            "timestamp": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(UTC).replace(tzinfo=None).isoformat() + "Z",
         }
         with open(FIX_ANNOTATIONS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(annotation, ensure_ascii=False) + "\n")

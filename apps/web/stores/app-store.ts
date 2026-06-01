@@ -2,11 +2,9 @@ import { create } from "zustand";
 import type {
   User,
   Job,
-  Transaction,
   SourceVideo,
   Character,
   SubtitleTemplate,
-  CreditPack,
   ProjectMode,
   ScriptInputMode,
   EditorState,
@@ -37,10 +35,6 @@ interface AppState {
   addJob: (job: Job) => void;
   removeJob: (jobId: string) => void;
 
-  // Transactions
-  transactions: Transaction[];
-  setTransactions: (txns: Transaction[]) => void;
-
   // Source Videos
   sourceVideos: SourceVideo[];
   setSourceVideos: (videos: SourceVideo[]) => void;
@@ -49,10 +43,9 @@ interface AppState {
   // Config Options
   characters: Character[];
   subtitleTemplates: SubtitleTemplate[];
-  creditPacks: CreditPack[];
-  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates" | "creditPacks">>) => void;
+  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates">>) => void;
 
-  // Selection State (Codex-Video / Remix mode)
+  // Selection State (ParkourForge / Remix mode)
   selectedCharacterIds: string[];
   setSelectedCharacterIds: (ids: string[]) => void;
   subtitleTemplateId: string;
@@ -125,10 +118,6 @@ export const useAppStore = create<AppState>((set) => ({
   removeJob: (jobId) =>
     set((state) => ({ jobs: state.jobs.filter((j) => j.id !== jobId) })),
 
-  // Transactions
-  transactions: [],
-  setTransactions: (transactions) => set({ transactions }),
-
   // Source Videos
   sourceVideos: [],
   setSourceVideos: (sourceVideos) => set({ sourceVideos }),
@@ -138,7 +127,6 @@ export const useAppStore = create<AppState>((set) => ({
   // Config
   characters: [],
   subtitleTemplates: [],
-  creditPacks: [],
   setConfig: (config) => set(config),
 
   // Selection
@@ -204,10 +192,8 @@ export const useAppStore = create<AppState>((set) => ({
     set({
       user: data.user,
       jobs: data.jobs,
-      transactions: data.transactions,
       characters: data.characters,
       subtitleTemplates: data.subtitleTemplates,
-      creditPacks: data.creditPacks,
       folders: data.folders || [],
       completedTasks: data.completedTasks || [],
       isLoading: false,

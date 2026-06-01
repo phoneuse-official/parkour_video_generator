@@ -519,9 +519,9 @@ def merge_seconds_to_tracks(
 
 def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float) -> CharacterTrack:
     if name == "stewie":
-        rel_x, rel_y, rel_w, rel_h = 0.627, 0.638, 0.333, 0.280
-    else:
         rel_x, rel_y, rel_w, rel_h = 0.040, 0.640, 0.353, 0.279
+    else:
+        rel_x, rel_y, rel_w, rel_h = 0.627, 0.638, 0.333, 0.280
     w = max(8, int(round(width * rel_w)))
     h = max(8, int(round(height * rel_h)))
     x = max(0, min(width - w, int(round(width * rel_x))))

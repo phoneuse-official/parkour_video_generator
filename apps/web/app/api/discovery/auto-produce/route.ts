@@ -36,8 +36,8 @@ function parseRenderScope(body: {
     : "production";
 }
 
-export async function POST(req: Request) {
-  let body: {
+async function readOptionalJson(req: Request): Promise<{
+  body: {
     companyId?: unknown;
     limit?: unknown;
     variantsPerCandidate?: unknown;
@@ -49,10 +49,39 @@ export async function POST(req: Request) {
     renderScope?: unknown;
     scope?: unknown;
     smoke?: unknown;
-  } = {};
+  };
+  invalid: boolean;
+}> {
+  const text = await req.text();
+  if (text.trim() === "") {
+    return { body: {}, invalid: false };
+  }
   try {
-    body = (await req.json()) as typeof body;
+    return {
+      body: JSON.parse(text) as {
+        companyId?: unknown;
+        limit?: unknown;
+        variantsPerCandidate?: unknown;
+        maxRenders?: unknown;
+        scanFirst?: unknown;
+        scanResetFirst?: unknown;
+        renderQuality?: unknown;
+        productionMode?: unknown;
+        renderScope?: unknown;
+        scope?: unknown;
+        smoke?: unknown;
+      },
+      invalid: false,
+    };
   } catch {
+    return { body: {}, invalid: true };
+  }
+}
+
+export async function POST(req: Request) {
+  const { body, invalid } = await readOptionalJson(req);
+  if (invalid) {
+    return Response.json({ error: "Body must be valid JSON." }, { status: 400 });
   }
 
   const encoder = new TextEncoder();

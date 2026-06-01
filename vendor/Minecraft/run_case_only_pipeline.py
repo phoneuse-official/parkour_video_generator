@@ -16,7 +16,7 @@ from case_only_memory import record_run
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 APP_ROOT = SCRIPT_DIR.parents[1]
-DEFAULT_ENV_FILE = Path(os.getenv("JFG_PIPELINE_ENV_FILE", APP_ROOT / "backend" / "codex-video" / ".env"))
+DEFAULT_ENV_FILE = Path(os.getenv("PARKOURFORGE_ENV_FILE", APP_ROOT / ".env.local"))
 
 
 def parse_args() -> argparse.Namespace:

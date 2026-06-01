@@ -76,6 +76,7 @@ SCRIPT_PLAN_HISTORY_DIR = RUNTIME_DIR / "script_plan_history"
 SCRIPT_MODEL = "claude-sonnet-4-6"
 SCRIPT_FALLBACK_MODEL = "gemini-3.1-pro-preview"
 SCRIPT_COMPARE_MODEL = SUB2API_GEMINI_TEXT_MODEL
+UPLOAD_ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm"}
 
 logging.basicConfig(
     level=logging.INFO,
@@ -104,6 +105,13 @@ def _truncate_for_log(value: str, limit: int = 180) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…"
+
+
+def _safe_upload_asset_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in UPLOAD_ASSET_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload an image, GIF, or video asset.")
+    return suffix
 
 
 def _summarize_for_log(value: Any, *, depth: int = 0) -> Any:
@@ -1077,7 +1085,7 @@ def _build_scene_asset_query(topic: str, scene: dict[str, Any]) -> str:
     return query
 
 
-app = FastAPI(title="ProjectX")
+app = FastAPI(title="ParkourForge Studio Worker")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1552,13 +1560,18 @@ def _background_option(index: int, path: str) -> dict[str, Any]:
 def index() -> str:
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
-        "<title>CreatorForge Studio API</title></head>"
+        "<title>ParkourForge Studio API</title></head>"
         "<body style='font-family: system-ui; padding: 32px;'>"
-        "<h1>CreatorForge Studio API</h1>"
+        "<h1>ParkourForge Studio API</h1>"
         "<p>This port serves the Studio API. Open the product at "
         "<a href='http://127.0.0.1:3000/studio'>http://127.0.0.1:3000/studio</a>.</p>"
         "</body></html>"
     )
+
+
+@app.get("/api/health")
+def health() -> dict[str, bool]:
+    return {"ok": True}
 
 
 @app.get("/api/bootstrap")
@@ -1642,7 +1655,8 @@ def character_preview(character_id: str):
 
 @app.post("/api/assets/upload")
 async def upload_asset(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = Path(file.filename or "asset.bin").suffix or ".bin"
+    suffix = _safe_upload_asset_suffix(file.filename)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     target_name = f"asset_{uuid.uuid4().hex[:8]}{suffix}"
     target_path = UPLOADS_DIR / target_name
     with target_path.open("wb") as output:

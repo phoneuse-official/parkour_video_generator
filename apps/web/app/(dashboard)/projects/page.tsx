@@ -83,8 +83,8 @@ export default async function ProjectsPage() {
   const [projects, renders] = await Promise.all([readProjects(), buildRenderList()]);
 
   return (
-    <main className="min-h-screen p-6">
-      <div className="mx-auto flex max-w-7xl flex-col gap-5">
+    <main className="min-h-screen p-4 sm:p-6">
+      <div className="mx-auto flex min-w-0 max-w-7xl flex-col gap-5">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white">
             <Library className="h-4 w-4" />
@@ -99,7 +99,7 @@ export default async function ProjectsPage() {
 
         <LibraryFilters />
 
-        <section className="grid gap-3">
+        <section className="grid min-w-0 gap-3">
           <div>
             <h2 className="text-sm font-semibold">Projects</h2>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -116,7 +116,7 @@ export default async function ProjectsPage() {
           )}
         </section>
 
-        <div className="grid gap-3">
+        <div className="grid min-w-0 gap-3">
           <div>
             <h2 className="text-sm font-semibold">Renders</h2>
             <p className="mt-1 text-xs text-muted-foreground">
