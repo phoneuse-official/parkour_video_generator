@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { buildSupabaseBackgroundVideos } from "../config/backgroundVideos.supabase";
+
 describe("Supabase background configuration", () => {
   it("uses public Supabase Storage URLs when a project URL is configured", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example-project.supabase.co/";
@@ -14,5 +16,29 @@ describe("Supabase background configuration", () => {
     );
     assert.equal(BACKGROUND_VIDEOS[0]?.id, "background-201");
     assert.equal(BACKGROUND_VIDEOS[0]?.durationSec, 120);
+  });
+
+  it("uses both Supabase background folders for a larger randomization pool", () => {
+    const videos = buildSupabaseBackgroundVideos({
+      NEXT_PUBLIC_SUPABASE_URL: "https://example-project.supabase.co/",
+      SUPABASE_BACKGROUND_BUCKET: "minecraft_parkour_backgrounds",
+    });
+
+    assert.equal(videos.length, 41);
+    assert.equal(
+      videos.filter((video) => video.path.includes("/backgrounds/")).length,
+      4,
+    );
+    assert.equal(
+      videos.filter((video) => video.path.includes("/minecraft/")).length,
+      37,
+    );
+    assert.ok(videos.some((video) => video.id === "minecraft-background-002"));
+    assert.ok(videos.some((video) => video.id === "minecraft-vibeloopzz-mute"));
+    assert.ok(
+      videos.some((video) =>
+        video.path.endsWith("/minecraft/Cobalt%20TikTok%20Rephyr2000%20Mute.mp4"),
+      ),
+    );
   });
 });

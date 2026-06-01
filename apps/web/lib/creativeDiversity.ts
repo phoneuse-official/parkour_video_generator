@@ -323,11 +323,19 @@ export function backgroundPenalty(params: {
 }): number {
   const recentUsage = params.recentUsage ?? [];
   const profileRecent = recentForProfile(recentUsage, params.companyId, params.profileSlot);
+  const companyRecent = recentForCompany(recentUsage, params.companyId);
   const startBucket = backgroundStartBucket(params.startSec);
   let penalty = 0;
   const lastEight = profileRecent.slice(-BACKGROUND_RECENT_HARD_AVOID);
   if (lastEight.some((item) => item.backgroundId === params.background.id)) {
     penalty += 1000;
+  }
+  if (
+    companyRecent
+      .slice(-FINGERPRINT_RECENT_HARD_AVOID)
+      .some((item) => item.backgroundId === params.background.id)
+  ) {
+    penalty += 200;
   }
   if (
     profileRecent
