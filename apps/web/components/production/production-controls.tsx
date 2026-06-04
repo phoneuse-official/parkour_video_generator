@@ -1,6 +1,7 @@
 "use client";
 
-import { Pause, Play, RefreshCw, Search, Square, StepForward } from "lucide-react";
+import { AlertTriangle, Pause, Play, RefreshCw, Search, Square, StepForward } from "lucide-react";
+import type { ProductionWorkerStatus } from "@/components/production/worker-status";
 
 export type ProductionQueueDepths = {
   source: number;
@@ -50,6 +51,7 @@ export type ProductionSettings = {
 
 type ProductionControlsProps = {
   job: ProductionJobClient | null;
+  productionWorkerStatus: ProductionWorkerStatus;
   settings: ProductionSettings;
   loading: boolean;
   error: string | null;
@@ -84,6 +86,7 @@ function selectionClass(active: boolean) {
 
 export function ProductionControls({
   job,
+  productionWorkerStatus,
   settings,
   loading,
   error,
@@ -96,6 +99,10 @@ export function ProductionControls({
 }: ProductionControlsProps) {
   const isRunning = job?.status === "running";
   const startLabel = `Start Daily${settings.targetVideos}`;
+  const workerBlocked =
+    isRunning &&
+    productionWorkerStatus.count === 0 &&
+    productionWorkerStatus.runtime !== "json-fallback";
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
@@ -194,43 +201,67 @@ export function ProductionControls({
             <Search className="h-4 w-4" />
             Find new ideas first
           </button>
-          <button
-            type="button"
-            onClick={onStart}
-            disabled={loading || isRunning}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Play className="h-4 w-4" />
-            {startLabel}
-          </button>
-          <button
-            type="button"
-            onClick={onPauseRender}
-            disabled={loading || !isRunning || job?.renderPaused}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Pause className="h-4 w-4" />
-            Pause render
-          </button>
-          <button
-            type="button"
-            onClick={onResumeRender}
-            disabled={loading || !isRunning || !job?.renderPaused}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <StepForward className="h-4 w-4" />
-            Resume render
-          </button>
-          <button
-            type="button"
-            onClick={onStop}
-            disabled={loading || !isRunning}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Square className="h-4 w-4" />
-            Stop
-          </button>
+          {!isRunning && (
+            <button
+              type="button"
+              onClick={onStart}
+              disabled={loading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
+            >
+              <Play className="h-4 w-4" />
+              {startLabel}
+            </button>
+          )}
+          {isRunning && !job?.renderPaused && (
+            <button
+              type="button"
+              onClick={onPauseRender}
+              disabled={loading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Pause className="h-4 w-4" />
+              Pause render
+            </button>
+          )}
+          {isRunning && job?.renderPaused && (
+            <button
+              type="button"
+              onClick={onResumeRender}
+              disabled={loading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <StepForward className="h-4 w-4" />
+              Resume render
+            </button>
+          )}
+          {isRunning && (
+            <button
+              type="button"
+              onClick={onStop}
+              disabled={loading}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Square className="h-4 w-4" />
+              Stop
+            </button>
+          )}
         </div>
+
+        {workerBlocked && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <div className="font-semibold">Waiting for a production worker</div>
+                <p className="mt-1 leading-5 text-amber-100/80">
+                  The Daily100 queue is running, but no worker has heartbeated.
+                  Start the production worker from the project root, then refresh
+                  this page.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">

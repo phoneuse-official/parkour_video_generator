@@ -701,7 +701,11 @@ def _build_fallback_soft_ad_dialogue(
     cta = _clean_soft_ad_text(str((ad_brief or {}).get("ctaText") or "").strip())
     line_1, line_2 = _build_fallback_soft_ad_lines(scenes, product_name, ad_brief)
     if "interview" in display_name.lower():
-        return [line_1, line_2]
+        return [
+            line_1,
+            f"Wait, so {display_name} is for the live interview itself?",
+            line_2,
+        ]
 
     recent_lines = " ".join(
         _clean_soft_ad_text(str((scene or {}).get("line") or ""))
@@ -801,9 +805,9 @@ def _enforce_soft_ad_dialogue_structure(
 ) -> list[str]:
     fallback_dialogue = _build_fallback_soft_ad_dialogue(scenes, product_name, ad_brief)
     cleaned = [_clean_soft_ad_text(item) for item in list(candidate_lines or []) if _clean_soft_ad_text(item)]
-    if len(cleaned) < 2:
-        return fallback_dialogue
-    cleaned = cleaned[:10]
+    if len(cleaned) < 3:
+        return fallback_dialogue[:5]
+    cleaned = cleaned[:5]
     product_tokens = {
         product_name.strip().lower(),
         str((ad_brief or {}).get("productUrl") or "").strip().lower(),
@@ -815,11 +819,11 @@ def _enforce_soft_ad_dialogue_structure(
     result = [fallback_dialogue[0], fallback_dialogue[1]]
     model_details = cleaned[1:-1]
     if model_details:
-        result.extend(model_details[: max(0, 8 - len(result))])
+        result.extend(model_details[: max(0, 4 - len(result))])
     elif len(fallback_dialogue) > 3:
         result.append(fallback_dialogue[2])
     result.append(fallback_dialogue[-1])
-    return [_clean_soft_ad_text(line) for line in result if _clean_soft_ad_text(line)]
+    return [_clean_soft_ad_text(line) for line in result if _clean_soft_ad_text(line)][:5]
 
 
 def _review_soft_ad_tail(
@@ -830,8 +834,8 @@ def _review_soft_ad_tail(
     ad_brief: dict[str, Any],
     style_id: str,
 ) -> dict[str, Any]:
-    if len(candidate_lines) < 2:
-        return {"approved": False, "score": 0, "issues": ["Too few ad lines."], "notes": "Needs at least a bridge and product payoff."}
+    if len(candidate_lines) < 3:
+        return {"approved": False, "score": 0, "issues": ["Too few ad lines."], "notes": "Needs a bridge, product turn, and CTA."}
     joined = " ".join(candidate_lines).lower()
     product_tokens = [
         str(product_name or "").strip().lower(),
@@ -839,13 +843,13 @@ def _review_soft_ad_tail(
     ]
     product_tokens = [token for token in product_tokens if token]
     if product_tokens and not any(token in joined for token in product_tokens):
-        return {"approved": False, "score": 30, "issues": ["Product is not clearly mentioned."], "notes": "The ad tail must explicitly connect to the product."}
+        return {"approved": False, "score": 30, "issues": ["Product is not clearly mentioned."], "notes": "The ad insert must explicitly connect to the product."}
 
     review_prompt = f"""
-Review this soft-ad tail before it is used in a short-form remix.
+Review this soft-ad insert before it is used in a short-form remix.
 
 Approve only if it:
-- Continues naturally from the original final lines.
+- Reacts naturally to the nearby original line before insertion.
 - Sounds like a two-person Peter/Stewie-style exchange, not a flat ad read.
 - Explains one concrete product payoff.
 - Avoids generic wording like "this tool helps you create videos" unless it is tied to the original topic.
@@ -856,10 +860,10 @@ Product: {product_name}
 Product summary: {str((ad_brief or {}).get("productSummary") or "")}
 CTA: {str((ad_brief or {}).get("ctaText") or "")}
 
-Original final lines:
+Nearby original lines:
 {chr(10).join(f"- {str(scene.get('line') or '').strip()}" for scene in original_tail)}
 
-Candidate ad tail:
+Candidate ad insert:
 {chr(10).join(f"{idx + 1}. {line}" for idx, line in enumerate(candidate_lines))}
 
 Return strict JSON:
@@ -943,13 +947,13 @@ def _structured_soft_ad_tail_critic(
     strengths: list[str] = []
     score = 78
 
-    if len(lines) < 2:
+    if len(lines) < 3:
         score -= 35
         blocking.append(
             _soft_ad_issue(
                 issue_type="too_few_tail_lines",
                 scene_index=None,
-                message="Soft-ad tail needs at least a bridge and product payoff.",
+                message="Soft-ad insert needs at least a bridge, product turn, and CTA.",
                 repair_instruction="Create 3-5 short dialogue lines: bridge question, product introduction, concrete product payoff, CTA.",
                 severity="high",
             )
@@ -960,8 +964,8 @@ def _structured_soft_ad_tail_critic(
             _soft_ad_issue(
                 issue_type="missing_product",
                 scene_index=max(0, len(lines) - 2) if lines else None,
-                message="Product is not clearly mentioned in the soft-ad tail.",
-                repair_instruction="Introduce the product by name in the second or third tail line as the answer to the original topic pain.",
+                message="Product is not clearly mentioned in the soft-ad insert.",
+                repair_instruction="Introduce the product by name in the second or third insert line as the answer to the nearby topic pain.",
                 severity="high",
             )
         )
@@ -972,7 +976,7 @@ def _structured_soft_ad_tail_critic(
             _soft_ad_issue(
                 issue_type="missing_cta",
                 scene_index=max(0, len(lines) - 1) if lines else None,
-                message="Soft-ad tail is missing a concrete CTA.",
+                message="Soft-ad insert is missing a concrete CTA.",
                 repair_instruction=f"End with a short natural CTA close to: {cta}",
                 severity="high",
             )
@@ -996,7 +1000,7 @@ def _structured_soft_ad_tail_critic(
                 issue_type="generic_soft_ad_bridge",
                 scene_index=0,
                 message="Bridge sounds templated and does not reuse the original video's final logic.",
-                repair_instruction="Rewrite the first tail line so it mirrors the original ending's exact metaphor, pain point, or last reveal before introducing the product.",
+                repair_instruction="Rewrite the first insert line so it mirrors the nearby original scene's exact metaphor, pain point, or reveal before introducing the product.",
                 severity="high",
             )
         )
@@ -1016,13 +1020,13 @@ def _structured_soft_ad_tail_critic(
         for index, line in enumerate(lines):
             if len(line.split()) > 24:
                 line_issues.append(
-                    _soft_ad_issue(
-                        issue_type="tail_line_too_long",
-                        scene_index=index,
-                        message="Soft-ad line is too long for natural TTS.",
-                        repair_instruction="Split or shorten this tail line into one spoken idea.",
-                        severity="medium",
-                    )
+                        _soft_ad_issue(
+                            issue_type="tail_line_too_long",
+                            scene_index=index,
+                            message="Soft-ad line is too long for natural TTS.",
+                            repair_instruction="Split or shorten this insert line into one spoken idea.",
+                            severity="medium",
+                        )
                 )
     if review and not bool(review.get("approved")):
         score -= 12
@@ -1030,16 +1034,16 @@ def _structured_soft_ad_tail_critic(
             _soft_ad_issue(
                 issue_type="reviewer_rejected_tail",
                 scene_index=0,
-                message=str(review.get("notes") or "; ".join(review.get("issues") or []) or "Reviewer rejected the soft-ad tail."),
-                repair_instruction=str(review.get("rewriteGuidance") or "Repair the bridge so the ad continues from the original final lines and introduces one concrete product payoff."),
+                message=str(review.get("notes") or "; ".join(review.get("issues") or []) or "Reviewer rejected the soft-ad insert."),
+                repair_instruction=str(review.get("rewriteGuidance") or "Repair the bridge so the ad continues from the nearby original line and introduces one concrete product payoff."),
                 severity="high",
             )
         )
 
     if context_overlap >= 2:
-        strengths.append("Tail reuses language from the original ending.")
+        strengths.append("Insert reuses language from the nearby original context.")
     if product_tokens and any(token in joined for token in product_tokens):
-        strengths.append("Product is named in the tail.")
+        strengths.append("Product is named in the insert.")
     if cta and any(token in joined for token in cta_tokens):
         strengths.append("CTA is present.")
 
@@ -1048,7 +1052,7 @@ def _structured_soft_ad_tail_critic(
             "scenes": [
                 {
                     "speaker": "Stewie" if index % 2 == 0 else "Peter",
-                    "purpose": "soft ad tail",
+                    "purpose": "soft ad insert",
                     "line": line,
                     "visual": "Soft-ad continuation scene tied to the original reference video.",
                 }
@@ -1066,13 +1070,13 @@ def _structured_soft_ad_tail_critic(
     score = max(0, min(100, score))
     if blocking:
         action = "repair"
-        summary = "Soft-ad tail needs targeted repair."
+        summary = "Soft-ad insert needs targeted repair."
     elif score >= 82:
         action = "use"
-        summary = "Soft-ad tail is strong enough to source visuals."
+        summary = "Soft-ad insert is strong enough to source visuals."
     else:
         action = "revise-lightly"
-        summary = "Soft-ad tail is usable but should be monitored."
+        summary = "Soft-ad insert is usable but should be monitored."
     return {
         "score": score,
         "summary": summary,
@@ -1104,20 +1108,20 @@ def _repair_soft_ad_tail_with_critic(
         "summary": critic.get("summary"),
     }
     prompt = f"""
-You are repairing ONLY the soft-ad tail of a short-form remix.
+You are repairing ONLY the soft-ad insert of a short-form remix.
 
 Return strict JSON:
 {{"tailLines": ["..."], "bridge": "...", "cta": "..."}}
 
 Rules:
 - Do not rewrite the original video.
-- Keep 3-6 short dialogue lines.
+- Keep 3-5 short dialogue lines.
 - Preserve any line that is not implicated by the critic unless continuity requires a tiny edit.
 - Fix every blocking issue.
-- The first tail line must reuse the original ending's actual logic, metaphor, or pain point.
+- The first insert line must reuse the nearby original line's actual logic, metaphor, or pain point.
 - The product should enter as the answer to that pain, not as a random sponsorship cutaway.
 - Make it Peter/Stewie conversational: skeptical question, concrete answer, quick payoff.
-- Avoid generic phrases like "if that idea is worth sharing" unless the original ending literally says that.
+- Avoid generic phrases like "if that idea is worth sharing" unless the nearby original context literally says that.
 - Do not copy the product summary verbatim.
 - End with the requested CTA if provided.
 - Style: {style_id}
@@ -1128,10 +1132,10 @@ Product URL: {str((ad_brief or {}).get("productUrl") or "")}
 Target audience: {str((ad_brief or {}).get("targetAudience") or "")}
 CTA: {str((ad_brief or {}).get("ctaText") or "")}
 
-Original final lines:
+Nearby original lines:
 {chr(10).join(f"- {str(scene.get('line') or '').strip()}" for scene in original_tail)}
 
-Current soft-ad tail:
+Current soft-ad insert:
 {chr(10).join(f"{idx + 1}. {line}" for idx, line in enumerate(candidate_lines))}
 
 Structured critic report:
@@ -1151,8 +1155,8 @@ Structured critic report:
         cleaned = cleaned.strip("`").replace("json", "", 1).strip()
     parsed = json.loads(cleaned)
     repaired_lines = [_clean_soft_ad_text(item) for item in list(parsed.get("tailLines") or []) if _clean_soft_ad_text(item)]
-    if not (2 <= len(repaired_lines) <= 10):
-        raise ReferenceVideoError("Soft-ad targeted repair returned an invalid number of tail lines.")
+    if not (3 <= len(repaired_lines) <= 5):
+        raise ReferenceVideoError("Soft-ad targeted repair returned an invalid number of insert lines.")
     return repaired_lines, parsed, raw
 
 
@@ -1256,34 +1260,288 @@ def build_reference_scenes(transcript_payload: dict[str, Any]) -> list[dict[str,
     return scenes
 
 
+def _float_or_none(value: Any) -> float | None:
+    try:
+        if value in (None, ""):
+            return None
+        parsed = float(value)
+        if not np.isfinite(parsed):
+            return None
+        return parsed
+    except Exception:
+        return None
+
+
+def _scene_duration_for_insert(scene: dict[str, Any]) -> float:
+    explicit_duration = _float_or_none(scene.get("duration"))
+    if explicit_duration is not None and explicit_duration > 0:
+        return explicit_duration
+    start = _float_or_none(scene.get("start"))
+    end = _float_or_none(scene.get("end"))
+    if start is not None and end is not None and end > start:
+        return end - start
+    line = str(scene.get("line") or "")
+    return max(0.8, min(8.5, max(1, len(line.split())) / 2.6))
+
+
+def _soft_ad_scene_timeline(scenes: list[dict[str, Any]]) -> tuple[list[dict[str, float]], float]:
+    timeline: list[dict[str, float]] = []
+    cursor = 0.0
+    for scene in scenes:
+        duration = _scene_duration_for_insert(scene)
+        explicit_start = _float_or_none(scene.get("start"))
+        explicit_end = _float_or_none(scene.get("end"))
+        start = explicit_start if explicit_start is not None else cursor
+        end = explicit_end if explicit_end is not None else start + duration
+        if end <= start:
+            end = start + duration
+        timeline.append({"start": round(start, 3), "end": round(end, 3), "duration": round(max(0.45, end - start), 3)})
+        cursor = max(cursor, end)
+    return timeline, max(cursor, sum(item["duration"] for item in timeline), 0.001)
+
+
+def _soft_ad_insert_signal(text: str) -> int:
+    value = str(text or "").strip()
+    lower = value.lower()
+    score = 0
+    if value.endswith(("?", "\uff1f")):
+        score += 4
+    if value.endswith(("!", "\uff01")):
+        score += 1
+    phrase_groups = (
+        ("what", "why", "how", "wait", "hold on", "so", "but", "then what"),
+        ("problem", "issue", "stuck", "missing", "broken", "wrong", "hard", "pain", "pressure"),
+        ("need", "needs", "can't", "cannot", "doesn't", "not working", "next step", "workflow"),
+        ("\u600e\u4e48", "\u4e0d\u884c", "\u95ee\u9898", "\u75db\u70b9", "\u5361\u4f4f", "\u4e0b\u4e00\u6b65", "\u6362"),
+    )
+    for group_index, group in enumerate(phrase_groups):
+        hits = sum(1 for token in group if token in lower)
+        if hits:
+            score += min(6, hits * (3 if group_index == 0 else 2))
+    return score
+
+
+def _segment_float(segment: dict[str, Any], key: str, fallback: float) -> float:
+    value = _float_or_none(segment.get(key))
+    return fallback if value is None else value
+
+
+def _line_from_source_segments(segments: list[dict[str, Any]], fallback: str) -> str:
+    line = _reference_tts_text(_normalize_line([str(item.get("text") or "") for item in segments]))
+    return line or _reference_tts_text(fallback)
+
+
+def _split_reference_scene_for_soft_ad(
+    scene: dict[str, Any],
+    *,
+    target_time: float,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    source_segments = [dict(item) for item in list(scene.get("sourceSegments") or []) if isinstance(item, dict)]
+    if len(source_segments) < 2:
+        return None
+    scene_start = _float_or_none(scene.get("start"))
+    scene_end = _float_or_none(scene.get("end"))
+    if scene_start is None:
+        scene_start = _segment_float(source_segments[0], "start", 0.0)
+    if scene_end is None:
+        scene_end = _segment_float(source_segments[-1], "end", scene_start)
+    scene_duration = max(0.0, scene_end - scene_start)
+    if scene_duration < 5.8:
+        return None
+
+    candidates: list[tuple[float, int, float, float, float]] = []
+    for split_index in range(1, len(source_segments)):
+        previous_end = _segment_float(source_segments[split_index - 1], "end", scene_start)
+        next_start = _segment_float(source_segments[split_index], "start", previous_end)
+        boundary = (previous_end + next_start) / 2.0
+        before_duration = previous_end - scene_start
+        after_duration = scene_end - next_start
+        if before_duration < 1.0 or after_duration < 1.0:
+            continue
+        candidates.append((abs(boundary - target_time), split_index, boundary, before_duration, after_duration))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], abs(item[3] - item[4])))
+    _, split_index, boundary, _, _ = candidates[0]
+    before_segments = source_segments[:split_index]
+    after_segments = source_segments[split_index:]
+
+    def build_part(part_segments: list[dict[str, Any]], part: str) -> dict[str, Any]:
+        start = _segment_float(part_segments[0], "start", scene_start)
+        end = _segment_float(part_segments[-1], "end", start)
+        next_scene = dict(scene)
+        next_scene["line"] = _line_from_source_segments(part_segments, str(scene.get("line") or ""))
+        next_scene["start"] = round(start, 3)
+        next_scene["end"] = round(max(start + 0.45, end), 3)
+        next_scene["duration"] = round(max(0.45, next_scene["end"] - next_scene["start"]), 3)
+        next_scene["sourceSegments"] = part_segments
+        next_scene["softAdSplitPart"] = part
+        return next_scene
+
+    return (
+        build_part(before_segments, "before"),
+        build_part(after_segments, "after"),
+        {"strategy": "split-long-reference-scene", "splitTime": round(boundary, 3)},
+    )
+
+
+def _split_long_reference_scene_near_midroll(
+    scenes: list[dict[str, Any]],
+    timeline: list[dict[str, float]],
+    *,
+    target_time: float,
+) -> tuple[list[dict[str, Any]], int, dict[str, Any]] | None:
+    candidates = sorted(
+        [
+            (abs(((item["start"] + item["end"]) / 2.0) - target_time), index, item)
+            for index, item in enumerate(timeline)
+            if item["duration"] >= 5.8 and item["start"] < target_time < item["end"]
+        ],
+        key=lambda item: item[0],
+    )
+    for _, index, item in candidates:
+        split = _split_reference_scene_for_soft_ad(scenes[index], target_time=target_time)
+        if split is None:
+            continue
+        before_scene, after_scene, meta = split
+        next_scenes = [dict(scene) for scene in scenes[:index]]
+        next_scenes.extend([before_scene, after_scene])
+        next_scenes.extend(dict(scene) for scene in scenes[index + 1:])
+        return next_scenes, index + 1, {**meta, "originalSceneIndex": index, "targetTime": round(target_time, 3), "sceneDuration": item["duration"]}
+    return None
+
+
+def _select_soft_ad_midroll_insert(
+    scenes: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int, list[dict[str, Any]], dict[str, Any]]:
+    if len(scenes) == 1:
+        timeline, total_duration = _soft_ad_scene_timeline(scenes)
+        split = _split_long_reference_scene_near_midroll(scenes, timeline, target_time=total_duration * 0.5)
+        if split is not None:
+            next_scenes, insertion_index, split_meta = split
+            context = next_scenes[max(0, insertion_index - 3): min(len(next_scenes), insertion_index + 3)]
+            return next_scenes, insertion_index, context, {
+                **split_meta,
+                "safeRange": [round(total_duration * 0.15, 3), round(total_duration * 0.85, 3)],
+                "preferredRange": [round(total_duration * 0.35, 3), round(total_duration * 0.65, 3)],
+                "totalDuration": round(total_duration, 3),
+            }
+        return [dict(scene) for scene in scenes], len(scenes), [dict(scene) for scene in scenes], {
+            "strategy": "append-single-scene-fallback",
+            "reason": "Not enough reference scenes for a mid-roll boundary.",
+        }
+    if len(scenes) < 1:
+        return [], 0, [], {
+            "strategy": "append-empty-fallback",
+            "reason": "No reference scenes were available for mid-roll insertion.",
+        }
+
+    timeline, total_duration = _soft_ad_scene_timeline(scenes)
+    target_time = total_duration * 0.5
+    safe_min = total_duration * 0.15
+    safe_max = total_duration * 0.85
+    preferred_min = total_duration * 0.35
+    preferred_max = total_duration * 0.65
+
+    boundary_candidates: list[dict[str, Any]] = []
+    for insertion_index in range(1, len(scenes)):
+        boundary_time = timeline[insertion_index - 1]["end"]
+        ratio = boundary_time / total_duration
+        if not (safe_min <= boundary_time <= safe_max):
+            continue
+        previous_line = str(scenes[insertion_index - 1].get("line") or "")
+        next_line = str(scenes[insertion_index].get("line") or "")
+        previous_signal = _soft_ad_insert_signal(previous_line)
+        next_signal = _soft_ad_insert_signal(next_line)
+        signal = previous_signal * 2 + next_signal
+        preferred_bonus = 18 if preferred_min <= boundary_time <= preferred_max else 0
+        score = signal * 8 + preferred_bonus - abs(ratio - 0.5) * 14
+        boundary_candidates.append(
+            {
+                "insertionIndex": insertion_index,
+                "boundaryTime": round(boundary_time, 3),
+                "ratio": round(ratio, 3),
+                "signal": signal,
+                "previousSignal": previous_signal,
+                "nextSignal": next_signal,
+                "score": round(score, 3),
+                "previousLine": _clean_soft_ad_text(previous_line),
+                "nextLine": _clean_soft_ad_text(next_line),
+            }
+        )
+
+    preferred_candidates = [
+        item for item in boundary_candidates
+        if preferred_min <= float(item["boundaryTime"]) <= preferred_max
+    ]
+    if not preferred_candidates:
+        split = _split_long_reference_scene_near_midroll(scenes, timeline, target_time=target_time)
+        if split is not None:
+            next_scenes, insertion_index, split_meta = split
+            context = next_scenes[max(0, insertion_index - 3): min(len(next_scenes), insertion_index + 3)]
+            return next_scenes, insertion_index, context, {
+                **split_meta,
+                "safeRange": [round(safe_min, 3), round(safe_max, 3)],
+                "preferredRange": [round(preferred_min, 3), round(preferred_max, 3)],
+                "totalDuration": round(total_duration, 3),
+            }
+
+    if boundary_candidates:
+        best = sorted(boundary_candidates, key=lambda item: (float(item["score"]), float(item["signal"])), reverse=True)[0]
+        insertion_index = int(best["insertionIndex"])
+        next_scenes = [dict(scene) for scene in scenes]
+        context = next_scenes[max(0, insertion_index - 3): min(len(next_scenes), insertion_index + 3)]
+        return next_scenes, insertion_index, context, {
+            "strategy": "semantic-midroll-boundary" if int(best["signal"]) > 0 else "fixed-midroll-boundary",
+            "selectedBoundary": best,
+            "safeRange": [round(safe_min, 3), round(safe_max, 3)],
+            "preferredRange": [round(preferred_min, 3), round(preferred_max, 3)],
+            "totalDuration": round(total_duration, 3),
+        }
+
+    fallback_index = max(1, min(len(scenes) - 1, len(scenes) // 2))
+    next_scenes = [dict(scene) for scene in scenes]
+    context = next_scenes[max(0, fallback_index - 3): min(len(next_scenes), fallback_index + 3)]
+    return next_scenes, fallback_index, context, {
+        "strategy": "hard-midroll-boundary",
+        "reason": "No safe semantic boundary found; inserted at the closest middle scene boundary.",
+        "safeRange": [round(safe_min, 3), round(safe_max, 3)],
+        "totalDuration": round(total_duration, 3),
+    }
+
+
 def _build_soft_ad_tail(scenes: list[dict[str, Any]], ad_brief: dict[str, Any], style_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     product_name = str((ad_brief or {}).get("productName") or "").strip()
-    if not product_name or len(scenes) < 2:
+    if not product_name or not scenes:
         return scenes, {"enabled": False, "text": "", "cta": ""}
 
     base_scenes = _prepare_reference_scenes_for_soft_ad(scenes)
-    tail = base_scenes[-3:]
+    base_scenes, insertion_index, insertion_context, insertion_meta = _select_soft_ad_midroll_insert(base_scenes)
 
-    def _append_soft_ad_scenes(
+    def _insert_soft_ad_scenes(
         base_scenes: list[dict[str, Any]],
+        insertion_index: int,
         lines: list[str],
         bridge_text: str,
         cta_text: str,
         generation_log: dict[str, Any] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        next_scenes = [dict(item) for item in base_scenes]
-        previous_speaker = str(next_scenes[-1].get("speaker") or "Peter").strip().lower() if next_scenes else "peter"
+        safe_index = max(0, min(len(base_scenes), insertion_index))
+        before_scenes = [dict(item) for item in base_scenes[:safe_index]]
+        after_scenes = [dict(item) for item in base_scenes[safe_index:]]
+        previous_speaker = str(before_scenes[-1].get("speaker") or "Peter").strip().lower() if before_scenes else "peter"
         speaker_cycle = ["Stewie", "Peter"] if previous_speaker == "peter" else ["Peter", "Stewie"]
         purposes = ["natural bridge reaction"] + ["soft product detail"] * max(0, len(lines) - 2) + ["soft product mention"]
+        ad_scenes: list[dict[str, Any]] = []
         for idx, line in enumerate(lines):
             purpose = purposes[min(idx, len(purposes) - 1)]
             if purpose == "soft product mention":
-                visual = "Show the product itself and make the value proposition obvious, so the payoff matches the new CTA instead of reusing the original reference ending."
+                visual = "Show the product itself and make the value proposition obvious, so the payoff matches the mid-roll CTA."
             elif purpose == "soft product detail":
-                visual = "Stay inside the same conversational logic, but explain one concrete product function or outcome so the ad feels like a continuation instead of a cutaway."
+                visual = "Stay inside the same conversational logic, but explain one concrete product function or outcome so the inserted ad feels like a continuation instead of a cutaway."
             else:
-                visual = "Keep the original video logic intact, then transition into a product-led explanation that still feels like a continuation of the same idea."
-            next_scenes.append(
+                visual = "React to the original line immediately before the insert, then pivot into a product-led explanation without pretending the whole source video was about the product."
+            ad_scenes.append(
                 {
                     "speaker": speaker_cycle[idx % 2],
                     "purpose": purpose,
@@ -1291,13 +1549,20 @@ def _build_soft_ad_tail(scenes: list[dict[str, Any]], ad_brief: dict[str, Any], 
                     "visual": visual,
                     "duration": max(2.0, min(5.0, len(str(line or "").split()) / 2.5)),
                     "sourceSegments": [],
+                    "softAdInsertion": True,
+                    "draftSource": "soft_ad_midroll",
                     "ttsSpeed": 1.0,
                 }
             )
+        next_scenes = before_scenes + ad_scenes + after_scenes
         bridge_payload = {
             "enabled": True,
             "text": _clean_soft_ad_text(bridge_text),
             "cta": _clean_soft_ad_text(cta_text or str((ad_brief or {}).get("ctaText") or "")),
+            "strategy": "midroll-soft-ad",
+            "insertIndex": safe_index,
+            "insertedSceneCount": len(ad_scenes),
+            "insertion": insertion_meta,
         }
         if generation_log:
             bridge_payload["generationLog"] = generation_log
@@ -1306,26 +1571,27 @@ def _build_soft_ad_tail(scenes: list[dict[str, Any]], ad_brief: dict[str, Any], 
     def _build_generation_prompt(review_feedback: str = "") -> str:
         feedback_block = f"\nPrevious reviewer feedback to fix:\n{review_feedback.strip()}\n" if review_feedback.strip() else ""
         return f"""
-You are adding a soft-ad ending after a viral short-form transcript.
+You are inserting one mid-roll soft-ad beat into a viral short-form remix.
 
 Rules:
-- Do NOT delete or rewrite the important original ending.
-- Add 2 to 10 NEW scenes after the original video logic is finished.
+- Do NOT delete, summarize, or rewrite the original video scenes.
+- Add exactly 3 to 5 NEW scenes at the chosen insertion point.
 - Preserve the original topic arc and make the transition logical.
+- This may be a blunt social-video ad insert. If the product does not truly fit, force a conversational bridge instead of failing.
 - Make the added scenes feel like an actual two-person conversation, not a one-person product monologue.
-- The first new scene should sound like a natural reaction or question from the other speaker.
-- The second new scene should answer that question and introduce the product.
-- The middle scene(s), if needed, should explain the product in a conversational way.
+- The first new scene must react to the line immediately before insertion.
+- The second new scene should interrupt, answer, or reframe that reaction and introduce the product.
+- The middle scene, if needed, should explain exactly one concrete product use.
 - The dialogue should create curiosity and keep the listener leaning forward.
 - Do not turn the middle scenes into flat feature bullets or brochure copy.
-- The final scene must clearly explain what the product does and then deliver the CTA.
+- The final inserted scene must clearly deliver the light CTA.
 - Treat the summary and website context as research notes, not final copy.
 - Do not copy the product summary wording verbatim into the dialogue.
 - Do not split sentences awkwardly.
 - Do not create a disconnected punchline just to force the ad in.
 - Do not let one speaker explain the whole product by themselves.
-- Do not sound like a hard ad.
-- Output strict JSON: {{\"tailLines\": [\"...\", \"...\"], \"bridge\": \"...\", \"cta\": \"...\"}}.
+- The JSON key is still named tailLines for compatibility, but these are MID-ROLL insert lines.
+- Output strict JSON: {{\"tailLines\": [\"...\", \"...\", \"...\"], \"bridge\": \"...\", \"cta\": \"...\"}}.
 {feedback_block}
 
 Style: {style_id}
@@ -1336,8 +1602,10 @@ Target audience: {str((ad_brief or {}).get("targetAudience") or "")}
 CTA: {str((ad_brief or {}).get("ctaText") or "")}
 Website product context:
 {_product_site_context(ad_brief) or "No website context available."}
-Recent final scenes from the original video:
-{chr(10).join(f"{idx + 1}. {str(scene.get('line') or '').strip()}" for idx, scene in enumerate(tail))}
+Selected insertion metadata:
+{json.dumps(insertion_meta, ensure_ascii=False, indent=2)}
+Nearby original scenes around the insertion point:
+{chr(10).join(f"{idx + 1}. {str(scene.get('line') or '').strip()}" for idx, scene in enumerate(insertion_context))}
 """.strip()
 
     prompt = _build_generation_prompt()
@@ -1362,8 +1630,8 @@ Recent final scenes from the original video:
                 raw = raw.strip("`").replace("json", "", 1).strip()
             parsed = json.loads(raw)
             tail_lines = list(parsed.get("tailLines") or [])
-            if not (2 <= len(tail_lines) <= 10):
-                fallback_error = "Model returned an invalid number of tail lines."
+            if not (3 <= len(tail_lines) <= 5):
+                fallback_error = "Model returned an invalid number of mid-roll insert lines."
                 attempts.append({
                     "attempt": attempt,
                     "model": model_name,
@@ -1373,18 +1641,18 @@ Recent final scenes from the original video:
                     "parsedResponse": parsed,
                     "error": fallback_error,
                 })
-                review_feedback = "Return 2 to 10 concise conversational ad lines."
+                review_feedback = "Return exactly 3 to 5 concise conversational mid-roll ad lines."
                 continue
-            clean_tail_lines = list(_enforce_soft_ad_dialogue_structure(base_scenes, tail_lines, product_name, ad_brief))
+            clean_tail_lines = list(_enforce_soft_ad_dialogue_structure(insertion_context, tail_lines, product_name, ad_brief))
             review = _review_soft_ad_tail(
-                original_tail=tail,
+                original_tail=insertion_context,
                 candidate_lines=clean_tail_lines,
                 product_name=product_name,
                 ad_brief=ad_brief,
                 style_id=style_id,
             )
             structured_critic = _structured_soft_ad_tail_critic(
-                original_tail=tail,
+                original_tail=insertion_context,
                 candidate_lines=clean_tail_lines,
                 product_name=product_name,
                 ad_brief=ad_brief,
@@ -1395,7 +1663,7 @@ Recent final scenes from the original video:
             if list(structured_critic.get("blockingIssues") or []):
                 try:
                     repaired_lines, repaired_parsed, repaired_raw = _repair_soft_ad_tail_with_critic(
-                        original_tail=tail,
+                        original_tail=insertion_context,
                         candidate_lines=clean_tail_lines,
                         critic=structured_critic,
                         product_name=product_name,
@@ -1403,14 +1671,14 @@ Recent final scenes from the original video:
                         style_id=style_id,
                     )
                     repaired_review = _review_soft_ad_tail(
-                        original_tail=tail,
+                        original_tail=insertion_context,
                         candidate_lines=repaired_lines,
                         product_name=product_name,
                         ad_brief=ad_brief,
                         style_id=style_id,
                     )
                     repaired_critic = _structured_soft_ad_tail_critic(
-                        original_tail=tail,
+                        original_tail=insertion_context,
                         candidate_lines=repaired_lines,
                         product_name=product_name,
                         ad_brief=ad_brief,
@@ -1450,7 +1718,7 @@ Recent final scenes from the original video:
             })
             if review.get("approved") and not list(structured_critic.get("blockingIssues") or []):
                 generation_log = {
-                    "step": "soft_ad_script_tail",
+                    "step": "soft_ad_script_midroll",
                     "provider": "comfly",
                     "model": model_name,
                     "temperature": temperature,
@@ -1465,9 +1733,11 @@ Recent final scenes from the original video:
                     "scriptRepair": repair_payload,
                     "attempts": attempts,
                     "styleId": style_id,
+                    "insertion": insertion_meta,
                 }
-                return _append_soft_ad_scenes(
+                return _insert_soft_ad_scenes(
                     base_scenes,
+                    insertion_index,
                     clean_tail_lines,
                     _clean_soft_ad_text(str(parsed.get("bridge") or "")),
                     _clean_soft_ad_text(str(parsed.get("cta") or (ad_brief or {}).get("ctaText") or "")),
@@ -1495,9 +1765,9 @@ Recent final scenes from the original video:
             })
             review_feedback = fallback_error
 
-    fallback_dialogue = _build_fallback_soft_ad_dialogue(base_scenes, product_name, ad_brief)
+    fallback_dialogue = _build_fallback_soft_ad_dialogue(insertion_context, product_name, ad_brief)
     fallback_critic = _structured_soft_ad_tail_critic(
-        original_tail=tail,
+        original_tail=insertion_context,
         candidate_lines=fallback_dialogue,
         product_name=product_name,
         ad_brief=ad_brief,
@@ -1505,7 +1775,7 @@ Recent final scenes from the original video:
         review={"approved": True, "score": 75, "issues": [], "notes": "System fallback selected."},
     )
     generation_log = {
-        "step": "soft_ad_script_tail",
+        "step": "soft_ad_script_midroll",
         "provider": "system",
         "model": "system_fallback",
         "temperature": 0.0,
@@ -1517,9 +1787,11 @@ Recent final scenes from the original video:
         "scriptRepair": {"applied": False, "reason": "system_fallback"},
         "attempts": attempts,
         "styleId": style_id,
+        "insertion": insertion_meta,
     }
-    return _append_soft_ad_scenes(
+    return _insert_soft_ad_scenes(
         base_scenes,
+        insertion_index,
         fallback_dialogue,
         _clean_soft_ad_text(f"Natural bridge into {product_name}."),
         _clean_soft_ad_text(str((ad_brief or {}).get("ctaText") or f"Try {product_name}.")),
@@ -2640,7 +2912,7 @@ def _build_product_url_asset(
             "directorPlacement": "center-card",
             "motionTreatment": motion_treatment,
             "directorStrategy": "soft-ad-product-url",
-            "directorReason": "Using the provided product URL as the visual source for the ad tail.",
+            "directorReason": "Using the provided product URL as the visual source for the ad insert.",
             "directorJudge": "soft-ad-product-url",
             "greenScreen": False,
             "sourceStart": scene.get("start"),
@@ -2654,7 +2926,7 @@ def _build_product_url_asset(
                 "placement": "center-card",
                 "motionTreatment": motion_treatment,
             },
-            "reason": "The product URL was captured and attached directly to the ad tail scene.",
+            "reason": "The product URL was captured and attached directly to the ad insert scene.",
             "judge": "soft-ad-product-url",
             "assetId": asset_id,
         }
@@ -2889,12 +3161,12 @@ def build_reference_assets(
             asset["directorPlacement"] = "center-card"
             asset["motionTreatment"] = "screen-flow"
             asset["directorStrategy"] = "soft-ad-product-visual"
-            asset["directorReason"] = "Soft-ad tail scene now uses product-specific visuals instead of continuing the reference tail."
+            asset["directorReason"] = "Soft-ad insert scene now uses product-specific visuals instead of continuing the reference clip."
             asset["directorJudge"] = "soft-ad-product-visual"
             decision["directive"]["strategy"] = "soft-ad-product-visual"
             decision["directive"]["placement"] = "center-card"
             decision["directive"]["motionTreatment"] = "screen-flow"
-            decision["reason"] = "Soft-ad tail scene was converted to product-first visuals."
+            decision["reason"] = "Soft-ad insert scene was converted to product-first visuals."
             decision["judge"] = "soft-ad-product-visual"
             imported_assets.append(asset)
             scene_decisions.append(decision)

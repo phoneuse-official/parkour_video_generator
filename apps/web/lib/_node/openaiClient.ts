@@ -13,6 +13,8 @@ const DEFAULT_TEXT_MODEL =
   "gpt-4.1";
 const DEFAULT_IMAGE_MODEL =
   process.env.OPENAI_IMAGE_GENERATION_MODEL ?? "gpt-image-2";
+const DEFAULT_IMAGE_EDIT_MODEL =
+  process.env.OPENAI_IMAGE_EDIT_MODEL ?? DEFAULT_IMAGE_MODEL;
 const FALLBACK_IMAGE_MODEL =
   process.env.OPENAI_IMAGE_GENERATION_FALLBACK_MODEL ?? "gpt-image-1-mini";
 const DEFAULT_BROLL_MODEL =
@@ -94,6 +96,12 @@ type ImageGenerationResponse = {
   }>;
 };
 
+export type ImageReferenceInput = {
+  bytes: Buffer;
+  mimeType: string;
+  filename?: string;
+};
+
 const GENERATED_DIR =
   process.env.GENERATED_DIR?.trim() ||
   path.join(/*turbopackIgnore: true*/ os.homedir(), "Movies", "InterviewPeterTool");
@@ -106,6 +114,30 @@ const OPENAI_USAGE_GUARD_PATH = path.join(
   /*turbopackIgnore: true*/ OPENAI_USAGE_DIR,
   "openai-usage-guard.json",
 );
+const PROVIDER_UNAVAILABLE_COOLDOWN_MS = Math.max(
+  30_000,
+  Number(process.env.OPENAI_PROVIDER_UNAVAILABLE_COOLDOWN_MS ?? 10 * 60_000) || 10 * 60_000,
+);
+const RESPONSES_TIMEOUT_MS = Math.max(
+  10_000,
+  Number(process.env.OPENAI_RESPONSES_TIMEOUT_MS ?? 90_000) || 90_000,
+);
+const BROLL_RESPONSES_TIMEOUT_MS = Math.max(
+  10_000,
+  Number(process.env.OPENAI_BROLL_RESPONSE_TIMEOUT_MS ?? 45_000) || 45_000,
+);
+const IMAGE_GENERATION_TIMEOUT_MS = Math.max(
+  10_000,
+  Number(process.env.OPENAI_IMAGE_GENERATION_TIMEOUT_MS ?? 90_000) || 90_000,
+);
+const IMAGE_EDIT_TIMEOUT_MS = Math.max(
+  10_000,
+  Number(
+    process.env.OPENAI_HOOK_THUMBNAIL_EDIT_TIMEOUT_MS ??
+      process.env.OPENAI_IMAGE_EDIT_TIMEOUT_MS ??
+      75_000,
+  ) || 75_000,
+);
 
 type UsageCounterKind = "responses" | "images";
 
@@ -114,6 +146,14 @@ type UsageGuardState = {
   responses: number;
   images: number;
 };
+
+type ProviderUnavailableRecord = {
+  until: number;
+  reason: string;
+};
+
+const unavailableProviderModels = new Map<string, ProviderUnavailableRecord>();
+let unavailableCredentials: ProviderUnavailableRecord | null = null;
 
 function parseLimit(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -187,6 +227,109 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 409 || status === 429 || status >= 500;
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "AbortError" || /\babort(ed)?\b/i.test(error.message))
+  );
+}
+
+function responseTimeoutForSchema(schemaName: string): number {
+  return /\bbroll\b|hook_thumbnail|thumbnail_review|candidate_choice/i.test(schemaName)
+    ? BROLL_RESPONSES_TIMEOUT_MS
+    : RESPONSES_TIMEOUT_MS;
+}
+
+function sanitizeProviderError(body: string): string {
+  return body
+    .replace(/sk-[A-Za-z0-9_-]+/g, "sk-***")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 260);
+}
+
+function isCredentialFailure(status: number, body: string): boolean {
+  return (
+    status === 401 &&
+    /\b(incorrect api key|invalid_api_key|invalid api key|unauthorized)\b/i.test(body)
+  );
+}
+
+function isProviderUnavailableFailure(status: number, body: string): boolean {
+  return (
+    isCredentialFailure(status, body) ||
+    /\bno available channel for model\b/i.test(body)
+  );
+}
+
+function providerUnavailableKey(kind: UsageCounterKind, model: string): string {
+  return `${kind}:${model}`;
+}
+
+function rememberProviderUnavailable(
+  kind: UsageCounterKind,
+  model: string,
+  status: number,
+  body: string,
+): void {
+  if (!isProviderUnavailableFailure(status, body)) {
+    return;
+  }
+
+  const reason = sanitizeProviderError(body) || `HTTP ${status}`;
+  const record = {
+    until: Date.now() + PROVIDER_UNAVAILABLE_COOLDOWN_MS,
+    reason,
+  };
+
+  if (isCredentialFailure(status, body)) {
+    const wasAvailable =
+      !unavailableCredentials || unavailableCredentials.until <= Date.now();
+    unavailableCredentials = record;
+    if (wasAvailable) {
+      console.warn(
+        `[openai] Credentials unavailable; skipping OpenAI calls for ${Math.round(PROVIDER_UNAVAILABLE_COOLDOWN_MS / 1000)}s: ${reason}`,
+      );
+    }
+    return;
+  }
+
+  const key = providerUnavailableKey(kind, model);
+  const previous = unavailableProviderModels.get(key);
+  unavailableProviderModels.set(key, record);
+  if (!previous || previous.until <= Date.now()) {
+    console.warn(
+      `[openai] ${kind} model ${model} unavailable; skipping retries for ${Math.round(PROVIDER_UNAVAILABLE_COOLDOWN_MS / 1000)}s: ${reason}`,
+    );
+  }
+}
+
+function assertProviderAvailable(kind: UsageCounterKind, model: string): void {
+  const now = Date.now();
+  if (unavailableCredentials) {
+    if (unavailableCredentials.until > now) {
+      throw new Error(
+        `OpenAI credentials unavailable; skipping ${kind} call to ${model}: ${unavailableCredentials.reason}`,
+      );
+    }
+    unavailableCredentials = null;
+  }
+
+  const key = providerUnavailableKey(kind, model);
+  const record = unavailableProviderModels.get(key);
+  if (!record) {
+    return;
+  }
+  if (record.until <= now) {
+    unavailableProviderModels.delete(key);
+    return;
+  }
+
+  throw new Error(
+    `OpenAI ${kind} model ${model} unavailable; skipping call: ${record.reason}`,
+  );
+}
+
 function parseReasoningEffort(value: string | undefined): ReasoningEffort | null {
   const normalized = value?.trim().toLowerCase();
   if (normalized === "minimal" || normalized === "instant") {
@@ -213,14 +356,17 @@ async function fetchWithRetry(
     try {
       const response = await fetch(url, init);
       if (!response.ok && isRetryableStatus(response.status) && attempt < attempts) {
-        await response.text().catch(() => "");
+        const body = await response.clone().text().catch(() => "");
+        if (isProviderUnavailableFailure(response.status, body)) {
+          return response;
+        }
         await sleep(1000 * 2 ** (attempt - 1));
         continue;
       }
       return response;
     } catch (error) {
       lastError = error;
-      if (attempt >= attempts) {
+      if (isAbortError(error) || attempt >= attempts) {
         break;
       }
       await sleep(1000 * 2 ** (attempt - 1));
@@ -261,6 +407,7 @@ export async function openaiStructuredOutput<T>({
   temperature = 0.2,
   reasoningEffort,
 }: StructuredOutputOptions): Promise<T> {
+  assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const content: InputPart[] = [{ type: "input_text", text: prompt }];
   for (const image of imageInputs) {
@@ -268,36 +415,53 @@ export async function openaiStructuredOutput<T>({
     content.push({ type: "input_image", image_url: image.dataUrl });
   }
 
-  const response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getOpenAIApiKey()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      input: [
-        {
-          role: "user",
-          content,
-        },
-      ],
-      max_output_tokens: maxOutputTokens,
-      temperature,
-      ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
-      text: {
-        format: {
-          type: "json_schema",
-          name: schemaName,
-          strict: true,
-          schema,
-        },
+  const timeoutMs = responseTimeoutForSchema(schemaName);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${getOpenAIApiKey()}`,
+        "Content-Type": "application/json",
       },
-    }),
-  });
+      body: JSON.stringify({
+        model,
+        input: [
+          {
+            role: "user",
+            content,
+          },
+        ],
+        max_output_tokens: maxOutputTokens,
+        temperature,
+        ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+        text: {
+          format: {
+            type: "json_schema",
+            name: schemaName,
+            strict: true,
+            schema,
+          },
+        },
+      }),
+    });
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw new Error(
+        `OpenAI Responses API timed out after ${Math.round(timeoutMs / 1000)}s using ${model} for ${schemaName}.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!response.ok) {
     const body = await response.text();
+    rememberProviderUnavailable("responses", model, response.status, body);
     await recordOpenAIUsage({
       kind: "responses",
       model,
@@ -347,6 +511,7 @@ export async function openaiText({
   maxOutputTokens = 3000,
   temperature = 0.7,
 }: TextOutputOptions): Promise<string> {
+  assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const input = system
     ? [
@@ -376,6 +541,7 @@ export async function openaiText({
 
   if (!response.ok) {
     const body = await response.text();
+    rememberProviderUnavailable("responses", model, response.status, body);
     await recordOpenAIUsage({
       kind: "responses",
       model,
@@ -425,23 +591,45 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
   let lastErrorBody = "";
 
   for (const model of models) {
+    try {
+      assertProviderAvailable("images", model);
+    } catch (error) {
+      lastErrorBody = error instanceof Error ? error.message : String(error);
+      continue;
+    }
     await claimUsageBudget("images", model);
-    const response = await fetchWithRetry(`${OPENAI_API_BASE}/images/generations`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${getOpenAIApiKey()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        prompt,
-        quality: "low",
-        size: "1024x1024",
-      }),
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/generations`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${getOpenAIApiKey()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          prompt,
+          quality: "low",
+          size: "1024x1024",
+        }),
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new Error(
+          `OpenAI image generation timed out after ${Math.round(IMAGE_GENERATION_TIMEOUT_MS / 1000)}s using ${model}.`,
+        );
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!response.ok) {
       const body = await response.text();
+      rememberProviderUnavailable("images", model, response.status, body);
       await recordOpenAIUsage({
         kind: "image",
         model,
@@ -451,8 +639,9 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
       lastErrorBody = `OpenAI image generation failed (${response.status}) using ${model}: ${body}`;
       const canTryFallback =
         model !== FALLBACK_IMAGE_MODEL &&
-        response.status === 400 &&
-        /\b(model|unsupported|not found|does not exist|invalid_model)\b/i.test(body);
+        ((response.status === 400 &&
+          /\b(model|unsupported|not found|does not exist|invalid_model)\b/i.test(body)) ||
+          isProviderUnavailableFailure(response.status, body));
       if (canTryFallback) {
         console.warn(`[openai] Image model ${model} unavailable; falling back to ${FALLBACK_IMAGE_MODEL}.`);
         continue;
@@ -476,4 +665,100 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
   }
 
   throw new Error(lastErrorBody || "OpenAI image generation failed.");
+}
+
+export async function generateImageWithOpenAIReferences(params: {
+  prompt: string;
+  images: ImageReferenceInput[];
+}): Promise<Buffer> {
+  if (params.images.length === 0) {
+    return generateImageWithOpenAI(params.prompt);
+  }
+
+  const models = Array.from(new Set([DEFAULT_IMAGE_EDIT_MODEL, FALLBACK_IMAGE_MODEL].filter(Boolean)));
+  let lastErrorBody = "";
+
+  for (const model of models) {
+    try {
+      assertProviderAvailable("images", model);
+    } catch (error) {
+      lastErrorBody = error instanceof Error ? error.message : String(error);
+      continue;
+    }
+
+    await claimUsageBudget("images", model);
+    const form = new FormData();
+    form.set("model", model);
+    form.set("prompt", params.prompt);
+    form.set("quality", process.env.OPENAI_HOOK_THUMBNAIL_QUALITY ?? "low");
+    form.set("size", process.env.OPENAI_HOOK_THUMBNAIL_SIZE ?? "1536x1024");
+    params.images.slice(0, 4).forEach((image, index) => {
+      form.append(
+        "image",
+        new Blob([new Uint8Array(image.bytes)], { type: image.mimeType || "image/png" }),
+        image.filename ?? `reference-${index + 1}.png`,
+      );
+    });
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), IMAGE_EDIT_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/edits`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${getOpenAIApiKey()}`,
+        },
+        body: form,
+      });
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw new Error(
+          `OpenAI image edit timed out after ${Math.round(IMAGE_EDIT_TIMEOUT_MS / 1000)}s using ${model}.`,
+        );
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    if (!response.ok) {
+      const body = await response.text();
+      rememberProviderUnavailable("images", model, response.status, body);
+      await recordOpenAIUsage({
+        kind: "image",
+        model,
+        status: "error",
+        note: body.slice(0, 500),
+      });
+      lastErrorBody = `OpenAI image edit failed (${response.status}) using ${model}: ${body}`;
+      const canTryFallback =
+        model !== FALLBACK_IMAGE_MODEL &&
+        ((response.status === 400 &&
+          /\b(model|unsupported|not found|does not exist|invalid_model|edits?)\b/i.test(body)) ||
+          isProviderUnavailableFailure(response.status, body));
+      if (canTryFallback) {
+        console.warn(`[openai] Image edit model ${model} unavailable; falling back to ${FALLBACK_IMAGE_MODEL}.`);
+        continue;
+      }
+      throw new Error(lastErrorBody);
+    }
+
+    const payload = (await response.json()) as ImageGenerationResponse;
+    await recordOpenAIUsage({
+      kind: "image",
+      model,
+      status: "ok",
+      note: `edit references=${Math.min(params.images.length, 4)} quality=${process.env.OPENAI_HOOK_THUMBNAIL_QUALITY ?? "low"}`,
+    });
+    const b64 = payload.data?.[0]?.b64_json;
+    if (!b64) {
+      throw new Error(`OpenAI image edit using ${model} returned no image payload.`);
+    }
+
+    return Buffer.from(b64, "base64");
+  }
+
+  throw new Error(lastErrorBody || "OpenAI image edit failed.");
 }

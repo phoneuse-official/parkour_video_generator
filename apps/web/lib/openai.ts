@@ -2,6 +2,7 @@ import "server-only";
 
 export {
   generateImageWithOpenAI,
+  generateImageWithOpenAIReferences,
   openaiBrollStructuredOutput,
   openaiStructuredOutput,
   openaiText,

@@ -216,6 +216,53 @@ export const videoWorkerApi = {
     request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
       method: "DELETE",
     }),
+  deleteJobs: async (jobIds: string[]) => {
+    type DeleteJobsResponse = {
+      ok: boolean;
+      deleted: string[];
+      skipped: Array<{ id: string; reason: string }>;
+      missing: string[];
+      jobs?: VideoJob[];
+    };
+
+    try {
+      return await request<DeleteJobsResponse>("/api/jobs/batch-delete", {
+        method: "POST",
+        body: JSON.stringify({ jobIds }),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/not found|method not allowed|HTTP 40[45]/i.test(message)) {
+        throw error;
+      }
+    }
+
+    const results = await Promise.allSettled(
+      jobIds.map(async (jobId) => {
+        await request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
+          method: "DELETE",
+        });
+        return jobId;
+      }),
+    );
+    return results.reduce<DeleteJobsResponse>(
+      (summary, result, index) => {
+        const jobId = jobIds[index];
+        if (result.status === "fulfilled") {
+          summary.deleted.push(result.value);
+        } else {
+          const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+          if (/job not found|not found|HTTP 404/i.test(reason)) {
+            summary.missing.push(jobId);
+          } else {
+            summary.skipped.push({ id: jobId, reason });
+          }
+        }
+        return summary;
+      },
+      { ok: true, deleted: [], skipped: [], missing: [] },
+    );
+  },
   getArtifacts: (jobId: string) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/artifacts`),
   batchVariants: (jobId: string, payload: unknown) =>
@@ -234,4 +281,11 @@ export const videoWorkerApi = {
     buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
       download: true,
     }),
+  downloadJobBundle: (jobIds: string[], label: string) => {
+    const params = new URLSearchParams();
+    params.set("jobIds", jobIds.join(","));
+    params.set("label", label);
+    params.set("mode", "finals");
+    return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`);
+  },
 };

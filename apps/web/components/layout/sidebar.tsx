@@ -9,6 +9,7 @@ import {
   Compass,
   ChevronLeft,
   ChevronRight,
+  CircleGauge,
   FolderOpen,
   Gauge,
   Moon,
@@ -20,6 +21,13 @@ import {
 } from "lucide-react";
 
 const navItems = [
+  {
+    id: "command-center" as const,
+    label: "Command",
+    icon: CircleGauge,
+    href: "/command-center",
+    description: "Readiness",
+  },
   {
     id: "create" as const,
     label: "Create",
@@ -63,9 +71,9 @@ export function Sidebar() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <aside className={cn("fixed left-0 top-0 z-40 flex h-screen w-[64px] flex-col border-r border-border bg-card transition-all duration-300", sidebarCollapsed ? "md:w-[64px]" : "md:w-[220px]")}>
+    <aside className={cn("fixed bottom-0 left-0 z-40 flex h-16 w-full border-t border-border bg-card/95 backdrop-blur transition-all duration-300 md:top-0 md:h-screen md:w-[64px] md:flex-col md:border-r md:border-t-0 md:bg-card", sidebarCollapsed ? "md:w-[64px]" : "md:w-[220px]")}>
       {/* Logo */}
-      <div className="flex items-center h-14 px-3 border-b border-border">
+      <div className="hidden h-14 items-center border-b border-border px-3 md:flex">
         <div className="flex items-center gap-2.5 overflow-hidden">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-sky-500 flex items-center justify-center flex-shrink-0 shadow-lg shadow-blue-500/20">
             <Zap className="w-4 h-4 text-white" />
@@ -79,7 +87,7 @@ export function Sidebar() {
       </div>
 
       {/* Quick Create */}
-      <div className={cn("px-2 pt-3 pb-1", sidebarCollapsed && "px-2")}>
+      <div className={cn("hidden px-2 pb-1 pt-3 md:block", sidebarCollapsed && "px-2")}>
         <Link href="/create" className={cn("flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition-all", sidebarCollapsed ? "px-2" : "px-3")}>
           <Plus className="w-3.5 h-3.5" />
           {!sidebarCollapsed && <span className="hidden md:inline">New Project</span>}
@@ -87,13 +95,16 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 py-2 px-2 space-y-0.5">
+      <nav className="grid flex-1 grid-cols-6 gap-1 px-2 py-1 md:block md:space-y-0.5 md:px-2 md:py-2">
         {navItems.map((item) => {
-          const isActive = pathname?.startsWith(item.href);
+          const isActive =
+            pathname?.startsWith(item.href) ||
+            (item.id === "create" && pathname?.startsWith("/studio"));
           return (
-            <Link key={item.id} href={item.href} onClick={() => setActiveTab(item.id)} className={cn("flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all duration-200 group relative", isActive ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}>
-              {isActive && <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-blue-500" />}
+            <Link key={item.id} href={item.href} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] transition-all duration-200 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}>
+              {isActive && <div className="absolute bottom-0 left-1/2 h-[3px] w-5 -translate-x-1/2 rounded-t-full bg-blue-500 md:bottom-auto md:left-0 md:top-1/2 md:h-4 md:w-[3px] md:translate-x-0 md:-translate-y-1/2 md:rounded-r-full" />}
               <item.icon className={cn("w-[18px] h-[18px] flex-shrink-0", isActive ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground group-hover:text-foreground")} />
+              <span className="max-w-full truncate font-medium leading-tight md:hidden">{item.label}</span>
               {!sidebarCollapsed && (
                 <div className="hidden flex-1 min-w-0 md:block">
                   <span className="text-[13px] font-medium leading-tight block">{item.label}</span>
@@ -106,7 +117,7 @@ export function Sidebar() {
       </nav>
 
       {/* Theme Toggle */}
-      <div className={cn("px-2 pb-2", sidebarCollapsed && "px-1.5")}>
+      <div className={cn("hidden px-2 pb-2 md:block", sidebarCollapsed && "px-1.5")}>
         <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={cn("w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-border text-muted-foreground text-xs font-medium hover:text-foreground hover:bg-muted/50 transition-all", sidebarCollapsed && "px-0")}>
           {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           {!sidebarCollapsed && <span className="hidden md:inline">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
@@ -115,7 +126,7 @@ export function Sidebar() {
 
       {/* User */}
       {user && (
-        <div className={cn("px-2 pb-3", sidebarCollapsed && "px-1.5")}>
+        <div className={cn("hidden px-2 pb-3 md:block", sidebarCollapsed && "px-1.5")}>
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer">
             <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-sky-500 flex items-center justify-center flex-shrink-0 text-[10px] font-bold text-white">
               {user.name?.[0] || "U"}

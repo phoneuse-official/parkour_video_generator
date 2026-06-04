@@ -188,6 +188,14 @@ def frames_to_segments_payload(frame_plan: dict[str, object], duration_sec: floa
 
 def choose_effective_sample_every(duration: float, requested_sample_every_sec: float) -> float:
     sample_every_sec = max(0.1, float(requested_sample_every_sec))
+    if sample_every_sec > 1.0:
+        return round(sample_every_sec, 3)
+    if duration >= 90.0:
+        return 2.0
+    if duration >= 55.0:
+        return 1.75
+    if duration >= 40.0:
+        return 1.5
     return round(sample_every_sec, 3)
 
 
@@ -520,36 +528,6 @@ def reason_is_suspiciously_generic(row: dict[str, object]) -> bool:
     return False
 
 
-def row_has_material_evidence(row: dict[str, object]) -> bool:
-    text = str(row.get("reason") or row.get("notes") or "").strip().lower()
-    if not text:
-        return False
-    negative_terms = (
-        "no source material",
-        "no distinct source",
-        "not source material",
-        "source material is absent",
-        "source panel is absent",
-    )
-    if any(term in text for term in negative_terms):
-        return False
-    evidence_terms = (
-        "source material",
-        "source ui panel",
-        "source panel",
-        "ui panel",
-        "webpage",
-        "web page",
-        "app screen",
-        "code panel",
-        "code editor",
-        "editor ui",
-        "logo",
-        "visible to you",
-    )
-    return any(term in text for term in evidence_terms)
-
-
 def row_has_reviewer_fallback(row: dict[str, object]) -> bool:
     text = str(row.get("reason") or row.get("notes") or "").strip().lower()
     return "reviewer fallback" in text
@@ -633,9 +611,6 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
         right = rows[index + 1]
         if str(current.get("action") or "") != "keep_regions":
             continue
-        reviewer_passed = bool(current.get("reviewer_passed"))
-        if reviewer_passed and float(current.get("confidence") or 0.0) >= 90.0:
-            continue
         left_action = str(left.get("action") or "full_green")
         right_action = str(right.get("action") or "full_green")
         if left_action != "full_green" and right_action != "full_green":
@@ -648,18 +623,10 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
         generic_reason = reason_is_suspiciously_generic(current)
         reviewer_fallback = row_has_reviewer_fallback(current)
         isolated = left_action == "full_green" and right_action == "full_green"
-        isolated_tiny_keep = isolated and height < 0.10
-        if (
-            not isolated_tiny_keep
-            and row_has_material_evidence(current)
-            and float(rect.get("y", 0.0)) <= 0.45
-            and height >= 0.12
-        ):
-            continue
-        transition_large_keep = width >= 0.8 and height >= 0.34 and isolated
-        weak_transition_keep = generic_reason and isolated
+        transition_large_keep = width >= 0.8 and height >= 0.34 and (isolated or generic_reason)
+        weak_transition_keep = generic_reason and (isolated or left_action == "full_green" or right_action == "full_green")
         reviewer_fallback_keep = reviewer_fallback and width >= 0.8 and height >= 0.34
-        if not (isolated_tiny_keep or transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
+        if not (transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
             continue
         replacement = copy.deepcopy(pruned[index])
         replacement["action"] = "full_green"
@@ -680,13 +647,9 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
                     "h": round(height, 4),
                 },
                 "rule": (
-                    "isolated_tiny_keep"
-                    if isolated_tiny_keep
-                    else (
-                        "reviewer_fallback_keep"
-                        if reviewer_fallback_keep
-                        else ("isolated_large_keep" if transition_large_keep else "generic_transition_keep")
-                    )
+                    "reviewer_fallback_keep"
+                    if reviewer_fallback_keep
+                    else ("isolated_large_keep" if transition_large_keep else "generic_transition_keep")
                 ),
             }
         )

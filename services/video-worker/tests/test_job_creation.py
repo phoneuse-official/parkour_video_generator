@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -8,7 +9,13 @@ from pathlib import Path
 WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
-from app.main import JobCreateRequest, _queue_job_payload  # noqa: E402
+from app.main import (  # noqa: E402
+    BatchVariantsRequest,
+    JobCreateRequest,
+    _batch_variant_base_character_ids,
+    _queue_job_payload,
+    _variant_selected_character_ids,
+)
 
 
 class JobCreationTests(unittest.TestCase):
@@ -71,13 +78,52 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertEqual(
             [item["subtitle_position"] for item in payloads],
-            ["bottom", "center", "bottom", "center"],
+            ["bottom", "safe", "bottom", "safe"],
         )
         self.assertEqual(
             [item["video_style_id"] for item in payloads],
             ["educational", "comedy", "educational", "comedy"],
         )
+        self.assertEqual(
+            [json.loads(item["selected_character_ids"])[0] for item in payloads],
+            ["stewie_clean", "stewie_nano", "stewie_tux_shocked", "stewie_tux_excited"],
+        )
+        self.assertEqual(
+            [json.loads(item["selected_character_ids"])[1] for item in payloads],
+            ["peter_clean", "peter_clean", "peter_clean", "peter_clean"],
+        )
         self.assertIn("visual mix 2", payloads[1]["output_label"])
+
+    def test_variant_rotation_preserves_selected_peter(self) -> None:
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "stewie_nano": {"id": "stewie_nano", "slot": "left"},
+            "peter_clean": {"id": "peter_clean", "slot": "right"},
+            "peter_kled": {"id": "peter_kled", "slot": "right"},
+        }
+
+        self.assertEqual(
+            _variant_selected_character_ids(["stewie_clean", "peter_kled"], 2, available),
+            ["stewie_nano", "peter_kled"],
+        )
+
+    def test_batch_variants_prefer_parent_characters_over_request_picker(self) -> None:
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "stewie_nano": {"id": "stewie_nano", "slot": "left"},
+            "peter_clean": {"id": "peter_clean", "slot": "right"},
+            "peter_kled": {"id": "peter_kled", "slot": "right"},
+        }
+        row = {"selected_character_ids": json.dumps(["stewie_nano", "peter_kled"])}
+        request = BatchVariantsRequest(
+            count=3,
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+        )
+
+        self.assertEqual(
+            _batch_variant_base_character_ids(row, request, available),
+            ["stewie_nano", "peter_kled"],
+        )
 
 
 if __name__ == "__main__":

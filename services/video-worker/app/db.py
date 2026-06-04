@@ -4,17 +4,21 @@ import json
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from .config import DB_PATH, DEFAULT_USER, RUNTIME_DIR
+from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 
 
 DB_LOCK = threading.RLock()
 
 
 def now_iso() -> str:
-    return datetime.now(UTC).replace(tzinfo=None).isoformat(timespec="seconds") + "Z"
+    return datetime.utcnow().isoformat(timespec="seconds") + "Z"
+
+
+def now_label() -> str:
+    return datetime.now().strftime("%b %d, %Y %H:%M")
 
 
 def ensure_runtime() -> None:
@@ -45,10 +49,20 @@ def init_db() -> None:
               name TEXT NOT NULL,
               email TEXT NOT NULL,
               tier TEXT NOT NULL,
+              credits INTEGER NOT NULL,
               provider TEXT NOT NULL,
               billing_status TEXT NOT NULL,
               plan_name TEXT NOT NULL,
               renewal_label TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS transactions (
+              id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              label TEXT NOT NULL,
+              credits_delta INTEGER NOT NULL,
+              amount_label TEXT NOT NULL,
+              created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS jobs (
@@ -66,6 +80,7 @@ def init_db() -> None:
               poster_seed TEXT NOT NULL,
               source_ref TEXT,
               preview_url TEXT,
+              credits_cost INTEGER NOT NULL,
               selected_character_ids TEXT NOT NULL,
               subtitle_template_id TEXT NOT NULL,
               subtitle_position TEXT NOT NULL DEFAULT 'bottom',
@@ -75,6 +90,7 @@ def init_db() -> None:
               work_dir TEXT,
               final_path TEXT,
               error_message TEXT,
+              credits_refunded INTEGER NOT NULL DEFAULT 0,
               project_mode TEXT NOT NULL DEFAULT 'growth',
               video_style_id TEXT NOT NULL DEFAULT 'educational',
               script_input_mode TEXT NOT NULL DEFAULT 'topic',
@@ -106,46 +122,35 @@ def init_db() -> None:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
 
-        user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(workspace_user)").fetchall()}
         row = conn.execute("SELECT id FROM workspace_user LIMIT 1").fetchone()
         if not row:
-            columns = [
-                "id",
-                "name",
-                "email",
-                "tier",
-                "provider",
-                "billing_status",
-                "plan_name",
-                "renewal_label",
-            ]
-            values = [
-                DEFAULT_USER["id"],
-                DEFAULT_USER["name"],
-                DEFAULT_USER["email"],
-                DEFAULT_USER["tier"],
-                DEFAULT_USER["provider"],
-                DEFAULT_USER["billing_status"],
-                DEFAULT_USER["plan_name"],
-                DEFAULT_USER["renewal_label"],
-            ]
-            if "credits" in user_columns:
-                columns.insert(4, "credits")
-                values.insert(4, 0)
-            conn.execute(
-                f"""
-                INSERT INTO workspace_user ({", ".join(columns)})
-                VALUES ({", ".join("?" for _ in columns)})
-                """,
-                values,
-            )
-        else:
             conn.execute(
                 """
-                UPDATE workspace_user
-                SET plan_name = ?, renewal_label = ?
+                INSERT INTO workspace_user (
+                  id, name, email, tier, credits, provider, billing_status, plan_name, renewal_label
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (DEFAULT_USER["plan_name"], DEFAULT_USER["renewal_label"]),
+                (
+                    DEFAULT_USER["id"],
+                    DEFAULT_USER["name"],
+                    DEFAULT_USER["email"],
+                    DEFAULT_USER["tier"],
+                    DEFAULT_USER["credits"],
+                    DEFAULT_USER["provider"],
+                    DEFAULT_USER["billing_status"],
+                    DEFAULT_USER["plan_name"],
+                    DEFAULT_USER["renewal_label"],
+                ),
+            )
+
+        txn = conn.execute("SELECT id FROM transactions LIMIT 1").fetchone()
+        if not txn:
+            conn.execute(
+                """
+                INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                ("txn_demo_topup", "topup", "Initial wallet load", DEFAULT_USER["credits"], "$29", now_label()),
             )
 
 
@@ -157,10 +162,22 @@ def row_to_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
         "name": row["name"],
         "email": row["email"],
         "tier": row["tier"],
+        "credits": row["credits"],
         "provider": row["provider"],
         "billingStatus": row["billing_status"],
         "planName": row["plan_name"],
         "renewalLabel": row["renewal_label"],
+    }
+
+
+def row_to_transaction(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "kind": row["kind"],
+        "label": row["label"],
+        "creditsDelta": row["credits_delta"],
+        "amountLabel": row["amount_label"],
+        "createdAt": row["created_at"],
     }
 
 
@@ -181,6 +198,7 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "posterSeed": row["poster_seed"],
         "sourceRef": row["source_ref"],
         "previewUrl": f"/api/jobs/{row['id']}/download" if row["status"] == "COMPLETED" and row["final_path"] else row["preview_url"],
+        "creditsCost": row["credits_cost"],
         "selectedCharacterIds": json.loads(row["selected_character_ids"]),
         "subtitleTemplateId": row["subtitle_template_id"],
         "subtitlePosition": row["subtitle_position"],
@@ -211,6 +229,12 @@ def get_user() -> dict[str, Any] | None:
         return row_to_user(row)
 
 
+def list_transactions() -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM transactions ORDER BY rowid DESC").fetchall()
+        return [row_to_transaction(row) for row in rows]
+
+
 def list_jobs() -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM jobs ORDER BY rowid DESC").fetchall()
@@ -224,91 +248,55 @@ def get_job_row(job_id: str) -> sqlite3.Row | None:
 
 def insert_job(payload: dict[str, Any]) -> None:
     with connect() as conn:
-        available_columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
-        columns = [
-            "id",
-            "source_video_id",
-            "title",
-            "status",
-            "phase",
-            "progress",
-            "created_at",
-            "updated_at",
-            "duration_label",
-            "source_type",
-            "source_label",
-            "poster_seed",
-            "source_ref",
-            "preview_url",
-            "selected_character_ids",
-            "subtitle_template_id",
-            "subtitle_position",
-            "resolution",
-            "output_label",
-            "original_path",
-            "work_dir",
-            "final_path",
-            "error_message",
-            "project_mode",
-            "video_style_id",
-            "script_input_mode",
-            "product_name",
-            "product_summary",
-            "product_url",
-            "target_audience",
-            "cta_text",
-            "editor_state_json",
-            "parent_job_id",
-            "variant_index",
-        ]
-        values = [
-            payload["id"],
-            payload["source_video_id"],
-            payload["title"],
-            payload["status"],
-            payload["phase"],
-            payload["progress"],
-            payload["created_at"],
-            payload["updated_at"],
-            payload["duration_label"],
-            payload["source_type"],
-            payload["source_label"],
-            payload["poster_seed"],
-            payload.get("source_ref"),
-            payload.get("preview_url"),
-            payload["selected_character_ids"],
-            payload["subtitle_template_id"],
-            payload["subtitle_position"],
-            payload["resolution"],
-            payload["output_label"],
-            payload.get("original_path"),
-            payload.get("work_dir"),
-            payload.get("final_path"),
-            payload.get("error_message"),
-            payload.get("project_mode", "growth"),
-            payload.get("video_style_id", "educational"),
-            payload.get("script_input_mode", "topic"),
-            payload.get("product_name"),
-            payload.get("product_summary"),
-            payload.get("product_url"),
-            payload.get("target_audience"),
-            payload.get("cta_text"),
-            payload.get("editor_state_json"),
-            payload.get("parent_job_id"),
-            payload.get("variant_index"),
-        ]
-        if "credits_cost" in available_columns:
-            columns.insert(14, "credits_cost")
-            values.insert(14, 0)
-        if "credits_refunded" in available_columns:
-            columns.insert(24, "credits_refunded")
-            values.insert(24, 0)
         conn.execute(
-            f"""
-            INSERT INTO jobs ({", ".join(columns)})
-            VALUES ({", ".join("?" for _ in columns)})
+            """
+            INSERT INTO jobs (
+              id, source_video_id, title, status, phase, progress, created_at, updated_at, duration_label,
+              source_type, source_label, poster_seed, source_ref, preview_url, credits_cost,
+              selected_character_ids, subtitle_template_id, subtitle_position, resolution, output_label,
+              original_path, work_dir, final_path, error_message, credits_refunded,
+              project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url, target_audience, cta_text, editor_state_json,
+              parent_job_id, variant_index
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            values,
+            (
+                payload["id"],
+                payload["source_video_id"],
+                payload["title"],
+                payload["status"],
+                payload["phase"],
+                payload["progress"],
+                payload["created_at"],
+                payload["updated_at"],
+                payload["duration_label"],
+                payload["source_type"],
+                payload["source_label"],
+                payload["poster_seed"],
+                payload.get("source_ref"),
+                payload.get("preview_url"),
+                payload["credits_cost"],
+                payload["selected_character_ids"],
+                payload["subtitle_template_id"],
+                payload["subtitle_position"],
+                payload["resolution"],
+                payload["output_label"],
+                payload.get("original_path"),
+                payload.get("work_dir"),
+                payload.get("final_path"),
+                payload.get("error_message"),
+                payload.get("credits_refunded", 0),
+                payload.get("project_mode", "growth"),
+                payload.get("video_style_id", "educational"),
+                payload.get("script_input_mode", "topic"),
+                payload.get("product_name"),
+                payload.get("product_summary"),
+                payload.get("product_url"),
+                payload.get("target_audience"),
+                payload.get("cta_text"),
+                payload.get("editor_state_json"),
+                payload.get("parent_job_id"),
+                payload.get("variant_index"),
+            ),
         )
 
 
@@ -320,50 +308,51 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
         next_row = dict(current)
         next_row.update(patch)
         next_row["updated_at"] = now_iso()
-        assignments = {
-            "status": next_row["status"],
-            "phase": next_row["phase"],
-            "progress": next_row["progress"],
-            "created_at": next_row["created_at"],
-            "updated_at": next_row["updated_at"],
-            "preview_url": next_row.get("preview_url"),
-            "subtitle_template_id": next_row["subtitle_template_id"],
-            "subtitle_position": next_row["subtitle_position"],
-            "resolution": next_row["resolution"],
-            "output_label": next_row["output_label"],
-            "original_path": next_row.get("original_path"),
-            "work_dir": next_row.get("work_dir"),
-            "final_path": next_row.get("final_path"),
-            "error_message": next_row.get("error_message"),
-            "project_mode": next_row.get("project_mode", "growth"),
-            "video_style_id": next_row.get("video_style_id", "educational"),
-            "script_input_mode": next_row.get("script_input_mode", "topic"),
-            "product_name": next_row.get("product_name"),
-            "product_summary": next_row.get("product_summary"),
-            "product_url": next_row.get("product_url"),
-            "target_audience": next_row.get("target_audience"),
-            "cta_text": next_row.get("cta_text"),
-            "editor_state_json": next_row.get("editor_state_json"),
-            "parent_job_id": next_row.get("parent_job_id"),
-            "variant_index": next_row.get("variant_index"),
-            "fix_state_json": next_row.get("fix_state_json"),
-        }
-        if "credits_refunded" in current.keys():
-            assignments["credits_refunded"] = next_row.get("credits_refunded", 0)
-        set_sql = ", ".join(f"{name} = ?" for name in assignments)
         conn.execute(
-            f"UPDATE jobs SET {set_sql} WHERE id = ?",
-            [*assignments.values(), job_id],
+            """
+            UPDATE jobs
+            SET status = ?, phase = ?, progress = ?, created_at = ?, updated_at = ?, preview_url = ?, subtitle_template_id = ?,
+                subtitle_position = ?, resolution = ?, output_label = ?, original_path = ?, work_dir = ?,
+                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
+                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
+                parent_job_id = ?, variant_index = ?, fix_state_json = ?
+            WHERE id = ?
+            """,
+            (
+                next_row["status"],
+                next_row["phase"],
+                next_row["progress"],
+                next_row["created_at"],
+                next_row["updated_at"],
+                next_row.get("preview_url"),
+                next_row["subtitle_template_id"],
+                next_row["subtitle_position"],
+                next_row["resolution"],
+                next_row["output_label"],
+                next_row.get("original_path"),
+                next_row.get("work_dir"),
+                next_row.get("final_path"),
+                next_row.get("error_message"),
+                next_row.get("credits_refunded", 0),
+                next_row.get("project_mode", "growth"),
+                next_row.get("video_style_id", "educational"),
+                next_row.get("script_input_mode", "topic"),
+                next_row.get("product_name"),
+                next_row.get("product_summary"),
+                next_row.get("product_url"),
+                next_row.get("target_audience"),
+                next_row.get("cta_text"),
+                next_row.get("editor_state_json"),
+                next_row.get("parent_job_id"),
+                next_row.get("variant_index"),
+                next_row.get("fix_state_json"),
+                job_id,
+            ),
         )
 
 
 def requeue_processing_jobs(stale_after_minutes: int = 60) -> int:
-    cutoff = (
-        (datetime.now(UTC) - timedelta(minutes=max(1, stale_after_minutes)))
-        .replace(tzinfo=None)
-        .isoformat(timespec="seconds")
-        + "Z"
-    )
+    cutoff = (datetime.utcnow() - timedelta(minutes=max(1, stale_after_minutes))).isoformat(timespec="seconds") + "Z"
     with connect() as conn:
         result = conn.execute(
             """
@@ -418,3 +407,79 @@ def claim_next_queued_job(lane: str = "any") -> str | None:
 def delete_job(job_id: str) -> None:
     with connect() as conn:
         conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+
+
+def update_user_credits(next_credits: int) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE workspace_user SET credits = ?", (next_credits,))
+
+
+def insert_transaction(item: dict[str, Any]) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item["id"],
+                item["kind"],
+                item["label"],
+                item["credits_delta"],
+                item["amount_label"],
+                item["created_at"],
+            ),
+        )
+
+
+def estimate_credits_for_video(video: dict[str, Any]) -> int:
+    duration_label = str(video.get("durationLabel") or "00:40")
+    if duration_label == "Uploaded file":
+        return 28
+    parts = duration_label.split(":")
+    try:
+        seconds = int(parts[-1])
+    except ValueError:
+        seconds = 40
+    return 28 if seconds >= 45 else 22
+
+
+def refund_failed_job_credits(job_id: str, reason: str) -> None:
+    row = get_job_row(job_id)
+    user = get_user()
+    if row is None or user is None:
+        return
+    if int(row["credits_refunded"] or 0) == 1:
+        return
+    update_user_credits(int(user["credits"]) + int(row["credits_cost"]))
+    insert_transaction(
+        {
+            "id": f"txn_refund_{job_id}",
+            "kind": "topup",
+            "label": f"{reason}: {row['title'][:48]}",
+            "credits_delta": int(row["credits_cost"]),
+            "amount_label": f"{row['credits_cost']} credits",
+            "created_at": now_label(),
+        }
+    )
+    update_job(job_id, {"credits_refunded": 1})
+
+
+def top_up_wallet(pack_id: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    pack = next((item for item in CREDIT_PACKS if item["id"] == pack_id), None)
+    user = get_user()
+    if pack is None or user is None:
+        return None, []
+    added = int(pack["credits"]) + int(pack["bonus_credits"])
+    update_user_credits(int(user["credits"]) + added)
+    insert_transaction(
+        {
+            "id": f"txn_topup_{pack_id}_{int(datetime.now().timestamp())}",
+            "kind": "topup",
+            "label": f"{pack['credits']} credits top-up",
+            "credits_delta": added,
+            "amount_label": pack["price_label"],
+            "created_at": now_label(),
+        }
+    )
+    return get_user(), list_transactions()

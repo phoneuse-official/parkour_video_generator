@@ -99,10 +99,13 @@ class SubtitleParsingTests(unittest.TestCase):
         )
 
     def test_subtitle_position_defaults_to_bottom_band(self) -> None:
-        self.assertEqual(burn_subtitles.subtitle_y_ratio("center"), 0.35)
-        self.assertEqual(burn_subtitles.subtitle_y_ratio("safe"), 0.58)
-        self.assertEqual(burn_subtitles.subtitle_y_ratio("bottom"), 0.84)
-        self.assertEqual(burn_subtitles.subtitle_y_ratio("unknown"), 0.84)
+        self.assertEqual(burn_subtitles.subtitle_y_ratio("center"), 0.30)
+        self.assertEqual(burn_subtitles.subtitle_y_ratio("safe"), 0.48)
+        self.assertEqual(burn_subtitles.subtitle_y_ratio("bottom"), 0.80)
+        self.assertEqual(burn_subtitles.subtitle_y_ratio("unknown"), 0.80)
+        self.assertEqual(burn_subtitles.subtitle_max_width_ratio("center"), 0.62)
+        self.assertEqual(burn_subtitles.subtitle_max_width_ratio("safe"), 0.54)
+        self.assertEqual(burn_subtitles.subtitle_max_width_ratio("bottom"), 0.38)
 
     def test_chat_completion_retries_remote_disconnect(self) -> None:
         attempts = {"count": 0}
@@ -187,6 +190,38 @@ class SubtitleParsingTests(unittest.TestCase):
                 result = worker_pipeline.render_subtitles("job-no-track", row, work_dir, base_video)
 
             self.assertEqual(result, base_video)
+
+    def test_growth_center_subtitles_keep_upper_center_band(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            base_video = work_dir / "base.mp4"
+            base_video.write_bytes(b"not-a-real-video")
+            (work_dir / "subtitle_track.json").write_text(
+                json.dumps({"segments": [{"start": 0.0, "end": 0.5, "text": "One toggle in"}]}),
+                encoding="utf-8",
+            )
+            row = {
+                "original_path": str(work_dir / "source.mp4"),
+                "subtitle_template_id": "karaoke-solo-yellow-medium",
+                "subtitle_position": "center",
+                "project_mode": "growth",
+            }
+
+            with mock.patch.object(worker_pipeline, "update_job"), mock.patch.object(
+                worker_pipeline,
+                "run_process",
+            ) as run_process:
+                result = worker_pipeline.render_subtitles("job-center", row, work_dir, base_video)
+
+            command = run_process.call_args.args[0]
+            self.assertEqual(command[command.index("--position") + 1], "center")
+            self.assertEqual(result, work_dir / "job-center_karaoke-solo-yellow-medium_subtitled.mp4")
+
+    def test_soft_ad_center_subtitles_remain_centered(self) -> None:
+        self.assertEqual(
+            worker_pipeline.character_safe_subtitle_position({"project_mode": "ad"}, "center"),
+            "center",
+        )
 
 
 if __name__ == "__main__":

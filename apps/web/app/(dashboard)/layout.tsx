@@ -90,8 +90,8 @@ export default function DashboardLayout({
       <Sidebar />
       <main
         className={cn(
-          "transition-all duration-300 min-h-screen",
-          sidebarCollapsed ? "ml-[64px]" : "ml-[64px] md:ml-[220px]",
+          "min-h-screen pb-20 transition-all duration-300 md:pb-0",
+          sidebarCollapsed ? "md:ml-[64px]" : "md:ml-[220px]",
         )}
       >
         {children}

@@ -1,6 +1,10 @@
 import "server-only";
 
 const SERPAPI_BASE_URL = "https://serpapi.com/search.json";
+const SEARCH_TIMEOUT_MS = Math.max(
+  3_000,
+  Number(process.env.BROLL_SEARCH_TIMEOUT_MS ?? 12_000) || 12_000,
+);
 let quotaExhausted = false;
 
 export type SerpApiImageCandidate = {
@@ -46,7 +50,14 @@ export async function searchSerpApiImages(
   url.searchParams.set("num", String(count));
   url.searchParams.set("safe", "active");
 
-  const response = await fetch(url);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!response.ok) {
     const body = await response.text();
     if (response.status === 429) {

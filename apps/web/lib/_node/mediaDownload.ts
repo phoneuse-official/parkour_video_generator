@@ -26,6 +26,8 @@ export function mimeTypeToExtension(mimeType: string): string | null {
       return ".webp";
     case "image/gif":
       return ".gif";
+    case "image/svg+xml":
+      return ".svg";
     case "video/mp4":
       return ".mp4";
     default:
@@ -50,6 +52,9 @@ export function inferMimeType(
   if (normalized === "image/gif") {
     return "image/gif";
   }
+  if (normalized === "image/svg+xml") {
+    return "image/svg+xml";
+  }
   if (normalized === "video/mp4") {
     return "video/mp4";
   }
@@ -66,6 +71,9 @@ export function inferMimeType(
   }
   if (lowerUrl.endsWith(".gif")) {
     return "image/gif";
+  }
+  if (lowerUrl.endsWith(".svg")) {
+    return "image/svg+xml";
   }
   if (lowerUrl.endsWith(".mp4")) {
     return "video/mp4";

@@ -12,12 +12,12 @@ describe("worker status rows", () => {
     assert.match(videoWorker?.detail ?? "", /reachable/i);
   });
 
-  it("uses the one-command dev flow when the video worker is offline", () => {
+  it("shows an operator-facing setup hint when the video worker is offline", () => {
     const rows = buildWorkerRows(null, "offline");
     const videoWorker = rows.find((row) => row.name === "Video worker");
 
     assert.equal(videoWorker?.status, "offline");
-    assert.match(videoWorker?.detail ?? "", /pnpm run dev/);
+    assert.match(videoWorker?.detail ?? "", /Start the Python video worker/i);
   });
 
   it("shows active production workers separately from the queue", () => {
@@ -41,6 +41,6 @@ describe("worker status rows", () => {
     const productionWorkers = rows.find((row) => row.name === "Production workers");
 
     assert.equal(productionWorkers?.status, "fallback");
-    assert.match(productionWorkers?.detail ?? "", /Node 22/i);
+    assert.match(productionWorkers?.detail ?? "", /worker runtime requirement/i);
   });
 });

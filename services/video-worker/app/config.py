@@ -52,7 +52,7 @@ RUN_PROVEN_PIPELINE = PROVEN_ROUTE_ROOT / "run_proven_pipeline.py"
 PROVEN_PLANNER_TEMPERATURE = 0.3
 PROVEN_REVIEWER_TEMPERATURE = 0.0
 PROVEN_DIRECTOR_MODE = "dual"
-PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 1.0, 0.5, 8.0)
+PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 4.0, 0.5, 8.0)
 PROVEN_DIRECTOR_CLIP_RADIUS_SEC = 0.9
 PROVEN_DIRECTOR_MAX_WORKERS = _env_int("PROVEN_DIRECTOR_MAX_WORKERS", 4, 1, 8)
 PROVEN_MAX_RISK_POINTS = _env_int("PROVEN_MAX_RISK_POINTS", 5, 0, 12)
@@ -119,6 +119,34 @@ CHARACTER_OPTIONS = [
         "slot": "left",
         "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_nano_banana_model_test_transparent_v2.png"),
         "description": "Nano Banana Stewie variant for the left track.",
+    },
+    {
+        "id": "stewie_tux_shocked",
+        "name": "Stewie Tux Shocked",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_shocked_transparent.png"),
+        "description": "Black tux Stewie with shocked raised-hands expression.",
+    },
+    {
+        "id": "stewie_tux_excited",
+        "name": "Stewie Tux Excited",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_excited_transparent.png"),
+        "description": "Black tux Stewie with excited fists expression.",
+    },
+    {
+        "id": "stewie_sweater_shocked",
+        "name": "Stewie Sweater Shocked",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_sweater_shocked_transparent.png"),
+        "description": "Black sweater Stewie with surprised expression.",
+    },
+    {
+        "id": "stewie_tux_smirk",
+        "name": "Stewie Tux Smirk",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_smirk_transparent.png"),
+        "description": "Black tux Stewie with confident smirk expression.",
     },
     {
         "id": "peter_clean",
@@ -239,13 +267,20 @@ SUBTITLE_POSITIONS = [
     {"id": "none", "name": "No subtitles"},
 ]
 
+CREDIT_PACKS = [
+    {"id": "pack_120", "credits": 120, "bonus_credits": 0, "price_label": "$29"},
+    {"id": "pack_360", "credits": 360, "bonus_credits": 30, "price_label": "$79"},
+    {"id": "pack_1200", "credits": 1200, "bonus_credits": 180, "price_label": "$199"},
+]
+
 DEFAULT_USER = {
     "id": "demo_user_01",
     "name": "Maya Chen",
     "email": "maya@videocoding.ai",
     "tier": "CREATOR",
+    "credits": 999,
     "provider": "google",
     "billing_status": "ACTIVE",
-    "plan_name": "Local Studio",
-    "renewal_label": "Single-machine v1",
+    "plan_name": "Creator Credit Wallet",
+    "renewal_label": "Top up anytime",
 }

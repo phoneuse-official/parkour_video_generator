@@ -23,6 +23,15 @@ describe("video worker API URLs", () => {
     assert.equal(url, "/api/worker/jobs/job_78c8a14a/download?download=1");
   });
 
+  it("builds bundle download URLs for grouped remix jobs", () => {
+    const url = videoWorkerApi.downloadJobBundle(["job_main", "job_main_v1"], "0531 main remix");
+
+    assert.equal(
+      url,
+      "http://localhost:8789/api/jobs/download-bundle?jobIds=job_main%2Cjob_main_v1&label=0531+main+remix&mode=finals",
+    );
+  });
+
   it("adds the local proxy header for worker fetch requests", () => {
     const headers = workerProxyHeaders();
 

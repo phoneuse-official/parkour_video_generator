@@ -14,7 +14,6 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -50,7 +49,7 @@ from .config import (
     available_minecraft_backgrounds,
     select_minecraft_background,
 )
-from .db import claim_next_queued_job, get_job_row, requeue_processing_jobs, update_job
+from .db import claim_next_queued_job, get_job_row, refund_failed_job_credits, requeue_processing_jobs, update_job
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 
 
@@ -114,15 +113,6 @@ def is_subtitle_provider_quota_error(message: str) -> bool:
     )
     provider_markers = ("gemini", "heytoken", "vectorengine", "comfly", "provider")
     return any(marker in text for marker in quota_markers) and any(marker in text for marker in provider_markers)
-
-
-def child_process_env() -> dict[str, str]:
-    env = os.environ.copy()
-    env_values = read_env_file(ENV_FILE)
-    for key, value in env_values.items():
-        if key and value:
-            env[key] = value
-    return env
 
 
 def ensure_runtime_dirs() -> None:
@@ -395,6 +385,15 @@ def read_env_file(path: Path) -> dict[str, str]:
         key, value = stripped.split("=", 1)
         values[key.strip()] = value.strip().strip("'\"")
     return values
+
+
+def child_process_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env_values = read_env_file(ENV_FILE)
+    for key, value in env_values.items():
+        if key and value:
+            env[key] = value
+    return env
 
 
 def base_video_path_for_job(work_dir: Path, job_id: str) -> Path:
@@ -1127,9 +1126,16 @@ def choose_character_assets(selected_character_ids: list[str]) -> tuple[str, str
     return str(left["asset_path"]), str(right["asset_path"])
 
 
+def character_safe_subtitle_position(row: Any, subtitle_position: str | None) -> str:
+    normalized = str(subtitle_position or "bottom").strip().lower()
+    if normalized in {"bottom", "center", "safe", "none"}:
+        return normalized
+    return "bottom"
+
+
 def render_subtitles(job_id: str, row, work_dir: Path, base_video_path: Path, negative_profile_path: Path | None = None) -> Path:
     template_id = row["subtitle_template_id"]
-    subtitle_position = row["subtitle_position"] or "bottom"
+    subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
     if subtitle_position == "none":
         return base_video_path
 
@@ -1598,6 +1604,7 @@ def process_queued_job(job_id: str) -> None:
                 "error_message": message,
             },
         )
+        refund_failed_job_credits(job_id, "Refunded stopped job" if message == "Stopped by user" else "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -1639,6 +1646,7 @@ def resume_subtitle_render_job(job_id: str) -> None:
                 "error_message": message,
             },
         )
+        refund_failed_job_credits(job_id, "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -1995,7 +2003,7 @@ def start_worker() -> None:
             thread = threading.Thread(
                 target=queue_loop,
                 args=(lane,),
-                name=f"parkourforge-queue-{lane}-{index + 1}",
+                name=f"codex-video-queue-{lane}-{index + 1}",
                 daemon=True,
             )
             thread.start()
@@ -2297,7 +2305,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
             "original": str(original_path),
             "segments": segments,
             "issues_found": len(all_audit_issues),
-            "timestamp": datetime.now(UTC).replace(tzinfo=None).isoformat() + "Z",
+            "timestamp": __import__("datetime").datetime.utcnow().isoformat() + "Z",
         }
         with open(FIX_ANNOTATIONS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(annotation, ensure_ascii=False) + "\n")

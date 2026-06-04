@@ -214,7 +214,15 @@ export async function PATCH(req: Request) {
       console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
     }
 
-    const timedWords = speech.words ?? await transcribeWords(mp3);
+    let timedWords = speech.words;
+    if (!timedWords) {
+      try {
+        timedWords = await transcribeWords(mp3);
+      } catch {
+        console.warn("[generate/segment] Whisper transcription unavailable; using estimated caption timing.");
+        timedWords = [];
+      }
+    }
     const alignedWords = alignCaptionWordsToTimings(
       preparedText.captionText,
       timedWords,

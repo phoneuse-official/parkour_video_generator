@@ -1,9 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import {
+  Archive,
+  Check,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileVideo,
+  Folder,
   Link2,
   RefreshCw,
   RotateCcw,
@@ -15,6 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
+import { cn } from "@/lib/utils";
 import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
 import { useAppStore } from "@/stores/app-store";
 import type {
@@ -33,6 +40,7 @@ type RemixPreflightResult = Awaited<ReturnType<typeof videoWorkerApi.preflightRe
 const JOB_STATUSES: JobStatus[] = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"];
 const PROJECT_MODES: ProjectMode[] = ["growth", "ad"];
 const SCRIPT_INPUT_MODES: ScriptInputMode[] = ["topic", "script", "reference", "remix"];
+const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|levels|kled/i;
 
 function isRecord(value: unknown): value is ApiRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -187,6 +195,303 @@ function normalizeJob(raw: unknown): Job {
   };
 }
 
+type RemixJobGroup = {
+  id: string;
+  title: string;
+  primaryJob: Job;
+  jobs: Job[];
+  completedJobs: Job[];
+  activeCount: number;
+  failedCount: number;
+  variantCount: number;
+  latestUpdatedAt: string;
+};
+
+type RemixJobDayGroup = {
+  id: string;
+  label: string;
+  detail: string;
+  groups: RemixJobGroup[];
+  jobCount: number;
+  completedCount: number;
+  activeCount: number;
+  failedCount: number;
+  latestUpdatedAt: string;
+};
+
+const VARIANT_TITLE_PATTERN = /\s+[·-]\s*variant\s+\d+.*$/i;
+
+function remixBaseTitle(job: Job): string {
+  return (job.title || job.sourceLabel || "Remix project").replace(VARIANT_TITLE_PATTERN, "").trim();
+}
+
+function remixBaseSourceId(job: Job): string {
+  return (job.sourceVideoId || job.sourceRef || remixBaseTitle(job) || job.id).replace(/_v\d+$/i, "");
+}
+
+function remixRootGroupKey(job: Job): string {
+  if (job.variantIndex) {
+    return `source:${remixBaseSourceId(job)}:${remixBaseTitle(job).toLowerCase()}`;
+  }
+  return `job:${job.id}`;
+}
+
+function timeValue(value: string | undefined): number {
+  const parsed = Date.parse(value || "");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function localDateKey(value: string | undefined): string {
+  const timestamp = timeValue(value);
+  if (!timestamp) {
+    return "unknown";
+  }
+  const date = new Date(timestamp);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function dayDistanceFromToday(dayKey: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
+    return null;
+  }
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const target = new Date(year, month - 1, day);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((today.getTime() - target.getTime()) / 86_400_000);
+}
+
+function dayLabel(dayKey: string): string {
+  const distance = dayDistanceFromToday(dayKey);
+  if (distance === 0) {
+    return "Today";
+  }
+  if (distance === 1) {
+    return "Yesterday";
+  }
+  return dayKey === "unknown" ? "Unknown date" : dayKey;
+}
+
+function groupDayKey(group: RemixJobGroup): string {
+  return localDateKey(group.primaryJob.createdAt || group.latestUpdatedAt);
+}
+
+function compareRemixJobs(left: Job, right: Job): number {
+  const leftIndex = left.variantIndex ?? (left.parentJobId ? 10_000 : 0);
+  const rightIndex = right.variantIndex ?? (right.parentJobId ? 10_000 : 0);
+  if (leftIndex !== rightIndex) {
+    return leftIndex - rightIndex;
+  }
+  return timeValue(left.createdAt) - timeValue(right.createdAt);
+}
+
+function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
+  const rootJobs = jobs.filter((job) => !job.parentJobId);
+  const rootGroupKeyByJobId = new Map(rootJobs.map((job) => [job.id, remixRootGroupKey(job)]));
+  const groupMap = new Map<string, Job[]>();
+
+  for (const job of jobs) {
+    const groupKey = job.parentJobId
+      ? rootGroupKeyByJobId.get(job.parentJobId) ?? `parent:${job.parentJobId}`
+      : rootGroupKeyByJobId.get(job.id) ?? remixRootGroupKey(job);
+    groupMap.set(groupKey, [...(groupMap.get(groupKey) ?? []), job]);
+  }
+
+  return Array.from(groupMap.entries())
+    .map(([id, groupJobs]) => {
+      const sortedJobs = [...groupJobs].sort(compareRemixJobs);
+      const primaryJob =
+        sortedJobs.find((job) => !job.parentJobId && !job.variantIndex) ??
+        sortedJobs.find((job) => !job.parentJobId && job.variantIndex === 1) ??
+        sortedJobs[0];
+      const completedJobs = sortedJobs.filter((job) => job.status === "COMPLETED");
+      const activeCount = sortedJobs.filter(
+        (job) => job.status === "QUEUED" || job.status === "PROCESSING",
+      ).length;
+      const failedCount = sortedJobs.filter((job) => job.status === "FAILED").length;
+      return {
+        id,
+        title: remixBaseTitle(primaryJob),
+        primaryJob,
+        jobs: sortedJobs,
+        completedJobs,
+        activeCount,
+        failedCount,
+        variantCount: sortedJobs.filter((job) => job.parentJobId || job.variantIndex).length,
+        latestUpdatedAt: sortedJobs.reduce(
+          (latest, job) =>
+            timeValue(job.updatedAt) > timeValue(latest) ? job.updatedAt : latest,
+          primaryJob.updatedAt,
+        ),
+      };
+    })
+    .sort((left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt));
+}
+
+function buildRemixJobDayGroups(groups: RemixJobGroup[]): RemixJobDayGroup[] {
+  const dayMap = new Map<string, RemixJobGroup[]>();
+  for (const group of groups) {
+    const dayKey = groupDayKey(group);
+    dayMap.set(dayKey, [...(dayMap.get(dayKey) ?? []), group]);
+  }
+
+  return Array.from(dayMap.entries())
+    .map(([dayKey, dayGroups]) => {
+      const sortedGroups = [...dayGroups].sort(
+        (left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt),
+      );
+      const jobCount = sortedGroups.reduce((total, group) => total + group.jobs.length, 0);
+      const completedCount = sortedGroups.reduce((total, group) => total + group.completedJobs.length, 0);
+      const activeCount = sortedGroups.reduce((total, group) => total + group.activeCount, 0);
+      const failedCount = sortedGroups.reduce((total, group) => total + group.failedCount, 0);
+      const latestUpdatedAt = sortedGroups.reduce(
+        (latest, group) =>
+          timeValue(group.latestUpdatedAt) > timeValue(latest) ? group.latestUpdatedAt : latest,
+        sortedGroups[0]?.latestUpdatedAt ?? "",
+      );
+      return {
+        id: `day:${dayKey}`,
+        label: dayLabel(dayKey),
+        detail: dayKey === "unknown" ? "No timestamp" : dayKey,
+        groups: sortedGroups,
+        jobCount,
+        completedCount,
+        activeCount,
+        failedCount,
+        latestUpdatedAt,
+      };
+    })
+    .sort((left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt));
+}
+
+function statusToneClass(status: JobStatus): string {
+  if (status === "COMPLETED") {
+    return "border-green-500/30 bg-green-500/10 text-green-300";
+  }
+  if (status === "FAILED") {
+    return "border-red-500/30 bg-red-500/10 text-red-300";
+  }
+  if (status === "PROCESSING") {
+    return "border-blue-500/30 bg-blue-500/10 text-blue-300";
+  }
+  return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+}
+
+function jobKindLabel(job: Job): string {
+  if (job.parentJobId || job.variantIndex) {
+    return `Variant ${job.variantIndex ?? ""}`.trim();
+  }
+  return "Main remix";
+}
+
+function characterPreviewStyle(character: Character): CSSProperties {
+  const textPreservingRightCharacter =
+    character.slot === "right" &&
+    TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN.test(
+      `${character.id} ${character.label} ${character.assetPath} ${character.description}`,
+    );
+  const displayTightCleanStewie = /stewie_clean|stewie_cutout_clean/i.test(
+    `${character.id} ${character.assetPath}`,
+  );
+  const displayTallCharacter = /nano|peter/i.test(`${character.id} ${character.label} ${character.assetPath}`);
+  const transformParts = [
+    character.slot === "right" && !textPreservingRightCharacter ? "scaleX(-1)" : "",
+    displayTightCleanStewie ? "translateY(-10%) scale(1.34)" : "",
+    !displayTightCleanStewie && displayTallCharacter ? "scale(1.05)" : "",
+  ].filter(Boolean);
+
+  return {
+    objectPosition: displayTightCleanStewie || displayTallCharacter ? "center bottom" : "center center",
+    transform: transformParts.length > 0 ? transformParts.join(" ") : undefined,
+    transformOrigin: "center",
+  };
+}
+
+function safeDownloadFilename(label: string): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 80);
+  return `${slug || "remix-folder"}.zip`;
+}
+
+type CharacterChoiceGroupProps = {
+  title: string;
+  characters: Character[];
+  selectedId: string;
+  onSelect: (characterId: string) => void;
+};
+
+function CharacterChoiceGroup({ title, characters, selectedId, onSelect }: CharacterChoiceGroupProps) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-3 flex items-center justify-between gap-3 border-b border-border/70 pb-2">
+        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+          {title}
+        </div>
+        <div className="text-xs font-medium text-muted-foreground">
+          {characters.length} option{characters.length === 1 ? "" : "s"}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {characters.map((character) => {
+          const selected = selectedId === character.id;
+          return (
+            <button
+              key={character.id}
+              type="button"
+              onClick={() => onSelect(character.id)}
+              className={cn(
+                "group relative flex min-h-[178px] min-w-0 flex-col overflow-hidden rounded-lg border p-2.5 text-left text-sm transition",
+                selected
+                  ? "border-blue-500 bg-blue-500/10 text-blue-400 shadow-[0_0_0_1px_rgba(59,130,246,0.35)]"
+                  : "border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/60",
+              )}
+            >
+              <span
+                className={cn(
+                  "absolute right-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border text-white transition",
+                  selected
+                    ? "border-blue-400 bg-blue-500 opacity-100"
+                    : "border-transparent bg-transparent opacity-0",
+                )}
+                aria-hidden="true"
+              >
+                <Check className="h-3 w-3" />
+              </span>
+              <div className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/60">
+                {character.previewUrl ? (
+                  <Image
+                    src={character.previewUrl}
+                    alt=""
+                    aria-hidden="true"
+                    fill
+                    sizes="(min-width: 640px) 12rem, 50vw"
+                    unoptimized
+                    className="object-contain"
+                    style={characterPreviewStyle(character)}
+                  />
+                ) : null}
+              </div>
+              <div className="mt-2 min-w-0">
+                <div className="truncate font-medium leading-5">{character.label}</div>
+                <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">
+                  {character.description}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function RemixVideoPanel() {
   const {
     sourceVideos,
@@ -211,9 +516,16 @@ export function RemixVideoPanel() {
   const [variationStrategy, setVariationStrategy] = useState<"balanced" | "same-settings">("balanced");
   const [busy, setBusy] = useState<string | null>(null);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
+  const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(new Set());
+  const [selectedDeleteJobIds, setSelectedDeleteJobIds] = useState<Set<string>>(new Set());
   const [expandedErrorJobIds, setExpandedErrorJobIds] = useState<Set<string>>(new Set());
   const [preflightResult, setPreflightResult] = useState<RemixPreflightResult | null>(null);
   const [uploadStatus, setUploadStatus] = useState<{
+    tone: "info" | "success" | "error";
+    message: string;
+  } | null>(null);
+  const [sourceStatus, setSourceStatus] = useState<{
     tone: "info" | "success" | "error";
     message: string;
   } | null>(null);
@@ -240,6 +552,17 @@ export function RemixVideoPanel() {
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
   const canQueue = selectedSourceCount > 0 && Boolean(selectedLeftCharacterId && selectedPeterCharacterId) && busy === null;
+  const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
+  const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
+  const allDeletableJobIds = useMemo(
+    () => jobs.filter((job) => job.status !== "PROCESSING").map((job) => job.id),
+    [jobs],
+  );
+  const allDeletableJobIdSet = useMemo(() => new Set(allDeletableJobIds), [allDeletableJobIds]);
+  const selectedDeleteCount = selectedDeleteJobIds.size;
+  const allDeletableSelected =
+    allDeletableJobIds.length > 0 &&
+    allDeletableJobIds.every((jobId) => selectedDeleteJobIds.has(jobId));
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -291,6 +614,39 @@ export function RemixVideoPanel() {
   }, [activeJobs.length, refreshBootstrap]);
 
   useEffect(() => {
+    setSelectedDeleteJobIds((current) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const jobId of current) {
+        if (allDeletableJobIdSet.has(jobId)) {
+          next.add(jobId);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [allDeletableJobIdSet]);
+
+  useEffect(() => {
+    const groupIds = new Set(jobGroups.map((group) => group.id));
+    const pruneGroupIds = (current: Set<string>) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const groupId of current) {
+        if (groupIds.has(groupId)) {
+          next.add(groupId);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    };
+    setExpandedGroupIds(pruneGroupIds);
+    setCollapsedGroupIds(pruneGroupIds);
+  }, [jobGroups]);
+
+  useEffect(() => {
     if (!previewJobId) {
       return;
     }
@@ -304,18 +660,33 @@ export function RemixVideoPanel() {
   }, [previewJobId]);
 
   const parseUrl = async () => {
-    if (!sourceUrl.trim()) {
+    const trimmedUrl = sourceUrl.trim();
+    if (!trimmedUrl) {
+      setSourceStatus({
+        tone: "error",
+        message: "Paste a source video URL before loading.",
+      });
       return;
     }
     setBusy("parse");
+    setSourceStatus({ tone: "info", message: "Loading source video..." });
     try {
-      const payload = asRecord(await videoWorkerApi.parseInstagram(sourceUrl.trim()));
+      const payload = asRecord(await videoWorkerApi.parseInstagram(trimmedUrl));
       const videos = arrayValue(payload.videos ?? payload.sourceVideos).map(normalizeSourceVideo);
+      if (videos.length === 0) {
+        throw new Error("No source videos were found for that URL.");
+      }
       setSourceVideos(videos);
       setSelectedVideoIds(new Set(videos.map((video) => video.id)));
+      setSourceStatus({
+        tone: "success",
+        message: `Loaded ${videos.length} source video${videos.length === 1 ? "" : "s"}.`,
+      });
       toast.success(`Found ${videos.length} source video${videos.length === 1 ? "" : "s"}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setSourceStatus({ tone: "error", message });
+      toast.error(message);
     } finally {
       setBusy(null);
     }
@@ -327,6 +698,7 @@ export function RemixVideoPanel() {
       return;
     }
     setBusy("upload");
+    setSourceStatus(null);
     setUploadStatus({ tone: "info", message: `Uploading ${file.name}...` });
     try {
       const payload = asRecord(await videoWorkerApi.uploadVideo(file));
@@ -418,6 +790,105 @@ export function RemixVideoPanel() {
     }
   };
 
+  const toggleDeleteJob = (jobId: string) => {
+    if (!allDeletableJobIdSet.has(jobId)) {
+      return;
+    }
+    setSelectedDeleteJobIds((current) => {
+      const next = new Set(current);
+      if (next.has(jobId)) {
+        next.delete(jobId);
+      } else {
+        next.add(jobId);
+      }
+      return next;
+    });
+  };
+
+  const toggleDeleteGroup = (groupJobs: Job[]) => {
+    const groupJobIds = groupJobs
+      .filter((job) => allDeletableJobIdSet.has(job.id))
+      .map((job) => job.id);
+    if (groupJobIds.length === 0) {
+      return;
+    }
+    setSelectedDeleteJobIds((current) => {
+      const next = new Set(current);
+      const allSelected = groupJobIds.every((jobId) => next.has(jobId));
+      for (const jobId of groupJobIds) {
+        if (allSelected) {
+          next.delete(jobId);
+        } else {
+          next.add(jobId);
+        }
+      }
+      return next;
+    });
+  };
+
+  const toggleAllDeleteJobs = () => {
+    setSelectedDeleteJobIds((current) => {
+      if (allDeletableSelected) {
+        return new Set();
+      }
+      return new Set([...current, ...allDeletableJobIds]);
+    });
+  };
+
+  const deleteSelectedJobs = async () => {
+    const jobIds = Array.from(selectedDeleteJobIds).filter((jobId) => allDeletableJobIdSet.has(jobId));
+    if (jobIds.length === 0) {
+      return;
+    }
+    const confirmed = window.confirm(`Delete ${jobIds.length} selected job${jobIds.length === 1 ? "" : "s"}?`);
+    if (!confirmed) {
+      return;
+    }
+    setBusy("delete-batch");
+    try {
+      const result = await videoWorkerApi.deleteJobs(jobIds);
+      setSelectedDeleteJobIds(new Set());
+      if (Array.isArray(result.jobs)) {
+        setJobs(result.jobs.map(normalizeJob));
+      } else {
+        await refreshBootstrap();
+      }
+      const skippedCount = Array.isArray(result.skipped) ? result.skipped.length : 0;
+      const deletedCount = Array.isArray(result.deleted) ? result.deleted.length : 0;
+      if (deletedCount > 0) {
+        toast.success(`Deleted ${deletedCount} job${deletedCount === 1 ? "" : "s"}.`);
+      }
+      if (skippedCount > 0) {
+        toast.error(`${skippedCount} processing job${skippedCount === 1 ? "" : "s"} skipped.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const downloadJobBundle = (jobIds: string[], label: string, groupId: string) => {
+    if (jobIds.length === 0) {
+      return;
+    }
+    const busyKey = `download-folder:${groupId}`;
+    setBusy(busyKey);
+    const filename = safeDownloadFilename(label);
+    const link = document.createElement("a");
+    link.href = videoWorkerApi.downloadJobBundle(jobIds, label);
+    link.download = filename;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    toast.success(`Download started: ${filename}`);
+    window.setTimeout(() => {
+      setBusy(null);
+    }, 1200);
+  };
+
   const previewJob = jobs.find((job) => job.id === previewJobId);
 
   const toggleErrorDetails = (jobId: string) => {
@@ -432,466 +903,681 @@ export function RemixVideoPanel() {
     });
   };
 
+  const toggleGroup = (groupId: string, isExpanded: boolean) => {
+    if (isExpanded) {
+      setExpandedGroupIds((current) => {
+        const next = new Set(current);
+        next.delete(groupId);
+        return next;
+      });
+      setCollapsedGroupIds((current) => new Set(current).add(groupId));
+      return;
+    }
+    setCollapsedGroupIds((current) => {
+      const next = new Set(current);
+      next.delete(groupId);
+      return next;
+    });
+    setExpandedGroupIds((current) => new Set(current).add(groupId));
+  };
+
   return (
       <div className="flex flex-col gap-6">
-        <section className="grid min-w-0 gap-4 lg:grid-cols-[1fr_0.9fr]">
-          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="mb-4 text-base font-semibold">Source videos</h2>
-            <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
-              <input
-                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-                value={sourceUrl}
-                onChange={(event) => setSourceUrl(event.target.value)}
-                placeholder="Instagram reel, profile, or direct video URL"
-              />
-              <button
-                type="button"
-                onClick={parseUrl}
-                disabled={busy === "parse"}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-              >
-                <Link2 className="h-4 w-4" />
-                Load URL
-              </button>
-            </div>
-            <div className="mt-3">
-              <label
-                role="button"
-                aria-disabled={busy === "upload"}
-                className={`relative inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold ${
-                  busy === "upload" ? "opacity-50" : "cursor-pointer hover:bg-muted"
-                }`}
-              >
+        <section className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.22fr)]">
+          <div className="grid min-w-0 gap-4">
+            <div className="min-w-0 rounded-lg border border-border bg-card p-5">
+              <h2 className="text-base font-semibold">1. Add source video</h2>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                Paste a source video URL or upload an MP4. Selected sources will become remix projects.
+              </p>
+              <div className="mt-4 flex min-w-0 flex-col gap-2 sm:flex-row xl:flex-col 2xl:flex-row">
+                <input
+                  className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  value={sourceUrl}
+                  onChange={(event) => {
+                    setSourceUrl(event.target.value);
+                    if (sourceStatus?.tone !== "info") {
+                      setSourceStatus(null);
+                    }
+                  }}
+                  placeholder="Instagram reel, profile, or direct video URL"
+                  disabled={busy !== null}
+                />
+                <button
+                  type="button"
+                  onClick={parseUrl}
+                  disabled={busy !== null || !sourceUrl.trim()}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  <Link2 className="h-4 w-4" />
+                  {busy === "parse" ? "Loading..." : "Load URL"}
+                </button>
+              </div>
+              {sourceStatus && (
+                <div
+                  role={sourceStatus.tone === "error" ? "alert" : "status"}
+                  className={`mt-2 text-xs ${
+                    sourceStatus.tone === "error"
+                      ? "text-red-300"
+                      : sourceStatus.tone === "success"
+                        ? "text-green-300"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  {sourceStatus.message}
+                </div>
+              )}
+              <div className="mt-3">
                 <input
                   ref={fileInputRef}
                   type="file"
                   accept="video/*"
                   onChange={uploadVideo}
-                  disabled={busy === "upload"}
+                  disabled={busy !== null}
                   aria-label="Upload MP4"
-                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                  className="hidden"
                 />
-                <Upload className="h-4 w-4" />
-                {busy === "upload" ? "Uploading..." : "Upload MP4"}
-              </label>
-              {uploadStatus && (
-                <div
-                  role={uploadStatus.tone === "error" ? "alert" : "status"}
-                  className={`mt-2 text-xs ${
-                    uploadStatus.tone === "error"
-                      ? "text-red-300"
-                      : uploadStatus.tone === "success"
-                        ? "text-green-300"
-                        : "text-muted-foreground"
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {uploadStatus.message}
-                </div>
-              )}
+                  <Upload className="h-4 w-4" />
+                  {busy === "upload" ? "Uploading..." : "Upload MP4"}
+                </button>
+                {uploadStatus && (
+                  <div
+                    role={uploadStatus.tone === "error" ? "alert" : "status"}
+                    className={`mt-2 text-xs ${
+                      uploadStatus.tone === "error"
+                        ? "text-red-300"
+                        : uploadStatus.tone === "success"
+                          ? "text-green-300"
+                          : "text-muted-foreground"
+                    }`}
+                  >
+                    {uploadStatus.message}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-4 grid max-h-[280px] gap-2 overflow-auto pr-1">
+                {sourceVideos.map((video) => (
+                  <label
+                    key={video.id}
+                    className="flex items-start gap-3 rounded-lg border border-border bg-background p-3"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={selectedVideoIds.has(video.id)}
+                      onChange={(event) => {
+                        const next = new Set(selectedVideoIds);
+                        if (event.target.checked) next.add(video.id);
+                        else next.delete(video.id);
+                        setSelectedVideoIds(next);
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium">{video.caption || video.sourceLabel}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {video.sourceType} {video.durationLabel ? `- ${video.durationLabel}` : ""}
+                      </div>
+                    </div>
+                  </label>
+                ))}
+                {sourceVideos.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                    Add a URL or upload a short MP4.
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="mt-5 grid gap-3">
-              {sourceVideos.map((video) => (
-                <label
-                  key={video.id}
-                  className="flex items-start gap-3 rounded-lg border border-border bg-background p-3"
-                >
-                  <input
-                    type="checkbox"
-                    className="mt-1"
-                    checked={selectedVideoIds.has(video.id)}
-                    onChange={(event) => {
-                      const next = new Set(selectedVideoIds);
-                      if (event.target.checked) next.add(video.id);
-                      else next.delete(video.id);
-                      setSelectedVideoIds(next);
-                    }}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium">{video.caption || video.sourceLabel}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {video.sourceType} {video.durationLabel ? `- ${video.durationLabel}` : ""}
-                    </div>
+            <div className="min-w-0 rounded-lg border border-border bg-card p-5">
+              <h2 className="text-base font-semibold">3. Output settings</h2>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Subtitle template
+                  </label>
+                  <select
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                    value={subtitleTemplateId}
+                    onChange={(event) => setSubtitleTemplateId(event.target.value)}
+                  >
+                    {subtitleTemplates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Subtitle placement
+                  </label>
+                  <select
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                    value={subtitlePosition}
+                    onChange={(event) =>
+                      setSubtitlePosition(event.target.value as Job["subtitlePosition"])
+                    }
+                  >
+                    <option value="safe">Character-safe middle subtitles</option>
+                    <option value="bottom">Character-safe bottom subtitles</option>
+                    <option value="center">Upper center subtitles</option>
+                    <option value="none">No subtitles</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Output mode
                   </div>
-                </label>
-              ))}
-              {sourceVideos.length === 0 && (
-                <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                  Add a URL or upload a short MP4.
+                  <div className="grid grid-cols-2 gap-2">
+                    {(["growth", "ad"] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setProjectMode(mode)}
+                        className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                          projectMode === mode
+                            ? "border-blue-500 bg-blue-600 text-white"
+                            : "border-border hover:bg-muted"
+                        }`}
+                      >
+                        {mode === "growth" ? "Growth" : "Soft Ad"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Variant mix
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      ["balanced", "Balanced"],
+                      ["same-settings", "Same settings"],
+                    ].map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setVariationStrategy(id as "balanced" | "same-settings")}
+                        className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                          variationStrategy === id
+                            ? "border-blue-500 bg-blue-600 text-white"
+                            : "border-border hover:bg-muted"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <label
+                htmlFor="remix-variant-count"
+                className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+              >
+                Variants per source
+              </label>
+              <div className="grid grid-cols-[1fr_auto] gap-2">
+                <input
+                  id="remix-variant-count"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={variantCount}
+                  onChange={(event) => {
+                    const count = Number(event.target.value || "1");
+                    setVariantCount(Math.max(1, Math.min(100, count)));
+                  }}
+                  className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                />
+                <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
+                  {queuedVariantTotal || variantCount} total
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {[1, 3, 5, 10].map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() => setVariantCount(count)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                      variantCount === count
+                        ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                        : "border-border hover:bg-muted"
+                    }`}
+                  >
+                    {count}
+                  </button>
+                ))}
+              </div>
+
+              {preflightResult && (
+                <div
+                  className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
+                    preflightResult.ok
+                      ? "border-green-500/30 bg-green-500/10 text-green-100"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                  }`}
+                >
+                  <div className="font-semibold">
+                    {preflightResult.ok ? "Remix setup ready" : "Remix setup needs attention"}
+                  </div>
+                  <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                    {preflightResult.checks.map((check) => (
+                      <li key={check.id} className="flex gap-2">
+                        <span
+                          className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
+                            check.ok
+                              ? "border-green-500/40 text-green-300"
+                              : "border-amber-500/40 text-amber-300"
+                          }`}
+                        >
+                          {check.ok ? "OK" : "FIX"}
+                        </span>
+                        <span>
+                          <span className="font-medium text-foreground">{check.label}: </span>
+                          {check.message}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={createJobs}
+                disabled={!canQueue}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                {busy === "queue"
+                  ? "Queueing..."
+                  : queuedVariantTotal > 0
+                    ? `Generate ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}`
+                    : "Generate remix videos"}
+              </button>
             </div>
           </div>
 
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="mb-4 text-base font-semibold">Render settings</h2>
-            <div className="grid gap-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  Left track
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  {leftCharacters.map((character) => (
-                    <button
-                      key={character.id}
-                      type="button"
-                      onClick={() => toggleCharacter(character.id)}
-                      className={`rounded-lg border p-3 text-left text-sm transition ${
-                        selectedLeftCharacterId === character.id
-                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                          : "border-border bg-background hover:bg-muted"
-                      }`}
-                    >
-                      {character.previewUrl ? (
-                        <div
-                          aria-hidden="true"
-                          className="mb-3 aspect-[3/4] max-h-32 rounded-md border border-border bg-muted bg-contain bg-center bg-no-repeat"
-                          style={{ backgroundImage: `url(${character.previewUrl})` }}
-                        />
-                      ) : null}
-                      <div className="font-medium">{character.label}</div>
-                      <div className="text-xs text-muted-foreground">{character.description}</div>
-                    </button>
-                  ))}
-                </div>
+                <h2 className="text-base font-semibold">2. Choose characters</h2>
+                <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                  Select one left track and one Peter appearance for this remix batch.
+                </p>
               </div>
-
-              <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  Peter appearance
-                </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {peterCharacters.map((character) => (
-                    <button
-                      key={character.id}
-                      type="button"
-                      onClick={() => toggleCharacter(character.id)}
-                      className={`rounded-lg border p-3 text-left text-sm transition ${
-                        selectedPeterCharacterId === character.id
-                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                          : "border-border bg-background hover:bg-muted"
-                      }`}
-                    >
-                      {character.previewUrl ? (
-                        <div
-                          aria-hidden="true"
-                          className="mb-3 aspect-[3/4] max-h-36 rounded-md border border-border bg-muted bg-contain bg-center bg-no-repeat"
-                          style={{ backgroundImage: `url(${character.previewUrl})` }}
-                        />
-                      ) : null}
-                      <div className="font-medium">{character.label}</div>
-                      <div className="text-xs text-muted-foreground">{character.description}</div>
-                    </button>
-                  ))}
-                </div>
+              <div className="shrink-0 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
+                {selectedSourceCount} source{selectedSourceCount === 1 ? "" : "s"} selected
               </div>
             </div>
-
-            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Subtitle template
-            </label>
-            <select
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-              value={subtitleTemplateId}
-              onChange={(event) => setSubtitleTemplateId(event.target.value)}
-            >
-              {subtitleTemplates.map((template) => (
-                <option key={template.id} value={template.id}>
-                  {template.label}
-                </option>
-              ))}
-            </select>
-
-            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Output mode
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {(["growth", "ad"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setProjectMode(mode)}
-                  className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
-                    projectMode === mode
-                      ? "border-blue-500 bg-blue-600 text-white"
-                      : "border-border hover:bg-muted"
-                  }`}
-                >
-                  {mode === "growth" ? "Growth" : "Soft Ad"}
-                </button>
-              ))}
-            </div>
-
-            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Subtitle placement
-            </label>
-            <select
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-              value={subtitlePosition}
-              onChange={(event) =>
-                setSubtitlePosition(event.target.value as Job["subtitlePosition"])
-              }
-            >
-              <option value="safe">Safe lower-middle subtitles</option>
-              <option value="bottom">Bottom subtitles</option>
-              <option value="center">Center subtitles</option>
-              <option value="none">No subtitles</option>
-            </select>
-
-            <label
-              htmlFor="remix-variant-count"
-              className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
-            >
-              Variants per source
-            </label>
-            <div className="grid grid-cols-[1fr_auto] gap-2">
-              <input
-                id="remix-variant-count"
-                type="number"
-                min={1}
-                max={100}
-                value={variantCount}
-                onChange={(event) => {
-                  const count = Number(event.target.value || "1");
-                  setVariantCount(Math.max(1, Math.min(100, count)));
-                }}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+            <div className="mt-5 grid gap-5">
+              <CharacterChoiceGroup
+                title="Left track"
+                characters={leftCharacters}
+                selectedId={selectedLeftCharacterId}
+                onSelect={toggleCharacter}
               />
-              <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
-                {queuedVariantTotal || variantCount} total
-              </div>
+              <CharacterChoiceGroup
+                title="Peter appearance"
+                characters={peterCharacters}
+                selectedId={selectedPeterCharacterId}
+                onSelect={toggleCharacter}
+              />
             </div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {[1, 3, 5, 10].map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  onClick={() => setVariantCount(count)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                    variantCount === count
-                      ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                      : "border-border hover:bg-muted"
-                  }`}
-                >
-                  {count}
-                </button>
-              ))}
-            </div>
-
-            <label className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Variant mix
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                ["balanced", "Balanced mix"],
-                ["same-settings", "Same settings"],
-              ].map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setVariationStrategy(id as "balanced" | "same-settings")}
-                  className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
-                    variationStrategy === id
-                      ? "border-blue-500 bg-blue-600 text-white"
-                      : "border-border hover:bg-muted"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {preflightResult && (
-              <div
-                className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
-                  preflightResult.ok
-                    ? "border-green-500/30 bg-green-500/10 text-green-100"
-                    : "border-amber-500/30 bg-amber-500/10 text-amber-100"
-                }`}
-              >
-                <div className="font-semibold">
-                  {preflightResult.ok ? "Remix setup ready" : "Remix setup needs attention"}
-                </div>
-                <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                  {preflightResult.checks.map((check) => (
-                    <li key={check.id} className="flex gap-2">
-                      <span
-                        className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
-                          check.ok
-                            ? "border-green-500/40 text-green-300"
-                            : "border-amber-500/40 text-amber-300"
-                        }`}
-                      >
-                        {check.ok ? "OK" : "FIX"}
-                      </span>
-                      <span>
-                        <span className="font-medium text-foreground">{check.label}: </span>
-                        {check.message}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={createJobs}
-              disabled={!canQueue}
-              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-            >
-              <Send className="h-4 w-4" />
-              Queue selected videos
-            </button>
           </div>
         </section>
 
         <section className="min-w-0 rounded-lg border border-border bg-card p-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold">Jobs</h2>
-            <button
-              type="button"
-              onClick={() => refreshBootstrap()}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Refresh
-            </button>
+          <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="text-base font-semibold">4. Preview and export</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Completed remixes show preview and download controls here.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 lg:justify-end">
+              <button
+                type="button"
+                onClick={toggleAllDeleteJobs}
+                disabled={busy !== null || allDeletableJobIds.length === 0}
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                <Check className="h-4 w-4" />
+                {allDeletableSelected ? "Clear selection" : "Select all"}
+              </button>
+              <button
+                type="button"
+                onClick={deleteSelectedJobs}
+                disabled={busy !== null || selectedDeleteCount === 0}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500 hover:text-white disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete selected{selectedDeleteCount > 0 ? ` (${selectedDeleteCount})` : ""}
+              </button>
+              <button
+                type="button"
+                onClick={() => refreshBootstrap()}
+                disabled={busy !== null}
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Refresh
+              </button>
+            </div>
           </div>
-          <div className="grid gap-3">
-            {jobs.map((job) => (
-              <article key={job.id} className="min-w-0 rounded-lg border border-border bg-background p-4">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="grid gap-5">
+            {jobDayGroups.map((dayGroup) => (
+              <section key={dayGroup.id} className="min-w-0 rounded-lg border border-border/80 bg-background/40 p-3">
+                <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <FileVideo className="h-4 w-4 text-blue-400" />
-                      <h3 className="text-sm font-semibold">{job.title}</h3>
-                    </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      {job.status} - {job.phase || "Queued"} - {job.progress}%
-                    </div>
-                    {job.errorMessage && (
-                      <div
-                        className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-                          summarizeRemixJobError(job.errorMessage).tone === "warning"
-                            ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
-                            : "border-red-500/30 bg-red-500/10 text-red-100"
-                        }`}
-                      >
-                        {(() => {
-                          const summary = summarizeRemixJobError(job.errorMessage);
-                          const expanded = expandedErrorJobIds.has(job.id);
-                          return (
-                            <>
-                              <div className="font-semibold">{summary.title}</div>
-                              <p className="mt-1 leading-5 text-muted-foreground">
-                                {summary.message}
-                              </p>
-                              {summary.canShowDetails && (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleErrorDetails(job.id)}
-                                  className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
-                                >
-                                  {expanded ? "Hide details" : "Show details"}
-                                </button>
-                              )}
-                              {expanded && (
-                                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
-                                  {job.errorMessage}
-                                </pre>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    )}
+                    <div className="text-base font-semibold">{dayGroup.label}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{dayGroup.detail}</div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {job.status === "COMPLETED" && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewJobId(job.id)}
-                          className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                        >
-                          Preview
-                        </button>
-                        <a
-                          href={videoWorkerApi.downloadJob(job.id)}
-                          className="inline-flex items-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download
-                        </a>
-                      </>
-                    )}
-                    {job.status !== "PROCESSING" && (
-                      <button
-                        type="button"
-                        onClick={() => runJobAction("retry", () => videoWorkerApi.retryJob(job.id))}
-                        className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Retry
-                      </button>
-                    )}
-                    {job.status === "PROCESSING" && (
-                      <button
-                        type="button"
-                        onClick={() => runJobAction("stop", () => videoWorkerApi.stopJob(job.id))}
-                        className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-xs font-semibold text-yellow-400"
-                      >
-                        <StopCircle className="h-3.5 w-3.5" />
-                        Stop
-                      </button>
-                    )}
-                    {job.status === "COMPLETED" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const count = Number(window.prompt("How many new variants?", "3") || "0");
-                          if (count > 0) {
-                            void runJobAction("batch", () =>
-                              videoWorkerApi.batchVariants(job.id, {
-                                count,
-                                subtitleTemplateId,
-                                subtitlePosition,
-                                selectedCharacterIds,
-                              }),
-                            );
-                          }
-                        }}
-                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                      >
-                        Create variants
-                      </button>
-                    )}
-                    {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
-                      <a
-                        href={videoWorkerApi.fixUi(job.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                      >
-                        Fix segments
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => runJobAction("delete", () => videoWorkerApi.deleteJob(job.id))}
-                      className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-xs font-semibold text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
+                  <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                    <span>{dayGroup.groups.length} folder{dayGroup.groups.length === 1 ? "" : "s"}</span>
+                    <span>{dayGroup.jobCount} item{dayGroup.jobCount === 1 ? "" : "s"}</span>
+                    <span>{dayGroup.completedCount} completed</span>
+                    {dayGroup.activeCount > 0 && <span>{dayGroup.activeCount} running</span>}
+                    {dayGroup.failedCount > 0 && <span>{dayGroup.failedCount} failed</span>}
                   </div>
                 </div>
-              </article>
+                <div className="mt-3 grid gap-3">
+                  {dayGroup.groups.map((group) => {
+              const groupShouldAutoExpand =
+                group.jobs.length === 1 ||
+                group.activeCount > 0 ||
+                group.failedCount > 0;
+              const groupIsExpanded =
+                expandedGroupIds.has(group.id) ||
+                (groupShouldAutoExpand && !collapsedGroupIds.has(group.id));
+              const downloadableJobIds = group.completedJobs.map((job) => job.id);
+              const groupDeletableJobIds = group.jobs
+                .filter((job) => allDeletableJobIdSet.has(job.id))
+                .map((job) => job.id);
+              const groupSelectedDeleteCount = groupDeletableJobIds.filter((jobId) =>
+                selectedDeleteJobIds.has(jobId),
+              ).length;
+              const groupAllSelected =
+                groupDeletableJobIds.length > 0 &&
+                groupSelectedDeleteCount === groupDeletableJobIds.length;
+              const groupPartiallySelected =
+                groupSelectedDeleteCount > 0 && groupSelectedDeleteCount < groupDeletableJobIds.length;
+
+              return (
+                <article key={group.id} className="min-w-0 overflow-hidden rounded-lg border border-border bg-background">
+                  <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
+                    <label
+                      className={cn(
+                        "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold lg:self-start",
+                        groupAllSelected || groupPartiallySelected
+                          ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                          : "border-border text-muted-foreground hover:bg-muted",
+                        groupDeletableJobIds.length === 0 && "cursor-not-allowed opacity-50",
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={groupAllSelected}
+                        disabled={busy !== null || groupDeletableJobIds.length === 0}
+                        onChange={() => toggleDeleteGroup(group.jobs)}
+                        aria-label={`Select ${group.title} for deletion`}
+                        className="h-4 w-4"
+                      />
+                      {groupPartiallySelected
+                        ? `${groupSelectedDeleteCount}/${groupDeletableJobIds.length}`
+                        : "Select folder"}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group.id, groupIsExpanded)}
+                      aria-expanded={groupIsExpanded}
+                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                    >
+                      <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
+                        {groupIsExpanded ? (
+                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Folder className="h-4 w-4 shrink-0 text-blue-400" />
+                          <span className="truncate text-sm font-semibold">{group.title}</span>
+                        </span>
+                        <span className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                          <span>{group.jobs.length} item{group.jobs.length === 1 ? "" : "s"}</span>
+                          <span>{group.variantCount} variant{group.variantCount === 1 ? "" : "s"}</span>
+                          <span>{group.completedJobs.length}/{group.jobs.length} completed</span>
+                          {group.activeCount > 0 && <span>{group.activeCount} running</span>}
+                          {group.failedCount > 0 && <span>{group.failedCount} failed</span>}
+                        </span>
+                      </span>
+                    </button>
+                    <div className="flex flex-wrap gap-2 lg:justify-end">
+                      {downloadableJobIds.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => downloadJobBundle(downloadableJobIds, group.title, group.id)}
+                          disabled={busy !== null}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          {busy === `download-folder:${group.id}` ? "Preparing..." : "Download folder"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          Download folder
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {groupIsExpanded && (
+                    <div className="border-t border-border">
+                      {group.jobs.map((job) => {
+                        const jobIsDeletable = allDeletableJobIdSet.has(job.id);
+                        const jobSelectedForDelete = selectedDeleteJobIds.has(job.id);
+                        return (
+                        <div key={job.id} className="min-w-0 border-t border-border/60 p-4 first:border-t-0">
+                          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                            <div className="flex min-w-0 gap-3">
+                              <label
+                                className={cn(
+                                  "mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border",
+                                  jobSelectedForDelete
+                                    ? "border-blue-500 bg-blue-500/10"
+                                    : "border-border hover:bg-muted",
+                                  !jobIsDeletable && "cursor-not-allowed opacity-40",
+                                )}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={jobSelectedForDelete}
+                                  disabled={busy !== null || !jobIsDeletable}
+                                  onChange={() => toggleDeleteJob(job.id)}
+                                  aria-label={`Select ${job.title} for deletion`}
+                                  className="h-4 w-4"
+                                />
+                              </label>
+                              <div className="min-w-0 flex-1">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <FileVideo className="h-4 w-4 shrink-0 text-blue-400" />
+                                <span className={`rounded border px-2 py-1 text-[11px] font-semibold ${statusToneClass(job.status)}`}>
+                                  {jobKindLabel(job)}
+                                </span>
+                                <h3 className="min-w-0 truncate text-sm font-semibold">{job.title}</h3>
+                              </div>
+                              <div className="mt-1 text-xs text-muted-foreground">
+                                {job.status} - {job.phase || "Queued"} - {job.progress}%
+                              </div>
+                              {(job.status === "QUEUED" || job.status === "PROCESSING") && (
+                                <div role="status" className="mt-3">
+                                  <div className="h-2 overflow-hidden rounded-full bg-muted">
+                                    <div
+                                      className="h-full bg-blue-500 transition-[width] duration-200"
+                                      style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                              {job.errorMessage && (
+                                <div
+                                  className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
+                                    summarizeRemixJobError(job.errorMessage).tone === "warning"
+                                      ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                                      : "border-red-500/30 bg-red-500/10 text-red-100"
+                                  }`}
+                                >
+                                  {(() => {
+                                    const summary = summarizeRemixJobError(job.errorMessage);
+                                    const expanded = expandedErrorJobIds.has(job.id);
+                                    return (
+                                      <>
+                                        <div className="font-semibold">{summary.title}</div>
+                                        <p className="mt-1 leading-5 text-muted-foreground">
+                                          {summary.message}
+                                        </p>
+                                        {summary.canShowDetails && (
+                                          <button
+                                            type="button"
+                                            onClick={() => toggleErrorDetails(job.id)}
+                                            className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+                                          >
+                                            {expanded ? "Hide details" : "Show details"}
+                                          </button>
+                                        )}
+                                        {expanded && (
+                                          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
+                                            {job.errorMessage}
+                                          </pre>
+                                        )}
+                                      </>
+                                    );
+                                  })()}
+                                </div>
+                              )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-2 lg:justify-end">
+                              {job.status === "COMPLETED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewJobId(job.id)}
+                                    disabled={busy !== null}
+                                    className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                                  >
+                                    Preview
+                                  </button>
+                                  <a
+                                    href={videoWorkerApi.downloadJob(job.id)}
+                                    className="inline-flex items-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                    Download
+                                  </a>
+                                </>
+                              )}
+                              {job.status !== "PROCESSING" && (
+                                <button
+                                  type="button"
+                                  onClick={() => runJobAction("retry", () => videoWorkerApi.retryJob(job.id))}
+                                  disabled={busy !== null}
+                                  className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  Retry
+                                </button>
+                              )}
+                              {job.status === "PROCESSING" && (
+                                <button
+                                  type="button"
+                                  onClick={() => runJobAction("stop", () => videoWorkerApi.stopJob(job.id))}
+                                  disabled={busy !== null}
+                                  className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-xs font-semibold text-yellow-400"
+                                >
+                                  <StopCircle className="h-3.5 w-3.5" />
+                                  Stop
+                                </button>
+                              )}
+                              {job.status === "COMPLETED" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const count = Number(window.prompt("How many new variants?", "3") || "0");
+                                    if (count > 0) {
+                                      void runJobAction("batch", () =>
+                                        videoWorkerApi.batchVariants(job.id, {
+                                          count,
+                                          subtitleTemplateId,
+                                          subtitlePosition,
+                                          selectedCharacterIds:
+                                            job.selectedCharacterIds.length === 2
+                                              ? job.selectedCharacterIds
+                                              : selectedCharacterIds,
+                                        }),
+                                      );
+                                    }
+                                  }}
+                                  disabled={busy !== null}
+                                  className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                                >
+                                  Create variants
+                                </button>
+                              )}
+                              {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
+                                <a
+                                  href={videoWorkerApi.fixUi(job.id)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                                >
+                                  Fix segments
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => runJobAction("delete", () => videoWorkerApi.deleteJob(job.id))}
+                                disabled={busy !== null}
+                                className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-xs font-semibold text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </article>
+              );
+                  })}
+                </div>
+              </section>
             ))}
-            {jobs.length === 0 && (
+            {jobDayGroups.length === 0 && (
               <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                Queue a source video to see worker jobs here.
+                Generate a remix to see progress, preview, and download controls here.
               </div>
             )}
           </div>

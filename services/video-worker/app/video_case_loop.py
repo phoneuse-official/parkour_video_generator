@@ -37,13 +37,6 @@ PROVEN_LLM_ROUTE_MODELS = (
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite-preview",
 )
-VECTORENGINE_MODEL_ALIASES = {
-    "gemini-3.1-pro-preview": ("gemini-2.5-pro-all", "gemini-2.5-flash-all"),
-    "gemini-3.1-flash-lite-preview": ("gemini-2.5-flash-all", "gemini-2.5-pro-all"),
-    "gemini-3-flash-preview": ("gemini-2.5-flash-all", "gemini-2.5-pro-all"),
-    "gemini-2.5-pro-preview": ("gemini-2.5-pro-all",),
-    "gemini-2.5-flash-preview": ("gemini-2.5-flash-all",),
-}
 from .extraction_policy import must_cut_policy_block, preserve_policy_block
 
 
@@ -119,11 +112,8 @@ def load_cached_json(path: Path, *, stage: str) -> dict[str, object] | None:
     if payload is None:
         return None
     if bool(payload.get("fallback")):
-        try:
-            path.unlink()
-        except OSError:
-            pass
-        return None
+        reason = str(payload.get("error") or payload.get("reason") or "unknown fallback").strip()
+        raise RuntimeError(f"cached {stage} fallback present at {path.name}: {reason}")
     return payload
 
 
@@ -355,22 +345,6 @@ def uses_openrouter_video_content(api_base: str | None = None) -> bool:
     return "openrouter.ai" in base
 
 
-def uses_vectorengine_gateway(api_base: str | None = None) -> bool:
-    base = str(api_base or "").strip().lower()
-    return "vectorengine.ai" in base
-
-
-def provider_model_sequence(api_base: str, model: str) -> list[str]:
-    aliases = VECTORENGINE_MODEL_ALIASES.get(model, ()) if uses_vectorengine_gateway(api_base) else ()
-    names = [model, *aliases]
-    ordered: list[str] = []
-    for name in names:
-        cleaned = str(name or "").strip()
-        if cleaned and cleaned not in ordered:
-            ordered.append(cleaned)
-    return ordered
-
-
 def video_content(path: Path, api_base: str | None = None) -> dict[str, object]:
     mime = "video/mp4"
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
@@ -414,26 +388,12 @@ def chat_completion(
     provider_order: list[str] | tuple[str, ...] | None = None,
 ) -> str:
     errors: list[str] = []
-    env_values = read_env_file(ENV_FILE)
-
-    def env_value(name: str) -> str:
-        return (env_values.get(name, "") or os.getenv(name) or "").strip()
-
-    api_base = api_base or env_value("HEYTOKEN_API_BASE")
-    api_key = api_key or env_value("HEYTOKEN_API_KEY")
-    comfly_base = env_value("COMFLY_BASE_URL") or COMFLY_BASE_URL
-    comfly_key = env_value("COMFLY_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "comfly_api_key.txt")
-    vector_base = env_value("VECTORENGINE_BASE_URL") or VECTORENGINE_BASE_URL
-    vector_key = env_value("VECTORENGINE_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "vectorengine_api_key.txt")
-    openai_base = env_value("OPENAI_BASE_URL")
-    openai_key = env_value("OPENAI_API_KEY")
-    openai_vectorengine_base = vector_base if openai_key and uses_vectorengine_gateway(openai_base) else ""
+    comfly_key = os.getenv("COMFLY_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "comfly_api_key.txt")
+    vector_key = os.getenv("VECTORENGINE_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "vectorengine_api_key.txt")
     route_by_name: dict[str, tuple[str, str, str]] = {
-        "openai_vectorengine": ("openai-vectorengine", openai_vectorengine_base, openai_key),
-        "openai": ("openai", openai_base, openai_key),
         "heytoken": ("heytoken", api_base, api_key),
-        "vectorengine": ("vectorengine", vector_base, vector_key),
-        "comfly": ("comfly", comfly_base, comfly_key),
+        "vectorengine": ("vectorengine", VECTORENGINE_BASE_URL, vector_key),
+        "comfly": ("comfly", COMFLY_BASE_URL, comfly_key),
     }
     requested_models: list[str] = []
     for name in [*models, *PROVEN_LLM_ROUTE_MODELS]:
@@ -443,31 +403,28 @@ def chat_completion(
     ordered_attempts: list[tuple[str, str, str, str]] = []
     explicit_provider_order = tuple(
         provider
-        for provider in (str(item or "").strip().lower().replace("-", "_") for item in (provider_order or ()))
+        for provider in (str(item or "").strip().lower() for item in (provider_order or ()))
         if provider in route_by_name
     )
-    if explicit_provider_order and openai_vectorengine_base and "openai_vectorengine" not in explicit_provider_order:
-        explicit_provider_order = ("openai_vectorengine", *explicit_provider_order)
     for model in requested_models:
         if explicit_provider_order:
             model_provider_order = explicit_provider_order
         elif model == "gemini-3.1-pro-preview":
-            model_provider_order = ("openai_vectorengine", "openai", "heytoken", "comfly", "vectorengine")
+            model_provider_order = ("heytoken", "comfly", "vectorengine")
         elif model == "gemini-3-flash-preview":
-            model_provider_order = ("openai_vectorengine", "openai", "heytoken", "vectorengine", "comfly")
+            model_provider_order = ("heytoken", "vectorengine", "comfly")
         elif model == "gemini-3.1-flash-lite-preview":
-            model_provider_order = ("openai_vectorengine", "openai", "heytoken", "vectorengine", "comfly")
+            model_provider_order = ("heytoken", "vectorengine", "comfly")
         else:
-            model_provider_order = ("openai_vectorengine", "openai", "heytoken", "vectorengine", "comfly")
+            model_provider_order = ("heytoken", "vectorengine", "comfly")
         for provider in model_provider_order:
             route_name, route_base, route_key = route_by_name[provider]
             if route_base and route_key:
-                for route_model in provider_model_sequence(route_base, model):
-                    ordered_attempts.append((route_name, route_base, route_key, route_model))
+                ordered_attempts.append((route_name, route_base, route_key, model))
     model_count = max(1, len(ordered_attempts))
-    seen_attempts: set[tuple[str, str, str]] = set()
+    seen_attempts: set[tuple[str, str]] = set()
     for route_name, route_base, route_key, model in ordered_attempts:
-        attempt_key = (route_base.rstrip("/"), route_key, model)
+        attempt_key = (route_name, model)
         if attempt_key in seen_attempts:
             continue
         seen_attempts.add(attempt_key)
@@ -1394,12 +1351,10 @@ def request_audit_for_time(
         if bool(payload.get("needs_change")):
             normalized = normalize_plan_row(target_time, payload, width, height)
             normalized["notes"] = f"audit: {payload.get('reason', '')}".strip()
-            normalized["reviewer_passed"] = True
             return apply_near_fullframe_guardrail(normalized, target_frame)
         row = dict(current_row)
         row["notes"] = str(payload.get("reason") or row.get("notes") or "")
         row["confidence"] = normalize_score(payload.get("score", row.get("confidence", 0.0)))
-        row["reviewer_passed"] = True
         return row
     content = build_audit_prompt(target_time)
     content.append({"type": "text", "text": f"Current draft row: {json.dumps(current_row, ensure_ascii=False)}"})
@@ -1429,12 +1384,10 @@ def request_audit_for_time(
     if bool(payload.get("needs_change")):
         normalized = normalize_plan_row(target_time, payload, width, height)
         normalized["notes"] = f"audit: {payload.get('reason', '')}".strip()
-        normalized["reviewer_passed"] = True
         return apply_near_fullframe_guardrail(normalized, target_frame)
     row = dict(current_row)
     row["notes"] = str(payload.get("reason") or row.get("notes") or "")
     row["confidence"] = normalize_score(payload.get("score", row.get("confidence", 0.0)))
-    row["reviewer_passed"] = True
     return row
 
 

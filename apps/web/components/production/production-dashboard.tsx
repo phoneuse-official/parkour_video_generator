@@ -124,6 +124,7 @@ export function ProductionDashboard() {
       <div className="grid gap-4 xl:grid-cols-[1fr_0.85fr]">
         <ProductionControls
           job={job}
+          productionWorkerStatus={productionWorkerStatus}
           settings={settings}
           loading={loading}
           error={error}

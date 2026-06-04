@@ -1,6 +1,3 @@
-"use client";
-
-import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, CircleDashed } from "lucide-react";
 
 const VIDEO_WORKER_BASE =
@@ -18,11 +15,13 @@ type ServiceRow = {
   detail: string;
 };
 
-async function checkHealth(baseUrl: string, signal: AbortSignal): Promise<ServiceStatus> {
+async function checkHealth(baseUrl: string): Promise<ServiceStatus> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
   try {
     const response = await fetch(`${baseUrl}/api/health`, {
       cache: "no-store",
-      signal,
+      signal: controller.signal,
     });
     if (!response.ok) {
       return "offline";
@@ -30,31 +29,19 @@ async function checkHealth(baseUrl: string, signal: AbortSignal): Promise<Servic
     const payload = (await response.json().catch(() => null)) as { ok?: unknown } | null;
     return payload?.ok === true ? "online" : "offline";
   } catch {
-    return signal.aborted ? "checking" : "offline";
+    return "offline";
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
-export function ServiceHealth() {
-  const [videoWorkerStatus, setVideoWorkerStatus] = useState<ServiceStatus>("checking");
-  const [studioWorkerStatus, setStudioWorkerStatus] = useState<ServiceStatus>("checking");
+export async function ServiceHealth() {
+  const [videoWorkerStatus, studioWorkerStatus] = await Promise.all([
+    checkHealth(VIDEO_WORKER_BASE),
+    checkHealth(STUDIO_WORKER_BASE),
+  ]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    void checkHealth(VIDEO_WORKER_BASE, controller.signal).then((status) => {
-      if (active) setVideoWorkerStatus(status);
-    });
-    void checkHealth(STUDIO_WORKER_BASE, controller.signal).then((status) => {
-      if (active) setStudioWorkerStatus(status);
-    });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
-
-  const services = useMemo<ServiceRow[]>(
-    () => [
+  const services: ServiceRow[] = [
       {
         name: "Web",
         status: "online",
@@ -68,7 +55,7 @@ export function ServiceHealth() {
             ? `Reachable at ${VIDEO_WORKER_BASE}.`
             : videoWorkerStatus === "checking"
               ? `Checking ${VIDEO_WORKER_BASE}/api/health.`
-              : `Offline at ${VIDEO_WORKER_BASE}. Start it with ./start.sh full or pnpm worker:dev.`,
+              : `Offline at ${VIDEO_WORKER_BASE}. Start the video worker, then refresh.`,
       },
       {
         name: "Studio worker",
@@ -78,16 +65,14 @@ export function ServiceHealth() {
             ? `Reachable at ${STUDIO_WORKER_BASE}.`
             : studioWorkerStatus === "checking"
               ? `Checking ${STUDIO_WORKER_BASE}/api/health.`
-              : `Offline at ${STUDIO_WORKER_BASE}. Start it with ./start.sh full or pnpm projectx:dev.`,
+              : `Setup required at ${STUDIO_WORKER_BASE}. Start the studio worker when this engine is needed.`,
       },
       {
         name: "Windows worker",
         status: "optional",
         detail: "Only required for Windows-specific rendering or publishing integrations.",
       },
-    ],
-    [studioWorkerStatus, videoWorkerStatus],
-  );
+    ];
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">

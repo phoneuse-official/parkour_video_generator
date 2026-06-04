@@ -98,6 +98,75 @@ class RemoteWorkerSecurityTests(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 413)
             self.assertEqual(list((jobs_dir / "job_123").iterdir()), [])
 
+    def test_public_job_bundle_uses_project_and_job_subdirectories(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            runtime_dir = Path(tmp_dir) / "runtime"
+            work_dir = Path(tmp_dir) / "work"
+            work_dir.mkdir()
+            (work_dir / "plan.json").write_text("{}", encoding="utf-8")
+            final_path = Path(tmp_dir) / "final.mp4"
+            final_path.write_bytes(b"mp4")
+            row = {
+                "id": "job_123",
+                "source_video_id": "source_0531",
+                "title": "0531 main remix",
+                "status": "COMPLETED",
+                "phase": "Ready",
+                "progress": 100,
+                "created_at": "2026-05-31T00:00:00Z",
+                "updated_at": "2026-05-31T00:01:00Z",
+                "duration_label": "00:40",
+                "source_type": "upload",
+                "source_label": "Local file",
+                "poster_seed": "job_123",
+                "source_ref": "",
+                "preview_url": "",
+                "selected_character_ids": '["stewie_clean","peter_clean"]',
+                "subtitle_template_id": "signal-yellow",
+                "subtitle_position": "safe",
+                "resolution": "1080x1920",
+                "output_label": "Growth final render",
+                "original_path": None,
+                "work_dir": str(work_dir),
+                "final_path": str(final_path),
+                "error_message": None,
+                "project_mode": "growth",
+                "video_style_id": "educational",
+                "script_input_mode": "remix",
+                "product_name": None,
+                "product_summary": None,
+                "product_url": None,
+                "target_audience": None,
+                "cta_text": None,
+                "editor_state_json": None,
+                "parent_job_id": None,
+                "variant_index": None,
+                "fix_state_json": None,
+            }
+
+            with mock.patch.object(worker_main, "RUNTIME_DIR", runtime_dir):
+                bundle = worker_main._write_public_job_bundle([row], "0531 main remix")
+
+            with zipfile.ZipFile(bundle) as archive:
+                names = set(archive.namelist())
+
+            self.assertIn("0531_main_remix/main-job_123/job.json", names)
+            self.assertIn("0531_main_remix/main-job_123/final/final.mp4", names)
+            self.assertIn("0531_main_remix/main-job_123/artifacts/plan.json", names)
+
+            with mock.patch.object(worker_main, "RUNTIME_DIR", runtime_dir):
+                final_only_bundle = worker_main._write_public_job_bundle(
+                    [row],
+                    "0531 main remix",
+                    include_artifacts=False,
+                    include_metadata=False,
+                )
+
+            with zipfile.ZipFile(final_only_bundle) as archive:
+                final_only_names = set(archive.namelist())
+
+            self.assertEqual(final_only_names, {"0531_main_remix/main-job_123.mp4"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -99,23 +99,6 @@ export default async function ProjectsPage() {
 
         <LibraryFilters />
 
-        <section className="grid min-w-0 gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Projects</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Saved project records and generated variants appear here.
-            </p>
-          </div>
-          {projects.map((project) => (
-            <ProjectCard key={project.id} project={project} />
-          ))}
-          {projects.length === 0 && (
-            <div className="rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
-              No saved project records yet. Finished renders will appear below.
-            </div>
-          )}
-        </section>
-
         <div className="grid min-w-0 gap-3">
           <div>
             <h2 className="text-sm font-semibold">Renders</h2>
@@ -132,6 +115,23 @@ export default async function ProjectsPage() {
             </div>
           )}
         </div>
+
+        <section className="grid min-w-0 gap-3">
+          <div>
+            <h2 className="text-sm font-semibold">Projects</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Saved project records and generated variants appear here.
+            </p>
+          </div>
+          {projects.map((project) => (
+            <ProjectCard key={project.id} project={project} />
+          ))}
+          {projects.length === 0 && (
+            <div className="rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
+              No saved project records yet.
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );
