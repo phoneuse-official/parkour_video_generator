@@ -65,6 +65,7 @@ os.environ["CODEX_VIDEO_RUNTIME_DIR"] = str(RUNTIME_DIR)
 os.environ.setdefault("VIDEO_WORKER_RUNTIME_DIR", str(RUNTIME_DIR))
 os.environ.setdefault("PROJECTX_ROOT_DIR", str(PROJECTX_ROOT))
 os.environ.setdefault("CODEX_DISABLE_LOCAL_WORKERS", "1")
+os.environ.setdefault("PARKOURFORGE_REMOTE_WORKER", "1")
 
 sys.path.insert(0, str(VIDEO_WORKER_ROOT))
 sys.path.insert(0, str(ROOT / "vendor" / "Minecraft"))
@@ -218,6 +219,7 @@ def as_insert_payload(raw: dict[str, Any]) -> dict[str, Any]:
     payload.setdefault("subtitle_position", "bottom")
     payload.setdefault("resolution", "1080x1920")
     payload.setdefault("editor_state_json", None)
+    payload.setdefault("hard_ad_id", None)
     payload.setdefault("parent_job_id", None)
     payload.setdefault("variant_index", None)
     return payload

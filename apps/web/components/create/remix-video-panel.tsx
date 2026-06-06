@@ -31,6 +31,7 @@ import type {
   ProjectMode,
   ScriptInputMode,
   SourceVideo,
+  HardAd,
   SubtitleTemplate,
 } from "@/types";
 
@@ -152,6 +153,26 @@ function normalizeSubtitleTemplate(raw: unknown): SubtitleTemplate {
   };
 }
 
+function normalizeHardAd(raw: unknown): HardAd {
+  const ad = asRecord(raw);
+  return {
+    id: stringValue(ad.id),
+    label: stringValue(ad.label ?? ad.name ?? ad.id, "Hard Ad"),
+    brand: optionalString(ad.brand),
+    variant: optionalString(ad.variant),
+    filename: optionalString(ad.filename),
+    originalName: optionalString(ad.originalName),
+    videoUrl: buildBrowserVideoWorkerMediaUrl(stringValue(field(ad, "videoUrl", "video_url"))),
+    enabled: ad.enabled !== false,
+    durationSec: optionalNumber(ad.durationSec),
+    width: optionalNumber(ad.width),
+    height: optionalNumber(ad.height),
+    size: optionalNumber(ad.size),
+    createdAt: optionalString(ad.createdAt),
+    updatedAt: optionalString(ad.updatedAt),
+  };
+}
+
 function normalizeJob(raw: unknown): Job {
   const job = asRecord(raw);
   return {
@@ -187,6 +208,7 @@ function normalizeJob(raw: unknown): Job {
       ? JSON.stringify(job.editorState)
       : optionalString(job.editorStateJson),
     fixStateJson: isRecord(job.fixState) ? JSON.stringify(job.fixState) : optionalString(job.fixStateJson),
+    hardAdId: optionalString(job.hardAdId),
     parentJobId: optionalString(job.parentJobId),
     variantIndex: optionalNumber(job.variantIndex),
     durationLabel: optionalString(job.durationLabel),
@@ -509,11 +531,13 @@ export function RemixVideoPanel() {
     setSubtitlePosition,
     projectMode,
     setProjectMode,
+    hardAds,
   } = useAppStore();
   const [sourceUrl, setSourceUrl] = useState("");
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
   const [variantCount, setVariantCount] = useState(1);
   const [variationStrategy, setVariationStrategy] = useState<"balanced" | "same-settings">("balanced");
+  const [hardAdId, setHardAdId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
@@ -552,6 +576,7 @@ export function RemixVideoPanel() {
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
   const canQueue = selectedSourceCount > 0 && Boolean(selectedLeftCharacterId && selectedPeterCharacterId) && busy === null;
+  const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
   const allDeletableJobIds = useMemo(
@@ -569,11 +594,12 @@ export function RemixVideoPanel() {
     if (Array.isArray(data.jobs)) {
       setJobs(data.jobs.map(normalizeJob));
     }
-    if (Array.isArray(data.characters) || Array.isArray(data.subtitleTemplates)) {
+    if (Array.isArray(data.characters) || Array.isArray(data.subtitleTemplates) || Array.isArray(data.hardAds)) {
       const normalizedCharacters = normalizeCharacters(arrayValue(data.characters));
       setConfig({
         characters: normalizedCharacters,
         subtitleTemplates: arrayValue(data.subtitleTemplates).map(normalizeSubtitleTemplate),
+        hardAds: arrayValue(data.hardAds).map(normalizeHardAd),
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");
@@ -759,6 +785,7 @@ export function RemixVideoPanel() {
         scriptInputMode: "remix",
         variantCount,
         variationStrategy,
+        hardAdId,
       };
       const preflight = await videoWorkerApi.preflightRemix(requestPayload);
       setPreflightResult(preflight);
@@ -883,7 +910,7 @@ export function RemixVideoPanel() {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    toast.success(`Download started: ${filename}`);
+    toast(`Preparing download: ${filename}`);
     window.setTimeout(() => {
       setBusy(null);
     }, 1200);
@@ -1118,6 +1145,50 @@ export function RemixVideoPanel() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
+                  <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Tail Hard Ad
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setHardAdId("")}
+                      className={cn(
+                        "rounded-lg border px-3 py-3 text-left transition",
+                        !hardAdId
+                          ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                          : "border-border hover:bg-muted",
+                      )}
+                    >
+                      <span className="block text-sm font-semibold">No Ad</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">Keep the remix variant only</span>
+                    </button>
+                    {enabledHardAds.map((ad) => (
+                      <button
+                        key={ad.id}
+                        type="button"
+                        onClick={() => setHardAdId(ad.id)}
+                        className={cn(
+                          "rounded-lg border px-3 py-3 text-left transition",
+                          hardAdId === ad.id
+                            ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                            : "border-border hover:bg-muted",
+                        )}
+                      >
+                        <span className="block truncate text-sm font-semibold">{ad.label}</span>
+                        <span className="mt-1 block truncate text-xs text-muted-foreground">
+                          {[ad.brand, ad.variant, `${(ad.durationSec || 0).toFixed(1)}s`].filter(Boolean).join(" · ")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {enabledHardAds.length === 0 && (
+                    <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                      Upload hard ads in Settings to append them after variants.
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1533,6 +1604,7 @@ export function RemixVideoPanel() {
                                             job.selectedCharacterIds.length === 2
                                               ? job.selectedCharacterIds
                                               : selectedCharacterIds,
+                                          hardAdId,
                                         }),
                                       );
                                     }

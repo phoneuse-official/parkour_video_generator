@@ -1,4 +1,5 @@
 import { Settings } from "lucide-react";
+import { HardAdLibrary } from "@/components/settings/hard-ad-library";
 import { ProviderStatus } from "@/components/settings/provider-status";
 import { ServiceHealth } from "@/components/settings/service-health";
 
@@ -33,6 +34,7 @@ export default function SettingsPage() {
 
         <ServiceHealth />
         <ProviderStatus />
+        <HardAdLibrary />
 
         <section className="grid min-w-0 gap-4 lg:grid-cols-2">
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">

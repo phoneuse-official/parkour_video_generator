@@ -13,6 +13,23 @@ export type SourceVideo = {
   publishedAt?: string;
 };
 
+export type HardAd = {
+  id: string;
+  label: string;
+  brand?: string;
+  variant?: string;
+  filename?: string;
+  originalName?: string;
+  videoUrl?: string;
+  enabled: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  size?: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 export type VideoWorkerBootstrap = {
   user: unknown;
   jobs: unknown[];
@@ -23,4 +40,5 @@ export type VideoWorkerBootstrap = {
   projectModes: unknown[];
   videoStyles: unknown[];
   scriptInputOptions: unknown[];
+  hardAds?: HardAd[];
 };

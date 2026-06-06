@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .config import HARD_ADS_DIR, HARD_ADS_INDEX
+
+
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+
+
+def _now_iso() -> str:
+    return datetime.utcnow().isoformat(timespec="seconds") + "Z"
+
+
+def _safe_slug(value: str, fallback: str = "hard-ad") -> str:
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-._")
+    return slug[:80] or fallback
+
+
+def ensure_hard_ads() -> None:
+    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+    if not HARD_ADS_INDEX.exists():
+        HARD_ADS_INDEX.write_text(json.dumps({"ads": []}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _read_index() -> list[dict[str, Any]]:
+    ensure_hard_ads()
+    try:
+        payload = json.loads(HARD_ADS_INDEX.read_text(encoding="utf-8"))
+    except Exception:
+        payload = {"ads": []}
+    ads = payload.get("ads") if isinstance(payload, dict) else []
+    if not isinstance(ads, list):
+        return []
+    return [dict(item) for item in ads if isinstance(item, dict)]
+
+
+def _write_index(ads: list[dict[str, Any]]) -> None:
+    ensure_hard_ads()
+    HARD_ADS_INDEX.write_text(json.dumps({"ads": ads}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def probe_video(path: Path) -> dict[str, Any]:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,size",
+                "-show_streams",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        payload = json.loads(result.stdout or "{}")
+    except Exception:
+        return {
+            "durationSec": 0.0,
+            "width": 0,
+            "height": 0,
+            "size": path.stat().st_size if path.exists() else 0,
+            "hasAudio": False,
+        }
+    streams = list(payload.get("streams") or [])
+    video = next((item for item in streams if item.get("codec_type") == "video"), {})
+    has_audio = any(item.get("codec_type") == "audio" for item in streams)
+    fmt = dict(payload.get("format") or {})
+    try:
+        duration = float(fmt.get("duration") or video.get("duration") or 0)
+    except Exception:
+        duration = 0.0
+    try:
+        size = int(fmt.get("size") or path.stat().st_size)
+    except Exception:
+        size = path.stat().st_size if path.exists() else 0
+    return {
+        "durationSec": round(duration, 3),
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+        "size": size,
+        "hasAudio": has_audio,
+    }
+
+
+def public_hard_ad(ad: dict[str, Any]) -> dict[str, Any]:
+    item = dict(ad)
+    ad_id = str(item.get("id") or "")
+    if ad_id:
+        item["videoUrl"] = f"/api/hard-ads/{ad_id}/video"
+    return item
+
+
+def list_hard_ads(*, enabled_only: bool = False) -> list[dict[str, Any]]:
+    ads = _read_index()
+    if enabled_only:
+        ads = [item for item in ads if bool(item.get("enabled", True))]
+    return [public_hard_ad(item) for item in ads]
+
+
+def get_hard_ad(ad_id: str) -> dict[str, Any] | None:
+    clean_id = str(ad_id or "").strip()
+    if not clean_id:
+        return None
+    for ad in _read_index():
+        if str(ad.get("id") or "") == clean_id:
+            return public_hard_ad(ad)
+    return None
+
+
+def hard_ad_path(ad: dict[str, Any]) -> Path:
+    filename = Path(str(ad.get("filename") or "")).name
+    return HARD_ADS_DIR / filename
+
+
+def create_hard_ad_from_upload(
+    *,
+    source_path: Path,
+    original_name: str,
+    label: str,
+    brand: str,
+    variant: str,
+    enabled: bool = True,
+) -> dict[str, Any]:
+    ensure_hard_ads()
+    suffix = Path(original_name or source_path.name).suffix.lower() or ".mp4"
+    if suffix not in VIDEO_EXTENSIONS:
+        raise ValueError("Upload an MP4, MOV, M4V, or WEBM hard ad video.")
+    ad_id = f"ad_{uuid.uuid4().hex[:8]}"
+    safe_name = _safe_slug(label or Path(original_name).stem or ad_id, ad_id)
+    filename = f"{ad_id}_{safe_name}{suffix}"
+    target = HARD_ADS_DIR / filename
+    shutil.copy2(source_path, target)
+    meta = probe_video(target)
+    if not meta.get("durationSec") or not meta.get("width") or not meta.get("height"):
+        try:
+            target.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise ValueError("Upload a valid hard ad video.")
+    now = _now_iso()
+    item = {
+        "id": ad_id,
+        "label": str(label or Path(original_name).stem or "Hard Ad").strip(),
+        "brand": str(brand or "").strip(),
+        "variant": str(variant or "").strip(),
+        "filename": filename,
+        "originalName": original_name,
+        "enabled": bool(enabled),
+        "createdAt": now,
+        "updatedAt": now,
+        **meta,
+    }
+    ads = [existing for existing in _read_index() if str(existing.get("id") or "") != ad_id]
+    ads.insert(0, item)
+    _write_index(ads)
+    return public_hard_ad(item)
+
+
+def update_hard_ad(ad_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+    ads = _read_index()
+    next_ads: list[dict[str, Any]] = []
+    updated: dict[str, Any] | None = None
+    for item in ads:
+        if str(item.get("id") or "") != str(ad_id or ""):
+            next_ads.append(item)
+            continue
+        next_item = dict(item)
+        for key in ["label", "brand", "variant"]:
+            if key in patch:
+                next_item[key] = str(patch.get(key) or "").strip()
+        if "enabled" in patch:
+            next_item["enabled"] = bool(patch.get("enabled"))
+        next_item["updatedAt"] = _now_iso()
+        updated = next_item
+        next_ads.append(next_item)
+    if updated is None:
+        return None
+    _write_index(next_ads)
+    return public_hard_ad(updated)
+
+
+def delete_hard_ad(ad_id: str) -> bool:
+    ads = _read_index()
+    kept: list[dict[str, Any]] = []
+    removed: dict[str, Any] | None = None
+    for item in ads:
+        if str(item.get("id") or "") == str(ad_id or ""):
+            removed = item
+            continue
+        kept.append(item)
+    if removed is None:
+        return False
+    try:
+        hard_ad_path(removed).unlink(missing_ok=True)
+    except Exception:
+        pass
+    _write_index(kept)
+    return True
+
+
+def _append_audio_input(command: list[str], duration: float) -> int:
+    command.extend([
+        "-f",
+        "lavfi",
+        "-t",
+        f"{max(0.1, duration):.3f}",
+        "-i",
+        "anullsrc=channel_layout=stereo:sample_rate=44100",
+    ])
+    return (len([item for item in command if item == "-i"]) - 1)
+
+
+def append_hard_ad_to_video(*, main_video: Path, ad: dict[str, Any], output_path: Path) -> Path:
+    ad_path = hard_ad_path(ad)
+    if not main_video.exists():
+        raise RuntimeError("Main video is missing.")
+    if not ad_path.exists():
+        raise RuntimeError(f"Hard ad video is missing: {ad_path}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    main_meta = probe_video(main_video)
+    ad_meta = probe_video(ad_path)
+    command = ["ffmpeg", "-y", "-i", str(main_video), "-i", str(ad_path)]
+
+    main_audio = "0:a" if main_meta.get("hasAudio") else None
+    ad_audio = "1:a" if ad_meta.get("hasAudio") else None
+    if main_audio is None:
+        main_audio = f"{_append_audio_input(command, float(main_meta.get('durationSec') or 0.0))}:a"
+    if ad_audio is None:
+        ad_audio = f"{_append_audio_input(command, float(ad_meta.get('durationSec') or 0.0))}:a"
+
+    filter_complex = (
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v0];"
+        "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v1];"
+        f"[{main_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a0];"
+        f"[{ad_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
+    )
+    command.extend(
+        [
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+    )
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError(f"Hard ad append failed: {detail[-1200:]}")
+    return output_path

@@ -27,6 +27,7 @@ export type VideoJob = {
   resolution: "1080x1920";
   projectMode: ProjectMode;
   scriptInputMode?: ScriptInputMode;
+  hardAdId?: string | null;
   parentJobId?: string;
   variantIndex?: number;
   createdAt: string;

@@ -107,6 +107,57 @@ def _ffprobe_duration(path: Path) -> float:
         return 0.0
 
 
+def _ensure_background_video(
+    background_path: Path | str,
+    work_dir: Path,
+    duration: float,
+    *,
+    background_start_sec: float = 0.0,
+    scene_count: int = 1,
+) -> Path:
+    candidate = Path(str(background_path))
+    if candidate.exists() and candidate.is_file() and _ffprobe_duration(candidate) > 0.0:
+        return candidate
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    fallback_path = work_dir / "generated_fallback_background.mp4"
+    required_duration = max(
+        3.0,
+        float(background_start_sec or 0.0) + max(0.0, float(duration or 0.0)) + 10.0,
+        5.0 + max(1, int(scene_count or 1)) * 18.0 + 30.0,
+    )
+    if fallback_path.exists() and _ffprobe_duration(fallback_path) >= required_duration - 0.25:
+        return fallback_path
+
+    log.warning("Background video missing or invalid at %s; generating fallback background.", candidate)
+    _run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=0x10141f:s=720x1280:r=30:d={required_duration:.3f}",
+            "-vf",
+            "noise=alls=7:allf=t+u,eq=brightness=-0.015:contrast=1.08",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(fallback_path),
+        ],
+        cwd=work_dir,
+    )
+    if _ffprobe_duration(fallback_path) <= 0.0:
+        raise RuntimeError(f"Generated fallback background is not a valid video: {fallback_path}")
+    return fallback_path
+
+
 def _normalize_still_media_input(source_path: Path, work_dir: Path, scene_index: int) -> Path:
     suffix = source_path.suffix.lower()
     if suffix in {".png", ".jpg", ".jpeg"}:
@@ -1141,7 +1192,13 @@ def render_mvp_video(
         cut_points = detect_cut_points(asr_words)
 
     total_duration = max(3.0, float(audio_plan["duration"]))
-    background_path = BACKGROUND_VIDEOS[min(max(background_index, 0), len(BACKGROUND_VIDEOS) - 1)]
+    configured_background_path = BACKGROUND_VIDEOS[min(max(background_index, 0), len(BACKGROUND_VIDEOS) - 1)]
+    background_path = _ensure_background_video(
+        configured_background_path,
+        work_dir,
+        total_duration,
+        scene_count=len(audio_plan["scenes"]),
+    )
     base_video_path = work_dir / "mvp_video_base.mp4"
     output_path = work_dir / "mvp_video.mp4"
     stewie_asset = _character_asset("stewie")

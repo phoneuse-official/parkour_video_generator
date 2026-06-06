@@ -519,9 +519,9 @@ def merge_seconds_to_tracks(
 
 def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float) -> CharacterTrack:
     if name == "stewie":
-        rel_x, rel_y, rel_w, rel_h = 0.627, 0.638, 0.333, 0.280
+        rel_x, rel_y, rel_w, rel_h = 0.545, 0.590, 0.430, 0.395
     else:
-        rel_x, rel_y, rel_w, rel_h = 0.040, 0.640, 0.353, 0.279
+        rel_x, rel_y, rel_w, rel_h = 0.094, 0.627, 0.579, 0.368
     w = max(8, int(round(width * rel_w)))
     h = max(8, int(round(height * rel_h)))
     x = max(0, min(width - w, int(round(width * rel_x))))
@@ -1188,6 +1188,35 @@ def ensure_character_rgba(image: np.ndarray) -> np.ndarray:
     raise RuntimeError(f"Unsupported character asset channels: {image.shape}")
 
 
+def trim_character_alpha(image: np.ndarray, padding: int = 4) -> np.ndarray:
+    if image.shape[2] < 4:
+        return image
+    alpha = image[:, :, 3]
+    ys, xs = np.where(alpha > 6)
+    if len(xs) == 0 or len(ys) == 0:
+        return image
+    x0 = max(0, int(xs.min()) - padding)
+    x1 = min(image.shape[1], int(xs.max()) + padding + 1)
+    y0 = max(0, int(ys.min()) - padding)
+    y1 = min(image.shape[0], int(ys.max()) + padding + 1)
+    if x1 <= x0 or y1 <= y0:
+        return image
+    return image[y0:y1, x0:x1].copy()
+
+
+def peter_billboard_layout(frame_shape: tuple[int, int, int], asset_aspect: float) -> tuple[int, int, int, int]:
+    frame_h, frame_w = frame_shape[:2]
+    h = max(4, int(round(frame_h * 0.368)))
+    w = max(4, int(round(h * asset_aspect)))
+    x = int(round(frame_w * 0.094))
+    y = int(round(frame_h * 0.627))
+    if x + w > frame_w:
+        scale = (frame_w - x) / float(w)
+        w = max(4, int(round(w * scale)))
+        h = max(4, int(round(h * scale)))
+    return x, y, w, h
+
+
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     if edge1 <= edge0:
         return (x >= edge1).astype(np.float32)
@@ -1322,7 +1351,7 @@ def apply_negative_character_regions(
 def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rgba: np.ndarray) -> np.ndarray:
     duration_in = 0.32
     p_in = min(1.0, max(0.0, (t - track.start) / duration_in))
-    base_scale = 1.36 if track.name == "peter" else 1.32
+    base_scale = 1.25 if track.name == "peter" else 0.92
     scale = (0.82 + 0.18 * ease_out_back(p_in)) * base_scale
     opacity = ease_out_cubic(p_in)
     if t > track.end - 0.18:
@@ -1331,21 +1360,27 @@ def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rg
     target_h = max(4, int(round(track.h * scale)))
     asset_h, asset_w = asset_rgba.shape[:2]
     aspect = float(asset_w) / float(asset_h or 1)
-    h = target_h
-    w = max(4, int(round(h * aspect)))
-    frame_center = frame.shape[1] / 2.0
-    track_center = track.x + track.w / 2.0
-    placed_left = track_center < frame_center
-    x_shift = int(round((1.0 - p_in) * (-18 if placed_left else 18)))
-    y_shift = int(round((1.0 - p_in) * 26))
-    x = track.x + (track.w - w) // 2 + x_shift
-    y = track.y + (track.h - h) + y_shift
-    x = max(0, min(max(0, frame.shape[1] - w), x))
-    y = max(0, min(max(0, frame.shape[0] - h), y))
+    if track.name == "peter":
+        x, y, w, h = peter_billboard_layout(frame.shape, aspect)
+        x += int(round((1.0 - p_in) * 20))
+        y += int(round((1.0 - p_in) * 30))
+        ring_center = (x + w // 2, y + h // 2)
+    else:
+        h = target_h
+        w = max(4, int(round(h * aspect)))
+        frame_center = frame.shape[1] / 2.0
+        track_center = track.x + track.w / 2.0
+        placed_left = track_center < frame_center
+        x_shift = int(round((1.0 - p_in) * (-18 if placed_left else 18)))
+        y_shift = int(round((1.0 - p_in) * 26))
+        x = track.x + (track.w - w) // 2 + x_shift
+        y = track.y + (track.h - h) + y_shift
+        x = max(0, min(max(0, frame.shape[1] - w), x))
+        y = max(0, min(max(0, frame.shape[0] - h), y))
+        ring_center = (track.x + track.w // 2, track.y + track.h // 2)
 
     asset = resize_rgba(asset_rgba, w, h)
     if p_in < 1.0:
-        ring_center = (track.x + track.w // 2, track.y + track.h // 2)
         ring_color = (255, 220, 120) if track.name == "stewie" else (220, 220, 255)
         frame = draw_pop_ring(frame, ring_center, p_in, ring_color)
     alpha_blend(frame, asset, x, y, opacity=opacity)
@@ -1496,6 +1531,8 @@ def main() -> int:
         raise RuntimeError("Failed to load character asset(s)")
     stewie_asset = ensure_character_rgba(stewie_asset)
     peter_asset = ensure_character_rgba(peter_asset)
+    stewie_asset = trim_character_alpha(stewie_asset)
+    peter_asset = trim_character_alpha(peter_asset)
 
     fd, silent_path = tempfile.mkstemp(suffix="_compose.mp4")
     os.close(fd)

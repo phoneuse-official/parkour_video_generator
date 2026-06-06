@@ -67,6 +67,7 @@ export default function DashboardLayout({
       ],
       folders: [],
       completedTasks: [],
+      hardAds: [],
     });
   }, [bootstrap]);
 

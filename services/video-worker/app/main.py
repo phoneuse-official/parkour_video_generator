@@ -34,6 +34,7 @@ from .config import (
     CHARACTER_UPLOADS_INDEX,
     DOWNLOAD_INSTAGRAM_REEL,
     ENV_FILE,
+    HARD_ADS_DIR,
     JOBS_DIR,
     MEDIA_LIBRARY_DIR,
     MINECRAFT_BACKGROUNDS,
@@ -45,6 +46,7 @@ from .config import (
     SUBTITLE_POSITIONS,
     SUBTITLE_TEMPLATES,
     UPLOADS_DIR,
+    _env_int,
 )
 from .db import (
     claim_next_queued_job,
@@ -63,6 +65,16 @@ from .db import (
     top_up_wallet,
     update_job,
     update_user_credits,
+)
+from .hard_ads import (
+    append_hard_ad_to_video,
+    create_hard_ad_from_upload,
+    delete_hard_ad,
+    ensure_hard_ads,
+    get_hard_ad,
+    hard_ad_path,
+    list_hard_ads,
+    update_hard_ad,
 )
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
@@ -100,11 +112,20 @@ MEDIA_LIBRARY_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
 MEDIA_LIBRARY_UPLOAD_ALLOWED_SUFFIXES = MEDIA_LIBRARY_IMAGE_SUFFIXES | MEDIA_LIBRARY_VIDEO_SUFFIXES
 MEDIA_LIBRARY_UPLOAD_MAX_BYTES = 500_000_000
 MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES = 1024 * 1024
+HARD_AD_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+HARD_AD_UPLOAD_MAX_BYTES = 1_000_000_000
+HARD_AD_UPLOAD_CHUNK_BYTES = 1024 * 1024
 CHARACTER_UPLOAD_ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 CHARACTER_UPLOAD_MAX_BYTES = 25_000_000
 CHARACTER_UPLOAD_CHUNK_BYTES = 1024 * 1024
 MAX_WORKER_BUNDLE_FILES = 2_000
 MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES = 2_000_000_000
+MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES = _env_int(
+    "MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES",
+    5_000_000_000,
+    500_000_000,
+    20_000_000_000,
+)
 MAX_PUBLIC_JOB_BUNDLE_JOBS = 100
 JOB_BUNDLE_ALLOWED_SUFFIXES = {".json", ".mp4", ".mov", ".txt", ".srt", ".jpg", ".jpeg", ".png", ".ass"}
 
@@ -128,6 +149,7 @@ class JobCreateRequest(BaseModel):
     productUrl: str = ""
     targetAudience: str = ""
     ctaText: str = ""
+    hardAdId: str = ""
 
 
 class TopUpRequest(BaseModel):
@@ -139,6 +161,14 @@ class BatchVariantsRequest(BaseModel):
     subtitleTemplateId: str = ""
     subtitlePosition: str = ""
     selectedCharacterIds: list[str] = Field(default_factory=list)
+    hardAdId: str = ""
+
+
+class HardAdUpdateRequest(BaseModel):
+    label: str | None = None
+    brand: str | None = None
+    variant: str | None = None
+    enabled: bool | None = None
 
 
 class FixSegmentsRequest(BaseModel):
@@ -325,6 +355,40 @@ def _validate_media_library_upload(target_path: Path, suffix: str) -> None:
         except Exception:
             pass
         raise HTTPException(status_code=400, detail="Upload a valid media file.") from exc
+
+
+def _hard_ad_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in HARD_AD_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload an MP4, MOV, M4V, or WEBM hard ad video.")
+    return suffix
+
+
+def _copy_hard_ad_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(HARD_AD_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > HARD_AD_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded hard ad video is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded hard ad video is empty.")
+    return total
 
 
 def _character_upload_suffix(filename: str | None) -> str:
@@ -826,8 +890,10 @@ def startup() -> None:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
     MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
     CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     ensure_media_library()
+    ensure_hard_ads()
     from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR
 
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -1178,13 +1244,29 @@ def worker_job_complete(
     work_dir = None
     if bundle_path is not None:
         work_dir = _extract_worker_bundle(job_id, bundle_path)
+    final_for_job = final_path
+    try:
+        final_for_job = _append_hard_ad_for_job(job_id, row, final_path)
+    except Exception as exc:
+        update_job(
+            job_id,
+            {
+                "status": "FAILED",
+                "phase": "Hard Ad Failed",
+                "progress": 99,
+                "final_path": str(final_path),
+                "work_dir": str(work_dir) if work_dir else row["work_dir"],
+                "error_message": str(exc)[:4000],
+            },
+        )
+        raise HTTPException(status_code=500, detail=f"Hard ad append failed: {exc}") from exc
     update_job(
         job_id,
         {
             "status": "COMPLETED",
             "phase": request.phase or "Ready to review",
             "progress": 100,
-            "final_path": str(final_path),
+            "final_path": str(final_for_job),
             "work_dir": str(work_dir) if work_dir else row["work_dir"],
             "preview_url": f"/api/jobs/{job_id}/download",
             "error_message": None,
@@ -1241,7 +1323,70 @@ def bootstrap() -> dict[str, Any]:
         "characterArchetypes": [],
         "voiceEmotions": [],
         "mediaLibrary": list_media_library_assets(),
+        "hardAds": list_hard_ads(),
     }
+
+
+@app.get("/api/hard-ads")
+def hard_ads_index() -> dict[str, Any]:
+    return {"hardAds": list_hard_ads()}
+
+
+@app.get("/api/hard-ads/{ad_id}/video")
+def hard_ad_video(ad_id: str):
+    ad = get_hard_ad(ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    target = hard_ad_path(ad)
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Hard ad video missing.")
+    return FileResponse(target, filename=target.name)
+
+
+@app.post("/api/hard-ads/upload")
+async def upload_hard_ad(
+    file: UploadFile = File(...),
+    label: str = Form(default=""),
+    brand: str = Form(default=""),
+    variant: str = Form(default=""),
+) -> dict[str, Any]:
+    suffix = _hard_ad_upload_suffix(file.filename)
+    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+    temp_path = HARD_ADS_DIR / f"_upload_{uuid.uuid4().hex}{suffix}"
+    try:
+        _copy_hard_ad_upload(file, temp_path)
+        ad = create_hard_ad_from_upload(
+            source_path=temp_path,
+            original_name=file.filename or temp_path.name,
+            label=label,
+            brand=brand,
+            variant=variant,
+            enabled=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+
+
+@app.patch("/api/hard-ads/{ad_id}")
+def patch_hard_ad(ad_id: str, request: HardAdUpdateRequest) -> dict[str, Any]:
+    patch = request.model_dump(exclude_unset=True)
+    ad = update_hard_ad(ad_id, patch)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+
+
+@app.delete("/api/hard-ads/{ad_id}")
+def remove_hard_ad(ad_id: str) -> dict[str, Any]:
+    if not delete_hard_ad(ad_id):
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    return {"ok": True, "hardAds": list_hard_ads()}
 
 
 @app.get("/api/characters/{character_id}/preview")
@@ -1909,6 +2054,24 @@ def _worker_uploaded_path(job_id: str, kind: str, value: str, *, missing_detail:
     return candidate
 
 
+def _looks_like_hard_ad_output(path: Path) -> bool:
+    name = path.name.lower()
+    return "_with_hard_ad" in name or "_hard_ad_" in name
+
+
+def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
+    hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
+    if not hard_ad_id or _looks_like_hard_ad_output(final_path):
+        return final_path
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+    label = _safe_slug(str(hard_ad.get("label") or hard_ad_id), "hard-ad")
+    update_job(job_id, {"phase": "Appending Hard Ad", "progress": 99})
+    output_path = final_path.parent / f"{final_path.stem}_hard_ad_{label}.mp4"
+    return append_hard_ad_to_video(main_video=final_path, ad=hard_ad, output_path=output_path)
+
+
 def _record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> None:
     state_path = _worker_state_path()
     try:
@@ -2097,6 +2260,13 @@ def _write_public_job_bundle(
     file_count = 0
     total_size = 0
     final_file_count = 0
+    # Finals-only downloads are user-facing export zips written to disk and streamed
+    # back, so they can safely be larger than internal worker bundles.
+    size_limit = (
+        MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES
+        if include_artifacts or include_metadata
+        else MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES
+    )
 
     def reserve_file(size: int) -> None:
         nonlocal file_count, total_size
@@ -2104,8 +2274,13 @@ def _write_public_job_bundle(
         if file_count > MAX_WORKER_BUNDLE_FILES:
             raise HTTPException(status_code=413, detail="Job bundle contains too many files.")
         total_size += max(0, int(size))
-        if total_size > MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES:
-            raise HTTPException(status_code=413, detail="Job bundle is too large.")
+        if total_size > size_limit:
+            actual_gb = total_size / 1_000_000_000
+            limit_gb = size_limit / 1_000_000_000
+            raise HTTPException(
+                status_code=413,
+                detail=f"Job bundle is too large ({actual_gb:.2f}GB > {limit_gb:.2f}GB).",
+            )
 
     compression = zipfile.ZIP_DEFLATED if include_artifacts or include_metadata else zipfile.ZIP_STORED
     zip_kwargs: dict[str, Any] = {"compression": compression, "allowZip64": True}
@@ -2254,6 +2429,18 @@ def _batch_variant_base_character_ids(
     )
 
 
+def _validated_hard_ad_id(value: str) -> str | None:
+    hard_ad_id = str(value or "").strip()
+    if not hard_ad_id:
+        return None
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise HTTPException(status_code=400, detail="Selected hard ad was not found.")
+    if not bool(hard_ad.get("enabled", True)):
+        raise HTTPException(status_code=400, detail="Selected hard ad is disabled.")
+    return hard_ad_id
+
+
 def _queue_job_payload(
     video: dict[str, Any],
     request: JobCreateRequest,
@@ -2318,6 +2505,7 @@ def _queue_job_payload(
         "product_url": request.productUrl,
         "target_audience": request.targetAudience,
         "cta_text": request.ctaText,
+        "hard_ad_id": _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
     }
 
@@ -2614,6 +2802,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     count = max(1, min(100, int(request.count)))
     subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
     subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     available_characters = {item["id"]: item for item in _all_character_options()}
     base_selected_character_ids = _batch_variant_base_character_ids(row, request, available_characters)
     created_ids: list[str] = []
@@ -2672,6 +2861,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "target_audience": row["target_audience"] if "target_audience" in row.keys() else None,
                 "cta_text": row["cta_text"] if "cta_text" in row.keys() else None,
                 "editor_state_json": row["editor_state_json"] if "editor_state_json" in row.keys() else None,
+                "hard_ad_id": hard_ad_id,
                 "parent_job_id": job_id,
                 "variant_index": variant_index,
             }

@@ -11,6 +11,7 @@ import type {
   EditorState,
   ProjectFolder,
   CompletedTask,
+  HardAd,
   BootstrapData,
 } from "@/types";
 
@@ -45,7 +46,8 @@ interface AppState {
   // Config Options
   characters: Character[];
   subtitleTemplates: SubtitleTemplate[];
-  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates">>) => void;
+  hardAds: HardAd[];
+  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates" | "hardAds">>) => void;
 
   // Selection State (ParkourForge / Remix mode)
   selectedCharacterIds: string[];
@@ -129,6 +131,7 @@ export const useAppStore = create<AppState>((set) => ({
   // Config
   characters: [],
   subtitleTemplates: [],
+  hardAds: [],
   setConfig: (config) => set(config),
 
   // Selection
@@ -196,6 +199,7 @@ export const useAppStore = create<AppState>((set) => ({
       jobs: data.jobs,
       characters: data.characters,
       subtitleTemplates: data.subtitleTemplates,
+      hardAds: data.hardAds || [],
       folders: data.folders || [],
       completedTasks: data.completedTasks || [],
       isLoading: false,

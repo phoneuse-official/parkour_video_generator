@@ -1,4 +1,4 @@
-import type { VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
+import type { HardAd, VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
 
 import { workerProxyHeaders } from "@/lib/workerProxyAccess";
 
@@ -104,6 +104,27 @@ async function uploadFileTo(
       message,
       res.status,
       allowsLocalUploadFallback(body, res.status, message),
+    );
+  }
+  return body;
+}
+
+async function uploadFormTo(
+  path: string,
+  form: FormData,
+  headers?: HeadersInit,
+): Promise<unknown> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  const body = await readResponseBody(res);
+  if (!res.ok) {
+    throw new UploadRequestError(
+      responseErrorMessage(body, res.status, "Upload failed"),
+      res.status,
+      allowsLocalUploadFallback(body, res.status, responseErrorMessage(body, res.status, "Upload failed")),
     );
   }
   return body;
@@ -265,6 +286,42 @@ export const videoWorkerApi = {
   },
   getArtifacts: (jobId: string) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/artifacts`),
+  getHardAds: () => request<{ hardAds: HardAd[] }>("/api/hard-ads"),
+  uploadHardAd: async (
+    file: File,
+    metadata: { label: string; brand?: string; variant?: string },
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("label", metadata.label);
+    form.append("brand", metadata.brand || "");
+    form.append("variant", metadata.variant || "");
+    try {
+      return await uploadFormTo(
+        buildVideoWorkerUrl("/api/hard-ads/upload", { isBrowser: false }),
+        form,
+      ) as { ok: boolean; hardAd: HardAd; hardAds: HardAd[] };
+    } catch (error) {
+      if (error instanceof UploadRequestError && !error.fallbackAllowed) {
+        throw error;
+      }
+    }
+
+    return uploadFormTo(
+      buildVideoWorkerUrl("/api/hard-ads/upload"),
+      form,
+      workerProxyHeaders(),
+    ) as Promise<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>;
+  },
+  updateHardAd: (adId: string, patch: Partial<Pick<HardAd, "label" | "brand" | "variant" | "enabled">>) =>
+    request<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>(`/api/hard-ads/${encodeURIComponent(adId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteHardAd: (adId: string) =>
+    request<{ ok: boolean; hardAds: HardAd[] }>(`/api/hard-ads/${encodeURIComponent(adId)}`, {
+      method: "DELETE",
+    }),
   batchVariants: (jobId: string, payload: unknown) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/batch-variants`, {
       method: "POST",

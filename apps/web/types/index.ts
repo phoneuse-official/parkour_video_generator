@@ -87,11 +87,29 @@ export interface Job {
   editorStateJson?: string;
   fixStateJson?: string;
   fixState?: Record<string, unknown>;
+  hardAdId?: string | null;
   parentJobId?: string;
   variantIndex?: number;
   durationLabel?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HardAd {
+  id: string;
+  label: string;
+  brand?: string;
+  variant?: string;
+  filename?: string;
+  originalName?: string;
+  videoUrl?: string;
+  enabled: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  size?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 // ─── Script Plan ───
@@ -248,6 +266,7 @@ export interface BootstrapData {
   scriptInputOptions: { id: ScriptInputMode; label: string }[];
   folders: ProjectFolder[];
   completedTasks: CompletedTask[];
+  hardAds?: HardAd[];
 }
 
 // ─── API Config ───

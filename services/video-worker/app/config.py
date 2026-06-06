@@ -42,6 +42,8 @@ PAGE_CAPTURES_DIR = RUNTIME_DIR / "page_captures"
 PAGE_CLIPS_DIR = RUNTIME_DIR / "page_clips"
 MEDIA_LIBRARY_DIR = RUNTIME_DIR / "media_library"
 MEDIA_LIBRARY_INDEX = MEDIA_LIBRARY_DIR / "library.json"
+HARD_ADS_DIR = RUNTIME_DIR / "hard_ads"
+HARD_ADS_INDEX = HARD_ADS_DIR / "hard_ads.json"
 CHARACTER_UPLOADS_DIR = RUNTIME_DIR / "character_uploads"
 CHARACTER_UPLOADS_INDEX = CHARACTER_UPLOADS_DIR / "characters.json"
 DB_PATH = RUNTIME_DIR / "codex_video.sqlite"
@@ -150,24 +152,10 @@ CHARACTER_OPTIONS = [
     },
     {
         "id": "peter_clean",
-        "name": "Peter Clean",
+        "name": "Default Peter",
         "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_v1_transparent.png"),
-        "description": "Clean Peter cutout for the right track.",
-    },
-    {
-        "id": "peter_nano",
-        "name": "Peter Nano",
-        "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_model_test_transparent_v2.png"),
-        "description": "Nano Banana Peter variant for the right track.",
-    },
-    {
-        "id": "peter_hoodie",
-        "name": "Interview Peter Hoodie",
-        "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_hoodie_v1_transparent.png"),
-        "description": "Brand hoodie Peter variant for the right track.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_default_transparent.png"),
+        "description": "Default Peter cutout for the right track.",
     },
     {
         "id": "peter_interviewcoder",
