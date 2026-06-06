@@ -72,8 +72,7 @@ code {
   margin: 0;
 }
 
-.system-card,
-.wallet {
+.system-card {
   min-width: 240px;
   padding: 16px 18px;
   border: 1px solid var(--line);

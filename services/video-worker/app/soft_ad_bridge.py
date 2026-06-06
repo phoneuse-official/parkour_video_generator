@@ -195,6 +195,54 @@ def _compress_soft_ad_tail(
         else:
             ad_scenes.append((index, scene))
 
+    if any(bool(scene.get("softAdInsertion")) for _, scene in ad_scenes):
+        compressed_scenes: list[dict[str, Any]] = []
+        scene_index_map: dict[int, int] = {}
+        assigned_speakers = _assign_soft_ad_speakers(reference_scenes, ad_scenes)
+        ad_position = 0
+        for old_index, scene in enumerate(all_scenes):
+            new_scene = dict(scene)
+            if not list(new_scene.get("sourceSegments") or []):
+                line = _normalize_soft_ad_tts_line(str(new_scene.get("line") or ""))
+                manual_scene = _scene_is_manual(new_scene)
+                new_scene["line"] = line
+                new_scene["audioMode"] = str(new_scene.get("audioMode") or _default_audio_mode_for_scene(new_scene))
+                if not str(new_scene.get("speaker") or "").strip() and ad_position < len(assigned_speakers):
+                    new_scene["speaker"] = assigned_speakers[ad_position]
+                speaker = str(new_scene.get("speaker") or "").strip().lower()
+                profile = _soft_ad_role_profile(speaker)
+                new_scene["ttsSpeed"] = float(new_scene.get("ttsSpeed") or profile["tts_speed"])
+                words = max(1, len(line.split()))
+                try:
+                    existing_duration = float(new_scene.get("duration") or 0.0)
+                except Exception:
+                    existing_duration = 0.0
+                target_duration = round(max(2.6, words / profile["words_per_sec"] + 0.72), 2)
+                if existing_duration > 0 or manual_scene:
+                    target_duration = round(max(2.6, existing_duration), 2)
+                new_scene["duration"] = target_duration
+                new_scene.pop("start", None)
+                new_scene.pop("end", None)
+                new_scene["sourceSegments"] = []
+                ad_position += 1
+            scene_index_map[old_index] = len(compressed_scenes)
+            compressed_scenes.append(new_scene)
+
+        remapped_scene_media: list[dict[str, Any]] = []
+        for item in list(scene_media or []):
+            try:
+                old_index = int(item.get("sceneIndex"))
+            except Exception:
+                continue
+            if old_index not in scene_index_map:
+                continue
+            next_item = dict(item)
+            next_item["sceneIndex"] = scene_index_map[old_index]
+            remapped_scene_media.append(next_item)
+
+        next_plan["scenes"] = compressed_scenes
+        return next_plan, remapped_scene_media
+
     compressed_scenes: list[dict[str, Any]] = []
     scene_index_map: dict[int, int] = {}
 

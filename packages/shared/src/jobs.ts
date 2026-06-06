@@ -3,6 +3,7 @@ export type RenderEngine = "worker-ffmpeg" | "remotion";
 export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 export type ProjectMode = "growth" | "ad";
 export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
+export type SubtitlePosition = "bottom" | "center" | "safe" | "none";
 
 export type VideoJob = {
   id: string;
@@ -22,10 +23,11 @@ export type VideoJob = {
   errorMessage?: string;
   selectedCharacterIds: string[];
   subtitleTemplateId: string;
-  subtitlePosition: "bottom" | "center" | "none";
+  subtitlePosition: SubtitlePosition;
   resolution: "1080x1920";
   projectMode: ProjectMode;
   scriptInputMode?: ScriptInputMode;
+  hardAdId?: string | null;
   parentJobId?: string;
   variantIndex?: number;
   createdAt: string;

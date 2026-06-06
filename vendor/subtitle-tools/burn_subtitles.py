@@ -182,7 +182,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--track", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--template", default="signal-yellow")
-    parser.add_argument("--position", default="bottom", choices=["bottom", "center", "none"])
+    parser.add_argument("--position", default="bottom", choices=["bottom", "center", "safe", "none"])
     parser.add_argument("--temp-video")
     return parser.parse_args()
 
@@ -236,9 +236,11 @@ def _render_subtitle_overlay(
         render_words = line_words
         render_active = active_word_idx
 
-    # Auto-scale font to fit width
-    max_width = int(width * 0.88)
+    # Auto-scale font to fit the center corridor between left/right characters.
+    max_width = int(width * subtitle_max_width_ratio(position))
     font_size = max(24, int(height * style["font_size_ratio"]))
+    if position == "safe":
+        font_size = max(20, int(round(font_size * 0.88)))
 
     def try_font(size: int):
         try:
@@ -498,8 +500,8 @@ def wrap_lines(text: str, font_face: int, font_scale: float, thickness: int, max
     return lines
 
 
-def fit_layout(text: str, style: dict[str, object], width: int, height: int) -> tuple[list[str], float, int, int]:
-    max_width = int(width * 0.82)
+def fit_layout(text: str, style: dict[str, object], width: int, height: int, position: str) -> tuple[list[str], float, int, int]:
+    max_width = int(width * subtitle_max_width_ratio(position))
     scale = float(style["base_scale"]) * (height / 1280.0)
     for _ in range(16):
         thickness = max(2, int(round(scale * 2.4)))
@@ -541,8 +543,20 @@ def motion_offsets(style: dict[str, object], segment: dict[str, float | str], ti
 
 def subtitle_y_ratio(position: str) -> float:
     if position == "center":
-        return 0.35
-    return 0.84
+        return 0.30
+    if position == "safe":
+        return 0.48
+    return 0.80
+
+
+def subtitle_max_width_ratio(position: str) -> float:
+    if position == "bottom":
+        return 0.38
+    if position == "safe":
+        return 0.54
+    if position == "center":
+        return 0.62
+    return 0.38
 
 
 def draw_segment(frame: np.ndarray, segment: dict[str, float | str], style: dict[str, object], time_sec: float, position: str) -> np.ndarray:
@@ -551,7 +565,7 @@ def draw_segment(frame: np.ndarray, segment: dict[str, float | str], style: dict
         return frame
 
     height, width = frame.shape[:2]
-    lines, font_scale, thickness, line_height = fit_layout(str(segment["text"]), style, width, height)
+    lines, font_scale, thickness, line_height = fit_layout(str(segment["text"]), style, width, height, position)
     if not lines:
         return frame
 
@@ -559,6 +573,10 @@ def draw_segment(frame: np.ndarray, segment: dict[str, float | str], style: dict
         font_scale *= 1.2
         thickness = max(3, int(round(thickness * 1.22)))
         line_height = int(round(line_height * 1.14))
+    elif position == "safe":
+        font_scale *= 0.92
+        thickness = max(2, int(round(thickness * 0.95)))
+        line_height = int(round(line_height * 0.92))
 
     pop, offset_x, offset_y = motion_offsets(style, segment, time_sec)
     font_scale *= pop

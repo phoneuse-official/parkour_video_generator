@@ -94,15 +94,16 @@ def init_db() -> None:
               project_mode TEXT NOT NULL DEFAULT 'growth',
               video_style_id TEXT NOT NULL DEFAULT 'educational',
               script_input_mode TEXT NOT NULL DEFAULT 'topic',
-              product_name TEXT,
-              product_summary TEXT,
-              product_url TEXT,
-              target_audience TEXT,
-              cta_text TEXT,
-              editor_state_json TEXT
-            );
-            """
-        )
+	              product_name TEXT,
+	              product_summary TEXT,
+	              product_url TEXT,
+	              target_audience TEXT,
+	              cta_text TEXT,
+	              editor_state_json TEXT,
+	              hard_ad_id TEXT
+	            );
+	            """
+	        )
 
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
         for name, ddl in [
@@ -115,6 +116,7 @@ def init_db() -> None:
             ("target_audience", "TEXT"),
             ("cta_text", "TEXT"),
             ("editor_state_json", "TEXT"),
+            ("hard_ad_id", "TEXT"),
             ("parent_job_id", "TEXT"),
             ("variant_index", "INTEGER"),
             ("fix_state_json", "TEXT"),
@@ -217,6 +219,7 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "targetAudience": row["target_audience"] or "",
         "ctaText": row["cta_text"] or "",
         "editorState": json.loads(row["editor_state_json"]) if row["editor_state_json"] else None,
+        "hardAdId": row["hard_ad_id"] if "hard_ad_id" in row.keys() else None,
         "parentJobId": row["parent_job_id"] if "parent_job_id" in row.keys() else None,
         "variantIndex": row["variant_index"] if "variant_index" in row.keys() else None,
         "fixState": json.loads(row["fix_state_json"]) if ("fix_state_json" in row.keys() and row["fix_state_json"]) else None,
@@ -254,10 +257,10 @@ def insert_job(payload: dict[str, Any]) -> None:
               id, source_video_id, title, status, phase, progress, created_at, updated_at, duration_label,
               source_type, source_label, poster_seed, source_ref, preview_url, credits_cost,
               selected_character_ids, subtitle_template_id, subtitle_position, resolution, output_label,
-              original_path, work_dir, final_path, error_message, credits_refunded,
-              project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url, target_audience, cta_text, editor_state_json,
-              parent_job_id, variant_index
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	              original_path, work_dir, final_path, error_message, credits_refunded,
+	              project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url, target_audience, cta_text, editor_state_json,
+	              hard_ad_id, parent_job_id, variant_index
+	            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload["id"],
@@ -294,6 +297,7 @@ def insert_job(payload: dict[str, Any]) -> None:
                 payload.get("target_audience"),
                 payload.get("cta_text"),
                 payload.get("editor_state_json"),
+                payload.get("hard_ad_id"),
                 payload.get("parent_job_id"),
                 payload.get("variant_index"),
             ),
@@ -313,9 +317,9 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
             UPDATE jobs
             SET status = ?, phase = ?, progress = ?, created_at = ?, updated_at = ?, preview_url = ?, subtitle_template_id = ?,
                 subtitle_position = ?, resolution = ?, output_label = ?, original_path = ?, work_dir = ?,
-                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
-                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
-                parent_job_id = ?, variant_index = ?, fix_state_json = ?
+	                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
+	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
+	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?
             WHERE id = ?
             """,
             (
@@ -343,6 +347,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 next_row.get("target_audience"),
                 next_row.get("cta_text"),
                 next_row.get("editor_state_json"),
+                next_row.get("hard_ad_id"),
                 next_row.get("parent_job_id"),
                 next_row.get("variant_index"),
                 next_row.get("fix_state_json"),

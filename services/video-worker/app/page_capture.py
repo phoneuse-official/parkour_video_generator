@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR, SCRIPTS_DIR
+from .url_safety import PublicUrlError, validate_public_http_url
 
 
 class PageCaptureError(RuntimeError):
@@ -45,12 +46,16 @@ def _looks_visually_sparse(metrics: dict[str, object]) -> bool:
 
 
 def capture_page_screenshot(*, url: str, device: str = "Desktop Chrome", wait_ms: int = 1500) -> Path:
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError as exc:
+        raise PageCaptureError(str(exc)) from exc
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
     target = PAGE_CAPTURES_DIR / f"capture_{uuid.uuid4().hex[:8]}.png"
     helper_command = [
         "node",
         str(SCRIPTS_DIR / "page_capture_helper.js"),
-        url,
+        safe_url,
         device,
         str(wait_ms),
         str(target),
@@ -69,7 +74,7 @@ def capture_page_screenshot(*, url: str, device: str = "Desktop Chrome", wait_ms
             "playwright",
             "screenshot",
             f"--device={device}",
-            url,
+            safe_url,
             str(target),
         ]
         fallback = subprocess.run(fallback_command, capture_output=True, text=True)
@@ -78,20 +83,24 @@ def capture_page_screenshot(*, url: str, device: str = "Desktop Chrome", wait_ms
             raise PageCaptureError(detail.strip())
     if _looks_like_error_page(str(payload.get("title") or ""), str(payload.get("bodyTextSnippet") or "")):
         target.unlink(missing_ok=True)
-        raise PageCaptureError(f"Captured page looks invalid or blocked for {url}")
+        raise PageCaptureError(f"Captured page looks invalid or blocked for {safe_url}")
     if payload and _looks_visually_sparse(dict(payload.get("metrics") or {})):
         target.unlink(missing_ok=True)
-        raise PageCaptureError(f"Captured page is too sparse to use as a visual asset for {url}")
+        raise PageCaptureError(f"Captured page is too sparse to use as a visual asset for {safe_url}")
     return target
 
 
 def capture_page_scroll_frames(*, url: str, device: str = "Desktop Chrome", wait_ms: int = 1500) -> Path:
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError as exc:
+        raise PageCaptureError(str(exc)) from exc
     PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     frames_dir = Path(tempfile.mkdtemp(prefix="page_frames_", dir=str(PAGE_CLIPS_DIR)))
     helper_command = [
         "node",
         str(SCRIPTS_DIR / "page_capture_helper.js"),
-        url,
+        safe_url,
         device,
         str(wait_ms),
         str(frames_dir),
@@ -110,17 +119,21 @@ def capture_page_scroll_frames(*, url: str, device: str = "Desktop Chrome", wait
         raise PageCaptureError(detail.strip())
     if _looks_like_error_page(str(payload.get("title") or ""), str(payload.get("bodyTextSnippet") or "")):
         shutil.rmtree(frames_dir, ignore_errors=True)
-        raise PageCaptureError(f"Captured page looks invalid or blocked for {url}")
+        raise PageCaptureError(f"Captured page looks invalid or blocked for {safe_url}")
     if payload and _looks_visually_sparse(dict(payload.get("metrics") or {})):
         shutil.rmtree(frames_dir, ignore_errors=True)
-        raise PageCaptureError(f"Captured page is too sparse to use as a visual asset for {url}")
+        raise PageCaptureError(f"Captured page is too sparse to use as a visual asset for {safe_url}")
     return frames_dir
 
 
 def render_page_clip(*, screenshot_path: Path | None = None, source_url: str | None = None, duration: float = 4.0, fps: int = 12) -> Path:
     PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     if source_url:
-        frames_dir = capture_page_scroll_frames(url=source_url, device="Desktop Chrome", wait_ms=1200)
+        try:
+            safe_source_url = validate_public_http_url(source_url)
+        except PublicUrlError as exc:
+            raise PageCaptureError(str(exc)) from exc
+        frames_dir = capture_page_scroll_frames(url=safe_source_url, device="Desktop Chrome", wait_ms=1200)
         target = PAGE_CLIPS_DIR / f"{frames_dir.name}_clip.mp4"
         command = [
             "ffmpeg",

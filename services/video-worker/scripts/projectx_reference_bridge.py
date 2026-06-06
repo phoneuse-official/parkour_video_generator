@@ -108,6 +108,7 @@ def main() -> int:
             project_mode="ad",
             ad_brief=ad_brief,
             style_id=args.style_id,
+            allow_local_path=True,
         )
     sys.stdout.write(json.dumps(payload, ensure_ascii=False))
     return 0

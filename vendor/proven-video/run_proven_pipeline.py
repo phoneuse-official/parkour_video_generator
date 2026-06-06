@@ -14,6 +14,7 @@ PYTHON = sys.executable
 PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
 ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
+DEFAULT_EXPORT_DIR = ROOT / ".runtime" / "exports"
 PRODUCTION = ROOT / "run_full_video_production_report.py"
 PRECISE = ROOT / "run_full_video_test_report.py"
 FINALIZE = ROOT / "run_post_extract_finalize.py"
@@ -95,7 +96,7 @@ def parse_args() -> argparse.Namespace:
 
     finalize = sub.add_parser("finalize")
     finalize.add_argument("--report", required=True)
-    finalize.add_argument("--output-dir", default="/Users/jfg/Desktop")
+    finalize.add_argument("--output-dir", default=str(DEFAULT_EXPORT_DIR))
     finalize.add_argument("--template", default="signal-yellow")
     finalize.add_argument("--position", default="center")
     finalize.add_argument("--case-video")
@@ -105,7 +106,7 @@ def parse_args() -> argparse.Namespace:
     full.add_argument("--original", required=True)
     full.add_argument("--work-dir", required=True)
     full.add_argument("--tag", default="")
-    full.add_argument("--output-dir", default="/Users/jfg/Desktop")
+    full.add_argument("--output-dir", default=str(DEFAULT_EXPORT_DIR))
     full.add_argument("--template", default="signal-yellow")
     full.add_argument("--position", default="center")
     full.add_argument("--case-video")

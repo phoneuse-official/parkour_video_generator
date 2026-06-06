@@ -39,24 +39,46 @@ ENV = load_env(ENV_PATH)
 for key, value in ENV.items():
     os.environ.setdefault(key, value)
 
-RUNTIME_DIR = Path(os.getenv("CREATORFORGE_RUNTIME_DIR", ".worker-runtime"))
+def env_value(name: str, default: str = "") -> str:
+    value = os.getenv(name, "").strip()
+    return value or default
+
+
+def env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        value = int(env_value(name, str(default)))
+    except ValueError:
+        return default
+    return max(minimum, value)
+
+
+VIDEO_WORKER_ROOT = Path(env_value("VIDEO_WORKER_ROOT_DIR", str(ROOT / "services" / "video-worker")))
+PROJECTX_ROOT = Path(env_value("PROJECTX_ROOT_DIR", str(ROOT / "services" / "projectX")))
+if not VIDEO_WORKER_ROOT.is_absolute():
+    VIDEO_WORKER_ROOT = ROOT / VIDEO_WORKER_ROOT
+if not PROJECTX_ROOT.is_absolute():
+    PROJECTX_ROOT = ROOT / PROJECTX_ROOT
+RUNTIME_DIR = Path(env_value("PARKOURFORGE_RUNTIME_DIR", ".worker-runtime"))
 if not RUNTIME_DIR.is_absolute():
     RUNTIME_DIR = ROOT / RUNTIME_DIR
 os.environ["CODEX_VIDEO_RUNTIME_DIR"] = str(RUNTIME_DIR)
+os.environ.setdefault("VIDEO_WORKER_RUNTIME_DIR", str(RUNTIME_DIR))
+os.environ.setdefault("PROJECTX_ROOT_DIR", str(PROJECTX_ROOT))
 os.environ.setdefault("CODEX_DISABLE_LOCAL_WORKERS", "1")
+os.environ.setdefault("PARKOURFORGE_REMOTE_WORKER", "1")
 
-sys.path.insert(0, str(ROOT / "backend" / "codex-video"))
+sys.path.insert(0, str(VIDEO_WORKER_ROOT))
 sys.path.insert(0, str(ROOT / "vendor" / "Minecraft"))
 
 from app import pipeline as p  # noqa: E402
 from app.db import connect, delete_job, get_job_row, init_db, insert_job  # noqa: E402
 
 
-API_BASE = os.getenv("CREATORFORGE_API_BASE", "").rstrip("/")
-TOKEN = os.getenv("CREATORFORGE_WORKER_TOKEN", "")
-WORKER_ID = os.getenv("CREATORFORGE_WORKER_ID") or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
-LANE = os.getenv("CREATORFORGE_WORKER_LANE", "any")
-POLL_SECONDS = max(1, int(os.getenv("CREATORFORGE_POLL_SECONDS", "5")))
+API_BASE = env_value("PARKOURFORGE_API_BASE").rstrip("/")
+TOKEN = env_value("PARKOURFORGE_WORKER_TOKEN")
+WORKER_ID = env_value("PARKOURFORGE_WORKER_ID") or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
+LANE = env_value("PARKOURFORGE_WORKER_LANE", "any")
+POLL_SECONDS = env_int("PARKOURFORGE_POLL_SECONDS", 5)
 
 
 def log(message: str) -> None:
@@ -98,7 +120,7 @@ def sync_runtime_config() -> None:
 
     env = config.get("env") if isinstance(config, dict) else {}
     if isinstance(env, dict) and env:
-        env_path = ROOT / "backend" / "codex-video" / ".env"
+        env_path = ROOT / ".env.local"
         env_path.parent.mkdir(parents=True, exist_ok=True)
         existing = load_env(env_path)
         existing.update({str(key): str(value) for key, value in env.items() if str(value)})
@@ -130,7 +152,7 @@ def download_file(path_or_url: str, target: Path) -> None:
 
 
 def upload_file(job_id: str, kind: str, path: Path, relative_path: str | None = None) -> dict[str, Any]:
-    boundary = f"----creatorforge-{uuid.uuid4().hex}"
+    boundary = f"----parkourforge-{uuid.uuid4().hex}"
     fields = {
         "kind": kind,
         "relativePath": relative_path or path.name,
@@ -191,13 +213,13 @@ def extract_bundle(bundle: Path, target_dir: Path) -> None:
 
 def as_insert_payload(raw: dict[str, Any]) -> dict[str, Any]:
     payload = dict(raw)
-    payload.setdefault("credits_refunded", 0)
     payload.setdefault("project_mode", "growth")
     payload.setdefault("video_style_id", "educational")
     payload.setdefault("script_input_mode", "topic")
     payload.setdefault("subtitle_position", "bottom")
     payload.setdefault("resolution", "1080x1920")
     payload.setdefault("editor_state_json", None)
+    payload.setdefault("hard_ad_id", None)
     payload.setdefault("parent_job_id", None)
     payload.setdefault("variant_index", None)
     return payload
@@ -206,10 +228,15 @@ def as_insert_payload(raw: dict[str, Any]) -> dict[str, Any]:
 def delete_local_job_records(job_id: str) -> None:
     delete_job(job_id)
     with connect() as conn:
-        conn.execute(
-            "DELETE FROM transactions WHERE id IN (?, ?)",
-            (f"txn_{job_id}", f"txn_refund_{job_id}"),
-        )
+        tables = {
+            str(row["name"])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if "transactions" in tables:
+            conn.execute(
+                "DELETE FROM transactions WHERE id IN (?, ?)",
+                (f"txn_{job_id}", f"txn_refund_{job_id}"),
+            )
 
 
 def find_original(work_dir: Path) -> Path | None:
@@ -382,7 +409,7 @@ def run_claimed_job(claim: dict[str, Any]) -> None:
 
 def main() -> int:
     if not API_BASE or not TOKEN:
-        print("Fill CREATORFORGE_API_BASE and CREATORFORGE_WORKER_TOKEN in .env.worker", file=sys.stderr)
+        print("Fill PARKOURFORGE_API_BASE and PARKOURFORGE_WORKER_TOKEN in .env.worker", file=sys.stderr)
         return 2
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     log(f"worker {WORKER_ID} started, lane={LANE}, api={API_BASE}")

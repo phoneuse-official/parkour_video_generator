@@ -2,6 +2,10 @@ import "server-only";
 
 const BRAVE_API_URL = "https://api.search.brave.com/res/v1/images/search";
 const BRAVE_QUOTA_BACKOFF_MS = 6 * 60 * 60 * 1000;
+const SEARCH_TIMEOUT_MS = Math.max(
+  3_000,
+  Number(process.env.BROLL_SEARCH_TIMEOUT_MS ?? 12_000) || 12_000,
+);
 let braveImageSearchDisabledUntil = 0;
 let braveImageSearchProbeInFlight: Promise<void> | null = null;
 
@@ -71,9 +75,12 @@ export async function searchBraveImages(
   });
   braveImageSearchProbeInFlight = currentProbe;
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SEARCH_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(url, {
+      signal: controller.signal,
       headers: {
         Accept: "application/json",
         "Accept-Encoding": "gzip",
@@ -81,6 +88,7 @@ export async function searchBraveImages(
       },
     });
   } finally {
+    clearTimeout(timeout);
     resolveProbe();
     if (braveImageSearchProbeInFlight === currentProbe) {
       braveImageSearchProbeInFlight = null;

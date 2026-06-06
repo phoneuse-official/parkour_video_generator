@@ -9,7 +9,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
+  }
   const project = createDraftProjectFromInput(
     body && typeof body === "object" ? (body as Record<string, unknown>) : {},
   );

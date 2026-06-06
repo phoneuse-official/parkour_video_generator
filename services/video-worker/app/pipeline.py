@@ -50,6 +50,7 @@ from .config import (
     select_minecraft_background,
 )
 from .db import claim_next_queued_job, get_job_row, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .hard_ads import append_hard_ad_to_video, get_hard_ad
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 
 
@@ -66,6 +67,25 @@ STOP_REQUESTED_JOB_IDS: set[str] = set()
 WORKER_CONTEXT = threading.local()
 STALE_CLEANUP_DONE = False
 SUPPORTS_PROCESS_GROUPS = hasattr(os, "getpgid") and hasattr(os, "killpg")
+
+
+def _remote_worker_mode() -> bool:
+    return os.getenv("PARKOURFORGE_REMOTE_WORKER", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir: Path) -> Path:
+    if _remote_worker_mode():
+        return final_output
+    hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
+    if not hard_ad_id:
+        return final_output
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+    update_job(job_id, {"progress": 99, "phase": "Appending Hard Ad"})
+    appended_output = work_dir / f"{job_id}_with_hard_ad.mp4"
+    append_hard_ad_to_video(main_video=final_output, ad=hard_ad, output_path=appended_output)
+    return appended_output
 
 
 def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 16) -> int:
@@ -334,6 +354,61 @@ def validate_render_duration(input_path: Path, output_path: Path, label: str) ->
         )
 
 
+def _safe_video_duration(path: Path | str) -> float:
+    try:
+        candidate = Path(str(path))
+        if not candidate.exists() or not candidate.is_file():
+            return 0.0
+        return max(0.0, ffprobe_duration(str(candidate)))
+    except Exception:
+        return 0.0
+
+
+def _ensure_background_video(
+    background_path: Path | str,
+    work_dir: Path,
+    target_duration_sec: float,
+    *,
+    background_start_sec: float = 0.0,
+) -> Path:
+    candidate = Path(str(background_path))
+    if _safe_video_duration(candidate) > 0.0:
+        return candidate
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    fallback_path = work_dir / "generated_fallback_background.mp4"
+    required_duration = max(3.0, float(background_start_sec or 0.0) + max(0.0, float(target_duration_sec or 0.0)) + 10.0)
+    if _safe_video_duration(fallback_path) >= required_duration - 0.25:
+        return fallback_path
+
+    run_process(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=0x10141f:s=720x1280:r=30:d={required_duration:.3f}",
+            "-vf",
+            "noise=alls=7:allf=t+u,eq=brightness=-0.015:contrast=1.08",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(fallback_path),
+        ],
+        on_heartbeat=lambda: None,
+    )
+    if _safe_video_duration(fallback_path) <= 0.0:
+        raise RuntimeError(f"Generated fallback background is not a valid video: {fallback_path}")
+    return fallback_path
+
+
 def run_process(
     args: list[str],
     cwd: str | None = None,
@@ -348,7 +423,7 @@ def run_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=os.environ.copy(),
+        env=child_process_env(),
         start_new_session=True,
     )
     register_active_process(current_job_id, current_work_dir, process)
@@ -385,6 +460,15 @@ def read_env_file(path: Path) -> dict[str, str]:
         key, value = stripped.split("=", 1)
         values[key.strip()] = value.strip().strip("'\"")
     return values
+
+
+def child_process_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env_values = read_env_file(ENV_FILE)
+    for key, value in env_values.items():
+        if key and value:
+            env[key] = value
+    return env
 
 
 def base_video_path_for_job(work_dir: Path, job_id: str) -> Path:
@@ -696,6 +780,14 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
     frames = list(plan_payload.get("frames") or [])
     keep_frames = [f for f in frames if str(f.get("action", "")).startswith("keep")]
     if not keep_frames:
+        all_full_green = bool(frames) and all(str(f.get("action", "")) == "full_green" for f in frames)
+        if all_full_green:
+            try:
+                duration = ffprobe_duration(str(case_video))
+            except Exception:
+                duration = 0.0
+            if duration > 0.0:
+                return True, f"Precise extract found no source panel; using full-green fallback ({duration:.1f}s)."
         return False, "Precise extract produced no keep frames."
 
     sample_count = min(6, len(keep_frames))
@@ -745,6 +837,17 @@ def validate_composite_preserves_material(case_plan: Path, case_video: Path, com
     frames = list(plan_payload.get("frames") or [])
     keep_frames = [f for f in frames if str(f.get("action", "")).startswith("keep") and isinstance(f.get("bbox_norm"), dict)]
     if not keep_frames:
+        all_full_green = bool(frames) and all(str(f.get("action", "")) == "full_green" for f in frames)
+        if all_full_green:
+            try:
+                duration = ffprobe_duration(str(composed_video))
+            except Exception:
+                duration = 0.0
+            if duration > 0.0:
+                return True, f"Composite has no source panel to preserve; using full-green fallback ({duration:.1f}s).", {
+                    "fallback": "full_green_no_source_panel",
+                    "duration": duration,
+                }
         return False, "Composite validation failed: precise extract plan has no keep frames.", {"error": "no_keep_frames"}
 
     sample_count = min(6, len(keep_frames))
@@ -1117,9 +1220,16 @@ def choose_character_assets(selected_character_ids: list[str]) -> tuple[str, str
     return str(left["asset_path"]), str(right["asset_path"])
 
 
+def character_safe_subtitle_position(row: Any, subtitle_position: str | None) -> str:
+    normalized = str(subtitle_position or "bottom").strip().lower()
+    if normalized in {"bottom", "center", "safe", "none"}:
+        return normalized
+    return "bottom"
+
+
 def render_subtitles(job_id: str, row, work_dir: Path, base_video_path: Path, negative_profile_path: Path | None = None) -> Path:
     template_id = row["subtitle_template_id"]
-    subtitle_position = row["subtitle_position"] or "bottom"
+    subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
     if subtitle_position == "none":
         return base_video_path
 
@@ -1327,10 +1437,11 @@ def render_soft_ad_job(job_id: str) -> None:
         validate_soft_ad_final_output(output_path, editor_state, "Soft ad render")
         transcode_for_web(output_path, final_target)
         validate_soft_ad_final_output(final_target, editor_state, "Soft ad final")
+        final_output = _append_hard_ad_if_configured(job_id, row, final_target, work_dir)
         render_snapshot = {
             **editor_state,
             "lastRender": {
-                "outputPath": str(final_target),
+                "outputPath": str(final_output),
                 "sourceOutputPath": str(output_path),
                 "sceneCount": len(list((dict(editor_state.get("plan") or {}).get("scenes") or []))),
             },
@@ -1341,7 +1452,7 @@ def render_soft_ad_job(job_id: str) -> None:
                 "status": "COMPLETED",
                 "phase": "Ready",
                 "progress": 100,
-                "final_path": str(final_target),
+                "final_path": str(final_output),
                 "preview_url": f"/api/jobs/{job_id}/download",
                 "output_label": f"{row['title']} · soft ad final render",
                 "editor_state_json": json.dumps(render_snapshot, ensure_ascii=False),
@@ -1442,6 +1553,7 @@ def process_queued_job(job_id: str) -> None:
         debug_json = work_dir / f"{job_id}_compose_debug.json"
         compose_validation_json = compose_validation_log_path(work_dir, job_id)
         background_video = _pick_background_for_master_row(row, job_id)
+        background_video = _ensure_background_video(background_video, work_dir, _safe_video_duration(case_video))
         subtitle_track = subtitle_track_path_for_job(work_dir)
         speaker_track = speaker_track_path_for_job(work_dir)
         if not _subtitle_track_has_segments(subtitle_track):
@@ -1567,6 +1679,7 @@ def process_queued_job(job_id: str) -> None:
             base_web_output,
             negative_profile_path=negative_profile_path,
         )
+        final_output = _append_hard_ad_if_configured(job_id, get_job_row(job_id) or row, final_output, work_dir)
         update_job(
             job_id,
             {
@@ -1608,6 +1721,7 @@ def resume_subtitle_render_job(job_id: str) -> None:
             raise RuntimeError("Job cannot resume at subtitle render; retry from the beginning.")
 
         final_output = render_subtitles(job_id, row, existing_work_dir, base_video)
+        final_output = _append_hard_ad_if_configured(job_id, row, final_output, existing_work_dir)
         update_job(
             job_id,
             {
@@ -1824,10 +1938,17 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     )
 
     # Pick background + seed
+    case_duration = _safe_video_duration(case_video)
     background_video, bg_seed, bg_start_sec = _pick_background_for_variant(
         variant_index,
         str(parent_job_id),
-        ffprobe_duration(str(case_video)),
+        case_duration,
+    )
+    background_video = _ensure_background_video(
+        background_video,
+        work_dir,
+        case_duration,
+        background_start_sec=bg_start_sec,
     )
 
     stewie_asset, peter_asset = choose_character_assets(json.loads(row["selected_character_ids"]))
@@ -1930,6 +2051,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         else:
             final_output = base_web_output
 
+        final_output = _append_hard_ad_if_configured(variant_job_id, row, final_output, work_dir)
         update_job(
             variant_job_id,
             {
@@ -1975,7 +2097,7 @@ def start_worker() -> None:
         return
     ensure_runtime_dirs()
     master_workers = _env_int("CODEX_MASTER_WORKERS", 1, minimum=0, maximum=4)
-    variant_workers = _env_int("CODEX_VARIANT_WORKERS", 3, minimum=0, maximum=8)
+    variant_workers = _env_int("CODEX_VARIANT_WORKERS", 4, minimum=0, maximum=8)
     soft_ad_workers = _env_int("CODEX_SOFT_AD_WORKERS", 1, minimum=0, maximum=4)
     lanes: list[tuple[str, int]] = [
         ("master", master_workers),
@@ -2206,6 +2328,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
     background_output = fix_dir / "fixed_bg_segment.mp4"
     debug_json = fix_dir / "fixed_compose_debug.json"
     background_video = select_minecraft_background(job_id)  # same seed = same bg
+    background_video = _ensure_background_video(background_video, fix_dir, _safe_video_duration(fixed_case_video))
     subtitle_track = subtitle_track_path_for_job(work_dir)
     speaker_track = speaker_track_path_for_job(work_dir)
 

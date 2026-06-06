@@ -4,31 +4,11 @@ export interface User {
   name: string;
   email: string;
   tier: "FREE" | "CREATOR" | "PRO" | "TEAM";
-  credits: number;
   avatarUrl?: string;
   provider: string;
   billingStatus: "ACTIVE" | "INACTIVE" | "TRIAL";
   planName: string;
   renewalLabel?: string;
-}
-
-// ─── Credits & Transactions ───
-export interface Transaction {
-  id: string;
-  kind: "topup" | "debit" | "refund";
-  label: string;
-  creditsDelta: number;
-  amountLabel?: string;
-  createdAt: string;
-}
-
-export interface CreditPack {
-  id: string;
-  credits: number;
-  bonus: number;
-  price: string;
-  priceValue: number;
-  popular?: boolean;
 }
 
 // ─── Characters ───
@@ -73,6 +53,7 @@ export interface SourceVideo {
 export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 export type ProjectMode = "growth" | "ad";
 export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
+export type SubtitlePosition = "bottom" | "center" | "safe" | "none";
 
 export interface Job {
   id: string;
@@ -91,11 +72,9 @@ export interface Job {
   previewUrl?: string;
   outputLabel?: string;
   errorMessage?: string;
-  creditsCost: number;
-  creditsRefunded: boolean;
   selectedCharacterIds: string[];
   subtitleTemplateId: string;
-  subtitlePosition: "bottom" | "center" | "none";
+  subtitlePosition: SubtitlePosition;
   resolution: string;
   projectMode: ProjectMode;
   videoStyleId?: string;
@@ -108,11 +87,29 @@ export interface Job {
   editorStateJson?: string;
   fixStateJson?: string;
   fixState?: Record<string, unknown>;
+  hardAdId?: string | null;
   parentJobId?: string;
   variantIndex?: number;
   durationLabel?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HardAd {
+  id: string;
+  label: string;
+  brand?: string;
+  variant?: string;
+  filename?: string;
+  originalName?: string;
+  videoUrl?: string;
+  enabled: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  size?: number;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 // ─── Script Plan ───
@@ -253,7 +250,7 @@ export interface CompletedTask {
   projectMode: ProjectMode;
   scriptInputMode?: ScriptInputMode;
   subtitleTemplateId?: string;
-  subtitlePosition?: "bottom" | "center" | "none";
+  subtitlePosition?: SubtitlePosition;
   folderId?: string;
 }
 
@@ -261,16 +258,15 @@ export interface CompletedTask {
 export interface BootstrapData {
   user: User;
   jobs: Job[];
-  transactions: Transaction[];
   characters: Character[];
   subtitleTemplates: SubtitleTemplate[];
   subtitlePositions: string[];
   projectModes: { id: ProjectMode; label: string }[];
   videoStyles: { id: string; label: string }[];
   scriptInputOptions: { id: ScriptInputMode; label: string }[];
-  creditPacks: CreditPack[];
   folders: ProjectFolder[];
   completedTasks: CompletedTask[];
+  hardAds?: HardAd[];
 }
 
 // ─── API Config ───

@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR, SCREENSHOTAPI_TOKEN_FILE, SCRIPTS_DIR, load_secret
+from .url_safety import PublicUrlError, open_public_url, validate_public_http_url
 
 
 class PageCaptureError(RuntimeError):
@@ -200,7 +201,7 @@ def _looks_wrong_focus_or_locked(url: str, body: str) -> bool:
 
 
 def _url_candidates(url: str) -> list[str]:
-    cleaned = str(url or "").strip()
+    cleaned = validate_public_http_url(url)
     if not cleaned:
         return []
     candidates: list[str] = [cleaned]
@@ -215,11 +216,14 @@ def _url_candidates(url: str) -> list[str]:
         else:
             alt_host = f"www.{host}"
         alt = urllib.parse.urlunsplit((parsed.scheme, alt_host, parsed.path or "/", parsed.query, parsed.fragment))
-        candidates.append(alt)
+        try:
+            candidates.append(validate_public_http_url(alt))
+        except PublicUrlError:
+            pass
         try:
             request = urllib.request.Request(cleaned, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(request, timeout=12) as response:
-                final_url = str(response.geturl() or "").strip()
+            with open_public_url(request, timeout=12) as response:
+                final_url = validate_public_http_url(str(response.geturl() or "").strip())
                 if final_url:
                     candidates.append(final_url)
         except Exception:
@@ -263,13 +267,17 @@ def _screenshotapi_dimensions(device: str) -> tuple[int, int]:
 
 
 def _try_screenshotapi_capture(*, url: str, target: Path, device: str) -> tuple[bool, str]:
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError as exc:
+        return False, str(exc)
     token = _screenshotapi_token()
     if not token:
         return False, "screenshotapi_not_configured"
     width, height = _screenshotapi_dimensions(device)
     params = {
         "token": token,
-        "url": url,
+        "url": safe_url,
         "fresh": "true",
         "output": "image",
         "file_type": "png",
@@ -338,18 +346,22 @@ def capture_page_screenshot(
     screenshot_api_first: bool = False,
     screenshot_api_only: bool = False,
 ) -> Path:
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError as exc:
+        raise PageCaptureError(str(exc)) from exc
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
     target = PAGE_CAPTURES_DIR / f"capture_{uuid.uuid4().hex[:8]}.png"
     attempted: list[str] = []
     last_detail = "page capture failed"
     if screenshot_api_first or screenshot_api_only:
-        api_path, api_detail = _try_screenshotapi_candidates(url=url, target=target, device=device, attempted=attempted)
+        api_path, api_detail = _try_screenshotapi_candidates(url=safe_url, target=target, device=device, attempted=attempted)
         if api_path:
             return api_path
         last_detail = api_detail
         if screenshot_api_only:
             _raise_diagnostic("page_capture_failed", url, last_detail, attempts=attempted)
-    for candidate_url in _url_candidates(url):
+    for candidate_url in _url_candidates(safe_url):
         attempted.append(candidate_url)
         helper_command = [
             "node",
@@ -411,7 +423,7 @@ def capture_page_screenshot(
             last_detail = visual_signal
             continue
         return target
-    api_path, api_detail = _try_screenshotapi_candidates(url=url, target=target, device=device, attempted=attempted)
+    api_path, api_detail = _try_screenshotapi_candidates(url=safe_url, target=target, device=device, attempted=attempted)
     if api_path:
         return api_path
     last_detail = api_detail
@@ -419,13 +431,17 @@ def capture_page_screenshot(
 
 
 def capture_page_clip(*, url: str, device: str = "Desktop Chrome", wait_ms: int = 3000) -> tuple[Path, Path]:
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError as exc:
+        raise PageCaptureError(str(exc)) from exc
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
     PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
     capture_target = PAGE_CAPTURES_DIR / f"capture_{uuid.uuid4().hex[:8]}.png"
     clip_target = PAGE_CLIPS_DIR / f"{capture_target.stem}_clip.mp4"
     attempted: list[str] = []
     last_detail = "page clip capture failed"
-    for candidate_url in _url_candidates(url):
+    for candidate_url in _url_candidates(safe_url):
         attempted.append(candidate_url)
         helper_command = [
             "node",
@@ -487,7 +503,7 @@ def capture_page_clip(*, url: str, device: str = "Desktop Chrome", wait_ms: int 
             return capture_target, clip_target
         clip_target = render_page_clip(screenshot_path=capture_target)
         return capture_target, clip_target
-    for candidate_url in _url_candidates(url):
+    for candidate_url in _url_candidates(safe_url):
         attempted.append(f"screenshotapi:{candidate_url}")
         ok, detail = _try_screenshotapi_capture(url=candidate_url, target=capture_target, device=device)
         if ok:

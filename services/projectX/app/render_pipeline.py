@@ -26,7 +26,7 @@ from .config import (
 from .fish_audio import synthesize_preview
 
 log = logging.getLogger("projectX.render")
-from .media_plan import build_media_plan
+from .media_plan import _safe_media_asset_path, build_media_plan
 from .sfx import SfxError, mix_sfx_with_dialogue
 
 
@@ -105,6 +105,57 @@ def _ffprobe_duration(path: Path) -> float:
         return float((completed.stdout or "0").strip())
     except ValueError:
         return 0.0
+
+
+def _ensure_background_video(
+    background_path: Path | str,
+    work_dir: Path,
+    duration: float,
+    *,
+    background_start_sec: float = 0.0,
+    scene_count: int = 1,
+) -> Path:
+    candidate = Path(str(background_path))
+    if candidate.exists() and candidate.is_file() and _ffprobe_duration(candidate) > 0.0:
+        return candidate
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    fallback_path = work_dir / "generated_fallback_background.mp4"
+    required_duration = max(
+        3.0,
+        float(background_start_sec or 0.0) + max(0.0, float(duration or 0.0)) + 10.0,
+        5.0 + max(1, int(scene_count or 1)) * 18.0 + 30.0,
+    )
+    if fallback_path.exists() and _ffprobe_duration(fallback_path) >= required_duration - 0.25:
+        return fallback_path
+
+    log.warning("Background video missing or invalid at %s; generating fallback background.", candidate)
+    _run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=0x10141f:s=720x1280:r=30:d={required_duration:.3f}",
+            "-vf",
+            "noise=alls=7:allf=t+u,eq=brightness=-0.015:contrast=1.08",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            str(fallback_path),
+        ],
+        cwd=work_dir,
+    )
+    if _ffprobe_duration(fallback_path) <= 0.0:
+        raise RuntimeError(f"Generated fallback background is not a valid video: {fallback_path}")
+    return fallback_path
 
 
 def _normalize_still_media_input(source_path: Path, work_dir: Path, scene_index: int) -> Path:
@@ -570,6 +621,13 @@ def build_audio_plan(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _reference_source_path(plan: dict[str, Any]) -> Path | None:
+    source_url = str((((plan or {}).get("reference") or {}).get("source") or {}).get("sourceUrl") or "").strip()
+    if not source_url:
+        return None
+    return _safe_media_asset_path(Path(source_url))
+
+
 _ASR_PYTHON = CODEX_ASR_PYTHON
 _ASR_SCRIPT = Path(__file__).parent / "asr_align.py"
 
@@ -962,8 +1020,8 @@ def render_mvp_video(
     fallback_tts_speed = _clamp_tts_multiplier((tts_settings or {}).get("speedMultiplier", 1.0))
     soft_ad_mode = bool((tts_settings or {}).get("softAdMode"))
     voice_overrides = dict((tts_settings or {}).get("voiceBySpeaker") or {})
-    reference_source_path = Path(str((((plan or {}).get("reference") or {}).get("source") or {}).get("sourceUrl") or ""))
-    has_reference_source_audio = reference_source_path.exists() and reference_source_path.is_file()
+    reference_source_path = _reference_source_path(plan)
+    has_reference_source_audio = reference_source_path is not None
 
     segment_wavs: list[Path] = []
     scene_voice_meta: list[dict[str, Any]] = []
@@ -1134,7 +1192,13 @@ def render_mvp_video(
         cut_points = detect_cut_points(asr_words)
 
     total_duration = max(3.0, float(audio_plan["duration"]))
-    background_path = BACKGROUND_VIDEOS[min(max(background_index, 0), len(BACKGROUND_VIDEOS) - 1)]
+    configured_background_path = BACKGROUND_VIDEOS[min(max(background_index, 0), len(BACKGROUND_VIDEOS) - 1)]
+    background_path = _ensure_background_video(
+        configured_background_path,
+        work_dir,
+        total_duration,
+        scene_count=len(audio_plan["scenes"]),
+    )
     base_video_path = work_dir / "mvp_video_base.mp4"
     output_path = work_dir / "mvp_video.mp4"
     stewie_asset = _character_asset("stewie")

@@ -5,7 +5,7 @@ cd /d "%~dp0\..\.."
 
 if not exist ".env.worker" (
   echo Missing .env.worker
-  echo Copy workers\windows\.env.worker.example to .env.worker and fill CREATORFORGE_API_BASE / CREATORFORGE_WORKER_TOKEN.
+  echo Copy workers\windows\.env.worker.example to .env.worker and fill PARKOURFORGE_API_BASE / PARKOURFORGE_WORKER_TOKEN.
   pause
   exit /b 1
 )
@@ -19,4 +19,3 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" "workers\windows\worker.py"
 
 pause
-

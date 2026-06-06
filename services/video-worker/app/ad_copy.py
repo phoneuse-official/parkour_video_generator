@@ -3,7 +3,9 @@ from __future__ import annotations
 import html
 import re
 from typing import Any
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from .url_safety import PublicUrlError, open_public_url, validate_public_http_url
 
 
 USER_AGENT = "Mozilla/5.0"
@@ -40,11 +42,13 @@ def _soft_ad_edit_notes(product_name: str, keyword: str) -> list[str]:
 
 def product_site_context(product_url: str) -> str:
     url = str(product_url or "").strip()
-    if not url.startswith(("http://", "https://")):
+    try:
+        safe_url = validate_public_http_url(url)
+    except PublicUrlError:
         return ""
     try:
-        request = Request(url, headers={"user-agent": USER_AGENT})
-        with urlopen(request, timeout=20) as response:
+        request = Request(safe_url, headers={"user-agent": USER_AGENT})
+        with open_public_url(request, timeout=20) as response:
             content_type = str(response.headers.get("Content-Type") or "")
             raw = response.read(300_000).decode("utf-8", errors="ignore")
         if "html" not in content_type.lower() and "<html" not in raw.lower():

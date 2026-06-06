@@ -32,7 +32,6 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   const transitionFrames = placedSegments
     .filter((_, i) => i > 0 && placedSegments[i].speaker !== placedSegments[i - 1].speaker)
     .map((seg) => seg.from);
-  console.log(`[MainComposition] speaker transitions at frames: ${transitionFrames.join(", ")}`);
 
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>

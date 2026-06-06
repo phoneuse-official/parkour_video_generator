@@ -2,16 +2,16 @@ import { create } from "zustand";
 import type {
   User,
   Job,
-  Transaction,
   SourceVideo,
   Character,
   SubtitleTemplate,
-  CreditPack,
   ProjectMode,
   ScriptInputMode,
+  SubtitlePosition,
   EditorState,
   ProjectFolder,
   CompletedTask,
+  HardAd,
   BootstrapData,
 } from "@/types";
 
@@ -23,6 +23,7 @@ interface AppState {
 
   // Navigation
   activeTab:
+    | "command-center"
     | "create"
     | "discovery"
     | "production"
@@ -37,10 +38,6 @@ interface AppState {
   addJob: (job: Job) => void;
   removeJob: (jobId: string) => void;
 
-  // Transactions
-  transactions: Transaction[];
-  setTransactions: (txns: Transaction[]) => void;
-
   // Source Videos
   sourceVideos: SourceVideo[];
   setSourceVideos: (videos: SourceVideo[]) => void;
@@ -49,16 +46,16 @@ interface AppState {
   // Config Options
   characters: Character[];
   subtitleTemplates: SubtitleTemplate[];
-  creditPacks: CreditPack[];
-  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates" | "creditPacks">>) => void;
+  hardAds: HardAd[];
+  setConfig: (config: Partial<Pick<AppState, "characters" | "subtitleTemplates" | "hardAds">>) => void;
 
-  // Selection State (Codex-Video / Remix mode)
+  // Selection State (ParkourForge / Remix mode)
   selectedCharacterIds: string[];
   setSelectedCharacterIds: (ids: string[]) => void;
   subtitleTemplateId: string;
   setSubtitleTemplateId: (id: string) => void;
-  subtitlePosition: "bottom" | "center" | "none";
-  setSubtitlePosition: (pos: "bottom" | "center" | "none") => void;
+  subtitlePosition: SubtitlePosition;
+  setSubtitlePosition: (pos: SubtitlePosition) => void;
   projectMode: ProjectMode;
   setProjectMode: (mode: ProjectMode) => void;
   scriptInputMode: ScriptInputMode;
@@ -111,7 +108,7 @@ export const useAppStore = create<AppState>((set) => ({
   setUser: (user) => set({ user }),
 
   // Navigation
-  activeTab: "create",
+  activeTab: "command-center",
   setActiveTab: (activeTab) => set({ activeTab }),
 
   // Jobs
@@ -125,10 +122,6 @@ export const useAppStore = create<AppState>((set) => ({
   removeJob: (jobId) =>
     set((state) => ({ jobs: state.jobs.filter((j) => j.id !== jobId) })),
 
-  // Transactions
-  transactions: [],
-  setTransactions: (transactions) => set({ transactions }),
-
   // Source Videos
   sourceVideos: [],
   setSourceVideos: (sourceVideos) => set({ sourceVideos }),
@@ -138,7 +131,7 @@ export const useAppStore = create<AppState>((set) => ({
   // Config
   characters: [],
   subtitleTemplates: [],
-  creditPacks: [],
+  hardAds: [],
   setConfig: (config) => set(config),
 
   // Selection
@@ -146,7 +139,7 @@ export const useAppStore = create<AppState>((set) => ({
   setSelectedCharacterIds: (selectedCharacterIds) => set({ selectedCharacterIds }),
   subtitleTemplateId: "signal-yellow",
   setSubtitleTemplateId: (subtitleTemplateId) => set({ subtitleTemplateId }),
-  subtitlePosition: "bottom",
+  subtitlePosition: "safe",
   setSubtitlePosition: (subtitlePosition) => set({ subtitlePosition }),
   projectMode: "growth",
   setProjectMode: (projectMode) => set({ projectMode }),
@@ -204,10 +197,9 @@ export const useAppStore = create<AppState>((set) => ({
     set({
       user: data.user,
       jobs: data.jobs,
-      transactions: data.transactions,
       characters: data.characters,
       subtitleTemplates: data.subtitleTemplates,
-      creditPacks: data.creditPacks,
+      hardAds: data.hardAds || [],
       folders: data.folders || [],
       completedTasks: data.completedTasks || [],
       isLoading: false,

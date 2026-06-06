@@ -8,10 +8,8 @@ Use these paths for operator-machine files:
 
 ```text
 vendor/replicate/.env
-services/video-worker/runtime/*.txt
+services/video-worker/.runtime/*.txt
 services/projectX/runtime/*.txt
-vendor/codex-video/.env
-vendor/projectX/runtime/*.txt
 vendor/media/backgrounds/*.mp4
 ```
 

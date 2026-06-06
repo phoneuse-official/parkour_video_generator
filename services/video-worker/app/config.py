@@ -32,7 +32,7 @@ REPO_ROOT = ROOT_DIR.parents[1]
 APP_DIR = ROOT_DIR / "app"
 STATIC_DIR = ROOT_DIR / "static"
 SCRIPTS_DIR = ROOT_DIR / "scripts"
-PROJECTX_ROOT = Path(os.getenv("PROJECTX_ROOT_DIR", str(REPO_ROOT / "vendor" / "projectX")))
+PROJECTX_ROOT = Path(os.getenv("PROJECTX_ROOT_DIR", str(REPO_ROOT / "services" / "projectX")))
 VENDOR_DIR = REPO_ROOT / "vendor"
 RUNTIME_DIR = Path(os.getenv("VIDEO_WORKER_RUNTIME_DIR", str(ROOT_DIR / ".runtime")))
 UPLOADS_DIR = RUNTIME_DIR / "uploads"
@@ -42,6 +42,8 @@ PAGE_CAPTURES_DIR = RUNTIME_DIR / "page_captures"
 PAGE_CLIPS_DIR = RUNTIME_DIR / "page_clips"
 MEDIA_LIBRARY_DIR = RUNTIME_DIR / "media_library"
 MEDIA_LIBRARY_INDEX = MEDIA_LIBRARY_DIR / "library.json"
+HARD_ADS_DIR = RUNTIME_DIR / "hard_ads"
+HARD_ADS_INDEX = HARD_ADS_DIR / "hard_ads.json"
 CHARACTER_UPLOADS_DIR = RUNTIME_DIR / "character_uploads"
 CHARACTER_UPLOADS_INDEX = CHARACTER_UPLOADS_DIR / "characters.json"
 DB_PATH = RUNTIME_DIR / "codex_video.sqlite"
@@ -121,25 +123,60 @@ CHARACTER_OPTIONS = [
         "description": "Nano Banana Stewie variant for the left track.",
     },
     {
+        "id": "stewie_tux_shocked",
+        "name": "Stewie Tux Shocked",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_shocked_transparent.png"),
+        "description": "Black tux Stewie with shocked raised-hands expression.",
+    },
+    {
+        "id": "stewie_tux_excited",
+        "name": "Stewie Tux Excited",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_excited_transparent.png"),
+        "description": "Black tux Stewie with excited fists expression.",
+    },
+    {
+        "id": "stewie_sweater_shocked",
+        "name": "Stewie Sweater Shocked",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_sweater_shocked_transparent.png"),
+        "description": "Black sweater Stewie with surprised expression.",
+    },
+    {
+        "id": "stewie_tux_smirk",
+        "name": "Stewie Tux Smirk",
+        "slot": "left",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "stewie_tux_smirk_transparent.png"),
+        "description": "Black tux Stewie with confident smirk expression.",
+    },
+    {
         "id": "peter_clean",
-        "name": "Peter Clean",
+        "name": "Default Peter",
         "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_v1_transparent.png"),
-        "description": "Clean Peter cutout for the right track.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_default_transparent.png"),
+        "description": "Default Peter cutout for the right track.",
     },
     {
-        "id": "peter_nano",
-        "name": "Peter Nano",
+        "id": "peter_interviewcoder",
+        "name": "InterviewCoder Peter",
         "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_nano_banana_model_test_transparent_v2.png"),
-        "description": "Nano Banana Peter variant for the right track.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_interviewcoder_yellow_transparent.png"),
+        "description": "Yellow InterviewCoder shirt Peter for the right track.",
     },
     {
-        "id": "peter_hoodie",
-        "name": "Interview Peter Hoodie",
+        "id": "peter_levels_fyi",
+        "name": "levels.fyi Peter",
         "slot": "right",
-        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_hoodie_v1_transparent.png"),
-        "description": "Brand hoodie Peter variant for the right track.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_levels_fyi_hoodie_transparent.png"),
+        "description": "Black levels.fyi hoodie Peter for the right track.",
+    },
+    {
+        "id": "peter_kled",
+        "name": "KLED Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_kled_white_transparent.png"),
+        "description": "White KLED shirt Peter for the right track.",
     },
 ]
 
@@ -212,6 +249,7 @@ SUBTITLE_TEMPLATES = [
 ]
 
 SUBTITLE_POSITIONS = [
+    {"id": "safe", "name": "Safe lower-middle"},
     {"id": "bottom", "name": "Bottom"},
     {"id": "center", "name": "Center"},
     {"id": "none", "name": "No subtitles"},

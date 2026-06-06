@@ -54,12 +54,10 @@ export async function POST(req: Request) {
       ...body,
       source: "manual",
     });
-    console.time("transform");
     const response = await withTimeout(
       transformSocialPost(request, { appendHistoryOnAccepted: true }),
       TRANSFORM_TIMEOUT_MS,
     );
-    console.timeEnd("transform");
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

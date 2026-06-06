@@ -126,6 +126,7 @@ export async function POST(req: Request) {
   try {
     body = (await req.json()) as typeof body;
   } catch {
+    return Response.json({ error: "Body must be JSON." }, { status: 400 });
   }
 
   const queue = await loadQueueModule();

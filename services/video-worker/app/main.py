@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import hmac
+import importlib.util
+import ipaddress
 import os
 import re
 import shutil
@@ -18,18 +21,20 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .ad_copy import build_soft_ad_seed
 from .config import (
+    ASR_PYTHON,
     CREDIT_PACKS,
     CHARACTER_OPTIONS,
     CHARACTER_UPLOADS_DIR,
     CHARACTER_UPLOADS_INDEX,
     DOWNLOAD_INSTAGRAM_REEL,
     ENV_FILE,
+    HARD_ADS_DIR,
     JOBS_DIR,
     MEDIA_LIBRARY_DIR,
     MINECRAFT_BACKGROUNDS,
@@ -41,6 +46,7 @@ from .config import (
     SUBTITLE_POSITIONS,
     SUBTITLE_TEMPLATES,
     UPLOADS_DIR,
+    _env_int,
 )
 from .db import (
     claim_next_queued_job,
@@ -60,11 +66,22 @@ from .db import (
     update_job,
     update_user_credits,
 )
+from .hard_ads import (
+    append_hard_ad_to_video,
+    create_hard_ad_from_upload,
+    delete_hard_ad,
+    ensure_hard_ads,
+    get_hard_ad,
+    hard_ad_path,
+    list_hard_ads,
+    update_hard_ad,
+)
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
 from .soft_ad_bridge import auto_source_soft_ad_editor_state, build_reference_soft_ad_editor_state, preflight_soft_ad_editor_state, render_soft_ad_scene_preview, render_soft_ad_tail_preview
+from .url_safety import PublicUrlError, validate_public_http_url
 
 
 PROJECT_MODES = [
@@ -86,6 +103,31 @@ SCRIPT_INPUT_OPTIONS = [
 ]
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
+LOCAL_CORS_ORIGIN_REGEX = r"^https?://(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$"
+SOURCE_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+SOURCE_UPLOAD_MAX_BYTES = 1_000_000_000
+SOURCE_UPLOAD_CHUNK_BYTES = 1024 * 1024
+MEDIA_LIBRARY_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+MEDIA_LIBRARY_VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+MEDIA_LIBRARY_UPLOAD_ALLOWED_SUFFIXES = MEDIA_LIBRARY_IMAGE_SUFFIXES | MEDIA_LIBRARY_VIDEO_SUFFIXES
+MEDIA_LIBRARY_UPLOAD_MAX_BYTES = 500_000_000
+MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES = 1024 * 1024
+HARD_AD_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
+HARD_AD_UPLOAD_MAX_BYTES = 1_000_000_000
+HARD_AD_UPLOAD_CHUNK_BYTES = 1024 * 1024
+CHARACTER_UPLOAD_ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+CHARACTER_UPLOAD_MAX_BYTES = 25_000_000
+CHARACTER_UPLOAD_CHUNK_BYTES = 1024 * 1024
+MAX_WORKER_BUNDLE_FILES = 2_000
+MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES = 2_000_000_000
+MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES = _env_int(
+    "MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES",
+    5_000_000_000,
+    500_000_000,
+    20_000_000_000,
+)
+MAX_PUBLIC_JOB_BUNDLE_JOBS = 100
+JOB_BUNDLE_ALLOWED_SUFFIXES = {".json", ".mp4", ".mov", ".txt", ".srt", ".jpg", ".jpeg", ".png", ".ass"}
 
 
 class IntakeRequest(BaseModel):
@@ -107,6 +149,7 @@ class JobCreateRequest(BaseModel):
     productUrl: str = ""
     targetAudience: str = ""
     ctaText: str = ""
+    hardAdId: str = ""
 
 
 class TopUpRequest(BaseModel):
@@ -118,6 +161,14 @@ class BatchVariantsRequest(BaseModel):
     subtitleTemplateId: str = ""
     subtitlePosition: str = ""
     selectedCharacterIds: list[str] = Field(default_factory=list)
+    hardAdId: str = ""
+
+
+class HardAdUpdateRequest(BaseModel):
+    label: str | None = None
+    brand: str | None = None
+    variant: str | None = None
+    enabled: bool | None = None
 
 
 class FixSegmentsRequest(BaseModel):
@@ -218,6 +269,176 @@ def _safe_slug(value: str, fallback: str = "character") -> str:
     return cleaned or fallback
 
 
+def _source_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in SOURCE_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload an MP4, MOV, M4V, or WEBM source video.")
+    return suffix
+
+
+def _copy_source_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(SOURCE_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > SOURCE_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded source video is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded source video is empty.")
+    return total
+
+
+def _media_library_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in MEDIA_LIBRARY_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload a PNG, JPG, GIF, WEBP, MP4, MOV, M4V, or WEBM media file.",
+        )
+    return suffix
+
+
+def _copy_media_library_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MEDIA_LIBRARY_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded media file is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded media file is empty.")
+    return total
+
+
+def _validate_media_library_upload(target_path: Path, suffix: str) -> None:
+    try:
+        if suffix in MEDIA_LIBRARY_IMAGE_SUFFIXES:
+            from PIL import Image
+
+            with Image.open(target_path) as image:
+                image.verify()
+        else:
+            ffprobe_duration(str(target_path))
+    except Exception as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Upload a valid media file.") from exc
+
+
+def _hard_ad_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in HARD_AD_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload an MP4, MOV, M4V, or WEBM hard ad video.")
+    return suffix
+
+
+def _copy_hard_ad_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(HARD_AD_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > HARD_AD_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded hard ad video is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded hard ad video is empty.")
+    return total
+
+
+def _character_upload_suffix(filename: str | None) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in CHARACTER_UPLOAD_ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WEBP character image.")
+    return suffix
+
+
+def _copy_character_upload(file: UploadFile, target_path: Path) -> int:
+    total = 0
+    try:
+        with target_path.open("wb") as output:
+            while True:
+                chunk = file.file.read(CHARACTER_UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > CHARACTER_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded character image is too large.")
+                output.write(chunk)
+    except Exception:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    if total <= 0:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded character image is empty.")
+    return total
+
+
+def _validate_character_upload(target_path: Path) -> None:
+    try:
+        from PIL import Image
+
+        with Image.open(target_path) as image:
+            image.verify()
+    except Exception as exc:
+        try:
+            target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Upload a valid character image.") from exc
+
+
 def _custom_character_options() -> list[dict[str, Any]]:
     if not CHARACTER_UPLOADS_INDEX.exists():
         return []
@@ -274,9 +495,11 @@ def _write_custom_character_options(characters: list[dict[str, Any]]) -> None:
 
 
 def _projectx_secret(path_name: str) -> str:
-    direct = os.environ.get(path_name.upper())
-    if direct:
-        return direct.strip()
+    env_names = [Path(path_name).stem.upper(), path_name.upper().replace(".", "_")]
+    for env_name in env_names:
+        direct = os.environ.get(env_name)
+        if direct:
+            return direct.strip()
     key_path = PROJECTX_ROOT / "runtime" / path_name
     try:
         return key_path.read_text(encoding="utf-8").strip()
@@ -593,15 +816,71 @@ def _sync_job_from_disk(row) -> None:
         threading.Thread(target=_build_editor_state_async, args=(job_id,), daemon=True).start()
 
 
+def _configured_remote_worker_token() -> str:
+    return os.getenv("CODEX_REMOTE_WORKER_TOKEN", "").strip()
+
+
+def _has_valid_remote_worker_token(token: str | None) -> bool:
+    expected = _configured_remote_worker_token()
+    if not expected:
+        return False
+    candidate = str(token or "").strip()
+    return bool(candidate and hmac.compare_digest(candidate, expected))
+
+
+def _is_loopback_client_host(host: str | None) -> bool:
+    if not host:
+        return False
+    normalized = host.strip()
+    if normalized.lower() == "localhost":
+        return True
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    ipv4_mapped = getattr(address, "ipv4_mapped", None)
+    return bool(ipv4_mapped and ipv4_mapped.is_loopback)
+
+
+def _video_worker_access_denial_reason(path: str, client_host: str | None, worker_token: str | None) -> str | None:
+    if _is_loopback_client_host(client_host):
+        return None
+    if path.startswith("/api/worker/"):
+        if _has_valid_remote_worker_token(worker_token):
+            return None
+        if _configured_remote_worker_token():
+            return "Remote worker API access requires a valid token."
+        return "Remote worker API is not configured."
+    return "Remote video worker access is limited to localhost."
+
+
 app = FastAPI(title="Codex Video")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[],
+    allow_origin_regex=LOCAL_CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def video_worker_access_middleware(request, call_next):
+    client_host = request.client.host if request.client else None
+    denial_reason = _video_worker_access_denial_reason(
+        request.url.path,
+        client_host,
+        request.headers.get("x-worker-token"),
+    )
+    if denial_reason:
+        return JSONResponse({"detail": denial_reason}, status_code=403)
+    return await call_next(request)
 
 
 @app.on_event("startup")
@@ -611,8 +890,10 @@ def startup() -> None:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEWS_DIR.mkdir(parents=True, exist_ok=True)
     MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
     CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     ensure_media_library()
+    ensure_hard_ads()
     from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR
 
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
@@ -654,13 +935,38 @@ def _preflight_check(check_id: str, label: str, ok: bool, required: bool, messag
     }
 
 
+def _local_asr_available() -> bool:
+    if ASR_PYTHON.exists():
+        try:
+            result = subprocess.run(
+                [
+                    str(ASR_PYTHON),
+                    "-c",
+                    "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('faster_whisper') else 1)",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return result.returncode == 0
+        except Exception:
+            return False
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
 def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     env_values = _read_env_values(ENV_FILE)
     provider_base = env_values.get("HEYTOKEN_API_BASE", "") or os.getenv("HEYTOKEN_API_BASE", "")
     provider_key = env_values.get("HEYTOKEN_API_KEY", "") or os.getenv("HEYTOKEN_API_KEY", "")
+    local_asr_ready = _local_asr_available()
     selected_character_ids = [str(item).strip() for item in request.selectedCharacterIds if str(item).strip()]
-    known_character_ids = {str(item["id"]) for item in CHARACTER_OPTIONS}
-    unknown_character_ids = [item for item in selected_character_ids if item not in known_character_ids]
+    available_characters = {str(item["id"]): item for item in _all_character_options()}
+    unknown_character_ids = [item for item in selected_character_ids if item not in available_characters]
+    valid_character_ids = [item for item in selected_character_ids if item in available_characters]
+    left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
+    right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
+    valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
     backgrounds = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
 
     checks = [
@@ -674,11 +980,11 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
         _preflight_check(
             "characters",
             "Character tracks",
-            len(selected_character_ids) == 2 and not unknown_character_ids,
+            valid_character_pair,
             True,
-            "Two character tracks are selected."
-            if len(selected_character_ids) == 2 and not unknown_character_ids
-            else "Select exactly two valid character tracks.",
+            "One left character track and one Peter appearance are selected."
+            if valid_character_pair
+            else "Select one left character track and one Peter appearance.",
         ),
         _preflight_check(
             "variant-count",
@@ -697,6 +1003,15 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             "FFmpeg and ffprobe are available."
             if bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
             else "Install ffmpeg and ffprobe before running Remix jobs.",
+        ),
+        _preflight_check(
+            "local-asr",
+            "Local ASR",
+            local_asr_ready,
+            True,
+            "faster-whisper is available for local subtitle timing."
+            if local_asr_ready
+            else "Install video worker requirements again: .venv/bin/pip install -r services/video-worker/requirements.txt",
         ),
         _preflight_check(
             "provider-env",
@@ -910,20 +1225,48 @@ def worker_job_complete(
     row = get_job_row(job_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    final_path = Path(request.finalUploadPath) if request.finalUploadPath else None
-    if final_path is None or not final_path.exists():
-        raise HTTPException(status_code=400, detail="Uploaded final video is missing.")
-    bundle_path = Path(request.bundleUploadPath) if request.bundleUploadPath else None
+    final_path = _worker_uploaded_path(
+        job_id,
+        "final",
+        request.finalUploadPath,
+        missing_detail="Uploaded final video is missing.",
+    )
+    bundle_path = (
+        _worker_uploaded_path(
+            job_id,
+            "bundle",
+            request.bundleUploadPath,
+            missing_detail="Uploaded bundle is missing.",
+        )
+        if request.bundleUploadPath
+        else None
+    )
     work_dir = None
-    if bundle_path and bundle_path.exists():
+    if bundle_path is not None:
         work_dir = _extract_worker_bundle(job_id, bundle_path)
+    final_for_job = final_path
+    try:
+        final_for_job = _append_hard_ad_for_job(job_id, row, final_path)
+    except Exception as exc:
+        update_job(
+            job_id,
+            {
+                "status": "FAILED",
+                "phase": "Hard Ad Failed",
+                "progress": 99,
+                "final_path": str(final_path),
+                "work_dir": str(work_dir) if work_dir else row["work_dir"],
+                "error_message": str(exc)[:4000],
+            },
+        )
+        raise HTTPException(status_code=500, detail=f"Hard ad append failed: {exc}") from exc
     update_job(
         job_id,
         {
             "status": "COMPLETED",
             "phase": request.phase or "Ready to review",
             "progress": 100,
-            "final_path": str(final_path),
+            "final_path": str(final_for_job),
             "work_dir": str(work_dir) if work_dir else row["work_dir"],
             "preview_url": f"/api/jobs/{job_id}/download",
             "error_message": None,
@@ -980,7 +1323,70 @@ def bootstrap() -> dict[str, Any]:
         "characterArchetypes": [],
         "voiceEmotions": [],
         "mediaLibrary": list_media_library_assets(),
+        "hardAds": list_hard_ads(),
     }
+
+
+@app.get("/api/hard-ads")
+def hard_ads_index() -> dict[str, Any]:
+    return {"hardAds": list_hard_ads()}
+
+
+@app.get("/api/hard-ads/{ad_id}/video")
+def hard_ad_video(ad_id: str):
+    ad = get_hard_ad(ad_id)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    target = hard_ad_path(ad)
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Hard ad video missing.")
+    return FileResponse(target, filename=target.name)
+
+
+@app.post("/api/hard-ads/upload")
+async def upload_hard_ad(
+    file: UploadFile = File(...),
+    label: str = Form(default=""),
+    brand: str = Form(default=""),
+    variant: str = Form(default=""),
+) -> dict[str, Any]:
+    suffix = _hard_ad_upload_suffix(file.filename)
+    HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+    temp_path = HARD_ADS_DIR / f"_upload_{uuid.uuid4().hex}{suffix}"
+    try:
+        _copy_hard_ad_upload(file, temp_path)
+        ad = create_hard_ad_from_upload(
+            source_path=temp_path,
+            original_name=file.filename or temp_path.name,
+            label=label,
+            brand=brand,
+            variant=variant,
+            enabled=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+
+
+@app.patch("/api/hard-ads/{ad_id}")
+def patch_hard_ad(ad_id: str, request: HardAdUpdateRequest) -> dict[str, Any]:
+    patch = request.model_dump(exclude_unset=True)
+    ad = update_hard_ad(ad_id, patch)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+
+
+@app.delete("/api/hard-ads/{ad_id}")
+def remove_hard_ad(ad_id: str) -> dict[str, Any]:
+    if not delete_hard_ad(ad_id):
+        raise HTTPException(status_code=404, detail="Hard ad not found.")
+    return {"ok": True, "hardAds": list_hard_ads()}
 
 
 @app.get("/api/characters/{character_id}/preview")
@@ -1004,16 +1410,14 @@ async def upload_character(
     normalized_slot = str(slot or "").strip().lower()
     if normalized_slot not in {"left", "right"}:
         raise HTTPException(status_code=400, detail="Character slot must be left or right.")
-    suffix = Path(file.filename or "character.png").suffix.lower() or ".png"
-    if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise HTTPException(status_code=400, detail="Upload a PNG, JPG, or WEBP character image.")
+    suffix = _character_upload_suffix(file.filename)
     CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     base_label = label.strip() or Path(file.filename or "Brand character").stem
     brand_slug = _safe_slug(brandName or base_label, "brand")
     character_id = f"{brand_slug}_{normalized_slot}_{uuid.uuid4().hex[:6]}"
     target_path = CHARACTER_UPLOADS_DIR / f"{character_id}{suffix}"
-    with target_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
+    _copy_character_upload(file, target_path)
+    _validate_character_upload(target_path)
 
     existing = _custom_character_options()
     record = {
@@ -1057,12 +1461,29 @@ def intake(request: IntakeRequest) -> dict[str, Any]:
 
 @app.post("/api/intake/upload")
 async def intake_upload(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = Path(file.filename or "upload.mp4").suffix or ".mp4"
-    target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
-    target_path = UPLOADS_DIR / target_name
-    with target_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
-    duration_sec = ffprobe_duration(str(target_path))
+    try:
+        suffix = _source_upload_suffix(file.filename)
+        target_name = f"upload_{uuid.uuid4().hex[:8]}{suffix}"
+        target_path = UPLOADS_DIR / target_name
+        UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        _copy_source_upload(file, target_path)
+        try:
+            duration_sec = ffprobe_duration(str(target_path))
+        except Exception as exc:
+            try:
+                target_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise HTTPException(status_code=400, detail="Upload a valid source video file.") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        try:
+            if "target_path" in locals():
+                target_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail="Upload failed while processing the video.") from exc
     label = "Uploaded file"
     if duration_sec > 0:
         total = max(0, round(duration_sec))
@@ -1124,16 +1545,19 @@ def get_media_library() -> dict[str, Any]:
 
 @app.post("/api/media-library/upload")
 async def upload_media_library_asset(file: UploadFile = File(...)) -> dict[str, Any]:
-    suffix = Path(file.filename or "library_upload.bin").suffix or ".bin"
+    suffix = _media_library_upload_suffix(file.filename)
     temp_name = f"library_upload_{uuid.uuid4().hex[:8]}{suffix}"
     temp_path = MEDIA_LIBRARY_DIR / temp_name
-    with temp_path.open("wb") as output:
-        shutil.copyfileobj(file.file, output)
-    asset = media_library_asset_from_file(temp_path, original_name=file.filename or temp_name)
+    MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+    _copy_media_library_upload(file, temp_path)
+    _validate_media_library_upload(temp_path, suffix)
     try:
-        temp_path.unlink(missing_ok=True)
-    except Exception:
-        pass
+        asset = media_library_asset_from_file(temp_path, original_name=file.filename or temp_name)
+    finally:
+        try:
+            temp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
     return {"ok": True, "asset": asset}
 
 
@@ -1514,7 +1938,11 @@ def job_video_preview(job_id: str, filename: str):
 @app.post("/api/page/capture")
 def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
     try:
-        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    try:
+        capture_path = capture_page_screenshot(url=url, device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
     except PageCaptureError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
@@ -1528,8 +1956,12 @@ def page_capture(request: PageCaptureRequest) -> dict[str, Any]:
 @app.post("/api/page/clip")
 def page_clip(request: PageCaptureRequest) -> dict[str, Any]:
     try:
-        capture_path = capture_page_screenshot(url=request.url.strip(), device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
-        clip_path = render_page_clip(source_url=request.url.strip())
+        url = validate_public_http_url(request.url)
+    except PublicUrlError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    try:
+        capture_path = capture_page_screenshot(url=url, device=request.device, wait_ms=max(0, int(request.waitMs or 0)))
+        clip_path = render_page_clip(source_url=url)
     except PageCaptureError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
@@ -1587,10 +2019,9 @@ def _worker_state_path() -> Path:
 
 
 def _require_worker_token(token: str) -> None:
-    expected = os.getenv("CODEX_REMOTE_WORKER_TOKEN", "").strip()
-    if not expected:
+    if not _configured_remote_worker_token():
         raise HTTPException(status_code=503, detail="Remote worker API is not configured.")
-    if not token or token.strip() != expected:
+    if not _has_valid_remote_worker_token(token):
         raise HTTPException(status_code=401, detail="Invalid worker token.")
 
 
@@ -1607,6 +2038,38 @@ def _safe_worker_relative(value: str, fallback: str) -> str:
     parts = [part for part in raw.split("/") if part and part not in {".", ".."}]
     safe = "/".join(re.sub(r"[^a-zA-Z0-9._-]+", "_", part) for part in parts)
     return safe or fallback
+
+
+def _worker_uploaded_path(job_id: str, kind: str, value: str, *, missing_detail: str) -> Path:
+    if not str(value or "").strip():
+        raise HTTPException(status_code=400, detail=missing_detail)
+    root = (_worker_uploads_dir() / job_id / _safe_slug(kind, "artifact")).resolve()
+    candidate = Path(str(value)).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Uploaded worker file is outside the worker upload directory.") from exc
+    if not candidate.exists() or not candidate.is_file():
+        raise HTTPException(status_code=400, detail=missing_detail)
+    return candidate
+
+
+def _looks_like_hard_ad_output(path: Path) -> bool:
+    name = path.name.lower()
+    return "_with_hard_ad" in name or "_hard_ad_" in name
+
+
+def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
+    hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
+    if not hard_ad_id or _looks_like_hard_ad_output(final_path):
+        return final_path
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+    label = _safe_slug(str(hard_ad.get("label") or hard_ad_id), "hard-ad")
+    update_job(job_id, {"phase": "Appending Hard Ad", "progress": 99})
+    output_path = final_path.parent / f"{final_path.stem}_hard_ad_{label}.mp4"
+    return append_hard_ad_to_video(main_video=final_path, ad=hard_ad, output_path=output_path)
 
 
 def _record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> None:
@@ -1711,7 +2174,7 @@ def _worker_runtime_config_payload() -> dict[str, Any]:
     ):
         value = _read_secret_file(runtime_dir / name)
         if value:
-            files[f"backend/projectX/runtime/{name}"] = value
+            files[f"services/projectX/runtime/{name}"] = value
     return {"env": env, "files": files}
 
 
@@ -1719,10 +2182,9 @@ def _zip_work_dir(job_id: str, work_dir: Path) -> Path:
     bundle_dir = _worker_uploads_dir() / job_id
     bundle_dir.mkdir(parents=True, exist_ok=True)
     target = bundle_dir / f"{job_id}_bundle.zip"
-    allowed_suffixes = {".json", ".mp4", ".txt", ".srt", ".jpg", ".jpeg", ".png", ".ass"}
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
         for path in sorted(work_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in allowed_suffixes:
+            if not path.is_file() or path.suffix.lower() not in JOB_BUNDLE_ALLOWED_SUFFIXES:
                 continue
             try:
                 relative = path.relative_to(work_dir).as_posix()
@@ -1732,16 +2194,251 @@ def _zip_work_dir(job_id: str, work_dir: Path) -> Path:
     return target
 
 
+def _job_download_bundle_dir() -> Path:
+    path = RUNTIME_DIR / "job_download_bundles"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _delete_file_safely(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _stream_file_then_delete(path: Path):
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                yield chunk
+    finally:
+        _delete_file_safely(path)
+
+
+def _split_bundle_job_ids(value: str) -> list[str]:
+    seen: set[str] = set()
+    job_ids: list[str] = []
+    for item in str(value or "").split(","):
+        job_id = item.strip()
+        if not job_id or job_id in seen:
+            continue
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", job_id):
+            raise HTTPException(status_code=400, detail="Invalid job id in bundle request.")
+        seen.add(job_id)
+        job_ids.append(job_id)
+    if not job_ids:
+        raise HTTPException(status_code=400, detail="Select at least one job to bundle.")
+    if len(job_ids) > MAX_PUBLIC_JOB_BUNDLE_JOBS:
+        raise HTTPException(status_code=400, detail=f"Bundle up to {MAX_PUBLIC_JOB_BUNDLE_JOBS} jobs at once.")
+    return job_ids
+
+
+def _bundle_job_dir_name(row, fallback_index: int) -> str:
+    job_id = _safe_slug(str(row["id"] or f"job_{fallback_index}"), f"job_{fallback_index}")[:64]
+    variant_index = row["variant_index"] if "variant_index" in row.keys() else None
+    parent_job_id = str(row["parent_job_id"] or "") if "parent_job_id" in row.keys() else ""
+    if parent_job_id or variant_index:
+        try:
+            prefix = f"variant-{max(1, int(variant_index or fallback_index)):03d}"
+        except Exception:
+            prefix = f"variant-{fallback_index:03d}"
+    else:
+        prefix = "main"
+    return f"{prefix}-{job_id}"
+
+
+def _write_public_job_bundle(
+    rows: list[Any],
+    label: str,
+    *,
+    include_artifacts: bool = True,
+    include_metadata: bool = True,
+) -> Path:
+    root_name = _safe_slug(label or "remix-project", "remix-project")[:96]
+    target = _job_download_bundle_dir() / f"{root_name}_{uuid.uuid4().hex[:8]}.zip"
+    file_count = 0
+    total_size = 0
+    final_file_count = 0
+    # Finals-only downloads are user-facing export zips written to disk and streamed
+    # back, so they can safely be larger than internal worker bundles.
+    size_limit = (
+        MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES
+        if include_artifacts or include_metadata
+        else MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES
+    )
+
+    def reserve_file(size: int) -> None:
+        nonlocal file_count, total_size
+        file_count += 1
+        if file_count > MAX_WORKER_BUNDLE_FILES:
+            raise HTTPException(status_code=413, detail="Job bundle contains too many files.")
+        total_size += max(0, int(size))
+        if total_size > size_limit:
+            actual_gb = total_size / 1_000_000_000
+            limit_gb = size_limit / 1_000_000_000
+            raise HTTPException(
+                status_code=413,
+                detail=f"Job bundle is too large ({actual_gb:.2f}GB > {limit_gb:.2f}GB).",
+            )
+
+    compression = zipfile.ZIP_DEFLATED if include_artifacts or include_metadata else zipfile.ZIP_STORED
+    zip_kwargs: dict[str, Any] = {"compression": compression, "allowZip64": True}
+    if compression == zipfile.ZIP_DEFLATED:
+        zip_kwargs["compresslevel"] = 3
+
+    try:
+        with zipfile.ZipFile(target, "w", **zip_kwargs) as archive:
+            for index, row in enumerate(rows, start=1):
+                bundle_job_name = _bundle_job_dir_name(row, index)
+                job_dir = f"{root_name}/{bundle_job_name}"
+                if include_metadata:
+                    try:
+                        metadata_payload = row_to_job(row)
+                    except Exception:
+                        metadata_payload = dict(row)
+                    metadata = json.dumps(metadata_payload, indent=2, ensure_ascii=False).encode("utf-8")
+                    reserve_file(len(metadata))
+                    archive.writestr(f"{job_dir}/job.json", metadata)
+
+                final_path_value = str(row["final_path"] or "")
+                if final_path_value:
+                    final_path = Path(final_path_value)
+                    if final_path.exists() and final_path.is_file() and final_path.suffix.lower() in JOB_BUNDLE_ALLOWED_SUFFIXES:
+                        reserve_file(final_path.stat().st_size)
+                        if include_artifacts or include_metadata:
+                            archive.write(final_path, f"{job_dir}/final/{final_path.name}")
+                        else:
+                            archive.write(final_path, f"{root_name}/{bundle_job_name}{final_path.suffix.lower()}")
+                        final_file_count += 1
+
+                if not include_artifacts:
+                    continue
+
+                work_dir_value = str(row["work_dir"] or "")
+                if not work_dir_value:
+                    continue
+                work_dir = Path(work_dir_value).resolve()
+                if not work_dir.exists():
+                    continue
+                for path in sorted(work_dir.rglob("*")):
+                    if not path.is_file() or path.suffix.lower() not in JOB_BUNDLE_ALLOWED_SUFFIXES:
+                        continue
+                    resolved = path.resolve()
+                    try:
+                        relative = resolved.relative_to(work_dir).as_posix()
+                    except ValueError:
+                        continue
+                    reserve_file(path.stat().st_size)
+                    archive.write(path, f"{job_dir}/artifacts/{relative}")
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+
+    if not include_artifacts and not include_metadata and final_file_count == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=404, detail="No final videos were found for this bundle.")
+    return target
+
+
 def _extract_worker_bundle(job_id: str, bundle_path: Path) -> Path:
     target_dir = JOBS_DIR / job_id
     target_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(bundle_path) as archive:
+        file_count = 0
+        total_size = 0
+        target_root = target_dir.resolve()
         for member in archive.infolist():
             member_path = (target_dir / member.filename).resolve()
-            if target_dir.resolve() not in member_path.parents and member_path != target_dir.resolve():
+            if target_root not in member_path.parents and member_path != target_root:
                 raise HTTPException(status_code=400, detail="Invalid bundle path.")
+            if member.is_dir():
+                continue
+            file_count += 1
+            if file_count > MAX_WORKER_BUNDLE_FILES:
+                raise HTTPException(status_code=413, detail="Worker bundle contains too many files.")
+            total_size += int(member.file_size or 0)
+            if total_size > MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES:
+                raise HTTPException(status_code=413, detail="Worker bundle is too large.")
         archive.extractall(target_dir)
     return target_dir
+
+
+def _variant_selected_character_ids(
+    selected_character_ids: list[str],
+    variant_index: int,
+    available_characters: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    available = available_characters or {str(item["id"]): item for item in _all_character_options()}
+    selected = [str(item).strip() for item in list(selected_character_ids or []) if str(item).strip()]
+    left_options = [str(item_id) for item_id, item in available.items() if item.get("slot") == "left"]
+    right_options = [str(item_id) for item_id, item in available.items() if item.get("slot") == "right"]
+    selected_left = next((item for item in selected if item in available and available[item].get("slot") == "left"), "")
+    selected_right = next((item for item in selected if item in available and available[item].get("slot") == "right"), "")
+    if not selected_left and left_options:
+        selected_left = left_options[0]
+    if not selected_right and right_options:
+        selected_right = right_options[0]
+    if selected_left and left_options:
+        try:
+            start_index = left_options.index(selected_left)
+        except ValueError:
+            start_index = 0
+        selected_left = left_options[(start_index + max(0, int(variant_index) - 1)) % len(left_options)]
+    return [item for item in (selected_left, selected_right) if item]
+
+
+def _valid_character_pair(
+    character_ids: list[str],
+    available_characters: dict[str, dict[str, Any]],
+) -> list[str]:
+    valid_character_ids = [
+        str(item).strip()
+        for item in list(character_ids or [])
+        if str(item).strip() and str(item).strip() in available_characters
+    ]
+    left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
+    right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
+    if len(valid_character_ids) == 2 and left_count == 1 and right_count == 1:
+        return valid_character_ids
+    return []
+
+
+def _row_selected_character_ids(row: Any) -> list[str]:
+    try:
+        return [
+            str(item).strip()
+            for item in json.loads(str(row["selected_character_ids"] or "[]"))
+            if str(item).strip()
+        ]
+    except Exception:
+        return []
+
+
+def _batch_variant_base_character_ids(
+    row: Any,
+    request: BatchVariantsRequest,
+    available_characters: dict[str, dict[str, Any]],
+) -> list[str]:
+    parent_character_ids = _valid_character_pair(_row_selected_character_ids(row), available_characters)
+    if parent_character_ids:
+        return parent_character_ids
+    return _valid_character_pair(
+        [str(item).strip() for item in list(request.selectedCharacterIds or []) if str(item).strip()],
+        available_characters,
+    )
+
+
+def _validated_hard_ad_id(value: str) -> str | None:
+    hard_ad_id = str(value or "").strip()
+    if not hard_ad_id:
+        return None
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise HTTPException(status_code=400, detail="Selected hard ad was not found.")
+    if not bool(hard_ad.get("enabled", True)):
+        raise HTTPException(status_code=400, detail="Selected hard ad is disabled.")
+    return hard_ad_id
 
 
 def _queue_job_payload(
@@ -1761,7 +2458,7 @@ def _queue_job_payload(
     video_style_id = request.videoStyleId
     if balanced_variation and variant_index % 2 == 0:
         if subtitle_position != "none":
-            subtitle_position = "center" if subtitle_position != "center" else "bottom"
+            subtitle_position = "safe" if subtitle_position != "safe" else "bottom"
         video_style_id = "comedy" if video_style_id != "comedy" else "educational"
     poster_seed = str(video.get("posterSeed") or base_source_id or job_id)
     if variant_count > 1:
@@ -1769,6 +2466,11 @@ def _queue_job_payload(
     output_label = f"{mode_label} · final render"
     if balanced_variation:
         output_label = f"{output_label} · visual mix {variant_index}"
+    selected_character_ids = (
+        _variant_selected_character_ids(request.selectedCharacterIds, variant_index)
+        if variant_count > 1
+        else request.selectedCharacterIds
+    )
     return {
         "id": job_id,
         "source_video_id": base_source_id if variant_count <= 1 else f"{base_source_id}_v{variant_index}",
@@ -1785,7 +2487,7 @@ def _queue_job_payload(
         "source_ref": str(video.get("sourceRef") or ""),
         "preview_url": str(video.get("previewUrl") or ""),
         "credits_cost": estimate_credits_for_video(video),
-        "selected_character_ids": json.dumps(request.selectedCharacterIds),
+        "selected_character_ids": json.dumps(selected_character_ids),
         "subtitle_template_id": request.subtitleTemplateId,
         "subtitle_position": subtitle_position,
         "resolution": "1080x1920",
@@ -1803,6 +2505,7 @@ def _queue_job_payload(
         "product_url": request.productUrl,
         "target_audience": request.targetAudience,
         "cta_text": request.ctaText,
+        "hard_ad_id": _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
     }
 
@@ -2027,6 +2730,35 @@ def download_job(job_id: str, download: int = Query(default=0)) -> FileResponse:
     return FileResponse(target, filename=filename)
 
 
+@app.get("/api/jobs/download-bundle")
+def download_jobs_bundle(
+    jobIds: str = Query(default=""),
+    label: str = Query(default="remix-project"),
+    mode: str = Query(default="full"),
+) -> StreamingResponse:
+    job_ids = _split_bundle_job_ids(jobIds)
+    normalized_mode = str(mode or "full").strip().lower()
+    if normalized_mode not in {"full", "finals"}:
+        raise HTTPException(status_code=400, detail="Bundle mode must be 'full' or 'finals'.")
+    rows = []
+    for item in job_ids:
+        row = get_job_row(item)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Job {item} was not found.")
+        rows.append(row)
+    bundle = _write_public_job_bundle(
+        rows,
+        label,
+        include_artifacts=normalized_mode == "full",
+        include_metadata=normalized_mode == "full",
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{bundle.name}"',
+        "Content-Length": str(bundle.stat().st_size),
+    }
+    return StreamingResponse(_stream_file_then_delete(bundle), media_type="application/zip", headers=headers)
+
+
 @app.post("/api/jobs/{job_id}/batch-variants")
 def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[str, Any]:
     row = get_job_row(job_id)
@@ -2070,24 +2802,9 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     count = max(1, min(100, int(request.count)))
     subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
     subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
-    requested_character_ids = [
-        str(item).strip()
-        for item in list(request.selectedCharacterIds or [])
-        if str(item).strip()
-    ]
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     available_characters = {item["id"]: item for item in _all_character_options()}
-    valid_character_ids = [
-        item
-        for item in requested_character_ids
-        if item in available_characters
-    ]
-    left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
-    right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
-    selected_character_ids_json = (
-        json.dumps(valid_character_ids)
-        if len(valid_character_ids) == 2 and left_count == 1 and right_count == 1
-        else str(row["selected_character_ids"] or "[]")
-    )
+    base_selected_character_ids = _batch_variant_base_character_ids(row, request, available_characters)
     created_ids: list[str] = []
     existing_variant_indexes: list[int] = []
     for existing in list_jobs():
@@ -2102,6 +2819,11 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     for i in range(count):
         variant_index = start_variant_index + i
         variant_id = f"{job_id}_v{variant_index}_{uuid.uuid4().hex[:6]}"
+        variant_character_ids = _variant_selected_character_ids(
+            base_selected_character_ids,
+            variant_index,
+            available_characters,
+        )
         now = now_iso()
         insert_job(
             {
@@ -2120,7 +2842,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "source_ref": row["source_ref"],
                 "preview_url": row["preview_url"],
                 "credits_cost": 0,
-                "selected_character_ids": selected_character_ids_json,
+                "selected_character_ids": json.dumps(variant_character_ids),
                 "subtitle_template_id": subtitle_template,
                 "subtitle_position": subtitle_position,
                 "resolution": str(row["resolution"] or "1080x1920"),
@@ -2139,6 +2861,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "target_audience": row["target_audience"] if "target_audience" in row.keys() else None,
                 "cta_text": row["cta_text"] if "cta_text" in row.keys() else None,
                 "editor_state_json": row["editor_state_json"] if "editor_state_json" in row.keys() else None,
+                "hard_ad_id": hard_ad_id,
                 "parent_job_id": job_id,
                 "variant_index": variant_index,
             }

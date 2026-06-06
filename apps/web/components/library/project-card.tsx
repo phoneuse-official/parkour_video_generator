@@ -1,5 +1,3 @@
-import { FileText, Layers, Play } from "lucide-react";
-import { userFacingActionForEngine } from "@/lib/projects/engineAdapters";
 import type { Project } from "@/lib/projects/types";
 
 const sourceLabels: Record<Project["sourceKind"], string> = {
@@ -44,30 +42,9 @@ export function ProjectCard({ project }: { project: Project }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Generate scripts
-          </button>
-          <button
-            type="button"
-            disabled
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
-          >
-            <Layers className="h-3.5 w-3.5" />
-            {userFacingActionForEngine(project.engine)}
-          </button>
-          <button
-            type="button"
-            disabled
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground"
-          >
-            <Play className="h-3.5 w-3.5" />
-            Render
-          </button>
+          <span className="inline-flex h-8 items-center justify-center rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground">
+            Actions coming soon
+          </span>
         </div>
       </div>
     </article>

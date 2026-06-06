@@ -36,6 +36,12 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def export_video_path(run_dir: Path, filename: str) -> Path:
+    export_dir = run_dir / "exports"
+    export_dir.mkdir(parents=True, exist_ok=True)
+    return export_dir / filename
+
+
 def run_step(name: str, cmd: list[str]) -> dict[str, object]:
     started = time.perf_counter()
     result = subprocess.run(cmd, capture_output=True, text=True)
@@ -348,13 +354,14 @@ def main() -> int:
     final_qa_v4_path = final_qa_v4_dir / f"{video_v4.stem}_full_video_final_qa.json"
     final_qa_v4_payload = read_json(final_qa_v4_path)
 
-    desktop_video = Path("/Users/jfg/Desktop") / f"{stem}_{tag}_auto_v4_precise.mp4"
-    shutil.copy2(video_v4, desktop_video)
+    exported_video = export_video_path(run_dir, f"{stem}_{tag}_auto_v4_precise.mp4")
+    shutil.copy2(video_v4, exported_video)
 
     report = {
         "original": str(original),
         "run_dir": str(run_dir),
-        "desktop_video": str(desktop_video),
+        "exported_video": str(exported_video),
+        "desktop_video": str(exported_video),
         "steps": steps,
         "durations": {step["name"]: step["seconds"] for step in steps},
         "total_seconds": round(sum(float(step["seconds"]) for step in steps), 3),

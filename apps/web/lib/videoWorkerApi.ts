@@ -1,4 +1,6 @@
-import type { VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
+import type { HardAd, VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
+
+import { workerProxyHeaders } from "@/lib/workerProxyAccess";
 
 const DIRECT_VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
@@ -20,6 +22,112 @@ function normalizePath(path: string): string {
 
 function appendDownloadQuery(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}download=1`;
+}
+
+async function readResponseBody(res: Response): Promise<unknown> {
+  const text = await res.text().catch(() => "");
+  if (!text) {
+    return {};
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+function responseErrorMessage(body: unknown, status: number, fallbackPrefix: string): string {
+  if (typeof body === "object" && body !== null) {
+    const record = body as Record<string, unknown>;
+    for (const key of ["detail", "error", "message"]) {
+      const value = record[key];
+      if (typeof value === "string" && value.trim()) {
+        return value;
+      }
+    }
+  }
+  if (typeof body === "string" && body.trim() && !body.trimStart().startsWith("<")) {
+    return body.trim();
+  }
+  return `${fallbackPrefix} with HTTP ${status}`;
+}
+
+class UploadRequestError extends Error {
+  status: number;
+  fallbackAllowed: boolean;
+
+  constructor(message: string, status: number, fallbackAllowed: boolean) {
+    super(message);
+    this.status = status;
+    this.fallbackAllowed = fallbackAllowed;
+  }
+}
+
+function hasReadableServerMessage(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) {
+    return false;
+  }
+  const record = body as Record<string, unknown>;
+  return ["error", "detail", "message"].some((key) => {
+    const value = record[key];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+}
+
+function allowsLocalUploadFallback(body: unknown, status: number, message: string): boolean {
+  if (status < 500 || hasReadableServerMessage(body)) {
+    return false;
+  }
+  return (
+    typeof body === "string" ||
+    message === "Internal Server Error" ||
+    message === `Upload failed with HTTP ${status}`
+  );
+}
+
+async function uploadFileTo(
+  path: string,
+  file: File,
+  headers?: HeadersInit,
+): Promise<unknown> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(path, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  const body = await readResponseBody(res);
+  if (!res.ok) {
+    const message = responseErrorMessage(body, res.status, "Upload failed");
+    throw new UploadRequestError(
+      message,
+      res.status,
+      allowsLocalUploadFallback(body, res.status, message),
+    );
+  }
+  return body;
+}
+
+async function uploadFormTo(
+  path: string,
+  form: FormData,
+  headers?: HeadersInit,
+): Promise<unknown> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  const body = await readResponseBody(res);
+  if (!res.ok) {
+    throw new UploadRequestError(
+      responseErrorMessage(body, res.status, "Upload failed"),
+      res.status,
+      allowsLocalUploadFallback(body, res.status, responseErrorMessage(body, res.status, "Upload failed")),
+    );
+  }
+  return body;
 }
 
 export function buildVideoWorkerUrl(
@@ -45,13 +153,25 @@ export function buildVideoWorkerUrl(
   return options.download ? appendDownloadQuery(url) : url;
 }
 
+export function buildBrowserVideoWorkerMediaUrl(path: string): string {
+  const value = path.trim();
+  if (!value || /^https?:\/\//i.test(value) || value.startsWith("data:")) {
+    return value;
+  }
+  if (value.startsWith("/api/")) {
+    return buildVideoWorkerUrl(value, { isBrowser: true });
+  }
+  return value;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = workerProxyHeaders(options?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const res = await fetch(buildVideoWorkerUrl(path), {
     ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options?.headers,
-    },
+    headers,
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -87,19 +207,18 @@ export const videoWorkerApi = {
       body: JSON.stringify({ value }),
     }),
   uploadVideo: async (file: File) => {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch(buildVideoWorkerUrl("/api/intake/upload"), {
-      method: "POST",
-      body: form,
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(
-        body.detail || body.error || body.message || `HTTP ${res.status}`,
+    try {
+      return await uploadFileTo(
+        buildVideoWorkerUrl("/api/intake/upload"),
+        file,
+        workerProxyHeaders(),
       );
+    } catch (error) {
+      if (!(error instanceof UploadRequestError) || !error.fallbackAllowed) {
+        throw error;
+      }
+      return uploadFileTo("/api/local-upload", file);
     }
-    return body as unknown;
   },
   createJobs: (payload: unknown) =>
     request<{ jobs: VideoJob[] }>("/api/jobs", {
@@ -118,8 +237,91 @@ export const videoWorkerApi = {
     request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
       method: "DELETE",
     }),
+  deleteJobs: async (jobIds: string[]) => {
+    type DeleteJobsResponse = {
+      ok: boolean;
+      deleted: string[];
+      skipped: Array<{ id: string; reason: string }>;
+      missing: string[];
+      jobs?: VideoJob[];
+    };
+
+    try {
+      return await request<DeleteJobsResponse>("/api/jobs/batch-delete", {
+        method: "POST",
+        body: JSON.stringify({ jobIds }),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/not found|method not allowed|HTTP 40[45]/i.test(message)) {
+        throw error;
+      }
+    }
+
+    const results = await Promise.allSettled(
+      jobIds.map(async (jobId) => {
+        await request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
+          method: "DELETE",
+        });
+        return jobId;
+      }),
+    );
+    return results.reduce<DeleteJobsResponse>(
+      (summary, result, index) => {
+        const jobId = jobIds[index];
+        if (result.status === "fulfilled") {
+          summary.deleted.push(result.value);
+        } else {
+          const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+          if (/job not found|not found|HTTP 404/i.test(reason)) {
+            summary.missing.push(jobId);
+          } else {
+            summary.skipped.push({ id: jobId, reason });
+          }
+        }
+        return summary;
+      },
+      { ok: true, deleted: [], skipped: [], missing: [] },
+    );
+  },
   getArtifacts: (jobId: string) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/artifacts`),
+  getHardAds: () => request<{ hardAds: HardAd[] }>("/api/hard-ads"),
+  uploadHardAd: async (
+    file: File,
+    metadata: { label: string; brand?: string; variant?: string },
+  ) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("label", metadata.label);
+    form.append("brand", metadata.brand || "");
+    form.append("variant", metadata.variant || "");
+    try {
+      return await uploadFormTo(
+        buildVideoWorkerUrl("/api/hard-ads/upload", { isBrowser: false }),
+        form,
+      ) as { ok: boolean; hardAd: HardAd; hardAds: HardAd[] };
+    } catch (error) {
+      if (error instanceof UploadRequestError && !error.fallbackAllowed) {
+        throw error;
+      }
+    }
+
+    return uploadFormTo(
+      buildVideoWorkerUrl("/api/hard-ads/upload"),
+      form,
+      workerProxyHeaders(),
+    ) as Promise<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>;
+  },
+  updateHardAd: (adId: string, patch: Partial<Pick<HardAd, "label" | "brand" | "variant" | "enabled">>) =>
+    request<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>(`/api/hard-ads/${encodeURIComponent(adId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteHardAd: (adId: string) =>
+    request<{ ok: boolean; hardAds: HardAd[] }>(`/api/hard-ads/${encodeURIComponent(adId)}`, {
+      method: "DELETE",
+    }),
   batchVariants: (jobId: string, payload: unknown) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/batch-variants`, {
       method: "POST",
@@ -136,4 +338,11 @@ export const videoWorkerApi = {
     buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
       download: true,
     }),
+  downloadJobBundle: (jobIds: string[], label: string) => {
+    const params = new URLSearchParams();
+    params.set("jobIds", jobIds.join(","));
+    params.set("label", label);
+    params.set("mode", "finals");
+    return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`);
+  },
 };

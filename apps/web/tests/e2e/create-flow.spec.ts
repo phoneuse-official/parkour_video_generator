@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("create page consolidates creation into script and remix tabs", async ({ page }) => {
   await page.goto("/create");
-  await expect(page.getByRole("tab", { name: /Script Video/i })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /Remix Video/i })).toBeVisible();
-  await expect(page.getByText("Start from")).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Script$/i })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Remix$/i })).toBeVisible();
+  await expect(page.getByText("Required input type")).toBeVisible();
   await expect(page.getByRole("radio", { name: /Topic/i })).toHaveCount(0);
   await expect(page.getByRole("radio").nth(0)).toHaveAccessibleName(/From URL/i);
   await expect(page.getByRole("radio", { name: /From URL/i })).toBeChecked();
@@ -16,9 +16,9 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByText("Manual script")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
-  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
   await expect(page.getByRole("button", { name: /Upload MP4/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Fetch/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Load URL/i })).toBeVisible();
 });
 
 test("create can prefill from an idea", async ({ page }) => {
@@ -31,7 +31,7 @@ test("create goes straight to variant generation without draft creation", async 
   await page.goto("/create");
   await page.getByRole("textbox", { name: /URL/i }).fill(`https://example.com/test-${Date.now()}`);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Generate variants/i })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Add source/i })).toBeEnabled();
 });
 
 test("generate variants rewrites ideas into Minecraft parkour scripts", async ({ page }) => {
@@ -143,7 +143,7 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   });
 
   await page.goto("/create?seed=idea&text=AI%20interview%20panic");
-  await page.getByText("Generate variants").click();
+  await page.getByRole("button", { name: /Add source/i }).click();
 
   await expect(page).toHaveURL(/\/studio/);
   await expect
@@ -158,7 +158,7 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
     /Stewie: Your fake reference check/,
   );
-  await expect(page.getByText("Blacklist proof loop")).toBeVisible();
+  await expect(page.getByText("Blacklist proof loop", { exact: true })).toBeVisible();
   await expect(page.getByText("Best script - no B-roll")).toHaveCount(0);
 });
 
@@ -166,13 +166,12 @@ test("remix URL intake can queue a worker job with default character tracks", as
   const preflightRequests: Array<Record<string, unknown>> = [];
   const jobRequests: Array<Record<string, unknown>> = [];
 
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -194,12 +193,11 @@ test("remix URL intake can queue a worker job with default character tracks", as
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
 
-  await page.route("**/api/intake", async (route) => {
+  await page.route("**/api/worker/intake", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -222,7 +220,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.route("**/api/remix/preflight", async (route) => {
+  await page.route("**/api/worker/remix/preflight", async (route) => {
     preflightRequests.push((await route.request().postDataJSON()) as Record<string, unknown>);
     await route.fulfill({
       contentType: "application/json",
@@ -242,7 +240,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.route("**/api/jobs", async (route) => {
+  await page.route("**/api/worker/jobs", async (route) => {
     const body = (await route.request().postDataJSON()) as Record<string, unknown>;
     jobRequests.push(body);
     await route.fulfill({
@@ -262,8 +260,6 @@ test("remix URL intake can queue a worker job with default character tracks", as
             sourceType: "video",
             sourceLabel: "Instagram video",
             sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
-            creditsCost: 22,
-            creditsRefunded: false,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -277,13 +273,15 @@ test("remix URL intake can queue a worker job with default character tracks", as
   });
 
   await page.goto("/create");
-  await page.getByRole("tab", { name: /Remix Video/i }).click();
-  await page.getByPlaceholder("Instagram URL or source URL").fill("https://www.instagram.com/p/DS-tWvXE8mn/");
-  await page.getByRole("button", { name: /^Fetch$/ }).click();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await page
+    .getByPlaceholder("Instagram reel, profile, or direct video URL")
+    .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
+  await page.getByRole("button", { name: /^Load URL$/ }).click();
 
   await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
   await page.getByLabel("Variants per source").fill("4");
-  await page.getByRole("button", { name: /Queue selected videos/i }).click();
+  await page.getByRole("button", { name: /Generate 4 remix videos/i }).click();
 
   await expect.poll(() => preflightRequests.length, { timeout: 5_000 }).toBe(1);
   await expect.poll(() => jobRequests.length, { timeout: 5_000 }).toBe(1);
@@ -294,12 +292,139 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await expect(page.getByText("QUEUED - Waiting for slot - 0%")).toBeVisible();
 });
 
-test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
-  await page.route("**/api/bootstrap", async (route) => {
+test("remix upload adds and selects a local source video", async ({ page }) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
+        jobs: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+      }),
+    });
+  });
+
+  await page.route("**/api/worker/intake/upload", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        inputType: "upload",
+        inputValue: "clip.mp4",
+        sourceVideos: [
+          {
+            id: "upload_video_test",
+            title: "Uploaded source",
+            caption: "Uploaded source",
+            sourceType: "upload",
+            sourceLabel: "Local file",
+            sourceRef: "upload:clip.mp4",
+            previewUrl: "/api/uploads/clip.mp4",
+            durationLabel: "00:12",
+            selected: true,
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await page.getByLabel("Upload MP4").setInputFiles({
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fake mp4 bytes"),
+  });
+
+  await expect(page.getByText("Uploaded 1 local video from clip.mp4.")).toBeVisible();
+  const sourceCard = page.locator("label").filter({ hasText: "Uploaded source" });
+  await expect(sourceCard).toBeVisible();
+  await expect(sourceCard.getByRole("checkbox")).toBeChecked();
+});
+
+test("remix upload shows readable text for non-JSON server failures", async ({ page }) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+      }),
+    });
+  });
+
+  await page.route("**/api/worker/intake/upload", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/html",
+      body: "<html>Internal Server Error</html>",
+    });
+  });
+  await page.route("**/api/local-upload", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/html",
+      body: "<html>Internal Server Error</html>",
+    });
+  });
+
+  await page.goto("/create");
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await page.getByLabel("Upload MP4").setInputFiles({
+    name: "clip.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fake mp4 bytes"),
+  });
+
+  await expect(page.getByLabel("Source-video remix").getByRole("alert")).toHaveText("Upload failed with HTTP 500");
+});
+
+test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
         jobs: [
           {
             id: "job_preview_test",
@@ -313,8 +438,6 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
             sourceType: "video",
             sourceLabel: "Uploaded file",
             sourceRef: "",
-            creditsCost: 22,
-            creditsRefunded: false,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -325,7 +448,6 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
             finalPath: "/tmp/job_preview_test.mp4",
           },
         ],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -347,13 +469,12 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
 
   await page.goto("/create");
-  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
   await page.getByRole("button", { name: /^Preview$/ }).click();
 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
@@ -364,13 +485,12 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
 test("remix preflight failure stops queueing before worker jobs are created", async ({ page }) => {
   let jobRequests = 0;
 
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -392,12 +512,11 @@ test("remix preflight failure stops queueing before worker jobs are created", as
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
 
-  await page.route("**/api/intake", async (route) => {
+  await page.route("**/api/worker/intake", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -416,7 +535,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.route("**/api/remix/preflight", async (route) => {
+  await page.route("**/api/worker/remix/preflight", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -435,7 +554,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.route("**/api/jobs", async (route) => {
+  await page.route("**/api/worker/jobs", async (route) => {
     jobRequests += 1;
     await route.fulfill({
       status: 500,
@@ -445,25 +564,27 @@ test("remix preflight failure stops queueing before worker jobs are created", as
   });
 
   await page.goto("/create");
-  await page.getByRole("tab", { name: /Remix Video/i }).click();
-  await page.getByPlaceholder("Instagram URL or source URL").fill("https://example.com/source.mp4");
-  await page.getByRole("button", { name: /^Fetch$/ }).click();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await page
+    .getByPlaceholder("Instagram reel, profile, or direct video URL")
+    .fill("https://example.com/source.mp4");
+  await page.getByRole("button", { name: /^Load URL$/ }).click();
   await expect(page.getByText("Uploaded source")).toBeVisible();
-  await page.getByRole("button", { name: /Queue selected videos/i }).click();
+  await page.getByRole("button", { name: /Generate 1 remix video/i }).click();
 
   await expect(page.getByText("Remix setup needs attention")).toBeVisible();
   await expect(
-    page.getByLabel("Remix Video").locator("li").filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
+    page.getByLabel("Source-video remix").locator("li").filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
   ).toBeVisible();
   expect(jobRequests).toBe(0);
 });
 
 test("remix failed jobs show readable recovery instead of raw traces", async ({ page }) => {
-  await page.route("**/api/bootstrap", async (route) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
-        user: { credits: 999 },
+        user: {},
         jobs: [
           {
             id: "job_failed_trace",
@@ -478,8 +599,6 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
               "Traceback FileNotFoundError: [Errno 2] No such file or directory: '/Users/me/parkourforge/services/video-worker/final_qa_v4/output.mp4'",
             sourceType: "video",
             sourceLabel: "Uploaded file",
-            creditsCost: 22,
-            creditsRefunded: true,
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
@@ -488,7 +607,6 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
             scriptInputMode: "remix",
           },
         ],
-        transactions: [],
         characters: [
           {
             id: "stewie_clean",
@@ -510,13 +628,12 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
           },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
-        creditPacks: [],
       }),
     });
   });
 
   await page.goto("/create");
-  await page.getByRole("tab", { name: /Remix Video/i }).click();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
 
   await expect(page.getByText("Missing worker artifact")).toBeVisible();
   await expect(page.getByText(/Retry this job/i)).toBeVisible();
