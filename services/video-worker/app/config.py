@@ -54,7 +54,7 @@ RUN_PROVEN_PIPELINE = PROVEN_ROUTE_ROOT / "run_proven_pipeline.py"
 PROVEN_PLANNER_TEMPERATURE = 0.3
 PROVEN_REVIEWER_TEMPERATURE = 0.0
 PROVEN_DIRECTOR_MODE = "dual"
-PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 4.0, 0.5, 8.0)
+PROVEN_DIRECTOR_SAMPLE_EVERY_SEC = _env_float("PROVEN_DIRECTOR_SAMPLE_EVERY_SEC", 1.0, 0.2, 1.0)
 PROVEN_DIRECTOR_CLIP_RADIUS_SEC = 0.9
 PROVEN_DIRECTOR_MAX_WORKERS = _env_int("PROVEN_DIRECTOR_MAX_WORKERS", 4, 1, 8)
 PROVEN_MAX_RISK_POINTS = _env_int("PROVEN_MAX_RISK_POINTS", 5, 0, 12)
@@ -195,6 +195,21 @@ SUBTITLE_TEMPLATES = [
         "id": "arc-blue",
         "name": "Arc Blue",
         "description": "Ice-blue subtitle variant.",
+    },
+    {
+        "id": "signal-yellow-boxed",
+        "name": "Signal Yellow Boxed",
+        "description": "Yellow subtitle with a translucent dark text box.",
+    },
+    {
+        "id": "studio-white-boxed",
+        "name": "Studio White Boxed",
+        "description": "White subtitle with a translucent dark text box.",
+    },
+    {
+        "id": "arc-blue-boxed",
+        "name": "Arc Blue Boxed",
+        "description": "Ice-blue subtitle with a translucent navy text box.",
     },
     {
         "id": "karaoke-yellow",

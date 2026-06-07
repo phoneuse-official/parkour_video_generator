@@ -107,6 +107,47 @@ class JobCreationTests(unittest.TestCase):
             ["stewie_nano", "peter_kled"],
         )
 
+    def test_variant_rotation_preserves_uploaded_stewie(self) -> None:
+        available = {
+            "brand_left": {"id": "brand_left", "slot": "left", "uploaded": True},
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "stewie_nano": {"id": "stewie_nano", "slot": "left"},
+            "peter_clean": {"id": "peter_clean", "slot": "right"},
+        }
+
+        self.assertEqual(
+            _variant_selected_character_ids(["brand_left", "peter_clean"], 3, available),
+            ["brand_left", "peter_clean"],
+        )
+
+    def test_same_settings_variants_still_get_visual_mix_label_and_pose_cycle(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="bottom",
+            variantCount=2,
+            variationStrategy="same-settings",
+            projectMode="growth",
+            videoStyleId="educational",
+            scriptInputMode="remix",
+        )
+        source = {
+            "id": "source_reel",
+            "title": "Uploaded source",
+            "sourceType": "upload",
+            "sourceLabel": "Local file",
+            "sourceRef": "/uploads/source.mp4",
+            "previewUrl": "/api/uploads/source.mp4",
+        }
+
+        second = _queue_job_payload(source, request, variant_index=2, variant_count=2)
+
+        self.assertIn("visual mix 2", second["output_label"])
+        self.assertEqual(json.loads(second["selected_character_ids"])[0], "stewie_nano")
+        self.assertEqual(second["subtitle_position"], "bottom")
+        self.assertEqual(second["video_style_id"], "educational")
+
     def test_batch_variants_prefer_parent_characters_over_request_picker(self) -> None:
         available = {
             "stewie_clean": {"id": "stewie_clean", "slot": "left"},

@@ -53,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     parser.add_argument("--director-mode", choices=("dual", "single"), default="dual")
     parser.add_argument("--planning-mode", choices=("segmented", "full"), default="segmented")
-    parser.add_argument("--sample-every-sec", type=float, default=2.0)
+    parser.add_argument("--sample-every-sec", type=float, default=1.0)
     parser.add_argument("--clip-radius-sec", type=float, default=0.9)
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--reviewer-max-points", type=int, default=0)
@@ -188,15 +188,7 @@ def frames_to_segments_payload(frame_plan: dict[str, object], duration_sec: floa
 
 def choose_effective_sample_every(duration: float, requested_sample_every_sec: float) -> float:
     sample_every_sec = max(0.1, float(requested_sample_every_sec))
-    if sample_every_sec > 1.0:
-        return round(sample_every_sec, 3)
-    if duration >= 90.0:
-        return 2.0
-    if duration >= 55.0:
-        return 1.75
-    if duration >= 40.0:
-        return 1.5
-    return round(sample_every_sec, 3)
+    return round(min(sample_every_sec, 1.0), 3)
 
 
 def chunk_sample_times(times: list[float], chunk_sec: float) -> list[list[float]]:
@@ -533,6 +525,20 @@ def row_has_reviewer_fallback(row: dict[str, object]) -> bool:
     return "reviewer fallback" in text
 
 
+def row_has_source_evidence(row: dict[str, object]) -> bool:
+    text = str(row.get("reason") or row.get("notes") or "").strip().lower()
+    evidence_phrases = (
+        "reviewer confirmed",
+        "correctly isolates",
+        "correctly identifies",
+        "source material panel at the top",
+        "source material panel is visible",
+        "source ui panel",
+        "real source material",
+    )
+    return any(phrase in text for phrase in evidence_phrases)
+
+
 def row_transition_risk(left: dict[str, object] | None, current: dict[str, object], right: dict[str, object] | None) -> float:
     score = 0.0
     current_action = str(current.get("action") or "full_green")
@@ -622,11 +628,13 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
         height = float(rect.get("h", 0.0))
         generic_reason = reason_is_suspiciously_generic(current)
         reviewer_fallback = row_has_reviewer_fallback(current)
+        source_evidence = row_has_source_evidence(current)
         isolated = left_action == "full_green" and right_action == "full_green"
-        transition_large_keep = width >= 0.8 and height >= 0.34 and (isolated or generic_reason)
-        weak_transition_keep = generic_reason and (isolated or left_action == "full_green" or right_action == "full_green")
+        isolated_tiny_keep = isolated and height <= 0.08
+        transition_large_keep = width >= 0.8 and height >= 0.34 and isolated and generic_reason and not source_evidence
+        weak_transition_keep = generic_reason and isolated and not source_evidence
         reviewer_fallback_keep = reviewer_fallback and width >= 0.8 and height >= 0.34
-        if not (transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
+        if not (isolated_tiny_keep or transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
             continue
         replacement = copy.deepcopy(pruned[index])
         replacement["action"] = "full_green"
@@ -647,7 +655,9 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
                     "h": round(height, 4),
                 },
                 "rule": (
-                    "reviewer_fallback_keep"
+                    "isolated_tiny_keep"
+                    if isolated_tiny_keep
+                    else "reviewer_fallback_keep"
                     if reviewer_fallback_keep
                     else ("isolated_large_keep" if transition_large_keep else "generic_transition_keep")
                 ),

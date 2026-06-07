@@ -13,11 +13,25 @@ from typing import Any
 from .ad_copy import build_soft_ad_seed
 from .config import JOBS_DIR, PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR, PROJECTX_ROOT, ROOT_DIR, SCRIPTS_DIR
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
+from .soft_ad_learning import load_approved_soft_ad_patterns
 
 
 PROJECTX_REFERENCE_BRIDGE = SCRIPTS_DIR / "projectx_reference_bridge.py"
 PROJECTX_RENDER_BRIDGE = SCRIPTS_DIR / "projectx_render_bridge.py"
 PROJECTX_UPLOADS_DIR = PROJECTX_ROOT / "runtime" / "uploads"
+
+
+def _soft_ad_ad_brief_for_row(row, *, topic: str = "") -> dict[str, Any]:
+    brief = {
+        "productName": str(row["product_name"] or ""),
+        "productSummary": str(row["product_summary"] or ""),
+        "productUrl": str(row["product_url"] or ""),
+        "targetAudience": str(row["target_audience"] or ""),
+        "ctaText": str(row["cta_text"] or ""),
+        "sourceTopic": topic or str(row["title"] or ""),
+    }
+    brief["referencePatterns"] = load_approved_soft_ad_patterns(brief)
+    return brief
 
 
 def _soft_ad_background_index_for_row(row) -> int:
@@ -722,13 +736,7 @@ def _auto_source_soft_ad_tail(
         for index in range(max(0, ad_indexes[0] - 3), min(len(scenes), ad_indexes[0] + 2))
         if str(scenes[index].get("line") or "").strip()
     )
-    ad_brief = {
-        "productName": str(row["product_name"] or ""),
-        "productSummary": str(row["product_summary"] or ""),
-        "productUrl": str(row["product_url"] or ""),
-        "targetAudience": str(row["target_audience"] or ""),
-        "ctaText": str(row["cta_text"] or ""),
-    }
+    ad_brief = _soft_ad_ad_brief_for_row(row, topic=topic)
     request_payload = {
         "topic": topic,
         "plan": tail_plan,
@@ -853,13 +861,7 @@ def _build_soft_ad_render_payload(*, row, editor_state: dict[str, Any]) -> dict[
         "plan": plan,
         "backgroundIndex": _soft_ad_background_index_for_row(row),
         "assets": assets,
-        "adBrief": {
-            "productName": str(row["product_name"] or ""),
-            "productSummary": str(row["product_summary"] or ""),
-            "productUrl": str(row["product_url"] or ""),
-            "targetAudience": str(row["target_audience"] or ""),
-            "ctaText": str(row["cta_text"] or ""),
-        },
+        "adBrief": _soft_ad_ad_brief_for_row(row),
         "sceneMedia": scene_media,
         "ttsSettings": {
             **dict(editor_state.get("ttsSettings") or {"speedMultiplier": 1.0}),
@@ -995,6 +997,8 @@ def build_reference_soft_ad_editor_state(*, row, extract_summary: dict[str, Any]
     original_path = str(extract_summary.get("original") or row["original_path"] or "")
     if not original_path:
         raise RuntimeError("Missing original path for soft ad reference build.")
+    ad_brief = _soft_ad_ad_brief_for_row(row)
+    reference_patterns = list(ad_brief.get("referencePatterns") or [])
     try:
         payload = _run_json_command(
             [
@@ -1024,6 +1028,8 @@ def build_reference_soft_ad_editor_state(*, row, extract_summary: dict[str, Any]
                 str(extract_summary.get("report") or ""),
                 "--precise-run-dir",
                 str(extract_summary.get("run_dir") or ""),
+                "--reference-patterns-json",
+                json.dumps(reference_patterns, ensure_ascii=False),
             ],
             cwd=ROOT_DIR,
         )
@@ -1040,6 +1046,8 @@ def build_reference_soft_ad_editor_state(*, row, extract_summary: dict[str, Any]
             for scene in list(plan.get("scenes") or [])
             if isinstance(scene, dict)
         ]
+        if reference_patterns:
+            plan["softAdReferencePatterns"] = reference_patterns
         assets = list(payload.get("importedAssets") or [])
         product_url = str(row["product_url"] or "").strip()
         if product_url:
@@ -1100,6 +1108,7 @@ def build_reference_soft_ad_editor_state(*, row, extract_summary: dict[str, Any]
             target_audience=str(row["target_audience"] or ""),
             cta_text=str(row["cta_text"] or ""),
             reference_title=str(row["title"] or ""),
+            reference_patterns=reference_patterns,
         )
         fallback["plan"] = _merge_reference_meta(
             dict(fallback.get("plan") or {}),
@@ -1114,6 +1123,8 @@ def build_reference_soft_ad_editor_state(*, row, extract_summary: dict[str, Any]
             for scene in list(fallback["plan"].get("scenes") or [])
             if isinstance(scene, dict)
         ]
+        if reference_patterns:
+            fallback["plan"]["softAdReferencePatterns"] = reference_patterns
         product_url = str(row["product_url"] or "").strip()
         if product_url:
             try:

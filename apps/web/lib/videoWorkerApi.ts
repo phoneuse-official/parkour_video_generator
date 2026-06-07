@@ -225,6 +225,49 @@ export const videoWorkerApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  createSoftAdLearningRun: (payload: unknown) =>
+    request<{ ok: boolean; report: unknown }>("/api/soft-ad-learning/runs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listSoftAdLearningReports: () =>
+    request<{ reports: unknown[] }>("/api/soft-ad-learning/reports"),
+  getSoftAdLearningReport: (runId: string) =>
+    request<{ report: unknown }>(
+      `/api/soft-ad-learning/reports/${encodeURIComponent(runId)}`,
+    ),
+  approveSoftAdPatterns: (runId: string, payload: unknown) =>
+    request<{ ok: boolean; approvedCount: number; library: unknown }>(
+      `/api/soft-ad-learning/reports/${encodeURIComponent(runId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  visualReviewSoftAdPatterns: (runId: string, payload: unknown) =>
+    request<{ ok: boolean; reviewedCount: number }>(
+      `/api/soft-ad-learning/reports/${encodeURIComponent(runId)}/visual-review`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  rejectSoftAdPatterns: (runId: string, payload: unknown) =>
+    request<{ ok: boolean; rejectedCount: number }>(
+      `/api/soft-ad-learning/reports/${encodeURIComponent(runId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+  listApprovedSoftAdPatterns: (options?: { includeRestricted?: boolean }) =>
+    request<{ patterns: unknown[] }>(
+      options?.includeRestricted
+        ? "/api/soft-ad-learning/patterns?includeRestricted=true"
+        : "/api/soft-ad-learning/patterns",
+    ),
+  listRestrictedSoftAdPatterns: () =>
+    request<{ patterns: unknown[] }>("/api/soft-ad-learning/patterns/restricted"),
   retryJob: (jobId: string) =>
     request<VideoJob>(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
       method: "POST",

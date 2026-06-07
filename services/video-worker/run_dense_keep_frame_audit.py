@@ -296,6 +296,60 @@ def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
     return merged
 
 
+def keep_intervals(rows: list[dict[str, object]], duration: float) -> list[tuple[float, float]]:
+    intervals: list[tuple[float, float]] = []
+    ordered = sorted(rows, key=lambda item: float(item.get("time_sec", 0.0)))
+    for index, row in enumerate(ordered):
+        if str(row.get("action") or "") != "keep_regions":
+            continue
+        start = round(float(row.get("time_sec", 0.0)), 3)
+        if index + 1 < len(ordered):
+            end = round(float(ordered[index + 1].get("time_sec", start)), 3)
+        else:
+            end = round(float(duration), 3)
+        if end - start > 1e-6:
+            intervals.append((start, end))
+    return intervals
+
+
+def add_keep_time(rows: list[dict[str, object]], sampled_times: set[float], target_time: float, duration: float) -> None:
+    target_time = round(max(0.0, min(float(duration), float(target_time))), 3)
+    action, _regions = resolve_action_at(rows, target_time)
+    if action == "keep_regions":
+        sampled_times.add(target_time)
+
+
+def sample_dense_keep_times(
+    rows: list[dict[str, object]],
+    duration: float,
+    sample_every_sec: float,
+    explicit_times: list[float] | None = None,
+) -> list[float]:
+    sampled_times: set[float] = set()
+    if explicit_times:
+        for target_time in explicit_times:
+            add_keep_time(rows, sampled_times, target_time, duration)
+        return sorted(sampled_times)
+
+    for row in rows:
+        if str(row.get("action") or "") == "keep_regions":
+            add_keep_time(rows, sampled_times, float(row["time_sec"]), duration)
+
+    for target_time in sample_times(duration, sample_every_sec):
+        add_keep_time(rows, sampled_times, target_time, duration)
+
+    for start, end in keep_intervals(rows, duration):
+        length = end - start
+        if length <= 1e-6:
+            continue
+        add_keep_time(rows, sampled_times, start, duration)
+        add_keep_time(rows, sampled_times, start + length / 2.0, duration)
+        add_keep_time(rows, sampled_times, end - min(0.5, length / 2.0), duration)
+        add_keep_time(rows, sampled_times, end - min(0.125, length / 4.0), duration)
+
+    return sorted(sampled_times)
+
+
 def main() -> int:
     args = parse_args()
     original = Path(args.original)
@@ -317,32 +371,18 @@ def main() -> int:
     models = model_sequence(args.model, args.fallback_models)
     learning_notes = build_learning_prompt_block(CASE_LEARNING_MEMORY)
 
-    sampled_times = set()
     explicit_times = [round(float(part.strip()), 3) for part in args.times.split(",") if part.strip()]
-    if explicit_times:
-        for target_time in explicit_times:
-            action, _regions = resolve_action_at(rows, target_time)
-            if action == "keep_regions":
-                sampled_times.add(target_time)
-    else:
-        for row in rows:
-            if str(row.get("action") or "") == "keep_regions":
-                sampled_times.add(round(float(row["time_sec"]), 3))
-        for target_time in sample_times(duration, args.sample_every_sec):
-            action, _regions = resolve_action_at(rows, target_time)
-            if action == "keep_regions":
-                sampled_times.add(round(target_time, 3))
-    times = sorted(sampled_times)
-    current_rows = {
-        target_time: {
+    times = sample_dense_keep_times(rows, duration, args.sample_every_sec, explicit_times or None)
+    current_rows = {}
+    for target_time in times:
+        action, regions = resolve_action_at(rows, target_time)
+        current_rows[target_time] = {
             "time_sec": target_time,
-            "action": resolve_action_at(rows, target_time)[0],
-            "regions_norm": resolve_action_at(rows, target_time)[1],
+            "action": action,
+            "regions_norm": regions,
             "confidence": 100.0,
             "notes": "dense audit target",
         }
-        for target_time in times
-    }
     current_rows = fill_missing_rows(times, current_rows)
 
     samples_dir = work_dir / f"{processed.stem}_dense_keep_samples"

@@ -37,6 +37,7 @@ PROVEN_LLM_ROUTE_MODELS = (
     "gemini-3-flash-preview",
     "gemini-3.1-flash-lite-preview",
 )
+SAFE_FRAME_END_PADDING_SEC = 0.12
 from .extraction_policy import must_cut_policy_block, preserve_policy_block
 
 
@@ -80,7 +81,7 @@ def model_sequence(primary_model: str, fallback_models: str) -> list[str]:
 
 
 def run_process(args: list[str]) -> str:
-    result = subprocess.run(args, capture_output=True, text=True)
+    result = subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout or f"Process failed: {args[0]}").strip())
     return result.stdout
@@ -112,8 +113,8 @@ def load_cached_json(path: Path, *, stage: str) -> dict[str, object] | None:
     if payload is None:
         return None
     if bool(payload.get("fallback")):
-        reason = str(payload.get("error") or payload.get("reason") or "unknown fallback").strip()
-        raise RuntimeError(f"cached {stage} fallback present at {path.name}: {reason}")
+        path.unlink(missing_ok=True)
+        return None
     return payload
 
 
@@ -345,6 +346,33 @@ def uses_openrouter_video_content(api_base: str | None = None) -> bool:
     return "openrouter.ai" in base
 
 
+def normalize_vectorengine_base(api_base: str) -> str:
+    base = str(api_base or "").strip().rstrip("/")
+    if not base:
+        return VECTORENGINE_BASE_URL
+    if "vectorengine.ai" not in base.lower():
+        return base
+    if "api.vectorengine.ai" in base.lower():
+        return base
+    return base.replace("://vectorengine.ai", "://api.vectorengine.ai")
+
+
+def provider_model_sequence(api_base: str, primary_model: str) -> list[str]:
+    primary = str(primary_model or "").strip()
+    if "vectorengine.ai" not in str(api_base or "").lower():
+        return model_sequence(primary, "")
+    fallbacks = (
+        ["gemini-2.5-flash-all", "gemini-2.5-pro-all"]
+        if "flash" in primary
+        else ["gemini-2.5-pro-all", "gemini-2.5-flash-all"]
+    )
+    ordered: list[str] = []
+    for name in [primary, *fallbacks]:
+        if name and name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
 def video_content(path: Path, api_base: str | None = None) -> dict[str, object]:
     mime = "video/mp4"
     encoded = base64.b64encode(path.read_bytes()).decode("ascii")
@@ -388,11 +416,22 @@ def chat_completion(
     provider_order: list[str] | tuple[str, ...] | None = None,
 ) -> str:
     errors: list[str] = []
-    comfly_key = os.getenv("COMFLY_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "comfly_api_key.txt")
-    vector_key = os.getenv("VECTORENGINE_API_KEY") or read_secret_file(PROJECTX_RUNTIME_DIR / "vectorengine_api_key.txt")
+    env_values = read_env_file(ENV_FILE)
+    openai_base = os.getenv("OPENAI_BASE_URL") or env_values.get("OPENAI_BASE_URL", "")
+    openai_key = os.getenv("OPENAI_API_KEY") or env_values.get("OPENAI_API_KEY", "")
+    openai_vectorengine_route = "vectorengine.ai" in str(openai_base or "").lower() and bool(openai_key)
+    comfly_key = os.getenv("COMFLY_API_KEY") or env_values.get("COMFLY_API_KEY", "") or read_secret_file(PROJECTX_RUNTIME_DIR / "comfly_api_key.txt")
+    vector_key = (
+        openai_key
+        if openai_vectorengine_route
+        else os.getenv("VECTORENGINE_API_KEY") or env_values.get("VECTORENGINE_API_KEY", "") or read_secret_file(PROJECTX_RUNTIME_DIR / "vectorengine_api_key.txt")
+    )
+    vector_base = normalize_vectorengine_base(openai_base) if openai_vectorengine_route else VECTORENGINE_BASE_URL
+    heytoken_base = os.getenv("HEYTOKEN_API_BASE") or env_values.get("HEYTOKEN_API_BASE", "") or api_base
+    heytoken_key = os.getenv("HEYTOKEN_API_KEY") or env_values.get("HEYTOKEN_API_KEY", "") or api_key
     route_by_name: dict[str, tuple[str, str, str]] = {
-        "heytoken": ("heytoken", api_base, api_key),
-        "vectorengine": ("vectorengine", VECTORENGINE_BASE_URL, vector_key),
+        "heytoken": ("heytoken", heytoken_base, heytoken_key),
+        "vectorengine": ("vectorengine", vector_base, vector_key),
         "comfly": ("comfly", COMFLY_BASE_URL, comfly_key),
     }
     requested_models: list[str] = []
@@ -407,7 +446,9 @@ def chat_completion(
         if provider in route_by_name
     )
     for model in requested_models:
-        if explicit_provider_order:
+        if openai_vectorengine_route:
+            model_provider_order = ("vectorengine", *[item for item in (explicit_provider_order or ("heytoken", "comfly")) if item != "vectorengine"])
+        elif explicit_provider_order:
             model_provider_order = explicit_provider_order
         elif model == "gemini-3.1-pro-preview":
             model_provider_order = ("heytoken", "comfly", "vectorengine")
@@ -475,10 +516,39 @@ def chat_completion(
     raise RuntimeError("chat_completion failed across models: " + " | ".join(errors))
 
 
-def video_duration(path: Path) -> float:
-    cap = cv2.VideoCapture(str(path))
+def _parse_frame_rate(value: object) -> float:
+    text = str(value or "").strip()
+    if not text or text == "0/0":
+        return 0.0
+    if "/" not in text:
+        try:
+            return float(text)
+        except ValueError:
+            return 0.0
+    numerator, denominator = text.split("/", 1)
+    try:
+        denominator_float = float(denominator)
+        if denominator_float == 0.0:
+            return 0.0
+        return float(numerator) / denominator_float
+    except ValueError:
+        return 0.0
+
+
+def _float_or_zero(value: object) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _opencv_video_metadata(path: Path) -> tuple[float, int, int, float]:
+    video_capture = getattr(cv2, "VideoCapture", None)
+    if video_capture is None:
+        return 0.0, 0, 0, 0.0
+    cap = video_capture(str(path))
     if not cap.isOpened():
-        raise RuntimeError(f"Unable to open video: {path}")
+        return 0.0, 0, 0, 0.0
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     frame_count = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
@@ -488,12 +558,60 @@ def video_duration(path: Path) -> float:
     return duration, width, height, fps
 
 
+def _ffprobe_video_metadata(path: Path) -> tuple[float, int, int, float]:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_entries",
+            "format=duration:stream=codec_type,width,height,duration,avg_frame_rate,r_frame_rate",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        check=True,
+    )
+    payload = json.loads(result.stdout or "{}")
+    video_stream = next(
+        (stream for stream in payload.get("streams", []) if stream.get("codec_type") == "video"),
+        {},
+    )
+    duration = _float_or_zero(video_stream.get("duration")) or _float_or_zero(
+        (payload.get("format") or {}).get("duration")
+    )
+    width = int(_float_or_zero(video_stream.get("width")))
+    height = int(_float_or_zero(video_stream.get("height")))
+    fps = _parse_frame_rate(video_stream.get("avg_frame_rate")) or _parse_frame_rate(
+        video_stream.get("r_frame_rate")
+    )
+    return duration, width, height, fps
+
+
+def video_duration(path: Path) -> tuple[float, int, int, float]:
+    cv_duration, cv_width, cv_height, cv_fps = _opencv_video_metadata(path)
+    try:
+        probe_duration, probe_width, probe_height, probe_fps = _ffprobe_video_metadata(path)
+    except Exception:
+        probe_duration, probe_width, probe_height, probe_fps = 0.0, 0, 0, 0.0
+    duration = probe_duration or cv_duration
+    width = probe_width or cv_width
+    height = probe_height or cv_height
+    fps = probe_fps or cv_fps or 30.0
+    if duration <= 0.0 and width <= 0 and height <= 0:
+        raise RuntimeError(f"Unable to open video: {path}")
+    return duration, width, height, fps
+
+
 def sample_times(duration: float, step: float) -> list[float]:
     if duration <= 0:
         return [0.0]
     count = max(1, int(math.floor(duration / step)) + 1)
     times = [round(i * step, 3) for i in range(count)]
-    safe_end = max(0.0, duration - 0.04)
+    safe_end = max(0.0, duration - SAFE_FRAME_END_PADDING_SEC)
     if safe_end - times[-1] > step * 0.45:
         times.append(round(safe_end, 3))
     return [round(min(t, safe_end), 3) for t in times]
@@ -537,19 +655,14 @@ def extract_clip(source: Path, output: Path, start: float, end: float, scale_wid
     )
 
 
-def extract_frame_image(source: Path, output: Path, target_time: float, scale_width: int = 720) -> None:
-    # Decode via ffmpeg, not cv2.VideoCapture: OpenCV's bundled decoder cannot read
-    # MJPEG/HEVC sources (opens the container but read() returns no frame), which
-    # silently aborted the whole pipeline at the first frame grab.
-    output.parent.mkdir(parents=True, exist_ok=True)
-    target = max(0.0, target_time)
+def _extract_frame_image_once(source: Path, output: Path, target_time: float, scale_width: int) -> None:
     vf = f"scale='min({scale_width},iw)':-2" if scale_width > 0 else "scale=iw:-2"
     run_process(
         [
             "ffmpeg",
             "-y",
             "-ss",
-            f"{target:.3f}",
+            f"{target_time:.3f}",
             "-i",
             str(source),
             "-frames:v",
@@ -559,8 +672,40 @@ def extract_frame_image(source: Path, output: Path, target_time: float, scale_wi
             str(output),
         ]
     )
+
+
+def _safe_frame_time(source: Path, target_time: float) -> float:
+    duration, _width, _height, fps = video_duration(source)
+    frame_padding = 2.0 / fps if fps > 0 else SAFE_FRAME_END_PADDING_SEC
+    end_padding = max(SAFE_FRAME_END_PADDING_SEC, min(0.5, frame_padding))
+    return round(max(0.0, min(max(0.0, target_time), max(0.0, duration - end_padding))), 3)
+
+
+def extract_frame_image(source: Path, output: Path, target_time: float, scale_width: int = 720) -> None:
+    # Decode via ffmpeg, not cv2.VideoCapture: OpenCV's bundled decoder cannot read
+    # MJPEG/HEVC sources (opens the container but read() returns no frame), which
+    # silently aborted the whole pipeline at the first frame grab.
+    output.parent.mkdir(parents=True, exist_ok=True)
+    target = max(0.0, target_time)
+    last_error: Exception | None = None
+    try:
+        _extract_frame_image_once(source, output, target, scale_width)
+    except Exception as exc:
+        last_error = exc
+    if output.exists() and output.stat().st_size > 0:
+        return
+    try:
+        fallback_target = _safe_frame_time(source, target)
+    except Exception:
+        fallback_target = target
+    if fallback_target < target - 0.001:
+        output.unlink(missing_ok=True)
+        try:
+            _extract_frame_image_once(source, output, fallback_target, scale_width)
+        except Exception as exc:
+            last_error = exc
     if not output.exists() or output.stat().st_size == 0:
-        raise RuntimeError(f"Unable to extract frame at {target_time:.2f}s from {source}")
+        raise RuntimeError(f"Unable to extract frame at {target_time:.2f}s from {source}") from last_error
 
 
 def bbox_to_pixels(bbox: dict[str, float], width: int, height: int) -> tuple[int, int, int, int]:

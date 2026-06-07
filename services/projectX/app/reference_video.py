@@ -1568,6 +1568,29 @@ def _build_soft_ad_tail(scenes: list[dict[str, Any]], ad_brief: dict[str, Any], 
             bridge_payload["generationLog"] = generation_log
         return next_scenes, bridge_payload
 
+    def _reference_patterns_block() -> str:
+        patterns = [dict(item) for item in list((ad_brief or {}).get("referencePatterns") or []) if isinstance(item, dict)]
+        if not patterns:
+            return "No approved soft-ad reference patterns are available yet."
+        lines: list[str] = []
+        for idx, pattern in enumerate(patterns[:5], start=1):
+            lines.append(
+                "\n".join(
+                    [
+                        f"{idx}. {str(pattern.get('contentTopic') or pattern.get('id') or '').strip()}",
+                        f"   Integration: {str(pattern.get('adIntegrationType') or '').strip()} / {str(pattern.get('adRevealTiming') or '').strip()}",
+                        f"   Audience pain: {str(pattern.get('audiencePain') or '').strip()}",
+                        f"   Product role: {str(pattern.get('productRole') or '').strip()}",
+                        f"   Pre-ad context: {str(pattern.get('preAdContext') or '').strip() or 'unclear'}",
+                        f"   Ad moment: {str(pattern.get('adMoment') or '').strip() or 'unclear'}",
+                        f"   Post-ad continuation: {str(pattern.get('postAdContinuation') or '').strip() or 'unclear'}",
+                        f"   Visual strategy: {str(pattern.get('visualStrategy') or '').strip()}",
+                        f"   CTA style: {str(pattern.get('ctaStyle') or '').strip()}",
+                    ]
+                )
+            )
+        return "\n".join(lines)
+
     def _build_generation_prompt(review_feedback: str = "") -> str:
         feedback_block = f"\nPrevious reviewer feedback to fix:\n{review_feedback.strip()}\n" if review_feedback.strip() else ""
         return f"""
@@ -1586,6 +1609,7 @@ Rules:
 - Do not turn the middle scenes into flat feature bullets or brochure copy.
 - The final inserted scene must clearly deliver the light CTA.
 - Treat the summary and website context as research notes, not final copy.
+- Treat approved reference patterns as strategy examples only. Do not copy their lines; copy the way they preserve content value before the product appears.
 - Do not copy the product summary wording verbatim into the dialogue.
 - Do not split sentences awkwardly.
 - Do not create a disconnected punchline just to force the ad in.
@@ -1602,6 +1626,8 @@ Target audience: {str((ad_brief or {}).get("targetAudience") or "")}
 CTA: {str((ad_brief or {}).get("ctaText") or "")}
 Website product context:
 {_product_site_context(ad_brief) or "No website context available."}
+Approved soft-ad reference patterns:
+{_reference_patterns_block()}
 Selected insertion metadata:
 {json.dumps(insertion_meta, ensure_ascii=False, indent=2)}
 Nearby original scenes around the insertion point:

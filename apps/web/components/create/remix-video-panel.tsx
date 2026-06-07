@@ -531,6 +531,8 @@ export function RemixVideoPanel() {
     setSubtitlePosition,
     projectMode,
     setProjectMode,
+    adBrief,
+    setAdBrief,
     hardAds,
   } = useAppStore();
   const [sourceUrl, setSourceUrl] = useState("");
@@ -575,7 +577,14 @@ export function RemixVideoPanel() {
   const selectedPeterCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? "";
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
-  const canQueue = selectedSourceCount > 0 && Boolean(selectedLeftCharacterId && selectedPeterCharacterId) && busy === null;
+  const softAdBriefReady =
+    projectMode !== "ad" ||
+    Boolean(adBrief.productName.trim() && (adBrief.productSummary.trim() || adBrief.productUrl.trim()));
+  const canQueue =
+    selectedSourceCount > 0 &&
+    Boolean(selectedLeftCharacterId && selectedPeterCharacterId) &&
+    softAdBriefReady &&
+    busy === null;
   const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
@@ -783,6 +792,11 @@ export function RemixVideoPanel() {
         projectMode,
         videoStyleId: "educational",
         scriptInputMode: "remix",
+        productName: adBrief.productName.trim(),
+        productSummary: adBrief.productSummary.trim(),
+        productUrl: adBrief.productUrl.trim(),
+        targetAudience: adBrief.targetAudience.trim(),
+        ctaText: adBrief.ctaText.trim(),
         variantCount,
         variationStrategy,
         hardAdId,
@@ -1122,6 +1136,76 @@ export function RemixVideoPanel() {
                   </div>
                 </div>
 
+                {projectMode === "ad" && (
+                  <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
+                    <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                      Product brief
+                    </div>
+                    <div className="grid gap-3 rounded-lg border border-border bg-background p-3 sm:grid-cols-2">
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                          Product name
+                        </span>
+                        <input
+                          value={adBrief.productName}
+                          onChange={(event) => setAdBrief({ productName: event.target.value })}
+                          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                          placeholder="InterviewCoder"
+                        />
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                          Product URL
+                        </span>
+                        <input
+                          value={adBrief.productUrl}
+                          onChange={(event) => setAdBrief({ productUrl: event.target.value })}
+                          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                          placeholder="https://..."
+                        />
+                      </label>
+                      <label className="block text-sm sm:col-span-2">
+                        <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                          Product summary
+                        </span>
+                        <textarea
+                          value={adBrief.productSummary}
+                          onChange={(event) => setAdBrief({ productSummary: event.target.value })}
+                          className="min-h-20 w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                          placeholder="What the product helps with, in one practical sentence."
+                        />
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                          Target audience
+                        </span>
+                        <input
+                          value={adBrief.targetAudience}
+                          onChange={(event) => setAdBrief({ targetAudience: event.target.value })}
+                          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                          placeholder="Software engineers preparing interviews"
+                        />
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                          CTA
+                        </span>
+                        <input
+                          value={adBrief.ctaText}
+                          onChange={(event) => setAdBrief({ ctaText: event.target.value })}
+                          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                          placeholder="Comment VC and I will send you the link."
+                        />
+                      </label>
+                    </div>
+                    {!softAdBriefReady && (
+                      <div className="mt-2 text-xs font-medium text-amber-300">
+                        Product name plus a summary or URL are required.
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                     Variant mix
@@ -1129,7 +1213,7 @@ export function RemixVideoPanel() {
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       ["balanced", "Balanced"],
-                      ["same-settings", "Same settings"],
+                      ["same-settings", "Same source settings"],
                     ].map(([id, label]) => (
                       <button
                         key={id}

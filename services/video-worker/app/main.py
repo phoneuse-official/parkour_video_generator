@@ -81,7 +81,20 @@ from .media_library import ensure_media_library, list_media_library_assets, medi
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
 from .soft_ad_bridge import auto_source_soft_ad_editor_state, build_reference_soft_ad_editor_state, preflight_soft_ad_editor_state, render_soft_ad_scene_preview, render_soft_ad_tail_preview
+from .soft_ad_learning import (
+    SOFT_AD_LEARNING_DIR,
+    _resolve_report_path,
+    apply_soft_ad_visual_reviews,
+    approve_soft_ad_patterns,
+    list_approved_soft_ad_patterns,
+    list_restricted_soft_ad_patterns,
+    list_soft_ad_learning_reports,
+    reject_soft_ad_patterns,
+    run_soft_ad_learning_task,
+)
+from .storage_cleanup import cleanup_after_job_completed, cleanup_runtime_storage, remove_job_storage
 from .url_safety import PublicUrlError, validate_public_http_url
+from .variant_visual_profile import build_variant_visual_profile, select_variant_character_ids
 
 
 PROJECT_MODES = [
@@ -239,6 +252,49 @@ class WorkerFailRequest(BaseModel):
     workerId: str
     phase: str = "Worker failed"
     error: str
+
+
+class StorageCleanupRequest(BaseModel):
+    dryRun: bool = False
+    cleanCompleted: bool = True
+    cleanOrphans: bool = True
+    ignoreRootGrace: bool = True
+
+
+class SoftAdLearningRequest(BaseModel):
+    platform: str = "instagram"
+    seedAccounts: list[str] = Field(default_factory=list)
+    seedUrls: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    sellerProductsByAccount: dict[str, str] = Field(default_factory=dict)
+    inputRecords: list[dict[str, Any]] = Field(default_factory=list)
+    inputJsonPaths: list[str] = Field(default_factory=list)
+    maxCandidatesPerRun: int = 30
+    maxDownloadsPerRun: int = 10
+    maxKeywordSearchPages: int = 1
+    minPrimaryMetric: int = 30_000
+    approvalRequired: bool = True
+    downloadVideos: bool = True
+    keepVideos: bool = False
+    allowNetwork: bool = True
+
+
+class SoftAdPatternReviewRequest(BaseModel):
+    patternIds: list[str] = Field(default_factory=list)
+    approveAll: bool = False
+    force: bool = False
+
+
+class SoftAdVisualReviewItem(BaseModel):
+    patternId: str
+    visualReviewStatus: str = "reviewed"
+    notes: str = ""
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    updates: dict[str, Any] = Field(default_factory=dict)
+
+
+class SoftAdVisualReviewRequest(BaseModel):
+    reviews: list[SoftAdVisualReviewItem] = Field(default_factory=list)
 
 
 VOICE_PROFILE_IDS = {
@@ -892,12 +948,14 @@ def startup() -> None:
     MEDIA_LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
     HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
     CHARACTER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    SOFT_AD_LEARNING_DIR.mkdir(parents=True, exist_ok=True)
     ensure_media_library()
     ensure_hard_ads()
     from .config import PAGE_CAPTURES_DIR, PAGE_CLIPS_DIR
 
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
     PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    cleanup_runtime_storage(dry_run=False, clean_completed=True, clean_orphans=True, ignore_root_grace=False)
     if str(os.getenv("CODEX_DISABLE_LOCAL_WORKERS", "")).strip().lower() not in {"1", "true", "yes", "on"}:
         start_worker()
 
@@ -968,6 +1026,11 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
     valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
     backgrounds = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
+    wants_soft_ad = str(request.projectMode or "growth") == "ad"
+    has_soft_ad_brief = bool(
+        request.productName.strip()
+        and (request.productSummary.strip() or request.productUrl.strip())
+    )
 
     checks = [
         _preflight_check(
@@ -985,6 +1048,15 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             "One left character track and one Peter appearance are selected."
             if valid_character_pair
             else "Select one left character track and one Peter appearance.",
+        ),
+        _preflight_check(
+            "soft-ad-brief",
+            "Soft Ad brief",
+            (not wants_soft_ad) or has_soft_ad_brief,
+            wants_soft_ad,
+            "Product name plus a summary or product URL are set."
+            if (not wants_soft_ad) or has_soft_ad_brief
+            else "Add a product name and either a product summary or product URL before queueing Soft Ad.",
         ),
         _preflight_check(
             "variant-count",
@@ -1272,6 +1344,7 @@ def worker_job_complete(
             "error_message": None,
         },
     )
+    cleanup_after_job_completed(job_id)
     return {"ok": True, "job": row_to_job(get_job_row(job_id))}
 
 
@@ -1325,6 +1398,84 @@ def bootstrap() -> dict[str, Any]:
         "mediaLibrary": list_media_library_assets(),
         "hardAds": list_hard_ads(),
     }
+
+
+@app.post("/api/soft-ad-learning/runs")
+def create_soft_ad_learning_run(request: SoftAdLearningRequest) -> dict[str, Any]:
+    try:
+        report = run_soft_ad_learning_task(request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc).strip() or "Soft-ad learning failed.") from exc
+    return {"ok": True, "report": report}
+
+
+@app.get("/api/soft-ad-learning/reports")
+def soft_ad_learning_reports() -> dict[str, Any]:
+    return {"reports": list_soft_ad_learning_reports()}
+
+
+@app.get("/api/soft-ad-learning/reports/{run_id}")
+def soft_ad_learning_report(run_id: str) -> dict[str, Any]:
+    try:
+        report_path = _resolve_report_path(run_id)
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"report": payload}
+
+
+@app.post("/api/soft-ad-learning/reports/{run_id}/approve")
+def approve_soft_ad_learning_patterns(run_id: str, request: SoftAdPatternReviewRequest) -> dict[str, Any]:
+    try:
+        return approve_soft_ad_patterns(
+            report_id_or_path=run_id,
+            pattern_ids=request.patternIds,
+            approve_all=request.approveAll,
+            force=request.force,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/soft-ad-learning/reports/{run_id}/visual-review")
+def visual_review_soft_ad_learning_patterns(run_id: str, request: SoftAdVisualReviewRequest) -> dict[str, Any]:
+    if not request.reviews:
+        raise HTTPException(status_code=400, detail="Submit at least one visual review.")
+    try:
+        return apply_soft_ad_visual_reviews(
+            report_id_or_path=run_id,
+            reviews=[item.model_dump() for item in request.reviews],
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/soft-ad-learning/reports/{run_id}/reject")
+def reject_soft_ad_learning_patterns(run_id: str, request: SoftAdPatternReviewRequest) -> dict[str, Any]:
+    if not request.patternIds:
+        raise HTTPException(status_code=400, detail="Select at least one pattern to reject.")
+    try:
+        return reject_soft_ad_patterns(report_id_or_path=run_id, pattern_ids=request.patternIds)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/soft-ad-learning/patterns")
+def approved_soft_ad_learning_patterns(includeRestricted: bool = Query(False)) -> dict[str, Any]:
+    return {"patterns": list_approved_soft_ad_patterns(include_restricted=includeRestricted)}
+
+
+@app.get("/api/soft-ad-learning/patterns/restricted")
+def restricted_soft_ad_learning_patterns() -> dict[str, Any]:
+    return {"patterns": list_restricted_soft_ad_patterns()}
 
 
 @app.get("/api/hard-ads")
@@ -2069,7 +2220,13 @@ def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
     label = _safe_slug(str(hard_ad.get("label") or hard_ad_id), "hard-ad")
     update_job(job_id, {"phase": "Appending Hard Ad", "progress": 99})
     output_path = final_path.parent / f"{final_path.stem}_hard_ad_{label}.mp4"
-    return append_hard_ad_to_video(main_video=final_path, ad=hard_ad, output_path=output_path)
+    variant_profile = build_variant_visual_profile(
+        job_id=job_id,
+        parent_job_id=str(row["parent_job_id"] if "parent_job_id" in row.keys() and row["parent_job_id"] else ""),
+        variant_index=int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] else 0),
+        subtitle_template_id=str(row["subtitle_template_id"] if "subtitle_template_id" in row.keys() and row["subtitle_template_id"] else "signal-yellow"),
+    )
+    return append_hard_ad_to_video(main_video=final_path, ad=hard_ad, output_path=output_path, variant_profile=variant_profile)
 
 
 def _record_worker_heartbeat(payload: WorkerHeartbeatRequest) -> None:
@@ -2370,22 +2527,7 @@ def _variant_selected_character_ids(
     available_characters: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     available = available_characters or {str(item["id"]): item for item in _all_character_options()}
-    selected = [str(item).strip() for item in list(selected_character_ids or []) if str(item).strip()]
-    left_options = [str(item_id) for item_id, item in available.items() if item.get("slot") == "left"]
-    right_options = [str(item_id) for item_id, item in available.items() if item.get("slot") == "right"]
-    selected_left = next((item for item in selected if item in available and available[item].get("slot") == "left"), "")
-    selected_right = next((item for item in selected if item in available and available[item].get("slot") == "right"), "")
-    if not selected_left and left_options:
-        selected_left = left_options[0]
-    if not selected_right and right_options:
-        selected_right = right_options[0]
-    if selected_left and left_options:
-        try:
-            start_index = left_options.index(selected_left)
-        except ValueError:
-            start_index = 0
-        selected_left = left_options[(start_index + max(0, int(variant_index) - 1)) % len(left_options)]
-    return [item for item in (selected_left, selected_right) if item]
+    return select_variant_character_ids(selected_character_ids, variant_index, available)
 
 
 def _valid_character_pair(
@@ -2464,7 +2606,7 @@ def _queue_job_payload(
     if variant_count > 1:
         poster_seed = f"{poster_seed}:variant:{variant_index}:{job_id}"
     output_label = f"{mode_label} · final render"
-    if balanced_variation:
+    if variant_count > 1:
         output_label = f"{output_label} · visual mix {variant_index}"
     selected_character_ids = (
         _variant_selected_character_ids(request.selectedCharacterIds, variant_index)
@@ -2637,8 +2779,19 @@ def remove_job(job_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Job not found.")
     if row["status"] == "PROCESSING":
         raise HTTPException(status_code=400, detail="Stop the job before removing it.")
+    storage = remove_job_storage(row)
     delete_job(job_id)
-    return {"ok": True}
+    return {"ok": True, "storage": storage}
+
+
+@app.post("/api/storage/cleanup")
+def cleanup_storage(request: StorageCleanupRequest) -> dict[str, Any]:
+    return cleanup_runtime_storage(
+        dry_run=bool(request.dryRun),
+        clean_completed=bool(request.cleanCompleted),
+        clean_orphans=bool(request.cleanOrphans),
+        ignore_root_grace=bool(request.ignoreRootGrace),
+    )
 
 
 @app.post("/api/wallet/top-up")

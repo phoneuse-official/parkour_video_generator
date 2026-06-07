@@ -49,6 +49,10 @@ class FullVideoPlanOnceTests(unittest.TestCase):
         self.assertEqual(planner.choose_effective_sample_every(52.0, 1.0), 1.0)
         self.assertEqual(planner.choose_effective_sample_every(52.0, 0.75), 0.75)
 
+    def test_sample_cadence_caps_coarse_requests(self) -> None:
+        self.assertEqual(planner.choose_effective_sample_every(69.567, 4.0), 1.0)
+        self.assertEqual(planner.choose_effective_sample_every(69.567, 0.5), 0.5)
+
     def test_conservative_prune_keeps_reviewer_approved_material(self) -> None:
         rows = [
             full_green(0.0),
