@@ -91,6 +91,7 @@ def build_soft_ad_seed(
     target_audience: str,
     cta_text: str,
     reference_title: str,
+    reference_patterns: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     product_name = clean_soft_ad_text(product_name)
     product_summary = clean_soft_ad_text(product_summary)
@@ -103,6 +104,11 @@ def build_soft_ad_seed(
     edit_notes = _soft_ad_edit_notes(product_name, keyword)
     audience_hint = f" for {target_audience}" if target_audience else ""
     product_anchor = product_name or "this product"
+    reference_patterns = [dict(item) for item in (reference_patterns or []) if isinstance(item, dict)]
+    pattern = reference_patterns[0] if reference_patterns else {}
+    pattern_pain = clean_soft_ad_text(str(pattern.get("audiencePain") or ""))
+    pattern_role = clean_soft_ad_text(str(pattern.get("productRole") or ""))
+    pattern_visual = clean_soft_ad_text(str(pattern.get("visualStrategy") or ""))
 
     interview_mode = (
         "interview" in product_name.lower()
@@ -129,6 +135,10 @@ def build_soft_ad_seed(
         line_3 = (
             cta_text or f"Comment {keyword} and I will send you the link."
         )
+    if pattern_pain:
+        line_1 = f"That's the useful part, but the real pain is {pattern_pain}."
+    if pattern_role:
+        line_2 = f"So {product_anchor} should feel like a {pattern_role}{audience_hint}, not a random ad break."
 
     visual_1 = (
         f"Hold on the real product website or dashboard for {product_name}. Keep the product view readable and avoid generic filler visuals."
@@ -143,6 +153,8 @@ def build_soft_ad_seed(
         visual_1 += f" Product context: {product_summary}"
     if site_context:
         visual_2 += f" Website context: {site_context}"
+    if pattern_visual:
+        visual_1 += f" Reference pattern visual strategy: {pattern_visual}"
 
     bridge = {
         "enabled": True,
@@ -157,6 +169,7 @@ def build_soft_ad_seed(
             "temperature": 0.0,
             "fallback": True,
             "fallbackReason": "Reference bridge generation failed or was unavailable.",
+            "referencePatternCount": len(reference_patterns),
             "finalTailLines": [line_1, line_2, line_3],
         },
     }

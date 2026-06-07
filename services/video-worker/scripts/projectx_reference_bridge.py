@@ -35,7 +35,14 @@ def main() -> int:
     parser.add_argument("--precise-negative-profile", default="")
     parser.add_argument("--precise-report", default="")
     parser.add_argument("--precise-run-dir", default="")
+    parser.add_argument("--reference-patterns-json", default="[]")
     args = parser.parse_args()
+    try:
+        reference_patterns = json.loads(args.reference_patterns_json or "[]")
+        if not isinstance(reference_patterns, list):
+            reference_patterns = []
+    except json.JSONDecodeError:
+        reference_patterns = []
 
     ad_brief = {
         "productName": args.product_name,
@@ -44,6 +51,7 @@ def main() -> int:
         "targetAudience": args.target_audience,
         "ctaText": args.cta_text,
         "assetIds": [],
+        "referencePatterns": reference_patterns,
     }
     source_path = Path(args.source)
     precise_selected = Path(args.precise_selected_video) if args.precise_selected_video else None

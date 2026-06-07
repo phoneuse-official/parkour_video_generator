@@ -69,6 +69,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--debug-json", help="Optional path to save chosen timeline/debug info")
     parser.add_argument("--speaker-track", help="Optional explicit Peter/Stewie speaker timeline JSON")
     parser.add_argument("--subtitle-track", help="Optional subtitle/word track JSON used as a speaker-track safety fallback")
+    parser.add_argument("--character-layout", choices=["normal", "swapped"], default="normal")
+    parser.add_argument("--character-scale", type=float, default=1.0)
+    parser.add_argument("--stewie-scale", type=float, default=1.0)
+    parser.add_argument("--peter-scale", type=float, default=1.0)
     return parser.parse_args()
 
 
@@ -517,11 +521,12 @@ def merge_seconds_to_tracks(
     return tracks
 
 
-def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float) -> CharacterTrack:
+def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float, layout: str = "normal") -> CharacterTrack:
+    swapped = str(layout or "normal") == "swapped"
     if name == "stewie":
-        rel_x, rel_y, rel_w, rel_h = 0.545, 0.590, 0.430, 0.395
+        rel_x, rel_y, rel_w, rel_h = (0.055, 0.590, 0.430, 0.395) if swapped else (0.545, 0.590, 0.430, 0.395)
     else:
-        rel_x, rel_y, rel_w, rel_h = 0.094, 0.627, 0.579, 0.368
+        rel_x, rel_y, rel_w, rel_h = (0.430, 0.627, 0.579, 0.368) if swapped else (0.094, 0.627, 0.579, 0.368)
     w = max(8, int(round(width * rel_w)))
     h = max(8, int(round(height * rel_h)))
     x = max(0, min(width - w, int(round(width * rel_x))))
@@ -537,8 +542,8 @@ def speaker_layout_track(name: str, start: float, end: float, width: int, height
     )
 
 
-def speaker_layout_tracks(tracks: list[CharacterTrack], width: int, height: int, duration: float) -> list[CharacterTrack]:
-    laid_out = [speaker_layout_track(track.name, track.start, track.end, width, height, duration) for track in tracks]
+def speaker_layout_tracks(tracks: list[CharacterTrack], width: int, height: int, duration: float, layout: str = "normal") -> list[CharacterTrack]:
+    laid_out = [speaker_layout_track(track.name, track.start, track.end, width, height, duration, layout) for track in tracks]
     return trim_overlapping_tracks(laid_out)
 
 
@@ -547,6 +552,7 @@ def labelled_profile_tracks(
     width: int,
     height: int,
     duration: float,
+    layout: str = "normal",
 ) -> list[CharacterTrack]:
     tracks: list[CharacterTrack] = []
     for row in list((negative_profile or {}).get("character_tracks") or []):
@@ -561,6 +567,7 @@ def labelled_profile_tracks(
                 width,
                 height,
                 duration,
+                layout,
             )
         )
     return trim_overlapping_tracks(tracks)
@@ -715,6 +722,7 @@ def explicit_speaker_track_tracks(
     width: int,
     height: int,
     duration: float,
+    layout: str = "normal",
 ) -> list[CharacterTrack]:
     if not speaker_track_path:
         return []
@@ -738,7 +746,7 @@ def explicit_speaker_track_tracks(
             end = float(row.get("end") if "end" in row else row.get("end_sec"))
         except Exception:
             continue
-        tracks.append(speaker_layout_track(speaker, start, end, width, height, duration))
+        tracks.append(speaker_layout_track(speaker, start, end, width, height, duration, layout))
     return trim_overlapping_tracks(tracks)
 
 
@@ -748,9 +756,10 @@ def subtitle_fallback_tracks(
     height: int,
     duration: float,
     fallback_speaker: str,
+    layout: str = "normal",
 ) -> list[CharacterTrack]:
     windows = _subtitle_speech_windows(subtitle_track_path, duration, fallback_speaker)
-    tracks = [speaker_layout_track(speaker, start, end, width, height, duration) for speaker, start, end in windows]
+    tracks = [speaker_layout_track(speaker, start, end, width, height, duration, layout) for speaker, start, end in windows]
     return trim_overlapping_tracks(tracks)
 
 
@@ -1070,6 +1079,7 @@ def detect_visual_speaker_tracks(
     duration: float,
     peter_template_path: str = "",
     stewie_template_path: str = "",
+    layout: str = "normal",
 ) -> list[CharacterTrack]:
     cap = cv2.VideoCapture(original_path)
     if not cap.isOpened():
@@ -1091,8 +1101,8 @@ def detect_visual_speaker_tracks(
             classified = classify_visible_speaker(frame, templates)
             if classified is not None:
                 name, score = classified
-                layout = speaker_layout_track(name, sec, sec + 0.25, width, height, duration)
-                hit = DetectionHit(sec=sec, score=score, x=layout.x, y=layout.y, w=layout.w, h=layout.h)
+                laid_out = speaker_layout_track(name, sec, sec + 0.25, width, height, duration, layout)
+                hit = DetectionHit(sec=sec, score=score, x=laid_out.x, y=laid_out.y, w=laid_out.w, h=laid_out.h)
                 if name == "stewie":
                     stewie_hits.append(hit)
                 else:
@@ -1204,17 +1214,37 @@ def trim_character_alpha(image: np.ndarray, padding: int = 4) -> np.ndarray:
     return image[y0:y1, x0:x1].copy()
 
 
-def peter_billboard_layout(frame_shape: tuple[int, int, int], asset_aspect: float) -> tuple[int, int, int, int]:
+def peter_billboard_layout(
+    frame_shape: tuple[int, int, int],
+    asset_aspect: float,
+    *,
+    layout: str = "normal",
+    scale_multiplier: float = 1.0,
+) -> tuple[int, int, int, int]:
     frame_h, frame_w = frame_shape[:2]
-    h = max(4, int(round(frame_h * 0.368)))
+    h = max(4, int(round(frame_h * 0.368 * max(0.2, float(scale_multiplier)))))
     w = max(4, int(round(h * asset_aspect)))
-    x = int(round(frame_w * 0.094))
-    y = int(round(frame_h * 0.627))
+    if str(layout or "normal") == "swapped":
+        x = int(round(frame_w * 0.906)) - w
+    else:
+        x = int(round(frame_w * 0.094))
     if x + w > frame_w:
         scale = (frame_w - x) / float(w)
         w = max(4, int(round(w * scale)))
         h = max(4, int(round(h * scale)))
+    if x < 0:
+        scale = (frame_w + x) / float(w)
+        w = max(4, int(round(w * scale)))
+        h = max(4, int(round(h * scale)))
+        x = 0
+    y = frame_h - h
     return x, y, w, h
+
+
+def should_flip_peter_on_right(track_name: str, x: int, w: int, frame_width: int) -> bool:
+    if str(track_name or "") != "peter":
+        return False
+    return x + w / 2.0 > frame_width / 2.0
 
 
 def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
@@ -1348,7 +1378,17 @@ def apply_negative_character_regions(
     return out
 
 
-def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rgba: np.ndarray) -> np.ndarray:
+def apply_character(
+    frame: np.ndarray,
+    t: float,
+    track: CharacterTrack,
+    asset_rgba: np.ndarray,
+    *,
+    character_layout: str = "normal",
+    character_scale: float = 1.0,
+    stewie_scale: float = 1.0,
+    peter_scale: float = 1.0,
+) -> np.ndarray:
     duration_in = 0.32
     p_in = min(1.0, max(0.0, (t - track.start) / duration_in))
     base_scale = 1.25 if track.name == "peter" else 0.92
@@ -1357,13 +1397,21 @@ def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rg
     if t > track.end - 0.18:
         p_out = min(1.0, max(0.0, (track.end - t) / 0.18))
         opacity *= p_out
-    target_h = max(4, int(round(track.h * scale)))
+    per_character_scale = peter_scale if track.name == "peter" else stewie_scale
+    scale_multiplier = max(0.2, float(character_scale) * float(per_character_scale))
+    target_h = max(4, int(round(track.h * scale * scale_multiplier)))
     asset_h, asset_w = asset_rgba.shape[:2]
     aspect = float(asset_w) / float(asset_h or 1)
     if track.name == "peter":
-        x, y, w, h = peter_billboard_layout(frame.shape, aspect)
+        x, y, w, h = peter_billboard_layout(
+            frame.shape,
+            aspect,
+            layout=character_layout,
+            scale_multiplier=scale_multiplier,
+        )
         x += int(round((1.0 - p_in) * 20))
         y += int(round((1.0 - p_in) * 30))
+        y = min(frame.shape[0] - h, y)
         ring_center = (x + w // 2, y + h // 2)
     else:
         h = target_h
@@ -1375,11 +1423,17 @@ def apply_character(frame: np.ndarray, t: float, track: CharacterTrack, asset_rg
         y_shift = int(round((1.0 - p_in) * 26))
         x = track.x + (track.w - w) // 2 + x_shift
         y = track.y + (track.h - h) + y_shift
-        x = max(0, min(max(0, frame.shape[1] - w), x))
+        side_margin = int(round(frame.shape[1] * 0.08))
+        min_x = side_margin if placed_left else 0
+        max_x = frame.shape[1] - w - (0 if placed_left else side_margin)
+        max_x = max(min_x, max_x)
+        x = max(min_x, min(max_x, x))
         y = max(0, min(max(0, frame.shape[0] - h), y))
         ring_center = (track.x + track.w // 2, track.y + track.h // 2)
 
     asset = resize_rgba(asset_rgba, w, h)
+    if should_flip_peter_on_right(track.name, x, w, frame.shape[1]):
+        asset = cv2.flip(asset, 1)
     if p_in < 1.0:
         ring_color = (255, 220, 120) if track.name == "stewie" else (220, 220, 255)
         frame = draw_pop_ring(frame, ring_center, p_in, ring_color)
@@ -1475,14 +1529,19 @@ def main() -> int:
     stewie_tracks = detect_stewie_tracks(args.original, args.stewie_template)
     peter_tracks = detect_peter_tracks(args.original, args.peter_template)
     raw_tracks = sorted(stewie_tracks + peter_tracks, key=lambda item: (item.start, item.name))
-    profile_tracks = labelled_profile_tracks(negative_profile, width, height, duration)
-    explicit_tracks = explicit_speaker_track_tracks(args.speaker_track, width, height, duration)
+    character_layout = str(args.character_layout or "normal")
+    character_scale = max(0.2, float(args.character_scale or 1.0))
+    stewie_scale = max(0.2, float(args.stewie_scale or 1.0))
+    peter_scale = max(0.2, float(args.peter_scale or 1.0))
+
+    profile_tracks = labelled_profile_tracks(negative_profile, width, height, duration, character_layout)
+    explicit_tracks = explicit_speaker_track_tracks(args.speaker_track, width, height, duration, character_layout)
     if explicit_tracks and track_coverage_ratio(explicit_tracks, duration) >= 0.05:
         track_source = "explicit_speaker_track"
         tracks = explicit_tracks
     else:
         track_source = "template_match" if raw_tracks else ("negative_profile_labels" if profile_tracks else "visual_speaker_fallback")
-        tracks = speaker_layout_tracks(raw_tracks, width, height, duration) if raw_tracks else profile_tracks
+        tracks = speaker_layout_tracks(raw_tracks, width, height, duration, character_layout) if raw_tracks else profile_tracks
 
     raw_coverage_ratio = track_coverage_ratio(tracks, duration)
     min_expected_ratio = 0.18 if duration >= 20.0 else 0.10
@@ -1491,7 +1550,7 @@ def main() -> int:
     if raw_coverage_ratio < min_expected_ratio:
         fallback_reason = f"{track_source}_low_coverage:{raw_coverage_ratio:.3f}"
         fallback_speaker = dominant_track_speaker(tracks or raw_tracks or profile_tracks)
-        subtitle_tracks = subtitle_fallback_tracks(args.subtitle_track, width, height, duration, fallback_speaker)
+        subtitle_tracks = subtitle_fallback_tracks(args.subtitle_track, width, height, duration, fallback_speaker, character_layout)
         subtitle_ratio = track_coverage_ratio(subtitle_tracks, duration)
         if subtitle_tracks and subtitle_ratio > raw_coverage_ratio and (
             has_two_speaker_coverage(subtitle_tracks, duration) or not has_two_speaker_coverage(tracks, duration)
@@ -1501,7 +1560,15 @@ def main() -> int:
             raw_coverage_ratio = subtitle_ratio
 
     if raw_coverage_ratio < min_expected_ratio:
-        visual_tracks = detect_visual_speaker_tracks(args.original, width, height, duration, args.peter_template, args.stewie_template)
+        visual_tracks = detect_visual_speaker_tracks(
+            args.original,
+            width,
+            height,
+            duration,
+            args.peter_template,
+            args.stewie_template,
+            character_layout,
+        )
         visual_ratio = track_coverage_ratio(visual_tracks, duration)
         if visual_tracks and visual_ratio > raw_coverage_ratio:
             tracks = visual_tracks
@@ -1565,7 +1632,16 @@ def main() -> int:
             frame = composite_case_only(bg_frame, source_frame)
         for track in active_tracks(tracks, t):
             asset = stewie_asset if track.name == "stewie" else peter_asset
-            frame = apply_character(frame, t, track, asset)
+            frame = apply_character(
+                frame,
+                t,
+                track,
+                asset,
+                character_layout=character_layout,
+                character_scale=character_scale,
+                stewie_scale=stewie_scale,
+                peter_scale=peter_scale,
+            )
         writer.write(frame)
         frame_index += 1
 
@@ -1589,7 +1665,7 @@ def main() -> int:
             "track_coverage_ratio": track_coverage_ratio(tracks, duration),
             "speaker_duration_sec": speaker_duration_totals(tracks),
             "raw_template_track_count": len(raw_tracks),
-            "raw_template_coverage_ratio": track_coverage_ratio(speaker_layout_tracks(raw_tracks, width, height, duration), duration),
+            "raw_template_coverage_ratio": track_coverage_ratio(speaker_layout_tracks(raw_tracks, width, height, duration, character_layout), duration),
             "profile_track_count": len(profile_tracks),
             "explicit_speaker_track_count": len(explicit_tracks),
             "fallback_reason": fallback_reason,
@@ -1599,6 +1675,10 @@ def main() -> int:
             "accepted_plan_frames": accepted_plan_frames,
             "background_clip": bg_clip_saved_path,
             "negative_profile": args.negative_profile,
+            "character_layout": character_layout,
+            "character_scale": character_scale,
+            "stewie_scale": stewie_scale,
+            "peter_scale": peter_scale,
             "frame_count": frame_index,
             "fps": fps,
             "original_width": width,

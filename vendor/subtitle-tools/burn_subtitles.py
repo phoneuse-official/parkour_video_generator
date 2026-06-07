@@ -173,6 +173,48 @@ TEMPLATES = {
         "y_ratio": 0.84,
         "line_gap": 28,
     },
+    "signal-yellow-boxed": {
+        "font_face": cv2.FONT_HERSHEY_DUPLEX,
+        "base_scale": 1.32,
+        "fill": (74, 216, 255),
+        "outline": (17, 17, 17),
+        "alpha_in": 0.10,
+        "alpha_out": 0.08,
+        "entry_offset_y": 18,
+        "entry_offset_x": 0,
+        "pop": 0.12,
+        "y_ratio": 0.84,
+        "line_gap": 30,
+        "background_box": {"color": (12, 14, 18), "opacity": 0.42, "padding_x": 26, "padding_y": 12},
+    },
+    "studio-white-boxed": {
+        "font_face": cv2.FONT_HERSHEY_COMPLEX,
+        "base_scale": 1.16,
+        "fill": (255, 255, 255),
+        "outline": (35, 37, 42),
+        "alpha_in": 0.16,
+        "alpha_out": 0.10,
+        "entry_offset_y": 26,
+        "entry_offset_x": 0,
+        "pop": 0.04,
+        "y_ratio": 0.84,
+        "line_gap": 28,
+        "background_box": {"color": (10, 12, 16), "opacity": 0.38, "padding_x": 24, "padding_y": 11},
+    },
+    "arc-blue-boxed": {
+        "font_face": cv2.FONT_HERSHEY_COMPLEX,
+        "base_scale": 1.16,
+        "fill": (255, 237, 185),
+        "outline": (69, 36, 16),
+        "alpha_in": 0.16,
+        "alpha_out": 0.10,
+        "entry_offset_y": 10,
+        "entry_offset_x": 16,
+        "pop": 0.05,
+        "y_ratio": 0.84,
+        "line_gap": 28,
+        "background_box": {"color": (35, 20, 8), "opacity": 0.40, "padding_x": 24, "padding_y": 11},
+    },
 }
 
 
@@ -559,6 +601,42 @@ def subtitle_max_width_ratio(position: str) -> float:
     return 0.38
 
 
+def draw_background_boxes(
+    overlay: np.ndarray,
+    lines: list[str],
+    line_sizes: list[tuple[int, int]],
+    style: dict[str, object],
+    font_scale: float,
+    thickness: int,
+    line_height: int,
+    baseline_y: int,
+    offset_x: int,
+) -> np.ndarray:
+    box = style.get("background_box")
+    if not isinstance(box, dict):
+        return overlay
+    height, width = overlay.shape[:2]
+    color = tuple(int(part) for part in box.get("color", (12, 14, 18)))
+    opacity = clamp(float(box.get("opacity", 0.40)), 0.0, 1.0)
+    pad_x = max(4, int(round(float(box.get("padding_x", 24)) * (height / 1280.0))))
+    pad_y = max(3, int(round(float(box.get("padding_y", 10)) * (height / 1280.0))))
+    if opacity <= 0.0:
+        return overlay
+
+    boxed = overlay.copy()
+    for index, line in enumerate(lines):
+        line_width, line_height_actual = line_sizes[index]
+        x = int((width - line_width) / 2 + offset_x)
+        y = baseline_y + index * line_height + line_height_actual
+        x0 = max(0, x - pad_x)
+        y0 = max(0, y - line_height_actual - pad_y)
+        x1 = min(width, x + line_width + pad_x)
+        y1 = min(height, y + pad_y)
+        if x0 < x1 and y0 < y1:
+            cv2.rectangle(boxed, (x0, y0), (x1, y1), color, -1, cv2.LINE_AA)
+    return cv2.addWeighted(boxed, opacity, overlay, 1.0 - opacity, 0.0)
+
+
 def draw_segment(frame: np.ndarray, segment: dict[str, float | str], style: dict[str, object], time_sec: float, position: str) -> np.ndarray:
     alpha = entry_exit_alpha(style, segment, time_sec)
     if alpha <= 0.0:
@@ -590,6 +668,17 @@ def draw_segment(frame: np.ndarray, segment: dict[str, float | str], style: dict
     if position == "center":
         pass  # y_ratio already adjusted
     baseline_y = center_y - block_height // 2 + offset_y
+    overlay = draw_background_boxes(
+        overlay,
+        lines,
+        line_sizes,
+        style,
+        font_scale,
+        thickness,
+        line_height,
+        baseline_y,
+        offset_x,
+    )
 
     for index, line in enumerate(lines):
         line_width, line_height_actual = line_sizes[index]

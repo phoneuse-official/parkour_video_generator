@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -49,9 +50,16 @@ from .config import (
     available_minecraft_backgrounds,
     select_minecraft_background,
 )
-from .db import claim_next_queued_job, get_job_row, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import claim_next_queued_job, connect, get_job_row, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
 from .hard_ads import append_hard_ad_to_video, get_hard_ad
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
+from .storage_cleanup import cleanup_after_job_completed
+from .variant_visual_profile import (
+    build_variant_visual_profile,
+    profile_compose_args,
+    profile_subtitle_template,
+    write_variant_visual_profile,
+)
 
 
 WORKER_STARTED = False
@@ -65,7 +73,10 @@ PROCESS_LOCK = threading.Lock()
 ACTIVE_PROCESS_GROUPS: dict[str, set[int]] = {}
 STOP_REQUESTED_JOB_IDS: set[str] = set()
 WORKER_CONTEXT = threading.local()
-STALE_CLEANUP_DONE = False
+STALE_PROCESS_GROUP_CLEANUP_DONE = False
+LAST_STALE_CLEANUP_AT = 0.0
+STALE_CLEANUP_INTERVAL_SEC = 60.0
+NO_ACTIVE_PROCESS_REQUEUE_AFTER_SEC = 180.0
 SUPPORTS_PROCESS_GROUPS = hasattr(os, "getpgid") and hasattr(os, "killpg")
 
 
@@ -73,7 +84,34 @@ def _remote_worker_mode() -> bool:
     return os.getenv("PARKOURFORGE_REMOTE_WORKER", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir: Path) -> Path:
+def _row_int(row: Any, key: str, default: int = 0) -> int:
+    try:
+        if key in row.keys() and row[key] is not None:
+            return int(row[key])
+    except Exception:
+        return default
+    return default
+
+
+def _row_str(row: Any, key: str, default: str = "") -> str:
+    try:
+        if key in row.keys() and row[key] is not None:
+            return str(row[key])
+    except Exception:
+        return default
+    return default
+
+
+def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, Any]:
+    return build_variant_visual_profile(
+        job_id=job_id,
+        parent_job_id=_row_str(row, "parent_job_id") if row is not None else "",
+        variant_index=_row_int(row, "variant_index") if row is not None else 0,
+        subtitle_template_id=_row_str(row, "subtitle_template_id", "signal-yellow") if row is not None else "signal-yellow",
+    )
+
+
+def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir: Path, variant_profile: dict[str, Any] | None = None) -> Path:
     if _remote_worker_mode():
         return final_output
     hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
@@ -84,7 +122,7 @@ def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir
         raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
     update_job(job_id, {"progress": 99, "phase": "Appending Hard Ad"})
     appended_output = work_dir / f"{job_id}_with_hard_ad.mp4"
-    append_hard_ad_to_video(main_video=final_output, ad=hard_ad, output_path=appended_output)
+    append_hard_ad_to_video(main_video=final_output, ad=hard_ad, output_path=appended_output, variant_profile=variant_profile)
     return appended_output
 
 
@@ -230,6 +268,7 @@ def register_active_process(job_id: str | None, work_dir: Path | None, process: 
         pgid = os.getpgid(process.pid)
     except OSError:
         return
+    setattr(process, "_parkourforge_pgid", pgid)
     with PROCESS_LOCK:
         ACTIVE_PROCESS_GROUPS.setdefault(job_id, set()).add(pgid)
         _write_active_processes_file(job_id, work_dir)
@@ -240,10 +279,12 @@ def unregister_active_process(job_id: str | None, work_dir: Path | None, process
         return
     if not SUPPORTS_PROCESS_GROUPS:
         return
-    try:
-        pgid = os.getpgid(process.pid)
-    except OSError:
-        pgid = None
+    pgid = getattr(process, "_parkourforge_pgid", None)
+    if pgid is None:
+        try:
+            pgid = os.getpgid(process.pid)
+        except OSError:
+            pgid = None
     with PROCESS_LOCK:
         groups = ACTIVE_PROCESS_GROUPS.get(job_id)
         if groups is not None and pgid is not None:
@@ -271,6 +312,32 @@ def _kill_process_group(pgid: int) -> None:
         os.killpg(pgid, signal.SIGKILL)
     except OSError:
         return
+
+
+def _process_group_is_alive(pgid: int) -> bool:
+    if not SUPPORTS_PROCESS_GROUPS:
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def active_processes_file_has_live_group(path: Path) -> bool:
+    if not path.exists():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    for pgid in payload.get("process_groups", []):
+        try:
+            if _process_group_is_alive(int(pgid)):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def terminate_job_processes(job_id: str, work_dir: Path | None) -> None:
@@ -420,6 +487,7 @@ def run_process(
     process = subprocess.Popen(
         args,
         cwd=cwd,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -1165,16 +1233,18 @@ def run_proven_extract(
         issues = list(final_qa_summary.get("issues") or [])
         reason = str(gate_result.get("reason") or final_qa_summary.get("summary") or "").strip()
         qa_warning = reason or f"Final QA gate reported {len(issues)} issue(s)."
-        try:
-            report_payload["gate_result"] = {
-                **dict(gate_result),
-                "release_ready": True,
-                "forced_delivery": True,
-                "warning": qa_warning,
-            }
-            report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        hard_gate_blocked = bool(gate_result.get("fallback_blocked") or gate_result.get("dense_keep_blocked"))
+        if not hard_gate_blocked:
+            try:
+                report_payload["gate_result"] = {
+                    **dict(gate_result),
+                    "release_ready": True,
+                    "forced_delivery": True,
+                    "warning": qa_warning,
+                }
+                report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception:
+                pass
     return {
         "report": str(report_path),
         "original": str(original_path),
@@ -1222,13 +1292,25 @@ def choose_character_assets(selected_character_ids: list[str]) -> tuple[str, str
 
 def character_safe_subtitle_position(row: Any, subtitle_position: str | None) -> str:
     normalized = str(subtitle_position or "bottom").strip().lower()
-    if normalized in {"bottom", "center", "safe", "none"}:
-        return normalized
-    return "bottom"
+    if normalized == "none":
+        return "none"
+    if normalized not in {"bottom", "center", "safe"}:
+        normalized = "bottom"
+    project_mode = str(_row_value(row, "project_mode") or "growth").strip().lower()
+    if project_mode != "ad" and normalized == "bottom":
+        return "safe"
+    return normalized
 
 
-def render_subtitles(job_id: str, row, work_dir: Path, base_video_path: Path, negative_profile_path: Path | None = None) -> Path:
-    template_id = row["subtitle_template_id"]
+def render_subtitles(
+    job_id: str,
+    row,
+    work_dir: Path,
+    base_video_path: Path,
+    negative_profile_path: Path | None = None,
+    variant_profile: dict[str, Any] | None = None,
+) -> Path:
+    template_id = profile_subtitle_template(row["subtitle_template_id"], variant_profile)
     subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
     if subtitle_position == "none":
         return base_video_path
@@ -1415,6 +1497,8 @@ def render_soft_ad_job(job_id: str) -> None:
         return
     work_dir = Path(str(row["work_dir"] or (JOBS_DIR / job_id)))
     work_dir.mkdir(parents=True, exist_ok=True)
+    variant_profile = variant_visual_profile_for_row(job_id, row)
+    write_variant_visual_profile(work_dir, job_id, variant_profile)
     try:
         editor_state = json.loads(str(row["editor_state_json"] or "{}"))
         if not isinstance(editor_state, dict) or not editor_state.get("plan"):
@@ -1437,7 +1521,7 @@ def render_soft_ad_job(job_id: str) -> None:
         validate_soft_ad_final_output(output_path, editor_state, "Soft ad render")
         transcode_for_web(output_path, final_target)
         validate_soft_ad_final_output(final_target, editor_state, "Soft ad final")
-        final_output = _append_hard_ad_if_configured(job_id, row, final_target, work_dir)
+        final_output = _append_hard_ad_if_configured(job_id, row, final_target, work_dir, variant_profile)
         render_snapshot = {
             **editor_state,
             "lastRender": {
@@ -1459,6 +1543,7 @@ def render_soft_ad_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
+        cleanup_after_job_completed(job_id)
     except Exception as exc:
         update_job(
             job_id,
@@ -1478,6 +1563,7 @@ def process_queued_job(job_id: str) -> None:
     if row is None:
         clear_current_job_context(job_id)
         return
+    variant_profile = variant_visual_profile_for_row(job_id, row)
 
     # Variant jobs (background-swap batch) have their own render path
     parent_job_id = row["parent_job_id"] if "parent_job_id" in row.keys() else None
@@ -1495,6 +1581,7 @@ def process_queued_job(job_id: str) -> None:
 
     work_dir.mkdir(parents=True, exist_ok=True)
     update_current_job_work_dir(job_id, work_dir)
+    write_variant_visual_profile(work_dir, job_id, variant_profile)
     STOP_REQUESTED_JOB_IDS.discard(job_id)
     update_job(
         job_id,
@@ -1614,6 +1701,7 @@ def process_queued_job(job_id: str) -> None:
             "--peter-template",
             str(ORIGINAL_PETER_TEMPLATE),
         ]
+        compose_args.extend(profile_compose_args(variant_profile))
         if speaker_track.exists():
             compose_args.extend(["--speaker-track", str(speaker_track)])
         if has_subtitle_segments:
@@ -1678,8 +1766,9 @@ def process_queued_job(job_id: str) -> None:
             work_dir,
             base_web_output,
             negative_profile_path=negative_profile_path,
+            variant_profile=variant_profile,
         )
-        final_output = _append_hard_ad_if_configured(job_id, get_job_row(job_id) or row, final_output, work_dir)
+        final_output = _append_hard_ad_if_configured(job_id, get_job_row(job_id) or row, final_output, work_dir, variant_profile)
         update_job(
             job_id,
             {
@@ -1691,6 +1780,7 @@ def process_queued_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
+        cleanup_after_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Job failed"
         update_job(
@@ -1720,8 +1810,10 @@ def resume_subtitle_render_job(job_id: str) -> None:
         if base_video is None:
             raise RuntimeError("Job cannot resume at subtitle render; retry from the beginning.")
 
-        final_output = render_subtitles(job_id, row, existing_work_dir, base_video)
-        final_output = _append_hard_ad_if_configured(job_id, row, final_output, existing_work_dir)
+        variant_profile = variant_visual_profile_for_row(job_id, row)
+        write_variant_visual_profile(existing_work_dir, job_id, variant_profile)
+        final_output = render_subtitles(job_id, row, existing_work_dir, base_video, variant_profile=variant_profile)
+        final_output = _append_hard_ad_if_configured(job_id, row, final_output, existing_work_dir, variant_profile)
         update_job(
             job_id,
             {
@@ -1733,6 +1825,7 @@ def resume_subtitle_render_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
+        cleanup_after_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Subtitle resume failed"
         update_job(
@@ -1758,17 +1851,73 @@ def _advance_job_progress(job_id: str, max_progress: int, step: int, phase: str)
     update_job(job_id, {"progress": next_progress, "phase": phase})
 
 
+def requeue_inactive_processing_jobs_without_processes(
+    stale_after_sec: float = NO_ACTIVE_PROCESS_REQUEUE_AFTER_SEC,
+) -> int:
+    cutoff = (
+        datetime.utcnow() - timedelta(seconds=max(60.0, stale_after_sec))
+    ).isoformat(timespec="seconds") + "Z"
+    with PROCESS_LOCK:
+        local_active_job_ids = set(ACTIVE_JOBS)
+
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, work_dir
+            FROM jobs
+            WHERE status = 'PROCESSING'
+              AND updated_at < ?
+            """,
+            (cutoff,),
+        ).fetchall()
+
+    requeue_ids: list[str] = []
+    for row in rows:
+        job_id = str(row["id"])
+        if job_id in local_active_job_ids:
+            continue
+        work_dir_value = row["work_dir"]
+        work_dir = Path(str(work_dir_value)) if work_dir_value else None
+        if work_dir is not None and active_processes_file_has_live_group(active_processes_path(work_dir)):
+            continue
+        requeue_ids.append(job_id)
+
+    if not requeue_ids:
+        return 0
+
+    placeholders = ", ".join("?" for _ in requeue_ids)
+    with connect() as conn:
+        result = conn.execute(
+            f"""
+            UPDATE jobs
+            SET status = 'QUEUED',
+                phase = 'Waiting for slot',
+                progress = 0,
+                updated_at = ?,
+                error_message = NULL
+            WHERE status = 'PROCESSING'
+              AND id IN ({placeholders})
+            """,
+            (now_iso(), *requeue_ids),
+        )
+        return int(result.rowcount or 0)
+
+
 def recover_stale_queue_jobs_once() -> None:
-    global STALE_CLEANUP_DONE
-    if STALE_CLEANUP_DONE:
+    global LAST_STALE_CLEANUP_AT, STALE_PROCESS_GROUP_CLEANUP_DONE
+    now = time.monotonic()
+    if now - LAST_STALE_CLEANUP_AT < STALE_CLEANUP_INTERVAL_SEC:
         return
     queue_lock_fd = try_acquire_queue_worker_lock()
     if queue_lock_fd is None:
         return
     try:
-        cleanup_stale_process_groups()
+        if not STALE_PROCESS_GROUP_CLEANUP_DONE:
+            cleanup_stale_process_groups()
+            STALE_PROCESS_GROUP_CLEANUP_DONE = True
         requeue_processing_jobs()
-        STALE_CLEANUP_DONE = True
+        requeue_inactive_processing_jobs_without_processes()
+        LAST_STALE_CLEANUP_AT = now
     finally:
         release_queue_worker_lock(queue_lock_fd)
 
@@ -1923,6 +2072,8 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     work_dir = JOBS_DIR / variant_job_id
     work_dir.mkdir(parents=True, exist_ok=True)
     update_current_job_work_dir(variant_job_id, work_dir)
+    variant_profile = variant_visual_profile_for_row(variant_job_id, row)
+    write_variant_visual_profile(work_dir, variant_job_id, variant_profile)
     STOP_REQUESTED_JOB_IDS.discard(variant_job_id)
 
     update_job(
@@ -1987,6 +2138,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             "--peter-template",
             str(ORIGINAL_PETER_TEMPLATE),
         ]
+        compose_args.extend(profile_compose_args(variant_profile))
         if parent_speaker_track.exists():
             compose_args.extend(["--speaker-track", str(parent_speaker_track)])
         if parent_track.exists():
@@ -2008,8 +2160,8 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         validate_render_duration(compose_output, base_web_output, "Batch web transcode")
 
         # Reuse subtitle track from parent job (skip ASR – already done)
-        subtitle_position = str(row["subtitle_position"] or "bottom")
-        template_id = row["subtitle_template_id"]
+        subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
+        template_id = profile_subtitle_template(row["subtitle_template_id"], variant_profile)
 
         if parent_track.exists() and subtitle_position != "none":
             # Copy track and frames into variant work dir so render_subtitles finds them
@@ -2051,7 +2203,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         else:
             final_output = base_web_output
 
-        final_output = _append_hard_ad_if_configured(variant_job_id, row, final_output, work_dir)
+        final_output = _append_hard_ad_if_configured(variant_job_id, row, final_output, work_dir, variant_profile)
         update_job(
             variant_job_id,
             {
@@ -2063,6 +2215,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 "error_message": None,
             },
         )
+        cleanup_after_job_completed(variant_job_id)
     except Exception as exc:
         message = str(exc).strip() or "Variant render failed"
         update_job(
@@ -2323,6 +2476,8 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         _update_fix_state(job_id, {"progress": 75})
 
     # Step 4: Re-compose with same Minecraft background (same seed → same clip)
+    variant_profile = variant_visual_profile_for_row(job_id, row)
+    write_variant_visual_profile(fix_dir, job_id, variant_profile)
     stewie_asset, peter_asset = choose_character_assets(json.loads(row["selected_character_ids"]))
     compose_output = fix_dir / "fixed_composite.mp4"
     background_output = fix_dir / "fixed_bg_segment.mp4"
@@ -2347,6 +2502,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         "--stewie-template", str(ORIGINAL_STEWIE_TEMPLATE),
         "--peter-template", str(ORIGINAL_PETER_TEMPLATE),
     ]
+    compose_args.extend(profile_compose_args(variant_profile))
     if speaker_track.exists():
         compose_args.extend(["--speaker-track", str(speaker_track)])
     if subtitle_track.exists():
@@ -2371,8 +2527,8 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         return
 
     # Step 6: Re-burn subtitles reusing existing track
-    subtitle_position = str(row["subtitle_position"] or "bottom")
-    template_id = str(row["subtitle_template_id"] or "signal-yellow")
+    subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
+    template_id = profile_subtitle_template(str(row["subtitle_template_id"] or "signal-yellow"), variant_profile)
     parent_track = subtitle_track_path_for_job(work_dir)
     final_output = base_web
 
@@ -2432,3 +2588,4 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         "fixed_video_url": f"/api/jobs/{job_id}/download",
         "issues_found": len(all_audit_issues),
     })
+    cleanup_after_job_completed(job_id)

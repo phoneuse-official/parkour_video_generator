@@ -71,6 +71,24 @@ export function summarizeRemixJobError(errorMessage: string | null | undefined):
     };
   }
 
+  if (
+    hasAny(raw, [
+      /unable to extract frame/i,
+      /no filtered frames for output stream/i,
+      /nothing was written into output file/i,
+      /could not open encoder before eof/i,
+      /frame extraction/i,
+    ])
+  ) {
+    return {
+      title: "Video frame extraction failed",
+      message:
+        "The worker could not read one of the sampled source frames. This usually means the source video duration metadata does not match its decodable frames.",
+      tone: "danger",
+      canShowDetails: true,
+    };
+  }
+
   if (hasAny(raw, [/timeout/i, /terminated/i, /aborted/i, /econnreset/i, /socket/i, /fetch failed/i])) {
     return {
       title: "Worker connection failed",

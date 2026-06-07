@@ -10,6 +10,8 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+import numpy as np
+
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 WORKER_ROOT = REPO_ROOT / "services" / "video-worker"
@@ -106,6 +108,27 @@ class SubtitleParsingTests(unittest.TestCase):
         self.assertEqual(burn_subtitles.subtitle_max_width_ratio("center"), 0.62)
         self.assertEqual(burn_subtitles.subtitle_max_width_ratio("safe"), 0.54)
         self.assertEqual(burn_subtitles.subtitle_max_width_ratio("bottom"), 0.38)
+
+    def test_boxed_subtitle_template_draws_translucent_background(self) -> None:
+        overlay = np.full((720, 1080, 3), 255, dtype=np.uint8)
+        style = burn_subtitles.TEMPLATES["signal-yellow-boxed"]
+
+        rendered = burn_subtitles.draw_background_boxes(
+            overlay,
+            ["TRADE NOW"],
+            [(220, 48)],
+            style,
+            font_scale=1.0,
+            thickness=2,
+            line_height=64,
+            baseline_y=300,
+            offset_x=0,
+        )
+
+        inside_box_pixel = rendered[304, 540]
+        outside_box_pixel = rendered[100, 100]
+        self.assertTrue(np.all(inside_box_pixel < 255))
+        self.assertTrue(np.array_equal(outside_box_pixel, np.array([255, 255, 255], dtype=np.uint8)))
 
     def test_chat_completion_retries_remote_disconnect(self) -> None:
         attempts = {"count": 0}
@@ -221,6 +244,22 @@ class SubtitleParsingTests(unittest.TestCase):
         self.assertEqual(
             worker_pipeline.character_safe_subtitle_position({"project_mode": "ad"}, "center"),
             "center",
+        )
+
+    def test_growth_bottom_subtitles_move_to_character_safe_band(self) -> None:
+        self.assertEqual(
+            worker_pipeline.character_safe_subtitle_position({"project_mode": "growth"}, "bottom"),
+            "safe",
+        )
+        self.assertEqual(
+            worker_pipeline.character_safe_subtitle_position({"project_mode": "growth"}, "none"),
+            "none",
+        )
+
+    def test_soft_ad_bottom_subtitles_keep_requested_band(self) -> None:
+        self.assertEqual(
+            worker_pipeline.character_safe_subtitle_position({"project_mode": "ad"}, "bottom"),
+            "bottom",
         )
 
 

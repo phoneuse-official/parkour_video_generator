@@ -122,6 +122,40 @@ class RemixPreflightTests(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertIn("one left character track and one Peter appearance", " ".join(payload["blockingIssues"]))
 
+    def test_preflight_requires_product_brief_for_soft_ad(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            bg = root / "background.mp4"
+            script = root / "run_proven_pipeline.py"
+            downloader = root / "download_instagram_reel.py"
+            env_file = root / ".env.local"
+            bg.write_bytes(b"fake")
+            script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            env_file.write_text(
+                "HEYTOKEN_API_BASE=https://root.example/v1\nHEYTOKEN_API_KEY=root-key\n",
+                encoding="utf-8",
+            )
+            request = valid_request()
+            request.projectMode = "ad"
+            request.productName = "InterviewCoder"
+            request.productSummary = ""
+            request.productUrl = ""
+
+            with (
+                mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
+                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
+                mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
+                mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(worker_main, "_local_asr_available", return_value=True),
+                mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
+                mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
+            ):
+                payload = worker_main._remix_preflight_payload(request)
+
+        self.assertFalse(payload["ok"])
+        self.assertIn("product summary or product URL", " ".join(payload["blockingIssues"]))
+
     def test_preflight_blocks_queue_when_local_asr_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

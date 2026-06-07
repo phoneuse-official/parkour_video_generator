@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import HARD_ADS_DIR, HARD_ADS_INDEX
+from .variant_visual_profile import profile_hard_ad_mode
 
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
@@ -223,7 +224,54 @@ def _append_audio_input(command: list[str], duration: float) -> int:
     return (len([item for item in command if item == "-i"]) - 1)
 
 
-def append_hard_ad_to_video(*, main_video: Path, ad: dict[str, Any], output_path: Path) -> Path:
+def _hard_ad_video_filter(mode: str) -> str:
+    normalized = str(mode or "original")
+    if normalized == "inset_blur":
+        return (
+            "[1:v]split=2[adbgsrc][adfgsrc];"
+            "[adbgsrc]scale=1080:1920:force_original_aspect_ratio=increase,"
+            "crop=1080:1920,gblur=sigma=18,eq=brightness=-0.08,"
+            "setsar=1,fps=30,format=yuv420p[adbg];"
+            "[adfgsrc]scale=972:1728:force_original_aspect_ratio=decrease,"
+            "setsar=1,fps=30,format=yuv420p[adfg];"
+            "[adbg][adfg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v1]"
+        )
+    if normalized == "color_pop":
+        return (
+            "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,eq=contrast=1.06:saturation=1.08:brightness=0.01,"
+            "setsar=1,fps=30,format=yuv420p[v1]"
+        )
+    if normalized == "inset_dark":
+        return (
+            "[1:v]scale=972:1728:force_original_aspect_ratio=decrease,"
+            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x111111,"
+            "setsar=1,fps=30,format=yuv420p[v1]"
+        )
+    return (
+        "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v1]"
+    )
+
+
+def build_hard_ad_filter_complex(main_audio: str, ad_audio: str, mode: str) -> str:
+    return (
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v0];"
+        f"{_hard_ad_video_filter(mode)};"
+        f"[{main_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a0];"
+        f"[{ad_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
+    )
+
+
+def append_hard_ad_to_video(
+    *,
+    main_video: Path,
+    ad: dict[str, Any],
+    output_path: Path,
+    variant_profile: dict[str, Any] | None = None,
+) -> Path:
     ad_path = hard_ad_path(ad)
     if not main_video.exists():
         raise RuntimeError("Main video is missing.")
@@ -242,15 +290,7 @@ def append_hard_ad_to_video(*, main_video: Path, ad: dict[str, Any], output_path
     if ad_audio is None:
         ad_audio = f"{_append_audio_input(command, float(ad_meta.get('durationSec') or 0.0))}:a"
 
-    filter_complex = (
-        "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v0];"
-        "[1:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
-        "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v1];"
-        f"[{main_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a0];"
-        f"[{ad_audio}]aformat=sample_rates=44100:channel_layouts=stereo,aresample=44100[a1];"
-        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"
-    )
+    filter_complex = build_hard_ad_filter_complex(main_audio, ad_audio, profile_hard_ad_mode(variant_profile))
     command.extend(
         [
             "-filter_complex",

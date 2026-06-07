@@ -24,4 +24,14 @@ describe("remix job error summaries", () => {
     assert.equal(summary.title, "Provider quota or billing issue");
     assert.match(summary.message, /key|billing|quota/i);
   });
+
+  it("does not confuse frame extraction failures with worker connection failures", () => {
+    const summary = summarizeRemixJobError(
+      `RuntimeError: {"name":"single_director_plan_v1","stderr":"run_step_with_timeout failed: Unable to extract frame at 36.00s from upload.mp4. Nothing was written into output file."}`,
+    );
+
+    assert.equal(summary.title, "Video frame extraction failed");
+    assert.match(summary.message, /duration metadata/i);
+    assert.equal(summary.tone, "danger");
+  });
 });

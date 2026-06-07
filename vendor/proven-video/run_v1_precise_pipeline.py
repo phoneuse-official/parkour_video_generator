@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--tag", default="")
     parser.add_argument("--window-sec", type=float, default=5.0)
-    parser.add_argument("--dense-step-sec", type=float, default=0.1)
+    parser.add_argument("--dense-step-sec", type=float, default=0.25)
     parser.add_argument("--dense-pad-sec", type=float, default=0.2)
     parser.add_argument("--max-risk-points", type=int, default=9)
     parser.add_argument("--desktop-dir", default=str(PROJECT_ROOT / ".runtime" / "exports"))
@@ -420,6 +420,157 @@ def build_gate_result(final_qa_payload: dict[str, object]) -> dict[str, object]:
     }
 
 
+def payload_is_fallback(payload: dict[str, object]) -> bool:
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    return bool(
+        payload.get("fallback")
+        or payload.get("timeout_fallback")
+        or meta.get("timeout_fallback")
+        or meta.get("execution_error")
+    )
+
+
+def negative_profile_is_fallback(path: Path) -> bool:
+    if not path.exists():
+        return True
+    try:
+        payload = read_json(path)
+    except Exception:
+        return True
+    return bool(payload.get("fallback_reason") or payload.get("template_match_fallback"))
+
+
+def dense_flagged_count(payload: dict[str, object] | None) -> int:
+    if not payload:
+        return 0
+    try:
+        return int(payload.get("flagged_count", len(payload.get("issues") or [])) or 0)
+    except (TypeError, ValueError):
+        return len(payload.get("issues") or [])
+
+
+def constrain_release_gate(
+    gate: dict[str, object],
+    *,
+    qa_payload: dict[str, object],
+    negative_profile_path: Path,
+    dense_payload: dict[str, object] | None,
+    selected_version: str,
+) -> dict[str, object]:
+    qa_pass = bool(qa_payload.get("pass"))
+    qa_fallback = payload_is_fallback(qa_payload)
+    negative_fallback = negative_profile_is_fallback(negative_profile_path)
+    dense_count = dense_flagged_count(dense_payload)
+    dense_passed = dense_payload is not None and dense_count == 0
+    real_qa_pass = qa_pass and not qa_fallback
+    fallback_blocked = (qa_fallback or negative_fallback) and not (dense_passed or real_qa_pass)
+    dense_blocked = dense_count > 0 and not real_qa_pass
+    release_ready = bool(gate.get("release_ready")) and not fallback_blocked and not dense_blocked
+    reasons = [str(gate.get("reason") or "").strip()]
+    if dense_blocked:
+        reasons.append(f"Dense keep-frame audit found {dense_count} issue(s).")
+    if fallback_blocked:
+        reasons.append("Fallback QA/profile state requires either a clean dense audit or a real final-QA pass.")
+    return {
+        **gate,
+        "release_ready": release_ready,
+        "reason": " ".join(part for part in reasons if part),
+        "selected_version": selected_version,
+        "dense_audit_passed": dense_passed,
+        "dense_flagged_count": dense_count,
+        "final_qa_fallback": qa_fallback,
+        "negative_profile_fallback": negative_fallback,
+        "fallback_blocked": fallback_blocked,
+        "dense_keep_blocked": dense_blocked,
+    }
+
+
+def run_dense_keep_gate(
+    *,
+    name_suffix: str,
+    original: Path,
+    plan: Path,
+    full_plan: Path,
+    processed: Path,
+    work_dir: Path,
+    sample_every_sec: float,
+    reviewer_temperature: float,
+    max_workers: int,
+    model: str,
+    fallback_models: str,
+) -> dict[str, object]:
+    dense_step = max(0.1, min(0.25, float(sample_every_sec)))
+    frames_path = work_dir / f"{processed.stem}_dense_keep_frame_audit.json"
+    raw_dir = work_dir / f"{processed.stem}_dense_keep_raw"
+    issues_path = work_dir / f"{processed.stem}_dense_keep_issues_summary.json"
+    steps: list[dict[str, object]] = []
+    steps.append(
+        run_step_cached(
+            f"dense_keep_frame_audit_{name_suffix}",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_dense_keep_frame_audit.py"),
+                "--original",
+                str(original),
+                "--plan",
+                str(plan),
+                "--full-plan",
+                str(full_plan),
+                "--processed",
+                str(processed),
+                "--work-dir",
+                str(work_dir),
+                "--sample-every-sec",
+                f"{dense_step:.3f}",
+                "--clip-radius-sec",
+                "0.6",
+                "--window-sec",
+                "0.08",
+                "--max-workers",
+                str(max(1, int(max_workers))),
+                "--model",
+                str(model),
+                "--fallback-models",
+                str(fallback_models),
+                "--reviewer-temperature",
+                str(reviewer_temperature),
+            ],
+            [frames_path],
+        )
+    )
+    steps.append(
+        run_step_cached(
+            f"summarize_dense_keep_{name_suffix}",
+            [
+                PYTHON,
+                str(CODEX_ROOT / "run_summarize_dense_keep_raw.py"),
+                "--original",
+                str(original),
+                "--processed",
+                str(processed),
+                "--plan",
+                str(plan),
+                "--full-plan",
+                str(full_plan),
+                "--output",
+                str(issues_path),
+                "--window-sec",
+                "0.08",
+                "--raw-dir",
+                str(raw_dir),
+            ],
+            [issues_path],
+        )
+    )
+    return {
+        "steps": steps,
+        "frames": frames_path,
+        "issues": issues_path,
+        "raw_dir": raw_dir,
+        "payload": read_json(issues_path),
+    }
+
+
 def write_timeout_fallback_final_qa(final_qa_path: Path, timeout_sec: int) -> dict[str, object]:
     payload = {
         "overall_score": None,
@@ -489,6 +640,9 @@ def attempt_v5_repair_fallback(
     final_qa_v4_payload: dict[str, object],
     model: str,
     fallback_models: str,
+    reviewer_temperature: float,
+    dense_sample_every_sec: float,
+    max_workers: int,
     timeout_sec: int | None,
 ) -> dict[str, object]:
     issues = list(final_qa_v4_payload.get("issues") or [])
@@ -556,6 +710,20 @@ def attempt_v5_repair_fallback(
             [video_v5, video_v5.with_suffix(".plan.json")],
         )
     )
+    dense_keep_v5 = run_dense_keep_gate(
+        name_suffix="v5",
+        original=original,
+        plan=video_v5.with_suffix(".plan.json"),
+        full_plan=plan_v5,
+        processed=video_v5,
+        work_dir=run_dir / "dense_keep_v5",
+        sample_every_sec=dense_sample_every_sec,
+        reviewer_temperature=reviewer_temperature,
+        max_workers=max_workers,
+        model=model,
+        fallback_models=fallback_models,
+    )
+    steps.extend(list(dense_keep_v5["steps"]))
 
     final_qa_cmd = [
         PYTHON,
@@ -641,6 +809,7 @@ def attempt_v5_repair_fallback(
         "final_qa_v5_path": final_qa_v5_path,
         "final_qa_v5_payload": final_qa_v5_payload,
         "gate_result_v5": gate_result_v5,
+        "dense_keep_v5": dense_keep_v5,
     }
 
 
@@ -754,6 +923,20 @@ def main() -> int:
             [video_v4, video_v4.with_suffix(".plan.json")],
         )
     )
+    dense_keep_v4 = run_dense_keep_gate(
+        name_suffix="v4",
+        original=original,
+        plan=video_v4.with_suffix(".plan.json"),
+        full_plan=plan_v4,
+        processed=video_v4,
+        work_dir=run_dir / "dense_keep_v4",
+        sample_every_sec=args.dense_step_sec,
+        reviewer_temperature=args.reviewer_temperature,
+        max_workers=args.director_max_workers,
+        model=str(args.model),
+        fallback_models=str(args.fallback_models),
+    )
+    steps.extend(list(dense_keep_v4["steps"]))
     final_qa_cmd = [
         PYTHON,
         str(FINAL_QA),
@@ -802,6 +985,27 @@ def main() -> int:
     selected_video = video_v4
     selected_final_qa_path = final_qa_path
     selected_final_qa_payload = final_qa_payload
+    selected_dense_keep = dense_keep_v4
+    selected_version = "v4"
+    repair_source_path = final_qa_path
+    repair_source_payload = final_qa_payload
+    dense_keep_v4_payload = dict(dense_keep_v4.get("payload") or {})
+    dense_issues = list(dense_keep_v4_payload.get("issues") or [])
+    final_qa_issues = list(final_qa_payload.get("issues") or [])
+    if dense_issues:
+        repair_source_path = run_dir / f"{stem}_dense_keep_repair_source_v4.json"
+        repair_source_payload = {
+            "overall_score": final_qa_payload.get("overall_score"),
+            "pass": False,
+            "summary": f"Dense keep-frame audit found {len(dense_issues)} issue(s) after v4 render.",
+            "issues": merge_issues([*final_qa_issues, *dense_issues]),
+            "meta": {
+                "dense_keep_source": str(dense_keep_v4.get("issues")),
+                "final_qa_source": str(final_qa_path),
+                "dense_flagged_count": len(dense_issues),
+            },
+        }
+        write_json(repair_source_path, repair_source_payload)
     try:
         repair_fallback = attempt_v5_repair_fallback(
             original=original,
@@ -810,10 +1014,13 @@ def main() -> int:
             negative_profile_path=negative_profile_path,
             plan_v4=plan_v4,
             video_v4=video_v4,
-            final_qa_v4_path=final_qa_path,
-            final_qa_v4_payload=final_qa_payload,
+            final_qa_v4_path=repair_source_path,
+            final_qa_v4_payload=repair_source_payload,
             model=str(args.model),
             fallback_models=str(args.fallback_models),
+            reviewer_temperature=args.reviewer_temperature,
+            dense_sample_every_sec=args.dense_step_sec,
+            max_workers=args.director_max_workers,
             timeout_sec=final_qa_timeout_sec,
         )
     except Exception as exc:
@@ -843,8 +1050,17 @@ def main() -> int:
         selected_video = repair_fallback["video"]
         selected_final_qa_path = repair_fallback["final_qa_path"]
         selected_final_qa_payload = repair_fallback["final_qa_payload"]
+        selected_dense_keep = repair_fallback.get("dense_keep_v5") or dense_keep_v4
+        selected_version = "v5"
     elif repair_fallback.get("steps"):
         steps.extend(repair_fallback["steps"])
+    gate_result = constrain_release_gate(
+        gate_result,
+        qa_payload=selected_final_qa_payload,
+        negative_profile_path=negative_profile_path,
+        dense_payload=dict(selected_dense_keep.get("payload") or {}),
+        selected_version=selected_version,
+    )
 
     rough_desktop = desktop_dir / f"{stem}_rough_auto_v3_boundary.mp4"
     precise_desktop = desktop_dir / f"{stem}_precise_auto_v4.mp4"
@@ -881,16 +1097,24 @@ def main() -> int:
             "plan_v4": str(plan_v4),
             "video_v4": str(video_v4),
             "final_qa_v4": str(final_qa_path),
+            "dense_keep_audit_v4": str(dense_keep_v4.get("frames") or ""),
+            "dense_keep_issues_v4": str(dense_keep_v4.get("issues") or ""),
+            "repair_source_v4": str(repair_source_path),
             "plan_v5": str(repair_fallback.get("plan_v5") or ""),
             "video_v5": str(repair_fallback.get("video_v5") or ""),
             "final_qa_v5": str(repair_fallback.get("final_qa_v5_path") or ""),
+            "dense_keep_audit_v5": str((repair_fallback.get("dense_keep_v5") or {}).get("frames") or ""),
+            "dense_keep_issues_v5": str((repair_fallback.get("dense_keep_v5") or {}).get("issues") or ""),
             "selected_plan": str(selected_plan),
             "selected_video": str(selected_video),
             "selected_final_qa": str(selected_final_qa_path),
+            "selected_dense_keep_issues": str(selected_dense_keep.get("issues") or ""),
         },
         "final_qa_summary": selected_final_qa_payload,
         "final_qa_v4_summary": final_qa_payload,
         "final_qa_v5_summary": repair_fallback.get("final_qa_v5_payload") if repair_fallback.get("attempted") else {},
+        "dense_keep_v4_summary": dense_keep_v4.get("payload") or {},
+        "dense_keep_v5_summary": (repair_fallback.get("dense_keep_v5") or {}).get("payload") or {},
         "gate_result": gate_result,
         "repair_fallback_v5": {
             "attempted": bool(repair_fallback.get("attempted")),
