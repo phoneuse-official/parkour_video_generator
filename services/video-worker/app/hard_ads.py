@@ -25,6 +25,23 @@ def _safe_slug(value: str, fallback: str = "hard-ad") -> str:
     return slug[:80] or fallback
 
 
+def _ratio_to_float(value: Any) -> float:
+    text = str(value or "").strip()
+    if not text:
+        return 0.0
+    if "/" in text:
+        left, right = text.split("/", 1)
+        try:
+            denominator = float(right)
+            return 0.0 if denominator == 0.0 else float(left) / denominator
+        except Exception:
+            return 0.0
+    try:
+        return float(text)
+    except Exception:
+        return 0.0
+
+
 def ensure_hard_ads() -> None:
     HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
     if not HARD_ADS_INDEX.exists():
@@ -77,7 +94,8 @@ def probe_video(path: Path) -> dict[str, Any]:
         }
     streams = list(payload.get("streams") or [])
     video = next((item for item in streams if item.get("codec_type") == "video"), {})
-    has_audio = any(item.get("codec_type") == "audio" for item in streams)
+    audio = next((item for item in streams if item.get("codec_type") == "audio"), {})
+    has_audio = bool(audio)
     fmt = dict(payload.get("format") or {})
     try:
         duration = float(fmt.get("duration") or video.get("duration") or 0)
@@ -91,6 +109,12 @@ def probe_video(path: Path) -> dict[str, Any]:
         "durationSec": round(duration, 3),
         "width": int(video.get("width") or 0),
         "height": int(video.get("height") or 0),
+        "videoCodec": str(video.get("codec_name") or ""),
+        "pixelFormat": str(video.get("pix_fmt") or ""),
+        "fps": round(_ratio_to_float(video.get("avg_frame_rate") or video.get("r_frame_rate")), 3),
+        "audioCodec": str(audio.get("codec_name") or ""),
+        "audioSampleRate": int(audio.get("sample_rate") or 0) if str(audio.get("sample_rate") or "").isdigit() else 0,
+        "audioChannelLayout": str(audio.get("channel_layout") or ""),
         "size": size,
         "hasAudio": has_audio,
     }
@@ -124,6 +148,54 @@ def get_hard_ad(ad_id: str) -> dict[str, Any] | None:
 def hard_ad_path(ad: dict[str, Any]) -> Path:
     filename = Path(str(ad.get("filename") or "")).name
     return HARD_ADS_DIR / filename
+
+
+def hard_ad_source_path(job_id: str, work_dir: Path) -> Path:
+    return work_dir / f"{job_id}_source_with_hard_ad.mp4"
+
+
+def path_looks_like_hard_ad_source(path: Path | str | None) -> bool:
+    if path is None:
+        return False
+    name = Path(str(path)).name.lower()
+    return "_source_with_hard_ad" in name
+
+
+def row_hard_ad_id(row: Any) -> str:
+    try:
+        if "hard_ad_id" in row.keys() and row["hard_ad_id"]:
+            return str(row["hard_ad_id"]).strip()
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        return str(row.get("hard_ad_id") or row.get("hardAdId") or "").strip()
+    return ""
+
+
+def row_project_mode(row: Any) -> str:
+    try:
+        if "project_mode" in row.keys() and row["project_mode"]:
+            return str(row["project_mode"]).strip().lower()
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        return str(row.get("project_mode") or row.get("projectMode") or "growth").strip().lower()
+    return "growth"
+
+
+def should_preappend_hard_ad_to_source(row: Any) -> bool:
+    return row_project_mode(row) == "growth" and bool(row_hard_ad_id(row))
+
+
+def row_has_preappended_hard_ad_source(row: Any) -> bool:
+    try:
+        if "original_path" in row.keys():
+            return path_looks_like_hard_ad_source(row["original_path"])
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        return path_looks_like_hard_ad_source(row.get("original_path") or row.get("originalPath"))
+    return False
 
 
 def create_hard_ad_from_upload(
@@ -265,6 +337,69 @@ def build_hard_ad_filter_complex(main_audio: str, ad_audio: str, mode: str) -> s
     )
 
 
+def _concat_file_line(path: Path) -> str:
+    escaped = str(path.resolve()).replace("'", "'\\''")
+    return f"file '{escaped}'"
+
+
+def _hard_ad_stream_copy_compatible(main_meta: dict[str, Any], ad_meta: dict[str, Any]) -> bool:
+    if not main_meta.get("hasAudio") or not ad_meta.get("hasAudio"):
+        return False
+    if int(main_meta.get("width") or 0) != int(ad_meta.get("width") or 0):
+        return False
+    if int(main_meta.get("height") or 0) != int(ad_meta.get("height") or 0):
+        return False
+    if str(main_meta.get("videoCodec") or "") != str(ad_meta.get("videoCodec") or ""):
+        return False
+    if str(main_meta.get("pixelFormat") or "") != str(ad_meta.get("pixelFormat") or ""):
+        return False
+    if str(main_meta.get("audioCodec") or "") != str(ad_meta.get("audioCodec") or ""):
+        return False
+    if int(main_meta.get("audioSampleRate") or 0) != int(ad_meta.get("audioSampleRate") or 0):
+        return False
+    main_fps = float(main_meta.get("fps") or 0.0)
+    ad_fps = float(ad_meta.get("fps") or 0.0)
+    return main_fps > 0.0 and ad_fps > 0.0 and abs(main_fps - ad_fps) < 0.02
+
+
+def _append_hard_ad_stream_copy(main_video: Path, ad_path: Path, output_path: Path) -> Path:
+    concat_path = output_path.with_suffix(".concat.txt")
+    concat_path.write_text(
+        "\n".join([_concat_file_line(main_video), _concat_file_line(ad_path)]) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_path),
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(output_path),
+            ],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+        )
+    finally:
+        try:
+            concat_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        raise RuntimeError(f"Hard ad stream-copy append failed: {detail[-1200:]}")
+    return output_path
+
+
 def append_hard_ad_to_video(
     *,
     main_video: Path,
@@ -281,6 +416,16 @@ def append_hard_ad_to_video(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     main_meta = probe_video(main_video)
     ad_meta = probe_video(ad_path)
+    hard_ad_mode = profile_hard_ad_mode(variant_profile)
+    if hard_ad_mode == "original" and _hard_ad_stream_copy_compatible(main_meta, ad_meta):
+        try:
+            return _append_hard_ad_stream_copy(main_video, ad_path, output_path)
+        except Exception:
+            try:
+                output_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
     command = ["ffmpeg", "-y", "-i", str(main_video), "-i", str(ad_path)]
 
     main_audio = "0:a" if main_meta.get("hasAudio") else None
@@ -290,7 +435,7 @@ def append_hard_ad_to_video(
     if ad_audio is None:
         ad_audio = f"{_append_audio_input(command, float(ad_meta.get('durationSec') or 0.0))}:a"
 
-    filter_complex = build_hard_ad_filter_complex(main_audio, ad_audio, profile_hard_ad_mode(variant_profile))
+    filter_complex = build_hard_ad_filter_complex(main_audio, ad_audio, hard_ad_mode)
     command.extend(
         [
             "-filter_complex",
@@ -314,7 +459,7 @@ def append_hard_ad_to_video(
             str(output_path),
         ]
     )
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
         raise RuntimeError(f"Hard ad append failed: {detail[-1200:]}")

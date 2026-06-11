@@ -1,0 +1,669 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  CheckCircle2,
+  CircleDashed,
+  Database,
+  Gauge,
+  HardDrive,
+  Library,
+  PenTool,
+  RefreshCw,
+  Search,
+  Server,
+} from "lucide-react";
+
+import { cn } from "@/lib/utils";
+
+type HealthStatus = "online" | "offline" | "review";
+
+type Overview = {
+  generatedAt: string;
+  generatedRoot: string;
+  health: {
+    webApp: { status: HealthStatus; detail: string };
+    videoWorker: { status: HealthStatus; detail: string };
+    providerKeys: {
+      configured: number;
+      total: number;
+      providers: Array<{ name: string; configured: boolean }>;
+    };
+    productionWorkers: {
+      count: number;
+      workers: Array<{ workerId: string; updatedAt: string; concurrency?: Record<string, number> }>;
+    };
+  };
+  today: {
+    projects: number;
+    readyToReview: number;
+    failedJobs: number;
+    readyToPost: number;
+  };
+  queueSummary: {
+    total: number;
+    queued: number;
+    processing: number;
+    completed: number;
+    failed: number;
+    active: number;
+  };
+  brandActivity: Array<{
+    companyId: string;
+    name: string;
+    activeJobs: number;
+    queuedJobs: number;
+    processingJobs: number;
+    completedJobs: number;
+    failedJobs: number;
+    productionRunning: boolean;
+    readyToPost: number;
+  }>;
+  activeProductionJobs: Array<{
+    id: string;
+    status: string;
+    companyId: string;
+    productionMode?: string;
+    renderQuality?: string;
+    producedCount?: number;
+    readyToPostCount?: number;
+    targetVideos?: number;
+    queueDepths?: Record<string, number>;
+    preparedQueueCount?: number;
+    renderQueueCount?: number;
+    bottleneckStage?: string;
+    lastMessage?: string;
+    updatedAt?: string;
+  }>;
+  storage: {
+    totalScannedBytes: number;
+    truncated: boolean;
+    buckets: Array<{
+      id: string;
+      label: string;
+      path: string;
+      bytes: number;
+      files: number;
+      truncated: boolean;
+    }>;
+    videoFolders: Array<{
+      id: string;
+      title: string;
+      bytes: number;
+      files: number;
+      truncated: boolean;
+      itemCount: number;
+      activeCount: number;
+      completedCount: number;
+      failedCount: number;
+      updatedAt?: string;
+    }>;
+  };
+  recommendations: Array<{
+    tone: "success" | "info" | "warning" | "danger";
+    title: string;
+    body: string;
+    href: string;
+  }>;
+};
+
+const nextActions = [
+  {
+    title: "Start a project",
+    description: "Choose a script seed or upload a source video.",
+    href: "/create",
+    icon: PenTool,
+  },
+  {
+    title: "Scan for ideas",
+    description: "Review candidate posts and turn strong sources into scripts.",
+    href: "/discovery",
+    icon: Search,
+  },
+  {
+    title: "Open production",
+    description: "Control the separate Daily100 production runner.",
+    href: "/production",
+    icon: Gauge,
+  },
+  {
+    title: "Review library",
+    description: "Inspect renders, exports, and ready-to-post videos.",
+    href: "/projects",
+    icon: Library,
+  },
+];
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+function formatTime(value: string | undefined): string {
+  if (!value) {
+    return "Not checked";
+  }
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) {
+    return "Not checked";
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+function percent(value: number, total: number): number {
+  if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round((value / total) * 100)));
+}
+
+function healthTone(status: HealthStatus): string {
+  if (status === "online") return "border-green-500/30 text-green-400";
+  if (status === "offline") return "border-red-500/30 text-red-400";
+  return "border-amber-500/30 text-amber-400";
+}
+
+function recommendationTone(tone: string): string {
+  if (tone === "success") return "border-green-500/30 bg-green-500/10 text-green-200";
+  if (tone === "danger") return "border-red-500/30 bg-red-500/10 text-red-100";
+  if (tone === "warning") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
+  return "border-blue-500/30 bg-blue-500/10 text-blue-100";
+}
+
+function HealthCard({
+  label,
+  status,
+  detail,
+}: {
+  label: string;
+  status: HealthStatus;
+  detail: string;
+}) {
+  return (
+    <article className="rounded-lg border border-border bg-card p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <div className="mt-1 text-sm font-semibold capitalize">{status}</div>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{detail}</div>
+        </div>
+        <div className={cn("rounded-full border p-1.5", healthTone(status))}>
+          {status === "online" ? (
+            <CheckCircle2 className="h-4 w-4" />
+          ) : status === "offline" ? (
+            <AlertTriangle className="h-4 w-4" />
+          ) : (
+            <CircleDashed className="h-4 w-4" />
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function MetricCard({
+  label,
+  value,
+  detail,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  icon: typeof Activity;
+}) {
+  return (
+    <article className="rounded-lg border border-border bg-background p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <div className="mt-2 text-2xl font-semibold">{value}</div>
+          <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
+        </div>
+        <Icon className="h-5 w-5 text-blue-400" />
+      </div>
+    </article>
+  );
+}
+
+function ScopeCard({
+  label,
+  title,
+  body,
+}: {
+  label: string;
+  title: string;
+  body: string;
+}) {
+  return (
+    <article className="rounded-lg border border-border bg-background p-4">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-400">{label}</div>
+      <div className="mt-2 text-sm font-semibold">{title}</div>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{body}</p>
+    </article>
+  );
+}
+
+function BarRow({
+  label,
+  value,
+  max,
+  detail,
+  tone = "blue",
+}: {
+  label: string;
+  value: number;
+  max: number;
+  detail?: string;
+  tone?: "blue" | "green" | "amber" | "red";
+}) {
+  const color =
+    tone === "green"
+      ? "bg-green-500"
+      : tone === "amber"
+        ? "bg-amber-500"
+        : tone === "red"
+          ? "bg-red-500"
+          : "bg-blue-500";
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <span className="min-w-0 truncate font-medium">{label}</span>
+        <span className="shrink-0 text-muted-foreground">{detail ?? value}</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-muted">
+        <div className={cn("h-full", color)} style={{ width: `${percent(value, max)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function QueueStack({ overview }: { overview: Overview }) {
+  const total = Math.max(1, overview.queueSummary.total);
+  const parts = [
+    { label: "Processing", value: overview.queueSummary.processing, className: "bg-blue-500" },
+    { label: "Queued", value: overview.queueSummary.queued, className: "bg-amber-500" },
+    { label: "Completed", value: overview.queueSummary.completed, className: "bg-green-500" },
+    { label: "Failed", value: overview.queueSummary.failed, className: "bg-red-500" },
+  ];
+  return (
+    <div className="grid gap-3">
+      <div className="flex h-3 overflow-hidden rounded-full bg-muted">
+        {parts.map((part) => (
+          <div
+            key={part.label}
+            className={part.className}
+            style={{ width: `${percent(part.value, total)}%` }}
+            title={`${part.label}: ${part.value}`}
+          />
+        ))}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-4">
+        {parts.map((part) => (
+          <div key={part.label} className="rounded-lg bg-background px-3 py-2 text-xs">
+            <div className="text-muted-foreground">{part.label}</div>
+            <div className="mt-1 font-semibold">{part.value}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LoadingState() {
+  return (
+    <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+      Loading command center monitor...
+    </div>
+  );
+}
+
+export function CommandCenterDashboard() {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadOverview = useCallback(async (force = false) => {
+    setRefreshing(true);
+    try {
+      const response = await fetch(`/api/command-center/overview${force ? "?force=1" : ""}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setOverview((await response.json()) as Overview);
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadOverview();
+    const interval = window.setInterval(() => {
+      void loadOverview();
+    }, 15_000);
+    return () => window.clearInterval(interval);
+  }, [loadOverview]);
+
+  const maxBrandActive = useMemo(
+    () => Math.max(1, ...(overview?.brandActivity.map((brand) => brand.activeJobs + brand.readyToPost) ?? [1])),
+    [overview],
+  );
+  const maxStorage = useMemo(
+    () => Math.max(1, ...(overview?.storage.buckets.map((bucket) => bucket.bytes) ?? [1])),
+    [overview],
+  );
+  const maxFolderStorage = useMemo(
+    () => Math.max(1, ...(overview?.storage.videoFolders.map((folder) => folder.bytes) ?? [1])),
+    [overview],
+  );
+
+  return (
+    <main className="min-h-screen p-6">
+      <div className="mx-auto flex max-w-7xl flex-col gap-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold">Command Center</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Remix worker jobs, Daily100 readiness, local renders, storage pressure, and the next useful action.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadOverview(true)}
+            disabled={refreshing}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
+            Refresh
+          </button>
+        </div>
+
+        {loading && !overview ? (
+          <LoadingState />
+        ) : overview ? (
+          <>
+            <section className="grid gap-3 md:grid-cols-3">
+              <HealthCard
+                label="Web app"
+                status={overview.health.webApp.status}
+                detail={overview.health.webApp.detail}
+              />
+              <HealthCard
+                label="Remix video worker"
+                status={overview.health.videoWorker.status}
+                detail={overview.health.videoWorker.detail}
+              />
+              <HealthCard
+                label="Provider keys"
+                status={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "review"}
+                detail={`${overview.health.providerKeys.configured}/${overview.health.providerKeys.total} configured`}
+              />
+            </section>
+
+            <section className="grid gap-3 lg:grid-cols-3">
+              <ScopeCard
+                label="Live worker"
+                title="Remix worker jobs"
+                body="Counts source-video remix jobs from the Python video worker queue."
+              />
+              <ScopeCard
+                label="Batch runner"
+                title="Daily100 run"
+                body="Tracks the separate Daily100 orchestrator and its production workers."
+              />
+              <ScopeCard
+                label="Output library"
+                title="Disk renders"
+                body="Scans completed MP4 files already written to local storage."
+              />
+            </section>
+
+            <section className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+              <div className="rounded-lg border border-border bg-card p-5">
+                <h2 className="text-base font-semibold">Next Actions</h2>
+                <div className="mt-4 grid gap-3 md:grid-cols-2">
+                  {nextActions.map((action) => (
+                    <Link
+                      key={action.href}
+                      href={action.href}
+                      className="rounded-lg border border-border bg-background p-4 transition hover:border-blue-500/50 hover:bg-muted"
+                    >
+                      <action.icon className="h-5 w-5 text-blue-400" />
+                      <div className="mt-3 text-sm font-semibold">{action.title}</div>
+                      <p className="mt-1 text-xs leading-5 text-muted-foreground">{action.description}</p>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-border bg-card p-5">
+                <h2 className="text-base font-semibold">Today</h2>
+                <div className="mt-4 grid gap-3">
+                  {[
+                    ["Projects saved today", overview.today.projects],
+                    ["Remix jobs completed today", overview.today.readyToReview],
+                    ["Remix jobs failed today", overview.today.failedJobs],
+                    ["Daily100 ready to post", overview.today.readyToPost],
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex items-center justify-between rounded-lg bg-background p-3">
+                      <span className="text-sm text-muted-foreground">{label}</span>
+                      <span className="text-sm font-semibold">{value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-lg border border-border bg-card p-5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold">Operations Monitor</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Updated {formatTime(overview.generatedAt)} from Remix worker jobs, Daily100 state, and local generated files.
+                  </p>
+                </div>
+                <div className="text-xs text-muted-foreground">{overview.generatedRoot}</div>
+              </div>
+
+              <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <MetricCard
+                  label="Remix worker active"
+                  value={String(overview.queueSummary.active)}
+                  detail={`${overview.queueSummary.processing} processing, ${overview.queueSummary.queued} queued`}
+                  icon={Activity}
+                />
+                <MetricCard
+                  label="Remix worker completed"
+                  value={String(overview.queueSummary.completed)}
+                  detail={`${overview.queueSummary.failed} failed in worker history`}
+                  icon={CheckCircle2}
+                />
+                <MetricCard
+                  label="Scanned storage"
+                  value={formatBytes(overview.storage.totalScannedBytes)}
+                  detail={overview.storage.truncated ? "Bounded scan, partial sizes" : "Known generated + worker paths"}
+                  icon={HardDrive}
+                />
+                <MetricCard
+                  label="Daily100 workers"
+                  value={String(overview.health.productionWorkers.count)}
+                  detail={overview.activeProductionJobs.length > 0 ? "Daily100 running" : "No active Daily100 run"}
+                  icon={Server}
+                />
+              </div>
+
+              <div className="mt-5 grid gap-4 xl:grid-cols-2">
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <div className="mb-4 flex items-center gap-2">
+                    <BarChart3 className="h-4 w-4 text-blue-400" />
+                    <h3 className="text-sm font-semibold">Remix worker queue mix</h3>
+                  </div>
+                  <QueueStack overview={overview} />
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <div className="mb-4 flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-blue-400" />
+                    <h3 className="text-sm font-semibold">Remix and Daily100 brand activity</h3>
+                  </div>
+                  <div className="grid gap-3">
+                    {overview.brandActivity.length > 0 ? (
+                      overview.brandActivity.map((brand) => (
+                        <BarRow
+                          key={brand.companyId}
+                          label={`${brand.name}${brand.productionRunning ? " - production" : ""}`}
+                          value={brand.activeJobs + brand.readyToPost}
+                          max={maxBrandActive}
+                          detail={`${brand.activeJobs} active, ${brand.readyToPost} ready`}
+                          tone={brand.failedJobs > 0 ? "red" : brand.productionRunning ? "green" : "blue"}
+                        />
+                      ))
+                    ) : (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                        No brand activity detected.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <div className="mb-4 flex items-center gap-2">
+                    <Database className="h-4 w-4 text-blue-400" />
+                    <h3 className="text-sm font-semibold">Storage by area</h3>
+                  </div>
+                  <div className="grid gap-3">
+                    {overview.storage.buckets.map((bucket) => (
+                      <BarRow
+                        key={bucket.id}
+                        label={bucket.label}
+                        value={bucket.bytes}
+                        max={maxStorage}
+                        detail={`${formatBytes(bucket.bytes)} · ${bucket.files} files${bucket.truncated ? " · partial" : ""}`}
+                        tone={bucket.id === "renders" ? "green" : bucket.id === "backgrounds" ? "amber" : "blue"}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <div className="mb-4 flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-blue-400" />
+                    <h3 className="text-sm font-semibold">Video folders by disk</h3>
+                  </div>
+                  <div className="grid gap-3">
+                    {overview.storage.videoFolders.length > 0 ? (
+                      overview.storage.videoFolders.map((folder) => (
+                        <BarRow
+                          key={folder.id}
+                          label={folder.title}
+                          value={folder.bytes}
+                          max={maxFolderStorage}
+                          detail={`${formatBytes(folder.bytes)} · ${folder.activeCount} running · ${folder.itemCount} items${folder.truncated ? " · partial" : ""}`}
+                          tone={folder.failedCount > 0 ? "red" : folder.activeCount > 0 ? "blue" : "green"}
+                        />
+                      ))
+                    ) : (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                        No worker folders detected.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 grid gap-4 xl:grid-cols-[0.95fr_1.05fr]">
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <h3 className="text-sm font-semibold">Daily100 status</h3>
+                  <div className="mt-4 grid gap-3">
+                    {overview.activeProductionJobs.length > 0 ? (
+                      overview.activeProductionJobs.map((job) => {
+                        const produced = Number(job.producedCount ?? 0);
+                        const target = Math.max(1, Number(job.targetVideos ?? 1));
+                        return (
+                          <div key={job.id} className="rounded-lg border border-border bg-card p-3">
+                            <div className="flex items-center justify-between gap-3 text-sm">
+                              <span className="font-semibold">{job.companyId}</span>
+                              <span className="text-muted-foreground">{produced}/{target}</span>
+                            </div>
+                            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+                              <div className="h-full bg-green-500" style={{ width: `${percent(produced, target)}%` }} />
+                            </div>
+                            <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
+                              {job.lastMessage || job.bottleneckStage || "Running"}
+                            </p>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                        No Daily100 run is active. Remix worker jobs can still be queued or processing.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-4">
+                  <h3 className="text-sm font-semibold">Recommendations</h3>
+                  <div className="mt-4 grid gap-3">
+                    {overview.recommendations.map((recommendation) => (
+                      <Link
+                        key={`${recommendation.title}:${recommendation.href}`}
+                        href={recommendation.href}
+                        className={cn(
+                          "group rounded-lg border p-3 transition hover:border-blue-500/50",
+                          recommendationTone(recommendation.tone),
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold">{recommendation.title}</div>
+                            <p className="mt-1 text-xs leading-5 text-muted-foreground">{recommendation.body}</p>
+                          </div>
+                          <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
+                        </div>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </>
+        ) : (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
+            {error || "Command Center monitor could not load."}
+          </div>
+        )}
+
+        {error && overview && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+            Last refresh failed: {error}
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

@@ -14,6 +14,7 @@ from app.variant_visual_profile import (  # noqa: E402
     profile_compose_args,
     profile_hard_ad_mode,
     profile_subtitle_template,
+    profile_voice_variation,
     write_variant_visual_profile,
 )
 
@@ -62,9 +63,42 @@ class VariantVisualProfileTests(unittest.TestCase):
         args = profile_compose_args(profile)
 
         self.assertEqual(args[args.index("--character-layout") + 1], "swapped")
-        self.assertEqual(args[args.index("--character-scale") + 1], "0.840")
-        self.assertEqual(args[args.index("--stewie-scale") + 1], "0.880")
-        self.assertEqual(args[args.index("--peter-scale") + 1], "0.970")
+        self.assertEqual(args[args.index("--character-scale") + 1], "0.750")
+        self.assertEqual(args[args.index("--stewie-scale") + 1], "0.820")
+        self.assertEqual(args[args.index("--peter-scale") + 1], "0.840")
+        self.assertEqual(args[args.index("--source-scale") + 1], "0.965")
+        self.assertEqual(args[args.index("--source-x-offset-px") + 1], "24")
+        self.assertEqual(args[args.index("--source-border-style") + 1], "soft_shadow")
+        self.assertEqual(args[args.index("--peter-x-offset-px") + 1], "-18")
+        self.assertEqual(args[args.index("--peter-drift-x-px") + 1], "-11")
+        self.assertEqual(args[args.index("--stewie-drift-y-px") + 1], "-6")
+        self.assertEqual(args[args.index("--character-drift-period-sec") + 1], "5.600")
+
+    def test_row_selected_subtitle_template_is_not_rotated_again(self) -> None:
+        profile = build_variant_visual_profile(
+            job_id="job_demo_v2",
+            parent_job_id="job_demo",
+            variant_index=2,
+            subtitle_template_id="studio-white",
+            subtitle_position="bottom",
+            subtitle_variant_already_selected=True,
+        )
+
+        self.assertEqual(profile_subtitle_template("studio-white", profile), "studio-white")
+        self.assertEqual(profile["subtitle_position"], "bottom")
+
+    def test_variant_profile_includes_voice_variation(self) -> None:
+        profile = build_variant_visual_profile(
+            job_id="job_demo_v1",
+            parent_job_id="job_demo",
+            variant_index=1,
+            subtitle_template_id="signal-yellow",
+        )
+
+        variation = profile_voice_variation(profile)
+
+        self.assertEqual(variation["id"], "slightly-bright")
+        self.assertGreater(variation["semitones"], 0.0)
 
     def test_non_variant_only_applies_smaller_characters(self) -> None:
         profile = build_variant_visual_profile(
@@ -74,8 +108,11 @@ class VariantVisualProfileTests(unittest.TestCase):
         )
 
         self.assertFalse(profile["is_variant"])
-        self.assertEqual(profile["character_scale"], 0.88)
+        self.assertEqual(profile["character_scale"], 0.78)
+        self.assertEqual(profile["source_transform"]["scale"], 1.0)
+        self.assertEqual(profile["character_motion"]["period_sec"], 0.0)
         self.assertEqual(profile_subtitle_template("karaoke-solo-yellow-medium", profile), "karaoke-solo-yellow-medium")
+        self.assertEqual(profile_voice_variation(profile)["id"], "natural")
         self.assertEqual(profile_hard_ad_mode(profile), "original")
 
     def test_variant_profile_artifact_is_written_for_variants_only(self) -> None:

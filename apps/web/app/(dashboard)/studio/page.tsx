@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { ArrowLeft, Sparkles } from "lucide-react";
 import {
   COMPANY_CONFIGS,
   DEFAULT_COMPANY_ID,
@@ -303,10 +304,9 @@ export default function StudioPage() {
     [generateVariantPreview],
   );
 
-  const createVariantCards = useCallback((baseScriptInput: string, alternateScriptInput?: string): VariantCard[] => {
+  const createVariantCards = useCallback((baseScriptInput: string, _alternateScriptInput?: string): VariantCard[] => {
     const variantRunId = createVariantRunId();
     const baseScript = baseScriptInput.trim() || SAMPLE_SCRIPT;
-    const alt = alternateScriptInput?.trim() || baseScript;
 
     return [
       {
@@ -334,8 +334,8 @@ export default function StudioPage() {
       {
         variant: {
           id: `${variantRunId}-variant-3`,
-          title: "Alternate script A",
-          script: alt,
+          title: "Same script - visual variant A",
+          script: baseScript,
           enableBroll: true,
         },
         preview: { kind: "idle" },
@@ -344,8 +344,8 @@ export default function StudioPage() {
       {
         variant: {
           id: `${variantRunId}-variant-4`,
-          title: "Alternate script B",
-          script: `${alt}\nPeter: That is the whole system. Keep the edit moving, keep the claim clear.`,
+          title: "Same script - visual variant B",
+          script: baseScript,
           enableBroll: true,
         },
         preview: { kind: "idle" },
@@ -673,6 +673,27 @@ export default function StudioPage() {
   return (
     <main className="min-h-screen p-6">
       <div className="mx-auto flex max-w-7xl flex-col gap-6">
+        <header className="flex flex-col gap-3 border-b border-border pb-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-xl font-semibold">Create Studio</h1>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Generate script variants, preview vertical parkour videos, and render selected MP4s.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/create"
+            className="inline-flex h-9 w-fit items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Create
+          </Link>
+        </header>
+
         <section className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
           <div className="rounded-lg border border-border bg-card p-5">
             <div className="mb-4 flex items-center gap-3">
@@ -680,9 +701,9 @@ export default function StudioPage() {
                 <Sparkles className="h-4 w-4" />
               </div>
               <div>
-                <h1 className="text-xl font-semibold">Script Video</h1>
+                <h2 className="text-xl font-semibold">Source and brand</h2>
                 <p className="text-xs text-muted-foreground">
-                  Script to four Minecraft parkour variants.
+                  Confirm the brand context or import a source URL directly into this workspace.
                 </p>
               </div>
             </div>
@@ -733,7 +754,7 @@ export default function StudioPage() {
                 htmlFor="studio-source-url"
                 className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
               >
-                LinkedIn, Reddit, X, or GitHub URL
+                Quick source URL import
               </label>
               <input
                 id="studio-source-url"
@@ -756,7 +777,7 @@ export default function StudioPage() {
                 <Sparkles className="h-4 w-4" />
                 {sourceUrlStatus.kind === "loading"
                   ? sourceUrlStatus.message
-                  : "Generate from URL"}
+                  : "Generate scripts from URL"}
               </button>
               {sourceUrlStatus.kind !== "idle" && sourceUrlStatus.kind !== "loading" && (
                 <p
@@ -808,7 +829,7 @@ export default function StudioPage() {
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
               >
                 <Sparkles className="h-4 w-4" />
-                Build 4 variants
+                Build 4 preview variants
               </button>
               <button
                 type="button"

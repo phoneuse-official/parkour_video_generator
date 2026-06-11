@@ -344,6 +344,7 @@ function groupWords(
       tooDense: width > maxVisualWidth + 1.5 || longest > 18,
       ...layoutByPreset,
       themeId: options.visualStyle?.captionPalette,
+      animationId: options.visualStyle?.captionAnimation,
     };
   };
   return chunks.map((chunk, index) => {

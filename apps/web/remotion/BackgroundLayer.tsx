@@ -1,6 +1,7 @@
 import {
   AbsoluteFill,
   OffthreadVideo,
+  Sequence,
   staticFile,
   useVideoConfig,
 } from "remotion";
@@ -52,20 +53,53 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  const src = isRemoteBackgroundPath(background.path)
-    ? background.path
-    : staticFile(background.path.replace(/^\/+/, ""));
+  const sourceForPath = (path: string): string =>
+    isRemoteBackgroundPath(path) ? path : staticFile(path.replace(/^\/+/, ""));
+  const videoForClip = (clip: {
+    id: string;
+    path: string;
+    startSec: number;
+    durationSec?: number;
+  }) => (
+    <OffthreadVideo
+      src={sourceForPath(clip.path)}
+      startFrom={Math.round(clip.startSec * fps)}
+      muted
+      delayRenderTimeoutInMilliseconds={180000}
+      delayRenderRetries={2}
+      style={mediaStyle}
+    />
+  );
+  const clips = background.clips?.length ? background.clips : [];
+
+  if (clips.length === 0) {
+    return (
+      <AbsoluteFill>
+        {videoForClip(background)}
+        <BackgroundScrim />
+      </AbsoluteFill>
+    );
+  }
+
+  let cursorFrames = 0;
 
   return (
     <AbsoluteFill>
-      <OffthreadVideo
-        src={src}
-        startFrom={Math.round(background.startSec * fps)}
-        muted
-        delayRenderTimeoutInMilliseconds={180000}
-        delayRenderRetries={2}
-        style={mediaStyle}
-      />
+      {clips.map((clip, index) => {
+        const from = cursorFrames;
+        const durationInFrames = Math.max(1, Math.round(clip.durationSec * fps));
+        cursorFrames += durationInFrames;
+
+        return (
+          <Sequence
+            key={`${clip.id}-${index}`}
+            from={from}
+            durationInFrames={durationInFrames}
+          >
+            {videoForClip(clip)}
+          </Sequence>
+        );
+      })}
       <BackgroundScrim />
     </AbsoluteFill>
   );

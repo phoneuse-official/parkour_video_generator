@@ -4,13 +4,20 @@ import { createHash } from "node:crypto";
 
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import type { CompanyId } from "@/config/brand";
+import {
+  STEWIE_ASSET_VARIANT_IDS,
+  stewieAssetFileForVariantId,
+} from "@/config/characterAssetVariants";
 import type {
+  CaptionAnimationId,
   BrollStyleId,
   CaptionPaletteId,
   CaptionPresetId,
   CharacterPresetId,
   CreativeVisualStyle,
   MotionPresetId,
+  StewieAssetVariantId,
+  VoiceVariationId,
   SelectedBackgroundVideo,
 } from "@/lib/types";
 
@@ -43,6 +50,21 @@ const CAPTION_PALETTES: CaptionPaletteId[] = [
   "red-white",
 ];
 
+const CAPTION_ANIMATIONS: CaptionAnimationId[] = [
+  "pop",
+  "rise",
+  "slide",
+  "drift",
+];
+
+const VOICE_VARIATIONS: VoiceVariationId[] = [
+  "natural",
+  "slightly-bright",
+  "bright",
+  "slightly-deep",
+  "deep",
+];
+
 const BROLL_STYLES: BrollStyleId[] = [
   "editorial-real",
   "familyguy-cartoon",
@@ -61,9 +83,12 @@ const MOTION_PRESETS: MotionPresetId[] = [
 type RecentCreativeUsage = {
   companyId: CompanyId;
   profileSlot: number;
+  captionAnimation?: CaptionAnimationId;
+  voiceVariation?: VoiceVariationId;
   backgroundId?: string | null;
   backgroundStartBucket?: number | null;
   backgroundTags?: string[];
+  backgroundClipIds?: string[];
   brollStyle?: BrollStyleId;
   creativeFingerprint?: string;
   createdAt?: string;
@@ -151,6 +176,7 @@ export function createCreativeProfile(params: {
   | "backgroundId"
   | "backgroundStartBucket"
   | "backgroundTags"
+  | "backgroundClipIds"
   | "creativeFingerprint"
   | "duplicateRisk"
   | "creativeDiversityScore"
@@ -162,11 +188,17 @@ export function createCreativeProfile(params: {
   ].join(":");
   const profileSlot = profileSlotForSeed(profileSeed);
   const stableProfileSeed = slotSeed(params.companyId, profileSlot);
+  const captionSeed = `${profileSeed}:caption`;
+  const stewieAssetVariant = stablePick(STEWIE_ASSET_VARIANT_IDS, `${profileSeed}:stewie-asset`, 7);
   return {
     profileSlot,
-    captionPreset: stablePick(CAPTION_PRESETS, stableProfileSeed, 1),
+    captionPreset: stablePick(CAPTION_PRESETS, `${captionSeed}:preset`, 1),
     characterPreset: stablePick(CHARACTER_PRESETS, stableProfileSeed, 2),
-    captionPalette: stablePick(CAPTION_PALETTES, stableProfileSeed, 3),
+    stewieAssetVariant,
+    stewieAssetFile: stewieAssetFileForVariantId(stewieAssetVariant),
+    captionPalette: stablePick(CAPTION_PALETTES, `${captionSeed}:palette`, 3),
+    captionAnimation: stablePick(CAPTION_ANIMATIONS, `${captionSeed}:animation`, 5),
+    voiceVariation: stablePick(VOICE_VARIATIONS, `${profileSeed}:voice`, 6),
     brollStyle: chooseBrollStyle(
       params.companyId,
       profileSlot,
@@ -186,11 +218,16 @@ export function createCreativeFingerprint(params: {
     params.visualStyle.profileSlot,
     params.visualStyle.captionPreset,
     params.visualStyle.characterPreset,
+    params.visualStyle.stewieAssetVariant,
+    params.visualStyle.stewieAssetFile ?? "stewie.png",
     params.visualStyle.captionPalette,
+    params.visualStyle.captionAnimation,
+    params.visualStyle.voiceVariation,
     params.visualStyle.brollStyle,
     params.visualStyle.motionPreset,
     params.visualStyle.backgroundId ?? "none",
     params.visualStyle.backgroundStartBucket ?? "none",
+    params.visualStyle.backgroundClipIds?.join(",") ?? "none",
   ];
   return createHash("sha1").update(parts.join("|")).digest("hex").slice(0, 12);
 }
@@ -209,6 +246,7 @@ export function duplicateRiskForStyle(params: {
   backgroundId?: string | null;
   backgroundStartBucket?: number | null;
   backgroundTags?: string[];
+  backgroundClipIds?: string[];
   brollStyle?: BrollStyleId;
   creativeFingerprint?: string;
   recentUsage?: CreativeUsageRecord[];
@@ -223,6 +261,16 @@ export function duplicateRiskForStyle(params: {
     profileRecent.slice(-BACKGROUND_RECENT_HARD_AVOID).some((item) => item.backgroundId === params.backgroundId)
   ) {
     reasons.push(`background ${params.backgroundId} repeated in last ${BACKGROUND_RECENT_HARD_AVOID} profile videos`);
+  }
+
+  const currentClipIds = params.backgroundClipIds ?? [];
+  if (
+    currentClipIds.length > 0 &&
+    profileRecent.slice(-BACKGROUND_RECENT_HARD_AVOID).some((item) =>
+      (item.backgroundClipIds ?? []).some((clipId) => currentClipIds.includes(clipId)),
+    )
+  ) {
+    reasons.push("background clip repeated in recent profile videos");
   }
 
   if (
@@ -285,12 +333,14 @@ export function attachBackgroundToStyle(params: {
 }): CreativeVisualStyle {
   const backgroundId = params.background?.id ?? null;
   const backgroundStart = params.background ? backgroundStartBucket(params.background.startSec) : null;
+  const clipIds = params.background?.clips?.map((clip) => clip.id) ?? (backgroundId ? [backgroundId] : []);
   const tags = backgroundId ? backgroundTags(backgroundId) : [];
   const base = {
     ...params.visualStyle,
     backgroundId,
     backgroundStartBucket: backgroundStart,
     backgroundTags: tags,
+    backgroundClipIds: clipIds,
   };
   const creativeFingerprint = createCreativeFingerprint({
     companyId: params.companyId,
@@ -302,6 +352,7 @@ export function attachBackgroundToStyle(params: {
     backgroundId,
     backgroundStartBucket: backgroundStart,
     backgroundTags: tags,
+    backgroundClipIds: clipIds,
     brollStyle: base.brollStyle,
     creativeFingerprint,
     recentUsage: params.recentUsage,
@@ -327,14 +378,22 @@ export function backgroundPenalty(params: {
   const startBucket = backgroundStartBucket(params.startSec);
   let penalty = 0;
   const lastEight = profileRecent.slice(-BACKGROUND_RECENT_HARD_AVOID);
-  if (lastEight.some((item) => item.backgroundId === params.background.id)) {
+  const candidateRecentlyUsedByProfile = lastEight.some(
+    (item) =>
+      item.backgroundId === params.background.id ||
+      (item.backgroundClipIds ?? []).includes(params.background.id),
+  );
+  const candidateRecentlyUsedByCompany = companyRecent
+    .slice(-FINGERPRINT_RECENT_HARD_AVOID)
+    .some(
+      (item) =>
+        item.backgroundId === params.background.id ||
+        (item.backgroundClipIds ?? []).includes(params.background.id),
+    );
+  if (candidateRecentlyUsedByProfile) {
     penalty += 1000;
   }
-  if (
-    companyRecent
-      .slice(-FINGERPRINT_RECENT_HARD_AVOID)
-      .some((item) => item.backgroundId === params.background.id)
-  ) {
+  if (candidateRecentlyUsedByCompany) {
     penalty += 200;
   }
   if (

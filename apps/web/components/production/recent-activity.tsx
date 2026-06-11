@@ -60,9 +60,9 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">Recent Activity</h2>
+          <h2 className="text-base font-semibold">Daily100 activity</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Live queue, script, render, and skip events from the current production run.
+            Live source, script, render, upload, and skip events from the current Daily100 run.
           </p>
         </div>
         <Activity className="h-4 w-4 text-blue-400" />
@@ -70,7 +70,7 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
 
       {rows.length === 0 ? (
         <div className="mt-4 rounded-lg bg-background p-4 text-sm text-muted-foreground">
-          No production events yet.
+          No Daily100 events yet. Remix worker activity is shown in Command Center and Create.
         </div>
       ) : (
         <div className="mt-4 max-h-96 overflow-y-auto rounded-lg bg-background">

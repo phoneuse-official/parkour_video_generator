@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Download, Eye, Star, X } from "lucide-react";
+import Link from "next/link";
+import { Download, Eye, RotateCcw, Star, X } from "lucide-react";
 
 export type LibraryRender = {
   id: string;
@@ -20,9 +21,18 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function RenderCard({ render }: { render: LibraryRender }) {
+export function RenderCard({
+  render,
+  best,
+  onToggleBest,
+}: {
+  render: LibraryRender;
+  best: boolean;
+  onToggleBest: () => void;
+}) {
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [best, setBest] = useState(false);
+  const returnHref = render.engine === "worker-ffmpeg" ? "/create?mode=remix" : "/studio";
+  const returnLabel = render.engine === "worker-ffmpeg" ? "Open Remix" : "Open Studio";
 
   return (
     <>
@@ -65,7 +75,7 @@ export function RenderCard({ render }: { render: LibraryRender }) {
           <button
             type="button"
             aria-pressed={best}
-            onClick={() => setBest((current) => !current)}
+            onClick={onToggleBest}
             className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
               best
                 ? "border-blue-500 bg-blue-500/10 text-blue-400"
@@ -75,6 +85,13 @@ export function RenderCard({ render }: { render: LibraryRender }) {
             <Star className="h-3.5 w-3.5" />
             {best ? "Best" : "Mark best"}
           </button>
+          <Link
+            href={returnHref}
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {returnLabel}
+          </Link>
           <a
             href={render.href}
             className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-green-500 px-3 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"

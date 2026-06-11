@@ -8,10 +8,19 @@ export type HighlightSource = "manual" | "inferred" | "none";
 export type BrollSource = "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
 export type BrollMediaType = "image" | "gif" | "video";
 
+export type SelectedBackgroundClip = {
+  id: string;
+  path: string;
+  startSec: number;
+  durationSec: number;
+};
+
 export type SelectedBackgroundVideo = {
   id: string;
   path: string;
   startSec: number;
+  durationSec?: number;
+  clips?: SelectedBackgroundClip[];
 };
 
 export type CaptionPresetId =
@@ -28,12 +37,33 @@ export type CharacterPresetId =
   | "active-side-large"
   | "reaction-corner";
 
+export type StewieAssetVariantId =
+  | "stewie_clean"
+  | "stewie_nano"
+  | "stewie_tux_shocked"
+  | "stewie_tux_excited"
+  | "stewie_sweater_shocked"
+  | "stewie_tux_smirk";
+
 export type CaptionPaletteId =
   | "classic-yellow"
   | "mint-white"
   | "sky-gold"
   | "pink-lemon"
   | "red-white";
+
+export type CaptionAnimationId =
+  | "pop"
+  | "rise"
+  | "slide"
+  | "drift";
+
+export type VoiceVariationId =
+  | "natural"
+  | "slightly-bright"
+  | "bright"
+  | "slightly-deep"
+  | "deep";
 
 export type BrollStyleId =
   | "editorial-real"
@@ -56,13 +86,18 @@ export type DuplicateRisk = {
 export type CreativeVisualStyle = {
   profileSlot: number;
   captionPreset: CaptionPresetId;
+  captionAnimation: CaptionAnimationId;
+  voiceVariation: VoiceVariationId;
   characterPreset: CharacterPresetId;
+  stewieAssetVariant: StewieAssetVariantId;
+  stewieAssetFile?: string;
   captionPalette: CaptionPaletteId;
   brollStyle: BrollStyleId;
   motionPreset: MotionPresetId;
   backgroundId?: string | null;
   backgroundStartBucket?: number | null;
   backgroundTags?: string[];
+  backgroundClipIds?: string[];
   creativeFingerprint?: string;
   duplicateRisk?: DuplicateRisk;
   creativeDiversityScore?: number;
@@ -76,14 +111,39 @@ export function isSelectedBackgroundVideo(
   }
 
   const candidate = value as Partial<SelectedBackgroundVideo>;
-  return (
+  const hasValidBase =
     typeof candidate.id === "string" &&
     candidate.id.length > 0 &&
     typeof candidate.path === "string" &&
     candidate.path.length > 0 &&
     typeof candidate.startSec === "number" &&
     Number.isFinite(candidate.startSec) &&
-    candidate.startSec >= 0
+    candidate.startSec >= 0;
+
+  if (!hasValidBase) {
+    return false;
+  }
+
+  if (candidate.clips === undefined) {
+    return true;
+  }
+
+  return (
+    Array.isArray(candidate.clips) &&
+    candidate.clips.length > 0 &&
+    candidate.clips.every((clip) =>
+      Boolean(clip) &&
+      typeof clip.id === "string" &&
+      clip.id.length > 0 &&
+      typeof clip.path === "string" &&
+      clip.path.length > 0 &&
+      typeof clip.startSec === "number" &&
+      Number.isFinite(clip.startSec) &&
+      clip.startSec >= 0 &&
+      typeof clip.durationSec === "number" &&
+      Number.isFinite(clip.durationSec) &&
+      clip.durationSec > 0,
+    )
   );
 }
 
@@ -247,6 +307,9 @@ export type GenerateResponse = {
       backgroundId?: string | null;
       layout?: string;
       characterPreset?: string;
+      stewieAssetVariant?: string;
+      stewieAssetFile?: string;
+      voiceVariation?: string;
       brollStyle?: string;
     };
   };
@@ -275,6 +338,7 @@ export type FrameCaptionGroup = {
     textAlign?: "left" | "center" | "right";
     anchor?: "left" | "center" | "right";
     themeId?: CaptionPaletteId;
+    animationId?: CaptionAnimationId;
   };
 };
 

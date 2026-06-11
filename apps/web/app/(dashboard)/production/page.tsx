@@ -10,9 +10,9 @@ export default function ProductionPage() {
             <Gauge className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold">Production</h1>
+            <h1 className="text-2xl font-semibold">Daily100 Production</h1>
             <p className="text-sm text-muted-foreground">
-              Daily100 controls, worker status, and batch throughput live here.
+              Controls for the Daily100 runner. Remix worker jobs are tracked separately in Command Center and Create.
             </p>
           </div>
         </div>

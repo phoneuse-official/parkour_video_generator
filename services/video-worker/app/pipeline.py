@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
@@ -47,17 +48,31 @@ from .config import (
     RUN_FULL_VIDEO_TARGETED_AUDIT,
     RUN_PROVEN_PIPELINE,
     UPLOADS_DIR,
-    available_minecraft_backgrounds,
+)
+from .backgrounds import (
+    ensure_minecraft_background_candidate,
+    minecraft_background_candidates,
     select_minecraft_background,
 )
 from .db import claim_next_queued_job, connect, get_job_row, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
-from .hard_ads import append_hard_ad_to_video, get_hard_ad
+from .hard_ads import (
+    append_hard_ad_to_video,
+    get_hard_ad,
+    hard_ad_source_path,
+    row_hard_ad_id,
+    row_has_preappended_hard_ad_source,
+    should_preappend_hard_ad_to_source,
+)
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
+from .script_variants import rewrite_subtitle_track_for_variant
 from .storage_cleanup import cleanup_after_job_completed
+from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
     build_variant_visual_profile,
     profile_compose_args,
+    profile_subtitle_position,
     profile_subtitle_template,
+    profile_voice_variation,
     write_variant_visual_profile,
 )
 
@@ -73,6 +88,8 @@ PROCESS_LOCK = threading.Lock()
 ACTIVE_PROCESS_GROUPS: dict[str, set[int]] = {}
 STOP_REQUESTED_JOB_IDS: set[str] = set()
 WORKER_CONTEXT = threading.local()
+BACKGROUND_MOSAIC_LOCKS: dict[str, threading.Lock] = {}
+BACKGROUND_MOSAIC_LOCKS_GUARD = threading.Lock()
 STALE_PROCESS_GROUP_CLEANUP_DONE = False
 LAST_STALE_CLEANUP_AT = 0.0
 STALE_CLEANUP_INTERVAL_SEC = 60.0
@@ -103,18 +120,82 @@ def _row_str(row: Any, key: str, default: str = "") -> str:
 
 
 def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, Any]:
+    variant_index = _row_int(row, "variant_index") if row is not None else 0
     return build_variant_visual_profile(
         job_id=job_id,
         parent_job_id=_row_str(row, "parent_job_id") if row is not None else "",
-        variant_index=_row_int(row, "variant_index") if row is not None else 0,
+        variant_index=variant_index,
         subtitle_template_id=_row_str(row, "subtitle_template_id", "signal-yellow") if row is not None else "signal-yellow",
+        subtitle_position=_row_str(row, "subtitle_position", "bottom") if row is not None else "bottom",
+        subtitle_variant_already_selected=variant_index > 0,
     )
+
+
+def _script_variant_rewrite_enabled() -> bool:
+    return _env_bool("BATCH_VARIANT_SCRIPT_REWRITE_ENABLED", False)
+
+
+def _variant_index_from_profile(profile: dict[str, Any] | None) -> int:
+    try:
+        return max(0, int((profile or {}).get("variant_index") or 0))
+    except Exception:
+        return 0
+
+
+def _maybe_rewrite_subtitle_track_for_variant(
+    *,
+    source_track: Path,
+    output_track: Path,
+    row: Any | None,
+    parent_row: Any | None,
+    variant_profile: dict[str, Any] | None,
+) -> Path:
+    variant_index = _variant_index_from_profile(variant_profile)
+    if variant_index <= 0 or not _script_variant_rewrite_enabled():
+        if source_track != output_track:
+            shutil.copy2(str(source_track), str(output_track))
+        return output_track
+    return rewrite_subtitle_track_for_variant(
+        source_track,
+        output_track,
+        row=row,
+        parent_row=parent_row,
+        variant_index=variant_index,
+    )
+
+
+def _write_variant_uniqueness_report_safe(
+    *,
+    job_id: str,
+    work_dir: Path,
+    final_video: Path,
+    variant_profile: dict[str, Any] | None,
+    parent_final_video: Path | None = None,
+    compose_debug_path: Path | None = None,
+    subtitle_track_path: Path | None = None,
+) -> Path | None:
+    try:
+        background_recipe_path = work_dir / f"{job_id}_background_recipe.json"
+        return write_variant_uniqueness_report(
+            job_id=job_id,
+            work_dir=work_dir,
+            final_video=final_video,
+            variant_profile=variant_profile,
+            parent_final_video=parent_final_video if parent_final_video and parent_final_video.exists() else None,
+            compose_debug_path=compose_debug_path if compose_debug_path and compose_debug_path.exists() else None,
+            background_recipe_path=background_recipe_path if background_recipe_path.exists() else None,
+            subtitle_track_path=subtitle_track_path if subtitle_track_path and subtitle_track_path.exists() else None,
+        )
+    except Exception:
+        return None
 
 
 def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir: Path, variant_profile: dict[str, Any] | None = None) -> Path:
     if _remote_worker_mode():
         return final_output
-    hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
+    if should_preappend_hard_ad_to_source(row) and row_has_preappended_hard_ad_source(row):
+        return final_output
+    hard_ad_id = row_hard_ad_id(row)
     if not hard_ad_id:
         return final_output
     hard_ad = get_hard_ad(hard_ad_id)
@@ -146,6 +227,13 @@ def _env_float(name: str, default: float, minimum: float = 0.0, maximum: float =
     except ValueError:
         return default
     return min(maximum, max(minimum, value))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
 
 
 def gemini_subtitle_sampling_args() -> list[str]:
@@ -408,6 +496,55 @@ def ffprobe_duration(path: str) -> float:
         return 0.0
 
 
+def ffprobe_has_audio(path: Path | str) -> bool:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except Exception:
+        return False
+    return "audio" in (result.stdout or "").strip().lower()
+
+
+def ffprobe_audio_sample_rate(path: Path | str) -> int:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate",
+                "-of",
+                "csv=p=0",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        sample_rate = int((result.stdout or "").strip().splitlines()[0])
+    except Exception:
+        sample_rate = 44100
+    return sample_rate if sample_rate > 0 else 44100
+
+
 def validate_render_duration(input_path: Path, output_path: Path, label: str) -> None:
     if not output_path.exists():
         raise RuntimeError(f"{label} output missing: {output_path}")
@@ -419,6 +556,61 @@ def validate_render_duration(input_path: Path, output_path: Path, label: str) ->
         raise RuntimeError(
             f"{label} output is too short: {output_duration:.2f}s from {input_duration:.2f}s input"
         )
+
+
+def _voice_variation_output_path(input_path: Path, work_dir: Path, variation_id: str) -> Path:
+    safe_id = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(variation_id or "voice")).strip("-._") or "voice"
+    return work_dir / f"{input_path.stem}_voice_{safe_id}.mp4"
+
+
+def apply_voice_variation_for_profile(
+    input_path: Path,
+    work_dir: Path,
+    variant_profile: dict[str, Any] | None,
+    *,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> Path:
+    variation = profile_voice_variation(variant_profile)
+    variation_id = str(variation.get("id") or "natural")
+    try:
+        semitones = float(variation.get("semitones") or 0.0)
+    except Exception:
+        semitones = 0.0
+    if variation_id == "natural" or abs(semitones) < 0.001:
+        return input_path
+    if not ffprobe_has_audio(input_path):
+        return input_path
+
+    factor = 2 ** (semitones / 12.0)
+    tempo = 1.0 / factor
+    sample_rate = ffprobe_audio_sample_rate(input_path)
+    output_path = _voice_variation_output_path(input_path, work_dir, variation_id)
+    run_process(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(input_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "copy",
+            "-filter:a",
+            f"asetrate={sample_rate}*{factor:.6f},aresample={sample_rate},atempo={tempo:.6f},apad",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ],
+        on_heartbeat=on_heartbeat,
+    )
+    return output_path if output_path.exists() and output_path.stat().st_size > 1024 else input_path
 
 
 def _safe_video_duration(path: Path | str) -> float:
@@ -566,6 +758,19 @@ def _subtitle_track_has_segments(track_path: Path) -> bool:
     return bool(payload.get("segments"))
 
 
+def _subtitle_payload_references_frames(payload: dict[str, Any]) -> bool:
+    for key in ("framesDir", "frames_dir", "frameDir", "frame_dir"):
+        if str(payload.get(key) or "").strip():
+            return True
+    for segment in list(payload.get("segments") or []):
+        if not isinstance(segment, dict):
+            continue
+        for key in ("frame", "framePath", "frame_path", "image", "imagePath", "image_path"):
+            if str(segment.get(key) or "").strip():
+                return True
+    return False
+
+
 def resumable_subtitle_base_video_for_row(row: Any, work_dir: Path | None) -> Path | None:
     if row is None or work_dir is None or not work_dir.exists():
         return None
@@ -595,6 +800,116 @@ def speaker_track_path_for_job(work_dir: Path) -> Path:
     if confirmed.exists():
         return confirmed
     return work_dir / "speaker_track.json"
+
+
+def speaker_review_max_video_bytes() -> int:
+    raw = os.getenv("SPEAKER_REVIEW_MAX_VIDEO_BYTES", "").strip()
+    if not raw:
+        return 24 * 1024 * 1024
+    try:
+        value = int(raw)
+    except ValueError:
+        return 24 * 1024 * 1024
+    return max(4 * 1024 * 1024, min(96 * 1024 * 1024, value))
+
+
+def _speaker_review_clip_is_valid(path: Path, original_path: Path, max_bytes: int) -> bool:
+    if not path.exists() or not path.is_file():
+        return False
+    if path.stat().st_size <= 1024 or path.stat().st_size > max_bytes:
+        return False
+    original_duration = _safe_video_duration(original_path)
+    review_duration = _safe_video_duration(path)
+    if original_duration <= 0.0 or review_duration <= 0.0:
+        return False
+    return review_duration >= max(1.0, original_duration * 0.92)
+
+
+def prepare_speaker_review_video(original_path: Path, work_dir: Path) -> Path:
+    """Return a small audio/video review clip for Gemini speaker identification."""
+    max_bytes = speaker_review_max_video_bytes()
+    try:
+        if original_path.stat().st_size <= max_bytes:
+            return original_path
+    except OSError:
+        return original_path
+
+    review_path = work_dir / "speaker_review_source.mp4"
+    if _speaker_review_clip_is_valid(review_path, original_path, max_bytes):
+        return review_path
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    profiles = [
+        {"width": 540, "fps": 12, "crf": 34, "audio": "48k"},
+        {"width": 420, "fps": 10, "crf": 37, "audio": "40k"},
+        {"width": 360, "fps": 8, "crf": 40, "audio": "32k"},
+    ]
+    last_size = 0
+    for profile in profiles:
+        tmp_path = review_path.with_suffix(".tmp.mp4")
+        tmp_path.unlink(missing_ok=True)
+        vf = (
+            f"scale='min({int(profile['width'])},iw)':-2:flags=bicubic,"
+            f"fps={int(profile['fps'])},format=yuv420p"
+        )
+        run_process(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(original_path),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                str(int(profile["crf"])),
+                "-c:a",
+                "aac",
+                "-b:a",
+                str(profile["audio"]),
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-movflags",
+                "+faststart",
+                str(tmp_path),
+            ],
+            on_heartbeat=lambda: None,
+        )
+        if tmp_path.exists():
+            last_size = tmp_path.stat().st_size
+            tmp_path.replace(review_path)
+        if _speaker_review_clip_is_valid(review_path, original_path, max_bytes):
+            metadata_path = work_dir / "speaker_review_source.json"
+            metadata_path.write_text(
+                json.dumps(
+                    {
+                        "source": str(original_path),
+                        "review": str(review_path),
+                        "sourceBytes": original_path.stat().st_size,
+                        "reviewBytes": review_path.stat().st_size,
+                        "maxBytes": max_bytes,
+                        "profile": profile,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            return review_path
+
+    raise RuntimeError(
+        f"Speaker review video is still too large after compression: {last_size} bytes "
+        f"(limit {max_bytes} bytes)."
+    )
 
 
 def _extract_json_object(raw: str) -> dict[str, object]:
@@ -664,9 +979,10 @@ def ensure_gemini_speaker_track(
         "Transcript word timings for reference:\n"
         + json.dumps(compact_words, ensure_ascii=False)
     )
+    review_source = prepare_speaker_review_video(original_path, work_dir)
     content = [
         {"type": "text", "text": prompt},
-        video_content(original_path, api_base),
+        video_content(review_source, api_base),
     ]
     provider_order = [
         part.strip()
@@ -723,6 +1039,7 @@ def ensure_gemini_speaker_track(
             {
                 "method": "gemini_multimodal_audio_video_review",
                 "source": str(original_path),
+                "review_source": str(review_source),
                 "review": str(review_path),
                 "segments": cleaned_segments,
             },
@@ -1118,27 +1435,61 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
     return normalized
 
 
+def prepare_remix_source_video(job_id: str, row, source: Path, work_dir: Path) -> Path:
+    if should_preappend_hard_ad_to_source(row):
+        output_path = hard_ad_source_path(job_id, work_dir)
+        try:
+            if source.resolve() == output_path.resolve():
+                update_job(job_id, {"original_path": str(output_path)})
+                return output_path
+        except OSError:
+            pass
+        if output_path.exists() and output_path.stat().st_size > 1024:
+            update_job(job_id, {"original_path": str(output_path)})
+            return output_path
+        hard_ad_id = row_hard_ad_id(row)
+        hard_ad = get_hard_ad(hard_ad_id)
+        if hard_ad is None:
+            raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+        update_job(job_id, {"phase": "Source Hard Ad Prepend", "progress": 7})
+        append_hard_ad_to_video(
+            main_video=source,
+            ad=hard_ad,
+            output_path=output_path,
+            variant_profile=None,
+        )
+        if not output_path.exists() or output_path.stat().st_size < 1024:
+            raise RuntimeError("Failed to prepend hard ad to source video.")
+        update_job(job_id, {"original_path": str(output_path)})
+        return output_path
+
+    normalized_path = normalize_source_video(job_id, source, work_dir)
+    update_job(job_id, {"original_path": str(normalized_path)})
+    return normalized_path
+
+
 def ensure_local_original(
     job_id: str,
     row,
     work_dir: Path,
     on_heartbeat: Callable[[], None] | None = None,
 ) -> Path:
+    preappended_source = hard_ad_source_path(job_id, work_dir)
+    if should_preappend_hard_ad_to_source(row) and preappended_source.exists() and preappended_source.stat().st_size > 1024:
+        update_job(job_id, {"original_path": str(preappended_source)})
+        return preappended_source
+
     cached_original = Path(row["original_path"]) if row["original_path"] and Path(row["original_path"]).exists() else None
     if cached_original is None:
         cached_original = latest_matching_file(work_dir, "_original.mp4")
     if cached_original is not None:
-        normalized_path = normalize_source_video(job_id, cached_original, work_dir)
-        update_job(job_id, {"original_path": str(normalized_path)})
-        return normalized_path
+        return prepare_remix_source_video(job_id, row, cached_original, work_dir)
 
     if row["source_type"] == "upload":
         upload_path = resolve_upload_path(row["source_ref"])
         if upload_path is None:
             raise RuntimeError("Uploaded source file is missing.")
-        normalized_path = normalize_source_video(job_id, upload_path, work_dir)
-        update_job(job_id, {"original_path": str(normalized_path)})
-        return normalized_path
+        return prepare_remix_source_video(job_id, row, upload_path, work_dir)
 
     reel_url = str(row["source_ref"] or "").strip()
     if not reel_url:
@@ -1162,9 +1513,7 @@ def ensure_local_original(
     download_path = Path(stdout.strip()) if stdout.strip() else latest_matching_file(download_dir, "_original.mp4")
     if download_path is None or not download_path.exists():
         raise RuntimeError("Failed to download Instagram reel source video.")
-    normalized_path = normalize_source_video(job_id, download_path, work_dir)
-    update_job(job_id, {"original_path": str(normalized_path)})
-    return normalized_path
+    return prepare_remix_source_video(job_id, row, download_path, work_dir)
 
 
 def run_proven_extract(
@@ -1311,7 +1660,8 @@ def render_subtitles(
     variant_profile: dict[str, Any] | None = None,
 ) -> Path:
     template_id = profile_subtitle_template(row["subtitle_template_id"], variant_profile)
-    subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
+    profile_position = profile_subtitle_position(str(row["subtitle_position"] or "bottom"), variant_profile)
+    subtitle_position = character_safe_subtitle_position(row, profile_position)
     if subtitle_position == "none":
         return base_video_path
 
@@ -1336,6 +1686,14 @@ def render_subtitles(
         if ensured_track is None or not _subtitle_track_has_segments(ensured_track):
             return base_video_path
         track_path = ensured_track
+
+    track_path = _maybe_rewrite_subtitle_track_for_variant(
+        source_track=track_path,
+        output_track=track_path,
+        row=row,
+        parent_row=None,
+        variant_profile=variant_profile,
+    )
 
     payload = json.loads(track_path.read_text(encoding="utf-8"))
     if not payload.get("segments"):
@@ -1639,8 +1997,14 @@ def process_queued_job(job_id: str) -> None:
         background_output = work_dir / f"{job_id}_minecraft_bg_segment.mp4"
         debug_json = work_dir / f"{job_id}_compose_debug.json"
         compose_validation_json = compose_validation_log_path(work_dir, job_id)
-        background_video = _pick_background_for_master_row(row, job_id)
-        background_video = _ensure_background_video(background_video, work_dir, _safe_video_duration(case_video))
+        case_duration = _safe_video_duration(case_video)
+        background_video, bg_seed, bg_start_sec = _prepare_master_background(row, job_id, work_dir, case_duration)
+        background_video = _ensure_background_video(
+            background_video,
+            work_dir,
+            case_duration,
+            background_start_sec=bg_start_sec,
+        )
         subtitle_track = subtitle_track_path_for_job(work_dir)
         speaker_track = speaker_track_path_for_job(work_dir)
         if not _subtitle_track_has_segments(subtitle_track):
@@ -1692,6 +2056,10 @@ def process_queued_job(job_id: str) -> None:
             str(background_output),
             "--debug-json",
             str(debug_json),
+            "--seed",
+            str(bg_seed),
+            "--background-start-sec",
+            f"{bg_start_sec:.3f}",
             "--stewie-asset",
             stewie_asset,
             "--peter-asset",
@@ -1746,7 +2114,15 @@ def process_queued_job(job_id: str) -> None:
 
         base_web_output = base_video_path_for_job(work_dir, job_id)
         update_job(job_id, {"progress": 96, "phase": "Packaging"})
-        transcode_for_web(compose_output, base_web_output)
+        voice_source = apply_voice_variation_for_profile(
+            compose_output,
+            work_dir,
+            variant_profile,
+            on_heartbeat=lambda: _advance_job_progress(job_id, 96, 1, "Voice Variation"),
+        )
+        if voice_source != compose_output:
+            validate_render_duration(compose_output, voice_source, "Voice variation")
+        transcode_for_web(voice_source, base_web_output)
 
         update_job(
             job_id,
@@ -1769,6 +2145,14 @@ def process_queued_job(job_id: str) -> None:
             variant_profile=variant_profile,
         )
         final_output = _append_hard_ad_if_configured(job_id, get_job_row(job_id) or row, final_output, work_dir, variant_profile)
+        _write_variant_uniqueness_report_safe(
+            job_id=job_id,
+            work_dir=work_dir,
+            final_video=final_output,
+            variant_profile=variant_profile,
+            compose_debug_path=debug_json,
+            subtitle_track_path=subtitle_track_path_for_job(work_dir),
+        )
         update_job(
             job_id,
             {
@@ -1931,40 +2315,627 @@ def pump_queue_once(lane: str = "any") -> bool:
     return True
 
 
+def _background_identity(background: dict[str, Any]) -> str:
+    return str(
+        background.get("id")
+        or background.get("object_path")
+        or background.get("url")
+        or background.get("path")
+        or "background"
+    )
+
+
+def _background_seed(*parts: object) -> int:
+    seed_material = ":".join(str(part) for part in parts).encode("utf-8")
+    return int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big") & 0x7FFFFFFF
+
+
+def _ordered_background_candidates(seed_key: str) -> list[dict[str, Any]]:
+    backgrounds = minecraft_background_candidates()
+    return sorted(
+        backgrounds,
+        key=lambda background: hashlib.sha256(f"{seed_key}:{_background_identity(background)}".encode("utf-8")).digest(),
+    )
+
+
+def _candidate_duration(background: dict[str, Any], path: Path) -> float:
+    try:
+        duration = float(background.get("durationSec") or 0.0)
+    except Exception:
+        duration = 0.0
+    if duration > 0.0:
+        return duration
+    try:
+        return ffprobe_duration(str(path))
+    except Exception:
+        return 0.0
+
+
+def _background_start_sec(
+    *,
+    seed: int,
+    zero_based_index: int,
+    pool_size: int,
+    background_duration_sec: float,
+    target_duration_sec: float,
+) -> float:
+    max_start = max(0.0, float(background_duration_sec) - max(0.0, float(target_duration_sec)) - 0.05)
+    if max_start <= 0:
+        return 0.0
+    bucket_count = min(11, max(3, int(max_start // max(20.0, float(target_duration_sec) or 30.0)) + 1))
+    bucket_index = ((zero_based_index // max(1, pool_size)) + ((seed >> 8) % bucket_count)) % bucket_count
+    bucket_span = max_start / bucket_count
+    jitter = ((seed >> 20) % 1_000_000) / 1_000_000.0
+    return min(max_start, bucket_index * bucket_span + jitter * bucket_span * 0.92)
+
+
+def _background_mosaic_enabled() -> bool:
+    return _env_bool("BACKGROUND_MOSAIC_ENABLED", True)
+
+
+def _background_mosaic_fast_local_concat_enabled() -> bool:
+    return _env_bool("BACKGROUND_MOSAIC_FAST_LOCAL_CONCAT_ENABLED", True)
+
+
+def _variant_direct_subtitle_render_enabled() -> bool:
+    return _env_bool("BATCH_VARIANT_DIRECT_SUBTITLE_RENDER_ENABLED", True)
+
+
+def _mosaic_chunk_duration(seed: int) -> float:
+    minimum = _env_float("BACKGROUND_MOSAIC_CHUNK_MIN_SEC", 5.0, minimum=3.0, maximum=60.0)
+    maximum = _env_float("BACKGROUND_MOSAIC_CHUNK_MAX_SEC", 10.0, minimum=minimum, maximum=90.0)
+    unit = ((seed >> 12) % 1_000_000) / 1_000_000.0
+    return minimum + unit * (maximum - minimum)
+
+
+BACKGROUND_MOSAIC_SELECTION_STRATEGY = "parent-sequential-v4-fast-local"
+
+
+def _mosaic_segment_duration(
+    *,
+    candidate: dict[str, Any],
+    seed: int,
+    remaining_sec: float,
+    source_duration_sec: float | None = None,
+) -> float:
+    remaining = max(0.0, float(remaining_sec))
+    if remaining <= 0.0:
+        return 0.0
+
+    duration = 0.0
+    if source_duration_sec is not None:
+        duration = max(0.0, float(source_duration_sec))
+    else:
+        try:
+            duration = max(0.0, float(candidate.get("durationSec") or 0.0))
+        except Exception:
+            duration = 0.0
+
+    if str(candidate.get("source") or "") == "local-generated" and duration > 0.0:
+        return min(remaining, max(1.0, duration - 0.03))
+
+    requested = _mosaic_chunk_duration(seed)
+    if duration > 0.0:
+        requested = min(requested, max(1.0, duration - 0.03))
+    return min(remaining, requested)
+
+
+def _planned_mosaic_cursor_after_variant(
+    *,
+    backgrounds: list[dict[str, Any]],
+    selection_seed: str,
+    cursor: int,
+    variant_index: int,
+    target_duration_sec: float,
+    max_segments: int,
+) -> int:
+    if not backgrounds:
+        return cursor
+
+    target = max(8.0, float(target_duration_sec) + 1.0)
+    elapsed = 0.0
+    segment_count = 0
+    probes = 0
+    while elapsed < target and segment_count < max_segments and probes < len(backgrounds):
+        candidate = backgrounds[cursor % len(backgrounds)]
+        cursor += 1
+        probes += 1
+        identity = _background_identity(candidate)
+        seed = _background_seed(selection_seed, "plan", variant_index, segment_count, identity)
+        duration = _mosaic_segment_duration(candidate=candidate, seed=seed, remaining_sec=target - elapsed)
+        if duration < 2.0 and segment_count and elapsed >= float(target_duration_sec):
+            break
+        if duration <= 0.0:
+            continue
+        elapsed += duration
+        segment_count += 1
+    return cursor
+
+
+def _variant_mosaic_start_cursor(
+    *,
+    backgrounds: list[dict[str, Any]],
+    selection_seed: str,
+    variant_index: int,
+    target_duration_sec: float,
+    max_segments: int,
+) -> int:
+    cursor = 0
+    for previous_variant_index in range(1, max(1, int(variant_index))):
+        cursor = _planned_mosaic_cursor_after_variant(
+            backgrounds=backgrounds,
+            selection_seed=selection_seed,
+            cursor=cursor,
+            variant_index=previous_variant_index,
+            target_duration_sec=target_duration_sec,
+            max_segments=max_segments,
+        )
+    return cursor
+
+
+def _even(value: float) -> int:
+    return max(2, int(round(value)) // 2 * 2)
+
+
+def _mosaic_segment_filter(seed: int) -> tuple[str, dict[str, float]]:
+    zoom = 1.015 + ((seed >> 4) % 9000) / 9000.0 * 0.075
+    pan_x = ((seed >> 17) % 1_000_000) / 1_000_000.0
+    pan_y = ((seed >> 29) % 1_000_000) / 1_000_000.0
+    brightness = -0.014 + ((seed >> 41) % 10_000) / 10_000.0 * 0.028
+    contrast = 0.985 + ((seed >> 9) % 10_000) / 10_000.0 * 0.055
+    saturation = 0.965 + ((seed >> 23) % 10_000) / 10_000.0 * 0.095
+    width = _even(1080 * zoom)
+    height = _even(1920 * zoom)
+    vf = (
+        "scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,"
+        f"scale={width}:{height},"
+        f"crop=1080:1920:(iw-1080)*{pan_x:.5f}:(ih-1920)*{pan_y:.5f},"
+        "fps=30,setsar=1,format=yuv420p,"
+        f"eq=brightness={brightness:.5f}:contrast={contrast:.5f}:saturation={saturation:.5f}"
+    )
+    return vf, {
+        "zoom": round(zoom, 4),
+        "panX": round(pan_x, 4),
+        "panY": round(pan_y, 4),
+        "brightness": round(brightness, 4),
+        "contrast": round(contrast, 4),
+        "saturation": round(saturation, 4),
+    }
+
+
+def _concat_file_line(path: Path) -> str:
+    escaped = str(path.resolve()).replace("'", "'\\''")
+    return f"file '{escaped}'"
+
+
+def _can_fast_concat_local_mosaic_segment(
+    *,
+    candidate: dict[str, Any],
+    source_path: Path,
+    source_duration_sec: float,
+    segment_duration_sec: float,
+) -> bool:
+    if not _background_mosaic_fast_local_concat_enabled():
+        return False
+    if str(candidate.get("source") or "") != "local-generated":
+        return False
+    if source_path.suffix.lower() != ".mp4":
+        return False
+    if source_duration_sec <= 0.0:
+        return False
+    # Local generated clips are already vertical h264/yuv420p. Use the whole clip
+    # as a mosaic segment so variants avoid re-encoding every background chunk.
+    return segment_duration_sec >= max(1.0, source_duration_sec - 0.25)
+
+
+def _background_mosaic_cache_matches(recipe_path: Path, selection_seed: str) -> bool:
+    try:
+        recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return (
+        str(recipe.get("selectionSeedKey") or "") == selection_seed
+        and str(recipe.get("selectionStrategy") or "") == BACKGROUND_MOSAIC_SELECTION_STRATEGY
+    )
+
+
+def _background_ids_from_recipe(recipe_path: Path) -> set[str]:
+    try:
+        recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
+    except Exception:
+        return set()
+    ids: set[str] = set()
+    for segment in list(recipe.get("segments") or []):
+        if not isinstance(segment, dict):
+            continue
+        background_id = str(segment.get("backgroundId") or "").strip()
+        if background_id:
+            ids.add(background_id)
+    return ids
+
+
+def _used_background_ids_for_parent(parent_job_id: str, *, exclude_job_id: str = "") -> set[str]:
+    parent = str(parent_job_id or "").strip()
+    if not parent:
+        return set()
+    used: set[str] = set()
+    try:
+        with connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, work_dir
+                FROM jobs
+                WHERE parent_job_id = ?
+                  AND id != ?
+                """,
+                (parent, str(exclude_job_id or "")),
+            ).fetchall()
+    except Exception:
+        rows = []
+
+    for row in rows:
+        try:
+            job_id = str(row["id"] or "")
+            work_dir_value = str(row["work_dir"] or "").strip()
+        except Exception:
+            continue
+        work_dir = Path(work_dir_value) if work_dir_value else JOBS_DIR / job_id
+        used.update(_background_ids_from_recipe(work_dir / f"{job_id}_background_recipe.json"))
+    return used
+
+
+def _background_lock_for_selection(selection_seed: str) -> threading.Lock:
+    lock_key = hashlib.sha256(str(selection_seed or "background").encode("utf-8")).hexdigest()
+    with BACKGROUND_MOSAIC_LOCKS_GUARD:
+        lock = BACKGROUND_MOSAIC_LOCKS.get(lock_key)
+        if lock is None:
+            lock = threading.Lock()
+            BACKGROUND_MOSAIC_LOCKS[lock_key] = lock
+        return lock
+
+
+@contextmanager
+def _locked_background_selection(selection_seed: str):
+    lock_key = hashlib.sha256(str(selection_seed or "background").encode("utf-8")).hexdigest()
+    thread_lock = _background_lock_for_selection(selection_seed)
+    lock_path = RUNTIME_DIR / f"background_mosaic_{lock_key}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    thread_lock.acquire()
+    fd: int | None = None
+    try:
+        if fcntl is not None:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+        thread_lock.release()
+
+
+def _build_background_mosaic(
+    *,
+    job_id: str,
+    work_dir: Path,
+    seed_key: str,
+    target_duration_sec: float,
+    variant_index: int = 0,
+    selection_seed_key: str | None = None,
+    excluded_background_ids: set[str] | None = None,
+    allow_fast_local_concat: bool = True,
+) -> tuple[Path, int, float] | None:
+    if not _background_mosaic_enabled() or float(target_duration_sec or 0.0) < 8.0:
+        return None
+
+    selection_seed = selection_seed_key or seed_key
+    backgrounds = _ordered_background_candidates(selection_seed)
+    if not backgrounds:
+        return None
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    chunks_dir = work_dir / "background_mosaic_chunks"
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    output_path = work_dir / f"{job_id}_background_mosaic.mp4"
+    recipe_path = work_dir / f"{job_id}_background_recipe.json"
+    if (
+        output_path.exists()
+        and output_path.stat().st_size > 1024 * 1024
+        and _background_mosaic_cache_matches(recipe_path, selection_seed)
+    ):
+        return output_path, _background_seed(seed_key, "mosaic"), 0.0
+
+    for old_chunk in chunks_dir.glob("chunk_*.mp4"):
+        try:
+            old_chunk.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    target = max(8.0, float(target_duration_sec) + 1.0)
+    max_segments = _env_int("BACKGROUND_MOSAIC_MAX_SEGMENTS", 14, minimum=1, maximum=40)
+    excluded_ids = {str(item) for item in (excluded_background_ids or set()) if str(item).strip()}
+    pool_identities = {_background_identity(background) for background in backgrounds}
+    excluded_ids &= pool_identities
+    remaining_fresh_identities = set(pool_identities - excluded_ids)
+    selected_identities: set[str] = set()
+    variant_cursor = _variant_mosaic_start_cursor(
+        backgrounds=backgrounds,
+        selection_seed=selection_seed,
+        variant_index=int(variant_index),
+        target_duration_sec=target_duration_sec,
+        max_segments=max_segments,
+    )
+    variant_offset = variant_cursor % len(backgrounds)
+    pool_cycle = variant_cursor // len(backgrounds)
+    cursor = variant_cursor
+    elapsed = 0.0
+    segments: list[dict[str, Any]] = []
+    chunk_paths: list[Path] = []
+    used_fast_local_concat = False
+    previous_identity = ""
+    probes = 0
+    max_probes = max(len(backgrounds) * max(2, max_segments + 1), max_segments * max(2, min(len(backgrounds), 4)))
+
+    while elapsed < target and len(segments) < max_segments and probes < max_probes:
+        segment_index = len(segments)
+        candidate_index = cursor % len(backgrounds)
+        cursor += 1
+        probes += 1
+        candidate = backgrounds[candidate_index]
+        identity = _background_identity(candidate)
+        if remaining_fresh_identities and (identity in excluded_ids or identity in selected_identities):
+            continue
+        if identity == previous_identity and len(backgrounds) > 1:
+            continue
+        segment_seed = _background_seed(seed_key, variant_index, segment_index, identity)
+
+        try:
+            source_path = ensure_minecraft_background_candidate(candidate)
+        except Exception:
+            continue
+        source_duration = _candidate_duration(candidate, source_path)
+        segment_duration = _mosaic_segment_duration(
+            candidate=candidate,
+            seed=segment_seed,
+            remaining_sec=target - elapsed,
+            source_duration_sec=source_duration,
+        )
+        if segment_duration < 2.0 and segments and elapsed >= float(target_duration_sec):
+            break
+        if segment_duration <= 0.0:
+            continue
+        start_sec = _background_start_sec(
+            seed=segment_seed,
+            zero_based_index=candidate_index,
+            pool_size=len(backgrounds),
+            background_duration_sec=source_duration,
+            target_duration_sec=segment_duration,
+        )
+        fast_local_concat = allow_fast_local_concat and _can_fast_concat_local_mosaic_segment(
+            candidate=candidate,
+            source_path=source_path,
+            source_duration_sec=source_duration,
+            segment_duration_sec=segment_duration,
+        )
+        if fast_local_concat:
+            chunk_path = source_path
+            visual_variation = {"fastLocalConcat": True}
+            used_fast_local_concat = True
+            start_sec = 0.0
+            segment_duration = source_duration
+        else:
+            vf, visual_variation = _mosaic_segment_filter(segment_seed)
+            chunk_path = chunks_dir / f"chunk_{segment_index:03d}.mp4"
+            run_process(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-ss",
+                    f"{start_sec:.3f}",
+                    "-t",
+                    f"{segment_duration:.3f}",
+                    "-i",
+                    str(source_path),
+                    "-vf",
+                    vf,
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "21",
+                    "-movflags",
+                    "+faststart",
+                    str(chunk_path),
+                ],
+                on_heartbeat=lambda: None,
+            )
+            if not chunk_path.exists() or chunk_path.stat().st_size < 1024:
+                continue
+
+        chunk_paths.append(chunk_path)
+        segments.append(
+            {
+                "index": segment_index,
+                "backgroundId": identity,
+                "source": str(source_path),
+                "startSec": round(start_sec, 3),
+                "durationSec": round(segment_duration, 3),
+                "variation": visual_variation,
+            }
+        )
+        previous_identity = identity
+        selected_identities.add(identity)
+        remaining_fresh_identities.discard(identity)
+        elapsed += segment_duration
+
+    if not chunk_paths:
+        return None
+
+    concat_path = chunks_dir / "concat.txt"
+    concat_path.write_text(
+        "\n".join(_concat_file_line(chunk) for chunk in chunk_paths) + "\n",
+        encoding="utf-8",
+    )
+    try:
+        run_process(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                concat_path.name,
+                "-c",
+                "copy",
+                "-movflags",
+                "+faststart",
+                str(output_path),
+            ],
+            cwd=str(chunks_dir),
+            on_heartbeat=lambda: None,
+        )
+    except Exception:
+        if used_fast_local_concat and allow_fast_local_concat:
+            try:
+                output_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return _build_background_mosaic(
+                job_id=job_id,
+                work_dir=work_dir,
+                seed_key=seed_key,
+                target_duration_sec=target_duration_sec,
+                variant_index=variant_index,
+                selection_seed_key=selection_seed_key,
+                excluded_background_ids=excluded_background_ids,
+                allow_fast_local_concat=False,
+            )
+        raise
+    if not output_path.exists() or output_path.stat().st_size < 1024:
+        return None
+
+    recipe_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "jobId": job_id,
+                "seedKey": seed_key,
+                "selectionSeedKey": selection_seed,
+                "selectionStrategy": BACKGROUND_MOSAIC_SELECTION_STRATEGY,
+                "variantCursor": variant_cursor,
+                "variantOffset": variant_offset,
+                "poolCycle": pool_cycle,
+                "excludedBackgroundCount": len(excluded_ids),
+                "targetDurationSec": round(float(target_duration_sec), 3),
+                "mosaicDurationSec": round(elapsed, 3),
+                "segments": segments,
+                "output": str(output_path),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return output_path, _background_seed(seed_key, "mosaic"), 0.0
+
+
+def _prepare_master_background(row, job_id: str, work_dir: Path, target_duration_sec: float) -> tuple[Path, int, float]:
+    variant_index = int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] is not None else 0)
+    seed_key = f"{job_id}:{_row_str(row, 'created_at')}:{_row_str(row, 'poster_seed')}"
+    mosaic = _build_background_mosaic(
+        job_id=job_id,
+        work_dir=work_dir,
+        seed_key=seed_key,
+        target_duration_sec=target_duration_sec,
+        variant_index=variant_index,
+    )
+    if mosaic is not None:
+        return mosaic
+    return _pick_background_for_master_row(row, job_id, target_duration_sec)
+
+
+def _prepare_variant_background(
+    variant_job_id: str,
+    variant_index: int,
+    parent_job_id: str,
+    work_dir: Path,
+    target_duration_sec: float,
+) -> tuple[Path, int, float]:
+    seed_key = f"{parent_job_id}:{variant_job_id}:{variant_index}"
+    selection_seed = f"{parent_job_id}:background-mosaic"
+    with _locked_background_selection(selection_seed):
+        excluded_background_ids = _used_background_ids_for_parent(parent_job_id, exclude_job_id=variant_job_id)
+        mosaic = _build_background_mosaic(
+            job_id=variant_job_id,
+            work_dir=work_dir,
+            seed_key=seed_key,
+            selection_seed_key=selection_seed,
+            target_duration_sec=target_duration_sec,
+            variant_index=variant_index,
+            excluded_background_ids=excluded_background_ids,
+        )
+    if mosaic is not None:
+        return mosaic
+    return _pick_background_for_variant(variant_index, parent_job_id, target_duration_sec)
+
+
 def _pick_background_for_variant(variant_index: int, parent_job_id: str, target_duration_sec: float) -> tuple[Path, int, float]:
     """Return (background_video_path, seed, start_sec) for the given variant.
 
-    Variants must not look like duplicate uploads. We rotate background files
-    first, then rotate each file through thirds of its timeline so repeated
-    batches for the same parent do not keep landing on the same visual window.
+    Variants must not look like duplicate uploads. We use a parent-specific
+    shuffled pool, then rotate each reused file through distinct timeline
+    buckets so repeated batches avoid the same visual window.
     """
-    backgrounds = available_minecraft_backgrounds()
+    backgrounds = _ordered_background_candidates(parent_job_id)
     zero_based = max(0, int(variant_index) - 1)
     bg = backgrounds[zero_based % len(backgrounds)]
-    seed_material = f"{parent_job_id}:{variant_index}:{bg.name}".encode("utf-8")
-    seed = int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big") & 0x7FFFFFFF
+    bg_id = _background_identity(bg)
+    seed = _background_seed(parent_job_id, variant_index, bg_id)
     try:
-        bg_duration = ffprobe_duration(str(bg))
+        bg_path = ensure_minecraft_background_candidate(bg)
     except Exception:
-        bg_duration = 0.0
-    max_start = max(0.0, bg_duration - max(0.0, float(target_duration_sec)) - 0.05)
-    if max_start <= 0:
-        return bg, seed, 0.0
-    bucket_count = 3
-    bucket_index = (zero_based // max(1, len(backgrounds))) % bucket_count
-    bucket_span = max_start / bucket_count
-    jitter_span = max(0.0, bucket_span * 0.55)
-    jitter = (seed % 10000) / 10000.0 * jitter_span
-    start_sec = min(max_start, bucket_index * bucket_span + jitter)
-    return bg, seed, start_sec
+        bg_path = select_minecraft_background(f"{parent_job_id}:{variant_index}:fallback")
+        bg = {"durationSec": 0.0}
+    bg_duration = _candidate_duration(bg, bg_path)
+    start_sec = _background_start_sec(
+        seed=seed,
+        zero_based_index=zero_based,
+        pool_size=len(backgrounds),
+        background_duration_sec=bg_duration,
+        target_duration_sec=target_duration_sec,
+    )
+    return bg_path, seed, start_sec
 
 
-def _pick_background_for_master_row(row, job_id: str) -> Path:
+def _pick_background_for_master_row(row, job_id: str, target_duration_sec: float) -> tuple[Path, int, float]:
     variant_index = int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] is not None else 0)
-    if variant_index <= 0:
-        return select_minecraft_background(job_id)
-    backgrounds = available_minecraft_backgrounds()
-    return backgrounds[(variant_index - 1) % len(backgrounds)]
+    seed_key = f"{job_id}:{_row_str(row, 'created_at')}:{_row_str(row, 'poster_seed')}"
+    backgrounds = _ordered_background_candidates(seed_key)
+    zero_based = max(0, variant_index - 1)
+    candidate = backgrounds[zero_based % len(backgrounds)]
+    bg_id = _background_identity(candidate)
+    seed = _background_seed(seed_key, variant_index, bg_id)
+    try:
+        bg_path = ensure_minecraft_background_candidate(candidate)
+    except Exception:
+        bg_path = select_minecraft_background(f"{job_id}:{variant_index}:fallback")
+        candidate = {"durationSec": 0.0}
+    bg_duration = _candidate_duration(candidate, bg_path)
+    start_sec = _background_start_sec(
+        seed=seed,
+        zero_based_index=zero_based,
+        pool_size=len(backgrounds),
+        background_duration_sec=bg_duration,
+        target_duration_sec=target_duration_sec,
+    )
+    return bg_path, seed, start_sec
 
 
 def _existing_artifact_path(artifacts: dict, keys: tuple[str, ...]) -> Path | None:
@@ -2090,9 +3061,11 @@ def render_batch_variant_job(variant_job_id: str) -> None:
 
     # Pick background + seed
     case_duration = _safe_video_duration(case_video)
-    background_video, bg_seed, bg_start_sec = _pick_background_for_variant(
+    background_video, bg_seed, bg_start_sec = _prepare_variant_background(
+        variant_job_id,
         variant_index,
         str(parent_job_id),
+        work_dir,
         case_duration,
     )
     background_video = _ensure_background_video(
@@ -2156,35 +3129,53 @@ def render_batch_variant_job(variant_job_id: str) -> None:
 
         base_web_output = base_video_path_for_job(work_dir, variant_job_id)
         update_job(variant_job_id, {"progress": 70, "phase": "Packaging"})
-        transcode_for_web(compose_output, base_web_output)
-        validate_render_duration(compose_output, base_web_output, "Batch web transcode")
+        voice_source = apply_voice_variation_for_profile(
+            compose_output,
+            work_dir,
+            variant_profile,
+            on_heartbeat=lambda: _advance_job_progress(variant_job_id, 76, 1, "Voice Variation"),
+        )
+        if voice_source != compose_output:
+            validate_render_duration(compose_output, voice_source, "Batch voice variation")
 
-        # Reuse subtitle track from parent job (skip ASR – already done)
-        subtitle_position = character_safe_subtitle_position(row, row["subtitle_position"] or "bottom")
+        # Reuse subtitle text/timing from the parent job; variants only change visual treatment.
+        profile_position = profile_subtitle_position(str(row["subtitle_position"] or "bottom"), variant_profile)
+        subtitle_position = character_safe_subtitle_position(row, profile_position)
         template_id = profile_subtitle_template(row["subtitle_template_id"], variant_profile)
 
+        final_output: Path | None = None
         if parent_track.exists() and subtitle_position != "none":
-            # Copy track and frames into variant work dir so render_subtitles finds them
+            # Copy frames into variant work dir so subtitle artifacts remain self-contained.
             variant_track = subtitle_track_path_for_job(work_dir)
-            import shutil as _shutil
-            _shutil.copy2(str(parent_track), str(variant_track))
-
-            parent_frames = subtitle_frames_dir_for_job(parent_work_dir)
-            if parent_frames.exists():
-                variant_frames = subtitle_frames_dir_for_job(work_dir)
-                if not variant_frames.exists():
-                    _shutil.copytree(str(parent_frames), str(variant_frames))
+            _maybe_rewrite_subtitle_track_for_variant(
+                source_track=parent_track,
+                output_track=variant_track,
+                row=row,
+                parent_row=parent_row,
+                variant_profile=variant_profile,
+            )
 
             payload = json.loads(variant_track.read_text(encoding="utf-8"))
+            parent_frames = subtitle_frames_dir_for_job(parent_work_dir)
+            if parent_frames.exists() and _subtitle_payload_references_frames(payload):
+                variant_frames = subtitle_frames_dir_for_job(work_dir)
+                if not variant_frames.exists():
+                    shutil.copytree(str(parent_frames), str(variant_frames))
+
             if payload.get("segments"):
                 update_job(variant_job_id, {"progress": 90, "phase": "Subtitle Render"})
                 output_path = subtitled_video_path_for_job(work_dir, variant_job_id, template_id)
+                subtitle_input = voice_source
+                if not _variant_direct_subtitle_render_enabled():
+                    transcode_for_web(voice_source, base_web_output)
+                    validate_render_duration(voice_source, base_web_output, "Batch web transcode")
+                    subtitle_input = base_web_output
                 run_process(
                     [
                         sys.executable,
                         str(BURN_SUBTITLES),
                         "--input",
-                        str(base_web_output),
+                        str(subtitle_input),
                         "--track",
                         str(variant_track),
                         "--output",
@@ -2197,13 +3188,24 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                     on_heartbeat=lambda: _advance_job_progress(variant_job_id, 98, 1, "Subtitle Render"),
                 )
                 final_output = output_path
-                validate_render_duration(base_web_output, final_output, "Batch subtitle render")
-            else:
-                final_output = base_web_output
-        else:
+                validate_render_duration(subtitle_input, final_output, "Batch subtitle render")
+
+        if final_output is None:
+            transcode_for_web(voice_source, base_web_output)
+            validate_render_duration(voice_source, base_web_output, "Batch web transcode")
             final_output = base_web_output
 
         final_output = _append_hard_ad_if_configured(variant_job_id, row, final_output, work_dir, variant_profile)
+        parent_final_path = Path(str(parent_row["final_path"] or "")) if str(parent_row["final_path"] or "").strip() else None
+        _write_variant_uniqueness_report_safe(
+            job_id=variant_job_id,
+            work_dir=work_dir,
+            final_video=final_output,
+            variant_profile=variant_profile,
+            parent_final_video=parent_final_path,
+            compose_debug_path=debug_json,
+            subtitle_track_path=subtitle_track_path_for_job(work_dir),
+        )
         update_job(
             variant_job_id,
             {
@@ -2482,8 +3484,14 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
     compose_output = fix_dir / "fixed_composite.mp4"
     background_output = fix_dir / "fixed_bg_segment.mp4"
     debug_json = fix_dir / "fixed_compose_debug.json"
-    background_video = select_minecraft_background(job_id)  # same seed = same bg
-    background_video = _ensure_background_video(background_video, fix_dir, _safe_video_duration(fixed_case_video))
+    fixed_case_duration = _safe_video_duration(fixed_case_video)
+    background_video, bg_seed, bg_start_sec = _prepare_master_background(row, job_id, fix_dir, fixed_case_duration)
+    background_video = _ensure_background_video(
+        background_video,
+        fix_dir,
+        fixed_case_duration,
+        background_start_sec=bg_start_sec,
+    )
     subtitle_track = subtitle_track_path_for_job(work_dir)
     speaker_track = speaker_track_path_for_job(work_dir)
 
@@ -2497,6 +3505,8 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         "--output", str(compose_output),
         "--background-output", str(background_output),
         "--debug-json", str(debug_json),
+        "--seed", str(bg_seed),
+        "--background-start-sec", f"{bg_start_sec:.3f}",
         "--stewie-asset", stewie_asset,
         "--peter-asset", peter_asset,
         "--stewie-template", str(ORIGINAL_STEWIE_TEMPLATE),
@@ -2521,7 +3531,10 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
     # Step 5: Transcode for web
     base_web = fix_dir / f"{job_id}_fixed_base_web.mp4"
     try:
-        transcode_for_web(compose_output, base_web)
+        voice_source = apply_voice_variation_for_profile(compose_output, fix_dir, variant_profile)
+        if voice_source != compose_output:
+            validate_render_duration(compose_output, voice_source, "Fixed voice variation")
+        transcode_for_web(voice_source, base_web)
     except Exception as exc:
         _update_fix_state(job_id, {"status": "failed", "error": f"Transcode failed: {exc}"})
         return

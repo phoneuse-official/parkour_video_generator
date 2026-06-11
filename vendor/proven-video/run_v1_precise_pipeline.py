@@ -28,7 +28,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--work-dir", required=True)
     parser.add_argument("--tag", default="")
     parser.add_argument("--window-sec", type=float, default=5.0)
-    parser.add_argument("--dense-step-sec", type=float, default=0.25)
+    parser.add_argument("--dense-audit-mode", choices=("fast", "balanced", "strict"), default=os.getenv("PROVEN_DENSE_AUDIT_MODE", "balanced"))
+    parser.add_argument("--dense-step-sec", type=float, default=None)
     parser.add_argument("--dense-pad-sec", type=float, default=0.2)
     parser.add_argument("--max-risk-points", type=int, default=9)
     parser.add_argument("--desktop-dir", default=str(PROJECT_ROOT / ".runtime" / "exports"))
@@ -51,6 +52,32 @@ def optional_timeout(value: int | str | None) -> int | None:
     except (TypeError, ValueError):
         return None
     return seconds if seconds > 0 else None
+
+
+def effective_dense_keep_step(sample_every_sec: float | None, mode: str = "balanced") -> float:
+    defaults = {
+        "fast": 1.25,
+        "balanced": 0.75,
+        "strict": 0.25,
+    }
+    selected_mode = str(mode or "balanced").strip().lower()
+    default_step = defaults.get(selected_mode, defaults["balanced"])
+    try:
+        requested = float(sample_every_sec) if sample_every_sec is not None else default_step
+    except (TypeError, ValueError):
+        requested = default_step
+    if requested <= 0:
+        requested = default_step
+    return round(max(0.25, min(1.5, requested)), 3)
+
+
+def dense_keep_sample_budget(mode: str = "balanced") -> int:
+    selected_mode = str(mode or "balanced").strip().lower()
+    if selected_mode == "fast":
+        return 64
+    if selected_mode == "strict":
+        return 0
+    return 96
 
 
 def run_step(name: str, cmd: list[str]) -> dict[str, object]:
@@ -494,12 +521,14 @@ def run_dense_keep_gate(
     processed: Path,
     work_dir: Path,
     sample_every_sec: float,
+    dense_audit_mode: str,
     reviewer_temperature: float,
     max_workers: int,
     model: str,
     fallback_models: str,
 ) -> dict[str, object]:
-    dense_step = max(0.1, min(0.25, float(sample_every_sec)))
+    dense_step = effective_dense_keep_step(sample_every_sec, dense_audit_mode)
+    max_samples = dense_keep_sample_budget(dense_audit_mode)
     frames_path = work_dir / f"{processed.stem}_dense_keep_frame_audit.json"
     raw_dir = work_dir / f"{processed.stem}_dense_keep_raw"
     issues_path = work_dir / f"{processed.stem}_dense_keep_issues_summary.json"
@@ -526,6 +555,8 @@ def run_dense_keep_gate(
                 "0.6",
                 "--window-sec",
                 "0.08",
+                "--max-samples",
+                str(max_samples),
                 "--max-workers",
                 str(max(1, int(max_workers))),
                 "--model",
@@ -642,6 +673,7 @@ def attempt_v5_repair_fallback(
     fallback_models: str,
     reviewer_temperature: float,
     dense_sample_every_sec: float,
+    dense_audit_mode: str,
     max_workers: int,
     timeout_sec: int | None,
 ) -> dict[str, object]:
@@ -718,6 +750,7 @@ def attempt_v5_repair_fallback(
         processed=video_v5,
         work_dir=run_dir / "dense_keep_v5",
         sample_every_sec=dense_sample_every_sec,
+        dense_audit_mode=dense_audit_mode,
         reviewer_temperature=reviewer_temperature,
         max_workers=max_workers,
         model=model,
@@ -931,6 +964,7 @@ def main() -> int:
         processed=video_v4,
         work_dir=run_dir / "dense_keep_v4",
         sample_every_sec=args.dense_step_sec,
+        dense_audit_mode=args.dense_audit_mode,
         reviewer_temperature=args.reviewer_temperature,
         max_workers=args.director_max_workers,
         model=str(args.model),
@@ -1020,6 +1054,7 @@ def main() -> int:
             fallback_models=str(args.fallback_models),
             reviewer_temperature=args.reviewer_temperature,
             dense_sample_every_sec=args.dense_step_sec,
+            dense_audit_mode=args.dense_audit_mode,
             max_workers=args.director_max_workers,
             timeout_sec=final_qa_timeout_sec,
         )

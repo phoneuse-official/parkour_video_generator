@@ -48,6 +48,7 @@ from .config import (
     UPLOADS_DIR,
     _env_int,
 )
+from .backgrounds import background_source_summary, supabase_background_index_cache_payload
 from .db import (
     claim_next_queued_job,
     delete_job,
@@ -73,7 +74,11 @@ from .hard_ads import (
     ensure_hard_ads,
     get_hard_ad,
     hard_ad_path,
+    hard_ad_source_path,
     list_hard_ads,
+    row_hard_ad_id,
+    row_has_preappended_hard_ad_source,
+    should_preappend_hard_ad_to_source,
     update_hard_ad,
 )
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
@@ -92,9 +97,14 @@ from .soft_ad_learning import (
     reject_soft_ad_patterns,
     run_soft_ad_learning_task,
 )
-from .storage_cleanup import cleanup_after_job_completed, cleanup_runtime_storage, remove_job_storage
+from .storage_cleanup import cleanup_after_job_completed, cleanup_completed_job_cache, cleanup_runtime_storage, remove_job_storage
 from .url_safety import PublicUrlError, validate_public_http_url
-from .variant_visual_profile import build_variant_visual_profile, select_variant_character_ids
+from .variant_visual_profile import (
+    build_variant_visual_profile,
+    select_variant_character_ids,
+    select_variant_subtitle_position,
+    select_variant_subtitle_template,
+)
 
 
 PROJECT_MODES = [
@@ -135,7 +145,7 @@ MAX_WORKER_BUNDLE_FILES = 2_000
 MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES = 2_000_000_000
 MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES = _env_int(
     "MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES",
-    5_000_000_000,
+    12_000_000_000,
     500_000_000,
     20_000_000_000,
 )
@@ -175,6 +185,16 @@ class BatchVariantsRequest(BaseModel):
     subtitlePosition: str = ""
     selectedCharacterIds: list[str] = Field(default_factory=list)
     hardAdId: str = ""
+
+
+class JobParentRenameRequest(BaseModel):
+    title: str
+    jobIds: list[str] = Field(default_factory=list)
+
+
+class JobBatchActionRequest(BaseModel):
+    jobIds: list[str] = Field(default_factory=list)
+    action: str
 
 
 class HardAdUpdateRequest(BaseModel):
@@ -955,7 +975,7 @@ def startup() -> None:
 
     PAGE_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
     PAGE_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
-    cleanup_runtime_storage(dry_run=False, clean_completed=True, clean_orphans=True, ignore_root_grace=False)
+    cleanup_runtime_storage(dry_run=False, clean_completed=False, clean_orphans=True, ignore_root_grace=False)
     if str(os.getenv("CODEX_DISABLE_LOCAL_WORKERS", "")).strip().lower() not in {"1", "true", "yes", "on"}:
         start_worker()
 
@@ -1025,7 +1045,7 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
     right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
     valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
-    backgrounds = [path for path in MINECRAFT_BACKGROUNDS if path.exists()]
+    backgrounds = background_source_summary()
     wants_soft_ad = str(request.projectMode or "growth") == "ad"
     has_soft_ad_brief = bool(
         request.productName.strip()
@@ -1097,11 +1117,9 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
         _preflight_check(
             "minecraft-backgrounds",
             "Minecraft backgrounds",
-            len(backgrounds) > 0,
+            bool(backgrounds.get("ok")),
             True,
-            f"{len(backgrounds)} Minecraft background file(s) are available."
-            if backgrounds
-            else "Add at least one Minecraft background under vendor/media/backgrounds.",
+            str(backgrounds.get("message") or ""),
         ),
         _preflight_check(
             "proven-pipeline",
@@ -2211,7 +2229,9 @@ def _looks_like_hard_ad_output(path: Path) -> bool:
 
 
 def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
-    hard_ad_id = str(row["hard_ad_id"] if "hard_ad_id" in row.keys() and row["hard_ad_id"] else "").strip()
+    if should_preappend_hard_ad_to_source(row) and row_has_preappended_hard_ad_source(row):
+        return final_path
+    hard_ad_id = row_hard_ad_id(row)
     if not hard_ad_id or _looks_like_hard_ad_output(final_path):
         return final_path
     hard_ad = get_hard_ad(hard_ad_id)
@@ -2225,6 +2245,8 @@ def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
         parent_job_id=str(row["parent_job_id"] if "parent_job_id" in row.keys() and row["parent_job_id"] else ""),
         variant_index=int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] else 0),
         subtitle_template_id=str(row["subtitle_template_id"] if "subtitle_template_id" in row.keys() and row["subtitle_template_id"] else "signal-yellow"),
+        subtitle_position=str(row["subtitle_position"] if "subtitle_position" in row.keys() and row["subtitle_position"] else "bottom"),
+        subtitle_variant_already_selected=bool(row["variant_index"] if "variant_index" in row.keys() else 0),
     )
     return append_hard_ad_to_video(main_video=final_path, ad=hard_ad, output_path=output_path, variant_profile=variant_profile)
 
@@ -2266,12 +2288,58 @@ def _instagram_shortcode_from_row(row) -> str:
     return ""
 
 
+def _worker_job_work_dir(row) -> Path:
+    job_id = str(row["id"])
+    try:
+        existing = str(row["work_dir"] or "").strip()
+    except Exception:
+        existing = ""
+    work_dir = Path(existing) if existing else JOBS_DIR / job_id
+    work_dir.mkdir(parents=True, exist_ok=True)
+    return work_dir
+
+
+def _prepare_worker_source_with_hard_ad(row, source_path: Path) -> Path:
+    job_id = str(row["id"])
+    if not should_preappend_hard_ad_to_source(row):
+        update_job(job_id, {"original_path": str(source_path)})
+        return source_path
+
+    work_dir = _worker_job_work_dir(row)
+    output_path = hard_ad_source_path(job_id, work_dir)
+    try:
+        if source_path.resolve() == output_path.resolve():
+            update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+            return output_path
+    except OSError:
+        pass
+    if output_path.exists() and output_path.stat().st_size > 1024:
+        update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+        return output_path
+
+    hard_ad_id = row_hard_ad_id(row)
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+    update_job(job_id, {"phase": "Source Hard Ad Prepend", "progress": 7, "work_dir": str(work_dir)})
+    append_hard_ad_to_video(
+        main_video=source_path,
+        ad=hard_ad,
+        output_path=output_path,
+        variant_profile=None,
+    )
+    if not output_path.exists() or output_path.stat().st_size < 1024:
+        raise RuntimeError("Failed to prepend hard ad to source video.")
+    update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+    return output_path
+
+
 def _ensure_worker_source_original(row) -> Path | None:
     original_value = str(row["original_path"] or "").strip()
     if original_value:
         original_path = Path(original_value)
         if original_path.exists() and original_path.stat().st_size > 0:
-            return original_path
+            return _prepare_worker_source_with_hard_ad(row, original_path)
 
     source_type = str(row["source_type"] or "").strip()
     if source_type == "upload":
@@ -2279,8 +2347,7 @@ def _ensure_worker_source_original(row) -> Path | None:
         if source_ref.startswith("upload:"):
             upload_path = UPLOADS_DIR / Path(source_ref.split(":", 1)[1]).name
             if upload_path.exists() and upload_path.stat().st_size > 0:
-                update_job(str(row["id"]), {"original_path": str(upload_path)})
-                return upload_path
+                return _prepare_worker_source_with_hard_ad(row, upload_path)
         return None
 
     shortcode = _instagram_shortcode_from_row(row)
@@ -2288,8 +2355,7 @@ def _ensure_worker_source_original(row) -> Path | None:
         return None
     cached_preview = ensure_instagram_preview_file(shortcode)
     if cached_preview.exists() and cached_preview.stat().st_size > 0:
-        update_job(str(row["id"]), {"original_path": str(cached_preview)})
-        return cached_preview
+        return _prepare_worker_source_with_hard_ad(row, cached_preview)
     return None
 
 
@@ -2316,13 +2382,27 @@ def _read_secret_file(path: Path) -> str:
 def _worker_runtime_config_payload() -> dict[str, Any]:
     env_values = _read_env_values(ENV_FILE)
     env: dict[str, str] = {}
-    for key in ("HEYTOKEN_API_BASE", "HEYTOKEN_API_KEY"):
+    for key in (
+        "HEYTOKEN_API_BASE",
+        "HEYTOKEN_API_KEY",
+        "NEXT_PUBLIC_SUPABASE_URL",
+        "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+        "SUPABASE_BACKGROUND_BUCKET",
+        "SUPABASE_BACKGROUND_LIST_CACHE_TTL_SEC",
+    ):
         value = env_values.get(key, "") or os.getenv(key) or ""
         if value:
             env[key] = value
+    if env.get("NEXT_PUBLIC_SUPABASE_URL"):
+        env.setdefault("SUPABASE_BACKGROUND_LIST_CACHE_TTL_SEC", "86400")
 
     runtime_dir = PROJECTX_ROOT / "runtime"
     files: dict[str, str] = {}
+    background_index = supabase_background_index_cache_payload(env_values)
+    if background_index:
+        background_index_json = json.dumps(background_index, ensure_ascii=False, indent=2)
+        files[".worker-runtime/supabase_backgrounds_index.json"] = background_index_json
+        files["services/video-worker/.runtime/supabase_backgrounds_index.json"] = background_index_json
     for name in (
         "comfly_api_key.txt",
         "vectorengine_api_key.txt",
@@ -2562,13 +2642,16 @@ def _batch_variant_base_character_ids(
     request: BatchVariantsRequest,
     available_characters: dict[str, dict[str, Any]],
 ) -> list[str]:
-    parent_character_ids = _valid_character_pair(_row_selected_character_ids(row), available_characters)
-    if parent_character_ids:
-        return parent_character_ids
-    return _valid_character_pair(
+    request_character_ids = _valid_character_pair(
         [str(item).strip() for item in list(request.selectedCharacterIds or []) if str(item).strip()],
         available_characters,
     )
+    if request_character_ids:
+        return request_character_ids
+    parent_character_ids = _valid_character_pair(_row_selected_character_ids(row), available_characters)
+    if parent_character_ids:
+        return parent_character_ids
+    return []
 
 
 def _validated_hard_ad_id(value: str) -> str | None:
@@ -2581,6 +2664,57 @@ def _validated_hard_ad_id(value: str) -> str | None:
     if not bool(hard_ad.get("enabled", True)):
         raise HTTPException(status_code=400, detail="Selected hard ad is disabled.")
     return hard_ad_id
+
+
+def _normalized_parent_title(value: str) -> str:
+    title = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Parent name cannot be empty.")
+    if len(title) > 140:
+        title = title[:140].rstrip()
+    return title
+
+
+def _row_field(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        if hasattr(row, "keys") and key not in row.keys():
+            return default
+        return row[key]
+    except Exception:
+        return default
+
+
+def _row_variant_index(row: Any, fallback_index: int) -> int | None:
+    raw_value = _row_field(row, "variant_index")
+    try:
+        variant_index = int(raw_value or 0)
+    except Exception:
+        variant_index = 0
+    if variant_index > 0:
+        return variant_index
+    parent_job_id = str(_row_field(row, "parent_job_id", "") or "").strip()
+    if parent_job_id:
+        return max(1, fallback_index)
+    return None
+
+
+def _renamed_job_title_for_parent(row: Any, parent_title: str, fallback_index: int) -> str:
+    variant_index = _row_variant_index(row, fallback_index)
+    if variant_index:
+        return f"{parent_title} · variant {variant_index}"
+    return parent_title
+
+
+def _unique_job_ids(values: list[str], required_job_id: str) -> list[str]:
+    seen: set[str] = set()
+    job_ids: list[str] = []
+    for raw_job_id in [required_job_id, *values]:
+        job_id = str(raw_job_id or "").strip()
+        if not job_id or job_id in seen:
+            continue
+        seen.add(job_id)
+        job_ids.append(job_id)
+    return job_ids
 
 
 def _queue_job_payload(
@@ -2613,6 +2747,16 @@ def _queue_job_payload(
         if variant_count > 1
         else request.selectedCharacterIds
     )
+    subtitle_template_id = (
+        select_variant_subtitle_template(request.subtitleTemplateId, variant_index)
+        if variant_count > 1
+        else request.subtitleTemplateId
+    )
+    variant_subtitle_position = (
+        select_variant_subtitle_position(subtitle_position, variant_index)
+        if variant_count > 1
+        else subtitle_position
+    )
     return {
         "id": job_id,
         "source_video_id": base_source_id if variant_count <= 1 else f"{base_source_id}_v{variant_index}",
@@ -2630,8 +2774,8 @@ def _queue_job_payload(
         "preview_url": str(video.get("previewUrl") or ""),
         "credits_cost": estimate_credits_for_video(video),
         "selected_character_ids": json.dumps(selected_character_ids),
-        "subtitle_template_id": request.subtitleTemplateId,
-        "subtitle_position": subtitle_position,
+        "subtitle_template_id": subtitle_template_id,
+        "subtitle_position": variant_subtitle_position,
         "resolution": "1080x1920",
         "output_label": output_label,
         "original_path": None,
@@ -2694,14 +2838,8 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
 
 
-@app.post("/api/jobs/{job_id}/retry")
-def retry_job(job_id: str) -> dict[str, Any]:
-    row = get_job_row(job_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    if row["status"] == "PROCESSING":
-        raise HTTPException(status_code=400, detail="Stop the job before retrying it.")
-
+def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
+    job_id = str(row["id"])
     user = _require_user()
     credits_cost = int(row["credits_cost"] or 0)
     credits_refunded = int(row["credits_refunded"] or 0)
@@ -2750,15 +2888,13 @@ def retry_job(job_id: str) -> dict[str, Any]:
             "credits_refunded": 0,
         },
     )
-    trigger_queue()
+    if trigger:
+        trigger_queue()
     return {"ok": True, "job": next((item for item in list_jobs() if item["id"] == job_id), None), "user": get_user()}
 
 
-@app.post("/api/jobs/{job_id}/stop")
-def stop_job_endpoint(job_id: str) -> dict[str, Any]:
-    row = get_job_row(job_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found.")
+def _stop_job_from_row(row) -> dict[str, Any]:
+    job_id = str(row["id"])
     work_dir = Path(str(row["work_dir"])) if row["work_dir"] else None
     stop_job(job_id, work_dir)
     update_job(
@@ -2770,6 +2906,131 @@ def stop_job_endpoint(job_id: str) -> dict[str, Any]:
         },
     )
     return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_job(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if row["status"] == "PROCESSING":
+        raise HTTPException(status_code=400, detail="Stop the job before retrying it.")
+    return _retry_job_from_row(row)
+
+
+@app.post("/api/jobs/{job_id}/stop")
+def stop_job_endpoint(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return _stop_job_from_row(row)
+
+
+@app.post("/api/jobs/batch-action")
+def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
+    action = str(request.action or "").strip().lower()
+    if action not in {"pause", "stop", "start", "retry"}:
+        raise HTTPException(status_code=400, detail="Unsupported batch action.")
+
+    job_ids: list[str] = []
+    seen: set[str] = set()
+    for raw_job_id in request.jobIds:
+        job_id = str(raw_job_id or "").strip()
+        if not job_id or job_id in seen:
+            continue
+        seen.add(job_id)
+        job_ids.append(job_id)
+    if not job_ids:
+        raise HTTPException(status_code=400, detail="Pick at least one job.")
+    if len(job_ids) > 200:
+        raise HTTPException(status_code=400, detail="Batch action is limited to 200 jobs.")
+
+    changed: list[str] = []
+    skipped: list[dict[str, str]] = []
+    missing: list[str] = []
+
+    for job_id in job_ids:
+        row = get_job_row(job_id)
+        if row is None:
+            missing.append(job_id)
+            continue
+        status = str(row["status"] or "")
+
+        try:
+            if action in {"pause", "stop"}:
+                if status not in {"QUEUED", "PROCESSING"}:
+                    skipped.append({"id": job_id, "reason": "job is not active"})
+                    continue
+                _stop_job_from_row(row)
+                changed.append(job_id)
+                continue
+
+            if status != "FAILED":
+                skipped.append({"id": job_id, "reason": "job is not failed"})
+                continue
+            _retry_job_from_row(row, trigger=False)
+            changed.append(job_id)
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else "action failed"
+            skipped.append({"id": job_id, "reason": detail})
+        except Exception as exc:
+            skipped.append({"id": job_id, "reason": str(exc)})
+
+    if action in {"start", "retry"} and changed:
+        trigger_queue()
+
+    return {
+        "ok": True,
+        "action": action,
+        "changed": changed,
+        "skipped": skipped,
+        "missing": missing,
+        "jobs": list_jobs(),
+        "user": get_user(),
+    }
+
+
+@app.patch("/api/jobs/{job_id}/parent-title")
+def rename_job_parent_title(job_id: str, request: JobParentRenameRequest) -> dict[str, Any]:
+    parent_title = _normalized_parent_title(request.title)
+    anchor_row = get_job_row(job_id)
+    if anchor_row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    job_ids = _unique_job_ids(request.jobIds, job_id)
+    if len(job_ids) > MAX_PUBLIC_JOB_BUNDLE_JOBS:
+        raise HTTPException(status_code=400, detail=f"Rename up to {MAX_PUBLIC_JOB_BUNDLE_JOBS} jobs at once.")
+
+    rows = []
+    missing: list[str] = []
+    for item in job_ids:
+        row = get_job_row(item)
+        if row is None:
+            missing.append(item)
+            continue
+        rows.append(row)
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No matching jobs found.")
+
+    changed: list[str] = []
+    for index, row in enumerate(rows, start=1):
+        new_title = _renamed_job_title_for_parent(row, parent_title, index)
+        old_title = str(row["title"] or "")
+        patch: dict[str, Any] = {"title": new_title}
+        output_label = str(row["output_label"] or "")
+        if old_title and old_title in output_label:
+            patch["output_label"] = output_label.replace(old_title, new_title, 1)
+        update_job(str(row["id"]), patch)
+        changed.append(str(row["id"]))
+
+    return {
+        "ok": True,
+        "title": parent_title,
+        "changed": changed,
+        "missing": missing,
+        "jobs": list_jobs(),
+    }
 
 
 @app.delete("/api/jobs/{job_id}")
@@ -2792,6 +3053,17 @@ def cleanup_storage(request: StorageCleanupRequest) -> dict[str, Any]:
         clean_orphans=bool(request.cleanOrphans),
         ignore_root_grace=bool(request.ignoreRootGrace),
     )
+
+
+@app.post("/api/jobs/{job_id}/cleanup-cache")
+def cleanup_job_cache(job_id: str) -> dict[str, Any]:
+    row = get_job_row(job_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if row["status"] == "PROCESSING":
+        raise HTTPException(status_code=400, detail="Stop the job before cleaning cache.")
+    result = cleanup_completed_job_cache(row, dry_run=False, ignore_root_grace=True)
+    return {"ok": bool(result.get("ok")), "storage": result}
 
 
 @app.post("/api/wallet/top-up")
@@ -2953,8 +3225,8 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
         raise HTTPException(status_code=400, detail="Unsupported project mode for batch variants.")
 
     count = max(1, min(100, int(request.count)))
-    subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
-    subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
+    base_subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
+    base_subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
     hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     available_characters = {item["id"]: item for item in _all_character_options()}
     base_selected_character_ids = _batch_variant_base_character_ids(row, request, available_characters)
@@ -2977,6 +3249,8 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
             variant_index,
             available_characters,
         )
+        subtitle_template = select_variant_subtitle_template(base_subtitle_template, variant_index)
+        subtitle_position = select_variant_subtitle_position(base_subtitle_position, variant_index)
         now = now_iso()
         insert_job(
             {

@@ -61,6 +61,7 @@ export async function PATCH(req: Request) {
     duplicateRisk?: unknown;
     captionPreset?: unknown;
     characterPreset?: unknown;
+    voiceVariation?: unknown;
     brollStyle?: unknown;
   };
   try {
@@ -372,6 +373,8 @@ export async function PATCH(req: Request) {
                   typeof body.captionPreset === "string" ? body.captionPreset : undefined,
                 characterPreset:
                   typeof body.characterPreset === "string" ? body.characterPreset : undefined,
+                voiceVariation:
+                  typeof body.voiceVariation === "string" ? body.voiceVariation : undefined,
                 brollStyle:
                   typeof body.brollStyle === "string" ? body.brollStyle : undefined,
               }

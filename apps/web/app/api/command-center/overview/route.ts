@@ -1,0 +1,619 @@
+import { lstat, readdir, stat } from "node:fs/promises";
+import path from "node:path";
+
+import { NextResponse } from "next/server";
+
+import { COMPANY_CONFIGS, type CompanyId, isCompanyId } from "@/config/brand";
+import {
+  GENERATED_AUDIO_DIR,
+  GENERATED_BACKGROUNDS_DIR,
+  GENERATED_BROLL_DIR,
+  GENERATED_DIR,
+  GENERATED_HISTORY_DIR,
+  GENERATED_PROPS_DIR,
+  GENERATED_RENDERS_DIR,
+  displayGeneratedDir,
+} from "@/lib/generatedPaths";
+import { providerConfigs, hasProviderKey } from "@/lib/providers/config";
+import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
+import { readProjects } from "@/lib/projects/store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type WorkerJob = {
+  id: string;
+  title: string;
+  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  phase?: string;
+  progress?: number;
+  parentJobId?: string;
+  variantIndex?: number;
+  productName?: string;
+  projectMode?: string;
+  sourceLabel?: string;
+  sourceRef?: string;
+  originalPath?: string;
+  workDir?: string;
+  finalPath?: string;
+  errorMessage?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+type ProductionJobLike = {
+  id: string;
+  status: string;
+  companyId: string;
+  productionMode?: string;
+  renderQuality?: string;
+  producedCount?: number;
+  readyToPostCount?: number;
+  targetVideos?: number;
+  queueDepths?: Record<string, number>;
+  preparedQueueCount?: number;
+  renderQueueCount?: number;
+  bottleneckStage?: string;
+  lastMessage?: string;
+  updatedAt?: string;
+};
+
+type ScanSummary = {
+  bytes: number;
+  files: number;
+  truncated: boolean;
+};
+
+type OverviewCache = {
+  expiresAt: number;
+  payload: unknown;
+};
+
+const VIDEO_WORKER_BASE = (
+  process.env.VIDEO_WORKER_BASE ||
+  process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE ||
+  "http://localhost:8789"
+).replace(/\/+$/, "");
+
+const WORKER_BOOTSTRAP_TIMEOUT_MS = 2_500;
+const STORAGE_FILE_BUDGET = 16_000;
+const PER_DIRECTORY_FILE_BUDGET = 2_500;
+const CACHE_TTL_MS = 8_000;
+
+let overviewCache: OverviewCache | null = null;
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function stringValue(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function numberValue(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function statusValue(value: unknown): WorkerJob["status"] {
+  return value === "QUEUED" || value === "PROCESSING" || value === "COMPLETED" || value === "FAILED"
+    ? value
+    : "QUEUED";
+}
+
+function normalizeWorkerJob(value: unknown): WorkerJob {
+  const row = asRecord(value);
+  return {
+    id: stringValue(row.id),
+    title: stringValue(row.title ?? row.id, "Untitled video"),
+    status: statusValue(row.status),
+    phase: stringValue(row.phase),
+    progress: numberValue(row.progress),
+    parentJobId: stringValue(row.parentJobId || row.parent_job_id) || undefined,
+    variantIndex: numberValue(row.variantIndex ?? row.variant_index) || undefined,
+    productName: stringValue(row.productName ?? row.product_name) || undefined,
+    projectMode: stringValue(row.projectMode ?? row.project_mode) || undefined,
+    sourceLabel: stringValue(row.sourceLabel ?? row.source_label) || undefined,
+    sourceRef: stringValue(row.sourceRef ?? row.source_ref) || undefined,
+    originalPath: stringValue(row.originalPath ?? row.original_path) || undefined,
+    workDir: stringValue(row.workDir ?? row.work_dir) || undefined,
+    finalPath: stringValue(row.finalPath ?? row.final_path) || undefined,
+    errorMessage: stringValue(row.errorMessage ?? row.error_message) || undefined,
+    createdAt: stringValue(row.createdAt ?? row.created_at) || undefined,
+    updatedAt: stringValue(row.updatedAt ?? row.updated_at) || undefined,
+  };
+}
+
+function todayKey(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function localDateKey(value?: string): string {
+  const timestamp = Date.parse(value || "");
+  if (!Number.isFinite(timestamp)) {
+    return "unknown";
+  }
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function isActiveStatus(status: WorkerJob["status"]): boolean {
+  return status === "QUEUED" || status === "PROCESSING";
+}
+
+function stripVariantTitle(value: string): string {
+  return value.replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim();
+}
+
+function workerGroupKey(job: WorkerJob, rootKeyById: Map<string, string>): string {
+  if (job.parentJobId) {
+    return rootKeyById.get(job.parentJobId) ?? `parent:${job.parentJobId}`;
+  }
+  const source = job.sourceRef || job.sourceLabel || stripVariantTitle(job.title) || job.id;
+  return `${source.toLowerCase()}`;
+}
+
+function inferCompanyId(input: string): CompanyId | "unassigned" {
+  const normalized = input.toLowerCase();
+  for (const company of Object.values(COMPANY_CONFIGS)) {
+    if (
+      normalized.includes(company.id.toLowerCase()) ||
+      company.mentionAliases.some((alias) => normalized.includes(alias.toLowerCase()))
+    ) {
+      return company.id;
+    }
+  }
+  return "unassigned";
+}
+
+function companyLabel(companyId: string): string {
+  return isCompanyId(companyId) ? COMPANY_CONFIGS[companyId].name : "Unassigned";
+}
+
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function loadWorkerState(): Promise<{
+  online: boolean;
+  detail: string;
+  jobs: WorkerJob[];
+}> {
+  try {
+    const health = await fetchJsonWithTimeout<{ ok?: boolean }>(
+      `${VIDEO_WORKER_BASE}/api/health`,
+      WORKER_BOOTSTRAP_TIMEOUT_MS,
+    );
+    const bootstrap = await fetchJsonWithTimeout<{ jobs?: unknown[] }>(
+      `${VIDEO_WORKER_BASE}/api/bootstrap`,
+      WORKER_BOOTSTRAP_TIMEOUT_MS,
+    );
+    return {
+      online: health.ok !== false,
+      detail: `Reachable at ${VIDEO_WORKER_BASE}`,
+      jobs: Array.isArray(bootstrap.jobs) ? bootstrap.jobs.map(normalizeWorkerJob) : [],
+    };
+  } catch (error) {
+    return {
+      online: false,
+      detail: error instanceof Error ? error.message : "Worker not reachable",
+      jobs: [],
+    };
+  }
+}
+
+async function loadProductionJobs(): Promise<ProductionJobLike[]> {
+  try {
+    const queue = await import("@/lib/productionQueue");
+    const latest = queue.getLatestProductionJob();
+    return latest ? [latest] : [];
+  } catch {
+    try {
+      const fallback = await import("@/lib/productionJobs");
+      return await fallback.readProductionJobs();
+    } catch {
+      return [];
+    }
+  }
+}
+
+function pathAllowed(filePath: string): boolean {
+  const resolved = path.resolve(filePath);
+  const home = process.env.HOME ? path.resolve(process.env.HOME) : "";
+  const roots = [
+    path.resolve(process.cwd()),
+    path.resolve(GENERATED_DIR),
+    home ? path.join(home, "Movies") : "",
+    home ? path.join(home, ".parkourforge") : "",
+    path.resolve("/tmp"),
+    path.resolve("/var/folders"),
+  ].filter(Boolean);
+  return roots.some((root) => resolved === root || resolved.startsWith(`${root}${path.sep}`));
+}
+
+async function scanPath(
+  targetPath: string | undefined,
+  options: { fileBudget: number },
+): Promise<ScanSummary> {
+  if (!targetPath || options.fileBudget <= 0 || !pathAllowed(targetPath)) {
+    return { bytes: 0, files: 0, truncated: false };
+  }
+  const absolutePath = path.resolve(targetPath);
+  let bytes = 0;
+  let files = 0;
+  let truncated = false;
+  const stack = [absolutePath];
+
+  while (stack.length > 0) {
+    if (files >= options.fileBudget) {
+      truncated = true;
+      break;
+    }
+    const currentPath = stack.pop();
+    if (!currentPath) {
+      continue;
+    }
+    let info;
+    try {
+      info = await lstat(currentPath);
+    } catch {
+      continue;
+    }
+    if (info.isSymbolicLink()) {
+      continue;
+    }
+    if (info.isFile()) {
+      bytes += info.size;
+      files += 1;
+      continue;
+    }
+    if (!info.isDirectory()) {
+      continue;
+    }
+    let entries;
+    try {
+      entries = await readdir(currentPath, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === ".next") {
+        continue;
+      }
+      stack.push(path.join(currentPath, entry.name));
+    }
+  }
+
+  return { bytes, files, truncated };
+}
+
+async function statFileSize(targetPath: string | undefined): Promise<ScanSummary> {
+  if (!targetPath || !pathAllowed(targetPath)) {
+    return { bytes: 0, files: 0, truncated: false };
+  }
+  try {
+    const info = await stat(targetPath);
+    return info.isFile()
+      ? { bytes: info.size, files: 1, truncated: false }
+      : { bytes: 0, files: 0, truncated: false };
+  } catch {
+    return { bytes: 0, files: 0, truncated: false };
+  }
+}
+
+async function buildStorageBuckets() {
+  const bucketInputs = [
+    { id: "renders", label: "Final renders", path: GENERATED_RENDERS_DIR },
+    { id: "backgrounds", label: "Background cache", path: GENERATED_BACKGROUNDS_DIR },
+    { id: "audio", label: "Audio cache", path: GENERATED_AUDIO_DIR },
+    { id: "broll", label: "B-roll cache", path: GENERATED_BROLL_DIR },
+    { id: "props", label: "Render props", path: GENERATED_PROPS_DIR },
+    { id: "history", label: "History + queues", path: GENERATED_HISTORY_DIR },
+  ];
+  const buckets = [];
+  for (const bucket of bucketInputs) {
+    const scan = await scanPath(bucket.path, { fileBudget: PER_DIRECTORY_FILE_BUDGET });
+    buckets.push({ ...bucket, ...scan });
+  }
+  return buckets.sort((left, right) => right.bytes - left.bytes);
+}
+
+async function buildVideoFolderStorage(jobs: WorkerJob[]) {
+  const rootJobs = jobs.filter((job) => !job.parentJobId);
+  const rootKeyById = new Map(rootJobs.map((job) => [job.id, workerGroupKey(job, new Map())]));
+  const groups = new Map<string, WorkerJob[]>();
+  for (const job of jobs) {
+    const key = workerGroupKey(job, rootKeyById);
+    groups.set(key, [...(groups.get(key) ?? []), job]);
+  }
+
+  const pathScanCache = new Map<string, ScanSummary>();
+  let remainingBudget = STORAGE_FILE_BUDGET;
+  const rows = [];
+  for (const [key, groupJobs] of groups) {
+    const title = stripVariantTitle(groupJobs.find((job) => !job.parentJobId)?.title ?? groupJobs[0]?.title ?? key);
+    let bytes = 0;
+    let files = 0;
+    let truncated = false;
+    const relatedPaths = new Set<string>();
+    for (const job of groupJobs) {
+      if (job.finalPath) {
+        relatedPaths.add(`file:${job.finalPath}`);
+      }
+      if (job.originalPath) {
+        relatedPaths.add(`file:${job.originalPath}`);
+      }
+      if (job.workDir) {
+        relatedPaths.add(`dir:${job.workDir}`);
+      }
+    }
+    for (const token of relatedPaths) {
+      if (remainingBudget <= 0) {
+        truncated = true;
+        break;
+      }
+      const scan = pathScanCache.get(token) ??
+        (token.startsWith("file:")
+          ? await statFileSize(token.slice(5))
+          : await scanPath(token.slice(4), { fileBudget: Math.min(PER_DIRECTORY_FILE_BUDGET, remainingBudget) }));
+      pathScanCache.set(token, scan);
+      bytes += scan.bytes;
+      files += scan.files;
+      remainingBudget -= scan.files;
+      truncated = truncated || scan.truncated;
+    }
+    rows.push({
+      id: key,
+      title,
+      bytes,
+      files,
+      truncated,
+      itemCount: groupJobs.length,
+      activeCount: groupJobs.filter((job) => isActiveStatus(job.status)).length,
+      completedCount: groupJobs.filter((job) => job.status === "COMPLETED").length,
+      failedCount: groupJobs.filter((job) => job.status === "FAILED").length,
+      updatedAt: groupJobs.reduce((latest, job) => (job.updatedAt && job.updatedAt > latest ? job.updatedAt : latest), ""),
+    });
+  }
+  return rows
+    .sort((left, right) => (right.bytes - left.bytes) || (right.activeCount - left.activeCount))
+    .slice(0, 10);
+}
+
+function buildBrandActivity(jobs: WorkerJob[], productionJobs: ProductionJobLike[]) {
+  const byBrand = new Map<string, {
+    companyId: string;
+    name: string;
+    activeJobs: number;
+    queuedJobs: number;
+    processingJobs: number;
+    completedJobs: number;
+    failedJobs: number;
+    productionRunning: boolean;
+    readyToPost: number;
+  }>();
+  const ensure = (companyId: string) => {
+    const existing = byBrand.get(companyId);
+    if (existing) {
+      return existing;
+    }
+    const next = {
+      companyId,
+      name: companyLabel(companyId),
+      activeJobs: 0,
+      queuedJobs: 0,
+      processingJobs: 0,
+      completedJobs: 0,
+      failedJobs: 0,
+      productionRunning: false,
+      readyToPost: 0,
+    };
+    byBrand.set(companyId, next);
+    return next;
+  };
+
+  for (const job of jobs) {
+    const companyId = inferCompanyId([
+      job.productName,
+      job.title,
+      job.sourceLabel,
+      job.sourceRef,
+      job.projectMode,
+    ].filter(Boolean).join(" "));
+    const row = ensure(companyId);
+    if (job.status === "QUEUED") {
+      row.queuedJobs += 1;
+      row.activeJobs += 1;
+    } else if (job.status === "PROCESSING") {
+      row.processingJobs += 1;
+      row.activeJobs += 1;
+    } else if (job.status === "COMPLETED") {
+      row.completedJobs += 1;
+    } else if (job.status === "FAILED") {
+      row.failedJobs += 1;
+    }
+  }
+
+  for (const job of productionJobs) {
+    const row = ensure(job.companyId);
+    row.productionRunning = row.productionRunning || job.status === "running";
+    row.readyToPost += Number(job.readyToPostCount ?? 0);
+  }
+
+  return Array.from(byBrand.values())
+    .filter((row) => row.activeJobs > 0 || row.completedJobs > 0 || row.failedJobs > 0 || row.productionRunning || row.readyToPost > 0)
+    .sort((left, right) => (right.activeJobs - left.activeJobs) || (right.readyToPost - left.readyToPost));
+}
+
+function buildRecommendations(params: {
+  workerOnline: boolean;
+  activeJobs: number;
+  failedJobs: number;
+  storageBuckets: Array<{ label: string; bytes: number; truncated: boolean }>;
+  videoFolders: Array<{ title: string; bytes: number; truncated: boolean; activeCount: number }>;
+  missingProviders: number;
+}) {
+  const recommendations = [];
+  if (!params.workerOnline) {
+    recommendations.push({
+      tone: "danger",
+      title: "Video worker is offline",
+      body: "Start or restart the worker before retrying paused or failed remixes.",
+      href: "/settings",
+    });
+  }
+  if (params.activeJobs >= 40) {
+    recommendations.push({
+      tone: "warning",
+      title: "Remix worker queue is very busy",
+      body: `${params.activeJobs} Remix worker jobs are active. Consider pausing lower-priority folders before starting more variants.`,
+      href: "/remix",
+    });
+  }
+  if (params.failedJobs > 0) {
+    recommendations.push({
+      tone: "warning",
+      title: "Failed Remix jobs need triage",
+      body: `${params.failedJobs} remix jobs failed. Review the first failure reason before bulk retrying.`,
+      href: "/remix",
+    });
+  }
+  const largestBucket = params.storageBuckets[0];
+  if (largestBucket && largestBucket.bytes > 8 * 1024 ** 3) {
+    recommendations.push({
+      tone: "warning",
+      title: `${largestBucket.label} is using the most disk`,
+      body: "Download final MP4s you need, then use Clean cache on completed folders.",
+      href: "/remix",
+    });
+  }
+  const largestFolder = params.videoFolders[0];
+  if (largestFolder && largestFolder.bytes > 4 * 1024 ** 3 && largestFolder.activeCount === 0) {
+    recommendations.push({
+      tone: "info",
+      title: "A completed video folder is large",
+      body: `${largestFolder.title} is the largest completed folder. Clean cache after confirming downloads.`,
+      href: "/remix",
+    });
+  }
+  if (params.missingProviders > 0) {
+    recommendations.push({
+      tone: "info",
+      title: "Some provider keys are missing",
+      body: "Provider coverage is partial. Add keys only for providers you currently use.",
+      href: "/settings",
+    });
+  }
+  if (recommendations.length === 0) {
+    recommendations.push({
+      tone: "success",
+      title: "System looks stable",
+      body: "No immediate cleanup or queue action is required.",
+      href: "/command-center",
+    });
+  }
+  return recommendations.slice(0, 5);
+}
+
+export async function GET(request: Request) {
+  const force = new URL(request.url).searchParams.get("force") === "1";
+  if (!force && overviewCache && overviewCache.expiresAt > Date.now()) {
+    return NextResponse.json(overviewCache.payload);
+  }
+
+  const [workerState, productionJobs, projects, storageBuckets] = await Promise.all([
+    loadWorkerState(),
+    loadProductionJobs(),
+    readProjects(),
+    buildStorageBuckets(),
+  ]);
+  const workers = readActiveProductionWorkers();
+  const jobs = workerState.jobs;
+  const today = todayKey();
+  const todayJobs = jobs.filter((job) => localDateKey(job.createdAt || job.updatedAt) === today);
+  const videoFolders = await buildVideoFolderStorage(jobs);
+  const brandActivity = buildBrandActivity(jobs, productionJobs);
+  const providerRows = providerConfigs.map((provider) => ({
+    name: provider.name,
+    configured: hasProviderKey(provider.keys),
+  }));
+  const missingProviderCount = providerRows.filter((provider) => !provider.configured).length;
+
+  const queueSummary = {
+    total: jobs.length,
+    queued: jobs.filter((job) => job.status === "QUEUED").length,
+    processing: jobs.filter((job) => job.status === "PROCESSING").length,
+    completed: jobs.filter((job) => job.status === "COMPLETED").length,
+    failed: jobs.filter((job) => job.status === "FAILED").length,
+    active: jobs.filter((job) => isActiveStatus(job.status)).length,
+  };
+  const activeProductionJobs = productionJobs.filter((job) => job.status === "running");
+  const totalScannedBytes =
+    storageBuckets.reduce((total, bucket) => total + bucket.bytes, 0) +
+    videoFolders.reduce((total, folder) => total + folder.bytes, 0);
+  const payload = {
+    generatedAt: new Date().toISOString(),
+    generatedRoot: displayGeneratedDir(),
+    health: {
+      webApp: { status: "online", detail: "Next.js app is serving requests." },
+      videoWorker: {
+        status: workerState.online ? "online" : "offline",
+        detail: workerState.detail,
+      },
+      providerKeys: {
+        configured: providerRows.length - missingProviderCount,
+        total: providerRows.length,
+        providers: providerRows,
+      },
+      productionWorkers: {
+        count: workers.length,
+        workers,
+      },
+    },
+    today: {
+      projects: projects.filter((project) => localDateKey(project.createdAt) === today).length,
+      readyToReview: todayJobs.filter((job) => job.status === "COMPLETED").length,
+      failedJobs: todayJobs.filter((job) => job.status === "FAILED").length,
+      readyToPost: productionJobs.reduce((total, job) => total + Number(job.readyToPostCount ?? 0), 0),
+    },
+    queueSummary,
+    brandActivity,
+    activeProductionJobs,
+    storage: {
+      totalScannedBytes,
+      buckets: storageBuckets,
+      videoFolders,
+      truncated: storageBuckets.some((bucket) => bucket.truncated) || videoFolders.some((folder) => folder.truncated),
+    },
+    recommendations: buildRecommendations({
+      workerOnline: workerState.online,
+      activeJobs: queueSummary.active,
+      failedJobs: queueSummary.failed,
+      storageBuckets,
+      videoFolders,
+      missingProviders: missingProviderCount,
+    }),
+  };
+
+  overviewCache = {
+    expiresAt: Date.now() + CACHE_TTL_MS,
+    payload,
+  };
+
+  return NextResponse.json(payload);
+}

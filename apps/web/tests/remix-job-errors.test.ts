@@ -25,6 +25,15 @@ describe("remix job error summaries", () => {
     assert.match(summary.message, /key|billing|quota/i);
   });
 
+  it("explains oversized provider requests before generic 429 quota handling", () => {
+    const summary = summarizeRemixJobError(
+      'heytoken:gemini HTTP 429: {"error":{"message":"request body exceeds 128 MB: request body too large","code":"read_request_body_failed"}}',
+    );
+
+    assert.equal(summary.title, "Provider request too large");
+    assert.match(summary.message, /compressed review clip/i);
+  });
+
   it("does not confuse frame extraction failures with worker connection failures", () => {
     const summary = summarizeRemixJobError(
       `RuntimeError: {"name":"single_director_plan_v1","stderr":"run_step_with_timeout failed: Unable to extract frame at 36.00s from upload.mp4. Nothing was written into output file."}`,

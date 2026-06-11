@@ -843,6 +843,14 @@ def _build_soft_ad_render_payload(*, row, editor_state: dict[str, Any]) -> dict[
     bridge = editor_state.get("bridge")
     if isinstance(bridge, dict):
         plan["bridge"] = bridge
+    try:
+        variant_index = int(row["variant_index"] if "variant_index" in row.keys() and row["variant_index"] else 0)
+    except Exception:
+        variant_index = 0
+    if variant_index > 0:
+        plan["variantIndex"] = variant_index
+        if "parent_job_id" in row.keys() and row["parent_job_id"]:
+            plan["variantOf"] = str(row["parent_job_id"])
     reference = dict(plan.get("reference") or {})
     source = dict(reference.get("source") or {})
     source["sourceUrl"] = str(row["original_path"] or source.get("sourceUrl") or "")

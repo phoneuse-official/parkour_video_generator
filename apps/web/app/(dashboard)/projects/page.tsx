@@ -1,9 +1,9 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Library } from "lucide-react";
-import { LibraryFilters } from "@/components/library/library-filters";
 import { ProjectCard } from "@/components/library/project-card";
-import { type LibraryRender, RenderCard } from "@/components/library/render-card";
+import { RenderList } from "@/components/library/render-list";
+import type { LibraryRender } from "@/components/library/render-card";
 import { readProjects } from "@/lib/projects/store";
 
 export const dynamic = "force-dynamic";
@@ -92,29 +92,12 @@ export default async function ProjectsPage() {
           <div>
             <h1 className="text-xl font-semibold">Library</h1>
             <p className="text-xs text-muted-foreground">
-              Renders, exports, and performance from every production workflow.
+              Local MP4 renders, exports, and review status from completed workflows.
             </p>
           </div>
         </div>
 
-        <LibraryFilters />
-
-        <div className="grid min-w-0 gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Renders</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Finished MP4s from Remotion and the source-video worker.
-            </p>
-          </div>
-          {renders.map((render) => (
-            <RenderCard key={render.id} render={render} />
-          ))}
-          {renders.length === 0 && (
-            <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">
-              No renders yet. Create a Studio MP4 or finish a Remix worker job.
-            </div>
-          )}
-        </div>
+        <RenderList renders={renders} />
 
         <section className="grid min-w-0 gap-3">
           <div>

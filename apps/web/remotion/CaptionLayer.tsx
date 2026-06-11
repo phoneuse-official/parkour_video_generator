@@ -24,6 +24,7 @@ type FrameCaptionGroup = {
     textAlign?: "left" | "center" | "right";
     anchor?: "left" | "center" | "right";
     themeId?: "classic-yellow" | "mint-white" | "sky-gold" | "pink-lemon" | "red-white";
+    animationId?: "pop" | "rise" | "slide" | "drift";
   };
 };
 
@@ -119,6 +120,51 @@ function activeWordForFrame(
   };
 }
 
+function captionEntranceTransform(params: {
+  animationId: NonNullable<FrameCaptionGroup["layout"]["animationId"]>;
+  frame: number;
+  anchor: "left" | "center" | "right";
+}): { transform: string; opacity: number } {
+  const opacity = interpolate(params.frame, [0, 4], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+
+  if (params.animationId === "rise") {
+    const y = interpolate(params.frame, [0, 7], [22, 0], {
+      extrapolateRight: "clamp",
+    });
+    const scale = interpolate(params.frame, [0, 7], [0.98, 1], {
+      extrapolateRight: "clamp",
+    });
+    return { transform: `translateY(${y}px) scale(${scale})`, opacity };
+  }
+
+  if (params.animationId === "slide") {
+    const direction = params.anchor === "right" ? 1 : -1;
+    const x = interpolate(params.frame, [0, 7], [direction * 34, 0], {
+      extrapolateRight: "clamp",
+    });
+    return { transform: `translateX(${x}px)`, opacity };
+  }
+
+  if (params.animationId === "drift") {
+    const y = interpolate(params.frame, [0, 8], [10, 0], {
+      extrapolateRight: "clamp",
+    });
+    const x = Math.sin(params.frame * 0.13) * 3.5;
+    const scale = interpolate(params.frame, [0, 8], [0.985, 1], {
+      extrapolateRight: "clamp",
+    });
+    return { transform: `translate(${x}px, ${y}px) scale(${scale})`, opacity };
+  }
+
+  const scale = interpolate(params.frame, [0, 3, 7], [0.9, 1.045, 1], {
+    extrapolateRight: "clamp",
+  });
+  return { transform: `scale(${scale})`, opacity };
+}
+
 /**
  * Multi-word grouped captions in a TikTok/Reels-safe position.
  * Shows 2-4 word groups, with the currently active word highlighted inside
@@ -177,6 +223,12 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
   const maxWidth = Math.min(1040, activeGroup.layout?.maxWidth ?? 1040);
   const textAlign = activeGroup.layout?.textAlign ?? "center";
   const captionHeight = Math.ceil(fontSize * (rows.length > 1 ? 2.12 : 1.34));
+  const groupLocalFrame = Math.max(0, frame - activeGroup.startFrame);
+  const animation = captionEntranceTransform({
+    animationId: activeGroup.layout?.animationId ?? "pop",
+    frame: groupLocalFrame,
+    anchor,
+  });
 
   return (
     <AbsoluteFill
@@ -191,7 +243,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           position: "absolute",
           left: `${xPercent}%`,
           top: `${yPercent}%`,
-          transform: `translate(${translateX}, -50%)`,
+          transform: `translate(${translateX}, -50%) ${animation.transform}`,
           fontFamily: '"Impact", "Arial Black", "Helvetica Neue", sans-serif',
           fontSize,
           fontWeight: 900,
@@ -216,6 +268,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           background: "transparent",
           borderRadius: 0,
           boxShadow: "none",
+          opacity: animation.opacity,
         }}
       >
         {rows.map((row, rowIndex) => (

@@ -124,6 +124,33 @@ async function persistTransformResult(
   }
 }
 
+function lockAcceptedRewriteScripts(
+  response: ViralRewriteAcceptedResponse,
+): ViralRewriteAcceptedResponse {
+  const base =
+    response.variants.find((variant) => variant.id === response.recommendedVariantId) ??
+    response.variants[0];
+  if (!base) {
+    return response;
+  }
+
+  return {
+    ...response,
+    variants: response.variants.map((variant, index) => ({
+      ...base,
+      id: variant.id,
+      title:
+        index === 0
+          ? base.title
+          : `${base.title || "Locked script"} - visual ${index + 1}`,
+      angle:
+        index === 0
+          ? base.angle
+          : `${base.angle || "Locked script"} visual ${index + 1}`,
+    })),
+  };
+}
+
 export async function transformSocialPost(
   request: SocialTransformRequest,
   options: { appendHistoryOnAccepted?: boolean } = {},
@@ -188,13 +215,14 @@ export async function transformSocialPost(
     bridgeWarning,
     sourceQuality,
   };
+  const lockedResponse = lockAcceptedRewriteScripts(response);
 
-  await persistTransformResult(request, response);
+  await persistTransformResult(request, lockedResponse);
   if (options.appendHistoryOnAccepted) {
-    await appendHistoryEntry(request.post, response);
+    await appendHistoryEntry(request.post, lockedResponse);
   }
 
-  return response;
+  return lockedResponse;
 }
 
 export function isDiscoveryLockError(error: unknown): error is DiscoveryLockError {

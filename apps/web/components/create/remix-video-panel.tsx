@@ -10,7 +10,11 @@ import {
   Download,
   FileVideo,
   Folder,
+  HardDrive,
   Link2,
+  MoreHorizontal,
+  Pencil,
+  Play,
   RefreshCw,
   RotateCcw,
   Send,
@@ -94,7 +98,7 @@ function jobStatusValue(value: unknown): JobStatus {
 }
 
 function subtitlePositionValue(value: unknown): Job["subtitlePosition"] {
-  return value === "center" || value === "safe" || value === "none" ? value : "safe";
+  return value === "bottom" || value === "center" || value === "safe" || value === "none" ? value : "safe";
 }
 
 function projectModeValue(value: unknown): ProjectMode {
@@ -224,8 +228,11 @@ type RemixJobGroup = {
   jobs: Job[];
   completedJobs: Job[];
   activeCount: number;
+  processingCount: number;
+  queuedCount: number;
   failedCount: number;
   variantCount: number;
+  createdAt: string;
   latestUpdatedAt: string;
 };
 
@@ -237,8 +244,22 @@ type RemixJobDayGroup = {
   jobCount: number;
   completedCount: number;
   activeCount: number;
+  processingCount: number;
+  queuedCount: number;
   failedCount: number;
+  createdAt: string;
   latestUpdatedAt: string;
+};
+
+type BatchVariantDraft = {
+  jobId: string;
+  title: string;
+  count: number;
+  leftCharacterId: string;
+  peterCharacterId: string;
+  subtitleTemplateId: string;
+  subtitlePosition: Job["subtitlePosition"];
+  hardAdId: string;
 };
 
 const VARIANT_TITLE_PATTERN = /\s+[·-]\s*variant\s+\d+.*$/i;
@@ -298,7 +319,43 @@ function dayLabel(dayKey: string): string {
 }
 
 function groupDayKey(group: RemixJobGroup): string {
-  return localDateKey(group.primaryJob.createdAt || group.latestUpdatedAt);
+  return localDateKey(group.createdAt || group.primaryJob.createdAt || group.latestUpdatedAt);
+}
+
+function groupCompletionPercent(group: RemixJobGroup): number {
+  if (group.jobs.length === 0) {
+    return 0;
+  }
+  return Math.round((group.completedJobs.length / group.jobs.length) * 100);
+}
+
+function groupStatusLabel(group: RemixJobGroup): string {
+  if (group.failedCount > 0) {
+    return "Failed";
+  }
+  if (group.processingCount > 0) {
+    return "Running";
+  }
+  if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0) {
+    return "Complete";
+  }
+  if (group.queuedCount > 0) {
+    return "Queued";
+  }
+  return "Idle";
+}
+
+function groupStatusToneClass(group: RemixJobGroup): string {
+  if (group.failedCount > 0) {
+    return "border-red-500/30 bg-red-500/10 text-red-300";
+  }
+  if (group.processingCount > 0) {
+    return "border-blue-500/30 bg-blue-500/10 text-blue-300";
+  }
+  if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0) {
+    return "border-green-500/30 bg-green-500/10 text-green-300";
+  }
+  return "border-amber-500/30 bg-amber-500/10 text-amber-200";
 }
 
 function compareRemixJobs(left: Job, right: Job): number {
@@ -308,6 +365,24 @@ function compareRemixJobs(left: Job, right: Job): number {
     return leftIndex - rightIndex;
   }
   return timeValue(left.createdAt) - timeValue(right.createdAt);
+}
+
+function earliestCreatedAt(jobs: Job[], fallback: string | undefined): string {
+  return jobs.reduce(
+    (earliest, job) =>
+      timeValue(job.createdAt) && (!timeValue(earliest) || timeValue(job.createdAt) < timeValue(earliest))
+        ? job.createdAt
+        : earliest,
+    fallback || "",
+  );
+}
+
+function compareGroupsByCreatedAt(left: RemixJobGroup, right: RemixJobGroup): number {
+  const createdDelta = timeValue(left.createdAt) - timeValue(right.createdAt);
+  if (createdDelta !== 0) {
+    return createdDelta;
+  }
+  return left.id.localeCompare(right.id);
 }
 
 function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
@@ -330,10 +405,11 @@ function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         sortedJobs.find((job) => !job.parentJobId && job.variantIndex === 1) ??
         sortedJobs[0];
       const completedJobs = sortedJobs.filter((job) => job.status === "COMPLETED");
-      const activeCount = sortedJobs.filter(
-        (job) => job.status === "QUEUED" || job.status === "PROCESSING",
-      ).length;
+      const processingCount = sortedJobs.filter((job) => job.status === "PROCESSING").length;
+      const queuedCount = sortedJobs.filter((job) => job.status === "QUEUED").length;
+      const activeCount = processingCount + queuedCount;
       const failedCount = sortedJobs.filter((job) => job.status === "FAILED").length;
+      const createdAt = earliestCreatedAt(sortedJobs, primaryJob.createdAt);
       return {
         id,
         title: remixBaseTitle(primaryJob),
@@ -341,8 +417,11 @@ function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         jobs: sortedJobs,
         completedJobs,
         activeCount,
+        processingCount,
+        queuedCount,
         failedCount,
         variantCount: sortedJobs.filter((job) => job.parentJobId || job.variantIndex).length,
+        createdAt,
         latestUpdatedAt: sortedJobs.reduce(
           (latest, job) =>
             timeValue(job.updatedAt) > timeValue(latest) ? job.updatedAt : latest,
@@ -350,7 +429,7 @@ function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         ),
       };
     })
-    .sort((left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt));
+    .sort(compareGroupsByCreatedAt);
 }
 
 function buildRemixJobDayGroups(groups: RemixJobGroup[]): RemixJobDayGroup[] {
@@ -362,13 +441,20 @@ function buildRemixJobDayGroups(groups: RemixJobGroup[]): RemixJobDayGroup[] {
 
   return Array.from(dayMap.entries())
     .map(([dayKey, dayGroups]) => {
-      const sortedGroups = [...dayGroups].sort(
-        (left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt),
-      );
+      const sortedGroups = [...dayGroups].sort(compareGroupsByCreatedAt);
       const jobCount = sortedGroups.reduce((total, group) => total + group.jobs.length, 0);
       const completedCount = sortedGroups.reduce((total, group) => total + group.completedJobs.length, 0);
       const activeCount = sortedGroups.reduce((total, group) => total + group.activeCount, 0);
+      const processingCount = sortedGroups.reduce((total, group) => total + group.processingCount, 0);
+      const queuedCount = sortedGroups.reduce((total, group) => total + group.queuedCount, 0);
       const failedCount = sortedGroups.reduce((total, group) => total + group.failedCount, 0);
+      const createdAt = sortedGroups.reduce(
+        (earliest, group) =>
+          timeValue(group.createdAt) && (!timeValue(earliest) || timeValue(group.createdAt) < timeValue(earliest))
+            ? group.createdAt
+            : earliest,
+        sortedGroups[0]?.createdAt ?? "",
+      );
       const latestUpdatedAt = sortedGroups.reduce(
         (latest, group) =>
           timeValue(group.latestUpdatedAt) > timeValue(latest) ? group.latestUpdatedAt : latest,
@@ -382,11 +468,22 @@ function buildRemixJobDayGroups(groups: RemixJobGroup[]): RemixJobDayGroup[] {
         jobCount,
         completedCount,
         activeCount,
+        processingCount,
+        queuedCount,
         failedCount,
+        createdAt,
         latestUpdatedAt,
       };
     })
-    .sort((left, right) => timeValue(right.latestUpdatedAt) - timeValue(left.latestUpdatedAt));
+    .sort((left, right) => {
+      if (left.id === "day:unknown") {
+        return 1;
+      }
+      if (right.id === "day:unknown") {
+        return -1;
+      }
+      return right.id.localeCompare(left.id);
+    });
 }
 
 function statusToneClass(status: JobStatus): string {
@@ -402,11 +499,38 @@ function statusToneClass(status: JobStatus): string {
   return "border-amber-500/30 bg-amber-500/10 text-amber-200";
 }
 
+function isVariantJob(job: Job): boolean {
+  return Boolean(job.parentJobId || job.variantIndex);
+}
+
 function jobKindLabel(job: Job): string {
-  if (job.parentJobId || job.variantIndex) {
+  if (isVariantJob(job)) {
     return `Variant ${job.variantIndex ?? ""}`.trim();
   }
   return "Main remix";
+}
+
+function jobStatusLabel(job: Job): string {
+  if (job.status === "COMPLETED") {
+    return "Done";
+  }
+  if (job.status === "FAILED") {
+    return "Failed";
+  }
+  if (job.status === "PROCESSING") {
+    return `Running ${Math.max(0, Math.min(100, job.progress))}%`;
+  }
+  return "Queued";
+}
+
+function jobSecondaryLabel(job: Job): string {
+  if (job.status === "PROCESSING" && job.phase) {
+    return job.phase;
+  }
+  if (!isVariantJob(job)) {
+    return job.title;
+  }
+  return "";
 }
 
 function characterPreviewStyle(character: Character): CSSProperties {
@@ -440,6 +564,79 @@ function safeDownloadFilename(label: string): string {
     .replace(/^_+|_+$/g, "")
     .slice(0, 80);
   return `${slug || "remix-folder"}.zip`;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
+}
+
+function isLikelyImageUrl(url: string): boolean {
+  const cleanUrl = url.split(/[?#]/)[0]?.toLowerCase() ?? "";
+  return /\.(avif|gif|jpe?g|png|webp)$/.test(cleanUrl) || cleanUrl.includes("/instagram-preview/");
+}
+
+function videoThumbnailSrc(url: string): string {
+  if (!url || url.includes("#")) {
+    return url;
+  }
+  return `${url}#t=0.1`;
+}
+
+type SourceVideoThumbnailProps = {
+  video: SourceVideo;
+  selected: boolean;
+};
+
+function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
+  const imageUrl = video.posterUrl || (video.previewUrl && isLikelyImageUrl(video.previewUrl) ? video.previewUrl : "");
+  const videoUrl = imageUrl ? "" : video.previewUrl ?? "";
+
+  return (
+    <div
+      className={cn(
+        "relative h-24 w-16 shrink-0 overflow-hidden rounded-md border bg-muted/40",
+        selected ? "border-blue-500/70" : "border-border/80",
+      )}
+    >
+      {imageUrl ? (
+        <Image
+          src={imageUrl}
+          alt=""
+          aria-hidden="true"
+          fill
+          sizes="4rem"
+          unoptimized
+          className="object-cover"
+        />
+      ) : videoUrl ? (
+        <video
+          src={videoThumbnailSrc(videoUrl)}
+          muted
+          playsInline
+          preload="metadata"
+          className="h-full w-full bg-black object-cover"
+          aria-hidden="true"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+          <FileVideo className="h-5 w-5" />
+        </div>
+      )}
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-5 text-[10px] font-semibold uppercase leading-none text-white/85">
+        {video.sourceType}
+      </div>
+    </div>
+  );
 }
 
 type CharacterChoiceGroupProps = {
@@ -514,6 +711,279 @@ function CharacterChoiceGroup({ title, characters, selectedId, onSelect }: Chara
   );
 }
 
+type RemixVariantStatusGridProps = {
+  group: RemixJobGroup;
+  className?: string;
+};
+
+function variantStatusCellClass(status: JobStatus): string {
+  if (status === "COMPLETED") {
+    return "border-green-400/30 bg-green-500/15 text-green-200";
+  }
+  if (status === "PROCESSING") {
+    return "border-blue-400/30 bg-blue-500/15 text-blue-200";
+  }
+  if (status === "FAILED") {
+    return "border-red-400/35 bg-red-500/15 text-red-200";
+  }
+  return "border-border/70 bg-muted/45 text-muted-foreground";
+}
+
+function RemixVariantStatusGrid({ group, className }: RemixVariantStatusGridProps) {
+  const variantJobs = group.jobs.filter(isVariantJob).sort(compareRemixJobs);
+
+  if (variantJobs.length === 0) {
+    return null;
+  }
+
+  const legendItems = [
+    { label: "Done", className: "bg-green-300/70" },
+    { label: "Running", className: "bg-blue-300/70" },
+    { label: "Failed", className: "bg-red-300/70" },
+    { label: "Queued", className: "bg-muted-foreground/60" },
+  ];
+
+  return (
+    <div
+      aria-label={`${group.title} variant status map`}
+      className={cn(
+        "min-w-0 rounded-md border border-border/70 bg-background/35 px-3 py-2",
+        className,
+      )}
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold text-muted-foreground">
+        {legendItems.map((item) => (
+          <span key={item.label} className="inline-flex items-center gap-1.5">
+            <span className={cn("h-1.5 w-1.5 rounded-full", item.className)} />
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <div className="flex max-w-full flex-wrap gap-1.5">
+        {variantJobs.map((job, index) => {
+          const variantNumber = job.variantIndex ?? index + 1;
+          return (
+            <span
+              key={job.id}
+              title={`Variant ${variantNumber}: ${jobStatusLabel(job)}`}
+              aria-label={`Variant ${variantNumber}: ${jobStatusLabel(job)}`}
+              className={cn(
+                "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border text-[10px] font-semibold tabular-nums",
+                variantStatusCellClass(job.status),
+              )}
+            >
+              {variantNumber}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+type CompactRemixJobRowProps = {
+  job: Job;
+  selected: boolean;
+  disabled: boolean;
+  errorExpanded: boolean;
+  onSelect: () => void;
+  onPreview: () => void;
+  onRetry: () => void;
+  onStop: () => void;
+  onCreateVariants: () => void;
+  onDelete: () => void;
+  onToggleError: () => void;
+};
+
+function CompactRemixJobRow({
+  job,
+  selected,
+  disabled,
+  errorExpanded,
+  onSelect,
+  onPreview,
+  onRetry,
+  onStop,
+  onCreateVariants,
+  onDelete,
+  onToggleError,
+}: CompactRemixJobRowProps) {
+  const errorSummary = job.errorMessage ? summarizeRemixJobError(job.errorMessage) : null;
+  const secondaryLabel = jobSecondaryLabel(job);
+  const progress = Math.max(0, Math.min(100, job.progress));
+  const variantJob = isVariantJob(job);
+  const showPrimaryCreateVariants = job.status === "COMPLETED" && !variantJob;
+
+  return (
+    <div
+      className={cn(
+        "group/job relative min-w-0 border-t border-border/60 px-3 py-2 first:border-t-0",
+        variantJob &&
+          "ml-5 pl-5 before:absolute before:bottom-2 before:left-2 before:top-2 before:w-px before:bg-border/80 sm:ml-8 sm:pl-7 sm:before:left-3",
+        job.status === "FAILED" && "bg-red-500/5",
+      )}
+    >
+      <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div className="flex min-w-0 items-center gap-2">
+          <label
+            className={cn(
+              "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
+              selected ? "border-blue-500 bg-blue-500/10" : "border-border hover:bg-muted",
+            )}
+          >
+            <input
+              type="checkbox"
+              checked={selected}
+              disabled={disabled}
+              onChange={onSelect}
+              aria-label={`Select ${job.title}`}
+              className="h-3.5 w-3.5"
+            />
+          </label>
+          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+            {jobKindLabel(job)}
+          </span>
+          <span className={cn("inline-flex shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold", statusToneClass(job.status))}>
+            {jobStatusLabel(job)}
+          </span>
+          {secondaryLabel && (
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
+              {secondaryLabel}
+            </span>
+          )}
+          {job.status === "PROCESSING" && (
+            <span className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted sm:inline-flex">
+              <span
+                className="block h-full bg-blue-500 transition-[width] duration-200"
+                style={{ width: `${progress}%` }}
+              />
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1 md:justify-end">
+          {job.status === "COMPLETED" && (
+            <>
+              <button
+                type="button"
+                onClick={onPreview}
+                disabled={disabled}
+                className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+              >
+                Preview
+              </button>
+              <a
+                href={videoWorkerApi.downloadJob(job.id)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-green-500/70 px-2.5 py-1.5 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download
+              </a>
+              {showPrimaryCreateVariants && (
+                <button
+                  type="button"
+                  onClick={onCreateVariants}
+                  disabled={disabled}
+                  className="rounded-md border border-blue-500/60 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:opacity-50"
+                >
+                  Create variants
+                </button>
+              )}
+            </>
+          )}
+          <details className="relative">
+            <summary
+              className="inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"
+              aria-label={`More actions for ${job.title}`}
+              title="More actions"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </summary>
+            <div className="absolute right-0 top-full z-30 mt-1 grid min-w-44 gap-1 rounded-lg border border-border bg-card p-1.5 shadow-xl">
+              {job.status === "PROCESSING" ? (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  disabled={disabled}
+                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+                >
+                  <StopCircle className="h-3.5 w-3.5" />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  disabled={disabled}
+                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
+              )}
+              {job.status === "COMPLETED" && variantJob && (
+                <button
+                  type="button"
+                  onClick={onCreateVariants}
+                  disabled={disabled}
+                  className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  Create variants
+                </button>
+              )}
+              {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
+                <a
+                  href={videoWorkerApi.fixUi(job.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted"
+                >
+                  Fix segments
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={onDelete}
+                disabled={disabled}
+                className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
+      {errorSummary && (
+        <div
+          className={cn(
+            "mt-2 rounded-md border px-3 py-2 text-sm",
+            errorSummary.tone === "warning"
+              ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
+              : "border-red-500/30 bg-red-500/10 text-red-100",
+          )}
+        >
+          <div className="font-semibold">{errorSummary.title}</div>
+          <p className="mt-1 leading-5 text-muted-foreground">{errorSummary.message}</p>
+          {errorSummary.canShowDetails && (
+            <button
+              type="button"
+              onClick={onToggleError}
+              className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              {errorExpanded ? "Hide details" : "Show details"}
+            </button>
+          )}
+          {errorExpanded && (
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
+              {job.errorMessage}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function RemixVideoPanel() {
   const {
     sourceVideos,
@@ -541,10 +1011,14 @@ export function RemixVideoPanel() {
   const [variationStrategy, setVariationStrategy] = useState<"balanced" | "same-settings">("balanced");
   const [hardAdId, setHardAdId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [batchVariantDraft, setBatchVariantDraft] = useState<BatchVariantDraft | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(new Set());
-  const [selectedDeleteJobIds, setSelectedDeleteJobIds] = useState<Set<string>>(new Set());
+  const [expandedQueuedVariantGroupIds, setExpandedQueuedVariantGroupIds] = useState<Set<string>>(new Set());
+  const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [expandedErrorJobIds, setExpandedErrorJobIds] = useState<Set<string>>(new Set());
   const [preflightResult, setPreflightResult] = useState<RemixPreflightResult | null>(null);
   const [uploadStatus, setUploadStatus] = useState<{
@@ -588,15 +1062,33 @@ export function RemixVideoPanel() {
   const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
+  const allSelectableJobIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
+  const allSelectableJobIdSet = useMemo(() => new Set(allSelectableJobIds), [allSelectableJobIds]);
   const allDeletableJobIds = useMemo(
     () => jobs.filter((job) => job.status !== "PROCESSING").map((job) => job.id),
     [jobs],
   );
   const allDeletableJobIdSet = useMemo(() => new Set(allDeletableJobIds), [allDeletableJobIds]);
-  const selectedDeleteCount = selectedDeleteJobIds.size;
-  const allDeletableSelected =
-    allDeletableJobIds.length > 0 &&
-    allDeletableJobIds.every((jobId) => selectedDeleteJobIds.has(jobId));
+  const selectedJobs = useMemo(
+    () => jobs.filter((job) => selectedJobIds.has(job.id)),
+    [jobs, selectedJobIds],
+  );
+  const selectedActiveJobIds = useMemo(
+    () => selectedJobs.filter((job) => job.status === "QUEUED" || job.status === "PROCESSING").map((job) => job.id),
+    [selectedJobs],
+  );
+  const selectedStartableJobIds = useMemo(
+    () => selectedJobs.filter((job) => job.status === "FAILED").map((job) => job.id),
+    [selectedJobs],
+  );
+  const selectedDeletableJobIds = useMemo(
+    () => selectedJobs.filter((job) => allDeletableJobIdSet.has(job.id)).map((job) => job.id),
+    [allDeletableJobIdSet, selectedJobs],
+  );
+  const selectedDeleteCount = selectedDeletableJobIds.length;
+  const allSelectableSelected =
+    allSelectableJobIds.length > 0 &&
+    allSelectableJobIds.every((jobId) => selectedJobIds.has(jobId));
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -649,11 +1141,11 @@ export function RemixVideoPanel() {
   }, [activeJobs.length, refreshBootstrap]);
 
   useEffect(() => {
-    setSelectedDeleteJobIds((current) => {
+    setSelectedJobIds((current) => {
       let changed = false;
       const next = new Set<string>();
       for (const jobId of current) {
-        if (allDeletableJobIdSet.has(jobId)) {
+        if (allSelectableJobIdSet.has(jobId)) {
           next.add(jobId);
         } else {
           changed = true;
@@ -661,7 +1153,7 @@ export function RemixVideoPanel() {
       }
       return changed ? next : current;
     });
-  }, [allDeletableJobIdSet]);
+  }, [allSelectableJobIdSet]);
 
   useEffect(() => {
     const groupIds = new Set(jobGroups.map((group) => group.id));
@@ -679,6 +1171,7 @@ export function RemixVideoPanel() {
     };
     setExpandedGroupIds(pruneGroupIds);
     setCollapsedGroupIds(pruneGroupIds);
+    setExpandedQueuedVariantGroupIds(pruneGroupIds);
   }, [jobGroups]);
 
   useEffect(() => {
@@ -831,11 +1324,31 @@ export function RemixVideoPanel() {
     }
   };
 
-  const toggleDeleteJob = (jobId: string) => {
-    if (!allDeletableJobIdSet.has(jobId)) {
+  const deleteJobWithConfirmation = (job: Job) => {
+    const confirmed = window.confirm(
+      `Delete "${job.title}"?\n\nThis removes the worker job record and cannot be undone.`,
+    );
+    if (!confirmed) {
       return;
     }
-    setSelectedDeleteJobIds((current) => {
+    void runJobAction("delete", () => videoWorkerApi.deleteJob(job.id));
+  };
+
+  const stopJobWithConfirmation = (job: Job) => {
+    const confirmed = window.confirm(
+      `Stop "${job.title}"?\n\nThis pauses the active Remix worker job and may leave partial working files in place.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+    void runJobAction("stop", () => videoWorkerApi.stopJob(job.id));
+  };
+
+  const toggleSelectedJob = (jobId: string) => {
+    if (!allSelectableJobIdSet.has(jobId)) {
+      return;
+    }
+    setSelectedJobIds((current) => {
       const next = new Set(current);
       if (next.has(jobId)) {
         next.delete(jobId);
@@ -846,14 +1359,14 @@ export function RemixVideoPanel() {
     });
   };
 
-  const toggleDeleteGroup = (groupJobs: Job[]) => {
+  const toggleSelectedGroup = (groupJobs: Job[]) => {
     const groupJobIds = groupJobs
-      .filter((job) => allDeletableJobIdSet.has(job.id))
+      .filter((job) => allSelectableJobIdSet.has(job.id))
       .map((job) => job.id);
     if (groupJobIds.length === 0) {
       return;
     }
-    setSelectedDeleteJobIds((current) => {
+    setSelectedJobIds((current) => {
       const next = new Set(current);
       const allSelected = groupJobIds.every((jobId) => next.has(jobId));
       for (const jobId of groupJobIds) {
@@ -867,17 +1380,17 @@ export function RemixVideoPanel() {
     });
   };
 
-  const toggleAllDeleteJobs = () => {
-    setSelectedDeleteJobIds((current) => {
-      if (allDeletableSelected) {
+  const toggleAllSelectedJobs = () => {
+    setSelectedJobIds((current) => {
+      if (allSelectableSelected) {
         return new Set();
       }
-      return new Set([...current, ...allDeletableJobIds]);
+      return new Set([...current, ...allSelectableJobIds]);
     });
   };
 
   const deleteSelectedJobs = async () => {
-    const jobIds = Array.from(selectedDeleteJobIds).filter((jobId) => allDeletableJobIdSet.has(jobId));
+    const jobIds = selectedDeletableJobIds;
     if (jobIds.length === 0) {
       return;
     }
@@ -888,7 +1401,7 @@ export function RemixVideoPanel() {
     setBusy("delete-batch");
     try {
       const result = await videoWorkerApi.deleteJobs(jobIds);
-      setSelectedDeleteJobIds(new Set());
+      setSelectedJobIds(new Set());
       if (Array.isArray(result.jobs)) {
         setJobs(result.jobs.map(normalizeJob));
       } else {
@@ -902,6 +1415,135 @@ export function RemixVideoPanel() {
       if (skippedCount > 0) {
         toast.error(`${skippedCount} processing job${skippedCount === 1 ? "" : "s"} skipped.`);
       }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runBatchJobAction = async (action: "pause" | "start") => {
+    const jobIds = action === "pause" ? selectedActiveJobIds : selectedStartableJobIds;
+    if (jobIds.length === 0) {
+      return;
+    }
+    if (action === "pause") {
+      const confirmed = window.confirm(`Pause ${jobIds.length} selected active job${jobIds.length === 1 ? "" : "s"}?`);
+      if (!confirmed) {
+        return;
+      }
+    }
+    setBusy(`${action}-batch`);
+    try {
+      const result = await videoWorkerApi.batchJobAction(jobIds, action);
+      if (Array.isArray(result.jobs)) {
+        setJobs(result.jobs.map(normalizeJob));
+      } else {
+        await refreshBootstrap();
+      }
+      const changedCount = Array.isArray(result.changed) ? result.changed.length : 0;
+      const skippedCount = Array.isArray(result.skipped) ? result.skipped.length : 0;
+      if (changedCount > 0) {
+        toast.success(
+          `${action === "pause" ? "Paused" : "Started"} ${changedCount} job${changedCount === 1 ? "" : "s"}.`,
+        );
+      }
+      if (skippedCount > 0) {
+        toast.error(`${skippedCount} selected job${skippedCount === 1 ? "" : "s"} skipped.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openRenameGroup = (group: RemixJobGroup) => {
+    setRenamingGroupId(group.id);
+    setRenameDraft(group.title);
+  };
+
+  const cancelRenameGroup = () => {
+    setRenamingGroupId(null);
+    setRenameDraft("");
+  };
+
+  const renameGroup = async (group: RemixJobGroup) => {
+    const title = renameDraft.replace(/\s+/g, " ").trim();
+    if (!title) {
+      toast.error("Parent name cannot be empty.");
+      return;
+    }
+    if (title === group.title) {
+      cancelRenameGroup();
+      return;
+    }
+
+    const busyKey = `rename-folder:${group.id}`;
+    setBusy(busyKey);
+    try {
+      const result = await videoWorkerApi.renameJobParent(group.primaryJob.id, {
+        title,
+        jobIds: group.jobs.map((job) => job.id),
+      });
+      if (Array.isArray(result.jobs)) {
+        setJobs(result.jobs.map(normalizeJob));
+      } else {
+        await refreshBootstrap();
+      }
+      setRenamingGroupId(null);
+      setRenameDraft("");
+      const changedCount = Array.isArray(result.changed) ? result.changed.length : group.jobs.length;
+      toast.success(`Renamed parent for ${changedCount} job${changedCount === 1 ? "" : "s"}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const selectedCharacterForSlot = (job: Job, slot: Character["slot"]) =>
+    job.selectedCharacterIds.find((id) => characterById.get(id)?.slot === slot) ?? "";
+
+  const openBatchVariantDialog = (job: Job) => {
+    const leftCharacterId =
+      selectedCharacterForSlot(job, "left") || selectedLeftCharacterId || leftCharacters[0]?.id || "";
+    const peterCharacterId =
+      selectedCharacterForSlot(job, "right") || selectedPeterCharacterId || peterCharacters[0]?.id || "";
+    setBatchVariantDraft({
+      jobId: job.id,
+      title: job.title,
+      count: 3,
+      leftCharacterId,
+      peterCharacterId,
+      subtitleTemplateId: job.subtitleTemplateId || subtitleTemplateId,
+      subtitlePosition: job.subtitlePosition || subtitlePosition,
+      hardAdId: job.hardAdId || hardAdId || "",
+    });
+  };
+
+  const createBatchVariantsFromDraft = async () => {
+    if (!batchVariantDraft) {
+      return;
+    }
+    const draft = batchVariantDraft;
+    if (!draft.leftCharacterId || !draft.peterCharacterId) {
+      toast.error("Pick one left track and one Peter appearance.");
+      return;
+    }
+    const count = Math.max(1, Math.min(100, Number(draft.count || 1)));
+    setBusy("batch");
+    try {
+      await videoWorkerApi.batchVariants(draft.jobId, {
+        count,
+        subtitleTemplateId: draft.subtitleTemplateId,
+        subtitlePosition: draft.subtitlePosition,
+        selectedCharacterIds: [draft.leftCharacterId, draft.peterCharacterId],
+        hardAdId: draft.hardAdId,
+      });
+      setBatchVariantDraft(null);
+      await refreshBootstrap();
+      toast.success(`Queued ${count} variant${count === 1 ? "" : "s"}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -928,6 +1570,55 @@ export function RemixVideoPanel() {
     window.setTimeout(() => {
       setBusy(null);
     }, 1200);
+  };
+
+  const cleanupFolderCache = async (jobIds: string[], label: string, groupId: string) => {
+    if (jobIds.length === 0) {
+      return;
+    }
+    const confirmed = window.confirm(
+      `Clean intermediate/cache files for "${label}"?\n\nDownloadable MP4 files will be kept. Main remixes keep the minimum files needed for creating variants.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+    const busyKey = `cleanup-folder:${groupId}`;
+    setBusy(busyKey);
+    try {
+      const results = await Promise.allSettled(jobIds.map((jobId) => videoWorkerApi.cleanupJobCache(jobId)));
+      let bytesRemoved = 0;
+      let filesRemoved = 0;
+      let cleanedCount = 0;
+      const failures: string[] = [];
+      for (const result of results) {
+        if (result.status === "rejected") {
+          failures.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+          continue;
+        }
+        const storage = result.value.storage;
+        bytesRemoved += Number(storage.bytesRemoved ?? 0);
+        filesRemoved += Number(storage.filesRemoved ?? 0);
+        if (!storage.skipped) {
+          cleanedCount += 1;
+        }
+      }
+      await refreshBootstrap();
+      if (cleanedCount > 0) {
+        toast.success(`Cleaned ${cleanedCount} job${cleanedCount === 1 ? "" : "s"}: ${formatBytes(bytesRemoved)} removed.`);
+      } else {
+        toast(`No cache files needed cleanup for ${label}.`);
+      }
+      if (filesRemoved > 0 && bytesRemoved === 0) {
+        toast(`${filesRemoved} small cache file${filesRemoved === 1 ? "" : "s"} removed.`);
+      }
+      if (failures.length > 0) {
+        toast.error(`Cleanup skipped ${failures.length} job${failures.length === 1 ? "" : "s"}: ${failures[0]}`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
   };
 
   const previewJob = jobs.find((job) => job.id === previewJobId);
@@ -960,6 +1651,18 @@ export function RemixVideoPanel() {
       return next;
     });
     setExpandedGroupIds((current) => new Set(current).add(groupId));
+  };
+
+  const toggleQueuedVariants = (groupId: string) => {
+    setExpandedQueuedVariantGroupIds((current) => {
+      const next = new Set(current);
+      if (next.has(groupId)) {
+        next.delete(groupId);
+      } else {
+        next.add(groupId);
+      }
+      return next;
+    });
   };
 
   return (
@@ -1043,31 +1746,48 @@ export function RemixVideoPanel() {
                 )}
               </div>
 
-              <div className="mt-4 grid max-h-[280px] gap-2 overflow-auto pr-1">
-                {sourceVideos.map((video) => (
-                  <label
-                    key={video.id}
-                    className="flex items-start gap-3 rounded-lg border border-border bg-background p-3"
-                  >
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={selectedVideoIds.has(video.id)}
-                      onChange={(event) => {
-                        const next = new Set(selectedVideoIds);
-                        if (event.target.checked) next.add(video.id);
-                        else next.delete(video.id);
-                        setSelectedVideoIds(next);
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{video.caption || video.sourceLabel}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {video.sourceType} {video.durationLabel ? `- ${video.durationLabel}` : ""}
+              <div className="mt-4 grid max-h-[340px] gap-2 overflow-auto pr-1">
+                {sourceVideos.map((video) => {
+                  const selected = selectedVideoIds.has(video.id);
+                  return (
+                    <label
+                      key={video.id}
+                      className={cn(
+                        "group flex min-w-0 items-center gap-3 rounded-lg border bg-background p-2.5 transition",
+                        selected
+                          ? "border-blue-500/60 bg-blue-500/5"
+                          : "border-border hover:border-muted-foreground/40 hover:bg-muted/40",
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0"
+                        checked={selected}
+                        onChange={(event) => {
+                          const next = new Set(selectedVideoIds);
+                          if (event.target.checked) next.add(video.id);
+                          else next.delete(video.id);
+                          setSelectedVideoIds(next);
+                        }}
+                      />
+                      <SourceVideoThumbnail video={video} selected={selected} />
+                      <div className="min-w-0 flex-1">
+                        <div className="line-clamp-2 text-sm font-semibold leading-5">
+                          {video.caption || video.sourceLabel}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                          <span>{video.sourceLabel || video.sourceType}</span>
+                          {video.durationLabel && <span>{video.durationLabel}</span>}
+                        </div>
+                        {video.sourceRef && (
+                          <div className="mt-1 truncate text-[11px] text-muted-foreground/80">
+                            {video.sourceRef}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  </label>
-                ))}
+                    </label>
+                  );
+                })}
                 {sourceVideos.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
                     Add a URL or upload a short MP4.
@@ -1270,7 +1990,7 @@ export function RemixVideoPanel() {
                   </div>
                   {enabledHardAds.length === 0 && (
                     <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                      Upload hard ads in Settings to append them after variants.
+                      Upload hard ads in Settings to include them in the remix source.
                     </div>
                   )}
                 </div>
@@ -1405,12 +2125,34 @@ export function RemixVideoPanel() {
             <div className="flex flex-wrap gap-2 lg:justify-end">
               <button
                 type="button"
-                onClick={toggleAllDeleteJobs}
-                disabled={busy !== null || allDeletableJobIds.length === 0}
+                onClick={toggleAllSelectedJobs}
+                disabled={busy !== null || allSelectableJobIds.length === 0}
                 className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                {allDeletableSelected ? "Clear selection" : "Select all"}
+                {allSelectableSelected ? "Clear selection" : "Select all"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runBatchJobAction("pause")}
+                disabled={busy !== null || selectedActiveJobIds.length === 0}
+                className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-sm font-semibold text-yellow-400 hover:bg-yellow-500 hover:text-black disabled:opacity-50"
+              >
+                <StopCircle className="h-4 w-4" />
+                {busy === "pause-batch"
+                  ? "Pausing..."
+                  : `Pause selected${selectedActiveJobIds.length > 0 ? ` (${selectedActiveJobIds.length})` : ""}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runBatchJobAction("start")}
+                disabled={busy !== null || selectedStartableJobIds.length === 0}
+                className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:opacity-50"
+              >
+                <Play className="h-4 w-4" />
+                {busy === "start-batch"
+                  ? "Starting..."
+                  : `Start selected${selectedStartableJobIds.length > 0 ? ` (${selectedStartableJobIds.length})` : ""}`}
               </button>
               <button
                 type="button"
@@ -1444,289 +2186,283 @@ export function RemixVideoPanel() {
                     <span>{dayGroup.groups.length} folder{dayGroup.groups.length === 1 ? "" : "s"}</span>
                     <span>{dayGroup.jobCount} item{dayGroup.jobCount === 1 ? "" : "s"}</span>
                     <span>{dayGroup.completedCount} completed</span>
-                    {dayGroup.activeCount > 0 && <span>{dayGroup.activeCount} running</span>}
+                    {dayGroup.processingCount > 0 && <span>{dayGroup.processingCount} running</span>}
+                    {dayGroup.queuedCount > 0 && <span>{dayGroup.queuedCount} queued</span>}
                     {dayGroup.failedCount > 0 && <span>{dayGroup.failedCount} failed</span>}
                   </div>
                 </div>
                 <div className="mt-3 grid gap-3">
-                  {dayGroup.groups.map((group) => {
-              const groupShouldAutoExpand =
-                group.jobs.length === 1 ||
-                group.activeCount > 0 ||
-                group.failedCount > 0;
-              const groupIsExpanded =
-                expandedGroupIds.has(group.id) ||
-                (groupShouldAutoExpand && !collapsedGroupIds.has(group.id));
-              const downloadableJobIds = group.completedJobs.map((job) => job.id);
-              const groupDeletableJobIds = group.jobs
-                .filter((job) => allDeletableJobIdSet.has(job.id))
-                .map((job) => job.id);
-              const groupSelectedDeleteCount = groupDeletableJobIds.filter((jobId) =>
-                selectedDeleteJobIds.has(jobId),
-              ).length;
-              const groupAllSelected =
-                groupDeletableJobIds.length > 0 &&
-                groupSelectedDeleteCount === groupDeletableJobIds.length;
-              const groupPartiallySelected =
-                groupSelectedDeleteCount > 0 && groupSelectedDeleteCount < groupDeletableJobIds.length;
+                  {dayGroup.groups.map((group, groupIndex) => {
+                    const groupShouldAutoExpand =
+                      group.jobs.length === 1 ||
+                      group.processingCount > 0 ||
+                      group.failedCount > 0;
+                    const groupIsExpanded =
+                      expandedGroupIds.has(group.id) ||
+                      (groupShouldAutoExpand && !collapsedGroupIds.has(group.id));
+                    const downloadableJobIds = group.completedJobs.map((job) => job.id);
+                    const cleanableJobIds = group.completedJobs.map((job) => job.id);
+                    const groupSelectableJobIds = group.jobs.map((job) => job.id);
+                    const groupSelectedCount = groupSelectableJobIds.filter((jobId) =>
+                      selectedJobIds.has(jobId),
+                    ).length;
+                    const groupAllSelected =
+                      groupSelectableJobIds.length > 0 &&
+                      groupSelectedCount === groupSelectableJobIds.length;
+                    const groupPartiallySelected =
+                      groupSelectedCount > 0 && groupSelectedCount < groupSelectableJobIds.length;
+                    const groupProgress = groupCompletionPercent(group);
+                    const groupComplete = group.completedJobs.length === group.jobs.length && group.jobs.length > 0;
+                    const primaryJobs = group.jobs.filter((job) => !isVariantJob(job));
+                    const variantJobs = group.jobs.filter(isVariantJob);
+                    const queuedVariantJobs = variantJobs.filter((job) => job.status === "QUEUED");
+                    const visibleVariantJobs = variantJobs.filter((job) => job.status !== "QUEUED");
+                    const queuedVariantsExpanded = expandedQueuedVariantGroupIds.has(group.id);
+                    const queuedVariantsVisible = queuedVariantsExpanded || queuedVariantJobs.length <= 8;
+                    const visibleJobs = [
+                      ...primaryJobs,
+                      ...visibleVariantJobs,
+                      ...(queuedVariantsVisible ? queuedVariantJobs : []),
+                    ];
 
-              return (
-                <article key={group.id} className="min-w-0 overflow-hidden rounded-lg border border-border bg-background">
-                  <div className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-                    <label
-                      className={cn(
-                        "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold lg:self-start",
-                        groupAllSelected || groupPartiallySelected
-                          ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                          : "border-border text-muted-foreground hover:bg-muted",
-                        groupDeletableJobIds.length === 0 && "cursor-not-allowed opacity-50",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={groupAllSelected}
-                        disabled={busy !== null || groupDeletableJobIds.length === 0}
-                        onChange={() => toggleDeleteGroup(group.jobs)}
-                        aria-label={`Select ${group.title} for deletion`}
-                        className="h-4 w-4"
-                      />
-                      {groupPartiallySelected
-                        ? `${groupSelectedDeleteCount}/${groupDeletableJobIds.length}`
-                        : "Select folder"}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => toggleGroup(group.id, groupIsExpanded)}
-                      aria-expanded={groupIsExpanded}
-                      className="flex min-w-0 flex-1 items-start gap-3 text-left"
-                    >
-                      <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-card">
-                        {groupIsExpanded ? (
-                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                        ) : (
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                    return (
+                      <article
+                        key={group.id}
+                        className={cn(
+                          "min-w-0 overflow-visible rounded-lg border border-border bg-background shadow-sm",
+                          group.failedCount > 0
+                            ? "border-l-4 border-l-red-500/70"
+                            : group.processingCount > 0
+                              ? "border-l-4 border-l-blue-500/70"
+                              : groupComplete
+                                ? "border-l-4 border-l-green-500/70"
+                                : "border-l-4 border-l-border",
                         )}
-                      </span>
-                      <span className="min-w-0">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Folder className="h-4 w-4 shrink-0 text-blue-400" />
-                          <span className="truncate text-sm font-semibold">{group.title}</span>
-                        </span>
-                        <span className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                          <span>{group.jobs.length} item{group.jobs.length === 1 ? "" : "s"}</span>
-                          <span>{group.variantCount} variant{group.variantCount === 1 ? "" : "s"}</span>
-                          <span>{group.completedJobs.length}/{group.jobs.length} completed</span>
-                          {group.activeCount > 0 && <span>{group.activeCount} running</span>}
-                          {group.failedCount > 0 && <span>{group.failedCount} failed</span>}
-                        </span>
-                      </span>
-                    </button>
-                    <div className="flex flex-wrap gap-2 lg:justify-end">
-                      {downloadableJobIds.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => downloadJobBundle(downloadableJobIds, group.title, group.id)}
-                          disabled={busy !== null}
-                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
-                        >
-                          <Archive className="h-3.5 w-3.5" />
-                          {busy === `download-folder:${group.id}` ? "Preparing..." : "Download folder"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
-                        >
-                          <Archive className="h-3.5 w-3.5" />
-                          Download folder
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {groupIsExpanded && (
-                    <div className="border-t border-border">
-                      {group.jobs.map((job) => {
-                        const jobIsDeletable = allDeletableJobIdSet.has(job.id);
-                        const jobSelectedForDelete = selectedDeleteJobIds.has(job.id);
-                        return (
-                        <div key={job.id} className="min-w-0 border-t border-border/60 p-4 first:border-t-0">
-                          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                            <div className="flex min-w-0 gap-3">
-                              <label
-                                className={cn(
-                                  "mt-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border",
-                                  jobSelectedForDelete
-                                    ? "border-blue-500 bg-blue-500/10"
-                                    : "border-border hover:bg-muted",
-                                  !jobIsDeletable && "cursor-not-allowed opacity-40",
-                                )}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={jobSelectedForDelete}
-                                  disabled={busy !== null || !jobIsDeletable}
-                                  onChange={() => toggleDeleteJob(job.id)}
-                                  aria-label={`Select ${job.title} for deletion`}
-                                  className="h-4 w-4"
-                                />
-                              </label>
-                              <div className="min-w-0 flex-1">
-                              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <FileVideo className="h-4 w-4 shrink-0 text-blue-400" />
-                                <span className={`rounded border px-2 py-1 text-[11px] font-semibold ${statusToneClass(job.status)}`}>
-                                  {jobKindLabel(job)}
-                                </span>
-                                <h3 className="min-w-0 truncate text-sm font-semibold">{job.title}</h3>
-                              </div>
-                              <div className="mt-1 text-xs text-muted-foreground">
-                                {job.status} - {job.phase || "Queued"} - {job.progress}%
-                              </div>
-                              {(job.status === "QUEUED" || job.status === "PROCESSING") && (
-                                <div role="status" className="mt-3">
-                                  <div className="h-2 overflow-hidden rounded-full bg-muted">
-                                    <div
-                                      className="h-full bg-blue-500 transition-[width] duration-200"
-                                      style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }}
-                                    />
+                      >
+                        <div className="grid gap-3 bg-card/60 p-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start">
+                          <div className="flex min-w-0 gap-3">
+                            <label
+                              className={cn(
+                                "inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border",
+                                groupAllSelected || groupPartiallySelected
+                                  ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                                  : "border-border text-muted-foreground hover:bg-muted",
+                                groupSelectableJobIds.length === 0 && "cursor-not-allowed opacity-50",
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={groupAllSelected}
+                                disabled={busy !== null || groupSelectableJobIds.length === 0}
+                                onChange={() => toggleSelectedGroup(group.jobs)}
+                                aria-label={`Select ${group.title}`}
+                                className="h-4 w-4"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => toggleGroup(group.id, groupIsExpanded)}
+                              aria-expanded={groupIsExpanded}
+                              aria-label={`${groupIsExpanded ? "Collapse" : "Expand"} ${group.title}`}
+                              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background hover:bg-muted"
+                            >
+                              {groupIsExpanded ? (
+                                <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                              ) : (
+                                <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                              )}
+                            </button>
+                            <div className="grid min-w-0 flex-1 gap-2">
+                              <div className="flex min-w-0 items-start gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                    <Folder className="h-4 w-4 shrink-0 text-blue-400" />
+                                    <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-300">
+                                      Parent {groupIndex + 1}
+                                    </span>
+                                    <span className={cn("rounded-md border px-2 py-0.5 text-[11px] font-semibold", groupStatusToneClass(group))}>
+                                      {groupStatusLabel(group)}
+                                    </span>
                                   </div>
+                                  {renamingGroupId === group.id ? (
+                                    <form
+                                      className="mt-1 flex min-w-0 max-w-2xl gap-2"
+                                      onSubmit={(event) => {
+                                        event.preventDefault();
+                                        void renameGroup(group);
+                                      }}
+                                    >
+                                      <input
+                                        value={renameDraft}
+                                        onChange={(event) => setRenameDraft(event.target.value)}
+                                        onKeyDown={(event) => {
+                                          if (event.key === "Escape") {
+                                            event.preventDefault();
+                                            cancelRenameGroup();
+                                          }
+                                        }}
+                                        disabled={busy !== null}
+                                        maxLength={140}
+                                        autoFocus
+                                        className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm font-semibold outline-none focus:border-blue-500"
+                                        aria-label="Parent folder name"
+                                      />
+                                      <button
+                                        type="submit"
+                                        disabled={busy !== null}
+                                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-green-500 text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
+                                        aria-label="Save parent name"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={cancelRenameGroup}
+                                        disabled={busy !== null}
+                                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
+                                        aria-label="Cancel parent rename"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    </form>
+                                  ) : (
+                                    <span className="mt-1 block truncate text-sm font-semibold">{group.title}</span>
+                                  )}
                                 </div>
-                              )}
-                              {job.errorMessage && (
-                                <div
-                                  className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-                                    summarizeRemixJobError(job.errorMessage).tone === "warning"
-                                      ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
-                                      : "border-red-500/30 bg-red-500/10 text-red-100"
-                                  }`}
-                                >
-                                  {(() => {
-                                    const summary = summarizeRemixJobError(job.errorMessage);
-                                    const expanded = expandedErrorJobIds.has(job.id);
-                                    return (
-                                      <>
-                                        <div className="font-semibold">{summary.title}</div>
-                                        <p className="mt-1 leading-5 text-muted-foreground">
-                                          {summary.message}
-                                        </p>
-                                        {summary.canShowDetails && (
-                                          <button
-                                            type="button"
-                                            onClick={() => toggleErrorDetails(job.id)}
-                                            className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
-                                          >
-                                            {expanded ? "Hide details" : "Show details"}
-                                          </button>
-                                        )}
-                                        {expanded && (
-                                          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
-                                            {job.errorMessage}
-                                          </pre>
-                                        )}
-                                      </>
-                                    );
-                                  })()}
-                                </div>
-                              )}
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap gap-2 lg:justify-end">
-                              {job.status === "COMPLETED" && (
-                                <>
+                                {renamingGroupId !== group.id && (
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewJobId(job.id)}
+                                    onClick={() => openRenameGroup(group)}
                                     disabled={busy !== null}
-                                    className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
+                                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                                    aria-label={`Rename ${group.title}`}
+                                    title="Rename parent"
                                   >
-                                    Preview
+                                    <Pencil className="h-3.5 w-3.5" />
                                   </button>
-                                  <a
-                                    href={videoWorkerApi.downloadJob(job.id)}
-                                    className="inline-flex items-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
-                                  >
-                                    <Download className="h-3.5 w-3.5" />
-                                    Download
-                                  </a>
-                                </>
-                              )}
-                              {job.status !== "PROCESSING" && (
-                                <button
-                                  type="button"
-                                  onClick={() => runJobAction("retry", () => videoWorkerApi.retryJob(job.id))}
-                                  disabled={busy !== null}
-                                  className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5" />
-                                  Retry
-                                </button>
-                              )}
-                              {job.status === "PROCESSING" && (
-                                <button
-                                  type="button"
-                                  onClick={() => runJobAction("stop", () => videoWorkerApi.stopJob(job.id))}
-                                  disabled={busy !== null}
-                                  className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-xs font-semibold text-yellow-400"
-                                >
-                                  <StopCircle className="h-3.5 w-3.5" />
-                                  Stop
-                                </button>
-                              )}
-                              {job.status === "COMPLETED" && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const count = Number(window.prompt("How many new variants?", "3") || "0");
-                                    if (count > 0) {
-                                      void runJobAction("batch", () =>
-                                        videoWorkerApi.batchVariants(job.id, {
-                                          count,
-                                          subtitleTemplateId,
-                                          subtitlePosition,
-                                          selectedCharacterIds:
-                                            job.selectedCharacterIds.length === 2
-                                              ? job.selectedCharacterIds
-                                              : selectedCharacterIds,
-                                          hardAdId,
-                                        }),
-                                      );
-                                    }
-                                  }}
-                                  disabled={busy !== null}
-                                  className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                                >
-                                  Create variants
-                                </button>
-                              )}
-                              {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
-                                <a
-                                  href={videoWorkerApi.fixUi(job.id)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted"
-                                >
-                                  Fix segments
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => runJobAction("delete", () => videoWorkerApi.deleteJob(job.id))}
-                                disabled={busy !== null}
-                                className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-xs font-semibold text-red-400"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                                Delete
-                              </button>
+                                )}
+                              </div>
+                              <div className="grid gap-2">
+                                <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                                  <span>{group.jobs.length} item{group.jobs.length === 1 ? "" : "s"}</span>
+                                  <span>{group.variantCount} variant{group.variantCount === 1 ? "" : "s"}</span>
+                                  {groupSelectedCount > 0 && (
+                                    <span>{groupSelectedCount}/{groupSelectableJobIds.length} selected</span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span className="h-1.5 min-w-[8rem] flex-1 overflow-hidden rounded-full bg-muted">
+                                    <span
+                                      className={cn(
+                                        "block h-full transition-[width] duration-200",
+                                        group.failedCount > 0
+                                          ? "bg-red-500"
+                                          : group.processingCount > 0
+                                            ? "bg-blue-500"
+                                            : groupComplete
+                                              ? "bg-green-500"
+                                              : "bg-amber-500",
+                                      )}
+                                      style={{ width: `${groupProgress}%` }}
+                                    />
+                                  </span>
+                                  <span className="w-9 text-right text-[11px] font-semibold text-muted-foreground">
+                                    {groupProgress}%
+                                  </span>
+                                </div>
+                              </div>
                             </div>
                           </div>
+                          <div className="flex flex-wrap gap-2 lg:justify-end">
+                            {cleanableJobIds.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => void cleanupFolderCache(cleanableJobIds, group.title, group.id)}
+                                disabled={busy !== null}
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                              >
+                                <HardDrive className="h-3.5 w-3.5" />
+                                {busy === `cleanup-folder:${group.id}` ? "Cleaning..." : "Clean cache"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
+                              >
+                                <HardDrive className="h-3.5 w-3.5" />
+                                Clean cache
+                              </button>
+                            )}
+                            {downloadableJobIds.length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => downloadJobBundle(downloadableJobIds, group.title, group.id)}
+                                disabled={busy !== null}
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                {busy === `download-folder:${group.id}` ? "Preparing..." : "Download folder"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
+                              >
+                                <Archive className="h-3.5 w-3.5" />
+                                Download folder
+                              </button>
+                            )}
+                          </div>
+                          {group.variantCount > 0 && (
+                            <div className="min-w-0 xl:col-span-2 xl:pl-[6.5rem]">
+                              <RemixVariantStatusGrid group={group} className="max-w-2xl" />
+                            </div>
+                          )}
                         </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </article>
-              );
+
+                        {groupIsExpanded && (
+                          <div className="border-t border-border">
+                            {visibleJobs.map((job) => (
+                              <CompactRemixJobRow
+                                key={job.id}
+                                job={job}
+                                selected={selectedJobIds.has(job.id)}
+                                disabled={busy !== null}
+                                errorExpanded={expandedErrorJobIds.has(job.id)}
+                                onSelect={() => toggleSelectedJob(job.id)}
+                                onPreview={() => setPreviewJobId(job.id)}
+                                onRetry={() => void runJobAction("retry", () => videoWorkerApi.retryJob(job.id))}
+                                onStop={() => stopJobWithConfirmation(job)}
+                                onCreateVariants={() => openBatchVariantDialog(job)}
+                                onDelete={() => deleteJobWithConfirmation(job)}
+                                onToggleError={() => toggleErrorDetails(job.id)}
+                              />
+                            ))}
+
+                            {queuedVariantJobs.length > 8 && (
+                              <div className="border-t border-border/60 px-3 py-2">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleQueuedVariants(group.id)}
+                                  className="inline-flex items-center gap-2 rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  {queuedVariantsExpanded ? (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5" />
+                                  )}
+                                  {queuedVariantsExpanded
+                                    ? `Hide ${queuedVariantJobs.length} queued variants`
+                                    : `Show ${queuedVariantJobs.length} queued variants`}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
                   })}
                 </div>
               </section>
@@ -1738,6 +2474,168 @@ export function RemixVideoPanel() {
             )}
           </div>
         </section>
+
+        {batchVariantDraft && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="batch-variants-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onClick={() => {
+              if (busy !== "batch") {
+                setBatchVariantDraft(null);
+              }
+            }}
+          >
+            <section
+              className="w-full max-w-2xl rounded-lg border border-border bg-card shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-border px-5 py-4">
+                <div className="min-w-0">
+                  <h2 id="batch-variants-title" className="text-base font-semibold">
+                    Create variants
+                  </h2>
+                  <p className="mt-1 truncate text-xs text-muted-foreground">{batchVariantDraft.title}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBatchVariantDraft(null)}
+                  disabled={busy === "batch"}
+                  aria-label="Close create variants"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="grid gap-4 px-5 py-5 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Variant count
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={batchVariantDraft.count}
+                    onChange={(event) => {
+                      const count = Number(event.target.value || "1");
+                      setBatchVariantDraft((current) =>
+                        current ? { ...current, count: Math.max(1, Math.min(100, count)) } : current,
+                      );
+                    }}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  />
+                </label>
+
+                <label className="block text-sm">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Peter appearance
+                  </span>
+                  <select
+                    value={batchVariantDraft.peterCharacterId}
+                    onChange={(event) =>
+                      setBatchVariantDraft((current) =>
+                        current ? { ...current, peterCharacterId: event.target.value } : current,
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    {peterCharacters.map((character) => (
+                      <option key={character.id} value={character.id}>
+                        {character.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Tail Hard Ad
+                  </span>
+                  <select
+                    value={batchVariantDraft.hardAdId}
+                    onChange={(event) =>
+                      setBatchVariantDraft((current) =>
+                        current ? { ...current, hardAdId: event.target.value } : current,
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    <option value="">No Ad</option>
+                    {enabledHardAds.map((ad) => (
+                      <option key={ad.id} value={ad.id}>
+                        {[ad.label, ad.brand, ad.variant].filter(Boolean).join(" - ")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Subtitle template
+                  </span>
+                  <select
+                    value={batchVariantDraft.subtitleTemplateId}
+                    onChange={(event) =>
+                      setBatchVariantDraft((current) =>
+                        current ? { ...current, subtitleTemplateId: event.target.value } : current,
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    {subtitleTemplates.map((template) => (
+                      <option key={template.id} value={template.id}>
+                        {template.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-sm sm:col-span-2">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    Subtitle placement
+                  </span>
+                  <select
+                    value={batchVariantDraft.subtitlePosition}
+                    onChange={(event) =>
+                      setBatchVariantDraft((current) =>
+                        current
+                          ? { ...current, subtitlePosition: event.target.value as Job["subtitlePosition"] }
+                          : current,
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    <option value="safe">Character-safe middle subtitles</option>
+                    <option value="bottom">Character-safe bottom subtitles</option>
+                    <option value="center">Upper center subtitles</option>
+                    <option value="none">No subtitles</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+                <button
+                  type="button"
+                  onClick={() => setBatchVariantDraft(null)}
+                  disabled={busy === "batch"}
+                  className="rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void createBatchVariantsFromDraft()}
+                  disabled={busy !== null || !batchVariantDraft.peterCharacterId}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  {busy === "batch" ? "Queueing..." : "Create variants"}
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
 
         {previewJob && (
           <div

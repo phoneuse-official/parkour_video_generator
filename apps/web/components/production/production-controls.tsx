@@ -103,14 +103,22 @@ export function ProductionControls({
     isRunning &&
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
+  const confirmStop = () => {
+    const confirmed = window.confirm(
+      "Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action.",
+    );
+    if (confirmed) {
+      onStop();
+    }
+  };
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">Daily100</h2>
+          <h2 className="text-base font-semibold">Daily100 run</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Queue source discovery, script generation, render prep, upload, and posting review.
+            Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.
           </p>
         </div>
         <button
@@ -237,7 +245,7 @@ export function ProductionControls({
           {isRunning && (
             <button
               type="button"
-              onClick={onStop}
+              onClick={confirmStop}
               disabled={loading}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -271,17 +279,17 @@ export function ProductionControls({
 
         <div className="grid gap-3 rounded-lg bg-background p-3 text-sm sm:grid-cols-4">
           <div>
-            <div className="text-xs text-muted-foreground">Status</div>
+            <div className="text-xs text-muted-foreground">Daily100 status</div>
             <div className="mt-1 font-semibold capitalize">{job?.status ?? "No job"}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Produced</div>
+            <div className="text-xs text-muted-foreground">Daily100 produced</div>
             <div className="mt-1 font-semibold">
               {job?.producedCount ?? 0}/{job?.targetVideos ?? settings.targetVideos}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Ready</div>
+            <div className="text-xs text-muted-foreground">Ready to post</div>
             <div className="mt-1 font-semibold">{job?.readyToPostCount ?? 0}</div>
           </div>
           <div>

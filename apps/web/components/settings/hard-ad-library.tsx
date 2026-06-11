@@ -63,6 +63,13 @@ export function HardAdLibrary() {
   };
 
   const remove = async (adId: string) => {
+    const ad = hardAds.find((item) => item.id === adId);
+    const confirmed = window.confirm(
+      `Delete "${ad?.label ?? "this hard ad"}"?\n\nExisting jobs will not be changed, but this clip will no longer be available for new remix variants.`,
+    );
+    if (!confirmed) {
+      return;
+    }
     setDeletingId(adId);
     try {
       const payload = await videoWorkerApi.deleteHardAd(adId);

@@ -347,6 +347,14 @@ def _estimate_tts_speed(text: str, target_duration: float, *, soft_ad_mode: bool
     return max(0.92, min(1.18, speed))
 
 
+def _clamp_float_setting(value: Any, *, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(minimum, min(maximum, parsed))
+
+
 def _render_scene_voice(
     *,
     text: str,
@@ -355,6 +363,8 @@ def _render_scene_voice(
     output_name: str,
     work_dir: Path,
     soft_ad_mode: bool = False,
+    fish_temperature: float = 0.2,
+    fish_volume: float = 0.0,
 ) -> tuple[Path, Path, dict[str, Any]]:
     mp3_path = work_dir / output_name
     raw_wav_path = work_dir / f"{mp3_path.stem}_raw.wav"
@@ -366,7 +376,8 @@ def _render_scene_voice(
         voice_id=voice_id,
         output_name=mp3_path.name,
         speed=speech_speed,
-        temperature=0.2,
+        temperature=fish_temperature,
+        volume=fish_volume,
     )
     mp3_path.write_bytes(source_mp3.read_bytes())
     _run(["ffmpeg", "-y", "-i", str(mp3_path), "-ac", "1", "-ar", "44100", str(raw_wav_path)])
@@ -382,7 +393,8 @@ def _render_scene_voice(
                     voice_id=voice_id,
                     output_name=mp3_path.name,
                     speed=retry_speed,
-                    temperature=0.2,
+                    temperature=fish_temperature,
+                    volume=fish_volume,
                 )
                 mp3_path.write_bytes(retry_mp3.read_bytes())
                 _run(["ffmpeg", "-y", "-i", str(mp3_path), "-ac", "1", "-ar", "44100", str(raw_wav_path)])
@@ -405,6 +417,8 @@ def _render_scene_voice(
         "rawDuration": round(float(raw_duration), 3),
         "normalizedDuration": round(float(normalized_duration), 3),
         "speedHint": round(float(retry_speed), 3),
+        "fishTemperature": round(float(fish_temperature), 3),
+        "fishVolume": round(float(fish_volume), 3),
         "stretchFactor": round(float(raw_duration / max(0.001, float(target_duration))), 3) if raw_duration else 0.0,
         "audioMode": "soft-ad-tts" if soft_ad_mode else "tts",
     }
@@ -904,6 +918,104 @@ def _speaker_overlay_expression(base_x: int, base_y: int, offset_x: int, offset_
     return x_expr, y_expr
 
 
+CHARACTER_LAYOUT_VARIANTS = [
+    {
+        "stewie": {"x": 12, "y": 806, "width": 252, "entry_x": -18, "entry_y": 30},
+        "peter": {"x": 458, "y": 790, "width": 244, "entry_x": 18, "entry_y": 28},
+    },
+    {
+        "stewie": {"x": 24, "y": 748, "width": 238, "entry_x": -16, "entry_y": 24},
+        "peter": {"x": 438, "y": 820, "width": 230, "entry_x": 16, "entry_y": 30},
+    },
+    {
+        "stewie": {"x": 382, "y": 780, "width": 236, "entry_x": 18, "entry_y": 24},
+        "peter": {"x": 74, "y": 804, "width": 228, "entry_x": -18, "entry_y": 28},
+    },
+    {
+        "stewie": {"x": 6, "y": 842, "width": 226, "entry_x": -14, "entry_y": 22},
+        "peter": {"x": 484, "y": 844, "width": 218, "entry_x": 14, "entry_y": 22},
+    },
+    {
+        "stewie": {"x": 54, "y": 786, "width": 232, "entry_x": -16, "entry_y": 28},
+        "peter": {"x": 402, "y": 760, "width": 236, "entry_x": 16, "entry_y": 24},
+    },
+]
+
+NON_KARAOKE_VARIANT_TEMPLATES = [
+    "signal-yellow",
+    "studio-white",
+    "arc-blue",
+    "signal-yellow-boxed",
+    "studio-white-boxed",
+    "arc-blue-boxed",
+]
+
+KARAOKE_TEMPLATE_GROUPS = {
+    "karaoke-yellow": ["karaoke-yellow", "karaoke-white", "karaoke-green"],
+    "karaoke-white": ["karaoke-white", "karaoke-yellow", "karaoke-green"],
+    "karaoke-green": ["karaoke-green", "karaoke-yellow", "karaoke-white"],
+    "karaoke-solo-yellow": ["karaoke-solo-yellow", "karaoke-solo-yellow-medium", "karaoke-solo-yellow-small"],
+    "karaoke-solo-yellow-medium": ["karaoke-solo-yellow-medium", "karaoke-solo-yellow-small", "karaoke-solo-yellow"],
+    "karaoke-solo-yellow-small": ["karaoke-solo-yellow-small", "karaoke-solo-yellow-medium", "karaoke-solo-yellow"],
+    "karaoke-solo-green": ["karaoke-solo-green", "karaoke-solo-green-medium", "karaoke-solo-green-small"],
+    "karaoke-solo-green-medium": ["karaoke-solo-green-medium", "karaoke-solo-green-small", "karaoke-solo-green"],
+    "karaoke-solo-green-small": ["karaoke-solo-green-small", "karaoke-solo-green-medium", "karaoke-solo-green"],
+    "karaoke-solo-white": ["karaoke-solo-white", "karaoke-solo-yellow-medium", "karaoke-solo-green-medium"],
+}
+
+SUBTITLE_POSITION_CYCLE = ["safe", "bottom", "center", "safe", "bottom"]
+
+
+def render_variant_index(plan: dict[str, Any] | None) -> int:
+    try:
+        return max(0, int((plan or {}).get("variantIndex") or 0))
+    except Exception:
+        return 0
+
+
+def variant_subtitle_template(base_template_id: str, variant_index: int | None) -> str:
+    base = str(base_template_id or "signal-yellow").strip() or "signal-yellow"
+    try:
+        index = max(0, int(variant_index or 0))
+    except Exception:
+        index = 0
+    if index <= 0:
+        return base
+    if base in KARAOKE_TEMPLATE_GROUPS:
+        choices = KARAOKE_TEMPLATE_GROUPS[base]
+    else:
+        choices = [base if base in NON_KARAOKE_VARIANT_TEMPLATES else "signal-yellow"]
+        choices.extend(item for item in NON_KARAOKE_VARIANT_TEMPLATES if item not in choices)
+    return choices[(index - 1) % len(choices)]
+
+
+def variant_subtitle_position(base_position: str, variant_index: int | None) -> str:
+    base = str(base_position or "bottom").strip().lower() or "bottom"
+    if base == "none":
+        return "none"
+    if base not in {"bottom", "center", "safe"}:
+        base = "bottom"
+    try:
+        index = max(0, int(variant_index or 0))
+    except Exception:
+        index = 0
+    if index <= 0:
+        return base
+    choices = [base]
+    choices.extend(item for item in SUBTITLE_POSITION_CYCLE if item not in choices)
+    return choices[(index - 1) % len(choices)]
+
+
+def _character_layout_for_render(character_id: str, plan: dict[str, Any]) -> dict[str, int]:
+    variant_index = render_variant_index(plan)
+    if variant_index <= 0:
+        return dict(CHARACTER_LAYOUT[character_id])
+    preset = CHARACTER_LAYOUT_VARIANTS[(variant_index - 1) % len(CHARACTER_LAYOUT_VARIANTS)]
+    merged = dict(CHARACTER_LAYOUT[character_id])
+    merged.update(preset[character_id])
+    return merged
+
+
 def _media_overlay_layout(placement: str, project_mode: str = "growth") -> tuple[int, int, int]:
     if placement == "feature-full":
         return 720, 1280, 0
@@ -1017,9 +1129,22 @@ def render_mvp_video(
     work_dir = RENDERS_DIR / render_id
     work_dir.mkdir(parents=True, exist_ok=True)
     PLANS_DIR.mkdir(parents=True, exist_ok=True)
-    fallback_tts_speed = _clamp_tts_multiplier((tts_settings or {}).get("speedMultiplier", 1.0))
-    soft_ad_mode = bool((tts_settings or {}).get("softAdMode"))
-    voice_overrides = dict((tts_settings or {}).get("voiceBySpeaker") or {})
+    tts_settings = tts_settings or {}
+    fallback_tts_speed = _clamp_tts_multiplier(tts_settings.get("speedMultiplier", 1.0))
+    soft_ad_mode = bool(tts_settings.get("softAdMode"))
+    voice_overrides = dict(tts_settings.get("voiceBySpeaker") or {})
+    fish_temperature = _clamp_float_setting(
+        tts_settings.get("fishTemperature", tts_settings.get("temperature", 0.2)),
+        default=0.2,
+        minimum=0.0,
+        maximum=1.2,
+    )
+    fish_volume = _clamp_float_setting(
+        tts_settings.get("fishVolume", tts_settings.get("volume", 0.0)),
+        default=0.0,
+        minimum=-12.0,
+        maximum=12.0,
+    )
     reference_source_path = _reference_source_path(plan)
     has_reference_source_audio = reference_source_path is not None
 
@@ -1087,6 +1212,8 @@ def render_mvp_video(
                 output_name=mp3_path.name,
                 work_dir=work_dir,
                 soft_ad_mode=soft_ad_mode,
+                fish_temperature=fish_temperature,
+                fish_volume=fish_volume,
             )
             if isinstance(voice_meta.get("speedHint"), (int, float)):
                 voice_meta["speedHint"] = round(float(voice_meta["speedHint"]) * scene_tts_multiplier, 3)
@@ -1203,8 +1330,12 @@ def render_mvp_video(
     output_path = work_dir / "mvp_video.mp4"
     stewie_asset = _character_asset("stewie")
     peter_asset = _character_asset(character_id if character_id else "peter")
-    stewie_layout = CHARACTER_LAYOUT["stewie"]
-    peter_layout = CHARACTER_LAYOUT["peter"]
+    peter_flip_filter = "" if str(character_id or "").strip() == "peter_kled" else "hflip,"
+    variant_index = render_variant_index(plan)
+    effective_subtitle_template_id = variant_subtitle_template(subtitle_template_id, variant_index)
+    effective_subtitle_position = variant_subtitle_position(subtitle_position, variant_index)
+    stewie_layout = _character_layout_for_render("stewie", plan)
+    peter_layout = _character_layout_for_render("peter", plan)
     media_scene_map = {item["sceneIndex"]: item for item in media_plan["sceneMedia"]}
     # Build a map from plan scenes for scene type info (used by duration intelligence)
     plan_scenes = list(plan.get("scenes") or [])
@@ -1384,13 +1515,13 @@ def render_mvp_video(
                 command_inputs.extend(["-loop", "1", "-i", stewie_asset])
                 input_count += 1
                 overlay_x, overlay_y = _speaker_overlay_expression(
-                    stewie_layout["x"] - 8,
-                    stewie_layout["y"] - 4,
-                    -20,
-                    34,
+                    int(stewie_layout["x"]),
+                    int(stewie_layout["y"]),
+                    int(stewie_layout.get("entry_x", -20)),
+                    int(stewie_layout.get("entry_y", 34)),
                 )
                 filter_parts.append(
-                    f"[{char_input_index}:v]setpts=PTS-STARTPTS,scale={stewie_layout['width'] + 18}:-1,hflip,format=rgba,fade=t=in:st=0:d=0.14:alpha=1,colorchannelmixer=aa=0.98[stewie_active]"
+                    f"[{char_input_index}:v]setpts=PTS-STARTPTS,scale={int(stewie_layout['width'])}:-1,hflip,format=rgba,fade=t=in:st=0:d=0.14:alpha=1,colorchannelmixer=aa=0.98[stewie_active]"
                 )
                 filter_parts.append(
                     f"[{scene_label}][stewie_active]overlay=x='{overlay_x}':y='{overlay_y}':repeatlast=0:eof_action=pass:format=auto[{next_label}]"
@@ -1400,13 +1531,13 @@ def render_mvp_video(
                 command_inputs.extend(["-loop", "1", "-i", peter_asset])
                 input_count += 1
                 overlay_x, overlay_y = _speaker_overlay_expression(
-                    peter_layout["x"] - 6,
-                    peter_layout["y"] - 2,
-                    20,
-                    30,
+                    int(peter_layout["x"]),
+                    int(peter_layout["y"]),
+                    int(peter_layout.get("entry_x", 20)),
+                    int(peter_layout.get("entry_y", 30)),
                 )
                 filter_parts.append(
-                    f"[{char_input_index}:v]setpts=PTS-STARTPTS,scale={peter_layout['width'] + 16}:-1,hflip,format=rgba,fade=t=in:st=0:d=0.14:alpha=1,colorchannelmixer=aa=0.98[peter_active]"
+                    f"[{char_input_index}:v]setpts=PTS-STARTPTS,scale={int(peter_layout['width'])}:-1,{peter_flip_filter}format=rgba,fade=t=in:st=0:d=0.14:alpha=1,colorchannelmixer=aa=0.98[peter_active]"
                 )
                 filter_parts.append(
                     f"[{scene_label}][peter_active]overlay=x='{overlay_x}':y='{overlay_y}':repeatlast=0:eof_action=pass:format=auto[{next_label}]"
@@ -1459,7 +1590,7 @@ def render_mvp_video(
     _run(base_command, cwd=work_dir)
 
     subtitles_burned = False
-    if subtitle_position == "none":
+    if effective_subtitle_position == "none":
         output_path = base_video_path
     elif LOCAL_BURN_SUBTITLES.exists():
         try:
@@ -1474,9 +1605,9 @@ def render_mvp_video(
                     "--output",
                     str(output_path),
                     "--template",
-                    subtitle_template_id,
+                    effective_subtitle_template_id,
                     "--position",
-                    subtitle_position,
+                    effective_subtitle_position,
                 ]
             )
             subtitles_burned = True
@@ -1499,4 +1630,11 @@ def render_mvp_video(
         "mediaPlanPath": str(media_plan_path),
         "duration": total_duration,
         "subtitlesBurned": subtitles_burned,
+        "variantIndex": variant_index if variant_index > 0 else None,
+        "subtitleTemplateId": effective_subtitle_template_id,
+        "subtitlePosition": effective_subtitle_position,
+        "characterLayout": {
+            "stewie": stewie_layout,
+            "peter": peter_layout,
+        },
     }

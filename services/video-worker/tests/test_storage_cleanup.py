@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+WORKER_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(WORKER_ROOT))
+
+from app import storage_cleanup  # noqa: E402
+
+
+def write_file(path: Path, payload: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return path
+
+
+class StorageCleanupTests(unittest.TestCase):
+    def test_completed_root_growth_cleanup_preserves_batch_variant_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            remote_dir = tmp / "remote_worker_uploads"
+            work_dir = jobs_dir / "job_parent"
+            run_dir = work_dir / "proven_runtime" / "job_parent"
+            final_path = write_file(work_dir / "job_parent_signal-yellow_subtitled.mp4")
+            original_path = write_file(work_dir / "job_parent_source_with_hard_ad.mp4")
+            case_video = write_file(run_dir / "job_parent_full_video_case_v4_precise.mp4")
+            case_plan = write_file(run_dir / "job_parent_full_video_plan_v4_precise.json", b"{}")
+            plan_sidecar = write_file(run_dir / "job_parent_full_video_case_v4_precise.plan.json", b"{}")
+            report = write_file(run_dir / "job_parent_v1_precise_report.json", b"{}")
+            negative_profile = write_file(run_dir / "job_parent_negative_profile.json", b"{}")
+            subtitle_track = write_file(work_dir / "subtitle_track.json", b'{"segments":[]}')
+            speaker_track = write_file(work_dir / "speaker_track.json", b"{}")
+            subtitle_frame = write_file(work_dir / "subtitle_frames" / "frame_001.png")
+            junk = write_file(run_dir / "dense_keep_raw" / "sample_001.txt", b"cache")
+            junk_video = write_file(run_dir / "temporary_render.mp4", b"cache")
+
+            row = {
+                "id": "job_parent",
+                "status": "COMPLETED",
+                "project_mode": "growth",
+                "parent_job_id": "",
+                "updated_at": "2026-06-01T00:00:00Z",
+                "work_dir": str(work_dir),
+                "final_path": str(final_path),
+                "original_path": str(original_path),
+            }
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(storage_cleanup, "REMOTE_WORKER_UPLOADS_DIR", remote_dir),
+                mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            ):
+                result = storage_cleanup.cleanup_completed_job_cache(row, ignore_root_grace=True)
+
+            self.assertTrue(result["ok"])
+            for preserved in (
+                final_path,
+                original_path,
+                case_video,
+                case_plan,
+                plan_sidecar,
+                report,
+                negative_profile,
+                subtitle_track,
+                speaker_track,
+                subtitle_frame,
+            ):
+                self.assertTrue(preserved.exists(), preserved)
+            self.assertFalse(junk.exists())
+            self.assertFalse(junk_video.exists())
+
+    def test_completed_variant_cleanup_keeps_only_final_mp4(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            remote_dir = tmp / "remote_worker_uploads"
+            work_dir = jobs_dir / "job_parent_v1_abcdef"
+            run_dir = work_dir / "proven_runtime" / "job_parent_v1_abcdef"
+            final_path = write_file(work_dir / "job_parent_v1_abcdef_with_hard_ad.mp4")
+            original_path = write_file(work_dir / "job_parent_v1_abcdef_source_with_hard_ad.mp4")
+            case_video = write_file(run_dir / "job_parent_v1_abcdef_full_video_case_v4_precise.mp4")
+            subtitle_track = write_file(work_dir / "subtitle_track.json", b'{"segments":[]}')
+
+            row = {
+                "id": "job_parent_v1_abcdef",
+                "status": "COMPLETED",
+                "project_mode": "growth",
+                "parent_job_id": "job_parent",
+                "updated_at": "2026-06-01T00:00:00Z",
+                "work_dir": str(work_dir),
+                "final_path": str(final_path),
+                "original_path": str(original_path),
+            }
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(storage_cleanup, "REMOTE_WORKER_UPLOADS_DIR", remote_dir),
+            ):
+                result = storage_cleanup.cleanup_completed_job_cache(row, ignore_root_grace=True)
+
+            self.assertTrue(result["ok"])
+            self.assertTrue(final_path.exists())
+            self.assertFalse(original_path.exists())
+            self.assertFalse(case_video.exists())
+            self.assertFalse(subtitle_track.exists())
+
+    def test_cleanup_after_job_completed_is_manual_by_default(self) -> None:
+        with (
+            mock.patch.object(storage_cleanup, "get_job_row", side_effect=AssertionError("auto cleanup should not read job")),
+            mock.patch.dict("os.environ", {storage_cleanup.AUTO_COMPLETED_CLEANUP_ENV: ""}, clear=False),
+        ):
+            self.assertEqual(storage_cleanup.cleanup_after_job_completed("job_parent"), [])
+
+    def test_cleanup_after_job_completed_ignores_auto_cleanup_env(self) -> None:
+        row = {
+            "id": "job_parent",
+            "status": "COMPLETED",
+            "project_mode": "growth",
+            "parent_job_id": "",
+            "updated_at": "2026-06-01T00:00:00Z",
+            "work_dir": "",
+            "final_path": "",
+            "original_path": "",
+        }
+        with (
+            mock.patch.object(storage_cleanup, "get_job_row", side_effect=AssertionError("auto cleanup should not read job")),
+            mock.patch.object(storage_cleanup, "cleanup_completed_job_cache", return_value={"ok": True}) as cleanup,
+            mock.patch.dict("os.environ", {storage_cleanup.AUTO_COMPLETED_CLEANUP_ENV: "1"}, clear=False),
+        ):
+            self.assertEqual(storage_cleanup.cleanup_after_job_completed("job_parent"), [])
+        cleanup.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

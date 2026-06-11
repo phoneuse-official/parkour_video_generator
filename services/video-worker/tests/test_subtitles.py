@@ -31,6 +31,11 @@ extract_spec.loader.exec_module(extract_subtitles)
 
 from app import pipeline as worker_pipeline  # noqa: E402
 from app.pipeline import gemini_subtitle_sampling_args, is_subtitle_provider_quota_error  # noqa: E402
+from app.variant_visual_profile import (  # noqa: E402
+    build_variant_visual_profile,
+    profile_subtitle_position,
+    profile_subtitle_template,
+)
 
 
 class _FakeResponse:
@@ -129,6 +134,20 @@ class SubtitleParsingTests(unittest.TestCase):
         outside_box_pixel = rendered[100, 100]
         self.assertTrue(np.all(inside_box_pixel < 255))
         self.assertTrue(np.array_equal(outside_box_pixel, np.array([255, 255, 255], dtype=np.uint8)))
+
+    def test_variant_profile_rotates_subtitle_template_and_position(self) -> None:
+        profile = build_variant_visual_profile(
+            job_id="job-1",
+            parent_job_id="parent-1",
+            variant_index=2,
+            subtitle_template_id="signal-yellow",
+            subtitle_position="bottom",
+        )
+
+        self.assertEqual(profile_subtitle_template("signal-yellow", profile), "studio-white")
+        self.assertEqual(profile_subtitle_position("bottom", profile), "safe")
+        self.assertLess(profile["character_scale"], 0.88)
+        self.assertLess(profile["peter_scale"], 1.0)
 
     def test_chat_completion_retries_remote_disconnect(self) -> None:
         attempts = {"count": 0}
@@ -261,6 +280,61 @@ class SubtitleParsingTests(unittest.TestCase):
             worker_pipeline.character_safe_subtitle_position({"project_mode": "ad"}, "bottom"),
             "bottom",
         )
+
+    def test_variant_render_subtitles_preserves_track_text_and_uses_profile_position(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            base_video = work_dir / "base.mp4"
+            base_video.write_bytes(b"not-a-real-video")
+            track_path = work_dir / "subtitle_track.json"
+            track_path.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {"start": 0.0, "end": 0.5, "text": "COMMENT"},
+                            {"start": 0.5, "end": 1.0, "text": "TRADE"},
+                            {"start": 1.0, "end": 1.5, "text": "NOW"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            row = {
+                "original_path": str(work_dir / "source.mp4"),
+                "subtitle_template_id": "signal-yellow",
+                "subtitle_position": "bottom",
+                "project_mode": "growth",
+                "product_name": "RiskPilot",
+                "product_summary": "AI stock app that explains downside risk.",
+                "cta_text": "Comment trade to get it",
+            }
+            profile = build_variant_visual_profile(
+                job_id="job-demo-v2",
+                parent_job_id="job-demo",
+                variant_index=2,
+                subtitle_template_id="signal-yellow",
+                subtitle_position="bottom",
+            )
+
+            with mock.patch.object(worker_pipeline, "update_job"), mock.patch.object(
+                worker_pipeline,
+                "run_process",
+            ) as run_process:
+                worker_pipeline.render_subtitles(
+                    "job-demo-v2",
+                    row,
+                    work_dir,
+                    base_video,
+                    variant_profile=profile,
+                )
+
+            command = run_process.call_args.args[0]
+            preserved = json.loads(track_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(command[command.index("--position") + 1], "safe")
+        self.assertEqual(command[command.index("--template") + 1], "studio-white")
+        self.assertNotIn("script_variant", preserved)
+        self.assertEqual([item["text"] for item in preserved["segments"]], ["COMMENT", "TRADE", "NOW"])
 
 
 if __name__ == "__main__":

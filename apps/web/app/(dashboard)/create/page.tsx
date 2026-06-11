@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, FileText, Link2, Search, Upload } from "lucide-react";
+import { ArrowRight, Clapperboard, FileText, Link2, Search, Upload } from "lucide-react";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
 import {
   STUDIO_HANDOFF_STORAGE_KEY,
@@ -51,20 +51,30 @@ function shortTitle(value: string, fallback: string) {
 
 export default function CreatePage() {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<CreateTab>("script");
+  const [activeTab, setActiveTab] = useState<CreateTab>("remix");
   const [seedType, setSeedType] = useState<SeedType>("url");
   const [seedValue, setSeedValue] = useState("");
   const [handoffError, setHandoffError] = useState("");
 
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
+    const mode = params.get("mode");
+    if (mode === "script" || mode === "remix") {
+      setActiveTab(mode);
+    }
+    let hasScriptSeed = false;
     const seed = params.get("seed");
     if (seed === "script" || seed === "url" || seed === "idea") {
       setSeedType(seed);
+      hasScriptSeed = true;
     }
     const text = params.get("text");
     if (text) {
       setSeedValue(text);
+      hasScriptSeed = true;
+    }
+    if (hasScriptSeed && mode !== "remix") {
+      setActiveTab("script");
     }
   }, []);
 
@@ -101,38 +111,23 @@ export default function CreatePage() {
     <main className="min-h-screen bg-background px-4 py-5 sm:px-6">
       <div className="mx-auto flex max-w-6xl flex-col gap-5">
         <header className="border-b border-border pb-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div className="max-w-3xl">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-400">
-                Minecraft parkour video generator
-              </p>
-              <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-                Add a source for a vertical parkour short
-              </h1>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                Start with a URL, idea, script, or source video. ParkourForge
-                will hand it to Studio to make variants, preview, and export.
-              </p>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
+                <Clapperboard className="h-4 w-4" />
+              </div>
+              <div className="max-w-3xl">
+                <h1 className="text-xl font-semibold">Create</h1>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Collect the source first. Studio handles script variants, previews, and MP4 export.
+                </p>
+              </div>
             </div>
             <div
               role="tablist"
               aria-label="Video generation mode"
               className="grid w-full grid-cols-2 rounded-lg border border-border bg-muted/20 p-1 sm:w-[420px]"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "script"}
-                onClick={() => setActiveTab("script")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
-                  activeTab === "script"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                <FileText className="h-4 w-4" />
-                Script
-              </button>
               <button
                 type="button"
                 role="tab"
@@ -145,7 +140,21 @@ export default function CreatePage() {
                 }`}
               >
                 <Upload className="h-4 w-4" />
-                Remix
+                Source video
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "script"}
+                onClick={() => setActiveTab("script")}
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
+                  activeTab === "script"
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                <FileText className="h-4 w-4" />
+                Script or URL
               </button>
             </div>
           </div>
@@ -161,8 +170,8 @@ export default function CreatePage() {
                   <h2 className="text-lg font-semibold">1. Add the source</h2>
                   <p className="mt-1 text-sm leading-6 text-muted-foreground">
                     This is the only required input. Choose the source type,
-                    paste the content, then continue to Studio to make Minecraft
-                    parkour variants.
+                    paste the content, then send it to Studio for variants,
+                    previews, and MP4 export.
                   </p>
                 </div>
 
@@ -256,7 +265,7 @@ export default function CreatePage() {
                     onClick={handleGenerateVariants}
                     className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
                   >
-                    Add source
+                    Send to Studio
                     <ArrowRight className="h-4 w-4" />
                   </button>
                   <span className="text-sm text-muted-foreground">

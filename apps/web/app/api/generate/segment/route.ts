@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
 import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import {
@@ -16,6 +17,7 @@ import {
   getGeneratedPropsPath,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
+import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
@@ -198,10 +200,19 @@ export async function PATCH(req: Request) {
       text: preparedText.spokenText,
       voice: character.voice,
     });
-    const mp3 = speech.audio;
-    const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
+    const fileName = generatedSegmentAudioFileName({
+      scopedVariantId,
+      segmentIndex: index,
+      speaker: segment.speaker,
+      spokenText: preparedText.spokenText,
+      voiceVariation: existingVisualStyle?.voiceVariation,
+    });
     const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
-    await writeFile(filePath, mp3);
+    const mp3 = await writeSpeechAudioWithVoiceVariation({
+      audio: speech.audio,
+      outputPath: filePath,
+      variationId: existingVisualStyle?.voiceVariation,
+    });
     const audioUrl = generatedAssetUrl("audio", fileName);
 
     if (!validateMp3Bytes(mp3)) {

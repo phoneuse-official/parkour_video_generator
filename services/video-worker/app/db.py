@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -11,6 +12,17 @@ from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 
 
 DB_LOCK = threading.RLock()
+
+
+def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
 
 
 def now_iso() -> str:
@@ -315,7 +327,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
         conn.execute(
             """
             UPDATE jobs
-            SET status = ?, phase = ?, progress = ?, created_at = ?, updated_at = ?, preview_url = ?, subtitle_template_id = ?,
+            SET title = ?, status = ?, phase = ?, progress = ?, created_at = ?, updated_at = ?, preview_url = ?, subtitle_template_id = ?,
                 subtitle_position = ?, resolution = ?, output_label = ?, original_path = ?, work_dir = ?,
 	                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
 	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
@@ -323,6 +335,7 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
             WHERE id = ?
             """,
             (
+                next_row["title"],
                 next_row["status"],
                 next_row["phase"],
                 next_row["progress"],
@@ -377,19 +390,53 @@ def requeue_processing_jobs(stale_after_minutes: int = 60) -> int:
 
 def claim_next_queued_job(lane: str = "any") -> str | None:
     if lane == "variant":
-        predicate = "status = 'QUEUED' AND parent_job_id IS NOT NULL AND COALESCE(project_mode, 'growth') != 'ad'"
+        predicate = "candidate.status = 'QUEUED' AND candidate.parent_job_id IS NOT NULL AND COALESCE(candidate.project_mode, 'growth') != 'ad'"
+        parent_limit = _env_int("CODEX_VARIANT_PARENT_WORKERS", 4, 1, 8)
+        query = f"""
+            SELECT candidate.id
+            FROM jobs candidate
+            WHERE {predicate}
+              AND (
+                SELECT COUNT(*)
+                FROM jobs active
+                WHERE active.parent_job_id = candidate.parent_job_id
+                  AND active.status = 'PROCESSING'
+                  AND COALESCE(active.project_mode, 'growth') != 'ad'
+              ) < ?
+            ORDER BY candidate.rowid ASC
+            LIMIT 1
+        """
+        query_params: tuple[Any, ...] = (parent_limit,)
     elif lane == "soft_ad":
-        predicate = "status = 'QUEUED' AND parent_job_id IS NOT NULL AND COALESCE(project_mode, 'growth') = 'ad'"
+        predicate = "candidate.status = 'QUEUED' AND candidate.parent_job_id IS NOT NULL AND COALESCE(candidate.project_mode, 'growth') = 'ad'"
+        parent_limit = _env_int("CODEX_SOFT_AD_PARENT_WORKERS", 2, 1, 4)
+        query = f"""
+            SELECT candidate.id
+            FROM jobs candidate
+            WHERE {predicate}
+              AND (
+                SELECT COUNT(*)
+                FROM jobs active
+                WHERE active.parent_job_id = candidate.parent_job_id
+                  AND active.status = 'PROCESSING'
+                  AND COALESCE(active.project_mode, 'growth') = 'ad'
+              ) < ?
+            ORDER BY candidate.rowid ASC
+            LIMIT 1
+        """
+        query_params = (parent_limit,)
     elif lane == "master":
-        predicate = "status = 'QUEUED' AND parent_job_id IS NULL"
+        predicate = "candidate.status = 'QUEUED' AND candidate.parent_job_id IS NULL"
+        query = f"SELECT candidate.id FROM jobs candidate WHERE {predicate} ORDER BY candidate.rowid ASC LIMIT 1"
+        query_params = ()
     else:
-        predicate = "status = 'QUEUED'"
+        predicate = "candidate.status = 'QUEUED'"
+        query = f"SELECT candidate.id FROM jobs candidate WHERE {predicate} ORDER BY candidate.rowid ASC LIMIT 1"
+        query_params = ()
 
     with connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            f"SELECT id FROM jobs WHERE {predicate} ORDER BY rowid ASC LIMIT 1"
-        ).fetchone()
+        row = conn.execute(query, query_params).fetchone()
         if row is None:
             return None
         result = conn.execute(

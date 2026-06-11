@@ -14,9 +14,9 @@ BUILTIN_STEWIE_POSE_IDS = [
     "stewie_tux_smirk",
 ]
 
-CHARACTER_SCALE_CYCLE = [0.88, 0.84, 0.90, 0.82]
-STEWIE_SCALE_CYCLE = [0.90, 0.88, 0.84, 0.82]
-PETER_SCALE_CYCLE = [1.00, 0.97, 0.98, 0.95]
+CHARACTER_SCALE_CYCLE = [0.78, 0.75, 0.80, 0.73, 0.76]
+STEWIE_SCALE_CYCLE = [0.86, 0.82, 0.88, 0.80, 0.84]
+PETER_SCALE_CYCLE = [0.88, 0.84, 0.86, 0.82, 0.85]
 
 NON_KARAOKE_VARIANT_TEMPLATES = [
     "signal-yellow",
@@ -42,6 +42,60 @@ KARAOKE_TEMPLATE_GROUPS = {
 
 HARD_AD_VARIANT_MODES = ["original", "inset_blur", "color_pop", "inset_dark"]
 
+SUBTITLE_POSITION_CYCLE = ["safe", "bottom", "center", "safe", "bottom"]
+
+VOICE_VARIATION_CYCLE = [
+    {"id": "slightly-bright", "semitones": 0.35},
+    {"id": "slightly-deep", "semitones": -0.35},
+    {"id": "bright", "semitones": 0.7},
+    {"id": "deep", "semitones": -0.7},
+]
+
+SOURCE_TRANSFORM_CYCLE = [
+    {"scale": 1.000, "x": 0, "y": 0, "brightness": 0.000, "contrast": 1.000, "saturation": 1.000, "border": "none"},
+    {"scale": 0.965, "x": 24, "y": -14, "brightness": 0.014, "contrast": 1.025, "saturation": 1.035, "border": "soft_shadow"},
+    {"scale": 1.035, "x": -22, "y": 12, "brightness": -0.010, "contrast": 1.045, "saturation": 0.965, "border": "thin_outline"},
+    {"scale": 0.940, "x": -18, "y": -18, "brightness": 0.020, "contrast": 0.985, "saturation": 1.055, "border": "soft_shadow"},
+    {"scale": 1.020, "x": 20, "y": 16, "brightness": -0.016, "contrast": 1.035, "saturation": 1.020, "border": "thin_outline"},
+    {"scale": 0.980, "x": -28, "y": 8, "brightness": 0.006, "contrast": 1.055, "saturation": 0.985, "border": "none"},
+]
+
+BACKGROUND_GRADE_CYCLE = [
+    {"brightness": 0.000, "contrast": 1.000, "saturation": 1.000},
+    {"brightness": -0.012, "contrast": 1.030, "saturation": 1.045},
+    {"brightness": 0.010, "contrast": 0.985, "saturation": 0.970},
+    {"brightness": -0.020, "contrast": 1.050, "saturation": 1.020},
+    {"brightness": 0.014, "contrast": 1.015, "saturation": 0.955},
+    {"brightness": -0.006, "contrast": 0.995, "saturation": 1.060},
+]
+
+CHARACTER_OFFSET_CYCLE = [
+    {"peter_x": 0, "stewie_x": 0, "y": 0},
+    {"peter_x": -18, "stewie_x": 16, "y": -8},
+    {"peter_x": 20, "stewie_x": -14, "y": 10},
+    {"peter_x": -10, "stewie_x": -22, "y": -14},
+    {"peter_x": 14, "stewie_x": 20, "y": 6},
+    {"peter_x": 24, "stewie_x": -18, "y": -4},
+]
+
+CHARACTER_MOTION_DEFAULT = {
+    "peter_dx": 0,
+    "peter_dy": 0,
+    "stewie_dx": 0,
+    "stewie_dy": 0,
+    "period_sec": 0.0,
+    "phase": 0.0,
+}
+
+CHARACTER_MOTION_CYCLE = [
+    {"peter_dx": 9, "peter_dy": 6, "stewie_dx": -7, "stewie_dy": 8, "period_sec": 4.8, "phase": 0.08},
+    {"peter_dx": -11, "peter_dy": 7, "stewie_dx": 8, "stewie_dy": -6, "period_sec": 5.6, "phase": 0.22},
+    {"peter_dx": 7, "peter_dy": -9, "stewie_dx": 12, "stewie_dy": 6, "period_sec": 4.3, "phase": 0.41},
+    {"peter_dx": -8, "peter_dy": -7, "stewie_dx": -10, "stewie_dy": 9, "period_sec": 6.2, "phase": 0.31},
+    {"peter_dx": 13, "peter_dy": 5, "stewie_dx": -6, "stewie_dy": -10, "period_sec": 5.1, "phase": 0.57},
+    {"peter_dx": -6, "peter_dy": 10, "stewie_dx": 10, "stewie_dy": 5, "period_sec": 4.6, "phase": 0.74},
+]
+
 
 def _variant_index(value: int | None) -> int:
     try:
@@ -63,19 +117,50 @@ def select_variant_subtitle_template(base_template_id: str, variant_index: int |
     return choices[(index - 1) % len(choices)]
 
 
+def select_variant_subtitle_position(base_position: str, variant_index: int | None, _seed: str = "") -> str:
+    base = str(base_position or "bottom").strip().lower() or "bottom"
+    if base == "none":
+        return "none"
+    if base not in {"bottom", "center", "safe"}:
+        base = "bottom"
+    index = _variant_index(variant_index)
+    if index <= 0:
+        return base
+    choices = [base]
+    choices.extend(item for item in SUBTITLE_POSITION_CYCLE if item not in choices)
+    return choices[(index - 1) % len(choices)]
+
+
 def build_variant_visual_profile(
     *,
     job_id: str,
     parent_job_id: str | None = None,
     variant_index: int | None = None,
     subtitle_template_id: str = "signal-yellow",
+    subtitle_position: str = "bottom",
+    subtitle_variant_already_selected: bool = False,
 ) -> dict[str, Any]:
     index = _variant_index(variant_index)
     seed = f"{parent_job_id or job_id}:{index}"
     is_variant = index > 0
     cycle = (index - 1) % len(CHARACTER_SCALE_CYCLE) if is_variant else 0
+    if is_variant and subtitle_variant_already_selected:
+        selected_subtitle_template_id = str(subtitle_template_id or "signal-yellow")
+        selected_subtitle_position = str(subtitle_position or "bottom")
+    else:
+        selected_subtitle_template_id = select_variant_subtitle_template(
+            subtitle_template_id,
+            index if is_variant else None,
+            seed,
+        )
+        selected_subtitle_position = select_variant_subtitle_position(
+            subtitle_position,
+            index if is_variant else None,
+            seed,
+        )
+
     return {
-        "version": 1,
+        "version": 2,
         "job_id": str(job_id),
         "parent_job_id": str(parent_job_id or ""),
         "variant_index": index if is_variant else None,
@@ -83,17 +168,28 @@ def build_variant_visual_profile(
         "seed": seed,
         "cycle": cycle,
         "character_layout": "swapped" if is_variant and cycle % 2 else "normal",
-        "character_scale": CHARACTER_SCALE_CYCLE[cycle] if is_variant else 0.88,
-        "stewie_scale": STEWIE_SCALE_CYCLE[cycle] if is_variant else 1.0,
-        "peter_scale": PETER_SCALE_CYCLE[cycle] if is_variant else 1.0,
+        "character_scale": CHARACTER_SCALE_CYCLE[cycle] if is_variant else 0.78,
+        "stewie_scale": STEWIE_SCALE_CYCLE[cycle] if is_variant else 0.86,
+        "peter_scale": PETER_SCALE_CYCLE[cycle] if is_variant else 0.88,
         "base_subtitle_template_id": str(subtitle_template_id or "signal-yellow"),
-        "subtitle_template_id": select_variant_subtitle_template(subtitle_template_id, index if is_variant else None, seed),
+        "base_subtitle_position": str(subtitle_position or "bottom"),
+        "subtitle_template_id": selected_subtitle_template_id,
+        "subtitle_position": selected_subtitle_position,
         "hard_ad_mode": HARD_AD_VARIANT_MODES[(index - 1) % len(HARD_AD_VARIANT_MODES)] if is_variant else "original",
+        "voice_variation": VOICE_VARIATION_CYCLE[(index - 1) % len(VOICE_VARIATION_CYCLE)] if is_variant else {"id": "natural", "semitones": 0.0},
+        "source_transform": SOURCE_TRANSFORM_CYCLE[cycle] if is_variant else SOURCE_TRANSFORM_CYCLE[0],
+        "background_grade": BACKGROUND_GRADE_CYCLE[cycle] if is_variant else BACKGROUND_GRADE_CYCLE[0],
+        "character_offset": CHARACTER_OFFSET_CYCLE[cycle] if is_variant else CHARACTER_OFFSET_CYCLE[0],
+        "character_motion": CHARACTER_MOTION_CYCLE[cycle] if is_variant else CHARACTER_MOTION_DEFAULT,
     }
 
 
 def profile_compose_args(profile: dict[str, Any] | None) -> list[str]:
     profile = dict(profile or {})
+    source_transform = dict(profile.get("source_transform") or SOURCE_TRANSFORM_CYCLE[0])
+    background_grade = dict(profile.get("background_grade") or BACKGROUND_GRADE_CYCLE[0])
+    character_offset = dict(profile.get("character_offset") or CHARACTER_OFFSET_CYCLE[0])
+    character_motion = dict(profile.get("character_motion") or CHARACTER_MOTION_DEFAULT)
     return [
         "--character-layout",
         str(profile.get("character_layout") or "normal"),
@@ -103,6 +199,44 @@ def profile_compose_args(profile: dict[str, Any] | None) -> list[str]:
         f"{float(profile.get('stewie_scale') or 1.0):.3f}",
         "--peter-scale",
         f"{float(profile.get('peter_scale') or 1.0):.3f}",
+        "--source-scale",
+        f"{float(source_transform.get('scale') or 1.0):.3f}",
+        "--source-x-offset-px",
+        str(int(source_transform.get("x") or 0)),
+        "--source-y-offset-px",
+        str(int(source_transform.get("y") or 0)),
+        "--source-brightness",
+        f"{float(source_transform.get('brightness') or 0.0):.4f}",
+        "--source-contrast",
+        f"{float(source_transform.get('contrast') or 1.0):.4f}",
+        "--source-saturation",
+        f"{float(source_transform.get('saturation') or 1.0):.4f}",
+        "--source-border-style",
+        str(source_transform.get("border") or "none"),
+        "--background-brightness",
+        f"{float(background_grade.get('brightness') or 0.0):.4f}",
+        "--background-contrast",
+        f"{float(background_grade.get('contrast') or 1.0):.4f}",
+        "--background-saturation",
+        f"{float(background_grade.get('saturation') or 1.0):.4f}",
+        "--peter-x-offset-px",
+        str(int(character_offset.get("peter_x") or 0)),
+        "--stewie-x-offset-px",
+        str(int(character_offset.get("stewie_x") or 0)),
+        "--character-y-offset-px",
+        str(int(character_offset.get("y") or 0)),
+        "--peter-drift-x-px",
+        str(int(character_motion.get("peter_dx") or 0)),
+        "--peter-drift-y-px",
+        str(int(character_motion.get("peter_dy") or 0)),
+        "--stewie-drift-x-px",
+        str(int(character_motion.get("stewie_dx") or 0)),
+        "--stewie-drift-y-px",
+        str(int(character_motion.get("stewie_dy") or 0)),
+        "--character-drift-period-sec",
+        f"{float(character_motion.get('period_sec') or 0.0):.3f}",
+        "--character-drift-phase",
+        f"{float(character_motion.get('phase') or 0.0):.3f}",
     ]
 
 
@@ -112,11 +246,33 @@ def profile_subtitle_template(base_template_id: str, profile: dict[str, Any] | N
     return str(profile.get("subtitle_template_id") or base_template_id or "signal-yellow")
 
 
+def profile_subtitle_position(base_position: str, profile: dict[str, Any] | None) -> str:
+    if not profile or not profile.get("is_variant"):
+        return str(base_position or "bottom")
+    return str(profile.get("subtitle_position") or base_position or "bottom")
+
+
 def profile_hard_ad_mode(profile: dict[str, Any] | None) -> str:
     if not profile or not profile.get("is_variant"):
         return "original"
     mode = str(profile.get("hard_ad_mode") or "original")
     return mode if mode in HARD_AD_VARIANT_MODES else "original"
+
+
+def profile_voice_variation(profile: dict[str, Any] | None) -> dict[str, Any]:
+    if not profile or not profile.get("is_variant"):
+        return {"id": "natural", "semitones": 0.0}
+    raw = profile.get("voice_variation")
+    if not isinstance(raw, dict):
+        return {"id": "natural", "semitones": 0.0}
+    variation_id = str(raw.get("id") or "natural")
+    try:
+        semitones = float(raw.get("semitones") or 0.0)
+    except Exception:
+        semitones = 0.0
+    if abs(semitones) > 1.2:
+        semitones = 1.2 if semitones > 0 else -1.2
+    return {"id": variation_id, "semitones": semitones}
 
 
 def write_variant_visual_profile(work_dir: Path, job_id: str, profile: dict[str, Any] | None) -> Path | None:

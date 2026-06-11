@@ -555,6 +555,10 @@ function collectReferencedGeneratedAssets(
   }
   const backgroundParts = generatedUrlToParts(props.background?.path);
   if (backgroundParts) assets.push(backgroundParts);
+  for (const clip of props.background?.clips ?? []) {
+    const clipParts = generatedUrlToParts(clip.path);
+    if (clipParts) assets.push(clipParts);
+  }
 
   const seen = new Set<string>();
   return assets.filter((parts) => {
@@ -603,6 +607,9 @@ function collectReferencedPublicAssets(props: MainCompositionInputProps): string
   const assets: string[][] = [["stewie.png"], [...OPENING_FRAME_ASSET_PARTS]];
   for (const filename of CHARACTER_ASSET_CANDIDATES) {
     assets.push([filename], [props.companyAssetFolder, filename]);
+  }
+  if (props.visualStyle?.stewieAssetFile) {
+    assets.push(props.visualStyle.stewieAssetFile.split("/").filter(Boolean));
   }
 
   for (const segment of props.segments) {

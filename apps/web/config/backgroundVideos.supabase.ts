@@ -151,6 +151,10 @@ export function buildSupabaseBackgroundVideos(
 export function resolveConfiguredBackgroundVideos(
   env: SupabaseBackgroundEnv = process.env,
 ): GeneratedBackgroundVideo[] {
+  if (LOCAL_BACKGROUND_VIDEOS.length > 0) {
+    return LOCAL_BACKGROUND_VIDEOS;
+  }
+
   const remoteVideos = buildSupabaseBackgroundVideos(env);
-  return remoteVideos.length > 0 ? remoteVideos : LOCAL_BACKGROUND_VIDEOS;
+  return remoteVideos;
 }

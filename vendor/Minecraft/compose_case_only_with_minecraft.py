@@ -20,6 +20,8 @@ import numpy as np
 from material_window_refiner import bbox_to_pixels, resolve_material_window
 from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
 
+CHARACTER_SAFE_BOTTOM_RATIO = 0.68
+
 
 @dataclass
 class DetectionHit:
@@ -40,6 +42,29 @@ class CharacterTrack:
     y: int
     w: int
     h: int
+
+
+@dataclass
+class VisualVariation:
+    source_scale: float = 1.0
+    source_x_offset_px: int = 0
+    source_y_offset_px: int = 0
+    source_brightness: float = 0.0
+    source_contrast: float = 1.0
+    source_saturation: float = 1.0
+    source_border_style: str = "none"
+    background_brightness: float = 0.0
+    background_contrast: float = 1.0
+    background_saturation: float = 1.0
+    peter_x_offset_px: int = 0
+    stewie_x_offset_px: int = 0
+    character_y_offset_px: int = 0
+    peter_drift_x_px: int = 0
+    peter_drift_y_px: int = 0
+    stewie_drift_x_px: int = 0
+    stewie_drift_y_px: int = 0
+    character_drift_period_sec: float = 0.0
+    character_drift_phase: float = 0.0
 
 
 @dataclass
@@ -73,6 +98,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--character-scale", type=float, default=1.0)
     parser.add_argument("--stewie-scale", type=float, default=1.0)
     parser.add_argument("--peter-scale", type=float, default=1.0)
+    parser.add_argument("--source-scale", type=float, default=1.0)
+    parser.add_argument("--source-x-offset-px", type=int, default=0)
+    parser.add_argument("--source-y-offset-px", type=int, default=0)
+    parser.add_argument("--source-brightness", type=float, default=0.0)
+    parser.add_argument("--source-contrast", type=float, default=1.0)
+    parser.add_argument("--source-saturation", type=float, default=1.0)
+    parser.add_argument("--source-border-style", choices=["none", "soft_shadow", "thin_outline"], default="none")
+    parser.add_argument("--background-brightness", type=float, default=0.0)
+    parser.add_argument("--background-contrast", type=float, default=1.0)
+    parser.add_argument("--background-saturation", type=float, default=1.0)
+    parser.add_argument("--peter-x-offset-px", type=int, default=0)
+    parser.add_argument("--stewie-x-offset-px", type=int, default=0)
+    parser.add_argument("--character-y-offset-px", type=int, default=0)
+    parser.add_argument("--peter-drift-x-px", type=int, default=0)
+    parser.add_argument("--peter-drift-y-px", type=int, default=0)
+    parser.add_argument("--stewie-drift-x-px", type=int, default=0)
+    parser.add_argument("--stewie-drift-y-px", type=int, default=0)
+    parser.add_argument("--character-drift-period-sec", type=float, default=0.0)
+    parser.add_argument("--character-drift-phase", type=float, default=0.0)
     return parser.parse_args()
 
 
@@ -524,13 +568,13 @@ def merge_seconds_to_tracks(
 def speaker_layout_track(name: str, start: float, end: float, width: int, height: int, duration: float, layout: str = "normal") -> CharacterTrack:
     swapped = str(layout or "normal") == "swapped"
     if name == "stewie":
-        rel_x, rel_y, rel_w, rel_h = (0.055, 0.590, 0.430, 0.395) if swapped else (0.545, 0.590, 0.430, 0.395)
+        rel_x, rel_w, rel_h = (0.055, 0.430, 0.395) if swapped else (0.545, 0.430, 0.395)
     else:
-        rel_x, rel_y, rel_w, rel_h = (0.430, 0.627, 0.579, 0.368) if swapped else (0.094, 0.627, 0.579, 0.368)
+        rel_x, rel_w, rel_h = (0.430, 0.579, 0.368) if swapped else (0.094, 0.579, 0.368)
     w = max(8, int(round(width * rel_w)))
     h = max(8, int(round(height * rel_h)))
     x = max(0, min(width - w, int(round(width * rel_x))))
-    y = max(0, min(height - h, int(round(height * rel_y))))
+    y = clamp_character_y(character_safe_bottom_y(height) - h, h, height)
     return CharacterTrack(
         name=name,
         start=max(0.0, float(start)),
@@ -1214,6 +1258,15 @@ def trim_character_alpha(image: np.ndarray, padding: int = 4) -> np.ndarray:
     return image[y0:y1, x0:x1].copy()
 
 
+def character_safe_bottom_y(frame_height: int) -> int:
+    return max(1, int(round(float(frame_height) * CHARACTER_SAFE_BOTTOM_RATIO)))
+
+
+def clamp_character_y(y: int, h: int, frame_height: int) -> int:
+    safe_max_y = max(0, min(frame_height - h, character_safe_bottom_y(frame_height) - h))
+    return max(0, min(safe_max_y, int(y)))
+
+
 def peter_billboard_layout(
     frame_shape: tuple[int, int, int],
     asset_aspect: float,
@@ -1237,7 +1290,7 @@ def peter_billboard_layout(
         w = max(4, int(round(w * scale)))
         h = max(4, int(round(h * scale)))
         x = 0
-    y = frame_h - h
+    y = clamp_character_y(character_safe_bottom_y(frame_h) - h, h, frame_h)
     return x, y, w, h
 
 
@@ -1332,6 +1385,153 @@ def alpha_blend(base: np.ndarray, overlay_rgba: np.ndarray, x: int, y: int, opac
     base[y0:y1, x0:x1] = blended.astype(np.uint8)
 
 
+def _is_noop_grade(brightness: float, contrast: float, saturation: float) -> bool:
+    return abs(float(brightness or 0.0)) < 0.0001 and abs(float(contrast or 1.0) - 1.0) < 0.0001 and abs(float(saturation or 1.0) - 1.0) < 0.0001
+
+
+def grade_bgr(image: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, saturation: float = 1.0) -> np.ndarray:
+    if _is_noop_grade(brightness, contrast, saturation):
+        return image
+    contrast = max(0.75, min(1.25, float(contrast or 1.0)))
+    brightness = max(-0.10, min(0.10, float(brightness or 0.0)))
+    saturation = max(0.75, min(1.25, float(saturation or 1.0)))
+    adjusted = cv2.convertScaleAbs(image, alpha=contrast, beta=brightness * 255.0)
+    if abs(saturation - 1.0) >= 0.0001:
+        hsv = cv2.cvtColor(adjusted, cv2.COLOR_BGR2HSV).astype(np.float32)
+        hsv[:, :, 1] = np.clip(hsv[:, :, 1] * saturation, 0, 255)
+        adjusted = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+    return adjusted
+
+
+def variation_from_args(args: argparse.Namespace) -> VisualVariation:
+    return VisualVariation(
+        source_scale=max(0.82, min(1.12, float(args.source_scale or 1.0))),
+        source_x_offset_px=max(-80, min(80, int(args.source_x_offset_px or 0))),
+        source_y_offset_px=max(-80, min(80, int(args.source_y_offset_px or 0))),
+        source_brightness=max(-0.10, min(0.10, float(args.source_brightness or 0.0))),
+        source_contrast=max(0.75, min(1.25, float(args.source_contrast or 1.0))),
+        source_saturation=max(0.75, min(1.25, float(args.source_saturation or 1.0))),
+        source_border_style=str(args.source_border_style or "none"),
+        background_brightness=max(-0.10, min(0.10, float(args.background_brightness or 0.0))),
+        background_contrast=max(0.75, min(1.25, float(args.background_contrast or 1.0))),
+        background_saturation=max(0.75, min(1.25, float(args.background_saturation or 1.0))),
+        peter_x_offset_px=max(-80, min(80, int(args.peter_x_offset_px or 0))),
+        stewie_x_offset_px=max(-80, min(80, int(args.stewie_x_offset_px or 0))),
+        character_y_offset_px=max(-80, min(80, int(args.character_y_offset_px or 0))),
+        peter_drift_x_px=max(-40, min(40, int(args.peter_drift_x_px or 0))),
+        peter_drift_y_px=max(-40, min(40, int(args.peter_drift_y_px or 0))),
+        stewie_drift_x_px=max(-40, min(40, int(args.stewie_drift_x_px or 0))),
+        stewie_drift_y_px=max(-40, min(40, int(args.stewie_drift_y_px or 0))),
+        character_drift_period_sec=max(0.0, min(12.0, float(args.character_drift_period_sec or 0.0))),
+        character_drift_phase=max(0.0, min(1.0, float(args.character_drift_phase or 0.0))),
+    )
+
+
+def character_drift_offset(
+    track_name: str,
+    t: float,
+    track_start: float,
+    entrance_progress: float,
+    variation: VisualVariation | None,
+) -> tuple[int, int]:
+    if variation is None or float(variation.character_drift_period_sec or 0.0) <= 0.0:
+        return 0, 0
+    if track_name == "peter":
+        amplitude_x = float(variation.peter_drift_x_px or 0)
+        amplitude_y = float(variation.peter_drift_y_px or 0)
+        speaker_phase = 0.0
+    else:
+        amplitude_x = float(variation.stewie_drift_x_px or 0)
+        amplitude_y = float(variation.stewie_drift_y_px or 0)
+        speaker_phase = 0.37
+    if abs(amplitude_x) < 0.5 and abs(amplitude_y) < 0.5:
+        return 0, 0
+    period = max(0.8, float(variation.character_drift_period_sec))
+    phase = float(variation.character_drift_phase or 0.0) + speaker_phase
+    local_t = max(0.0, float(t) - float(track_start))
+    angle = 2.0 * math.pi * (local_t / period + phase)
+    weight = min(1.0, max(0.0, float(entrance_progress)))
+    dx = math.sin(angle) * amplitude_x * weight
+    dy = math.cos(angle * 0.83 + speaker_phase * math.pi) * amplitude_y * weight
+    return int(round(dx)), int(round(dy))
+
+
+def source_destination_rect(
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    frame_width: int,
+    frame_height: int,
+    variation: VisualVariation | None,
+) -> tuple[int, int, int, int]:
+    if variation is None:
+        return x, y, w, h
+    scale = max(0.82, min(1.12, float(variation.source_scale or 1.0)))
+    dst_w = max(2, min(frame_width, int(round(w * scale))))
+    dst_h = max(2, min(frame_height, int(round(h * scale))))
+    center_x = x + w / 2.0 + float(variation.source_x_offset_px or 0)
+    center_y = y + h / 2.0 + float(variation.source_y_offset_px or 0)
+    dst_x = int(round(center_x - dst_w / 2.0))
+    dst_y = int(round(center_y - dst_h / 2.0))
+    dst_x = max(0, min(frame_width - dst_w, dst_x))
+    dst_y = max(0, min(frame_height - dst_h, dst_y))
+    return dst_x, dst_y, dst_w, dst_h
+
+
+def draw_source_border(frame: np.ndarray, x: int, y: int, w: int, h: int, style: str) -> np.ndarray:
+    style = str(style or "none")
+    if style == "none" or w <= 4 or h <= 4:
+        return frame
+    x1 = min(frame.shape[1] - 1, x + w - 1)
+    y1 = min(frame.shape[0] - 1, y + h - 1)
+    if style == "soft_shadow":
+        overlay = frame.copy()
+        shadow_pad = 7
+        sx0 = max(0, x + 4)
+        sy0 = max(0, y + 4)
+        sx1 = min(frame.shape[1] - 1, x1 + shadow_pad)
+        sy1 = min(frame.shape[0] - 1, y1 + shadow_pad)
+        cv2.rectangle(overlay, (sx0, sy0), (sx1, sy1), (0, 0, 0), 12, cv2.LINE_AA)
+        frame = cv2.addWeighted(overlay, 0.16, frame, 0.84, 0.0)
+        cv2.rectangle(frame, (x, y), (x1, y1), (248, 248, 248), 1, cv2.LINE_AA)
+        return frame
+    if style == "thin_outline":
+        cv2.rectangle(frame, (x, y), (x1, y1), (20, 20, 20), 3, cv2.LINE_AA)
+        cv2.rectangle(frame, (x, y), (x1, y1), (246, 246, 246), 1, cv2.LINE_AA)
+        return frame
+    return frame
+
+
+def paste_source_region(
+    out: np.ndarray,
+    original_frame: np.ndarray,
+    background: np.ndarray,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    variation: VisualVariation | None,
+) -> np.ndarray:
+    if variation is None:
+        out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
+        return _replace_background_edges(out, original_frame, background, x, y, w, h)
+    region = original_frame[y : y + h, x : x + w]
+    if region.size == 0:
+        return out
+    region = grade_bgr(
+        region,
+        brightness=variation.source_brightness,
+        contrast=variation.source_contrast,
+        saturation=variation.source_saturation,
+    )
+    dst_x, dst_y, dst_w, dst_h = source_destination_rect(x, y, w, h, out.shape[1], out.shape[0], variation)
+    out = draw_source_border(out, dst_x, dst_y, dst_w, dst_h, variation.source_border_style)
+    resized = cv2.resize(region, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
+    out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = resized
+    return out
+
+
 def active_negative_character_regions(
     negative_profile: dict[str, object] | None,
     t: float,
@@ -1388,6 +1588,10 @@ def apply_character(
     character_scale: float = 1.0,
     stewie_scale: float = 1.0,
     peter_scale: float = 1.0,
+    peter_x_offset_px: int = 0,
+    stewie_x_offset_px: int = 0,
+    character_y_offset_px: int = 0,
+    visual_variation: VisualVariation | None = None,
 ) -> np.ndarray:
     duration_in = 0.32
     p_in = min(1.0, max(0.0, (t - track.start) / duration_in))
@@ -1402,6 +1606,7 @@ def apply_character(
     target_h = max(4, int(round(track.h * scale * scale_multiplier)))
     asset_h, asset_w = asset_rgba.shape[:2]
     aspect = float(asset_w) / float(asset_h or 1)
+    drift_x, drift_y = character_drift_offset(track.name, t, track.start, p_in, visual_variation)
     if track.name == "peter":
         x, y, w, h = peter_billboard_layout(
             frame.shape,
@@ -1409,9 +1614,14 @@ def apply_character(
             layout=character_layout,
             scale_multiplier=scale_multiplier,
         )
+        x += int(peter_x_offset_px or 0)
+        y += int(character_y_offset_px or 0)
         x += int(round((1.0 - p_in) * 20))
         y += int(round((1.0 - p_in) * 30))
-        y = min(frame.shape[0] - h, y)
+        x += drift_x
+        y += drift_y
+        x = max(0, min(max(0, frame.shape[1] - w), x))
+        y = clamp_character_y(y, h, frame.shape[0])
         ring_center = (x + w // 2, y + h // 2)
     else:
         h = target_h
@@ -1423,13 +1633,17 @@ def apply_character(
         y_shift = int(round((1.0 - p_in) * 26))
         x = track.x + (track.w - w) // 2 + x_shift
         y = track.y + (track.h - h) + y_shift
+        x += int(stewie_x_offset_px or 0)
+        y += int(character_y_offset_px or 0)
+        x += drift_x
+        y += drift_y
         side_margin = int(round(frame.shape[1] * 0.08))
         min_x = side_margin if placed_left else 0
         max_x = frame.shape[1] - w - (0 if placed_left else side_margin)
         max_x = max(min_x, max_x)
         x = max(min_x, min(max_x, x))
-        y = max(0, min(max(0, frame.shape[0] - h), y))
-        ring_center = (track.x + track.w // 2, track.y + track.h // 2)
+        y = clamp_character_y(y, h, frame.shape[0])
+        ring_center = (x + w // 2, y + h // 2)
 
     asset = resize_rgba(asset_rgba, w, h)
     if should_flip_peter_on_right(track.name, x, w, frame.shape[1]):
@@ -1458,6 +1672,7 @@ def composite_from_plan(
     t: float,
     negative_profile: dict[str, object] | None = None,
     override_rows: list[dict[str, object]] | None = None,
+    variation: VisualVariation | None = None,
 ) -> tuple[np.ndarray, bool]:
     out = background.copy()
     override = resolve_override(override_rows or [], t)
@@ -1473,14 +1688,12 @@ def composite_from_plan(
             if resolved is not None:
                 x, y, w, h = resolved
                 if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                    out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
-                    out = _replace_background_edges(out, original_frame, background, x, y, w, h)
+                    out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
                     accepted = True
         else:
             x, y, w, h = bbox_to_pixels(bbox, original_frame.shape[1], original_frame.shape[0])
             if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
-                out = _replace_background_edges(out, original_frame, background, x, y, w, h)
+                out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
                 accepted = True
     if accepted:
         out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
@@ -1526,25 +1739,28 @@ def main() -> int:
     if args.negative_profile:
         negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
 
-    stewie_tracks = detect_stewie_tracks(args.original, args.stewie_template)
-    peter_tracks = detect_peter_tracks(args.original, args.peter_template)
-    raw_tracks = sorted(stewie_tracks + peter_tracks, key=lambda item: (item.start, item.name))
     character_layout = str(args.character_layout or "normal")
     character_scale = max(0.2, float(args.character_scale or 1.0))
     stewie_scale = max(0.2, float(args.stewie_scale or 1.0))
     peter_scale = max(0.2, float(args.peter_scale or 1.0))
+    visual_variation = variation_from_args(args)
+    min_expected_ratio = 0.18 if duration >= 20.0 else 0.10
 
+    raw_tracks: list[CharacterTrack] = []
     profile_tracks = labelled_profile_tracks(negative_profile, width, height, duration, character_layout)
     explicit_tracks = explicit_speaker_track_tracks(args.speaker_track, width, height, duration, character_layout)
-    if explicit_tracks and track_coverage_ratio(explicit_tracks, duration) >= 0.05:
+    explicit_ratio = track_coverage_ratio(explicit_tracks, duration)
+    if explicit_tracks and explicit_ratio >= 0.05:
         track_source = "explicit_speaker_track"
         tracks = explicit_tracks
     else:
+        stewie_tracks = detect_stewie_tracks(args.original, args.stewie_template)
+        peter_tracks = detect_peter_tracks(args.original, args.peter_template)
+        raw_tracks = sorted(stewie_tracks + peter_tracks, key=lambda item: (item.start, item.name))
         track_source = "template_match" if raw_tracks else ("negative_profile_labels" if profile_tracks else "visual_speaker_fallback")
         tracks = speaker_layout_tracks(raw_tracks, width, height, duration, character_layout) if raw_tracks else profile_tracks
 
     raw_coverage_ratio = track_coverage_ratio(tracks, duration)
-    min_expected_ratio = 0.18 if duration >= 20.0 else 0.10
     fallback_reason = ""
 
     if raw_coverage_ratio < min_expected_ratio:
@@ -1616,6 +1832,12 @@ def main() -> int:
         if not ok_source or source_frame is None or not ok_bg or bg_frame is None:
             break
 
+        bg_frame = grade_bgr(
+            bg_frame,
+            brightness=visual_variation.background_brightness,
+            contrast=visual_variation.background_contrast,
+            saturation=visual_variation.background_saturation,
+        )
         t = frame_index / fps
         if plan_rows is not None:
             frame, accepted = composite_from_plan(
@@ -1625,6 +1847,7 @@ def main() -> int:
                 t,
                 negative_profile=negative_profile,
                 override_rows=override_rows,
+                variation=visual_variation,
             )
             if accepted:
                 accepted_plan_frames += 1
@@ -1641,6 +1864,10 @@ def main() -> int:
                 character_scale=character_scale,
                 stewie_scale=stewie_scale,
                 peter_scale=peter_scale,
+                peter_x_offset_px=visual_variation.peter_x_offset_px,
+                stewie_x_offset_px=visual_variation.stewie_x_offset_px,
+                character_y_offset_px=visual_variation.character_y_offset_px,
+                visual_variation=visual_variation,
             )
         writer.write(frame)
         frame_index += 1
@@ -1679,6 +1906,33 @@ def main() -> int:
             "character_scale": character_scale,
             "stewie_scale": stewie_scale,
             "peter_scale": peter_scale,
+            "source_transform": {
+                "scale": visual_variation.source_scale,
+                "xOffsetPx": visual_variation.source_x_offset_px,
+                "yOffsetPx": visual_variation.source_y_offset_px,
+                "brightness": visual_variation.source_brightness,
+                "contrast": visual_variation.source_contrast,
+                "saturation": visual_variation.source_saturation,
+                "border": visual_variation.source_border_style,
+            },
+            "background_grade": {
+                "brightness": visual_variation.background_brightness,
+                "contrast": visual_variation.background_contrast,
+                "saturation": visual_variation.background_saturation,
+            },
+            "character_offset": {
+                "peterXOffsetPx": visual_variation.peter_x_offset_px,
+                "stewieXOffsetPx": visual_variation.stewie_x_offset_px,
+                "yOffsetPx": visual_variation.character_y_offset_px,
+            },
+            "character_motion": {
+                "peterDriftXPx": visual_variation.peter_drift_x_px,
+                "peterDriftYPx": visual_variation.peter_drift_y_px,
+                "stewieDriftXPx": visual_variation.stewie_drift_x_px,
+                "stewieDriftYPx": visual_variation.stewie_drift_y_px,
+                "periodSec": visual_variation.character_drift_period_sec,
+                "phase": visual_variation.character_drift_phase,
+            },
             "frame_count": frame_index,
             "fps": fps,
             "original_width": width,

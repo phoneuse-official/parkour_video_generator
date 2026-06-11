@@ -23,6 +23,7 @@ function formatScore(score: number | undefined): string {
 export default function DiscoveryPage() {
   const [companyId, setCompanyId] = useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [queue, setQueue] = useState<QueueResponse | null>(null);
+  const [queueError, setQueueError] = useState("");
   const [busy, setBusy] = useState<"scan" | "refresh" | null>(null);
   const activeCompany = COMPANY_CONFIGS[companyId];
 
@@ -36,6 +37,11 @@ export default function DiscoveryPage() {
         throw new Error(`Ideas failed: HTTP ${res.status}`);
       }
       setQueue((await res.json()) as QueueResponse);
+      setQueueError("");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setQueueError(message);
+      throw error;
     } finally {
       setBusy((current) => (current === "refresh" ? null : current));
     }
@@ -46,6 +52,7 @@ export default function DiscoveryPage() {
   }, [loadQueue]);
 
   const entries = useMemo(() => queue?.entries ?? [], [queue]);
+  const initialLoading = queue === null && busy === "refresh" && !queueError;
   const topScore = useMemo(
     () =>
       entries.reduce<number | undefined>((best, entry) => {
@@ -149,13 +156,30 @@ export default function DiscoveryPage() {
           </div>
 
           <div className="grid gap-3">
-            {entries.map((entry) => (
-              <CandidateCard key={entry.candidate.id} entry={entry} companyId={companyId} />
-            ))}
-            {entries.length === 0 && (
-              <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                No ideas yet. Run a scan after provider keys are configured, or paste an idea in Create.
+            {initialLoading ? (
+              <div className="rounded-lg border border-border bg-background p-5">
+                <div className="h-4 w-40 animate-shimmer rounded" />
+                <div className="mt-4 grid gap-3">
+                  {[0, 1, 2].map((item) => (
+                    <div key={item} className="h-16 animate-shimmer rounded-lg" />
+                  ))}
+                </div>
               </div>
+            ) : queueError ? (
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
+                Ideas could not load: {queueError}
+              </div>
+            ) : (
+              <>
+                {entries.map((entry) => (
+                  <CandidateCard key={entry.candidate.id} entry={entry} companyId={companyId} />
+                ))}
+                {entries.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                    No ideas in the local queue for {activeCompany.name}. Run a scan after provider keys are configured, or paste an idea in Create.
+                  </div>
+                )}
+              </>
             )}
           </div>
         </section>

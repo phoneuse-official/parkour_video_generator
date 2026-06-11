@@ -265,6 +265,7 @@ export type AutoProduceResult = {
     };
     captionPreset?: string;
     characterPreset?: string;
+    voiceVariation?: string;
     brollStyle?: string;
   }>;
   skipped: Array<{
@@ -1939,6 +1940,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             duplicateRisk: visualStyle?.duplicateRisk,
             captionPreset: visualStyle?.captionPreset,
             characterPreset: visualStyle?.characterPreset,
+            voiceVariation: visualStyle?.voiceVariation,
             brollStyle: visualStyle?.brollStyle,
             publishingQueuedStatus:
               readyToPost && driveUpload.status === "uploaded" ? "requested" : "not_applicable",
@@ -2000,6 +2002,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         duplicateRisk: visualStyle?.duplicateRisk,
         captionPreset: visualStyle?.captionPreset,
         characterPreset: visualStyle?.characterPreset,
+        voiceVariation: visualStyle?.voiceVariation,
         brollStyle: visualStyle?.brollStyle,
         publishingQueuedStatus,
         ...driveMetadata,

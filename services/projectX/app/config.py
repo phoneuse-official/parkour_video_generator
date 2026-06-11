@@ -201,8 +201,8 @@ VOICE_PROFILES = [
 ]
 
 CHARACTER_LAYOUT = {
-    "stewie": {"x": 0, "y": 748, "width": 305},
-    "peter": {"x": 412, "y": 730, "width": 296},
+    "stewie": {"x": 12, "y": 806, "width": 252},
+    "peter": {"x": 458, "y": 790, "width": 244},
 }
 
 PROJECT_MODES = [
@@ -249,11 +249,19 @@ SUBTITLE_TEMPLATES = [
     {"id": "signal-yellow", "name": "Signal Yellow", "description": ""},
     {"id": "studio-white", "name": "Studio White", "description": ""},
     {"id": "arc-blue", "name": "Arc Blue", "description": ""},
+    {"id": "signal-yellow-boxed", "name": "Signal Yellow Boxed", "description": ""},
+    {"id": "studio-white-boxed", "name": "Studio White Boxed", "description": ""},
+    {"id": "arc-blue-boxed", "name": "Arc Blue Boxed", "description": ""},
+    {"id": "karaoke-solo-yellow-medium", "name": "Solo Yellow Medium", "description": ""},
+    {"id": "karaoke-solo-yellow-small", "name": "Solo Yellow Small", "description": ""},
+    {"id": "karaoke-solo-green-medium", "name": "Solo Green Medium", "description": ""},
+    {"id": "karaoke-solo-green-small", "name": "Solo Green Small", "description": ""},
     {"id": "karaoke-solo-yellow", "name": "Solo Yellow", "description": ""},
     {"id": "karaoke-solo-white", "name": "Solo White", "description": ""},
     {"id": "karaoke-solo-green", "name": "Solo Green", "description": ""},
     {"id": "karaoke-yellow", "name": "Karaoke Yellow", "description": ""},
     {"id": "karaoke-white", "name": "Karaoke White", "description": ""},
+    {"id": "karaoke-green", "name": "Karaoke Green", "description": ""},
 ]
 
 SUBTITLE_POSITIONS = [

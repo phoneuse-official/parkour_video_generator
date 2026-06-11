@@ -63,7 +63,13 @@ from .fish_audio import FishAudioError, synthesize_preview
 from .page_capture import PageCaptureError, capture_page_clip, capture_page_screenshot, render_page_clip
 from .media_plan import build_media_plan
 from .generated_visuals import GeneratedVisualError, generate_ai_scene_image
-from .render_pipeline import _estimate_scene_duration, build_audio_plan, render_mvp_video
+from .render_pipeline import (
+    _estimate_scene_duration,
+    build_audio_plan,
+    render_mvp_video,
+    variant_subtitle_position,
+    variant_subtitle_template,
+)
 from .reference_video import ReferenceVideoError, run_reference_pipeline
 from .tenor_client import TenorError, download_tenor_asset
 from .url_safety import PublicUrlError, validate_public_http_url
@@ -1358,8 +1364,8 @@ def _render_job_worker() -> None:
                             "duration": result.get("duration", 0),
                             "projectMode": request_payload.projectMode,
                             "scriptInputMode": getattr(request_payload, "scriptInputMode", "topic"),
-                            "subtitleTemplateId": request_payload.subtitleTemplateId,
-                            "subtitlePosition": request_payload.subtitlePosition,
+                            "subtitleTemplateId": result.get("subtitleTemplateId", request_payload.subtitleTemplateId),
+                            "subtitlePosition": result.get("subtitlePosition", request_payload.subtitlePosition),
                             "styleId": (request_payload.plan or {}).get("styleId", ""),
                             "durationId": (request_payload.plan or {}).get("durationId", ""),
                             "createdAt": next_job.get("createdAt", 0),
@@ -2395,8 +2401,8 @@ def render_mvp(request: RenderRequest) -> dict[str, Any]:
                 "duration": result.get("duration", 0),
                 "projectMode": request.projectMode,
                 "scriptInputMode": request.scriptInputMode,
-                "subtitleTemplateId": request.subtitleTemplateId,
-                "subtitlePosition": request.subtitlePosition,
+                "subtitleTemplateId": result.get("subtitleTemplateId", request.subtitleTemplateId),
+                "subtitlePosition": result.get("subtitlePosition", request.subtitlePosition),
                 "styleId": (request.plan or {}).get("styleId", ""),
                 "durationId": (request.plan or {}).get("durationId", ""),
                 "completedAt": time.time(),
@@ -2514,13 +2520,16 @@ def create_task_batch_variants(task_id: str, request: BatchTaskVariantsRequest) 
     if not source_request.get("plan"):
         raise HTTPException(status_code=400, detail="Studio render job is missing the original render request.")
     count = max(1, min(100, int(request.count or 3)))
-    subtitle_template = request.subtitleTemplateId.strip() or str(source_request.get("subtitleTemplateId") or "signal-yellow")
-    subtitle_position = request.subtitlePosition.strip() or str(source_request.get("subtitlePosition") or "bottom")
+    base_subtitle_template = request.subtitleTemplateId.strip() or str(source_request.get("subtitleTemplateId") or "signal-yellow")
+    base_subtitle_position = request.subtitlePosition.strip() or str(source_request.get("subtitlePosition") or "bottom")
     created_ids: list[str] = []
     for index in range(count):
         variant_id = f"render_job_{uuid.uuid4().hex[:8]}"
         background_count = max(1, len(BACKGROUND_VIDEOS))
         parent_background_index = int(source_request.get("backgroundIndex") or 0)
+        variant_index = index + 1
+        subtitle_template = variant_subtitle_template(base_subtitle_template, variant_index)
+        subtitle_position = variant_subtitle_position(base_subtitle_position, variant_index)
         variant_request = {
             **source_request,
             "subtitleTemplateId": subtitle_template,
@@ -2532,7 +2541,7 @@ def create_task_batch_variants(task_id: str, request: BatchTaskVariantsRequest) 
         }
         plan = dict(variant_request.get("plan") or {})
         plan["variantOf"] = task_id
-        plan["variantIndex"] = index + 1
+        plan["variantIndex"] = variant_index
         variant_request["plan"] = plan
         _write_job(variant_id, {
             "id": variant_id,
@@ -2543,7 +2552,7 @@ def create_task_batch_variants(task_id: str, request: BatchTaskVariantsRequest) 
             "result": None,
             "error": "",
             "parentTaskId": task_id,
-            "variantIndex": index + 1,
+            "variantIndex": variant_index,
         })
         created_ids.append(variant_id)
     return {"ok": True, "parentTaskId": task_id, "count": count, "variantTaskIds": created_ids}

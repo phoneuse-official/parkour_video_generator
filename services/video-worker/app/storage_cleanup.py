@@ -12,6 +12,25 @@ from .db import connect, get_job_row
 
 REMOTE_WORKER_UPLOADS_DIR = RUNTIME_DIR / "remote_worker_uploads"
 ROOT_JOB_CLEANUP_GRACE_SEC = 600
+PRESERVED_COMPLETED_METADATA_SUFFIXES = ("_variant_uniqueness_report.json",)
+PRESERVED_BATCH_MASTER_NAMES = (
+    "subtitle_track.json",
+    "speaker_track.json",
+    "speaker_track.confirmed.json",
+)
+PRESERVED_BATCH_MASTER_SUFFIXES = (
+    "_source_with_hard_ad.mp4",
+    "_v1_precise_report.json",
+    "_negative_profile.json",
+    "_full_video_plan.json",
+)
+PRESERVED_BATCH_MASTER_GLOBS = (
+    "*_full_video_case_v*.mp4",
+    "*_full_video_plan_v*.json",
+    "*.plan.json",
+)
+PRESERVED_BATCH_MASTER_DIRS = ("subtitle_frames",)
+AUTO_COMPLETED_CLEANUP_ENV = "CODEX_AUTO_CLEAN_COMPLETED_CACHE"
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -95,10 +114,81 @@ def _remove_empty_dirs(root: Path, *, dry_run: bool) -> int:
     return removed
 
 
-def _cleanup_directory_preserving_final(path: Path, final_path: Path, *, dry_run: bool) -> dict[str, int]:
+def _variant_master_preservation_enabled() -> bool:
+    return str(os.getenv("CODEX_PRESERVE_BATCH_MASTER_ARTIFACTS", "1")).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _auto_completed_cleanup_enabled() -> bool:
+    return False
+
+
+def _completed_row_should_preserve_batch_master(row: Any) -> bool:
+    if not _variant_master_preservation_enabled():
+        return False
+    if str(_row_value(row, "status") or "") != "COMPLETED":
+        return False
+    if str(_row_value(row, "project_mode") or "growth") != "growth":
+        return False
+    return not str(_row_value(row, "parent_job_id") or "").strip()
+
+
+def _preserved_batch_master_paths(row: Any, work_dir: Path, final_path: Path) -> tuple[set[Path], set[Path]]:
+    preserve_files: set[Path] = {final_path.resolve()}
+    preserve_dirs: set[Path] = set()
+
+    original_path = Path(str(_row_value(row, "original_path") or "")).resolve()
+    if original_path.exists() and _inside(original_path, work_dir):
+        preserve_files.add(original_path)
+
+    for name in PRESERVED_BATCH_MASTER_NAMES:
+        candidate = (work_dir / name).resolve()
+        if candidate.exists() and candidate.is_file():
+            preserve_files.add(candidate)
+
+    for item in work_dir.rglob("*"):
+        try:
+            resolved = item.resolve()
+        except OSError:
+            continue
+        if item.is_dir():
+            if item.name in PRESERVED_BATCH_MASTER_DIRS:
+                preserve_dirs.add(resolved)
+            continue
+        if any(item.name.endswith(suffix) for suffix in PRESERVED_COMPLETED_METADATA_SUFFIXES):
+            preserve_files.add(resolved)
+            continue
+        if any(item.name.endswith(suffix) for suffix in PRESERVED_BATCH_MASTER_SUFFIXES):
+            preserve_files.add(resolved)
+            continue
+        if any(item.match(pattern) for pattern in PRESERVED_BATCH_MASTER_GLOBS):
+            preserve_files.add(resolved)
+
+    return preserve_files, preserve_dirs
+
+
+def _is_preserved_path(item: Path, preserve_files: set[Path], preserve_dirs: set[Path]) -> bool:
+    try:
+        resolved = item.resolve()
+    except OSError:
+        return False
+    if resolved in preserve_files:
+        return True
+    return any(_inside(resolved, preserved_dir) for preserved_dir in preserve_dirs)
+
+
+def _cleanup_directory_preserving_final(
+    path: Path,
+    final_path: Path,
+    *,
+    preserve_files: set[Path] | None = None,
+    preserve_dirs: set[Path] | None = None,
+    dry_run: bool,
+) -> dict[str, int]:
     result = {"bytesRemoved": 0, "filesRemoved": 0, "dirsRemoved": 0}
     if not path.exists():
         return result
+    preserve_files = preserve_files or set()
+    preserve_dirs = preserve_dirs or set()
 
     final_inside_path = _inside(final_path, path)
     if not final_inside_path:
@@ -111,11 +201,8 @@ def _cleanup_directory_preserving_final(path: Path, final_path: Path, *, dry_run
     for item in sorted(path.rglob("*"), key=lambda p: len(p.parts), reverse=True):
         if item.is_dir():
             continue
-        try:
-            if item.resolve() == final_path:
-                continue
-        except OSError:
-            pass
+        if _is_preserved_path(item, preserve_files, preserve_dirs):
+            continue
         result["bytesRemoved"] += _path_size(item)
         result["filesRemoved"] += 1
         if not dry_run:
@@ -230,9 +317,17 @@ def cleanup_completed_job_cache(
     for cleanup_root in cleanup_roots:
         if not cleanup_root.exists():
             continue
-        if cleanup_root == work_dir:
-            pass
-        removed = _cleanup_directory_preserving_final(cleanup_root, final_path, dry_run=dry_run)
+        preserve_files: set[Path] = {final_path}
+        preserve_dirs: set[Path] = set()
+        if cleanup_root == work_dir and _completed_row_should_preserve_batch_master(row):
+            preserve_files, preserve_dirs = _preserved_batch_master_paths(row, work_dir, final_path)
+        removed = _cleanup_directory_preserving_final(
+            cleanup_root,
+            final_path,
+            preserve_files=preserve_files,
+            preserve_dirs=preserve_dirs,
+            dry_run=dry_run,
+        )
         result["bytesRemoved"] += removed["bytesRemoved"]
         result["filesRemoved"] += removed["filesRemoved"]
         result["dirsRemoved"] += removed["dirsRemoved"]
@@ -245,6 +340,8 @@ def cleanup_after_job_completed(
     dry_run: bool = False,
     ignore_root_grace: bool = False,
 ) -> list[dict[str, Any]]:
+    if not _auto_completed_cleanup_enabled():
+        return []
     row = get_job_row(job_id)
     if row is None:
         return []

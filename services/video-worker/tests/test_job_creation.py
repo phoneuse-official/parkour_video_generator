@@ -13,12 +13,33 @@ from app.main import (  # noqa: E402
     BatchVariantsRequest,
     JobCreateRequest,
     _batch_variant_base_character_ids,
+    _normalized_parent_title,
     _queue_job_payload,
+    _renamed_job_title_for_parent,
     _variant_selected_character_ids,
 )
 
 
 class JobCreationTests(unittest.TestCase):
+    def test_parent_rename_helpers_normalize_and_variant_titles(self) -> None:
+        self.assertEqual(_normalized_parent_title("  New\nParent   Name  "), "New Parent Name")
+        self.assertEqual(
+            _renamed_job_title_for_parent(
+                {"id": "parent", "title": "Old Parent", "parent_job_id": None, "variant_index": None},
+                "New Parent Name",
+                1,
+            ),
+            "New Parent Name",
+        )
+        self.assertEqual(
+            _renamed_job_title_for_parent(
+                {"id": "child", "title": "Old Parent · variant 7", "parent_job_id": "parent", "variant_index": 7},
+                "New Parent Name",
+                2,
+            ),
+            "New Parent Name · variant 7",
+        )
+
     def test_initial_variant_payloads_get_distinct_titles_and_seeds(self) -> None:
         request = JobCreateRequest(
             sourceVideos=[],
@@ -78,7 +99,7 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertEqual(
             [item["subtitle_position"] for item in payloads],
-            ["bottom", "safe", "bottom", "safe"],
+            ["bottom", "bottom", "center", "safe"],
         )
         self.assertEqual(
             [item["video_style_id"] for item in payloads],
@@ -145,10 +166,10 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertIn("visual mix 2", second["output_label"])
         self.assertEqual(json.loads(second["selected_character_ids"])[0], "stewie_nano")
-        self.assertEqual(second["subtitle_position"], "bottom")
+        self.assertEqual(second["subtitle_position"], "safe")
         self.assertEqual(second["video_style_id"], "educational")
 
-    def test_batch_variants_prefer_parent_characters_over_request_picker(self) -> None:
+    def test_batch_variants_prefer_request_characters_when_valid(self) -> None:
         available = {
             "stewie_clean": {"id": "stewie_clean", "slot": "left"},
             "stewie_nano": {"id": "stewie_nano", "slot": "left"},
@@ -160,6 +181,21 @@ class JobCreationTests(unittest.TestCase):
             count=3,
             selectedCharacterIds=["stewie_clean", "peter_clean"],
         )
+
+        self.assertEqual(
+            _batch_variant_base_character_ids(row, request, available),
+            ["stewie_clean", "peter_clean"],
+        )
+
+    def test_batch_variants_fall_back_to_parent_characters(self) -> None:
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "stewie_nano": {"id": "stewie_nano", "slot": "left"},
+            "peter_clean": {"id": "peter_clean", "slot": "right"},
+            "peter_kled": {"id": "peter_kled", "slot": "right"},
+        }
+        row = {"selected_character_ids": json.dumps(["stewie_nano", "peter_kled"])}
+        request = BatchVariantsRequest(count=3, selectedCharacterIds=[])
 
         self.assertEqual(
             _batch_variant_base_character_ids(row, request, available),

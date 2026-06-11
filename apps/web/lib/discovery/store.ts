@@ -498,6 +498,7 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         duplicateRisk: metadata?.duplicateRisk,
         captionPreset: metadata?.captionPreset,
         characterPreset: metadata?.characterPreset,
+        voiceVariation: metadata?.voiceVariation,
         brollStyle: metadata?.brollStyle,
       };
     });

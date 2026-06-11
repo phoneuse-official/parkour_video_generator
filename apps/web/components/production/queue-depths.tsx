@@ -11,7 +11,7 @@ const queueDepths: Array<[keyof ProductionQueueDepths, string]> = [
 export function QueueDepths({ depths }: { depths?: Partial<ProductionQueueDepths> }) {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold">Queue</h2>
+      <h2 className="text-base font-semibold">Daily100 queue</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-5">
         {queueDepths.map(([key, label]) => (
           <div key={key} className="rounded-lg bg-background p-3">

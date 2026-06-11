@@ -49,6 +49,27 @@ class BuildWordSubtitleSegmentsTest(unittest.TestCase):
     def test_subtitle_burner_accepts_safe_position(self) -> None:
         self.assertEqual(subtitle_burner.subtitle_y_ratio("safe"), 0.62)
 
+    def test_variant_subtitles_rotate_template_and_position(self) -> None:
+        self.assertEqual(
+            render_pipeline.variant_subtitle_template("signal-yellow", 2),
+            "studio-white",
+        )
+        self.assertEqual(
+            render_pipeline.variant_subtitle_template("karaoke-solo-yellow", 3),
+            "karaoke-solo-yellow-small",
+        )
+        self.assertEqual(render_pipeline.variant_subtitle_position("bottom", 2), "safe")
+        self.assertEqual(render_pipeline.variant_subtitle_position("none", 2), "none")
+
+    def test_variant_character_layouts_are_smaller_and_move_between_variants(self) -> None:
+        base_stewie = render_pipeline._character_layout_for_render("stewie", {})
+        first_stewie = render_pipeline._character_layout_for_render("stewie", {"variantIndex": 1})
+        third_stewie = render_pipeline._character_layout_for_render("stewie", {"variantIndex": 3})
+
+        self.assertLess(base_stewie["width"], 305)
+        self.assertLess(first_stewie["width"], 305)
+        self.assertNotEqual(first_stewie["x"], third_stewie["x"])
+
 
 if __name__ == "__main__":
     unittest.main()

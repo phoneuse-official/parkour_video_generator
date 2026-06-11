@@ -65,5 +65,6 @@ export function pickCachedBackgroundFallback(params: {
     id: picked.config.id,
     path: `/generated/backgrounds/${picked.file}`,
     startSec,
+    durationSec: picked.config.durationSec,
   };
 }

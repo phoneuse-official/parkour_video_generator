@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
@@ -11,11 +11,13 @@ import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
 import { planSegments } from "@/lib/planner";
 import { applyBrollDirector } from "@/lib/brollDirector";
 import { resolveBrollsForSegment } from "@/lib/broll";
+import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import {
   attachBackgroundToStyle,
   createCreativeProfile,
@@ -42,6 +44,7 @@ import type {
   MainCompositionInputProps,
   RenderedBroll,
   RenderedSegment,
+  SelectedBackgroundClip,
 } from "@/lib/types";
 
 type GenerateQualityReport = NonNullable<GenerateResponse["qualityReport"]>;
@@ -460,13 +463,39 @@ const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
   "background-033": 24,
 };
 
+async function cacheLocalBackgroundPath(backgroundPath: string): Promise<string | null> {
+  if (isRemoteBackgroundPath(backgroundPath)) {
+    return backgroundPath;
+  }
+
+  const generatedFileName = generatedBackgroundFileName(backgroundPath);
+  if (!generatedFileName) {
+    return null;
+  }
+
+  const generatedFilePath = path.join(GENERATED_BACKGROUNDS_DIR, generatedFileName);
+  try {
+    await stat(generatedFilePath);
+    return backgroundPath;
+  } catch {
+  }
+
+  try {
+    const bundledFilePath = path.join(PUBLIC_GENERATED_BACKGROUNDS_DIR, generatedFileName);
+    await stat(bundledFilePath);
+    await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
+    await copyFile(bundledFilePath, generatedFilePath);
+    return backgroundPath;
+  } catch {
+  }
+
+  return null;
+}
+
 async function cacheBackgroundVideo(
   background: MainCompositionInputProps["background"],
 ): Promise<MainCompositionInputProps["background"]> {
   if (!background) {
-    return background;
-  }
-  if (isRemoteBackgroundPath(background.path)) {
     return background;
   }
 
@@ -485,24 +514,40 @@ async function cacheBackgroundVideo(
     return null;
   };
 
+  if (background.clips?.length) {
+    const cachedClips: SelectedBackgroundClip[] = [];
+    for (const clip of background.clips) {
+      const cachedPath = await cacheLocalBackgroundPath(clip.path);
+      if (!cachedPath) {
+        const fallback = await cachedFallback();
+        console.warn(
+          `[generate] Generated background clip ${clip.path} is missing; ${
+            fallback ? `using cached fallback ${fallback.id}` : "using bundled fallback background"
+          }`,
+        );
+        return fallback;
+      }
+      cachedClips.push({ ...clip, path: cachedPath });
+    }
+
+    const firstClip = cachedClips[0];
+    return {
+      ...background,
+      id: firstClip.id,
+      path: firstClip.path,
+      startSec: firstClip.startSec,
+      durationSec: firstClip.durationSec,
+      clips: cachedClips,
+    };
+  }
+
+  const cachedPath = await cacheLocalBackgroundPath(background.path);
+  if (cachedPath) {
+    return { ...background, path: cachedPath };
+  }
+
   const generatedFileName = generatedBackgroundFileName(background.path);
   if (generatedFileName) {
-    const generatedFilePath = path.join(GENERATED_BACKGROUNDS_DIR, generatedFileName);
-    try {
-      await stat(generatedFilePath);
-      return background;
-    } catch {
-    }
-
-    try {
-      const bundledFilePath = path.join(PUBLIC_GENERATED_BACKGROUNDS_DIR, generatedFileName);
-      await stat(bundledFilePath);
-      await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
-      await copyFile(bundledFilePath, generatedFilePath);
-      return background;
-    } catch {
-    }
-
     try {
       const fallback = await cachedFallback();
       console.warn(
@@ -754,11 +799,19 @@ export async function POST(req: Request) {
                 text: preparedText.spokenText,
                 voice: character.voice,
               });
-              const mp3 = speech.audio;
-
-              const fileName = `seg-${scopedVariantId}-${String(index).padStart(3, "0")}.mp3`;
+              const fileName = generatedSegmentAudioFileName({
+                scopedVariantId,
+                segmentIndex: index,
+                speaker: segment.speaker,
+                spokenText: preparedText.spokenText,
+                voiceVariation: visualProfile?.voiceVariation,
+              });
               const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
-              await writeFile(filePath, mp3);
+              const mp3 = await writeSpeechAudioWithVoiceVariation({
+                audio: speech.audio,
+                outputPath: filePath,
+                variationId: visualProfile?.voiceVariation,
+              });
               const audioUrl = generatedAssetUrl("audio", fileName);
 
               if (!validateMp3Bytes(mp3)) {
@@ -1031,7 +1084,10 @@ export async function POST(req: Request) {
             backgroundId: response.visualStyle.backgroundId,
             layout: response.visualStyle.captionPreset,
             characterPreset: response.visualStyle.characterPreset,
+            stewieAssetVariant: response.visualStyle.stewieAssetVariant,
+            stewieAssetFile: response.visualStyle.stewieAssetFile,
             brollStyle: response.visualStyle.brollStyle,
+            voiceVariation: response.visualStyle.voiceVariation,
           };
         }
         const renderProps: MainCompositionInputProps = {

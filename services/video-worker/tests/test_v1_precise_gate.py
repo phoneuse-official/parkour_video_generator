@@ -15,6 +15,16 @@ import run_v1_precise_pipeline as precise_v1  # noqa: E402
 
 
 class V1PreciseGateTests(unittest.TestCase):
+    def test_dense_keep_step_defaults_to_balanced(self) -> None:
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "balanced"), 0.75)
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "fast"), 1.25)
+        self.assertEqual(precise_v1.effective_dense_keep_step(None, "strict"), 0.25)
+        self.assertEqual(precise_v1.effective_dense_keep_step(0.25, "balanced"), 0.25)
+        self.assertEqual(precise_v1.effective_dense_keep_step(3.0, "balanced"), 1.5)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("balanced"), 96)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("fast"), 64)
+        self.assertEqual(precise_v1.dense_keep_sample_budget("strict"), 0)
+
     def test_fallback_gate_blocks_when_dense_audit_flags_issues(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             negative_profile = Path(tmp_dir) / "negative_profile.json"

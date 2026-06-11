@@ -182,6 +182,24 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
+async function localJsonRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers = new Headers(options?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(path, {
+    ...options,
+    headers,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      body.detail || body.error || body.message || `HTTP ${res.status}`,
+    );
+  }
+  return body as T;
+}
+
 export const videoWorkerApi = {
   baseUrl: buildVideoWorkerUrl(""),
   health: () => request<{ ok: boolean }>("/api/health"),
@@ -276,9 +294,78 @@ export const videoWorkerApi = {
     request<VideoJob>(`/api/jobs/${encodeURIComponent(jobId)}/stop`, {
       method: "POST",
     }),
+  batchJobAction: async (jobIds: string[], action: "pause" | "start") => {
+    type BatchJobActionResponse = {
+      ok: boolean;
+      action: string;
+      changed: string[];
+      skipped: Array<{ id: string; reason: string }>;
+      missing: string[];
+      jobs?: VideoJob[];
+    };
+
+    try {
+      return await request<BatchJobActionResponse>("/api/jobs/batch-action", {
+        method: "POST",
+        body: JSON.stringify({ jobIds, action }),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/not found|method not allowed|HTTP 40[45]/i.test(message)) {
+        throw error;
+      }
+    }
+
+    const results = await Promise.allSettled(
+      jobIds.map(async (jobId) => {
+        if (action === "pause") {
+          await request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}/stop`, {
+            method: "POST",
+          });
+        } else {
+          await request<VideoJob>(`/api/jobs/${encodeURIComponent(jobId)}/retry`, {
+            method: "POST",
+          });
+        }
+        return jobId;
+      }),
+    );
+
+    return results.reduce<BatchJobActionResponse>(
+      (summary, result, index) => {
+        const jobId = jobIds[index];
+        if (result.status === "fulfilled") {
+          summary.changed.push(result.value);
+        } else {
+          const reason = result.reason instanceof Error ? result.reason.message : String(result.reason);
+          if (/job not found|not found|HTTP 404/i.test(reason)) {
+            summary.missing.push(jobId);
+          } else {
+            summary.skipped.push({ id: jobId, reason });
+          }
+        }
+        return summary;
+      },
+      { ok: true, action, changed: [], skipped: [], missing: [] },
+    );
+  },
   deleteJob: (jobId: string) =>
     request<{ ok: boolean }>(`/api/jobs/${encodeURIComponent(jobId)}`, {
       method: "DELETE",
+    }),
+  cleanupJobCache: (jobId: string) =>
+    request<{
+      ok: boolean;
+      storage: {
+        ok?: boolean;
+        skipped?: boolean;
+        reason?: string;
+        bytesRemoved?: number;
+        filesRemoved?: number;
+        dirsRemoved?: number;
+      };
+    }>(`/api/jobs/${encodeURIComponent(jobId)}/cleanup-cache`, {
+      method: "POST",
     }),
   deleteJobs: async (jobIds: string[]) => {
     type DeleteJobsResponse = {
@@ -370,6 +457,27 @@ export const videoWorkerApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  renameJobParent: async (jobId: string, payload: { title: string; jobIds: string[] }) => {
+    type RenameResponse = { ok: boolean; title: string; changed: string[]; missing: string[]; jobs: VideoJob[] };
+    try {
+      return await request<RenameResponse>(
+        `/api/jobs/${encodeURIComponent(jobId)}/parent-title`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        },
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/not found|method not allowed|HTTP 40[45]/i.test(message)) {
+        throw error;
+      }
+    }
+    return localJsonRequest<RenameResponse>("/api/remix/rename-parent", {
+      method: "POST",
+      body: JSON.stringify({ jobId, ...payload }),
+    });
+  },
   fixSegments: (jobId: string, segments: unknown[]) =>
     request<unknown>(`/api/jobs/${encodeURIComponent(jobId)}/fix-segments`, {
       method: "POST",

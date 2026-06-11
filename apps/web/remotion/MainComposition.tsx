@@ -63,6 +63,8 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             speaker={seg.speaker}
             companyAssetFolder={companyAssetFolder}
             characterPreset={visualStyle?.characterPreset}
+            stewieAssetVariant={visualStyle?.stewieAssetVariant}
+            stewieAssetFile={visualStyle?.stewieAssetFile}
           />
           <CaptionLayer groups={seg.captionGroups} />
         </Sequence>

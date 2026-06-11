@@ -129,6 +129,7 @@ type GeneratePayload = {
       backgroundId?: string | null;
       layout?: string;
       characterPreset?: string;
+      voiceVariation?: string;
       brollStyle?: string;
     };
   };
@@ -143,6 +144,7 @@ type GeneratePayload = {
     };
     captionPreset?: string;
     characterPreset?: string;
+    voiceVariation?: string;
     brollStyle?: string;
   };
 };
@@ -981,6 +983,7 @@ async function patchRenderedDecision(params: {
         duplicateRisk: params.generatePayload.visualStyle?.duplicateRisk ?? params.generatePayload.qualityReport?.creativeDiversity?.duplicateRisk,
         captionPreset: params.generatePayload.visualStyle?.captionPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.layout,
         characterPreset: params.generatePayload.visualStyle?.characterPreset ?? params.generatePayload.qualityReport?.creativeDiversity?.characterPreset,
+        voiceVariation: params.generatePayload.visualStyle?.voiceVariation ?? params.generatePayload.qualityReport?.creativeDiversity?.voiceVariation,
         brollStyle: params.generatePayload.visualStyle?.brollStyle ?? params.generatePayload.qualityReport?.creativeDiversity?.brollStyle,
         publishingQueuedStatus: params.publishingQueuedStatus,
         ...(params.driveMetadata ?? {}),

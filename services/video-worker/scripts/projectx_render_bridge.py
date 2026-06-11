@@ -29,6 +29,8 @@ def main() -> int:
         subtitle_template_id=str(payload.get("subtitleTemplateId") or "signal-yellow"),
         subtitle_position=str(payload.get("subtitlePosition") or "center"),
         reference_audio_mode=str(payload.get("referenceAudioMode") or "original"),
+        character_id=str(payload.get("characterId") or "peter"),
+        sound_effects_enabled=bool(payload.get("soundEffectsEnabled", True)),
     )
     sys.stdout.write(json.dumps(result, ensure_ascii=False))
     return 0

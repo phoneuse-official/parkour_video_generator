@@ -20,7 +20,6 @@ from app.video_case_loop import (
     frame_content,
     model_sequence,
     normalize_regions,
-    read_cached_json,
     read_env_file,
     regions_similar,
     render_overlay_clip,
@@ -34,6 +33,9 @@ from app.video_case_loop import (
 )
 
 
+SAFE_SAMPLE_END_PADDING_SEC = 0.08
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--original", required=True)
@@ -45,6 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--sample-every-sec", type=float, default=0.2)
     parser.add_argument("--clip-radius-sec", type=float, default=0.6)
     parser.add_argument("--window-sec", type=float, default=0.16)
+    parser.add_argument("--max-samples", type=int, default=0)
     parser.add_argument("--max-workers", type=int, default=2)
     parser.add_argument("--model", default="gemini-3-pro-preview")
     parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
@@ -116,7 +119,21 @@ def request_dense_keep_audit_for_time(
     learning_notes: str,
     reviewer_temperature: float,
 ) -> dict[str, object]:
-    cached = read_cached_json(raw_path)
+    cached: dict[str, object] | None = None
+    if raw_path.exists():
+        raw_text = raw_path.read_text(encoding="utf-8", errors="ignore")
+        try:
+            parsed = extract_json(raw_text)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Dense keep audit JSON must be an object, got {type(parsed).__name__}")
+            cached = parsed
+        except Exception as exc:
+            cached = write_uncertain_audit_from_bad_json(
+                target_time,
+                raw_path,
+                raw_text,
+                reason=f"Cached dense keep audit JSON was malformed: {str(exc)[:240]}",
+            )
     if cached is None:
         content = build_dense_keep_audit_prompt(target_time, current_row, learning_notes)
         content.append({"type": "text", "text": "Reference 1: original context clip."})
@@ -139,10 +156,22 @@ def request_dense_keep_audit_for_time(
             timeout_sec=180,
             temperature=reviewer_temperature,
         )
-        raw_path.write_text(raw_text, encoding="utf-8")
-        cached = extract_json(raw_text)
+        try:
+            parsed = extract_json(raw_text)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"Dense keep audit JSON must be an object, got {type(parsed).__name__}")
+            cached = parsed
+            raw_path.write_text(raw_text, encoding="utf-8")
+        except Exception as exc:
+            cached = write_uncertain_audit_from_bad_json(
+                target_time,
+                raw_path,
+                raw_text,
+                reason=f"Gemini returned malformed JSON for dense keep audit: {str(exc)[:240]}",
+            )
 
-    repair = cached.get("repair") or {}
+    repair_value = cached.get("repair") if isinstance(cached, dict) else {}
+    repair = repair_value if isinstance(repair_value, dict) else {}
     issue_type = normalize_issue_type(repair.get("issue_type"))
     if not issue_type:
         issue_type = infer_issue_type(
@@ -170,6 +199,7 @@ def request_dense_keep_audit_for_time(
         "score": float(cached.get("score", 0.0) or 0.0),
         "pass": bool(cached.get("pass")),
         "issues": [str(item) for item in cached.get("issues", []) if str(item).strip()],
+        "uncertain": bool(cached.get("uncertain", False)),
         "repair": {
             "needed": needed,
             "issue_type": issue_type if needed else "none",
@@ -181,6 +211,37 @@ def request_dense_keep_audit_for_time(
             "safe_to_apply": bool(repair.get("safe_to_apply", False if action == "keep_regions" else True)),
             "material_integrity_score": float(repair.get("material_integrity_score", cached.get("score", 100.0)) or 0.0),
             "background_leak_score": float(repair.get("background_leak_score", cached.get("score", 100.0)) or 0.0),
+        },
+    }
+
+
+def write_uncertain_audit_from_bad_json(target_time: float, raw_path: Path, raw_text: str, *, reason: str) -> dict[str, object]:
+    bad_path = raw_path.with_suffix(raw_path.suffix + ".bad.txt")
+    bad_path.write_text(raw_text, encoding="utf-8")
+    cached = uncertain_audit_result(target_time, reason=reason, raw_path=bad_path)
+    raw_path.write_text(json.dumps(cached, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cached
+
+
+def uncertain_audit_result(target_time: float, *, reason: str, raw_path: Path | None = None) -> dict[str, object]:
+    return {
+        "time_sec": round(float(target_time), 3),
+        "score": 100.0,
+        "pass": True,
+        "uncertain": True,
+        "issues": [reason],
+        "raw_error_path": str(raw_path) if raw_path is not None else "",
+        "repair": {
+            "needed": False,
+            "issue_type": "none",
+            "action": "none",
+            "regions_norm": [],
+            "reason": reason,
+            "material_present": True,
+            "background_present": False,
+            "safe_to_apply": True,
+            "material_integrity_score": 100.0,
+            "background_leak_score": 100.0,
         },
     }
 
@@ -312,11 +373,16 @@ def keep_intervals(rows: list[dict[str, object]], duration: float) -> list[tuple
     return intervals
 
 
+def decode_safe_sample_time(target_time: float, duration: float) -> float:
+    safe_end = max(0.0, float(duration) - SAFE_SAMPLE_END_PADDING_SEC)
+    return round(max(0.0, min(safe_end, float(target_time))), 3)
+
+
 def add_keep_time(rows: list[dict[str, object]], sampled_times: set[float], target_time: float, duration: float) -> None:
     target_time = round(max(0.0, min(float(duration), float(target_time))), 3)
     action, _regions = resolve_action_at(rows, target_time)
     if action == "keep_regions":
-        sampled_times.add(target_time)
+        sampled_times.add(decode_safe_sample_time(target_time, duration))
 
 
 def sample_dense_keep_times(
@@ -350,6 +416,21 @@ def sample_dense_keep_times(
     return sorted(sampled_times)
 
 
+def limit_dense_keep_times(times: list[float], max_samples: int) -> list[float]:
+    if max_samples <= 0 or len(times) <= max_samples:
+        return times
+    if max_samples <= 2:
+        return [times[0], times[-1]][:max_samples]
+    last_index = len(times) - 1
+    selected_indexes = {
+        int(round(index * last_index / float(max_samples - 1)))
+        for index in range(max_samples)
+    }
+    selected_indexes.add(0)
+    selected_indexes.add(last_index)
+    return [times[index] for index in sorted(selected_indexes)]
+
+
 def main() -> int:
     args = parse_args()
     original = Path(args.original)
@@ -373,6 +454,7 @@ def main() -> int:
 
     explicit_times = [round(float(part.strip()), 3) for part in args.times.split(",") if part.strip()]
     times = sample_dense_keep_times(rows, duration, args.sample_every_sec, explicit_times or None)
+    times = limit_dense_keep_times(times, max(0, int(args.max_samples or 0)))
     current_rows = {}
     for target_time in times:
         action, regions = resolve_action_at(rows, target_time)

@@ -26,6 +26,16 @@ export function summarizeRemixJobError(errorMessage: string | null | undefined):
     };
   }
 
+  if (hasAny(raw, [/request body exceeds/i, /request body too large/i, /read_request_body_failed/i])) {
+    return {
+      title: "Provider request too large",
+      message:
+        "The model request included too much video data. The worker should use a compressed review clip before retrying this job.",
+      tone: "warning",
+      canShowDetails: true,
+    };
+  }
+
   if (
     hasAny(raw, [
       /insufficient[_\s-]?quota/i,

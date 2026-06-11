@@ -15,14 +15,29 @@ class FishAudioError(RuntimeError):
     pass
 
 
-def synthesize_preview(*, text: str, voice_id: str, output_name: str, speed: float | None = None, temperature: float | None = None) -> Path:
+def synthesize_preview(
+    *,
+    text: str,
+    voice_id: str,
+    output_name: str,
+    speed: float | None = None,
+    temperature: float | None = None,
+    volume: float | None = None,
+) -> Path:
     api_key = load_secret(FISH_AUDIO_API_KEY_FILE)
     if not api_key:
         raise FishAudioError("Fish Audio API key is not configured.")
 
     payload_obj = {"text": text, "reference_id": voice_id, "format": "mp3"}
+    prosody: dict[str, float] = {}
     if speed is not None:
-        payload_obj["prosody"] = {"speed": max(0.5, min(2.0, float(speed))), "volume": 0}
+        prosody["speed"] = max(0.5, min(2.0, float(speed)))
+    if volume is not None:
+        prosody["volume"] = max(-12.0, min(12.0, float(volume)))
+    elif speed is not None:
+        prosody["volume"] = 0
+    if prosody:
+        payload_obj["prosody"] = prosody
     if temperature is not None:
         payload_obj["temperature"] = float(temperature)
     payload = json.dumps(payload_obj).encode("utf-8")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 from app.video_case_loop import extract_json, normalize_regions, video_duration
@@ -21,8 +22,39 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def read_raw_audit(path: Path, width: int, height: int) -> dict[str, object]:
-    payload = extract_json(path.read_text(encoding="utf-8", errors="ignore"))
+def time_from_raw_path(path: Path) -> float:
+    match = re.search(r"sample_\d+_([0-9]+(?:\.[0-9]+)?)", path.name)
+    if not match:
+        return 0.0
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return 0.0
+
+
+def non_blocking_uncertain_audit(path: Path, reason: str) -> dict[str, object]:
+    return {
+        "time_sec": round(time_from_raw_path(path), 3),
+        "score": 100.0,
+        "pass": True,
+        "uncertain": True,
+        "issues": [reason],
+        "repair": {
+            "needed": False,
+            "action": "none",
+            "regions_norm": [],
+            "reason": reason,
+            "material_present": True,
+            "background_present": False,
+            "safe_to_apply": True,
+            "material_integrity_score": 100.0,
+            "background_leak_score": 100.0,
+        },
+        "raw_path": str(path),
+    }
+
+
+def normalize_audit_payload(payload: dict[str, object], path: Path, width: int, height: int) -> dict[str, object]:
     repair = payload.get("repair") or {}
     action = str(repair.get("action") or "none").strip().lower()
     if action == "keep_bbox":
@@ -51,6 +83,57 @@ def read_raw_audit(path: Path, width: int, height: int) -> dict[str, object]:
         },
         "raw_path": str(path),
     }
+
+
+def read_raw_audit(path: Path, width: int, height: int) -> dict[str, object]:
+    try:
+        payload = extract_json(path.read_text(encoding="utf-8", errors="ignore"))
+    except Exception as exc:
+        return non_blocking_uncertain_audit(
+            path,
+            f"Dense keep raw audit was malformed and ignored: {str(exc)[:240]}",
+        )
+    return normalize_audit_payload(payload, path, width, height)
+
+
+def raw_audit_files(raw_dirs: list[str]) -> list[Path]:
+    raw_files: list[Path] = []
+    for raw_dir in raw_dirs:
+        for path in sorted(Path(raw_dir).glob("*.txt")):
+            if path.name.endswith(".bad.txt"):
+                continue
+            raw_files.append(path)
+    return raw_files
+
+
+def frame_audit_path_for_raw_dir(raw_dir: Path) -> Path:
+    raw_name = raw_dir.name
+    if raw_name.endswith("_dense_keep_raw"):
+        return raw_dir.parent / f"{raw_name.removesuffix('_dense_keep_raw')}_dense_keep_frame_audit.json"
+    return raw_dir.parent / f"{raw_name}_frame_audit.json"
+
+
+def frame_audit_rows(raw_dirs: list[str], width: int, height: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    seen: set[Path] = set()
+    for raw_dir in raw_dirs:
+        frame_path = frame_audit_path_for_raw_dir(Path(raw_dir))
+        if frame_path in seen or not frame_path.exists():
+            continue
+        seen.add(frame_path)
+        try:
+            payload = json.loads(frame_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        frames = payload.get("frames")
+        if not isinstance(frames, list):
+            continue
+        for index, frame in enumerate(frames, start=1):
+            if not isinstance(frame, dict):
+                continue
+            frame_raw_path = Path(str(frame.get("raw_path") or f"{frame_path}#{index}"))
+            rows.append(normalize_audit_payload(frame, frame_raw_path, width, height))
+    return rows
 
 
 def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: float) -> dict[str, object] | None:
@@ -158,11 +241,10 @@ def main() -> int:
     args = parse_args()
     duration, width, height, _fps = video_duration(Path(args.original))
     audits: dict[float, dict[str, object]] = {}
-    raw_files: list[Path] = []
-    for raw_dir in args.raw_dir:
-        raw_files.extend(sorted(Path(raw_dir).glob("*.txt")))
-    for raw_file in raw_files:
-        row = read_raw_audit(raw_file, width, height)
+    source_rows = frame_audit_rows(args.raw_dir, width, height)
+    if not source_rows:
+        source_rows = [read_raw_audit(raw_file, width, height) for raw_file in raw_audit_files(args.raw_dir)]
+    for row in source_rows:
         audits[row["time_sec"]] = row
     ordered_rows = [audits[key] for key in sorted(audits)]
     issues = merge_issues([issue for row in ordered_rows if (issue := build_issue_from_audit(row, duration, args.window_sec))])

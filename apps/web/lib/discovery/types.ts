@@ -172,6 +172,7 @@ export type RenderedScriptMetadata = {
   };
   captionPreset?: string;
   characterPreset?: string;
+  voiceVariation?: string;
   brollStyle?: string;
 };
 
@@ -294,6 +295,7 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
         };
         captionPreset?: string;
         characterPreset?: string;
+        voiceVariation?: string;
         brollStyle?: string;
       }>
     >
