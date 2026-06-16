@@ -18,6 +18,7 @@ import {
   writeProductionWorkerHeartbeat,
 } from "@/lib/productionWorkerHeartbeat";
 import type { CompanyId } from "@/config/brand";
+import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 type QueueEntryDto = {
   candidate: {
@@ -166,6 +167,7 @@ type RenderDonePayload = {
       url?: string;
     }>;
   };
+  neuralVirality?: NeuralViralityReport;
   videoFilename?: string;
   keyword?: string;
 };
@@ -564,6 +566,19 @@ function isBlockingRenderFrameQa(renderFrameQa: RenderDonePayload["renderFrameQa
       /\b(tiny|irrelevant)\b.{0,30}\bb-?roll\b/i.test(issueText));
 }
 
+function neuralViralityQualityNote(report: NeuralViralityReport | undefined): string {
+  if (!report || report.status !== "completed" || typeof report.score !== "number") {
+    return "";
+  }
+  if (report.viralCandidate === false || report.score < report.threshold) {
+    const topRecommendation = report.recommendations[0]
+      ? ` ${report.recommendations[0]}`
+      : "";
+    return `Neural virality warning: score ${Math.round(report.score)}/${Math.round(report.threshold)} (${report.viralBand}, backend=${report.backend}).${topRecommendation}`;
+  }
+  return "";
+}
+
 function classifyRenderFailure(message: string): {
   recoverable: boolean;
   reason: string;
@@ -619,6 +634,7 @@ function qualityNotes(generatePayload: GeneratePayload, renderPayload: RenderDon
     isBlockingRenderFrameQa(renderPayload.renderFrameQa)
       ? `Render frame QA warning: score ${renderPayload.renderFrameQa?.qaScore ?? "unknown"}${renderPayload.renderFrameQa?.issues.length ? ` (${renderPayload.renderFrameQa.issues.slice(0, 2).join(" ")})` : ""}`
       : "",
+    neuralViralityQualityNote(renderPayload.neuralVirality),
     captionCoverage && (captionCoverage.coveragePercent < 99 || captionCoverage.emptyCaptionSegments > 0)
       ? `Caption coverage warning: ${captionCoverage.coveragePercent}% coverage, ${captionCoverage.gapFrames} gap frames`
       : "",
@@ -967,6 +983,7 @@ async function patchRenderedDecision(params: {
         renderWarnings: params.renderPayload.warnings ?? [],
         posterUrl: params.renderPayload.posterUrl,
         renderFrameQa: params.renderPayload.renderFrameQa,
+        neuralVirality: params.renderPayload.neuralVirality,
         keyword: params.renderPayload.keyword ?? params.variant.keyword,
         scriptScore: params.variant.scriptQualityReport?.score,
         scriptIssues: params.variant.scriptQualityReport?.issues,

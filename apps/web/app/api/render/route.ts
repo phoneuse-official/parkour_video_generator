@@ -7,6 +7,10 @@ import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import {
+  scoreRenderedVideoNeuralVirality,
+  type NeuralViralityReport,
+} from "@/lib/_node/neuralVirality";
 import { openaiVisionStructuredOutput } from "@/lib/openai";
 import { repairFrameCaptionTimelines } from "@/lib/toFrameSegments";
 import {
@@ -862,19 +866,49 @@ export async function POST(req: Request) {
           variantId,
           durationSec,
         });
-        const warnings =
-          typeof fps === "number" && fps < MIN_ACCEPTABLE_RENDER_FPS
-            ? [
-                {
-                  code: "render_fps_warning",
-                  message: `Rendered at ${fps.toFixed(2)}fps; expected 30fps.`,
-                },
-              ]
-            : [];
+        const warnings: Array<{ code: string; message: string }> = [];
+        if (typeof fps === "number" && fps < MIN_ACCEPTABLE_RENDER_FPS) {
+          warnings.push({
+            code: "render_fps_warning",
+            message: `Rendered at ${fps.toFixed(2)}fps; expected 30fps.`,
+          });
+        }
         if (frameQa.qa.qaScore < 70) {
           warnings.push({
             code: "render_frame_qa_warning",
             message: `Render frame QA score ${frameQa.qa.qaScore}: ${frameQa.qa.issues.slice(0, 2).join(" ") || frameQa.qa.notes}`,
+          });
+        }
+        let neuralVirality: NeuralViralityReport | undefined;
+        send("progress", { progress: 0.985, stage: "neural scoring" });
+        try {
+          neuralVirality = await scoreRenderedVideoNeuralVirality({
+            videoPath: outputPath,
+            script: typeof body.script === "string" ? body.script : "",
+            metadata: {
+              renderId: variantId,
+              companyId: company.id,
+              variantId,
+              renderScope,
+              durationSec,
+              title: typeof body.title === "string" ? body.title : undefined,
+              sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
+            },
+          });
+          if (
+            neuralVirality?.status === "completed" &&
+            neuralVirality.viralCandidate === false
+          ) {
+            warnings.push({
+              code: "neural_virality_warning",
+              message: `Neural virality score ${neuralVirality.score ?? "unknown"} (${neuralVirality.viralBand}); below viral-ready threshold ${neuralVirality.threshold}.`,
+            });
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          warnings.push({
+            code: "neural_virality_failed",
+            message: `Neural virality scoring failed: ${message}`,
           });
         }
         if (renderScope === "production") {
@@ -904,6 +938,7 @@ export async function POST(req: Request) {
           warnings,
           posterUrl: frameQa.posterUrl,
           renderFrameQa: frameQa.qa,
+          neuralVirality,
           renderScope,
           visualStyle: inputProps.visualStyle,
           postTextUrl: `/api/render/file?companyId=${encodeURIComponent(

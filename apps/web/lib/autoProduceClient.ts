@@ -13,6 +13,7 @@ import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
+import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import type { CompanyId } from "@/config/brand";
 
 export type AutoProduceMode = "fast" | "quality";
@@ -50,6 +51,7 @@ type RenderDonePayload = {
       url?: string;
     }>;
   };
+  neuralVirality?: NeuralViralityReport;
   videoFilename?: string;
   keyword?: string;
 };
@@ -217,6 +219,7 @@ export type AutoProduceResult = {
     renderWarnings?: RenderWarning[];
     posterUrl?: string;
     renderFrameQa?: RenderDonePayload["renderFrameQa"];
+    neuralVirality?: NeuralViralityReport;
     keyword?: string;
     scriptScore?: number;
     scriptIssues?: string[];
@@ -674,6 +677,19 @@ function isBlockingRenderFrameQa(renderFrameQa: RenderDonePayload["renderFrameQa
   return renderFrameQa.qaScore < 65 &&
     (/\b(caption|captions)\b.{0,40}\bb-?roll\b/i.test(issueText) ||
       /\b(tiny|irrelevant)\b.{0,30}\bb-?roll\b/i.test(issueText));
+}
+
+function neuralViralityQualityNote(report: NeuralViralityReport | undefined): string {
+  if (!report || report.status !== "completed" || typeof report.score !== "number") {
+    return "";
+  }
+  if (report.viralCandidate === false || report.score < report.threshold) {
+    const topRecommendation = report.recommendations[0]
+      ? ` ${report.recommendations[0]}`
+      : "";
+    return `Neural virality warning: score ${Math.round(report.score)}/${Math.round(report.threshold)} (${report.viralBand}, backend=${report.backend}).${topRecommendation}`;
+  }
+  return "";
 }
 
 const TOPIC_STOPWORDS = new Set([
@@ -1867,6 +1883,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         isBlockingRenderFrameQa(lastRenderPayload.renderFrameQa)
           ? `Render frame QA warning: score ${lastRenderPayload.renderFrameQa?.qaScore ?? "unknown"}${lastRenderPayload.renderFrameQa?.issues.length ? ` (${lastRenderPayload.renderFrameQa.issues.slice(0, 2).join(" ")})` : ""}`
           : "",
+        neuralViralityQualityNote(lastRenderPayload.neuralVirality),
         captionCoverage && (
           captionCoverage.coveragePercent < 100 ||
           captionCoverage.gapFrames > 0 ||
@@ -1924,6 +1941,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             renderWarnings,
             posterUrl: lastRenderPayload.posterUrl,
             renderFrameQa: lastRenderPayload.renderFrameQa,
+            neuralVirality: lastRenderPayload.neuralVirality,
             keyword: resolvedKeyword,
             scriptScore: variant.scriptQualityReport?.score,
             scriptIssues: variant.scriptQualityReport?.issues,
@@ -1986,6 +2004,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         renderWarnings,
         posterUrl: lastRenderPayload.posterUrl,
         renderFrameQa: lastRenderPayload.renderFrameQa,
+        neuralVirality: lastRenderPayload.neuralVirality,
         keyword: resolvedKeyword,
         scriptScore: variant.scriptQualityReport?.score,
         scriptIssues: variant.scriptQualityReport?.issues,

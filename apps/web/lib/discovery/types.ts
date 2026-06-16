@@ -1,4 +1,5 @@
 import type { CompanyId } from "@/config/brand";
+import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 export type DiscoveryPlatform = "reddit" | "x" | "linkedin" | "web";
 export type DiscoveryProviderName = DiscoveryPlatform;
@@ -121,6 +122,7 @@ export type RenderedQualityMetadata = {
       url?: string;
     }>;
   };
+  neuralVirality?: NeuralViralityReport;
 };
 
 export type RenderedScriptMetadata = {
@@ -247,6 +249,7 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
             url?: string;
           }>;
         };
+        neuralVirality?: NeuralViralityReport;
         keyword?: string;
         scriptScore?: number;
         scriptIssues?: string[];

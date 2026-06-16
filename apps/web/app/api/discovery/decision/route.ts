@@ -6,6 +6,7 @@ import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { registerRenderedKeyword } from "@/lib/keywordRegistry";
 import { isSafeVariantId } from "@/lib/variant";
 import type { QueueStatus } from "@/lib/discovery/types";
+import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,32 @@ function isDecision(value: unknown): value is Exclude<QueueStatus, "new" | "expi
     value === "rendered" ||
     value === "published" ||
     value === "rejected"
+  );
+}
+
+function isNeuralViralityReport(value: unknown): value is NeuralViralityReport {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const report = value as Partial<NeuralViralityReport>;
+  return (
+    typeof report.id === "string" &&
+    typeof report.generatedAt === "string" &&
+    typeof report.ok === "boolean" &&
+    typeof report.status === "string" &&
+    typeof report.backend === "string" &&
+    typeof report.modelId === "string" &&
+    (typeof report.score === "number" || report.score === null) &&
+    typeof report.threshold === "number" &&
+    typeof report.viralBand === "string" &&
+    (typeof report.viralCandidate === "boolean" || report.viralCandidate === null) &&
+    typeof report.confidence === "number" &&
+    typeof report.components === "object" &&
+    report.components !== null &&
+    typeof report.signals === "object" &&
+    report.signals !== null &&
+    Array.isArray(report.recommendations) &&
+    Array.isArray(report.limitations)
   );
 }
 
@@ -44,6 +71,7 @@ export async function PATCH(req: Request) {
     renderWarnings?: unknown;
     posterUrl?: unknown;
     renderFrameQa?: unknown;
+    neuralVirality?: unknown;
     keyword?: unknown;
     scriptScore?: unknown;
     scriptIssues?: unknown;
@@ -215,6 +243,9 @@ export async function PATCH(req: Request) {
                             : undefined,
                       }
                     : undefined,
+                neuralVirality: isNeuralViralityReport(body.neuralVirality)
+                  ? body.neuralVirality
+                  : undefined,
                 keyword: typeof body.keyword === "string" ? body.keyword : undefined,
                 scriptScore:
                   typeof body.scriptScore === "number" ? body.scriptScore : undefined,

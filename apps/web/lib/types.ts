@@ -2,6 +2,7 @@
 
 import type { CompanyId } from "@/config/brand";
 import type { BridgePlan } from "@/lib/discovery/types";
+export type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";

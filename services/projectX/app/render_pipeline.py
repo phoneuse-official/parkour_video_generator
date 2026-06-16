@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from .fish_audio import synthesize_preview
 
 log = logging.getLogger("projectX.render")
 from .media_plan import _safe_media_asset_path, build_media_plan
+from .neural_virality import neural_scoring_enabled, score_video_neural_virality
 from .sfx import SfxError, mix_sfx_with_dialogue
 
 
@@ -105,6 +107,41 @@ def _ffprobe_duration(path: Path) -> float:
         return float((completed.stdout or "0").strip())
     except ValueError:
         return 0.0
+
+
+def _script_text_from_plan(plan: dict[str, Any]) -> str:
+    lines: list[str] = []
+    for scene in list((plan or {}).get("scenes") or []):
+        if not isinstance(scene, dict):
+            continue
+        line = str(scene.get("line") or scene.get("text") or "").strip()
+        if not line:
+            continue
+        speaker = str(scene.get("speaker") or "").strip()
+        lines.append(f"{speaker}: {line}" if speaker else line)
+    return "\n".join(lines)
+
+
+def _failed_neural_report(render_id: str, output_path: Path, error: Exception) -> dict[str, Any]:
+    return {
+        "id": render_id,
+        "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "ok": False,
+        "status": "failed",
+        "backend": "unavailable",
+        "modelId": "",
+        "score": None,
+        "threshold": float(os.getenv("NEURAL_VIRALITY_THRESHOLD", "78") or 78),
+        "viralBand": "unknown",
+        "viralCandidate": None,
+        "confidence": 0.0,
+        "components": {},
+        "signals": {},
+        "timeline": [],
+        "recommendations": [],
+        "limitations": [f"Neural virality scoring failed: {error}"],
+        "source": {"videoPath": str(output_path)},
+    }
 
 
 def _ensure_background_video(
@@ -1622,6 +1659,25 @@ def render_mvp_video(
     voice_meta_path.write_text(json.dumps({"scenes": scene_voice_meta}, ensure_ascii=False, indent=2), encoding="utf-8")
     media_plan_path = PLANS_DIR / f"{render_id}_media_plan.json"
     media_plan_path.write_text(json.dumps(media_plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    neural_virality: dict[str, Any] | None = None
+    if neural_scoring_enabled():
+        try:
+            neural_virality = score_video_neural_virality(
+                output_path,
+                script=_script_text_from_plan(plan),
+                plan=plan,
+                metadata={
+                    "renderId": render_id,
+                    "projectMode": "ad" if soft_ad_mode else "growth",
+                    "durationSec": total_duration,
+                    "subtitleTemplateId": effective_subtitle_template_id,
+                    "subtitlePosition": effective_subtitle_position,
+                    "variantIndex": variant_index if variant_index > 0 else None,
+                },
+            )
+        except Exception as exc:
+            log.warning("neural virality scoring failed for %s: %s", render_id, exc)
+            neural_virality = _failed_neural_report(render_id, output_path, exc)
     return {
         "renderId": render_id,
         "outputPath": str(output_path),
@@ -1633,6 +1689,7 @@ def render_mvp_video(
         "variantIndex": variant_index if variant_index > 0 else None,
         "subtitleTemplateId": effective_subtitle_template_id,
         "subtitlePosition": effective_subtitle_position,
+        "neuralVirality": neural_virality,
         "characterLayout": {
             "stewie": stewie_layout,
             "peter": peter_layout,

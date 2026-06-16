@@ -9,6 +9,8 @@ node_modules
 *.tsbuildinfo
 test-results
 playwright-report
+.local/
+output/
 *.pyc
 __pycache__
 public/generated

@@ -47,6 +47,7 @@ from .config import (
     SEARCH_MODES,
     SEARCH_PROVIDERS,
     SFX_PROVIDER_HINTS,
+    ROOT_DIR,
     STATIC_DIR,
     STYLE_OPTIONS,
     SUB2API_GEMINI_TEXT_MODEL,
@@ -78,6 +79,7 @@ from .vectorengine_client import chat_completion as vector_chat_completion
 from .script_critic import annotate_plan_with_viral_metadata, parse_director_script
 from .viral_intelligence import build_viral_strategy_prompt
 from .visual_director import VisualDirectorError, run_visual_director
+from .neural_virality import score_video_neural_virality
 
 SCRIPT_EXAMPLES_DIR = RUNTIME_DIR / "script_examples"
 AUTO_SOURCE_JOBS_DIR = RUNTIME_DIR / "auto_source_jobs"
@@ -825,6 +827,13 @@ class RenderRequest(BaseModel):
     soundEffectsEnabled: bool = True
 
 
+class NeuralScoreRequest(BaseModel):
+    videoPath: str
+    script: str = ""
+    plan: dict[str, Any] | None = None
+    metadata: dict[str, Any] = {}
+
+
 class BatchTaskVariantsRequest(BaseModel):
     count: int = 3
     subtitleTemplateId: str = ""
@@ -1366,6 +1375,12 @@ def _render_job_worker() -> None:
                             "scriptInputMode": getattr(request_payload, "scriptInputMode", "topic"),
                             "subtitleTemplateId": result.get("subtitleTemplateId", request_payload.subtitleTemplateId),
                             "subtitlePosition": result.get("subtitlePosition", request_payload.subtitlePosition),
+                            "neuralViralScore": (result.get("neuralVirality") or {}).get("score")
+                            if isinstance(result.get("neuralVirality"), dict)
+                            else None,
+                            "neuralViralCandidate": (result.get("neuralVirality") or {}).get("viralCandidate")
+                            if isinstance(result.get("neuralVirality"), dict)
+                            else None,
                             "styleId": (request_payload.plan or {}).get("styleId", ""),
                             "durationId": (request_payload.plan or {}).get("durationId", ""),
                             "createdAt": next_job.get("createdAt", 0),
@@ -2363,6 +2378,28 @@ def audio_plan(request: RenderRequest) -> dict[str, Any]:
     return {"ok": True, "audioPlan": build_audio_plan(request.plan)}
 
 
+@app.post("/api/neural/score")
+def neural_score(request: NeuralScoreRequest) -> dict[str, Any]:
+    video_path = Path(request.videoPath).expanduser()
+    if not video_path.is_absolute():
+        video_path = (ROOT_DIR / video_path).resolve()
+    suffix = video_path.suffix.lower()
+    if suffix not in {".mp4", ".mov", ".m4v", ".webm"}:
+        raise HTTPException(status_code=400, detail="videoPath must point to a local video file.")
+    if not video_path.exists() or not video_path.is_file():
+        raise HTTPException(status_code=404, detail="Video file not found.")
+    try:
+        report = score_video_neural_virality(
+            video_path,
+            script=request.script,
+            plan=request.plan,
+            metadata=request.metadata,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return {"ok": True, "neuralVirality": report}
+
+
 @app.post("/api/render/mvp")
 def render_mvp(request: RenderRequest) -> dict[str, Any]:
     guard_error = _weak_render_guard(request)
@@ -2403,6 +2440,12 @@ def render_mvp(request: RenderRequest) -> dict[str, Any]:
                 "scriptInputMode": request.scriptInputMode,
                 "subtitleTemplateId": result.get("subtitleTemplateId", request.subtitleTemplateId),
                 "subtitlePosition": result.get("subtitlePosition", request.subtitlePosition),
+                "neuralViralScore": (result.get("neuralVirality") or {}).get("score")
+                if isinstance(result.get("neuralVirality"), dict)
+                else None,
+                "neuralViralCandidate": (result.get("neuralVirality") or {}).get("viralCandidate")
+                if isinstance(result.get("neuralVirality"), dict)
+                else None,
                 "styleId": (request.plan or {}).get("styleId", ""),
                 "durationId": (request.plan or {}).get("durationId", ""),
                 "completedAt": time.time(),
