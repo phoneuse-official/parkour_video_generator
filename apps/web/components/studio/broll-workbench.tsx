@@ -225,7 +225,11 @@ export function BrollWorkbench({
               ))}
             </div>
             <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+              <label htmlFor="studio-candidate-query" className="sr-only">
+                Candidate search query
+              </label>
               <input
+                id="studio-candidate-query"
                 value={candidateQuery}
                 onChange={(event) => onCandidateQueryChange(event.target.value)}
                 className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"

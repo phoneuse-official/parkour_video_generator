@@ -63,10 +63,14 @@ export function StudioSourceStep({
           </p>
         )}
 
-        <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+        <label
+          htmlFor="studio-company"
+          className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+        >
           Company
         </label>
         <select
+          id="studio-company"
           className="mb-4 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
           value={activeCompany.id}
           onChange={(event) => onSelectCompany(event.target.value as CompanyId)}
@@ -133,10 +137,14 @@ export function StudioSourceStep({
         <h2 className="text-xl font-semibold">Material checkpoint</h2>
         <div className="mt-4 grid gap-3 text-sm">
           <div className="rounded-lg border border-border bg-background p-3">
-            <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            <label
+              htmlFor="studio-material-script"
+              className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground"
+            >
               Script or idea
-            </div>
+            </label>
             <textarea
+              id="studio-material-script"
               className="mt-2 h-56 w-full resize-none rounded-lg border border-border bg-card p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500"
               value={script}
               onChange={(event) => onScriptChange(event.target.value)}
