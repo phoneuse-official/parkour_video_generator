@@ -3,7 +3,12 @@
 import { useCallback, useMemo, useState } from "react";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { bestReadyCandidate } from "./studio-broll-selection";
-import { isBrollPlanStale, mergeCandidates } from "./studio-utils";
+import {
+  isBrollPlanStale,
+  markFailedBrollCandidatesFromPreflight,
+  mergeCandidates,
+  type StudioBrollPreflightIssue,
+} from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type UseStudioBrollOptions = {
@@ -222,6 +227,18 @@ export function useStudioBroll({
     onSelectionChanged();
   }, [onSelectionChanged]);
 
+  const markCandidatesPreflightFailed = useCallback((issues: StudioBrollPreflightIssue[]) => {
+    if (issues.length === 0) {
+      return;
+    }
+    setVisualSlots((current) => markFailedBrollCandidatesFromPreflight(current, issues));
+    setBrollStatus({
+      kind: "error",
+      message: "B-roll preflight blocked one or more selected assets. Pick another candidate or search again.",
+    });
+    onSelectionChanged();
+  }, [onSelectionChanged]);
+
   return {
     activeSlot,
     autoPickBestCandidates,
@@ -235,6 +252,7 @@ export function useStudioBroll({
     resetBrollWorkbench,
     searchCandidatesForSlot,
     markCandidatePreviewFailed,
+    markCandidatesPreflightFailed,
     selectCandidate,
     selectSlot,
     setCandidateMode,

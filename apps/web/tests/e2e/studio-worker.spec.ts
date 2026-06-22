@@ -63,3 +63,119 @@ test("studio blocks B-roll candidates whose previews fail to load", async ({ pag
   await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
   await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
 });
+
+test("studio marks selected B-roll failed when media preflight rejects it", async ({ page }) => {
+  const mockGenerateResponse = {
+    fps: 30,
+    companyId: "interviewcoder",
+    companyAssetFolder: "interviewcoder",
+    background: null,
+    segments: [
+      {
+        id: "seg-000",
+        lineNumber: 1,
+        text: "Anthropic pays senior AI engineers 60 percent more.",
+        speaker: "stewie",
+        speakerSource: "manual",
+        highlightPhrases: [],
+        highlightSource: "none",
+        audioUrl: "/generated/audio/test.mp3",
+        durationSec: 1,
+        broll: null,
+        words: [{ text: "Anthropic", start: 0, end: 1 }],
+      },
+    ],
+    qualityReport: {
+      brollSkipped: [],
+      ttsNormalizations: [],
+      captionWarnings: [],
+    },
+  };
+
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "Anthropic pays senior AI engineers 60 percent more.",
+            intent: "Show concrete proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "Anthropic senior AI engineer salary proof",
+            selectedCandidateId: "bad-preflight-proof",
+            confirmed: true,
+            candidates: [
+              {
+                id: "bad-preflight-proof",
+                type: "proof",
+                title: "Anthropic salary proof image",
+                url: "/generated/broll/preflight-bad.png",
+                sourceUrl: "https://example.com/anthropic-salary",
+                evidenceText: "Anthropic senior AI engineer salary proof.",
+                relevanceScore: 96,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/preflight-bad.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+  await page.route("**/api/studio/broll/preflight", async (route) => {
+    await route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: false,
+        checked: 1,
+        issues: [
+          {
+            lineNumber: 1,
+            url: "/generated/broll/preflight-bad.png",
+            title: "Anthropic salary proof image",
+            severity: "error",
+            message: "B-roll image file cannot be decoded by the local media decoder.",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/api/generate", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: `event: done\ndata: ${JSON.stringify(mockGenerateResponse)}\n\n`,
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+
+  await page.getByRole("button", { name: /Build quality previews/i }).click();
+  await expect(page.getByText(/B-roll image file cannot be decoded/i)).toBeVisible();
+
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText("preview failed").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
+});

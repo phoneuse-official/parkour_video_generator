@@ -128,6 +128,7 @@ export default function StudioPage() {
     visualSlots,
     autoPickBestCandidates,
     markCandidatePreviewFailed,
+    markCandidatesPreflightFailed,
     planBrollSlots,
     resetBrollWorkbench,
     searchCandidatesForSlot,
@@ -160,6 +161,7 @@ export default function StudioPage() {
     startPreviewGeneration,
   } = useStudioVariants({
     fallbackScript: SAMPLE_SCRIPT,
+    onBrollPreflightFailed: markCandidatesPreflightFailed,
     selectedCompanyId,
     visualSlots,
   });

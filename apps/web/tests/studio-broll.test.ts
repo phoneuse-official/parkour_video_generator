@@ -344,6 +344,51 @@ describe("Studio B-roll workflow APIs", () => {
     assert.deepEqual(payload, []);
   });
 
+  it("marks selected B-roll failed when media preflight rejects it", async () => {
+    const { markFailedBrollCandidatesFromPreflight } = await import("../components/studio/studio-utils");
+    const slots: StudioVisualSlot[] = [
+      {
+        id: "slot-1",
+        lineNumber: 1,
+        speaker: "stewie",
+        scriptText: "Anthropic salary proof.",
+        intent: "Show proof.",
+        timingHint: "proof",
+        preferredTypes: ["proof"],
+        query: "Anthropic salary proof",
+        selectedCandidateId: "candidate-1",
+        confirmed: true,
+        candidates: [
+          {
+            id: "candidate-1",
+            type: "proof",
+            title: "Anthropic salary proof image",
+            url: "/generated/broll/bad.png",
+            relevanceScore: 96,
+            aiGenerated: false,
+            provider: "proof",
+            mediaType: "image",
+            status: "ready",
+          },
+        ],
+      },
+    ];
+
+    const next = markFailedBrollCandidatesFromPreflight(slots, [
+      {
+        lineNumber: 1,
+        url: "/generated/broll/bad.png",
+        title: "Anthropic salary proof image",
+        message: "B-roll image file cannot be decoded by the local media decoder.",
+      },
+    ]);
+
+    assert.equal(next[0]?.confirmed, false);
+    assert.equal(next[0]?.selectedCandidateId, undefined);
+    assert.equal(next[0]?.candidates[0]?.status, "failed");
+    assert.match(next[0]?.candidates[0]?.note ?? "", /Preflight failed/i);
+  });
+
   it("marks planned B-roll stale when the script changes after planning", async () => {
     const { isBrollPlanStale } = await import("../components/studio/studio-utils");
 

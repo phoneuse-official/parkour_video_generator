@@ -24,6 +24,7 @@ import {
   selectedBrollPayload,
   clearVariantRemixErrorState,
   setVariantRemixErrorState,
+  type StudioBrollPreflightIssue,
   studioPreviewBrollError,
   updateVariantCardAtIndex,
   variantToRenderMetadata,
@@ -34,6 +35,7 @@ type StudioMediaPreflightResponse = {
   checked?: number;
   issues?: Array<{
     lineNumber: number;
+    url?: string;
     title?: string;
     message: string;
   }>;
@@ -44,6 +46,7 @@ type UseStudioVariantsOptions = {
   fallbackScript: string;
   selectedCompanyId: CompanyId;
   visualSlots: StudioVisualSlot[];
+  onBrollPreflightFailed?: (issues: StudioBrollPreflightIssue[]) => void;
 };
 
 async function assertRenderedVideoReady(companyId: CompanyId, variantId: string) {
@@ -60,6 +63,7 @@ async function assertRenderedVideoReady(companyId: CompanyId, variantId: string)
 
 export function useStudioVariants({
   fallbackScript,
+  onBrollPreflightFailed,
   selectedCompanyId,
   visualSlots,
 }: UseStudioVariantsOptions) {
@@ -151,6 +155,7 @@ export function useStudioVariants({
           });
           const preflightJson = (await preflightResponse.json().catch(() => ({}))) as StudioMediaPreflightResponse;
           if (!preflightResponse.ok || preflightJson.ok === false) {
+            onBrollPreflightFailed?.(preflightJson.issues ?? []);
             const detail = preflightJson.issues?.slice(0, 3).map((issue) =>
               `Line ${issue.lineNumber}${issue.title ? ` (${issue.title})` : ""}: ${issue.message}`,
             ).join(" ");
@@ -213,7 +218,7 @@ export function useStudioVariants({
         setActivePreviewVariantId(null);
       }
     },
-    [activePreviewVariantId, selectedCompanyId, visualSlots],
+    [activePreviewVariantId, onBrollPreflightFailed, selectedCompanyId, visualSlots],
   );
 
   const startPreviewGeneration = useCallback(

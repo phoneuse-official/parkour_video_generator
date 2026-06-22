@@ -212,6 +212,13 @@ export type StudioBrollReadiness = {
   missingLineNumbers: number[];
 };
 
+export type StudioBrollPreflightIssue = {
+  lineNumber: number;
+  url?: string;
+  title?: string;
+  message: string;
+};
+
 function compactLineList(lineNumbers: number[]): string {
   const visible = lineNumbers.slice(0, 5).join(", ");
   const remaining = lineNumbers.length - 5;
@@ -310,6 +317,53 @@ export function selectedBrollPayload(slots: StudioVisualSlot[]) {
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
+}
+
+export function markFailedBrollCandidatesFromPreflight(
+  slots: StudioVisualSlot[],
+  issues: StudioBrollPreflightIssue[],
+): StudioVisualSlot[] {
+  if (issues.length === 0) {
+    return slots;
+  }
+
+  return slots.map((slot) => {
+    const slotIssues = issues.filter((issue) => issue.lineNumber === slot.lineNumber);
+    if (slotIssues.length === 0) {
+      return slot;
+    }
+
+    let selectedCandidateFailed = false;
+    const candidates = slot.candidates.map((candidate) => {
+      const issue = slotIssues.find((item) => {
+        if (item.url) {
+          return candidate.url === item.url;
+        }
+        if (item.title) {
+          return candidate.title === item.title;
+        }
+        return candidate.id === slot.selectedCandidateId;
+      });
+      if (!issue) {
+        return candidate;
+      }
+      if (candidate.id === slot.selectedCandidateId) {
+        selectedCandidateFailed = true;
+      }
+      return {
+        ...candidate,
+        status: "failed" as const,
+        note: `Preflight failed: ${issue.message}`,
+      };
+    });
+
+    return {
+      ...slot,
+      candidates,
+      confirmed: selectedCandidateFailed ? false : slot.confirmed,
+      selectedCandidateId: selectedCandidateFailed ? undefined : slot.selectedCandidateId,
+    };
+  });
 }
 
 export async function readSse<T>(
