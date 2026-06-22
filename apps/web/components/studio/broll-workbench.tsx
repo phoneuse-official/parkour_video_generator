@@ -1,0 +1,286 @@
+"use client";
+
+import { CheckCircle2, ExternalLink, RefreshCw, Search, WandSparkles } from "lucide-react";
+import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
+import { CandidatePreview } from "./candidate-preview";
+import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
+
+type BrollWorkbenchProps = {
+  activeSlot: StudioVisualSlot | null;
+  brollStatus: BrollWorkbenchStatus;
+  candidateMode: StudioCandidateMode;
+  candidateQuery: string;
+  confirmedSlotCount: number;
+  visualSlots: StudioVisualSlot[];
+  onAutoPickBestCandidates: () => void;
+  onCandidateModeChange: (mode: StudioCandidateMode) => void;
+  onCandidateQueryChange: (query: string) => void;
+  onConfirmSlot: (slotId: string) => void;
+  onSearchCandidatesForSlot: () => void;
+  onSelectCandidate: (slotId: string, candidateId: string) => void;
+  onSelectSlot: (slot: StudioVisualSlot) => void;
+};
+
+function statusClass(kind: BrollWorkbenchStatus["kind"]) {
+  if (kind === "error") return "border-red-500/30 bg-red-500/10 text-red-300";
+  if (kind === "loading") return "border-yellow-500/30 bg-yellow-500/10 text-yellow-200";
+  return "border-blue-500/30 bg-blue-500/10 text-blue-300";
+}
+
+function modeLabel(mode: StudioCandidateMode) {
+  if (mode === "ai_image") return "AI image";
+  if (mode === "ai_video") return "AI video";
+  return mode;
+}
+
+function candidateCanAttach(candidate: StudioVisualSlot["candidates"][number]) {
+  return !candidate.url.startsWith("card://") && (!candidate.status || candidate.status === "ready");
+}
+
+export function BrollWorkbench({
+  activeSlot,
+  brollStatus,
+  candidateMode,
+  candidateQuery,
+  confirmedSlotCount,
+  visualSlots,
+  onAutoPickBestCandidates,
+  onCandidateModeChange,
+  onCandidateQueryChange,
+  onConfirmSlot,
+  onSearchCandidatesForSlot,
+  onSelectCandidate,
+  onSelectSlot,
+}: BrollWorkbenchProps) {
+  return (
+    <section className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
+      <div className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-semibold">Visual Slots</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Choose proof, meme, or generated candidates before building the B-roll cut.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
+              {confirmedSlotCount}/{visualSlots.length} confirmed
+            </div>
+            <button
+              type="button"
+              onClick={onAutoPickBestCandidates}
+              disabled={visualSlots.length === 0}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <WandSparkles className="h-3.5 w-3.5" />
+              Auto attach best
+            </button>
+          </div>
+        </div>
+        {brollStatus.kind !== "idle" && (
+          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(brollStatus.kind)}`}>
+            {brollStatus.message}
+          </p>
+        )}
+        <div className="grid gap-3">
+          {visualSlots.map((slot) => {
+            const selected = slot.candidates.find((candidate) => candidate.id === slot.selectedCandidateId);
+            return (
+              <button
+                key={slot.id}
+                type="button"
+                onClick={() => onSelectSlot(slot)}
+                className={`rounded-lg border p-3 text-left transition ${
+                  activeSlot?.id === slot.id
+                    ? "border-blue-500 bg-blue-500/10"
+                    : "border-border bg-background hover:bg-muted"
+                }`}
+              >
+                <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
+                  {selected ? (
+                    <CandidatePreview candidate={selected} size="slot" />
+                  ) : (
+                    <div className="flex h-28 w-20 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                      no pick
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                          Line {slot.lineNumber} · {slot.timingHint}
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-foreground">{slot.scriptText}</p>
+                      </div>
+                      <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                        slot.confirmed && selected
+                          ? "bg-green-500/10 text-green-300"
+                          : "bg-muted text-muted-foreground"
+                      }`}>
+                        {slot.confirmed && selected ? "attached" : "needs pick"}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-muted-foreground">{slot.intent}</p>
+                    {selected && (
+                      <div className="mt-2 min-w-0">
+                        <div className="truncate text-xs font-semibold text-blue-300">
+                          {selected.title}
+                        </div>
+                        <div className="mt-1 text-[11px] text-muted-foreground">
+                          Score {Math.round(selected.relevanceScore)}
+                          {selected.memeScore ? ` · Meme ${Math.round(selected.memeScore)}` : ""}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+          {visualSlots.length === 0 && (
+            <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+              Plan B-roll slots after the script is ready.
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-4">
+          <h2 className="text-xl font-semibold">Candidate Search</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Proof reduces AI feel, memes carry reaction beats, AI assets fill gaps.
+          </p>
+        </div>
+        {activeSlot ? (
+          <>
+            <div className="mb-3 rounded-lg bg-background p-3 text-sm">
+              <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                Active line
+              </div>
+              <p className="mt-1 font-medium">{activeSlot.scriptText}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {(["proof", "meme", "ai_image", "ai_video"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onCandidateModeChange(mode)}
+                  className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                    candidateMode === mode
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-border hover:bg-muted"
+                  }`}
+                >
+                  {modeLabel(mode)}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+              <input
+                value={candidateQuery}
+                onChange={(event) => onCandidateQueryChange(event.target.value)}
+                className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                placeholder="Search candidates"
+              />
+              <button
+                type="button"
+                onClick={onSearchCandidatesForSlot}
+                disabled={brollStatus.kind === "loading"}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                {brollStatus.kind === "loading" ? <RefreshCw className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+                Search
+              </button>
+            </div>
+            <div className="mt-4 grid max-h-[760px] gap-4 overflow-auto pr-1">
+              {activeSlot.candidates.map((candidate) => {
+                const canAttach = candidateCanAttach(candidate);
+                return (
+                <div
+                  key={candidate.id}
+                  className={`rounded-lg border bg-background p-3 ${
+                    activeSlot.selectedCandidateId === candidate.id
+                      ? "border-blue-500 bg-blue-500/5"
+                      : "border-border"
+                  }`}
+                >
+                  <CandidatePreview candidate={candidate} size="review" />
+                  <div className="mt-3 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                        {candidate.type}
+                      </span>
+                      {candidate.aiGenerated && (
+                        <span className="rounded bg-purple-500/10 px-2 py-1 text-[11px] font-semibold text-purple-300">
+                          AI
+                        </span>
+                      )}
+                      {candidate.status === "provider_required" && (
+                        <span className="rounded bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300">
+                          provider hook
+                        </span>
+                      )}
+                      {activeSlot.selectedCandidateId === candidate.id && (
+                        <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+                          <CheckCircle2 className="h-3 w-3" />
+                          attached
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-2 line-clamp-2 text-sm font-semibold">{candidate.title}</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Score {Math.round(candidate.relevanceScore)}
+                      {candidate.memeScore ? ` · Meme ${Math.round(candidate.memeScore)}` : ""}
+                    </p>
+                    {candidate.note && (
+                      <p className="mt-1 text-xs leading-5 text-amber-200">{candidate.note}</p>
+                    )}
+                    {candidate.sourceUrl && (
+                      <a
+                        href={candidate.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:text-blue-200"
+                      >
+                        Source <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectCandidate(activeSlot.id, candidate.id)}
+                      disabled={!canAttach}
+                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {canAttach ? "Attach to line" : "Unavailable"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onConfirmSlot(activeSlot.id)}
+                      disabled={!canAttach || activeSlot.selectedCandidateId !== candidate.id}
+                      className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+                    >
+                      Confirm attached
+                    </button>
+                  </div>
+                </div>
+                );
+              })}
+              {activeSlot.candidates.length === 0 && (
+                <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+                  Search proof or memes for this line.
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+            Select a visual slot first.
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

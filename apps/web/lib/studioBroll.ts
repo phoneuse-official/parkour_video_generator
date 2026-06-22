@@ -1,0 +1,657 @@
+import "server-only";
+
+import { access, readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+import { claudeText } from "@/lib/_node/anthropicClient";
+import { generateImageWithOpenAI } from "@/lib/openai";
+import { searchBraveImages } from "@/lib/brave";
+import {
+  cacheToDisk,
+  fetchMedia,
+  mimeTypeToExtension,
+} from "@/lib/_node/mediaDownload";
+import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
+import { searchGiphyGifs } from "@/lib/giphy";
+import { searchKlipyGifs } from "@/lib/klipy";
+import { parseScript } from "@/lib/parseScript";
+import { searchSerpApiImages } from "@/lib/serpapi";
+import type { BrollMediaType } from "@/lib/types";
+import type {
+  StudioBrollCandidate,
+  StudioBrollCandidateType,
+  StudioVisualSlot,
+} from "@/lib/studioBrollTypes";
+
+type CandidateSearchMode = "proof" | "meme" | "ai_image" | "ai_video";
+type StudioBrollPlanSource = "claude" | "rules";
+type LlmTimingHint = StudioVisualSlot["timingHint"];
+type LlmPreferredType = StudioBrollCandidateType;
+
+type LlmSlotPlan = {
+  lineNumber?: number;
+  intent?: string;
+  timingHint?: string;
+  preferredTypes?: string[];
+  query?: string;
+};
+
+type LlmBrollPlanResponse = {
+  slots?: LlmSlotPlan[];
+};
+
+const REACTION_MANIFEST_PATH = path.join(process.cwd(), "public", "assets", "reactions", "manifest.json");
+const REACTION_ASSET_DIR = path.join(process.cwd(), "public", "assets", "reactions");
+const SAFE_GENERATED_KEY = /^[a-zA-Z0-9._-]+$/;
+const PROJECTX_API_BASE =
+  process.env.PROJECTX_API_BASE?.trim() ||
+  process.env.NEXT_PUBLIC_PROJECTX_API_BASE?.trim() ||
+  process.env.NEXT_PUBLIC_STUDIO_WORKER_BASE?.trim() ||
+  "http://localhost:8790";
+
+function hashValue(input: string): string {
+  return createHash("sha1").update(input).digest("hex");
+}
+
+function compact(value: string, maxLength = 120): string {
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength - 3).trimEnd()}...` : trimmed;
+}
+
+function parseJsonObject<T>(text: string): T | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidate = fenced?.[1] ?? text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    return null;
+  }
+  try {
+    return JSON.parse(candidate.slice(start, end + 1)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function keywordQuery(text: string): string {
+  return compact(
+    text
+      .replace(/\b(Peter|Stewie)\s*:/gi, "")
+      .replace(/[^\w\s$%.-]+/g, " ")
+      .replace(/\s+/g, " "),
+    100,
+  );
+}
+
+function timingHint(text: string, index: number): StudioVisualSlot["timingHint"] {
+  if (index === 0) return "opening";
+  if (/\b(comment|dm|discount|code|link|below)\b/i.test(text)) return "cta";
+  if (/\b(wait|what|bro|panic|freeze|cooked|shocked|confused|red flag|ghosted|rejected)\b/i.test(text)) return "meme";
+  if (/\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|leetcode|job board|official|source)\b/i.test(text)) return "proof";
+  return "explain";
+}
+
+function preferredTypesForHint(hint: StudioVisualSlot["timingHint"], text: string): StudioBrollCandidateType[] {
+  if (hint === "opening") return ["proof", "web_screenshot", "meme", "ai_image"];
+  if (hint === "proof") return ["proof", "web_screenshot", "uploaded", "ai_image"];
+  if (hint === "meme" || hint === "reaction") return ["meme", "ai_image"];
+  if (hint === "cta") return ["meme", "proof", "ai_image"];
+  if (/\b(video|motion|walkthrough|scroll|demo)\b/i.test(text)) return ["proof", "ai_video", "ai_image", "meme"];
+  return ["proof", "meme", "ai_image"];
+}
+
+export function planStudioVisualSlots(script: string): StudioVisualSlot[] {
+  const segments = parseScript(script);
+  return segments.map((segment, index) => {
+    const hint = timingHint(segment.text, index);
+    return {
+      id: `slot-${segment.id}`,
+      lineNumber: segment.lineNumber,
+      speaker: segment.manualSpeaker ?? (index % 2 === 0 ? "stewie" : "peter"),
+      scriptText: segment.text,
+      intent: hint === "proof"
+        ? "Show real source evidence or a concrete page connected to this claim."
+        : hint === "meme"
+          ? "Add a fast emotional meme beat that matches the reaction."
+          : hint === "opening"
+            ? "Open with a concrete high-retention visual."
+            : "Support the spoken line with a concrete visual.",
+      timingHint: hint,
+      preferredTypes: preferredTypesForHint(hint, segment.text),
+      query: keywordQuery(segment.text),
+      confirmed: false,
+      candidates: [],
+    };
+  });
+}
+
+function normalizeTimingHint(value: unknown, fallback: LlmTimingHint): LlmTimingHint {
+  return value === "opening" ||
+    value === "proof" ||
+    value === "meme" ||
+    value === "explain" ||
+    value === "reaction" ||
+    value === "cta"
+    ? value
+    : fallback;
+}
+
+function normalizePreferredTypes(value: unknown, fallback: StudioBrollCandidateType[]): StudioBrollCandidateType[] {
+  if (!Array.isArray(value)) {
+    return fallback;
+  }
+  const allowed = new Set<LlmPreferredType>([
+    "proof",
+    "meme",
+    "ai_image",
+    "ai_video",
+    "web_screenshot",
+    "uploaded",
+  ]);
+  const normalized = value.filter((item): item is LlmPreferredType =>
+    typeof item === "string" && allowed.has(item as LlmPreferredType),
+  );
+  return normalized.length > 0 ? Array.from(new Set(normalized)).slice(0, 4) : fallback;
+}
+
+function mergeLlmPlanWithRuleSlots(
+  ruleSlots: StudioVisualSlot[],
+  response: LlmBrollPlanResponse | null,
+): StudioVisualSlot[] | null {
+  if (!response?.slots || response.slots.length === 0) {
+    return null;
+  }
+  const byLine = new Map(
+    response.slots
+      .filter((slot) => typeof slot.lineNumber === "number")
+      .map((slot) => [slot.lineNumber!, slot]),
+  );
+  let appliedCount = 0;
+
+  const merged = ruleSlots.map((slot) => {
+    const planned = byLine.get(slot.lineNumber);
+    if (!planned) {
+      return slot;
+    }
+    appliedCount++;
+    const timing = normalizeTimingHint(planned.timingHint, slot.timingHint);
+    return {
+      ...slot,
+      intent: typeof planned.intent === "string" && planned.intent.trim()
+        ? compact(planned.intent, 180)
+        : slot.intent,
+      timingHint: timing,
+      preferredTypes: normalizePreferredTypes(planned.preferredTypes, preferredTypesForHint(timing, slot.scriptText)),
+      query: typeof planned.query === "string" && planned.query.trim()
+        ? compact(planned.query, 100)
+        : slot.query,
+    };
+  });
+
+  return appliedCount > 0 ? merged : null;
+}
+
+async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: StudioVisualSlot[]): Promise<StudioVisualSlot[] | null> {
+  if (!process.env.ANTHROPIC_API_KEY || ruleSlots.length === 0) {
+    return null;
+  }
+
+  const prompt = [
+    "You are a short-form video B-roll director for Minecraft parkour commentary videos.",
+    "Plan concrete B-roll for each spoken line. The video already has captions, so do not plan text cards as the main visual.",
+    "Prefer proof/screenshots for concrete claims, real tools, URLs, repos, job boards, posts, products, or source evidence.",
+    "Prefer meme/reaction clips for Peter disbelief, panic, confusion, or punchline beats.",
+    "Prefer AI image/video only when no real proof or meme source would be more credible.",
+    "Keep every query visual and searchable. Include named tools, platforms, companies, or objects when present.",
+    "Return JSON only with key slots. Each slot must include lineNumber, intent, timingHint, preferredTypes, query.",
+    "timingHint must be one of: opening, proof, meme, explain, reaction, cta.",
+    "preferredTypes items must be from: proof, web_screenshot, uploaded, meme, ai_image, ai_video.",
+    "Script lines:",
+    JSON.stringify(
+      ruleSlots.map((slot) => ({
+        lineNumber: slot.lineNumber,
+        speaker: slot.speaker,
+        text: slot.scriptText,
+        ruleTimingHint: slot.timingHint,
+        ruleQuery: slot.query,
+      })),
+      null,
+      2,
+    ),
+  ].join("\n\n");
+
+  const text = await claudeText({
+    prompt,
+    system: "You are a precise B-roll director. Return valid JSON only.",
+    maxTokens: Math.min(3600, Math.max(1400, ruleSlots.length * 260)),
+    temperature: 0.35,
+  });
+  return mergeLlmPlanWithRuleSlots(ruleSlots, parseJsonObject<LlmBrollPlanResponse>(text));
+}
+
+export async function planStudioVisualSlotsDirected(script: string): Promise<{
+  slots: StudioVisualSlot[];
+  source: StudioBrollPlanSource;
+}> {
+  const ruleSlots = planStudioVisualSlots(script);
+  try {
+    const claudeSlots = await planStudioVisualSlotsWithClaude(script, ruleSlots);
+    if (claudeSlots) {
+      return { slots: claudeSlots, source: "claude" };
+    }
+  } catch (error) {
+    console.warn(
+      "[studioBroll] Claude B-roll planner failed; using rule planner:",
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  return { slots: ruleSlots, source: "rules" };
+}
+
+async function cacheRemoteCandidate(params: {
+  url: string;
+  key: string;
+  maxBytes?: number;
+}): Promise<{ url: string; mimeType: string } | null> {
+  const media = await fetchMedia(params.url, {
+    maxBytes: params.maxBytes ?? 8_000_000,
+    accept: "image/*,video/mp4,*/*;q=0.8",
+  }).catch(() => null);
+  if (!media) return null;
+  const extension = mimeTypeToExtension(media.mimeType);
+  if (!extension || !SAFE_GENERATED_KEY.test(`${hashValue(params.key)}${extension}`)) {
+    return null;
+  }
+  const filename = `${hashValue(params.key)}${extension}`;
+  await cacheToDisk({
+    bytes: media.bytes,
+    dir: GENERATED_BROLL_DIR,
+    filename,
+  });
+  return {
+    url: generatedAssetUrl("broll", filename),
+    mimeType: media.mimeType,
+  };
+}
+
+function mediaTypeFromMime(mimeType: string): BrollMediaType {
+  if (mimeType === "video/mp4") return "video";
+  if (mimeType === "image/gif") return "gif";
+  return "image";
+}
+
+function candidateStatusCard(params: {
+  mode: "ai_image" | "ai_video";
+  query: string;
+  title: string;
+  lines: string[];
+  status: StudioBrollCandidate["status"];
+  note: string;
+}): StudioBrollCandidate[] {
+  return [{
+    id: `${params.mode}-${params.status}-${hashValue(`${params.query}:${params.note}`).slice(0, 8)}`,
+    type: params.mode,
+    title: params.title,
+    url: `card://${Buffer.from(JSON.stringify({
+      kind: "playbook_card",
+      eyebrow: params.mode === "ai_image" ? "AI IMAGE" : "AI VIDEO",
+      title: params.title,
+      lines: params.lines.map((line) => compact(line, 64)),
+    }), "utf8").toString("base64url")}`,
+    relevanceScore: 35,
+    aiGenerated: true,
+    provider: params.mode === "ai_image" ? "openai" : "gemini",
+    mediaType: "image",
+    status: params.status,
+    note: params.note,
+  }];
+}
+
+async function searchProofCandidates(query: string, sourceUrl?: string): Promise<StudioBrollCandidate[]> {
+  const searchQuery = `${query} screenshot proof source`.trim();
+  const candidates = [
+    ...(await searchSerpApiImages(searchQuery, 5).catch(() => [])),
+    ...(await searchBraveImages(searchQuery, 5).catch(() => [])),
+  ];
+  const seen = new Set<string>();
+  const results: StudioBrollCandidate[] = [];
+
+  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
+    results.push({
+      id: `proof-source-${hashValue(sourceUrl).slice(0, 10)}`,
+      type: "proof",
+      title: "Original source link",
+      url: `card://${Buffer.from(JSON.stringify({
+        kind: "source_receipt",
+        eyebrow: "SOURCE",
+        title: "Original source",
+        lines: [new URL(sourceUrl).hostname.replace(/^www\./, ""), "Open link for evidence"],
+      }), "utf8").toString("base64url")}`,
+      sourceUrl,
+      evidenceText: "Source link is attached for fact-checking and proof gathering.",
+      relevanceScore: 78,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType: "image",
+      attributionSource: "source",
+    });
+  }
+
+  for (const candidate of candidates) {
+    if (seen.has(candidate.imageUrl)) continue;
+    seen.add(candidate.imageUrl);
+    const cached = await cacheRemoteCandidate({
+      url: candidate.imageUrl,
+      key: `proof:${candidate.imageUrl}`,
+    });
+    if (!cached) continue;
+    results.push({
+      id: `proof-${hashValue(candidate.imageUrl).slice(0, 10)}`,
+      type: "proof",
+      title: compact(candidate.title || candidate.source || "Proof visual", 72),
+      url: cached.url,
+      thumbnailUrl: cached.url,
+      sourceUrl: candidate.pageUrl || sourceUrl,
+      evidenceText: candidate.source,
+      relevanceScore: 84,
+      freshnessScore: 60,
+      aiGenerated: false,
+      provider: candidate.id.startsWith("serp") ? "google" : "brave",
+      mediaType: mediaTypeFromMime(cached.mimeType),
+      attributionSource: candidate.source,
+    });
+    if (results.length >= 6) break;
+  }
+
+  return results;
+}
+
+type LocalReactionManifest = {
+  assets?: Array<{
+    file?: string;
+    category?: string;
+    title?: string;
+    tags?: string[];
+    source?: string;
+    sourceUrl?: string;
+  }>;
+};
+
+async function localMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  let manifest: LocalReactionManifest = {};
+  try {
+    manifest = JSON.parse(await readFile(REACTION_MANIFEST_PATH, "utf8")) as LocalReactionManifest;
+  } catch {
+    return [];
+  }
+  const terms = query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length >= 3);
+  const candidates: StudioBrollCandidate[] = [];
+  for (const [index, asset] of (manifest.assets ?? []).entries()) {
+    const file = asset.file?.replace(/^\/+/, "").replace(/^assets\/reactions\//, "").replace(/^reactions\//, "");
+    if (!file || file.includes("..") || path.isAbsolute(file)) {
+      continue;
+    }
+    if (!(await access(path.join(REACTION_ASSET_DIR, file)).then(() => true).catch(() => false))) {
+      continue;
+    }
+    const haystack = `${asset.title ?? ""} ${asset.category ?? ""} ${(asset.tags ?? []).join(" ")}`.toLowerCase();
+    const score = terms.reduce((sum, term) => sum + (haystack.includes(term) ? 12 : 0), 55 + (asset.category ? 8 : 0));
+    const mediaType: BrollMediaType = file.toLowerCase().endsWith(".gif")
+      ? "gif"
+      : file.toLowerCase().endsWith(".mp4")
+        ? "video"
+        : "image";
+    candidates.push({
+      id: `local-meme-${index}-${hashValue(file).slice(0, 8)}`,
+      type: "meme",
+      title: asset.title ?? asset.category ?? "Local meme",
+      url: `/assets/reactions/${file}`,
+      thumbnailUrl: `/assets/reactions/${file}`,
+      sourceUrl: asset.sourceUrl,
+      relevanceScore: Math.min(95, score),
+      memeScore: Math.min(95, score + 8),
+      aiGenerated: false,
+      provider: "manual",
+      mediaType,
+      attributionSource: asset.source,
+    });
+  }
+  return candidates
+    .sort((left, right) => right.relevanceScore - left.relevanceScore)
+    .slice(0, 8);
+}
+
+async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  const remote = [
+    ...(await searchKlipyGifs(query, 4).catch(() => [])),
+    ...(await searchGiphyGifs(query, 4).catch(() => [])),
+  ];
+  const results: StudioBrollCandidate[] = [];
+  for (const item of remote) {
+    const media = item as { id: string; title: string; mp4Url: string; gifUrl?: string; source: "klipy" | "giphy" };
+    const cached = await cacheRemoteCandidate({
+      url: media.mp4Url,
+      key: `meme:${media.source}:${media.id}:${media.mp4Url}`,
+      maxBytes: 12_000_000,
+    });
+    if (!cached) continue;
+    results.push({
+      id: `meme-${media.source}-${media.id}`,
+      type: "meme",
+      title: compact(media.title || "Meme reaction", 72),
+      url: cached.url,
+      thumbnailUrl: cached.url,
+      sourceUrl: media.gifUrl ?? media.mp4Url,
+      relevanceScore: 80,
+      memeScore: 86,
+      aiGenerated: false,
+      provider: media.source,
+      mediaType: "video",
+      attributionSource: media.source,
+    });
+  }
+  return results;
+}
+
+async function searchMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  const [local, remote] = await Promise.all([
+    localMemeCandidates(query),
+    remoteMemeCandidates(query),
+  ]);
+  const seen = new Set<string>();
+  return [...local, ...remote].filter((candidate) => {
+    if (seen.has(candidate.url)) return false;
+    seen.add(candidate.url);
+    return true;
+  }).slice(0, 10);
+}
+
+function aiBrollPrompt(query: string, media: "image" | "video"): string {
+  const medium = media === "image" ? "single still frame" : "short vertical video clip";
+  return [
+    `Create a ${medium} for a vertical short-form commentary video.`,
+    "The visual should feel like concrete internet culture B-roll, not a generic stock asset.",
+    "Use a 9:16 mobile-first composition with one clear subject, strong lighting, and no readable text overlays.",
+    "Do not imitate copyrighted characters, logos, or a specific real person's likeness.",
+    `Scene to support: ${compact(query, 220)}`,
+  ].join(" ");
+}
+
+async function searchAiImageCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  try {
+    const bytes = await generateImageWithOpenAI(aiBrollPrompt(query, "image"));
+    const filename = `ai-image-${hashValue(query).slice(0, 12)}.png`;
+    await cacheToDisk({
+      bytes,
+      dir: GENERATED_BROLL_DIR,
+      filename,
+    });
+    const url = generatedAssetUrl("broll", filename);
+    return [{
+      id: `ai-image-${hashValue(`${query}:${filename}`).slice(0, 10)}`,
+      type: "ai_image",
+      title: `OpenAI image: ${compact(query, 54)}`,
+      url,
+      thumbnailUrl: url,
+      relevanceScore: 88,
+      aiGenerated: true,
+      provider: "openai",
+      mediaType: "image",
+      status: "ready",
+      note: "Generated with the configured OpenAI image model.",
+    }];
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return candidateStatusCard({
+      mode: "ai_image",
+      query,
+      title: "OpenAI image unavailable",
+      lines: ["Check OPENAI_API_KEY and image model access.", query],
+      status: "provider_required",
+      note: detail,
+    });
+  }
+}
+
+type ProjectXAssetResponse = {
+  ok?: boolean;
+  asset?: {
+    filename?: string;
+    label?: string;
+    mediaType?: string;
+    previewImageUrl?: string;
+    sourceUrl?: string;
+    url?: string;
+    provider?: string;
+  };
+  detail?: string;
+};
+
+async function fetchLocalMedia(url: string, maxBytes: number): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 180_000);
+  try {
+    const response = await fetch(url, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const contentLength = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      return null;
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > maxBytes) {
+      return null;
+    }
+    return {
+      bytes,
+      mimeType: response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() || "video/mp4",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function searchAiVideoCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  let payload: ProjectXAssetResponse;
+  try {
+    const response = await fetch(`${PROJECTX_API_BASE.replace(/\/+$/, "")}/api/assets/ai-video`, {
+      method: "POST",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        ...(process.env.PROJECTX_API_TOKEN ? { "X-ProjectX-Token": process.env.PROJECTX_API_TOKEN } : {}),
+      },
+      body: JSON.stringify({
+        prompt: aiBrollPrompt(query, "video"),
+        sceneLine: query,
+        scenePurpose: "Studio B-roll slot replacement",
+        sceneType: "commentary_broll",
+        duration: 4,
+      }),
+    });
+    payload = (await response.json().catch(() => ({}))) as ProjectXAssetResponse;
+    if (!response.ok || !payload.ok || !payload.asset?.url) {
+      throw new Error(payload.detail || `ProjectX AI video failed with status ${response.status}.`);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return candidateStatusCard({
+      mode: "ai_video",
+      query,
+      title: "Gemini video unavailable",
+      lines: [`Start ProjectX at ${PROJECTX_API_BASE}.`, "Check Gemini/VectorEngine video provider keys.", query],
+      status: "provider_required",
+      note: detail,
+    });
+  }
+
+  const assetUrl = new URL(payload.asset.url, PROJECTX_API_BASE).toString();
+  const media = await fetchLocalMedia(assetUrl, 36_000_000);
+  if (!media) {
+    return candidateStatusCard({
+      mode: "ai_video",
+      query,
+      title: "Generated video could not be cached",
+      lines: [payload.asset.url, query],
+      status: "failed",
+      note: "ProjectX returned a video asset, but the dashboard could not download it into generated B-roll.",
+    });
+  }
+  const extension = mimeTypeToExtension(media.mimeType) ?? ".mp4";
+  const filename = `ai-video-${hashValue(`${query}:${payload.asset.filename ?? assetUrl}`).slice(0, 12)}${extension}`;
+  await cacheToDisk({
+    bytes: media.bytes,
+    dir: GENERATED_BROLL_DIR,
+    filename,
+  });
+  const url = generatedAssetUrl("broll", filename);
+  return [{
+    id: `ai-video-${hashValue(`${query}:${filename}`).slice(0, 10)}`,
+    type: "ai_video",
+    title: payload.asset.label || `Gemini video: ${compact(query, 54)}`,
+    url,
+    thumbnailUrl: payload.asset.previewImageUrl
+      ? new URL(payload.asset.previewImageUrl, PROJECTX_API_BASE).toString()
+      : url,
+    sourceUrl: payload.asset.sourceUrl,
+    relevanceScore: 86,
+    aiGenerated: true,
+    provider: "gemini",
+    mediaType: "video",
+    status: "ready",
+    note: payload.asset.provider ? `Generated via ProjectX ${payload.asset.provider}.` : "Generated via ProjectX AI video.",
+  }];
+}
+
+export async function searchStudioBrollCandidates(params: {
+  mode: CandidateSearchMode;
+  query: string;
+  sourceUrl?: string;
+}): Promise<StudioBrollCandidate[]> {
+  const query = params.query.trim();
+  if (!query) return [];
+  if (params.mode === "proof") {
+    return searchProofCandidates(query, params.sourceUrl);
+  }
+  if (params.mode === "meme") {
+    return searchMemeCandidates(query);
+  }
+  if (params.mode === "ai_image") {
+    return searchAiImageCandidates(query);
+  }
+  return searchAiVideoCandidates(query);
+}
+
+export async function listLocalReactionFiles(): Promise<string[]> {
+  try {
+    return (await readdir(path.join(process.cwd(), "public", "assets", "reactions")))
+      .filter((file) => /\.(gif|mp4|png|jpg|jpeg|webp|svg)$/i.test(file));
+  } catch {
+    return [];
+  }
+}

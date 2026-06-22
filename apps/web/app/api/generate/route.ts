@@ -623,6 +623,49 @@ function encodeSse(event: string, data: unknown): Uint8Array {
   return new TextEncoder().encode(payload);
 }
 
+function selectedBrollMap(value: unknown): Map<number, RenderedBroll> {
+  const items = Array.isArray(value) ? value : [];
+  const result = new Map<number, RenderedBroll>();
+  for (const item of items) {
+    if (typeof item !== "object" || item === null) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const lineNumber = Number(record.lineNumber);
+    const url = typeof record.url === "string" ? record.url.trim() : "";
+    if (!Number.isFinite(lineNumber) || lineNumber <= 0 || !url) {
+      continue;
+    }
+    const mediaType =
+      record.mediaType === "gif" || record.mediaType === "video"
+        ? record.mediaType
+        : "image";
+    const source =
+      record.provider === "google" ||
+      record.provider === "brave" ||
+      record.provider === "klipy" ||
+      record.provider === "giphy" ||
+      record.provider === "manual"
+        ? record.provider
+        : record.aiGenerated === true
+          ? "generated"
+          : "manual";
+    result.set(Math.floor(lineNumber), {
+      url,
+      start: 0,
+      end: 3.2,
+      source,
+      mediaType,
+      query: typeof record.query === "string" ? record.query : undefined,
+      title: typeof record.title === "string" ? record.title : undefined,
+      attributionUrl: typeof record.sourceUrl === "string" ? record.sourceUrl : undefined,
+      attributionSource: typeof record.attributionSource === "string" ? record.attributionSource : undefined,
+      reactionCategory: typeof record.reactionCategory === "string" ? record.reactionCategory : undefined,
+    });
+  }
+  return result;
+}
+
 export async function POST(req: Request) {
   let body: {
     companyId?: unknown;
@@ -638,6 +681,7 @@ export async function POST(req: Request) {
     recordCreativeUsage?: unknown;
     smoke?: unknown;
     scope?: unknown;
+    selectedBrolls?: unknown;
   };
   try {
     body = await req.json();
@@ -681,6 +725,7 @@ export async function POST(req: Request) {
     body.recordCreativeUsage !== false &&
     body.smoke !== true &&
     body.scope !== "smoke";
+  const selectedBrolls = selectedBrollMap(body.selectedBrolls);
 
   let parsed: InputSegment[];
   try {
@@ -767,6 +812,7 @@ export async function POST(req: Request) {
         );
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
+        const usedReactionCategories = new Set<string>();
         const brollSkipped: GenerateQualityReport["brollSkipped"] = [];
         const ttsNormalizations: GenerateQualityReport["ttsNormalizations"] = [];
         const captionWarnings: GenerateQualityReport["captionWarnings"] = [];
@@ -824,7 +870,22 @@ export async function POST(req: Request) {
                 console.warn(`[generate] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
               }
 
-              const timedWords = speech.words ?? await transcribeWords(mp3);
+              // A transcription failure must not kill the whole generation. When the
+              // TTS provider gives no word timings and Whisper is unavailable, fall back
+              // to empty timings — alignCaptionWordsToTimings then distributes caption
+              // words evenly across the measured audio duration.
+              let timedWords = speech.words ?? [];
+              if (speech.words == null) {
+                try {
+                  timedWords = await transcribeWords(mp3);
+                } catch (error) {
+                  console.warn(
+                    `[generate] Whisper transcription failed for segment ${index + 1}; using evenly distributed caption timing instead:`,
+                    error instanceof Error ? error.message : String(error),
+                  );
+                  timedWords = [];
+                }
+              }
               const alignedWords = alignCaptionWordsToTimings(
                 preparedText.captionText,
                 timedWords,
@@ -851,9 +912,15 @@ export async function POST(req: Request) {
                 ? measuredSec + INTER_SEGMENT_PAUSE_SEC
                 : resolveSegmentDurationSec(words);
 
+              const selectedBroll = selectedBrolls.get(segment.lineNumber);
               const brolls = body.enableBroll === false
                 ? []
-                : await (async () => {
+                : selectedBroll
+                  ? [{
+                      ...selectedBroll,
+                      end: Math.min(durationSec, Math.max(1.1, selectedBroll.end)),
+                    }]
+                  : await (async () => {
                     send("progress", {
                       stage: "broll",
                       segment: index + 1,
@@ -866,6 +933,7 @@ export async function POST(req: Request) {
                       durationSec,
                       company,
                       usedBrollUrls: new Set(usedBrollUrls),
+                      usedReactionCategories: new Set(usedReactionCategories),
                       visualStyle: visualProfile,
                     });
                   })();
@@ -901,8 +969,18 @@ export async function POST(req: Request) {
                   });
                   continue;
                 }
+                if (broll.reactionCategory && usedReactionCategories.has(broll.reactionCategory)) {
+                  brollSkipped.push({
+                    lineNumber: item.result.lineNumber,
+                    reason: `Skipped repeated reaction category: ${broll.reactionCategory}`,
+                  });
+                  continue;
+                }
                 uniqueBrolls.push(broll);
                 usedBrollUrls.add(broll.url);
+                if (broll.reactionCategory) {
+                  usedReactionCategories.add(broll.reactionCategory);
+                }
               }
 
               if (
@@ -916,14 +994,21 @@ export async function POST(req: Request) {
                   durationSec: item.result.durationSec,
                   company,
                   usedBrollUrls: new Set(usedBrollUrls),
+                  usedReactionCategories: new Set(usedReactionCategories),
                   visualStyle: visualProfile,
                 });
                 for (const retryBroll of retryBrolls) {
                   if (usedBrollUrls.has(retryBroll.url)) {
                     continue;
                   }
+                  if (retryBroll.reactionCategory && usedReactionCategories.has(retryBroll.reactionCategory)) {
+                    continue;
+                  }
                   uniqueBrolls.push(retryBroll);
                   usedBrollUrls.add(retryBroll.url);
+                  if (retryBroll.reactionCategory) {
+                    usedReactionCategories.add(retryBroll.reactionCategory);
+                  }
                 }
               }
 

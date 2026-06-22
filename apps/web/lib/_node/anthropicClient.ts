@@ -1,6 +1,8 @@
-const ANTHROPIC_API_BASE = "https://api.anthropic.com/v1";
+const OFFICIAL_ANTHROPIC_API_BASE = "https://api.anthropic.com/v1";
 const DEFAULT_ANTHROPIC_MODEL =
   process.env.ANTHROPIC_SCRIPT_MODEL ?? "claude-sonnet-4-5";
+
+type EnvLike = Record<string, string | undefined>;
 
 type AnthropicTextBlock = {
   type: "text";
@@ -56,12 +58,18 @@ async function fetchWithRetry(
 }
 
 function getAnthropicApiKey(): string {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.ANTHROPIC_API_KEY ?? process.env.VECTORENGINE_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing ANTHROPIC_API_KEY in environment.");
+    throw new Error("Missing ANTHROPIC_API_KEY or VECTORENGINE_API_KEY in environment.");
   }
 
   return apiKey;
+}
+
+export function resolveAnthropicMessagesUrl(env: EnvLike = process.env): string {
+  const configured = env.ANTHROPIC_BASE_URL?.trim();
+  const base = (configured || OFFICIAL_ANTHROPIC_API_BASE).replace(/\/+$/, "");
+  return base.endsWith("/messages") ? base : `${base}/messages`;
 }
 
 export async function claudeText({
@@ -71,10 +79,12 @@ export async function claudeText({
   maxTokens = 3000,
   temperature = 0.8,
 }: ClaudeTextOptions): Promise<string> {
-  const response = await fetchWithRetry(`${ANTHROPIC_API_BASE}/messages`, {
+  const apiKey = getAnthropicApiKey();
+  const response = await fetchWithRetry(resolveAnthropicMessagesUrl(), {
     method: "POST",
     headers: {
-      "x-api-key": getAnthropicApiKey(),
+      Authorization: `Bearer ${apiKey}`,
+      "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },

@@ -171,8 +171,12 @@ function detectSocialPlatform(sourceUrl: string): SocialSourcePlatform {
     return "github";
   }
 
+  if (host === "instagram.com") {
+    return "instagram";
+  }
+
   throw new Error(
-    "Unsupported URL. Paste a LinkedIn, X/Twitter, Reddit, or GitHub link.",
+    "Unsupported URL. Paste a LinkedIn, X/Twitter, Reddit, GitHub, or Instagram link.",
   );
 }
 
@@ -654,6 +658,30 @@ async function extractGithubLink(sourceUrl: string): Promise<LinkedinPost> {
   );
 }
 
+async function extractInstagramLink(sourceUrl: string): Promise<LinkedinPost> {
+  const canonicalUrl = cleanUrl(sourceUrl);
+  const shortcode = canonicalUrl.match(/instagram\.com\/(?:reel|p|tv)\/([^/?#]+)/i)?.[1] ?? null;
+  return {
+    sourcePlatform: "instagram",
+    sourceUrl,
+    canonicalUrl,
+    authorName: null,
+    authorHeadline: null,
+    companyName: "Instagram",
+    postText: [
+      shortcode ? `Instagram reel ${shortcode}` : "Instagram source",
+      canonicalUrl,
+      "Use the remix intake for full video download; discovery candidates include caption and metrics when available.",
+    ].join("\n\n"),
+    postDate: null,
+    reactionCount: null,
+    commentCount: null,
+    shareCount: null,
+    media: [],
+    raw: { shortcode },
+  };
+}
+
 export async function extractSocialPost(sourceUrl: string): Promise<LinkedinPost> {
   const platform = detectSocialPlatform(sourceUrl);
 
@@ -666,6 +694,8 @@ export async function extractSocialPost(sourceUrl: string): Promise<LinkedinPost
       return extractRedditPost(sourceUrl);
     case "github":
       return extractGithubLink(sourceUrl);
+    case "instagram":
+      return extractInstagramLink(sourceUrl);
     case "web":
       throw new Error("Generic web links are supported in discovery, not manual extraction.");
   }

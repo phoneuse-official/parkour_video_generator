@@ -37,6 +37,8 @@ type VariantCardGridProps = {
   onUseScript: (script: string) => void;
   onCopyScript: (script: string, key: string) => void;
   onRender: (variantId: string) => void;
+  onSendToRemix?: (variantId: string) => void;
+  sendingRemixVariantIds?: Set<string>;
 };
 
 export function VariantCardGrid({
@@ -48,6 +50,8 @@ export function VariantCardGrid({
   onUseScript,
   onCopyScript,
   onRender,
+  onSendToRemix,
+  sendingRemixVariantIds = new Set(),
 }: VariantCardGridProps) {
   const [activeVariantId, setActiveVariantId] = useState<string | null>(null);
 
@@ -287,6 +291,18 @@ export function VariantCardGrid({
                     >
                       Caption/DM file
                     </a>
+                    {onSendToRemix && (
+                      <button
+                        type="button"
+                        onClick={() => onSendToRemix(card.variant.id)}
+                        disabled={sendingRemixVariantIds.has(card.variant.id)}
+                        className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {sendingRemixVariantIds.has(card.variant.id)
+                          ? "Sending..."
+                          : "Send to Remix Variants"}
+                      </button>
+                    )}
                   </>
                 )}
               </div>

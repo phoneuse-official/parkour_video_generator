@@ -1430,6 +1430,24 @@ async function scriptText({
   maxTokens,
   temperature,
 }: ScriptTextOptions): Promise<string> {
+  if (process.env.ANTHROPIC_API_KEY) {
+    try {
+      return await claudeText({
+        prompt,
+        system,
+        maxTokens,
+        temperature,
+      });
+    } catch (error) {
+      if (!process.env.OPENAI_API_KEY && !process.env.XAI_API_KEY) {
+        throw error;
+      }
+      console.warn(
+        "[viralRewrite] Claude script text failed; falling back:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
   if (process.env.OPENAI_API_KEY) {
     try {
       return await openaiText({
@@ -1447,14 +1465,6 @@ async function scriptText({
         error instanceof Error ? error.message : String(error),
       );
     }
-  }
-  if (process.env.ANTHROPIC_API_KEY) {
-    return claudeText({
-      prompt,
-      system,
-      maxTokens,
-      temperature,
-    });
   }
   if (process.env.XAI_API_KEY) {
     return xaiText({

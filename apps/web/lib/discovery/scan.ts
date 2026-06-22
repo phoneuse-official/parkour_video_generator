@@ -6,6 +6,7 @@ import { redditProvider } from "./providers/redditProvider";
 import { xProvider } from "./providers/xProvider";
 import { linkedinProvider } from "./providers/linkedinProvider";
 import { webProvider } from "./providers/webProvider";
+import { instagramProvider } from "./providers/instagramProvider";
 import { rawVelocity, scoreCandidates } from "./scoring";
 import { preflightWebSource } from "./sourcePreflight";
 import {
@@ -37,7 +38,10 @@ const PROVIDERS: Record<DiscoveryPlatform, DiscoveryProvider> = {
   x: xProvider,
   linkedin: linkedinProvider,
   web: webProvider,
+  instagram: instagramProvider,
 };
+
+const DEFAULT_PROVIDER_NAMES: DiscoveryPlatform[] = ["web", "instagram", "reddit", "x", "linkedin"];
 
 function emptyPlatformSummary() {
   return {
@@ -257,7 +261,7 @@ export async function runDiscoveryScan(params: {
   const config = params.config ?? DISCOVERY_CONFIG;
   const startedAt = new Date().toISOString();
   const scanId = `scan-${Date.now().toString(36)}`;
-  const providerNames = params.providers ?? ["web", "reddit", "x", "linkedin"];
+  const providerNames = params.providers ?? DEFAULT_PROVIDER_NAMES;
 
   try {
     return await withDiscoveryLock(async () => {
@@ -284,6 +288,7 @@ export async function runDiscoveryScan(params: {
         llmScoresUsed: 0,
         perPlatform: {
           web: emptyPlatformSummary(),
+          instagram: emptyPlatformSummary(),
           reddit: emptyPlatformSummary(),
           x: emptyPlatformSummary(),
           linkedin: emptyPlatformSummary(),
@@ -374,6 +379,7 @@ export async function runDiscoveryScan(params: {
           llmScoresUsed: 0,
           perPlatform: {
             web: emptyPlatformSummary(),
+            instagram: emptyPlatformSummary(),
             reddit: emptyPlatformSummary(),
             x: emptyPlatformSummary(),
             linkedin: emptyPlatformSummary(),

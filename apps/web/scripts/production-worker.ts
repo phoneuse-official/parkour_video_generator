@@ -23,7 +23,7 @@ import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 type QueueEntryDto = {
   candidate: {
     id: string;
-    platform: "linkedin" | "x" | "reddit" | "github" | "web";
+    platform: "linkedin" | "x" | "reddit" | "github" | "web" | "instagram";
     nativeId: string;
     url: string;
     authorHandle: string | null;

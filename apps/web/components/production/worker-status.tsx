@@ -27,18 +27,18 @@ export function buildWorkerRows(
   const videoWorker =
     videoWorkerStatus === "online"
       ? {
-          name: "Remix video worker service",
+          name: "Video worker",
           status: "online",
           detail: "Python Remix video worker is reachable at http://127.0.0.1:8789. Its job queue is separate from Daily100.",
         }
       : videoWorkerStatus === "offline"
         ? {
-            name: "Remix video worker service",
+            name: "Video worker",
             status: "offline",
-            detail: "Start the Python Remix video worker when source-video remix jobs are needed.",
+            detail: "Start the Python video worker when source-video remix jobs are needed.",
           }
         : {
-            name: "Remix video worker service",
+            name: "Video worker",
             status: "checking",
             detail: "Checking Python Remix video worker at http://127.0.0.1:8789.",
           };
@@ -58,7 +58,7 @@ export function buildWorkerRows(
           : "Use Start Daily100 to create source, script, prepare, render, and upload tasks.",
     },
     {
-      name: "Daily100 workers",
+      name: "Production workers",
       status:
         productionWorkerStatus.runtime === "json-fallback"
           ? "fallback"

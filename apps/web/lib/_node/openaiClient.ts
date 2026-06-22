@@ -377,9 +377,9 @@ async function fetchWithRetry(
 }
 
 function getOpenAIApiKey(): string {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.OPENAI_API_KEY ?? process.env.VECTORENGINE_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing OPENAI_API_KEY in environment.");
+    throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
   }
 
   return apiKey;

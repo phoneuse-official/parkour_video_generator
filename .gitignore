@@ -27,6 +27,7 @@ vendor/projectX/runtime
 !apps/web/public/generated/backgrounds/background-202.mp4
 !apps/web/public/generated/backgrounds/background-203.mp4
 !apps/web/public/generated/backgrounds/background-204.mp4
+!apps/web/public/generated/backgrounds/background-*-*.mp4
 !vendor/media/backgrounds/*.mp4
 *.mov
 *.wav

@@ -41,6 +41,12 @@ const baseConfig: DiscoveryConfig = {
     searchQueries: { interviewcoder: [], cluely: [], luel: [], kled: [] },
     maxResultsPerQuery: 0,
   },
+  instagram: {
+    mode: "disabled",
+    searchQueries: { interviewcoder: [], cluely: [], luel: [], kled: [] },
+    minViews: 30_000,
+    maxPagesPerQuery: 1,
+  },
 };
 
 describe("discovery scan orchestration", () => {

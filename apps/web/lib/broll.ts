@@ -1713,6 +1713,7 @@ function scoreLocalReactionAsset(queryText: string, asset: LocalReactionAsset): 
 async function resolveLocalReactionBroll(
   segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
+  usedReactionCategories?: Set<string>,
 ): Promise<{
   url: string;
   source: "manual";
@@ -1721,6 +1722,7 @@ async function resolveLocalReactionBroll(
   query?: string;
   attributionUrl?: string;
   attributionSource?: string;
+  category?: string;
 } | null> {
   const assets = await loadLocalReactionAssets();
   if (assets.length === 0) {
@@ -1743,6 +1745,7 @@ async function resolveLocalReactionBroll(
       };
     })
     .filter((candidate) => !usedBrollUrls?.has(candidate.url))
+    .filter((candidate) => !usedReactionCategories?.has(candidate.asset.category))
     .sort((a, b) => {
       if (b.score !== a.score) {
         return b.score - a.score;
@@ -1775,12 +1778,14 @@ async function resolveLocalReactionBroll(
     query: segment.brollPlan?.reactionQuery || segment.brollPlan?.searchQuery || segment.text,
     attributionUrl: winner.asset.sourceUrl,
     attributionSource: [winner.asset.source, winner.asset.license].filter(Boolean).join(" · ") || undefined,
+    category: winner.asset.category,
   };
 }
 
 async function resolveReactionClipBroll(
   segment: PlannedSegment,
   usedBrollUrls?: Set<string>,
+  usedReactionCategories?: Set<string>,
 ): Promise<{
   url: string;
   source: "manual" | "klipy" | "giphy";
@@ -1789,13 +1794,18 @@ async function resolveReactionClipBroll(
   query?: string;
   attributionUrl?: string;
   attributionSource?: string;
+  category?: string;
 } | null> {
   const reactionQuery = segment.brollPlan?.reactionQuery?.trim();
   if (!reactionQuery) {
     return null;
   }
 
-  const localReaction = await resolveLocalReactionBroll(segment, usedBrollUrls);
+  const localReaction = await resolveLocalReactionBroll(
+    segment,
+    usedBrollUrls,
+    usedReactionCategories,
+  );
   if (localReaction) {
     return localReaction;
   }
@@ -1814,7 +1824,9 @@ async function resolveReactionClipBroll(
     .filter((candidate) => {
       if (usedBrollUrls?.has(candidate.mp4Url)) return false;
       const aspectRatio = candidate.width > 0 && candidate.height > 0 ? candidate.width / candidate.height : 1;
-      return aspectRatio <= 2.2 && aspectRatio >= 0.35 && candidate.duration >= 0.5;
+      // Klipy does not report duration (<= 0 means unknown); only drop clips we know are too short.
+      const durationOk = candidate.duration <= 0 || candidate.duration >= 0.5;
+      return aspectRatio <= 2.2 && aspectRatio >= 0.35 && durationOk;
     })
     .sort((left, right) =>
       hashValue(`${segment.id}:${reactionQuery}:${left.mp4Url}`).localeCompare(
@@ -2282,10 +2294,11 @@ export async function resolveBrollForSegment(params: {
   words: Word[];
   durationSec: number;
   usedBrollUrls?: Set<string>;
+  usedReactionCategories?: Set<string>;
   visualStyle?: CreativeVisualStyle;
   forceOpening?: boolean;
 }): Promise<RenderedBroll | null> {
-  const { company, segment, words, durationSec, usedBrollUrls, visualStyle, forceOpening = false } = params;
+  const { company, segment, words, durationSec, usedBrollUrls, usedReactionCategories, visualStyle, forceOpening = false } = params;
 
   let resolved:
     | {
@@ -2296,6 +2309,7 @@ export async function resolveBrollForSegment(params: {
         attributionUrl?: string;
         attributionSource?: string;
         query?: string;
+        category?: string;
       }
     | null = null;
 
@@ -2338,6 +2352,7 @@ export async function resolveBrollForSegment(params: {
         },
       },
       usedBrollUrls,
+      usedReactionCategories,
     );
     if (reactionClip) {
       resolved = reactionClip;
@@ -2358,6 +2373,7 @@ export async function resolveBrollForSegment(params: {
         },
       },
       usedBrollUrls,
+      usedReactionCategories,
     );
     if (reactionClip) {
       resolved = reactionClip;
@@ -2383,7 +2399,7 @@ export async function resolveBrollForSegment(params: {
   }
 
   if (!resolved && segment.brollPlan && shouldUseReactionClipFallback(segment)) {
-    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls);
+    const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls, usedReactionCategories);
     if (reactionClip) {
       resolved = reactionClip;
     }
@@ -2437,6 +2453,7 @@ export async function resolveBrollForSegment(params: {
     anchorPhrase: inferredAnchorPhrase,
     attributionUrl: resolved.attributionUrl,
     attributionSource: resolved.attributionSource,
+    reactionCategory: resolved.category,
   };
 }
 
@@ -2560,6 +2577,7 @@ export async function resolveBrollsForSegment(params: {
   words: Word[];
   durationSec: number;
   usedBrollUrls?: Set<string>;
+  usedReactionCategories?: Set<string>;
   visualStyle?: CreativeVisualStyle;
 }): Promise<RenderedBroll[]> {
   const plans = params.segment.brollPlans?.length

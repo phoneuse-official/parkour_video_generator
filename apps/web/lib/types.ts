@@ -227,6 +227,8 @@ export type RenderedBroll = {
   anchorPhrase?: string | null;
   attributionUrl?: string;
   attributionSource?: string;
+  /** Category of a local reaction asset, used to avoid repeating the same meme across segments. */
+  reactionCategory?: string;
 };
 
 /**
@@ -377,7 +379,7 @@ export type LinkedinExtractRequest = {
   url: string;
 };
 
-export type SocialSourcePlatform = "linkedin" | "x" | "reddit" | "github" | "web";
+export type SocialSourcePlatform = "linkedin" | "x" | "reddit" | "github" | "web" | "instagram";
 
 export type LinkedinMediaItem = {
   type: string;

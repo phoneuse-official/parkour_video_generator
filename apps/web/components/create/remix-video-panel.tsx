@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { parseRemixHandoff, REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { cn } from "@/lib/utils";
 import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
@@ -1117,6 +1118,25 @@ export function RemixVideoPanel() {
       toast.error(error instanceof Error ? error.message : String(error));
     });
   }, [refreshBootstrap]);
+
+  useEffect(() => {
+    const handoff = parseRemixHandoff(
+      window.sessionStorage.getItem(REMIX_HANDOFF_STORAGE_KEY),
+    );
+    if (!handoff || handoff.sourceVideos.length === 0) {
+      return;
+    }
+    window.sessionStorage.removeItem(REMIX_HANDOFF_STORAGE_KEY);
+
+    const normalizedVideos = handoff.sourceVideos.map(normalizeSourceVideo);
+    setSourceVideos(normalizedVideos);
+    setSelectedVideoIds(new Set(handoff.selectedVideoIds));
+    setSourceStatus({
+      tone: "success",
+      message: `Loaded ${normalizedVideos.length} rendered video${normalizedVideos.length === 1 ? "" : "s"} from Studio.`,
+    });
+    toast.success("Studio render loaded for Remix variants.");
+  }, [setSourceVideos]);
 
   useEffect(() => {
     if (characters.length === 0) {

@@ -1,0 +1,353 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  type VariantCard,
+  type VariantRenderState,
+} from "@/app/_components/VariantCardGrid";
+import { REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
+import { toFrameSegments } from "@/lib/toFrameSegments";
+import { videoWorkerApi } from "@/lib/videoWorkerApi";
+import type { CompanyId } from "@/config/brand";
+import type { GenerateResponse } from "@/lib/types";
+import type { VideoVariant } from "@/lib/variant";
+import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
+import {
+  arrayValue,
+  asRecord,
+  createVariantCards as createStudioVariantCards,
+  normalizeSourceVideo,
+  readSse,
+  resetVariantRuntimeState,
+  selectedBrollPayload,
+  updateVariantCardAtIndex,
+  variantToRenderMetadata,
+} from "./studio-utils";
+
+type UseStudioVariantsOptions = {
+  fallbackScript: string;
+  selectedCompanyId: CompanyId;
+  visualSlots: StudioVisualSlot[];
+};
+
+export function useStudioVariants({
+  fallbackScript,
+  selectedCompanyId,
+  visualSlots,
+}: UseStudioVariantsOptions) {
+  const router = useRouter();
+  const [variantCards, setVariantCards] = useState<VariantCard[]>([]);
+  const [copyValue, setCopyValue] = useState<string | null>(null);
+  const [renderQueue, setRenderQueue] = useState<string[]>([]);
+  const [activeRenderVariantId, setActiveRenderVariantId] = useState<string | null>(null);
+  const [sendingRemixVariantIds, setSendingRemixVariantIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!copyValue) {
+      return;
+    }
+    const timeout = window.setTimeout(() => setCopyValue(null), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [copyValue]);
+
+  const createVariantCards = useCallback(
+    (baseScriptInput: string): VariantCard[] =>
+      createStudioVariantCards(baseScriptInput, fallbackScript),
+    [fallbackScript],
+  );
+
+  const resetVariantRuntime = useCallback(() => {
+    setVariantCards((current) => current.map(resetVariantRuntimeState));
+  }, []);
+
+  const buildPreviewCardsOnly = useCallback(
+    (baseScriptInput: string) => {
+      const nextCards = createVariantCards(baseScriptInput);
+      setVariantCards(nextCards);
+      setRenderQueue([]);
+      setActiveRenderVariantId(null);
+    },
+    [createVariantCards],
+  );
+
+  const generateVariantPreview = useCallback(
+    async (variant: VideoVariant, cardIndex: number) => {
+      setVariantCards((current) =>
+        updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+          ...card,
+          preview: { kind: "loading", progress: 0, stage: "starting" },
+          render: { kind: "idle" },
+        })),
+      );
+
+      try {
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            companyId: selectedCompanyId,
+            script: variant.script,
+            variantId: variant.id,
+            enableBroll: variant.enableBroll,
+            sourceUrl: variant.sourceUrl ?? "manual://parkourforge-studio",
+            postText: variant.postText ?? variant.script,
+            creativeMode: "standard",
+            selectedBrolls: variant.enableBroll
+              ? selectedBrollPayload(visualSlots)
+              : [],
+          }),
+        });
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? `HTTP ${res.status}`);
+        }
+
+        const finalResponse = await readSse<GenerateResponse>(res, (progress) => {
+          setVariantCards((current) =>
+            updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+              ...card,
+              preview: {
+                kind: "loading",
+                progress: progress.progress,
+                stage: progress.stage,
+              },
+            })),
+          );
+        });
+
+        setVariantCards((current) =>
+          updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+            ...card,
+            preview: {
+              kind: "ready",
+              props: toFrameSegments(finalResponse),
+              response: finalResponse,
+            },
+          })),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setVariantCards((current) =>
+          updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+            ...card,
+            preview: { kind: "error", message },
+          })),
+        );
+      }
+    },
+    [selectedCompanyId, visualSlots],
+  );
+
+  const startPreviewGeneration = useCallback(
+    (nextCards: VariantCard[]) => {
+      setVariantCards(nextCards);
+      setRenderQueue([]);
+      setActiveRenderVariantId(null);
+      for (let index = 0; index < nextCards.length; index++) {
+        void generateVariantPreview(nextCards[index].variant, index);
+      }
+    },
+    [generateVariantPreview],
+  );
+
+  const editVariantScript = useCallback((variantId: string, nextScript: string) => {
+    setVariantCards((current) =>
+      current.map((card) =>
+        card.variant.id === variantId
+          ? {
+              ...card,
+              variant: { ...card.variant, script: nextScript },
+              preview: { kind: "idle" },
+              render: { kind: "idle" },
+            }
+          : card,
+      ),
+    );
+  }, []);
+
+  const handleRenderVariant = useCallback(
+    async (variantId: string) => {
+      if (activeRenderVariantId) {
+        setRenderQueue((current) =>
+          current.includes(variantId) ? current : [...current, variantId],
+        );
+        setVariantCards((current) =>
+          current.map((card) =>
+            card.variant.id === variantId
+              ? { ...card, render: { kind: "queued" } }
+              : card,
+          ),
+        );
+        return;
+      }
+
+      const variant = variantCards.find((card) => card.variant.id === variantId)?.variant;
+      setActiveRenderVariantId(variantId);
+      setVariantCards((current) =>
+        current.map((card) =>
+          card.variant.id === variantId
+            ? { ...card, render: { kind: "rendering", progress: 0, stage: "starting" } }
+            : card,
+        ),
+      );
+
+      try {
+        const res = await fetch("/api/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            companyId: selectedCompanyId,
+            variantId,
+            ...variantToRenderMetadata(variant),
+          }),
+        });
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? `HTTP ${res.status}`);
+        }
+
+        let terminal: VariantRenderState = { kind: "rendered", at: Date.now() };
+        try {
+          await readSse(res, (progress) => {
+            setVariantCards((current) =>
+              current.map((card) =>
+                card.variant.id === variantId
+                  ? {
+                      ...card,
+                      render: {
+                        kind: "rendering",
+                        progress: progress.progress,
+                        stage: progress.stage,
+                      },
+                    }
+                  : card,
+              ),
+            );
+          });
+        } catch (error) {
+          terminal = {
+            kind: "error",
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
+
+        setVariantCards((current) =>
+          current.map((card) =>
+            card.variant.id === variantId ? { ...card, render: terminal } : card,
+          ),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setVariantCards((current) =>
+          current.map((card) =>
+            card.variant.id === variantId
+              ? { ...card, render: { kind: "error", message } }
+              : card,
+          ),
+        );
+      } finally {
+        setActiveRenderVariantId(null);
+      }
+    },
+    [activeRenderVariantId, selectedCompanyId, variantCards],
+  );
+
+  const handleSendToRemix = useCallback(
+    async (variantId: string) => {
+      const card = variantCards.find((item) => item.variant.id === variantId);
+      if (!card || card.render.kind !== "rendered") {
+        return;
+      }
+
+      setSendingRemixVariantIds((current) => new Set(current).add(variantId));
+      try {
+        const videoUrl = `/api/render/file?companyId=${encodeURIComponent(selectedCompanyId)}&variantId=${encodeURIComponent(variantId)}`;
+        const response = await fetch(videoUrl, { cache: "no-store" });
+        if (!response.ok) {
+          const data = await response.json().catch(() => ({})) as { error?: string };
+          throw new Error(data.error ?? `Could not read rendered video with HTTP ${response.status}.`);
+        }
+
+        const blob = await response.blob();
+        const file = new File(
+          [blob],
+          `${card.variant.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || variantId}.mp4`,
+          { type: blob.type || "video/mp4" },
+        );
+        const payload = asRecord(await videoWorkerApi.uploadVideo(file));
+        const sourceVideos = arrayValue(payload.sourceVideos ?? payload.videos).map(normalizeSourceVideo);
+        if (sourceVideos.length === 0) {
+          throw new Error("The rendered video was uploaded, but Remix did not return a source video.");
+        }
+
+        window.sessionStorage.setItem(
+          REMIX_HANDOFF_STORAGE_KEY,
+          JSON.stringify({
+            version: 1,
+            sourceVideos,
+            selectedVideoIds: sourceVideos.map((video) => video.id),
+            title: card.variant.title,
+            createdAt: Date.now(),
+          }),
+        );
+        router.push("/remix");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setVariantCards((current) =>
+          current.map((item) =>
+            item.variant.id === variantId
+              ? { ...item, render: { kind: "error", message } }
+              : item,
+          ),
+        );
+      } finally {
+        setSendingRemixVariantIds((current) => {
+          const next = new Set(current);
+          next.delete(variantId);
+          return next;
+        });
+      }
+    },
+    [router, selectedCompanyId, variantCards],
+  );
+
+  useEffect(() => {
+    if (activeRenderVariantId || renderQueue.length === 0) {
+      return;
+    }
+
+    const [next, ...rest] = renderQueue;
+    setRenderQueue(rest);
+    void handleRenderVariant(next);
+  }, [activeRenderVariantId, handleRenderVariant, renderQueue]);
+
+  const readyCount = useMemo(
+    () => variantCards.filter((card) => card.preview.kind === "ready").length,
+    [variantCards],
+  );
+
+  const handleCopyScript = useCallback(async (value: string, key: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopyValue(key);
+  }, []);
+
+  return {
+    copyValue,
+    readyCount,
+    sendingRemixVariantIds,
+    variantCards,
+    buildPreviewCardsOnly,
+    createVariantCards,
+    editVariantScript,
+    generateVariantPreview,
+    handleCopyScript,
+    handleRenderVariant,
+    handleSendToRemix,
+    resetVariantRuntime,
+    setVariantCards,
+    startPreviewGeneration,
+  };
+}

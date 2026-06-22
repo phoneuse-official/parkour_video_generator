@@ -1,4 +1,11 @@
-const XAI_API_BASE = "https://api.x.ai/v1";
+const OFFICIAL_XAI_API_BASE = "https://api.x.ai/v1";
+
+type EnvLike = Record<string, string | undefined>;
+
+export function resolveXaiBaseUrl(env: EnvLike = process.env): string {
+  const configured = env.XAI_BASE_URL?.trim() || env.OPENAI_BASE_URL?.trim();
+  return (configured || OFFICIAL_XAI_API_BASE).replace(/\/+$/, "");
+}
 
 function defaultXaiScriptModel(): string {
   return process.env.XAI_SCRIPT_MODEL ?? "grok-4-1-fast-non-reasoning";
@@ -93,9 +100,9 @@ async function fetchWithRetry(
 }
 
 function getXaiApiKey(): string {
-  const apiKey = process.env.XAI_API_KEY;
+  const apiKey = process.env.XAI_API_KEY ?? process.env.VECTORENGINE_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing XAI_API_KEY in environment.");
+    throw new Error("Missing XAI_API_KEY or VECTORENGINE_API_KEY in environment.");
   }
 
   return apiKey;
@@ -127,9 +134,10 @@ export async function xaiText({
     { role: "user", content: prompt },
   ];
   let lastFailure = "";
+  const apiBase = resolveXaiBaseUrl();
 
   for (const activeModel of fallbackXaiScriptModels(model)) {
-    const response = await fetchWithRetry(`${XAI_API_BASE}/chat/completions`, {
+    const response = await fetchWithRetry(`${apiBase}/chat/completions`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${getXaiApiKey()}`,
@@ -173,7 +181,17 @@ function parseJsonObject<T>(text: string): T {
     throw new Error("xAI structured output returned no JSON object.");
   }
 
-  return JSON.parse(candidate.slice(start, end + 1)) as T;
+  const slice = candidate.slice(start, end + 1);
+  try {
+    return JSON.parse(slice) as T;
+  } catch (error) {
+    const snippet = slice.length > 280 ? `${slice.slice(0, 280)}…` : slice;
+    throw new Error(
+      `xAI structured output was not valid JSON (${
+        error instanceof Error ? error.message : String(error)
+      }): ${snippet}`,
+    );
+  }
 }
 
 export async function xaiStructuredOutput<T>({
@@ -184,20 +202,41 @@ export async function xaiStructuredOutput<T>({
   maxOutputTokens = 1600,
   temperature = 0.2,
 }: XaiStructuredOutputOptions): Promise<T> {
-  const text = await xaiText({
-    prompt: [
-      prompt,
-      "",
-      `Return only a JSON object for schema "${schemaName}".`,
-      "Do not include markdown, comments, prose, or extra keys.",
-      "JSON schema:",
-      JSON.stringify(schema),
-    ].join("\n"),
-    system: "You are a strict JSON API. Return valid JSON only.",
-    model,
-    maxTokens: maxOutputTokens,
-    temperature,
-  });
+  const basePrompt = [
+    prompt,
+    "",
+    `Return only a JSON object for schema "${schemaName}".`,
+    "Do not include markdown, comments, prose, or extra keys.",
+    "JSON schema:",
+    JSON.stringify(schema),
+  ].join("\n");
 
-  return parseJsonObject<T>(text);
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const text = await xaiText({
+      prompt:
+        attempt === 1
+          ? basePrompt
+          : [
+              basePrompt,
+              "",
+              "Your previous response could not be parsed as JSON.",
+              "Respond again with a single valid JSON object and nothing else.",
+            ].join("\n"),
+      system: "You are a strict JSON API. Return valid JSON only.",
+      model,
+      maxTokens: maxOutputTokens,
+      temperature,
+    });
+
+    try {
+      return parseJsonObject<T>(text);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("xAI structured output could not be parsed as JSON.");
 }

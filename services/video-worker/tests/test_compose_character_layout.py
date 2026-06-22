@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -71,6 +72,124 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
             compose.character_drift_offset("peter", 1.0, 0.0, 1.0, variation),
             compose.character_drift_offset("stewie", 1.0, 0.0, 1.0, variation),
         )
+
+    def test_keep_to_full_green_holds_keep_until_explicit_keyframe(self) -> None:
+        bbox = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}
+        rows = [
+            {"time_sec": 6.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 6.42, "action": "full_green", "bbox_norm": None},
+        ]
+
+        action, resolved_bbox = compose.resolve_action(rows, 6.3)
+        boundary_action, boundary_bbox = compose.resolve_action(rows, 6.42)
+
+        self.assertTrue(compose.is_keep_action(action))
+        self.assertEqual(resolved_bbox, bbox)
+        self.assertEqual(boundary_action, "full_green")
+        self.assertIsNone(boundary_bbox)
+
+    def test_plan_rows_smooth_short_full_green_segment_between_close_keeps(self) -> None:
+        bbox = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}
+        payload = {
+            "segments": [
+                {
+                    "start": 6.0,
+                    "end": 6.42,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 6.0, "regions_norm": [bbox]}, {"t": 6.42, "regions_norm": [bbox]}],
+                },
+                {
+                    "start": 6.42,
+                    "end": 6.96,
+                    "action": "full_green",
+                    "reason": "source is fading but still visible",
+                    "regions_keyframes": [],
+                },
+                {
+                    "start": 6.96,
+                    "end": 7.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 6.96, "regions_norm": [bbox]}, {"t": 7.0, "regions_norm": [bbox]}],
+                },
+            ]
+        }
+        debug_stats: dict[str, object] = {}
+
+        rows = compose.plan_rows_from_payload(payload, debug_stats)
+        action, resolved_bbox = compose.resolve_action(rows, 6.5)
+
+        self.assertEqual(action, "keep_bbox_raw")
+        self.assertEqual(resolved_bbox["h"], 0.38)
+        self.assertEqual(debug_stats["smoothed_short_full_green_gap_count"], 1)
+
+    def test_plan_rows_keeps_long_full_green_segment(self) -> None:
+        bbox = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}
+        payload = {
+            "segments": [
+                {
+                    "start": 6.0,
+                    "end": 6.42,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 6.0, "regions_norm": [bbox]}, {"t": 6.42, "regions_norm": [bbox]}],
+                },
+                {"start": 6.42, "end": 7.42, "action": "full_green", "regions_keyframes": []},
+                {
+                    "start": 7.42,
+                    "end": 8.0,
+                    "action": "keep_regions",
+                    "regions_keyframes": [{"t": 7.42, "regions_norm": [bbox]}, {"t": 8.0, "regions_norm": [bbox]}],
+                },
+            ]
+        }
+        debug_stats: dict[str, object] = {}
+
+        rows = compose.plan_rows_from_payload(payload, debug_stats)
+        action, resolved_bbox = compose.resolve_action(rows, 6.8)
+
+        self.assertEqual(action, "full_green")
+        self.assertIsNone(resolved_bbox)
+        self.assertNotIn("smoothed_short_full_green_gap_count", debug_stats)
+
+    def test_composite_holds_last_valid_source_rect_for_short_refiner_miss(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        original[10:70, 10:70] = 255
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        rows = [
+            {"time_sec": 0.0, "action": "keep_bbox", "bbox_norm": bbox},
+            {"time_sec": 1.0, "action": "keep_bbox", "bbox_norm": bbox},
+        ]
+        hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
+        debug_stats: dict[str, object] = {}
+
+        with mock.patch.object(compose, "resolve_material_window", return_value=(10, 10, 60, 60)):
+            _frame, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.0,
+                hold_state=hold_state,
+                max_hold_frames=3,
+                debug_stats=debug_stats,
+            )
+        self.assertTrue(accepted)
+
+        with mock.patch.object(compose, "resolve_material_window", return_value=None):
+            held_frame, held = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.03,
+                hold_state=hold_state,
+                max_hold_frames=3,
+                debug_stats=debug_stats,
+            )
+
+        self.assertTrue(held)
+        self.assertEqual(debug_stats["keep_request_failures"], 1)
+        self.assertEqual(debug_stats["held_source_frames"], 1)
+        self.assertGreater(int(held_frame[20, 20, 0]), 0)
+        self.assertNotIn("rejected_keep_frames", debug_stats)
 
 
 if __name__ == "__main__":

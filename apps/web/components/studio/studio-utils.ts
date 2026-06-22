@@ -1,0 +1,280 @@
+import type { SourceVideo } from "@/types";
+import type { ViralRewriteAcceptedResponse, SocialSourcePost } from "@/lib/types";
+import type { VideoVariant } from "@/lib/variant";
+import type { VariantCard } from "@/app/_components/VariantCardGrid";
+import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
+
+function createVariantRunId() {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().split("-")[0]
+      : Math.random().toString(36).slice(2, 10);
+
+  return `run-${Date.now().toString(36)}-${random}`;
+}
+
+export function buildCardsFromAcceptedRewrite(
+  response: ViralRewriteAcceptedResponse,
+  sourcePost: SocialSourcePost,
+): VariantCard[] {
+  const variantRunId = createVariantRunId();
+  const recommended =
+    response.variants.find((variant) => variant.id === response.recommendedVariantId) ??
+    response.variants[0];
+
+  if (!recommended) {
+    return [];
+  }
+
+  return [
+    {
+      variant: {
+        id: `${variantRunId}-clean-cut`,
+        title: "Clean Cut",
+        script: recommended.script,
+        caption: recommended.caption,
+        dmTemplate: recommended.dmTemplate,
+        keyword: recommended.keyword,
+        sourceUrl: sourcePost.sourceUrl,
+        postText: sourcePost.postText,
+        enableBroll: false,
+        recommended: true,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "idle" },
+    },
+    {
+      variant: {
+        id: `${variantRunId}-directed-broll-cut`,
+        title: "Directed B-roll Cut",
+        script: recommended.script,
+        caption: recommended.caption,
+        dmTemplate: recommended.dmTemplate,
+        keyword: recommended.keyword,
+        sourceUrl: sourcePost.sourceUrl,
+        postText: sourcePost.postText,
+        enableBroll: true,
+        recommended: true,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "idle" },
+    },
+  ];
+}
+
+export function createVariantCards(baseScriptInput: string, fallbackScript: string): VariantCard[] {
+  const variantRunId = createVariantRunId();
+  const baseScript = baseScriptInput.trim() || fallbackScript;
+
+  return [
+    {
+      variant: {
+        id: `${variantRunId}-clean-cut`,
+        title: "Clean Cut",
+        script: baseScript,
+        enableBroll: false,
+        recommended: true,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "idle" },
+    },
+    {
+      variant: {
+        id: `${variantRunId}-directed-broll-cut`,
+        title: "Directed B-roll Cut",
+        script: baseScript,
+        enableBroll: true,
+        recommended: true,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "idle" },
+    },
+  ];
+}
+
+export function sourceLabelForPost(post: SocialSourcePost) {
+  const platform = post.sourcePlatform ?? "source";
+  if (platform === "x") return "X";
+  if (platform === "reddit") return "Reddit";
+  if (platform === "github") return "GitHub";
+  if (platform === "linkedin") return "LinkedIn";
+  if (platform === "instagram") return "Instagram";
+  return "source";
+}
+
+export function updateVariantCardAtIndex(
+  cards: VariantCard[],
+  cardIndex: number,
+  variantId: string,
+  update: (card: VariantCard) => VariantCard,
+) {
+  const existing = cards[cardIndex];
+  if (!existing || existing.variant.id !== variantId) {
+    return cards;
+  }
+
+  const next = [...cards];
+  next[cardIndex] = update(existing);
+  return next;
+}
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+export function stringValue(value: unknown, fallback = ""): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return fallback;
+}
+
+function sourceTypeValue(value: unknown): SourceVideo["sourceType"] {
+  return value === "upload" || value === "profile" ? value : "video";
+}
+
+export function normalizeSourceVideo(raw: unknown): SourceVideo {
+  const source = asRecord(raw);
+  return {
+    id: stringValue(source.id ?? source.shortcode, `source_${Date.now()}`),
+    shortcode: typeof source.shortcode === "string" ? source.shortcode : undefined,
+    caption: stringValue(source.caption ?? source.title),
+    posterUrl: typeof source.posterUrl === "string" ? source.posterUrl : undefined,
+    previewUrl: typeof source.previewUrl === "string" ? source.previewUrl : undefined,
+    sourceType: sourceTypeValue(source.sourceType),
+    sourceLabel: stringValue(source.sourceLabel, "Studio render"),
+    sourceRef: stringValue(source.sourceRef),
+    durationLabel: typeof source.durationLabel === "string" ? source.durationLabel : undefined,
+    durationSec: typeof source.durationSec === "number" ? source.durationSec : undefined,
+    timestamp: typeof source.timestamp === "string" ? source.timestamp : undefined,
+    publishedAt: typeof source.publishedAt === "string" ? source.publishedAt : undefined,
+  };
+}
+
+export function arrayValue(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function mergeCandidates(
+  existing: StudioBrollCandidate[],
+  incoming: StudioBrollCandidate[],
+): StudioBrollCandidate[] {
+  const seen = new Set<string>();
+  const merged: StudioBrollCandidate[] = [];
+  for (const candidate of [...existing, ...incoming]) {
+    const key = `${candidate.id}:${candidate.url}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    merged.push(candidate);
+  }
+  return merged.sort((left, right) => right.relevanceScore - left.relevanceScore).slice(0, 16);
+}
+
+export function selectedBrollPayload(slots: StudioVisualSlot[]) {
+  return slots
+    .map((slot) => {
+      const candidate = slot.candidates.find((item) => item.id === slot.selectedCandidateId);
+      if (!candidate || candidate.url.startsWith("card://") || (candidate.status && candidate.status !== "ready")) {
+        return null;
+      }
+      return {
+        lineNumber: slot.lineNumber,
+        url: candidate.url,
+        mediaType: candidate.mediaType,
+        provider: candidate.provider,
+        aiGenerated: candidate.aiGenerated,
+        title: candidate.title,
+        query: slot.query,
+        sourceUrl: candidate.sourceUrl,
+        attributionSource: candidate.attributionSource,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+}
+
+export async function readSse<T>(
+  response: Response,
+  onProgress: (payload: { progress: number; stage: string }) => void,
+): Promise<T> {
+  if (!response.body) {
+    throw new Error("Response body is empty.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) {
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    let eolIndex: number;
+    while ((eolIndex = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, eolIndex);
+      buffer = buffer.slice(eolIndex + 2);
+      let currentEvent = "message";
+      let dataLine = "";
+
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) {
+          currentEvent = line.slice(7).trim();
+        } else if (line.startsWith("data: ")) {
+          dataLine += line.slice(6);
+        }
+      }
+
+      if (!dataLine) {
+        continue;
+      }
+
+      const payload = JSON.parse(dataLine) as unknown;
+      if (currentEvent === "progress") {
+        onProgress(payload as { progress: number; stage: string });
+      } else if (currentEvent === "done") {
+        return payload as T;
+      } else if (currentEvent === "error") {
+        const { message } = payload as { message?: string };
+        throw new Error(message || "Generation failed.");
+      }
+    }
+  }
+
+  throw new Error("Stream ended before a done event.");
+}
+
+export function resetVariantRuntimeState(card: VariantCard): VariantCard {
+  return {
+    ...card,
+    preview: { kind: "idle" },
+    render: { kind: "idle" },
+  };
+}
+
+export function patchVariantScript(card: VariantCard, script: string): VariantCard {
+  return {
+    ...card,
+    variant: { ...card.variant, script },
+    preview: { kind: "idle" },
+    render: { kind: "idle" },
+  };
+}
+
+export function variantToRenderMetadata(variant: VideoVariant | undefined) {
+  return {
+    title: variant?.title,
+    keyword: variant?.keyword,
+    script: variant?.script,
+    caption: variant?.caption,
+    dmTemplate: variant?.dmTemplate,
+  };
+}

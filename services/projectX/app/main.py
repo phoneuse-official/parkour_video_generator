@@ -63,7 +63,7 @@ from .config import (
 from .fish_audio import FishAudioError, synthesize_preview
 from .page_capture import PageCaptureError, capture_page_clip, capture_page_screenshot, render_page_clip
 from .media_plan import build_media_plan
-from .generated_visuals import GeneratedVisualError, generate_ai_scene_image
+from .generated_visuals import GeneratedVisualError, generate_ai_scene_image, generate_veo_scene_clip
 from .render_pipeline import (
     _estimate_scene_duration,
     build_audio_plan,
@@ -1021,6 +1021,14 @@ class AiImageRequest(BaseModel):
     sceneType: str = "concept"
 
 
+class AiVideoRequest(BaseModel):
+    prompt: str
+    sceneLine: str = ""
+    scenePurpose: str = ""
+    sceneType: str = "concept"
+    duration: int = 4
+
+
 class AutoAssetRequest(BaseModel):
     topic: str = ""
     plan: dict[str, Any] | None = None
@@ -1937,6 +1945,27 @@ def ai_image_asset(request: AiImageRequest) -> dict[str, Any]:
     except GeneratedVisualError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     asset["label"] = prompt[:80] or "AI image"
+    asset["directorPlacement"] = "top-card"
+    return {"ok": True, "asset": asset}
+
+
+@app.post("/api/assets/ai-video")
+def ai_video_asset(request: AiVideoRequest) -> dict[str, Any]:
+    prompt = request.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Prompt is required.")
+    try:
+        asset = generate_veo_scene_clip(
+            title=(request.sceneLine or prompt)[:220],
+            subtitle=prompt,
+            accent=request.scenePurpose or "AI video B-roll asset",
+            scene_type=request.sceneType or "concept",
+            visual_form="editor generated Gemini video B-roll",
+            duration=max(4, min(8, int(request.duration or 4))),
+        )
+    except GeneratedVisualError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    asset["label"] = prompt[:80] or "AI video"
     asset["directorPlacement"] = "top-card"
     return {"ok": True, "asset": asset}
 

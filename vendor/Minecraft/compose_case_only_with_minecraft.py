@@ -21,6 +21,9 @@ from material_window_refiner import bbox_to_pixels, resolve_material_window
 from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
 
 CHARACTER_SAFE_BOTTOM_RATIO = 0.68
+SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
+SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
+DEBUG_SAMPLE_LIMIT = 12
 
 
 @dataclass
@@ -342,6 +345,230 @@ def should_interpolate_bbox(a: dict[str, float], b: dict[str, float]) -> bool:
     return area_ratio >= 0.72 and iou >= 0.52 and center_shift <= 0.08
 
 
+def bbox_close_for_short_gap(a: dict[str, float] | None, b: dict[str, float] | None) -> bool:
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    if should_interpolate_bbox(a, b):
+        return True
+    try:
+        max_delta = max(abs(float(a[key]) - float(b[key])) for key in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return max_delta <= SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE
+
+
+def _debug_increment(debug_stats: dict[str, object] | None, key: str, amount: int = 1) -> None:
+    if debug_stats is None:
+        return
+    debug_stats[key] = int(debug_stats.get(key, 0) or 0) + amount
+
+
+def _debug_append_sample(debug_stats: dict[str, object] | None, key: str, sample: dict[str, object]) -> None:
+    if debug_stats is None:
+        return
+    samples = debug_stats.setdefault(key, [])
+    if isinstance(samples, list) and len(samples) < DEBUG_SAMPLE_LIMIT:
+        samples.append(sample)
+
+
+def _bbox_debug_payload(bbox: dict[str, float] | None) -> dict[str, float] | None:
+    if not isinstance(bbox, dict):
+        return None
+    try:
+        return {key: round(float(bbox[key]), 4) for key in ("x", "y", "w", "h")}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _region_bbox(region: dict[str, object] | None) -> dict[str, float] | None:
+    if not isinstance(region, dict):
+        return None
+    try:
+        return {
+            "x": float(region["x"]),
+            "y": float(region["y"]),
+            "w": float(region["w"]),
+            "h": float(region["h"]),
+        }
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _regions_bbox(regions: object) -> dict[str, float] | None:
+    if not isinstance(regions, list):
+        return None
+    for region in regions:
+        bbox = _region_bbox(region if isinstance(region, dict) else None)
+        if bbox is not None:
+            return bbox
+    return None
+
+
+def _row_bbox(row: dict[str, object]) -> dict[str, float] | None:
+    bbox = row.get("bbox_norm")
+    if isinstance(bbox, dict):
+        return _region_bbox(bbox)
+    return _regions_bbox(row.get("regions_norm"))
+
+
+def _segment_bbox(segment: dict[str, object], *, last: bool) -> dict[str, float] | None:
+    keyframes = [item for item in list(segment.get("regions_keyframes") or []) if isinstance(item, dict)]
+    if keyframes:
+        keyframe = keyframes[-1] if last else keyframes[0]
+        return _regions_bbox(keyframe.get("regions_norm"))
+    bbox = segment.get("bbox_norm")
+    return _region_bbox(bbox if isinstance(bbox, dict) else None)
+
+
+def _rect_region_from_bbox(bbox: dict[str, float]) -> dict[str, float | str]:
+    return {
+        "shape": "rect",
+        "x": float(bbox["x"]),
+        "y": float(bbox["y"]),
+        "w": float(bbox["w"]),
+        "h": float(bbox["h"]),
+    }
+
+
+def _append_reason_tag(value: object, tag: str) -> str:
+    text = str(value or "").strip()
+    if tag in text:
+        return text
+    return f"{text} | {tag}".strip(" |")
+
+
+def _short_gap_sample(
+    start: float,
+    end: float,
+    prev_bbox: dict[str, float] | None,
+    next_bbox: dict[str, float] | None,
+    reason: object = "",
+) -> dict[str, object]:
+    return {
+        "start": round(start, 3),
+        "end": round(end, 3),
+        "duration": round(max(0.0, end - start), 3),
+        "prev_bbox": _bbox_debug_payload(prev_bbox),
+        "next_bbox": _bbox_debug_payload(next_bbox),
+        "reason": str(reason or "")[:180],
+    }
+
+
+def smooth_short_full_green_segments(
+    segments: list[dict[str, object]],
+    debug_stats: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    if len(segments) < 3:
+        return segments
+    ordered = sorted(segments, key=lambda item: (float(item.get("start") or 0.0), float(item.get("end") or 0.0)))
+    smoothed: list[dict[str, object]] = []
+    for index, segment in enumerate(ordered):
+        action = str(segment.get("action") or "full_green")
+        start = float(segment.get("start") or 0.0)
+        end = float(segment.get("end") or start)
+        duration = max(0.0, end - start)
+        if action != "full_green" or duration <= 0.0 or duration > SHORT_FULL_GREEN_GAP_MAX_SEC or index <= 0 or index + 1 >= len(ordered):
+            smoothed.append(segment)
+            continue
+
+        prev_segment = ordered[index - 1]
+        next_segment = ordered[index + 1]
+        prev_action = str(prev_segment.get("action") or "")
+        next_action = str(next_segment.get("action") or "")
+        prev_end = float(prev_segment.get("end") or start)
+        next_start = float(next_segment.get("start") or end)
+        prev_bbox = _segment_bbox(prev_segment, last=True)
+        next_bbox = _segment_bbox(next_segment, last=False)
+        contiguous = abs(prev_end - start) <= 0.12 and abs(next_start - end) <= 0.12
+        if contiguous and is_keep_action(prev_action) and is_keep_action(next_action):
+            _debug_increment(debug_stats, "short_full_green_gap_count")
+            _debug_append_sample(debug_stats, "short_full_green_gaps", _short_gap_sample(start, end, prev_bbox, next_bbox, segment.get("reason") or segment.get("notes")))
+        if not (
+            contiguous
+            and is_keep_action(prev_action)
+            and is_keep_action(next_action)
+            and bbox_close_for_short_gap(prev_bbox, next_bbox)
+        ):
+            smoothed.append(segment)
+            continue
+
+        replacement = dict(segment)
+        replacement["action"] = merged_keep_action(prev_action, next_action)
+        replacement["regions_keyframes"] = [
+            {"t": start, "regions_norm": [_rect_region_from_bbox(prev_bbox)]},
+            {"t": end, "regions_norm": [_rect_region_from_bbox(next_bbox)]},
+        ]
+        replacement["reason"] = _append_reason_tag(segment.get("reason") or segment.get("notes"), "short-full-green-gap-smoothed")
+        replacement["confidence"] = min(float(segment.get("confidence") or 100.0), 99.0)
+        _debug_increment(debug_stats, "smoothed_short_full_green_gap_count")
+        _debug_append_sample(debug_stats, "smoothed_short_full_green_gaps", _short_gap_sample(start, end, prev_bbox, next_bbox, segment.get("reason") or segment.get("notes")))
+        smoothed.append(replacement)
+    return smoothed
+
+
+def smooth_short_full_green_rows(
+    rows: list[dict[str, object]],
+    debug_stats: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    if len(rows) < 3:
+        return rows
+    smoothed = [dict(row) for row in sorted(rows, key=lambda item: float(item["time_sec"]))]
+    for index in range(1, len(smoothed) - 1):
+        row = smoothed[index]
+        action = str(row.get("action") or "full_green")
+        if action != "full_green":
+            continue
+        start = float(row["time_sec"])
+        end = float(smoothed[index + 1]["time_sec"])
+        duration = max(0.0, end - start)
+        if duration <= 0.0 or duration > SHORT_FULL_GREEN_GAP_MAX_SEC:
+            continue
+
+        prev_row = smoothed[index - 1]
+        next_row = smoothed[index + 1]
+        prev_action = str(prev_row.get("action") or "")
+        next_action = str(next_row.get("action") or "")
+        prev_bbox = _row_bbox(prev_row)
+        next_bbox = _row_bbox(next_row)
+        if is_keep_action(prev_action) and is_keep_action(next_action):
+            _debug_increment(debug_stats, "short_full_green_gap_count")
+            _debug_append_sample(debug_stats, "short_full_green_gaps", _short_gap_sample(start, end, prev_bbox, next_bbox, row.get("reason") or row.get("notes")))
+        if not (
+            is_keep_action(prev_action)
+            and is_keep_action(next_action)
+            and bbox_close_for_short_gap(prev_bbox, next_bbox)
+        ):
+            continue
+
+        row["action"] = merged_keep_action(prev_action, next_action)
+        row["bbox_norm"] = dict(prev_bbox)
+        row["notes"] = _append_reason_tag(row.get("notes") or row.get("reason"), "short-full-green-gap-smoothed")
+        _debug_increment(debug_stats, "smoothed_short_full_green_gap_count")
+        _debug_append_sample(debug_stats, "smoothed_short_full_green_gaps", _short_gap_sample(start, end, prev_bbox, next_bbox, row.get("reason") or row.get("notes")))
+    return smoothed
+
+
+def short_full_green_row_gaps(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    gaps: list[dict[str, object]] = []
+    ordered = sorted(rows, key=lambda item: float(item["time_sec"]))
+    for index in range(1, len(ordered) - 1):
+        row = ordered[index]
+        if str(row.get("action") or "full_green") != "full_green":
+            continue
+        start = float(row["time_sec"])
+        end = float(ordered[index + 1]["time_sec"])
+        duration = max(0.0, end - start)
+        if duration <= 0.0 or duration > SHORT_FULL_GREEN_GAP_MAX_SEC:
+            continue
+        prev_row = ordered[index - 1]
+        next_row = ordered[index + 1]
+        prev_bbox = _row_bbox(prev_row)
+        next_bbox = _row_bbox(next_row)
+        if is_keep_action(str(prev_row.get("action") or "")) and is_keep_action(str(next_row.get("action") or "")):
+            gaps.append(_short_gap_sample(start, end, prev_bbox, next_bbox, row.get("reason") or row.get("notes")))
+    return gaps[:DEBUG_SAMPLE_LIMIT]
+
+
 def resolve_override(
     rows: list[dict[str, object]],
     t: float,
@@ -398,13 +625,14 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
         if left_action == right_action:
             return left_action, bbox_for_action(left_action, left_bbox)
 
-        # For full_green→keep transition, hold full_green until the right keyframe
-        # (midpoint cutover causes background to bleed into near-boundary frames)
+        # Hold boundary transitions until the explicit right keyframe. Midpoint
+        # cutover exposes background for near-boundary source material frames.
         if left_action == "full_green":
-            return left_action, None
-        # For keep→full_green transition, switch at midpoint as before
+            if t < t1:
+                return left_action, None
+            return right_action, bbox_for_action(right_action, right_bbox)
         if right_action == "full_green":
-            if t < mid:
+            if t < t1:
                 return left_action, bbox_for_action(left_action, left_bbox)
             return right_action, bbox_for_action(right_action, right_bbox)
 
@@ -416,13 +644,21 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
     return str(row["action"]), row.get("bbox_norm")
 
 
-def plan_rows_from_payload(plan_payload: dict[str, object]) -> list[dict[str, object]]:
+def plan_rows_from_payload(
+    plan_payload: dict[str, object],
+    debug_stats: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
     frame_rows = plan_payload.get("frames")
     if isinstance(frame_rows, list) and frame_rows:
-        return sorted(frame_rows, key=lambda item: float(item["time_sec"]))
+        return smooth_short_full_green_rows(
+            [row for row in frame_rows if isinstance(row, dict)],
+            debug_stats,
+        )
 
     rows: list[dict[str, object]] = []
-    for segment in list(plan_payload.get("segments") or []):
+    segments = [segment for segment in list(plan_payload.get("segments") or []) if isinstance(segment, dict)]
+    segments = smooth_short_full_green_segments(segments, debug_stats)
+    for segment in segments:
         if not isinstance(segment, dict):
             continue
         action = str(segment.get("action") or "full_green")
@@ -450,7 +686,7 @@ def plan_rows_from_payload(plan_payload: dict[str, object]) -> list[dict[str, ob
         for t in (start, end):
             rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
 
-    return sorted(rows, key=lambda item: float(item["time_sec"]))
+    return smooth_short_full_green_rows(rows, debug_stats)
 
 
 def plan_has_keep_rows(rows: list[dict[str, object]]) -> bool:
@@ -1673,6 +1909,9 @@ def composite_from_plan(
     negative_profile: dict[str, object] | None = None,
     override_rows: list[dict[str, object]] | None = None,
     variation: VisualVariation | None = None,
+    hold_state: dict[str, object] | None = None,
+    max_hold_frames: int = 0,
+    debug_stats: dict[str, object] | None = None,
 ) -> tuple[np.ndarray, bool]:
     out = background.copy()
     override = resolve_override(override_rows or [], t)
@@ -1682,19 +1921,82 @@ def composite_from_plan(
         action, bbox = resolve_action(rows, t)
         use_refiner = action_uses_refiner(action)
     accepted = False
-    if is_keep_action(action) and bbox is not None and not bbox_is_release_blocking_fragment(bbox):
-        if use_refiner:
+    accepted_rect: tuple[int, int, int, int] | None = None
+    keep_requested = is_keep_action(action)
+    rejection_reason = ""
+    if keep_requested:
+        if bbox is None:
+            rejection_reason = "missing_bbox"
+        elif bbox_is_release_blocking_fragment(bbox):
+            rejection_reason = "blocking_bbox"
+        elif use_refiner:
             resolved = resolve_material_window(original_frame, bbox)
-            if resolved is not None:
+            if resolved is None:
+                rejection_reason = "refiner_rejected"
+            else:
                 x, y, w, h = resolved
-                if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                    out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
-                    accepted = True
+                if rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
+                    rejection_reason = "blocking_refined_rect"
+                else:
+                    accepted_rect = (x, y, w, h)
         else:
             x, y, w, h = bbox_to_pixels(bbox, original_frame.shape[1], original_frame.shape[0])
-            if not rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
-                accepted = True
+            if rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
+                rejection_reason = "blocking_raw_rect"
+            else:
+                accepted_rect = (x, y, w, h)
+
+    if accepted_rect is not None:
+        x, y, w, h = accepted_rect
+        out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
+        accepted = True
+        if hold_state is not None:
+            hold_state["rect"] = accepted_rect
+            hold_state["frames_left"] = max(0, int(max_hold_frames))
+    elif keep_requested:
+        _debug_increment(debug_stats, "keep_request_failures")
+        held = False
+        rect = hold_state.get("rect") if hold_state is not None else None
+        frames_left = int(hold_state.get("frames_left", 0) or 0) if hold_state is not None else 0
+        if (
+            isinstance(rect, tuple)
+            and len(rect) == 4
+            and frames_left > 0
+            and not rect_is_release_blocking_fragment(int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]), original_frame.shape[1], original_frame.shape[0])
+        ):
+            x, y, w, h = (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+            out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
+            accepted = True
+            held = True
+            if hold_state is not None:
+                hold_state["frames_left"] = frames_left - 1
+            _debug_increment(debug_stats, "held_source_frames")
+            _debug_append_sample(
+                debug_stats,
+                "held_source_frame_samples",
+                {
+                    "time_sec": round(float(t), 3),
+                    "reason": rejection_reason,
+                    "action": str(action),
+                    "bbox": _bbox_debug_payload(bbox if isinstance(bbox, dict) else None),
+                    "held_rect": {"x": x, "y": y, "w": w, "h": h},
+                },
+            )
+        if not held:
+            _debug_increment(debug_stats, "rejected_keep_frames")
+            _debug_append_sample(
+                debug_stats,
+                "dropped_keep_frame_samples",
+                {
+                    "time_sec": round(float(t), 3),
+                    "reason": rejection_reason,
+                    "action": str(action),
+                    "bbox": _bbox_debug_payload(bbox if isinstance(bbox, dict) else None),
+                },
+            )
+    elif hold_state is not None:
+        hold_state["frames_left"] = 0
+
     if accepted:
         out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
     return out, accepted
@@ -1732,9 +2034,10 @@ def main() -> int:
         )
 
     plan_rows: list[dict[str, object]] | None = None
+    compose_debug_stats: dict[str, object] = {}
     if args.plan:
         plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-        plan_rows = plan_rows_from_payload(plan_payload)
+        plan_rows = plan_rows_from_payload(plan_payload, compose_debug_stats)
     negative_profile: dict[str, object] | None = None
     if args.negative_profile:
         negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
@@ -1826,6 +2129,8 @@ def main() -> int:
 
     frame_index = 0
     accepted_plan_frames = 0
+    hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
+    max_hold_frames = min(3, max(1, int(round(fps * 0.1))))
     while True:
         ok_source, source_frame = source_cap.read()
         ok_bg, bg_frame = bg_cap.read()
@@ -1848,6 +2153,9 @@ def main() -> int:
                 negative_profile=negative_profile,
                 override_rows=override_rows,
                 variation=visual_variation,
+                hold_state=hold_state,
+                max_hold_frames=max_hold_frames,
+                debug_stats=compose_debug_stats,
             )
             if accepted:
                 accepted_plan_frames += 1
@@ -1900,6 +2208,17 @@ def main() -> int:
             "subtitle_track": args.subtitle_track,
             "plan_row_count": len(plan_rows or []),
             "accepted_plan_frames": accepted_plan_frames,
+            "max_source_hold_frames": max_hold_frames if plan_rows is not None else 0,
+            "short_full_green_gap_count": int(compose_debug_stats.get("short_full_green_gap_count", 0) or 0),
+            "short_full_green_gaps": compose_debug_stats.get("short_full_green_gaps", []),
+            "smoothed_short_full_green_gap_count": int(compose_debug_stats.get("smoothed_short_full_green_gap_count", 0) or 0),
+            "smoothed_short_full_green_gaps": compose_debug_stats.get("smoothed_short_full_green_gaps", []),
+            "remaining_short_full_green_gaps": short_full_green_row_gaps(plan_rows or []),
+            "keep_request_failures": int(compose_debug_stats.get("keep_request_failures", 0) or 0),
+            "held_source_frames": int(compose_debug_stats.get("held_source_frames", 0) or 0),
+            "held_source_frame_samples": compose_debug_stats.get("held_source_frame_samples", []),
+            "rejected_keep_frames": int(compose_debug_stats.get("rejected_keep_frames", 0) or 0),
+            "dropped_keep_frame_samples": compose_debug_stats.get("dropped_keep_frame_samples", []),
             "background_clip": bg_clip_saved_path,
             "negative_profile": args.negative_profile,
             "character_layout": character_layout,

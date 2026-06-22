@@ -494,6 +494,8 @@ export const videoWorkerApi = {
     params.set("jobIds", jobIds.join(","));
     params.set("label", label);
     params.set("mode", "finals");
-    return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`);
+    return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`, {
+      isBrowser: false,
+    });
   },
 };

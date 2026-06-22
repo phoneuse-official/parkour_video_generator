@@ -68,7 +68,7 @@ const LOW_ACCESS_AUTO_PRODUCE_HOSTS = [
 type QueueEntryDto = {
   candidate: {
     id: string;
-    platform: "linkedin" | "x" | "reddit" | "github" | "web";
+    platform: "linkedin" | "x" | "reddit" | "github" | "web" | "instagram";
     nativeId: string;
     url: string;
     authorHandle: string | null;
@@ -989,6 +989,7 @@ function isFastFallbackEligible(entry: QueueEntryDto, companyId: CompanyId): boo
 
 function platformRank(platform: QueueEntryDto["candidate"]["platform"]): number {
   if (platform === "web") return 4;
+  if (platform === "instagram") return 4;
   if (platform === "linkedin") return 3;
   if (platform === "x") return 2;
   if (platform === "reddit") return 1;

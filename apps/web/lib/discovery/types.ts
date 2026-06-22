@@ -1,7 +1,7 @@
 import type { CompanyId } from "@/config/brand";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
-export type DiscoveryPlatform = "reddit" | "x" | "linkedin" | "web";
+export type DiscoveryPlatform = "reddit" | "x" | "linkedin" | "web" | "instagram";
 export type DiscoveryProviderName = DiscoveryPlatform;
 
 export type CandidatePost = {
@@ -343,6 +343,7 @@ export type XProviderMode = "apify" | "official" | "disabled";
 export type RedditProviderMode = "official-json" | "oauth" | "disabled";
 export type LinkedinProviderMode = "apify" | "disabled";
 export type WebProviderMode = "brave" | "disabled";
+export type InstagramProviderMode = "apify" | "disabled";
 
 export type DiscoveryConfig = {
   freshnessHours: number;
@@ -379,6 +380,12 @@ export type DiscoveryConfig = {
     mode: WebProviderMode;
     searchQueries: Record<CompanyId, string[]>;
     maxResultsPerQuery: number;
+  };
+  instagram: {
+    mode: InstagramProviderMode;
+    searchQueries: Record<CompanyId, string[]>;
+    minViews: number;
+    maxPagesPerQuery: number;
   };
 };
 

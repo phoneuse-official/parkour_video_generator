@@ -9,7 +9,7 @@ function parseProviders(argv: string[]): DiscoveryPlatform[] | undefined {
     .split(",")
     .map((item) => item.trim())
     .filter((item): item is DiscoveryPlatform =>
-      item === "web" || item === "reddit" || item === "x" || item === "linkedin",
+      item === "web" || item === "instagram" || item === "reddit" || item === "x" || item === "linkedin",
     );
 }
 

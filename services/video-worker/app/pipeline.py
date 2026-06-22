@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1409,6 +1410,18 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
         return source
     work_dir.mkdir(parents=True, exist_ok=True)
     normalized = work_dir / f"{job_id}_original.mp4"
+    output_path = normalized
+    replaces_source = False
+    try:
+        replaces_source = source.resolve() == normalized.resolve()
+    except OSError:
+        replaces_source = False
+    if replaces_source:
+        output_path = normalized.with_name(f"{normalized.stem}.normalizing-{uuid.uuid4().hex[:8]}.mp4")
+        try:
+            output_path.unlink()
+        except FileNotFoundError:
+            pass
     run_process(
         [
             "ffmpeg",
@@ -1427,11 +1440,13 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
             "aac",
             "-movflags",
             "+faststart",
-            str(normalized),
+            str(output_path),
         ]
     )
-    if not normalized.exists() or normalized.stat().st_size < 1024:
+    if not output_path.exists() or output_path.stat().st_size < 1024:
         raise RuntimeError(f"Failed to normalize source video ({codec or 'unknown'}): {source}")
+    if replaces_source:
+        output_path.replace(normalized)
     return normalized
 
 

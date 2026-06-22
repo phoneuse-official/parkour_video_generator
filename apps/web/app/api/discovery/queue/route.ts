@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function isPlatform(value: string | null): value is DiscoveryPlatform {
-  return value === "web" || value === "reddit" || value === "x" || value === "linkedin";
+  return value === "web" || value === "instagram" || value === "reddit" || value === "x" || value === "linkedin";
 }
 
 function isStatus(value: string | null): value is QueueStatus {
@@ -26,6 +26,7 @@ function isStatus(value: string | null): value is QueueStatus {
 
 function platformRank(platform: DiscoveryPlatform): number {
   if (platform === "web") return 4;
+  if (platform === "instagram") return 4;
   if (platform === "linkedin") return 3;
   if (platform === "x") return 2;
   if (platform === "reddit") return 1;

@@ -313,4 +313,38 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       ],
     },
   },
+  instagram: {
+    mode: process.env.APIFY_API_TOKEN ? "apify" : "disabled",
+    minViews: Number(process.env.DISCOVERY_INSTAGRAM_MIN_VIEWS ?? 30_000),
+    maxPagesPerQuery: Number(process.env.DISCOVERY_INSTAGRAM_MAX_PAGES_PER_QUERY ?? 1),
+    searchQueries: {
+      interviewcoder: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "minecraft clutch parkour",
+        "minecraft lava parkour",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+      cluely: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+      luel: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+      kled: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "minecraft lava parkour",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+    },
+  },
 };
