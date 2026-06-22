@@ -58,6 +58,7 @@ export function StudioScriptStep({
     confirmedSlotCount,
     brollPlanStale,
   });
+  const remainingBrollCount = Math.max(0, visualSlots.length - confirmedSlotCount);
 
   return (
     <>
@@ -147,9 +148,9 @@ export function StudioScriptStep({
               Plan B-roll slots before building the clean and directed previews.
             </p>
           )}
-          {visualSlots.length > 0 && confirmedSlotCount === 0 && !brollPlanStale && (
+          {visualSlots.length > 0 && remainingBrollCount > 0 && !brollPlanStale && (
             <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-              Attach at least one B-roll pick before building the directed cut.
+              Attach B-roll picks for all planned slots before building the directed cut. {remainingBrollCount} still need confirmation.
             </p>
           )}
           {brollPlanStale && (

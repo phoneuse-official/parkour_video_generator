@@ -241,18 +241,31 @@ describe("Studio B-roll workflow APIs", () => {
       visualSlotCount: 3,
       confirmedSlotCount: 1,
       brollPlanStale: false,
+    }), false);
+    assert.equal(canBuildStudioQualityPreviews({
+      visualSlotCount: 3,
+      confirmedSlotCount: 3,
+      brollPlanStale: false,
     }), true);
     assert.equal(studioPreviewBrollError({
       enableBroll: false,
       selectedBrollCount: 0,
+      plannedSlotCount: 3,
     }), null);
     assert.match(studioPreviewBrollError({
       enableBroll: true,
       selectedBrollCount: 0,
-    }) ?? "", /confirmed B-roll/i);
+      plannedSlotCount: 3,
+    }) ?? "", /every planned slot/i);
+    assert.match(studioPreviewBrollError({
+      enableBroll: true,
+      selectedBrollCount: 2,
+      plannedSlotCount: 3,
+    }) ?? "", /every planned slot/i);
     assert.equal(studioPreviewBrollError({
       enableBroll: true,
-      selectedBrollCount: 1,
+      selectedBrollCount: 3,
+      plannedSlotCount: 3,
     }), null);
   });
 

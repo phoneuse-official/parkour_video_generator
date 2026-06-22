@@ -200,7 +200,9 @@ export function canBuildStudioQualityPreviews(params: {
   confirmedSlotCount: number;
   brollPlanStale: boolean;
 }): boolean {
-  return params.visualSlotCount > 0 && params.confirmedSlotCount > 0 && !params.brollPlanStale;
+  return params.visualSlotCount > 0 &&
+    params.confirmedSlotCount >= params.visualSlotCount &&
+    !params.brollPlanStale;
 }
 
 export function canStartStudioRender(card: VariantCard): boolean {
@@ -220,11 +222,15 @@ export function canGenerateStudioPreview(card: VariantCard): boolean {
 export function studioPreviewBrollError(params: {
   enableBroll: boolean;
   selectedBrollCount: number;
+  plannedSlotCount: number;
 }): string | null {
-  if (!params.enableBroll || params.selectedBrollCount > 0) {
+  if (!params.enableBroll) {
     return null;
   }
-  return "Attach at least one confirmed B-roll pick before generating the directed preview.";
+  if (params.plannedSlotCount > 0 && params.selectedBrollCount >= params.plannedSlotCount) {
+    return null;
+  }
+  return "Attach confirmed B-roll picks for every planned slot before generating the directed preview.";
 }
 
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {

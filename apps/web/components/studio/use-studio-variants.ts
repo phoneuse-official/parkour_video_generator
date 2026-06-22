@@ -124,6 +124,7 @@ export function useStudioVariants({
         const brollError = studioPreviewBrollError({
           enableBroll: variant.enableBroll,
           selectedBrollCount: selectedBrolls.length,
+          plannedSlotCount: visualSlots.length,
         });
         if (brollError) {
           throw new Error(brollError);
