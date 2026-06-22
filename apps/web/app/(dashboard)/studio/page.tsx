@@ -175,6 +175,12 @@ export default function StudioPage() {
     startPreviewGeneration(nextCards);
   }, [createVariantCards, script, startPreviewGeneration]);
 
+  const handleUseVariantScript = useCallback((nextScript: string) => {
+    setScript(nextScript);
+    setAlternateScript(nextScript);
+    setStudioStep("script");
+  }, []);
+
   const transformPostIntoVariants = useCallback(
     async (post: SocialSourcePost, source: "manual" | "discovery") => {
       const controller = new AbortController();
@@ -525,7 +531,7 @@ export default function StudioPage() {
             copyValue={copyValue}
             onEditScript={editVariantScript}
             onGeneratePreview={generateVariantPreview}
-            onUseScript={setScript}
+            onUseScript={handleUseVariantScript}
             onCopyScript={handleCopyScript}
             onRender={handleRenderVariant}
             onSendToRemix={handleSendToRemix}

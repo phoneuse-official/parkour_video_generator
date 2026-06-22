@@ -18,8 +18,8 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
   await page.getByRole("tab", { name: /^Source video$/i }).click();
-  await expect(page.getByRole("button", { name: /Upload MP4/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Load URL/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Source video remix/i })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Open remix workspace/i })).toHaveAttribute("href", "/remix");
 });
 
 test("create can prefill from an idea", async ({ page }) => {
@@ -273,8 +273,7 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
@@ -348,8 +347,7 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByLabel("Upload MP4").setInputFiles({
     name: "clip.mp4",
     mimeType: "video/mp4",
@@ -409,15 +407,14 @@ test("remix upload shows readable text for non-JSON server failures", async ({ p
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByLabel("Upload MP4").setInputFiles({
     name: "clip.mp4",
     mimeType: "video/mp4",
     buffer: Buffer.from("fake mp4 bytes"),
   });
 
-  await expect(page.getByLabel("Source-video remix").getByRole("alert")).toHaveText("Upload failed with HTTP 500");
+  await expect(page.getByRole("alert").filter({ hasText: "Upload failed with HTTP 500" })).toBeVisible();
 });
 
 test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
@@ -474,8 +471,7 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByRole("button", { name: /^Preview$/ }).click();
 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
@@ -564,8 +560,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://example.com/source.mp4");
@@ -575,7 +570,9 @@ test("remix preflight failure stops queueing before worker jobs are created", as
 
   await expect(page.getByText("Remix setup needs attention")).toBeVisible();
   await expect(
-    page.getByLabel("Source-video remix").locator("li").filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
+    page.locator("li")
+      .filter({ hasText: "Gemini provider" })
+      .filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
   ).toBeVisible();
   expect(jobRequests).toBe(0);
 });
@@ -633,8 +630,7 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
 
   await expect(page.getByText("Missing worker artifact")).toBeVisible();
   await expect(page.getByText(/Retry this job/i)).toBeVisible();

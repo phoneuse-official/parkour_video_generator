@@ -66,9 +66,9 @@ test("production console exposes scale controls", async ({ page }) => {
   });
 
   await page.goto("/production");
-  await expect(page.getByRole("heading", { name: "Daily100" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Workers", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Daily100 Production", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Daily100 and service workers", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Daily100 queue", exact: true, level: 2 })).toBeVisible();
   await expect(page.getByRole("button", { name: "Fast preview" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Final quality" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Test renders" })).toBeVisible();
