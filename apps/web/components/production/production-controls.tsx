@@ -54,10 +54,12 @@ type ProductionControlsProps = {
   productionWorkerStatus: ProductionWorkerStatus;
   settings: ProductionSettings;
   loading: boolean;
+  workerStarting: boolean;
   error: string | null;
   onSettingsChange: (settings: ProductionSettings) => void;
   onRefresh: () => void;
   onStart: () => void;
+  onStartProductionWorker: () => void;
   onStop: () => void;
   onPauseRender: () => void;
   onResumeRender: () => void;
@@ -89,10 +91,12 @@ export function ProductionControls({
   productionWorkerStatus,
   settings,
   loading,
+  workerStarting,
   error,
   onSettingsChange,
   onRefresh,
   onStart,
+  onStartProductionWorker,
   onStop,
   onPauseRender,
   onResumeRender,
@@ -271,6 +275,15 @@ export function ProductionControls({
                   {" "}from the project root, or use <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
                   {" "}to start web, video worker, and production workers together. Refresh after the worker heartbeats.
                 </p>
+                <button
+                  type="button"
+                  onClick={onStartProductionWorker}
+                  disabled={loading || workerStarting}
+                  className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {workerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  {workerStarting ? "Starting worker..." : "Start production worker"}
+                </button>
               </div>
             </div>
           </div>

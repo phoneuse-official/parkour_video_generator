@@ -3,6 +3,25 @@ import { expect, test } from "@playwright/test";
 test("production console exposes scale controls", async ({ page }) => {
   let started = false;
   const startPayloads: Array<Record<string, unknown>> = [];
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        count: 1,
+        runtime: "sqlite",
+        workers: [
+          {
+            workerId: "worker-test",
+            pid: 123,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            baseUrl: "http://127.0.0.1:3000",
+            concurrency: { source: 1, script: 1, prepare: 1, render: 1, upload: 1 },
+          },
+        ],
+      }),
+    });
+  });
   await page.route("**/api/production/daily100", async (route) => {
     if (route.request().method() === "POST") {
       started = true;
