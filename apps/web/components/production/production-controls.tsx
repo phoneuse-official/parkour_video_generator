@@ -99,10 +99,10 @@ export function ProductionControls({
 }: ProductionControlsProps) {
   const isRunning = job?.status === "running";
   const startLabel = `Start Daily${settings.targetVideos}`;
-  const workerBlocked =
-    isRunning &&
+  const productionWorkerMissing =
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
+  const workerBlocked = isRunning && productionWorkerMissing;
   const confirmStop = () => {
     const confirmed = window.confirm(
       "Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action.",
@@ -213,7 +213,7 @@ export function ProductionControls({
             <button
               type="button"
               onClick={onStart}
-              disabled={loading}
+              disabled={loading || productionWorkerMissing}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
             >
               <Play className="h-4 w-4" />
@@ -255,16 +255,21 @@ export function ProductionControls({
           )}
         </div>
 
-        {workerBlocked && (
+        {(workerBlocked || (!isRunning && productionWorkerMissing)) && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
-                <div className="font-semibold">Waiting for a production worker</div>
+                <div className="font-semibold">
+                  {workerBlocked ? "Waiting for a production worker" : "Production worker required"}
+                </div>
                 <p className="mt-1 leading-5 text-amber-100/80">
-                  The Daily100 queue is running, but no worker has heartbeated.
-                  Start the production worker from the project root, then refresh
-                  this page.
+                  {workerBlocked
+                    ? "The Daily100 queue is running, but no worker has heartbeated."
+                    : "Daily100 needs the separate production runner before starting a batch."}
+                  {" "}Run <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
+                  {" "}from the project root, or use <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
+                  {" "}to start web, video worker, and production workers together. Refresh after the worker heartbeats.
                 </p>
               </div>
             </div>

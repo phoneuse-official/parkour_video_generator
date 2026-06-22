@@ -222,7 +222,7 @@ export async function PATCH(req: Request) {
 
     const measuredSec = await measureMp3DurationSec(filePath);
     if (measuredSec === null) {
-      console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+      throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
     }
 
     let timedWords = speech.words;

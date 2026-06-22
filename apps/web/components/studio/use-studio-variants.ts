@@ -25,6 +25,17 @@ import {
   variantToRenderMetadata,
 } from "./studio-utils";
 
+type StudioMediaPreflightResponse = {
+  ok?: boolean;
+  checked?: number;
+  issues?: Array<{
+    lineNumber: number;
+    title?: string;
+    message: string;
+  }>;
+  error?: string;
+};
+
 type UseStudioVariantsOptions = {
   fallbackScript: string;
   selectedCompanyId: CompanyId;
@@ -82,6 +93,24 @@ export function useStudioVariants({
       );
 
       try {
+        const selectedBrolls = variant.enableBroll
+          ? selectedBrollPayload(visualSlots)
+          : [];
+        if (variant.enableBroll && selectedBrolls.length > 0) {
+          const preflightResponse = await fetch("/api/studio/broll/preflight", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ selectedBrolls }),
+          });
+          const preflightJson = (await preflightResponse.json().catch(() => ({}))) as StudioMediaPreflightResponse;
+          if (!preflightResponse.ok || preflightJson.ok === false) {
+            const detail = preflightJson.issues?.slice(0, 3).map((issue) =>
+              `Line ${issue.lineNumber}${issue.title ? ` (${issue.title})` : ""}: ${issue.message}`,
+            ).join(" ");
+            throw new Error(detail || preflightJson.error || "Selected B-roll failed media preflight.");
+          }
+        }
+
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -93,9 +122,7 @@ export function useStudioVariants({
             sourceUrl: variant.sourceUrl ?? "manual://parkourforge-studio",
             postText: variant.postText ?? variant.script,
             creativeMode: "standard",
-            selectedBrolls: variant.enableBroll
-              ? selectedBrollPayload(visualSlots)
-              : [],
+            selectedBrolls,
           }),
         });
 

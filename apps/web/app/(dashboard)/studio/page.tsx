@@ -9,7 +9,11 @@ import {
   type CompanyId,
 } from "@/config/brand";
 import { VariantCardGrid } from "@/app/_components/VariantCardGrid";
-import { parseStudioHandoff, STUDIO_HANDOFF_STORAGE_KEY } from "@/lib/studioHandoff";
+import {
+  clearStudioHandoff,
+  parseStudioHandoff,
+  readStudioHandoff,
+} from "@/lib/studioHandoff";
 import type {
   LinkedinExtractResponse,
   SocialSourcePost,
@@ -48,6 +52,8 @@ Peter: So the problem is not just solving it?
 Stewie: No. It is explaining the path while the clock is eating you alive.
 Peter: How do I not go silent?
 Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
+
+const STUDIO_TRANSFORM_TIMEOUT_MS = 45_000;
 
 function createHandoffSourcePost(
   handoff: NonNullable<ReturnType<typeof parseStudioHandoff>>,
@@ -162,8 +168,11 @@ export default function StudioPage() {
 
   const transformPostIntoVariants = useCallback(
     async (post: SocialSourcePost, source: "manual" | "discovery") => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), STUDIO_TRANSFORM_TIMEOUT_MS);
       const transformResponse = await fetch("/api/social/transform", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           companyId: selectedCompanyId,
@@ -174,7 +183,7 @@ export default function StudioPage() {
           force: true,
           allowWeakBridge: true,
         }),
-      });
+      }).finally(() => window.clearTimeout(timeout));
       const transformJson = (await transformResponse.json().catch(() => ({}))) as
         | ViralRewriteResponse
         | { error?: string };
@@ -243,14 +252,13 @@ export default function StudioPage() {
   );
 
   useEffect(() => {
-    const handoff = parseStudioHandoff(
-      window.sessionStorage.getItem(STUDIO_HANDOFF_STORAGE_KEY),
-    );
+    const handoff = readStudioHandoff(window.sessionStorage) ?? readStudioHandoff(window.localStorage);
     if (!handoff) {
       return;
     }
 
-    window.sessionStorage.removeItem(STUDIO_HANDOFF_STORAGE_KEY);
+    clearStudioHandoff(window.sessionStorage);
+    clearStudioHandoff(window.localStorage);
     const baseText = handoff.text.trim();
     if (!baseText) {
       return;
@@ -284,8 +292,9 @@ export default function StudioPage() {
       return;
     }
 
-    setScript("");
-    setAlternateScript("");
+    setScript(baseText);
+    setAlternateScript(baseText);
+    setVariantCards(createVariantCards(baseText));
 
     if (handoff.sourceKind === "social_url") {
       const url = handoff.url ?? baseText;
@@ -306,7 +315,9 @@ export default function StudioPage() {
         .catch((error) => {
           setHandoffStatus({
             kind: "error",
-            message: error instanceof Error ? error.message : String(error),
+            message: error instanceof DOMException && error.name === "AbortError"
+              ? "Source rewrite timed out. The original URL is still loaded; retry generation or continue manually."
+              : error instanceof Error ? error.message : String(error),
           });
         });
       return;
@@ -327,7 +338,9 @@ export default function StudioPage() {
       .catch((error) => {
         setHandoffStatus({
           kind: "error",
-          message: error instanceof Error ? error.message : String(error),
+          message: error instanceof DOMException && error.name === "AbortError"
+            ? "Create idea rewrite timed out. The original idea is still loaded; retry generation or continue manually."
+            : error instanceof Error ? error.message : String(error),
         });
       });
   }, [

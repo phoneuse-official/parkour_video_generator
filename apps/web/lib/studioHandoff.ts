@@ -1,6 +1,7 @@
 import type { ProjectSourceKind } from "@/lib/projects/types";
 
 export const STUDIO_HANDOFF_STORAGE_KEY = "parkourforge:create-studio-handoff";
+export const STUDIO_HANDOFF_BACKUP_STORAGE_KEY = "parkourforge:create-studio-handoff-backup";
 
 export type StudioHandoff = {
   version: 1;
@@ -50,4 +51,20 @@ export function parseStudioHandoff(value: string | null): StudioHandoff | null {
   } catch {
     return null;
   }
+}
+
+export function readStudioHandoff(storage: Pick<Storage, "getItem" | "removeItem">): StudioHandoff | null {
+  return parseStudioHandoff(storage.getItem(STUDIO_HANDOFF_STORAGE_KEY)) ??
+    parseStudioHandoff(storage.getItem(STUDIO_HANDOFF_BACKUP_STORAGE_KEY));
+}
+
+export function clearStudioHandoff(storage: Pick<Storage, "removeItem">) {
+  storage.removeItem(STUDIO_HANDOFF_STORAGE_KEY);
+  storage.removeItem(STUDIO_HANDOFF_BACKUP_STORAGE_KEY);
+}
+
+export function writeStudioHandoff(storage: Pick<Storage, "setItem">, handoff: StudioHandoff) {
+  const payload = JSON.stringify(handoff);
+  storage.setItem(STUDIO_HANDOFF_STORAGE_KEY, payload);
+  storage.setItem(STUDIO_HANDOFF_BACKUP_STORAGE_KEY, payload);
 }

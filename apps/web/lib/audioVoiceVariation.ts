@@ -29,11 +29,6 @@ export async function writeSpeechAudioWithVoiceVariation(params: {
   variationId?: VoiceVariationId;
 }): Promise<Buffer> {
   const variationId = params.variationId ?? "natural";
-  if (variationId === "natural") {
-    await writeFile(params.outputPath, params.audio);
-    return params.audio;
-  }
-
   const factor = pitchFactor(variationId);
   const tempoFactor = 1 / factor;
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "parkour-voice-"));
@@ -41,6 +36,13 @@ export async function writeSpeechAudioWithVoiceVariation(params: {
 
   try {
     await writeFile(inputPath, params.audio);
+    const audioFilter = variationId === "natural"
+      ? [`aresample=${OUTPUT_SAMPLE_RATE}`]
+      : [
+          `asetrate=${OUTPUT_SAMPLE_RATE}*${factor.toFixed(6)}`,
+          `aresample=${OUTPUT_SAMPLE_RATE}`,
+          `atempo=${tempoFactor.toFixed(6)}`,
+        ];
     await execFileAsync("ffmpeg", [
       "-y",
       "-hide_banner",
@@ -50,11 +52,7 @@ export async function writeSpeechAudioWithVoiceVariation(params: {
       inputPath,
       "-vn",
       "-filter:a",
-      [
-        `asetrate=${OUTPUT_SAMPLE_RATE}*${factor.toFixed(6)}`,
-        `aresample=${OUTPUT_SAMPLE_RATE}`,
-        `atempo=${tempoFactor.toFixed(6)}`,
-      ].join(","),
+      audioFilter.join(","),
       "-codec:a",
       "libmp3lame",
       "-q:a",

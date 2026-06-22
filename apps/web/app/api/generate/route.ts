@@ -867,7 +867,7 @@ export async function POST(req: Request) {
 
               const measuredSec = await measureMp3DurationSec(filePath);
               if (measuredSec === null) {
-                console.warn(`[generate] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+                throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
               }
 
               // A transcription failure must not kill the whole generation. When the

@@ -7,7 +7,7 @@ describe("social extraction", () => {
 
     await assert.rejects(
       () => extractSocialPost("https://example.com/not-supported"),
-      /LinkedIn, X\/Twitter, Reddit, or GitHub/,
+      /LinkedIn, X\/Twitter, Reddit, GitHub, or Instagram/,
     );
   });
 });

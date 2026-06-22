@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Link2, Search } from "lucide-react";
 import {
-  STUDIO_HANDOFF_STORAGE_KEY,
   trimStudioHandoffText,
+  writeStudioHandoff,
   type StudioHandoff,
 } from "@/lib/studioHandoff";
 import type { ProjectSourceKind } from "@/lib/projects/types";
@@ -92,7 +92,8 @@ export function ScriptIntakePanel({
       createdAt: Date.now(),
     };
 
-    window.sessionStorage.setItem(STUDIO_HANDOFF_STORAGE_KEY, JSON.stringify(handoff));
+    writeStudioHandoff(window.sessionStorage, handoff);
+    writeStudioHandoff(window.localStorage, handoff);
     router.push("/studio?from=create");
   };
 
