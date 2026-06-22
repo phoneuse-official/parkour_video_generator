@@ -1,6 +1,7 @@
 "use client";
 
-import { CheckCircle2, ExternalLink, RefreshCw, Search, WandSparkles } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, WandSparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { CandidatePreview } from "./candidate-preview";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
@@ -52,6 +53,8 @@ export function BrollWorkbench({
   onSelectCandidate,
   onSelectSlot,
 }: BrollWorkbenchProps) {
+  const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
+
   return (
     <section className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
       <div className="rounded-lg border border-border bg-card p-5">
@@ -193,7 +196,34 @@ export function BrollWorkbench({
                 Search
               </button>
             </div>
-            <div className="mt-4 grid max-h-[760px] gap-4 overflow-auto pr-1">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-muted-foreground">
+                {activeSlot.candidates.length} candidate{activeSlot.candidates.length === 1 ? "" : "s"}
+              </div>
+              <div className="inline-flex rounded-lg border border-border bg-background p-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewFit("contain")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
+                    previewFit === "contain" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewFit("cover")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
+                    previewFit === "cover" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  Fill crop
+                </button>
+              </div>
+            </div>
+            <div className="mt-3 grid max-h-[760px] gap-4 overflow-auto pr-1">
               {activeSlot.candidates.map((candidate) => {
                 const canAttach = candidateCanAttach(candidate);
                 return (
@@ -205,65 +235,67 @@ export function BrollWorkbench({
                       : "border-border"
                   }`}
                 >
-                  <CandidatePreview candidate={candidate} size="review" />
-                  <div className="mt-3 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
-                        {candidate.type}
-                      </span>
-                      {candidate.aiGenerated && (
-                        <span className="rounded bg-purple-500/10 px-2 py-1 text-[11px] font-semibold text-purple-300">
-                          AI
+                  <CandidatePreview candidate={candidate} size="review" fit={previewFit} />
+                  <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                          {candidate.type}
                         </span>
+                        {candidate.aiGenerated && (
+                          <span className="rounded bg-purple-500/10 px-2 py-1 text-[11px] font-semibold text-purple-300">
+                            AI
+                          </span>
+                        )}
+                        {candidate.status === "provider_required" && (
+                          <span className="rounded bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300">
+                            provider hook
+                          </span>
+                        )}
+                        {activeSlot.selectedCandidateId === candidate.id && (
+                          <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            attached
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 line-clamp-2 text-sm font-semibold">{candidate.title}</h3>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Score {Math.round(candidate.relevanceScore)}
+                        {candidate.memeScore ? ` · Meme ${Math.round(candidate.memeScore)}` : ""}
+                      </p>
+                      {candidate.note && (
+                        <p className="mt-1 text-xs leading-5 text-amber-200">{candidate.note}</p>
                       )}
-                      {candidate.status === "provider_required" && (
-                        <span className="rounded bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300">
-                          provider hook
-                        </span>
-                      )}
-                      {activeSlot.selectedCandidateId === candidate.id && (
-                        <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
-                          <CheckCircle2 className="h-3 w-3" />
-                          attached
-                        </span>
+                      {candidate.sourceUrl && (
+                        <a
+                          href={candidate.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:text-blue-200"
+                        >
+                          Source <ExternalLink className="h-3 w-3" />
+                        </a>
                       )}
                     </div>
-                    <h3 className="mt-2 line-clamp-2 text-sm font-semibold">{candidate.title}</h3>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Score {Math.round(candidate.relevanceScore)}
-                      {candidate.memeScore ? ` · Meme ${Math.round(candidate.memeScore)}` : ""}
-                    </p>
-                    {candidate.note && (
-                      <p className="mt-1 text-xs leading-5 text-amber-200">{candidate.note}</p>
-                    )}
-                    {candidate.sourceUrl && (
-                      <a
-                        href={candidate.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:text-blue-200"
+                    <div className="flex shrink-0 flex-wrap items-start gap-2 md:justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onSelectCandidate(activeSlot.id, candidate.id)}
+                        disabled={!canAttach}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Source <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCandidate(activeSlot.id, candidate.id)}
-                      disabled={!canAttach}
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {canAttach ? "Attach to line" : "Unavailable"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onConfirmSlot(activeSlot.id)}
-                      disabled={!canAttach || activeSlot.selectedCandidateId !== candidate.id}
-                      className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
-                    >
-                      Confirm attached
-                    </button>
+                        {canAttach ? "Attach" : "Unavailable"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onConfirmSlot(activeSlot.id)}
+                        disabled={!canAttach || activeSlot.selectedCandidateId !== candidate.id}
+                        className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        Confirm
+                      </button>
+                    </div>
                   </div>
                 </div>
                 );
