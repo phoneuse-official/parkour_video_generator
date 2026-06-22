@@ -51,6 +51,8 @@ export function useStudioVariants({
   const router = useRouter();
   const [variantCards, setVariantCards] = useState<VariantCard[]>([]);
   const [copyValue, setCopyValue] = useState<string | null>(null);
+  const [previewQueue, setPreviewQueue] = useState<string[]>([]);
+  const [activePreviewVariantId, setActivePreviewVariantId] = useState<string | null>(null);
   const [renderQueue, setRenderQueue] = useState<string[]>([]);
   const [activeRenderVariantId, setActiveRenderVariantId] = useState<string | null>(null);
   const [sendingRemixVariantIds, setSendingRemixVariantIds] = useState<Set<string>>(new Set());
@@ -81,6 +83,8 @@ export function useStudioVariants({
     (baseScriptInput: string) => {
       const nextCards = createVariantCards(baseScriptInput);
       setVariantCards(nextCards);
+      setPreviewQueue([]);
+      setActivePreviewVariantId(null);
       setRenderQueue([]);
       setActiveRenderVariantId(null);
     },
@@ -89,6 +93,21 @@ export function useStudioVariants({
 
   const generateVariantPreview = useCallback(
     async (variant: VideoVariant, cardIndex: number) => {
+      if (activePreviewVariantId && activePreviewVariantId !== variant.id) {
+        setPreviewQueue((current) =>
+          current.includes(variant.id) ? current : [...current, variant.id],
+        );
+        setVariantCards((current) =>
+          updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+            ...card,
+            preview: { kind: "loading", progress: 0, stage: "queued" },
+            render: { kind: "idle" },
+          })),
+        );
+        return;
+      }
+
+      setActivePreviewVariantId(variant.id);
       setVariantCards((current) =>
         updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
           ...card,
@@ -167,9 +186,11 @@ export function useStudioVariants({
             preview: { kind: "error", message },
           })),
         );
+      } finally {
+        setActivePreviewVariantId(null);
       }
     },
-    [selectedCompanyId, visualSlots],
+    [activePreviewVariantId, selectedCompanyId, visualSlots],
   );
 
   const startPreviewGeneration = useCallback(
@@ -177,8 +198,9 @@ export function useStudioVariants({
       setVariantCards(nextCards);
       setRenderQueue([]);
       setActiveRenderVariantId(null);
-      for (let index = 0; index < nextCards.length; index++) {
-        void generateVariantPreview(nextCards[index].variant, index);
+      setPreviewQueue(nextCards.slice(1).map((card) => card.variant.id));
+      if (nextCards[0]) {
+        void generateVariantPreview(nextCards[0].variant, 0);
       }
     },
     [generateVariantPreview],
@@ -345,6 +367,20 @@ export function useStudioVariants({
     },
     [router, selectedCompanyId, variantCards],
   );
+
+  useEffect(() => {
+    if (activePreviewVariantId || previewQueue.length === 0) {
+      return;
+    }
+
+    const [next, ...rest] = previewQueue;
+    const nextIndex = variantCards.findIndex((card) => card.variant.id === next);
+    const nextVariant = variantCards[nextIndex]?.variant;
+    setPreviewQueue(rest);
+    if (nextVariant && nextIndex >= 0) {
+      void generateVariantPreview(nextVariant, nextIndex);
+    }
+  }, [activePreviewVariantId, generateVariantPreview, previewQueue, variantCards]);
 
   useEffect(() => {
     if (activeRenderVariantId || renderQueue.length === 0) {
