@@ -32,6 +32,7 @@ type LocalMediaRef = {
 
 type RenderMediaPreflightOptions = {
   probeMedia?: (filePath: string, mediaKind: LocalMediaKind) => Promise<boolean | null>;
+  probeRemoteMedia?: (url: string, mediaKind: LocalMediaKind) => Promise<boolean>;
   validateLocalImage?: (filePath: string) => Promise<boolean | null>;
 };
 
@@ -75,6 +76,15 @@ function publicAssetPathFromUrl(url: string): string | null {
 
 function localPathFromUrl(url: string): string | null {
   return generatedPathFromUrl(url) ?? publicAssetPathFromUrl(url);
+}
+
+function isRemoteUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function hasExpectedSignature(bytes: Buffer, mediaKind: LocalMediaKind, filePath: string): boolean {
@@ -155,6 +165,37 @@ async function defaultValidateLocalImage(filePath: string): Promise<boolean | nu
   }
 }
 
+async function defaultProbeRemoteMedia(url: string, mediaKind: LocalMediaKind): Promise<boolean> {
+  if (mediaKind !== "video") {
+    return false;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(url, {
+      method: "HEAD",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return false;
+    }
+    const contentLength = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(contentLength) && contentLength <= 0) {
+      return false;
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    return !contentType ||
+      contentType.startsWith("video/") ||
+      contentType === "application/octet-stream" ||
+      contentType === "binary/octet-stream";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function brollMediaKind(mediaType: BrollMediaType): LocalMediaKind {
   if (mediaType === "video") return "video";
   if (mediaType === "gif") return "gif";
@@ -209,6 +250,12 @@ async function checkRef(
   const base = { kind: ref.kind, url: ref.url, lineNumber: ref.lineNumber, title: ref.title };
   const filePath = localPathFromUrl(ref.url);
   if (!filePath) {
+    if (ref.kind === "background" && ref.mediaKind === "video" && isRemoteUrl(ref.url)) {
+      const remoteOk = await (options.probeRemoteMedia ?? defaultProbeRemoteMedia)(ref.url, ref.mediaKind);
+      return remoteOk
+        ? []
+        : [{ ...base, message: "Remote background video could not be reached or does not look like video media." }];
+    }
     return [{
       ...base,
       message: `${ref.kind} URL is not a supported local render asset.`,

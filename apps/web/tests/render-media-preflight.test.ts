@@ -107,6 +107,86 @@ test("render media preflight accepts local audio, B-roll, cards, and background 
   assert.deepEqual(result.issues, []);
 });
 
+test("render media preflight accepts reachable remote background videos", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+
+  const remoteBackgroundUrl =
+    "https://example-project.supabase.co/storage/v1/object/public/minecraft_parkour_backgrounds/backgrounds/background-201.mp4";
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?remoteOk=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps({
+    background: {
+      id: "remote-bg",
+      path: remoteBackgroundUrl,
+      startSec: 0,
+    },
+  }), {
+    probeMedia: async () => true,
+    probeRemoteMedia: async (url: string, mediaKind: string) => url === remoteBackgroundUrl && mediaKind === "video",
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.checked, 2);
+  assert.deepEqual(result.issues, []);
+});
+
+test("render media preflight rejects unreachable remote background videos", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?remoteBad=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps({
+    background: {
+      id: "remote-bg",
+      path: "https://example-project.supabase.co/storage/v1/object/public/minecraft_parkour_backgrounds/missing.mp4",
+      startSec: 0,
+    },
+  }), {
+    probeMedia: async () => true,
+    probeRemoteMedia: async () => false,
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0]?.kind, "background");
+  assert.match(result.issues[0]?.message ?? "", /remote background/i);
+});
+
+test("render media preflight keeps remote B-roll blocked because Remotion uses bundled static files", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?remoteBroll=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps({
+    segments: [
+      {
+        ...baseProps().segments[0]!,
+        broll: {
+          url: "https://cdn.example.com/broll/proof.png",
+          mediaType: "image",
+          source: "generated",
+          startFrame: 0,
+          endFrame: 60,
+          title: "remote proof",
+        },
+      },
+    ],
+  }), {
+    probeMedia: async () => true,
+    probeRemoteMedia: async () => true,
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0]?.kind, "broll");
+  assert.match(result.issues[0]?.message ?? "", /supported local render asset/i);
+});
+
 test("render media preflight rejects unseekable audio before Remotion render", async () => {
   await mkdir(path.join(generatedDir, "audio"), { recursive: true });
   await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
