@@ -29,8 +29,56 @@ function contentTypeFor(filePath: string): string | null {
   }
 }
 
-function fileStream(req: Request, filePath: string): ReadableStream<Uint8Array> {
-  const nodeStream = createReadStream(filePath);
+type ByteRange =
+  | { kind: "full" }
+  | { kind: "partial"; start: number; end: number }
+  | { kind: "invalid" };
+
+function parseByteRange(rangeHeader: string | null, fileSize: number): ByteRange {
+  if (!rangeHeader) {
+    return { kind: "full" };
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) {
+    return { kind: "invalid" };
+  }
+
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) {
+    return { kind: "invalid" };
+  }
+
+  if (!rawStart) {
+    const suffixLength = Number(rawEnd);
+    if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) {
+      return { kind: "invalid" };
+    }
+    const start = Math.max(0, fileSize - suffixLength);
+    return { kind: "partial", start, end: fileSize - 1 };
+  }
+
+  const start = Number(rawStart);
+  const end = rawEnd ? Number(rawEnd) : fileSize - 1;
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end < start ||
+    start >= fileSize
+  ) {
+    return { kind: "invalid" };
+  }
+
+  return { kind: "partial", start, end: Math.min(end, fileSize - 1) };
+}
+
+function fileStream(
+  req: Request,
+  filePath: string,
+  range: { start?: number; end?: number } = {},
+): ReadableStream<Uint8Array> {
+  const nodeStream = createReadStream(filePath, range);
   return new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
@@ -105,12 +153,43 @@ export async function GET(
     );
   }
 
+  const range = parseByteRange(req.headers.get("range"), stats.size);
+  if (range.kind === "invalid") {
+    return new Response(null, {
+      status: 416,
+      headers: {
+        "Content-Range": `bytes */${stats.size}`,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  if (range.kind === "partial") {
+    const webStream = fileStream(req, filePath, {
+      start: range.start,
+      end: range.end,
+    });
+    const contentLength = range.end - range.start + 1;
+    return new Response(webStream, {
+      status: 206,
+      headers: {
+        "Content-Type": contentType,
+        "Content-Length": String(contentLength),
+        "Content-Range": `bytes ${range.start}-${range.end}/${stats.size}`,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   const webStream = fileStream(req, filePath);
 
   return new Response(webStream, {
     headers: {
       "Content-Type": contentType,
       "Content-Length": String(stats.size),
+      "Accept-Ranges": "bytes",
       "Cache-Control": "no-store",
     },
   });
