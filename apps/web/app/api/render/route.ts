@@ -406,7 +406,7 @@ async function repairDisabledRenderBackground(
   props: MainCompositionInputProps,
   variantId: string,
 ): Promise<MainCompositionInputProps> {
-  if (!props.background || !DISABLED_RENDER_BACKGROUND_IDS.has(props.background.id)) {
+  if (props.background && !DISABLED_RENDER_BACKGROUND_IDS.has(props.background.id)) {
     return props;
   }
 
@@ -414,10 +414,7 @@ async function repairDisabledRenderBackground(
   try {
     cachedFiles = await readdir(GENERATED_BACKGROUNDS_DIR);
   } catch {
-    return {
-      ...props,
-      background: null,
-    };
+    cachedFiles = [];
   }
 
   const cachedIds = new Set(
@@ -430,13 +427,41 @@ async function repairDisabledRenderBackground(
     .map((id) => BACKGROUND_VIDEOS.find((background) => background.id === id))
     .filter((background): background is NonNullable<typeof background> => Boolean(background));
   if (options.length === 0) {
+    const remoteOptions = BACKGROUND_VIDEOS.filter((background) =>
+      /^https?:\/\//i.test(background.path) && !DISABLED_RENDER_BACKGROUND_IDS.has(background.id),
+    );
+    if (remoteOptions.length > 0) {
+      const picked = remoteOptions[stableIndex(`${variantId}:remote-background`, remoteOptions.length)];
+      const maxStartSec = Math.max(0, picked.durationSec - 120);
+      const startSec = maxStartSec > 12
+        ? 12 + (stableIndex(`${variantId}:${picked.id}:start`, 10_000) / 10_000) * (maxStartSec - 12)
+        : 0;
+      return {
+        ...props,
+        background: {
+          id: picked.id,
+          path: picked.path,
+          startSec,
+          durationSec: picked.durationSec,
+        },
+        visualStyle: props.visualStyle
+          ? {
+              ...props.visualStyle,
+              backgroundId: picked.id,
+              backgroundStartBucket: Math.floor(startSec / 10),
+              backgroundTags: picked.tags ?? [],
+            }
+          : props.visualStyle,
+      };
+    }
     return {
       ...props,
       background: null,
     };
   }
 
-  const picked = options[stableIndex(`${variantId}:${props.background.id}`, options.length)];
+  const requestedBackgroundId = props.background?.id ?? "missing-background";
+  const picked = options[stableIndex(`${variantId}:${requestedBackgroundId}`, options.length)];
   const maxStartSec = Math.max(0, picked.durationSec - 120);
   const startSec = maxStartSec > 12
     ? 12 + (stableIndex(`${variantId}:${picked.id}:start`, 10_000) / 10_000) * (maxStartSec - 12)

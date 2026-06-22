@@ -227,6 +227,8 @@ function collectRefs(props: MainCompositionInputProps): LocalMediaRef[] {
 
   if (props.background?.path) {
     refs.push({ kind: "background", mediaKind: "video", url: props.background.path });
+  } else {
+    refs.push({ kind: "background", mediaKind: "video", url: "" });
   }
   for (const clip of props.background?.clips ?? []) {
     refs.push({ kind: "background", mediaKind: "video", url: clip.path });
@@ -248,6 +250,9 @@ async function checkRef(
   options: RenderMediaPreflightOptions,
 ): Promise<RenderMediaPreflightIssue[]> {
   const base = { kind: ref.kind, url: ref.url, lineNumber: ref.lineNumber, title: ref.title };
+  if (!ref.url) {
+    return [{ ...base, message: "Render background is missing; regenerate this variant before rendering." }];
+  }
   const filePath = localPathFromUrl(ref.url);
   if (!filePath) {
     if (ref.kind === "background" && ref.mediaKind === "video" && isRemoteUrl(ref.url)) {

@@ -30,7 +30,11 @@ function baseProps(overrides: Partial<MainCompositionInputProps> = {}): MainComp
     fps: 30,
     companyId: "interviewcoder" as MainCompositionInputProps["companyId"],
     companyAssetFolder: "interviewcoder",
-    background: null,
+    background: {
+      id: "generated-bg",
+      path: "/generated/backgrounds/parkour.mp4",
+      startSec: 0,
+    },
     segments: [
       {
         id: "line-1",
@@ -59,13 +63,17 @@ const mp4Bytes = Buffer.concat([
   Buffer.alloc(32),
 ]);
 
+async function writeDefaultBackground(): Promise<void> {
+  await mkdir(path.join(generatedDir, "backgrounds"), { recursive: true });
+  await writeFile(path.join(generatedDir, "backgrounds", "parkour.mp4"), mp4Bytes);
+}
+
 test("render media preflight accepts local audio, B-roll, cards, and background media", async () => {
   await mkdir(path.join(generatedDir, "audio"), { recursive: true });
   await mkdir(path.join(generatedDir, "broll"), { recursive: true });
-  await mkdir(path.join(generatedDir, "backgrounds"), { recursive: true });
   await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
   await writeFile(path.join(generatedDir, "broll", "visual.png"), pngBytes);
-  await writeFile(path.join(generatedDir, "backgrounds", "parkour.mp4"), mp4Bytes);
+  await writeDefaultBackground();
 
   const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?ok=${Date.now()}`);
   const result = await preflightRenderMedia(baseProps({
@@ -105,6 +113,23 @@ test("render media preflight accepts local audio, B-roll, cards, and background 
   assert.equal(result.ok, true);
   assert.equal(result.checked, 3);
   assert.deepEqual(result.issues, []);
+});
+
+test("render media preflight rejects variants with no render background", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?missingBackground=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps({ background: null }), {
+    probeMedia: async () => true,
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0]?.kind, "background");
+  assert.match(result.issues[0]?.message ?? "", /background is missing/i);
 });
 
 test("render media preflight accepts reachable remote background videos", async () => {
@@ -158,6 +183,7 @@ test("render media preflight rejects unreachable remote background videos", asyn
 test("render media preflight keeps remote B-roll blocked because Remotion uses bundled static files", async () => {
   await mkdir(path.join(generatedDir, "audio"), { recursive: true });
   await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+  await writeDefaultBackground();
 
   const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?remoteBroll=${Date.now()}`);
   const result = await preflightRenderMedia(baseProps({
@@ -181,7 +207,7 @@ test("render media preflight keeps remote B-roll blocked because Remotion uses b
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.checked, 2);
+  assert.equal(result.checked, 3);
   assert.equal(result.issues.length, 1);
   assert.equal(result.issues[0]?.kind, "broll");
   assert.match(result.issues[0]?.message ?? "", /supported local render asset/i);
@@ -190,15 +216,16 @@ test("render media preflight keeps remote B-roll blocked because Remotion uses b
 test("render media preflight rejects unseekable audio before Remotion render", async () => {
   await mkdir(path.join(generatedDir, "audio"), { recursive: true });
   await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+  await writeDefaultBackground();
 
   const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?audio=${Date.now()}`);
   const result = await preflightRenderMedia(baseProps(), {
-    probeMedia: async () => false,
+    probeMedia: async (_filePath: string, mediaKind: string) => mediaKind !== "audio",
     validateLocalImage: async () => true,
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.checked, 1);
+  assert.equal(result.checked, 2);
   assert.equal(result.issues.length, 1);
   assert.equal(result.issues[0]?.kind, "audio");
   assert.match(result.issues[0]?.message ?? "", /no seekable duration/i);
@@ -209,6 +236,7 @@ test("render media preflight rejects corrupt B-roll image payloads", async () =>
   await mkdir(path.join(generatedDir, "broll"), { recursive: true });
   await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
   await writeFile(path.join(generatedDir, "broll", "corrupt.png"), pngBytes);
+  await writeDefaultBackground();
 
   const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?broll=${Date.now()}`);
   const props = baseProps({
@@ -232,7 +260,7 @@ test("render media preflight rejects corrupt B-roll image payloads", async () =>
   });
 
   assert.equal(result.ok, false);
-  assert.equal(result.checked, 2);
+  assert.equal(result.checked, 3);
   assert.equal(result.issues.length, 1);
   assert.equal(result.issues[0]?.kind, "broll");
   assert.equal(result.issues[0]?.lineNumber, 1);
