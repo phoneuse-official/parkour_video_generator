@@ -217,6 +217,16 @@ export function canGenerateStudioPreview(card: VariantCard): boolean {
     card.variant.script.trim() !== "";
 }
 
+export function studioPreviewBrollError(params: {
+  enableBroll: boolean;
+  selectedBrollCount: number;
+}): string | null {
+  if (!params.enableBroll || params.selectedBrollCount > 0) {
+    return null;
+  }
+  return "Attach at least one confirmed B-roll pick before generating the directed preview.";
+}
+
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {

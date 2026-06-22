@@ -22,6 +22,7 @@ import {
   readSse,
   resetVariantRuntimeState,
   selectedBrollPayload,
+  studioPreviewBrollError,
   updateVariantCardAtIndex,
   variantToRenderMetadata,
 } from "./studio-utils";
@@ -120,6 +121,13 @@ export function useStudioVariants({
         const selectedBrolls = variant.enableBroll
           ? selectedBrollPayload(visualSlots)
           : [];
+        const brollError = studioPreviewBrollError({
+          enableBroll: variant.enableBroll,
+          selectedBrollCount: selectedBrolls.length,
+        });
+        if (brollError) {
+          throw new Error(brollError);
+        }
         if (variant.enableBroll && selectedBrolls.length > 0) {
           const preflightResponse = await fetch("/api/studio/broll/preflight", {
             method: "POST",
