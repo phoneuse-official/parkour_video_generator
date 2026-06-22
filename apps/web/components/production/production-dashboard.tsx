@@ -14,6 +14,7 @@ import {
   type ProductionWorkerStatus,
   type VideoWorkerStatus,
 } from "@/components/production/worker-status";
+import { productionWorkerStartupState } from "@/lib/productionWorkerStartup";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 
 type Daily100Response = {
@@ -50,6 +51,7 @@ export function ProductionDashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workerStarting, setWorkerStarting] = useState(false);
+  const [workerStartRequestedAt, setWorkerStartRequestedAt] = useState<number | null>(null);
   const [videoWorkerStatus, setVideoWorkerStatus] = useState<VideoWorkerStatus>("checking");
   const [productionWorkerStatus, setProductionWorkerStatus] = useState<ProductionWorkerStatus>({
     count: 0,
@@ -75,11 +77,24 @@ export function ProductionDashboard() {
         .then((response) => response.json())
         .then((data: ProductionWorkersResponse) => {
           setProductionWorkerStatus((current) => {
-            const count = data.count ?? 0;
+            const next = productionWorkerStartupState({
+              currentStarting: current.starting,
+              currentRuntime: current.runtime,
+              responseCount: data.count,
+              responseRuntime: data.runtime,
+              startRequestedAt: workerStartRequestedAt,
+              now: Date.now(),
+            });
+            if (next.count > 0 || next.timedOut) {
+              setWorkerStartRequestedAt(null);
+            }
+            if (next.timedOut) {
+              setError("Production worker did not heartbeat within 30 seconds. Check the terminal or run `pnpm production:worker` manually.");
+            }
             return {
-              count,
-              runtime: data.runtime ?? "unknown",
-              starting: count > 0 ? false : current.starting,
+              count: next.count,
+              runtime: next.runtime,
+              starting: next.starting,
             };
           });
         })
@@ -93,7 +108,7 @@ export function ProductionDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [refreshVideoWorker]);
+  }, [refreshVideoWorker, workerStartRequestedAt]);
 
   const postAction = useCallback(
     async (body: Record<string, unknown>) => {
@@ -117,6 +132,8 @@ export function ProductionDashboard() {
 
   const startProductionWorker = useCallback(async () => {
     setWorkerStarting(true);
+    const requestedAt = Date.now();
+    setWorkerStartRequestedAt(requestedAt);
     setError(null);
     let keepStartingUntilRefresh = false;
     try {
@@ -134,6 +151,9 @@ export function ProductionDashboard() {
           runtime: data.runtime ?? "unknown",
           starting: data.started === true && (data.count ?? 0) === 0,
         });
+        if ((data.count ?? 0) > 0 || data.started !== true) {
+          setWorkerStartRequestedAt(null);
+        }
       }
       keepStartingUntilRefresh = true;
       window.setTimeout(() => {
@@ -141,6 +161,7 @@ export function ProductionDashboard() {
         void refresh();
       }, 2500);
     } catch (err) {
+      setWorkerStartRequestedAt(null);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (!keepStartingUntilRefresh) {
