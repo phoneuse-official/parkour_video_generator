@@ -23,6 +23,7 @@ import {
   type RenderOutputScope,
 } from "@/lib/generatedPaths";
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
+import { canReuseExistingRender } from "@/lib/renderReuse";
 import { OPENING_FRAME_ASSET_PARTS } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
@@ -788,13 +789,14 @@ export async function POST(req: Request) {
         const inputProps = normalizeBrollCaptionLayout(
           repairFrameCaptionTimelines(backgroundSafeProps),
         );
-        if (
-          existingOutputStats?.isFile() &&
-          existingOutputStats.size > 0 &&
-          existingOutputStats.mtimeMs >= inputPropsStats.mtimeMs
-        ) {
+        if (canReuseExistingRender({
+          reuseExistingRender,
+          inputPropsMtimeMs: inputPropsStats.mtimeMs,
+          outputStats: existingOutputStats,
+        })) {
+          const reusableOutputStats = existingOutputStats!;
           send("progress", { progress: 1, stage: "using existing MP4" });
-          const renderedAt = new Date(existingOutputStats.mtime).toISOString();
+          const renderedAt = new Date(reusableOutputStats.mtime).toISOString();
           const postText = await writeRenderedPostTextFile({
             companyId: company.id,
             variantId,
@@ -810,7 +812,7 @@ export async function POST(req: Request) {
           const fps = await probeVideoFps(outputPath);
           const scopeQuery = renderScope === "smoke" ? "&scope=smoke" : "";
           send("done", {
-            sizeBytes: existingOutputStats.size,
+            sizeBytes: reusableOutputStats.size,
             fps,
             warnings: [],
             cached: true,
