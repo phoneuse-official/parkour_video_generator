@@ -61,14 +61,50 @@ export function candidateAutoScore(slot: StudioVisualSlot, candidate: StudioBrol
     semanticOverlap(slot, candidate) * 8;
 }
 
-export function canAutoAttach(slot: StudioVisualSlot, candidate: StudioBrollCandidate): boolean {
+export type AutoAttachDecision = {
+  eligible: boolean;
+  score: number;
+  semanticHits: number;
+  reason: string;
+};
+
+export function autoAttachDecision(slot: StudioVisualSlot, candidate: StudioBrollCandidate): AutoAttachDecision {
+  const score = candidateAutoScore(slot, candidate);
+  const semanticHits = semanticOverlap(slot, candidate);
   if (candidate.url.startsWith("card://") || (candidate.status && candidate.status !== "ready")) {
-    return false;
+    return {
+      eligible: false,
+      score,
+      semanticHits,
+      reason: candidate.status && candidate.status !== "ready" ? "not render-ready" : "source card only",
+    };
   }
   if (slot.timingHint === "meme" || slot.timingHint === "reaction") {
-    return candidateAutoScore(slot, candidate) >= MIN_AUTO_ATTACH_SCORE;
+    return {
+      eligible: score >= MIN_AUTO_ATTACH_SCORE,
+      score,
+      semanticHits,
+      reason: score >= MIN_AUTO_ATTACH_SCORE ? "reaction fit" : "score too low",
+    };
   }
-  return semanticOverlap(slot, candidate) > 0 && candidateAutoScore(slot, candidate) >= MIN_AUTO_ATTACH_SCORE;
+  if (semanticHits === 0) {
+    return {
+      eligible: false,
+      score,
+      semanticHits,
+      reason: "no line match",
+    };
+  }
+  return {
+    eligible: score >= MIN_AUTO_ATTACH_SCORE,
+    score,
+    semanticHits,
+    reason: score >= MIN_AUTO_ATTACH_SCORE ? "line match" : "score too low",
+  };
+}
+
+export function canAutoAttach(slot: StudioVisualSlot, candidate: StudioBrollCandidate): boolean {
+  return autoAttachDecision(slot, candidate).eligible;
 }
 
 export function bestReadyCandidate(slot: StudioVisualSlot): StudioBrollCandidate | undefined {

@@ -197,7 +197,7 @@ describe("Studio B-roll workflow APIs", () => {
   });
 
   it("does not auto-attach placeholder, failed, or unrelated proof candidates", async () => {
-    const { bestReadyCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const { autoAttachDecision, bestReadyCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
       id: "slot-explain",
       lineNumber: 3,
@@ -247,6 +247,9 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(canAutoAttach(slot, cardReceipt), false);
     assert.equal(canAutoAttach(slot, failedRelevant), false);
     assert.equal(canAutoAttach(slot, unrelated), false);
+    assert.equal(autoAttachDecision(slot, cardReceipt).reason, "source card only");
+    assert.equal(autoAttachDecision(slot, failedRelevant).reason, "not render-ready");
+    assert.equal(autoAttachDecision(slot, unrelated).reason, "no line match");
     assert.equal(bestReadyCandidate({ ...slot, candidates: [cardReceipt, failedRelevant, unrelated] }), undefined);
   });
 
