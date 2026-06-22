@@ -205,6 +205,58 @@ export function canBuildStudioQualityPreviews(params: {
     !params.brollPlanStale;
 }
 
+export type StudioBrollReadiness = {
+  kind: "empty" | "stale" | "needs_picks" | "ready";
+  tone: "warning" | "ready";
+  message: string;
+  missingLineNumbers: number[];
+};
+
+function compactLineList(lineNumbers: number[]): string {
+  const visible = lineNumbers.slice(0, 5).join(", ");
+  const remaining = lineNumbers.length - 5;
+  return remaining > 0 ? `${visible} +${remaining} more` : visible;
+}
+
+export function studioBrollReadiness(params: {
+  visualSlots: StudioVisualSlot[];
+  brollPlanStale: boolean;
+}): StudioBrollReadiness {
+  if (params.visualSlots.length === 0) {
+    return {
+      kind: "empty",
+      tone: "warning",
+      message: "Plan B-roll slots before building the clean and directed previews.",
+      missingLineNumbers: [],
+    };
+  }
+  if (params.brollPlanStale) {
+    return {
+      kind: "stale",
+      tone: "warning",
+      message: "Script changed after B-roll planning. Re-plan B-roll before building the directed cut.",
+      missingLineNumbers: [],
+    };
+  }
+  const missingLineNumbers = params.visualSlots
+    .filter((slot) => !slot.confirmed || !slot.selectedCandidateId)
+    .map((slot) => slot.lineNumber);
+  if (missingLineNumbers.length > 0) {
+    return {
+      kind: "needs_picks",
+      tone: "warning",
+      message: `Attach B-roll picks for lines ${compactLineList(missingLineNumbers)} before building the directed cut.`,
+      missingLineNumbers,
+    };
+  }
+  return {
+    kind: "ready",
+    tone: "ready",
+    message: `Ready to build clean and directed previews with ${params.visualSlots.length} confirmed B-roll pick${params.visualSlots.length === 1 ? "" : "s"}.`,
+    missingLineNumbers: [],
+  };
+}
+
 export function canStartStudioRender(card: VariantCard): boolean {
   return card.preview.kind === "ready" &&
     card.render.kind !== "queued" &&

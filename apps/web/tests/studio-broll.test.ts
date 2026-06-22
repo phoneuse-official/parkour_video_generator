@@ -365,7 +365,20 @@ describe("Studio B-roll workflow APIs", () => {
   });
 
   it("requires planned and confirmed B-roll before building Studio quality previews", async () => {
-    const { canBuildStudioQualityPreviews, studioPreviewBrollError } = await import("../components/studio/studio-utils");
+    const { canBuildStudioQualityPreviews, studioBrollReadiness, studioPreviewBrollError } = await import("../components/studio/studio-utils");
+    const baseSlot = (lineNumber: number, confirmed: boolean, selectedCandidateId?: string): StudioVisualSlot => ({
+      id: `slot-${lineNumber}`,
+      lineNumber,
+      speaker: lineNumber % 2 ? "stewie" : "peter",
+      scriptText: `Line ${lineNumber}`,
+      intent: "Show a visual.",
+      timingHint: "explain",
+      preferredTypes: ["proof"],
+      query: `line ${lineNumber}`,
+      selectedCandidateId,
+      confirmed,
+      candidates: [],
+    });
 
     assert.equal(canBuildStudioQualityPreviews({
       visualSlotCount: 0,
@@ -412,6 +425,36 @@ describe("Studio B-roll workflow APIs", () => {
       selectedBrollCount: 3,
       plannedSlotCount: 3,
     }), null);
+
+    assert.deepEqual(studioBrollReadiness({
+      visualSlots: [],
+      brollPlanStale: false,
+    }).kind, "empty");
+    assert.deepEqual(studioBrollReadiness({
+      visualSlots: [baseSlot(1, true, "candidate-1")],
+      brollPlanStale: true,
+    }).kind, "stale");
+    const needsPicks = studioBrollReadiness({
+      visualSlots: [
+        baseSlot(1, true, "candidate-1"),
+        baseSlot(2, false),
+        baseSlot(5, true),
+      ],
+      brollPlanStale: false,
+    });
+    assert.equal(needsPicks.kind, "needs_picks");
+    assert.deepEqual(needsPicks.missingLineNumbers, [2, 5]);
+    assert.match(needsPicks.message, /lines 2, 5/i);
+    const ready = studioBrollReadiness({
+      visualSlots: [
+        baseSlot(1, true, "candidate-1"),
+        baseSlot(2, true, "candidate-2"),
+      ],
+      brollPlanStale: false,
+    });
+    assert.equal(ready.kind, "ready");
+    assert.equal(ready.tone, "ready");
+    assert.match(ready.message, /2 confirmed B-roll picks/i);
   });
 
   it("keeps clean-cut previews when only B-roll runtime is reset", async () => {

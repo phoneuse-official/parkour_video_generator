@@ -3,7 +3,7 @@
 import { Check, Sparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { BrollWorkbench } from "./broll-workbench";
-import { canBuildStudioQualityPreviews } from "./studio-utils";
+import { canBuildStudioQualityPreviews, studioBrollReadiness } from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type ScriptStepProps = {
@@ -56,7 +56,10 @@ export function StudioScriptStep({
     confirmedSlotCount,
     brollPlanStale,
   });
-  const remainingBrollCount = Math.max(0, visualSlots.length - confirmedSlotCount);
+  const readiness = studioBrollReadiness({ visualSlots, brollPlanStale });
+  const readinessClass = readiness.tone === "ready"
+    ? "border-green-500/30 bg-green-500/10 text-green-200"
+    : "border-amber-500/30 bg-amber-500/10 text-amber-100";
 
   return (
     <>
@@ -141,21 +144,9 @@ export function StudioScriptStep({
               Reset sample
             </button>
           </div>
-          {visualSlots.length === 0 && (
-            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-              Plan B-roll slots before building the clean and directed previews.
-            </p>
-          )}
-          {visualSlots.length > 0 && remainingBrollCount > 0 && !brollPlanStale && (
-            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-              Attach B-roll picks for all planned slots before building the directed cut. {remainingBrollCount} still need confirmation.
-            </p>
-          )}
-          {brollPlanStale && (
-            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-              Script changed after B-roll planning. Re-plan B-roll before building the directed cut.
-            </p>
-          )}
+          <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${readinessClass}`}>
+            {readiness.message}
+          </p>
         </div>
       </section>
 
