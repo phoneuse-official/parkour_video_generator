@@ -349,7 +349,7 @@ describe("Studio B-roll workflow APIs", () => {
     }), false);
   });
 
-  it("uses fast post-render analysis for Studio MP4 downloads", async () => {
+  it("uses fast reusable renders for Studio MP4 downloads", async () => {
     const { variantToRenderMetadata } = await import("../components/studio/studio-utils");
     const metadata = variantToRenderMetadata({
       id: "directed",
@@ -359,5 +359,6 @@ describe("Studio B-roll workflow APIs", () => {
     });
 
     assert.equal(metadata.analysisMode, "fast");
+    assert.equal(metadata.reuseExistingRender, true);
   });
 });

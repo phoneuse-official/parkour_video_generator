@@ -92,6 +92,7 @@ type RenderRequestBody = {
   variantId?: unknown;
   quality?: "draft" | "final";
   analysisMode?: "fast" | "full";
+  reuseExistingRender?: unknown;
   smoke?: unknown;
   scope?: unknown;
   outputScope?: unknown;
@@ -707,12 +708,14 @@ export async function POST(req: Request) {
 
   const quality = body.quality === "draft" ? "draft" : "final";
   const analysisMode = body.analysisMode === "fast" ? "fast" : "full";
+  const reuseExistingRender = body.reuseExistingRender === true;
   const renderScope = parseRenderScope(body);
   const inputPropsPath = getGeneratedPropsPath(company.id, variantId);
   const outputPath = getGeneratedRenderPath(company.id, variantId, renderScope);
 
+  let inputPropsStats;
   try {
-    await stat(inputPropsPath);
+    inputPropsStats = await stat(inputPropsPath);
   } catch {
     return Response.json(
       { error: `Generate variant ${body.variantId} first — no props found.` },
@@ -771,6 +774,9 @@ export async function POST(req: Request) {
       };
 
       try {
+        const existingOutputStats = reuseExistingRender
+          ? await stat(outputPath).catch(() => null)
+          : null;
         const rawInputProps = await loadInputProps(inputPropsPath);
         if (rawInputProps.companyId !== company.id) {
           throw new Error(
@@ -782,6 +788,43 @@ export async function POST(req: Request) {
         const inputProps = normalizeBrollCaptionLayout(
           repairFrameCaptionTimelines(backgroundSafeProps),
         );
+        if (
+          existingOutputStats?.isFile() &&
+          existingOutputStats.size > 0 &&
+          existingOutputStats.mtimeMs >= inputPropsStats.mtimeMs
+        ) {
+          send("progress", { progress: 1, stage: "using existing MP4" });
+          const renderedAt = new Date(existingOutputStats.mtime).toISOString();
+          const postText = await writeRenderedPostTextFile({
+            companyId: company.id,
+            variantId,
+            scope: renderScope,
+            title: typeof body.title === "string" ? body.title : undefined,
+            keyword: typeof body.keyword === "string" ? body.keyword : undefined,
+            script: typeof body.script === "string" ? body.script : undefined,
+            caption: typeof body.caption === "string" ? body.caption : undefined,
+            dmTemplate: typeof body.dmTemplate === "string" ? body.dmTemplate : undefined,
+            sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
+            renderedAt,
+          });
+          const fps = await probeVideoFps(outputPath);
+          const scopeQuery = renderScope === "smoke" ? "&scope=smoke" : "";
+          send("done", {
+            sizeBytes: existingOutputStats.size,
+            fps,
+            warnings: [],
+            cached: true,
+            analysisMode,
+            renderScope,
+            visualStyle: inputProps.visualStyle,
+            postTextUrl: `/api/render/file?companyId=${encodeURIComponent(
+              company.id,
+            )}&variantId=${encodeURIComponent(variantId)}&format=text${scopeQuery}`,
+            videoFilename: postText.videoFilename,
+            keyword: postText.keyword,
+          });
+          return;
+        }
 
         const bundleKey = await getRemotionBundleKey();
         if (!g.__remotionBundleUrl || g.__remotionBundleKey !== bundleKey) {
