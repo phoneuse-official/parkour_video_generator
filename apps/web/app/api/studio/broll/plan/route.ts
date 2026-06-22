@@ -40,6 +40,7 @@ export async function POST(req: Request) {
           mode: primarySearchMode(slot),
           query: slot.query,
           sourceUrl,
+          fastPrefill: true,
         }).catch(() => []);
         return {
           ...slot,

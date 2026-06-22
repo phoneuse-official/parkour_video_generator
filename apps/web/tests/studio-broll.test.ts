@@ -111,6 +111,26 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
+  it("keeps first-pass B-roll prefill bounded to fast local candidates", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const proofWithoutSource = await searchStudioBrollCandidates({
+      mode: "proof",
+      query: "official pricing screenshot",
+      fastPrefill: true,
+    });
+    const proofWithSource = await searchStudioBrollCandidates({
+      mode: "proof",
+      query: "official pricing screenshot",
+      sourceUrl: "https://github.com/example/repo",
+      fastPrefill: true,
+    });
+
+    assert.deepEqual(proofWithoutSource, []);
+    assert.equal(proofWithSource.length, 1);
+    assert.equal(proofWithSource[0]?.title, "Original source link");
+    assert.match(proofWithSource[0]?.url ?? "", /^card:\/\//);
+  });
+
   it("rejects unsupported candidate search modes", async () => {
     const route = await import(`../app/api/studio/broll/search/route.ts?studioBrollInvalid=${Date.now()}`);
     const response = await route.POST(

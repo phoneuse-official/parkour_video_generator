@@ -25,6 +25,9 @@ import type {
 } from "@/lib/studioBrollTypes";
 
 type CandidateSearchMode = "proof" | "meme" | "ai_image" | "ai_video";
+type CandidateSearchOptions = {
+  fastPrefill?: boolean;
+};
 type StudioBrollPlanSource = "claude" | "rules";
 type LlmTimingHint = StudioVisualSlot["timingHint"];
 type LlmPreferredType = StudioBrollCandidateType;
@@ -44,6 +47,7 @@ type LlmBrollPlanResponse = {
 const REACTION_MANIFEST_PATH = path.join(process.cwd(), "public", "assets", "reactions", "manifest.json");
 const REACTION_ASSET_DIR = path.join(process.cwd(), "public", "assets", "reactions");
 const SAFE_GENERATED_KEY = /^[a-zA-Z0-9._-]+$/;
+const STUDIO_BROLL_PLANNER_TIMEOUT_MS = Number(process.env.STUDIO_BROLL_PLANNER_TIMEOUT_MS ?? 2500);
 const PROJECTX_API_BASE =
   process.env.PROJECTX_API_BASE?.trim() ||
   process.env.NEXT_PUBLIC_PROJECTX_API_BASE?.trim() ||
@@ -226,6 +230,9 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
     system: "You are a precise B-roll director. Return valid JSON only.",
     maxTokens: Math.min(3600, Math.max(1400, ruleSlots.length * 260)),
     temperature: 0.35,
+    timeoutMs: Number.isFinite(STUDIO_BROLL_PLANNER_TIMEOUT_MS)
+      ? Math.max(1000, STUDIO_BROLL_PLANNER_TIMEOUT_MS)
+      : 2500,
   });
   return mergeLlmPlanWithRuleSlots(ruleSlots, parseJsonObject<LlmBrollPlanResponse>(text));
 }
@@ -308,35 +315,44 @@ function candidateStatusCard(params: {
   }];
 }
 
-async function searchProofCandidates(query: string, sourceUrl?: string): Promise<StudioBrollCandidate[]> {
+function sourceReceiptCandidate(sourceUrl: string): StudioBrollCandidate {
+  return {
+    id: `proof-source-${hashValue(sourceUrl).slice(0, 10)}`,
+    type: "proof",
+    title: "Original source link",
+    url: `card://${Buffer.from(JSON.stringify({
+      kind: "source_receipt",
+      eyebrow: "SOURCE",
+      title: "Original source",
+      lines: [new URL(sourceUrl).hostname.replace(/^www\./, ""), "Open link for evidence"],
+    }), "utf8").toString("base64url")}`,
+    sourceUrl,
+    evidenceText: "Source link is attached for fact-checking and proof gathering.",
+    relevanceScore: 78,
+    aiGenerated: false,
+    provider: "proof",
+    mediaType: "image",
+    attributionSource: "source",
+  };
+}
+
+async function searchProofCandidates(query: string, sourceUrl?: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
   const searchQuery = `${query} screenshot proof source`.trim();
+  const results: StudioBrollCandidate[] = [];
+
+  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
+    results.push(sourceReceiptCandidate(sourceUrl));
+  }
+
+  if (options.fastPrefill) {
+    return results;
+  }
+
   const candidates = [
     ...(await searchSerpApiImages(searchQuery, 5).catch(() => [])),
     ...(await searchBraveImages(searchQuery, 5).catch(() => [])),
   ];
   const seen = new Set<string>();
-  const results: StudioBrollCandidate[] = [];
-
-  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
-    results.push({
-      id: `proof-source-${hashValue(sourceUrl).slice(0, 10)}`,
-      type: "proof",
-      title: "Original source link",
-      url: `card://${Buffer.from(JSON.stringify({
-        kind: "source_receipt",
-        eyebrow: "SOURCE",
-        title: "Original source",
-        lines: [new URL(sourceUrl).hostname.replace(/^www\./, ""), "Open link for evidence"],
-      }), "utf8").toString("base64url")}`,
-      sourceUrl,
-      evidenceText: "Source link is attached for fact-checking and proof gathering.",
-      relevanceScore: 78,
-      aiGenerated: false,
-      provider: "proof",
-      mediaType: "image",
-      attributionSource: "source",
-    });
-  }
 
   for (const candidate of candidates) {
     if (seen.has(candidate.imageUrl)) continue;
@@ -454,7 +470,11 @@ async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate
   return results;
 }
 
-async function searchMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
+async function searchMemeCandidates(query: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
+  if (options.fastPrefill) {
+    return localMemeCandidates(query);
+  }
+
   const [local, remote] = await Promise.all([
     localMemeCandidates(query),
     remoteMemeCandidates(query),
@@ -632,14 +652,15 @@ export async function searchStudioBrollCandidates(params: {
   mode: CandidateSearchMode;
   query: string;
   sourceUrl?: string;
+  fastPrefill?: boolean;
 }): Promise<StudioBrollCandidate[]> {
   const query = params.query.trim();
   if (!query) return [];
   if (params.mode === "proof") {
-    return searchProofCandidates(query, params.sourceUrl);
+    return searchProofCandidates(query, params.sourceUrl, { fastPrefill: params.fastPrefill });
   }
   if (params.mode === "meme") {
-    return searchMemeCandidates(query);
+    return searchMemeCandidates(query, { fastPrefill: params.fastPrefill });
   }
   if (params.mode === "ai_image") {
     return searchAiImageCandidates(query);

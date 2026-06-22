@@ -19,6 +19,7 @@ type ClaudeTextOptions = {
   model?: string;
   maxTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
 };
 
 function sleep(ms: number): Promise<void> {
@@ -47,6 +48,9 @@ async function fetchWithRetry(
       return response;
     } catch (error) {
       lastError = error;
+      if (error instanceof Error && error.name === "AbortError") {
+        throw error;
+      }
       if (attempt >= attempts) {
         break;
       }
@@ -78,8 +82,13 @@ export async function claudeText({
   model = DEFAULT_ANTHROPIC_MODEL,
   maxTokens = 3000,
   temperature = 0.8,
+  timeoutMs,
 }: ClaudeTextOptions): Promise<string> {
   const apiKey = getAnthropicApiKey();
+  const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : null;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
   const response = await fetchWithRetry(resolveAnthropicMessagesUrl(), {
     method: "POST",
     headers: {
@@ -88,6 +97,7 @@ export async function claudeText({
       "anthropic-version": "2023-06-01",
       "content-type": "application/json",
     },
+    signal: controller?.signal,
     body: JSON.stringify({
       model,
       max_tokens: maxTokens,
@@ -100,6 +110,10 @@ export async function claudeText({
         },
       ],
     }),
+  }).finally(() => {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
   });
 
   if (!response.ok) {
