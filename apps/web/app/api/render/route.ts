@@ -888,7 +888,7 @@ export async function POST(req: Request) {
             message: `Rendered at ${fps.toFixed(2)}fps; expected 30fps.`,
           });
         }
-        if (frameQa.qa.qaScore < 70) {
+        if (analysisMode === "full" && frameQa.qa.qaScore < 70) {
           warnings.push({
             code: "render_frame_qa_warning",
             message: `Render frame QA score ${frameQa.qa.qaScore}: ${frameQa.qa.issues.slice(0, 2).join(" ") || frameQa.qa.notes}`,
