@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Player } from "@remotion/player";
 
 import { MainComposition } from "@/remotion/MainComposition";
@@ -18,9 +18,9 @@ export type VariantPreviewState =
 
 export type VariantRenderState =
   | { kind: "idle" }
-  | { kind: "queued" }
-  | { kind: "rendering"; progress: number; stage: string }
-  | { kind: "rendered"; at: number }
+  | { kind: "queued"; queuedAt?: number }
+  | { kind: "rendering"; progress: number; stage: string; startedAt?: number }
+  | { kind: "rendered"; at: number; durationMs?: number }
   | { kind: "error"; message: string };
 
 export type VariantCard = {
@@ -42,6 +42,16 @@ type VariantCardGridProps = {
   sendingRemixVariantIds?: Set<string>;
 };
 
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) {
+    return `${seconds}s`;
+  }
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
 export function VariantCardGrid({
   cards,
   companyId,
@@ -55,6 +65,18 @@ export function VariantCardGrid({
   sendingRemixVariantIds = new Set(),
 }: VariantCardGridProps) {
   const [activeVariantId, setActiveVariantId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const hasActiveRender = cards.some((card) =>
+      card.render.kind === "queued" || card.render.kind === "rendering",
+    );
+    if (!hasActiveRender) {
+      return;
+    }
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [cards]);
 
   if (cards.length === 0) {
     return null;
@@ -83,6 +105,11 @@ export function VariantCardGrid({
               ? getCompositionDurationFrames(card.preview.props.segments)
               : 1;
           const canGeneratePreview = canGenerateStudioPreview(card);
+          const renderElapsedMs = card.render.kind === "queued" && card.render.queuedAt
+            ? now - card.render.queuedAt
+            : card.render.kind === "rendering" && card.render.startedAt
+              ? now - card.render.startedAt
+              : null;
 
           return (
             <article
@@ -311,9 +338,39 @@ export function VariantCardGrid({
                 </p>
               )}
 
+              {(card.render.kind === "queued" || card.render.kind === "rendering") && (
+                <div className="mt-3 rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-xs text-blue-100">
+                  <div className="mb-2 h-2 w-full overflow-hidden rounded-full bg-blue-950/60">
+                    <div
+                      className="h-full bg-blue-400 transition-[width] duration-300"
+                      style={{
+                        width: `${card.render.kind === "rendering"
+                          ? Math.max(3, Math.round(card.render.progress * 100))
+                          : 3}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {card.render.kind === "queued" ? "Waiting for current render" : card.render.stage}
+                    </span>
+                    {renderElapsedMs !== null && (
+                      <span className="text-blue-200">
+                        elapsed {formatDuration(renderElapsedMs)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-blue-200/80">
+                    Remotion renders can pause near media-heavy stages; progress is still updating while this panel is visible.
+                  </p>
+                </div>
+              )}
+
               {card.render.kind === "rendered" && (
                 <p className="mt-3 text-xs text-green-400">
-                  Your final video is ready. Click Download video.
+                  Your final video is ready
+                  {card.render.durationMs ? ` after ${formatDuration(card.render.durationMs)}` : ""}.
+                  {" "}Click Download video.
                 </p>
               )}
 

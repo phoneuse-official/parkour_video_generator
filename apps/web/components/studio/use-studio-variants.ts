@@ -239,7 +239,7 @@ export function useStudioVariants({
         setVariantCards((current) =>
           current.map((card) =>
             card.variant.id === variantId
-              ? { ...card, render: { kind: "queued" } }
+              ? { ...card, render: { kind: "queued", queuedAt: Date.now() } }
               : card,
           ),
         );
@@ -247,11 +247,12 @@ export function useStudioVariants({
       }
 
       const variant = variantCards.find((card) => card.variant.id === variantId)?.variant;
+      const renderStartedAt = Date.now();
       setActiveRenderVariantId(variantId);
       setVariantCards((current) =>
         current.map((card) =>
           card.variant.id === variantId
-            ? { ...card, render: { kind: "rendering", progress: 0, stage: "starting" } }
+            ? { ...card, render: { kind: "rendering", progress: 0, stage: "starting", startedAt: renderStartedAt } }
             : card,
         ),
       );
@@ -272,7 +273,11 @@ export function useStudioVariants({
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
 
-        let terminal: VariantRenderState = { kind: "rendered", at: Date.now() };
+        let terminal: VariantRenderState = {
+          kind: "rendered",
+          at: Date.now(),
+          durationMs: Date.now() - renderStartedAt,
+        };
         try {
           await readSse(res, (progress) => {
             setVariantCards((current) =>
@@ -284,6 +289,7 @@ export function useStudioVariants({
                         kind: "rendering",
                         progress: progress.progress,
                         stage: progress.stage,
+                        startedAt: renderStartedAt,
                       },
                     }
                   : card,
