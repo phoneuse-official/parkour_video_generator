@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { VariantCard } from "../app/_components/VariantCardGrid";
 
 describe("Studio B-roll workflow APIs", () => {
   it("plans editable visual slots from the current script", async () => {
@@ -269,5 +270,48 @@ describe("Studio B-roll workflow APIs", () => {
     assert.deepEqual(resetBrollVariantRuntimeState(clean), clean);
     assert.equal(resetBrollVariantRuntimeState(directed).preview.kind, "idle");
     assert.equal(resetBrollVariantRuntimeState(directed).render.kind, "idle");
+  });
+
+  it("does not allow duplicate Studio render starts while a render is queued or running", async () => {
+    const { canStartStudioRender } = await import("../components/studio/studio-utils");
+    const baseCard: VariantCard = {
+      variant: {
+        id: "directed",
+        title: "Directed B-roll Cut",
+        script: "Stewie: Test.",
+        enableBroll: true,
+      },
+      preview: {
+          kind: "ready" as const,
+          props: {
+            fps: 30,
+            segments: [],
+            background: null,
+            companyId: "interviewcoder",
+          companyAssetFolder: "interviewcoder",
+        },
+        response: {
+          fps: 30,
+          companyId: "interviewcoder",
+          companyAssetFolder: "interviewcoder",
+          background: null,
+          segments: [],
+          qualityReport: {
+            brollSkipped: [],
+            ttsNormalizations: [],
+            captionWarnings: [],
+          },
+        },
+      },
+      render: { kind: "idle" as const },
+    };
+
+    assert.equal(canStartStudioRender(baseCard), true);
+    assert.equal(canStartStudioRender({ ...baseCard, render: { kind: "queued" as const } }), false);
+    assert.equal(canStartStudioRender({
+      ...baseCard,
+      render: { kind: "rendering" as const, progress: 0.2, stage: "rendering" },
+    }), false);
+    assert.equal(canStartStudioRender({ ...baseCard, preview: { kind: "idle" as const } }), false);
   });
 });

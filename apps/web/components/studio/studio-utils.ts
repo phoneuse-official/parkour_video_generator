@@ -203,6 +203,12 @@ export function canBuildStudioQualityPreviews(params: {
   return params.visualSlotCount > 0 && params.confirmedSlotCount > 0 && !params.brollPlanStale;
 }
 
+export function canStartStudioRender(card: VariantCard): boolean {
+  return card.preview.kind === "ready" &&
+    card.render.kind !== "queued" &&
+    card.render.kind !== "rendering";
+}
+
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {
