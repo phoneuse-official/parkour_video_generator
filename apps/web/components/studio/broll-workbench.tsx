@@ -5,6 +5,7 @@ import { CheckCircle2, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, Wa
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { CandidatePreview } from "./candidate-preview";
 import { autoAttachDecision, bestReadyCandidate } from "./studio-broll-selection";
+import { isRenderableBrollCandidate, selectedRenderableCandidate } from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type BrollWorkbenchProps = {
@@ -36,10 +37,6 @@ function modeLabel(mode: StudioCandidateMode) {
   return mode;
 }
 
-function candidateCanAttach(candidate: StudioVisualSlot["candidates"][number]) {
-  return !candidate.url.startsWith("card://") && (!candidate.status || candidate.status === "ready");
-}
-
 export function BrollWorkbench({
   activeSlot,
   brollStatus,
@@ -60,9 +57,9 @@ export function BrollWorkbench({
   const attachedSlots = visualSlots
     .map((slot) => ({
       slot,
-      selected: slot.candidates.find((candidate) => candidate.id === slot.selectedCandidateId),
+      selected: selectedRenderableCandidate(slot),
     }))
-    .filter((item) => item.selected && item.slot.confirmed);
+    .filter((item) => item.selected);
   const activeAutoBestId = activeSlot ? bestReadyCandidate(activeSlot)?.id : null;
 
   return (
@@ -142,6 +139,7 @@ export function BrollWorkbench({
         <div className="grid gap-3">
           {visualSlots.map((slot) => {
             const selected = slot.candidates.find((candidate) => candidate.id === slot.selectedCandidateId);
+            const renderableSelected = selectedRenderableCandidate(slot);
             return (
               <button
                 key={slot.id}
@@ -174,11 +172,11 @@ export function BrollWorkbench({
                         <p className="mt-1 text-sm font-semibold text-foreground">{slot.scriptText}</p>
                       </div>
                       <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
-                        slot.confirmed && selected
+                        renderableSelected
                           ? "bg-green-500/10 text-green-300"
                           : "bg-muted text-muted-foreground"
                       }`}>
-                        {slot.confirmed && selected ? "attached" : "needs pick"}
+                        {renderableSelected ? "attached" : "needs pick"}
                       </span>
                     </div>
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">{slot.intent}</p>
@@ -289,8 +287,8 @@ export function BrollWorkbench({
               {activeSlot.candidates.map((candidate) => {
                 const decision = autoAttachDecision(activeSlot, candidate);
                 const isAutoBest = activeAutoBestId === candidate.id;
-                const canAttach = candidateCanAttach(candidate);
-                const isAttached = activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed;
+                const canAttach = isRenderableBrollCandidate(candidate);
+                const isAttached = activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed && canAttach;
                 return (
                   <div
                     key={candidate.id}
@@ -341,7 +339,7 @@ export function BrollWorkbench({
                               preview failed
                             </span>
                           )}
-                          {activeSlot.selectedCandidateId === candidate.id && (
+                          {isAttached && (
                             <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
                               <CheckCircle2 className="h-3 w-3" />
                               attached

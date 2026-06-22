@@ -344,6 +344,72 @@ describe("Studio B-roll workflow APIs", () => {
     assert.deepEqual(payload, []);
   });
 
+  it("does not treat source cards or failed assets as confirmed renderable B-roll", async () => {
+    const {
+      confirmedRenderableSlotCount,
+      selectedBrollPayload,
+      studioBrollReadiness,
+    } = await import("../components/studio/studio-utils");
+    const slots: StudioVisualSlot[] = [
+      {
+        id: "slot-card",
+        lineNumber: 1,
+        speaker: "stewie",
+        scriptText: "This source link is only a receipt.",
+        intent: "Show proof.",
+        timingHint: "proof",
+        preferredTypes: ["proof"],
+        query: "source receipt",
+        selectedCandidateId: "source-card",
+        confirmed: true,
+        candidates: [
+          {
+            id: "source-card",
+            type: "proof",
+            title: "Original source link",
+            url: "card://source",
+            relevanceScore: 100,
+            aiGenerated: false,
+            provider: "proof",
+            mediaType: "image",
+            status: "ready",
+          },
+        ],
+      },
+      {
+        id: "slot-failed",
+        lineNumber: 2,
+        speaker: "peter",
+        scriptText: "This failed image should not count.",
+        intent: "Show proof.",
+        timingHint: "proof",
+        preferredTypes: ["proof"],
+        query: "failed proof",
+        selectedCandidateId: "failed-proof",
+        confirmed: true,
+        candidates: [
+          {
+            id: "failed-proof",
+            type: "proof",
+            title: "Failed proof image",
+            url: "/generated/broll/failed.png",
+            relevanceScore: 100,
+            aiGenerated: false,
+            provider: "proof",
+            mediaType: "image",
+            status: "failed",
+          },
+        ],
+      },
+    ];
+
+    assert.equal(confirmedRenderableSlotCount(slots), 0);
+    assert.deepEqual(selectedBrollPayload(slots), []);
+    const readiness = studioBrollReadiness({ visualSlots: slots, brollPlanStale: false });
+    assert.equal(readiness.kind, "needs_picks");
+    assert.deepEqual(readiness.missingLineNumbers, [1, 2]);
+  });
+
   it("marks selected B-roll failed when media preflight rejects it", async () => {
     const { markFailedBrollCandidatesFromPreflight } = await import("../components/studio/studio-utils");
     const slots: StudioVisualSlot[] = [
@@ -422,7 +488,21 @@ describe("Studio B-roll workflow APIs", () => {
       query: `line ${lineNumber}`,
       selectedCandidateId,
       confirmed,
-      candidates: [],
+      candidates: selectedCandidateId
+        ? [
+            {
+              id: selectedCandidateId,
+              type: "proof",
+              title: `Proof ${lineNumber}`,
+              url: `/generated/broll/proof-${lineNumber}.png`,
+              relevanceScore: 90,
+              aiGenerated: false,
+              provider: "proof",
+              mediaType: "image",
+              status: "ready",
+            },
+          ]
+        : [],
     });
 
     assert.equal(canBuildStudioQualityPreviews({

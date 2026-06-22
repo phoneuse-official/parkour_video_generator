@@ -305,3 +305,52 @@ test("studio falls back to the source URL when a B-roll thumbnail fails", async 
   await page.getByRole("button", { name: "Attach", exact: true }).click();
   await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
 });
+
+test("studio does not count source cards as renderable attached B-roll", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "This source link is only the receipt.",
+            intent: "Show source evidence.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "official source receipt",
+            selectedCandidateId: "source-card",
+            confirmed: true,
+            candidates: [
+              {
+                id: "source-card",
+                type: "proof",
+                title: "Original source link",
+                url: "card://source",
+                sourceUrl: "https://example.com/source",
+                evidenceText: "Source link attached for fact-checking.",
+                relevanceScore: 100,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+
+  await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText(/Attach B-roll picks for lines 1/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
+});

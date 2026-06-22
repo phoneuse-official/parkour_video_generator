@@ -4,7 +4,9 @@ import { useCallback, useMemo, useState } from "react";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { bestReadyCandidate } from "./studio-broll-selection";
 import {
+  confirmedRenderableSlotCount,
   isBrollPlanStale,
+  isRenderableBrollCandidate,
   markFailedBrollCandidatesFromPreflight,
   mergeCandidates,
   type StudioBrollPreflightIssue,
@@ -36,7 +38,7 @@ export function useStudioBroll({
     [activeSlotId, visualSlots],
   );
   const confirmedSlotCount = useMemo(
-    () => visualSlots.filter((slot) => slot.confirmed && slot.selectedCandidateId).length,
+    () => confirmedRenderableSlotCount(visualSlots),
     [visualSlots],
   );
   const brollPlanStale = useMemo(
@@ -184,11 +186,20 @@ export function useStudioBroll({
 
   const selectCandidate = useCallback((slotId: string, candidateId: string) => {
     setVisualSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId
-          ? { ...slot, selectedCandidateId: candidateId, confirmed: true }
-          : slot,
-      ),
+      current.map((slot) => {
+        if (slot.id !== slotId) {
+          return slot;
+        }
+        const candidate = slot.candidates.find((item) => item.id === candidateId);
+        if (!isRenderableBrollCandidate(candidate)) {
+          return {
+            ...slot,
+            selectedCandidateId: undefined,
+            confirmed: false,
+          };
+        }
+        return { ...slot, selectedCandidateId: candidateId, confirmed: true };
+      }),
     );
     onSelectionChanged();
   }, [onSelectionChanged]);

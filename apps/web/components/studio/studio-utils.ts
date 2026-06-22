@@ -205,6 +205,27 @@ export function canBuildStudioQualityPreviews(params: {
     !params.brollPlanStale;
 }
 
+export function isRenderableBrollCandidate(candidate: StudioBrollCandidate | undefined): candidate is StudioBrollCandidate {
+  return Boolean(
+    candidate &&
+    !candidate.url.startsWith("card://") &&
+    (!candidate.status || candidate.status === "ready"),
+  );
+}
+
+export function selectedRenderableCandidate(slot: StudioVisualSlot): StudioBrollCandidate | undefined {
+  if (!slot.confirmed || !slot.selectedCandidateId) {
+    return undefined;
+  }
+  return slot.candidates.find((candidate) =>
+    candidate.id === slot.selectedCandidateId && isRenderableBrollCandidate(candidate),
+  );
+}
+
+export function confirmedRenderableSlotCount(slots: StudioVisualSlot[]): number {
+  return slots.filter((slot) => selectedRenderableCandidate(slot)).length;
+}
+
 export type StudioBrollReadiness = {
   kind: "empty" | "stale" | "needs_picks" | "ready";
   tone: "warning" | "ready";
@@ -246,7 +267,7 @@ export function studioBrollReadiness(params: {
     };
   }
   const missingLineNumbers = params.visualSlots
-    .filter((slot) => !slot.confirmed || !slot.selectedCandidateId)
+    .filter((slot) => !selectedRenderableCandidate(slot))
     .map((slot) => slot.lineNumber);
   if (missingLineNumbers.length > 0) {
     return {
@@ -295,13 +316,8 @@ export function studioPreviewBrollError(params: {
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {
-      const candidate = slot.candidates.find((item) => item.id === slot.selectedCandidateId);
-      if (
-        !slot.confirmed ||
-        !candidate ||
-        candidate.url.startsWith("card://") ||
-        (candidate.status && candidate.status !== "ready")
-      ) {
+      const candidate = selectedRenderableCandidate(slot);
+      if (!candidate) {
         return null;
       }
       return {
