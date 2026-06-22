@@ -485,6 +485,31 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(resetBrollVariantRuntimeState(directed).render.kind, "idle");
   });
 
+  it("keeps rendered MP4 state when Send to Remix reports an error", async () => {
+    const {
+      clearVariantRemixErrorState,
+      resetVariantRuntimeState,
+      setVariantRemixErrorState,
+    } = await import("../components/studio/studio-utils");
+    const renderedCard: VariantCard = {
+      variant: {
+        id: "clean",
+        title: "Clean Cut",
+        script: "Stewie: Test.",
+        enableBroll: false,
+      },
+      preview: { kind: "idle" },
+      render: { kind: "rendered", at: 1, durationMs: 1000 },
+    };
+
+    const withError = setVariantRemixErrorState(renderedCard, "Worker upload failed.");
+    assert.equal(withError.render.kind, "rendered");
+    assert.equal(withError.remixError, "Worker upload failed.");
+    assert.equal(clearVariantRemixErrorState(withError).remixError, undefined);
+    assert.equal(resetVariantRuntimeState(withError).render.kind, "idle");
+    assert.equal(resetVariantRuntimeState(withError).remixError, undefined);
+  });
+
   it("does not allow duplicate Studio render starts while a render is queued or running", async () => {
     const { canGenerateStudioPreview, canStartStudioRender } = await import("../components/studio/studio-utils");
     const baseCard: VariantCard = {

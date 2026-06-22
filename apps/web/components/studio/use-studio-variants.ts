@@ -22,6 +22,8 @@ import {
   readSse,
   resetVariantRuntimeState,
   selectedBrollPayload,
+  clearVariantRemixErrorState,
+  setVariantRemixErrorState,
   studioPreviewBrollError,
   updateVariantCardAtIndex,
   variantToRenderMetadata,
@@ -345,6 +347,11 @@ export function useStudioVariants({
       }
 
       setSendingRemixVariantIds((current) => new Set(current).add(variantId));
+      setVariantCards((current) =>
+        current.map((item) =>
+          item.variant.id === variantId ? clearVariantRemixErrorState(item) : item,
+        ),
+      );
       try {
         const videoUrl = `/api/render/file?companyId=${encodeURIComponent(selectedCompanyId)}&variantId=${encodeURIComponent(variantId)}`;
         const response = await fetch(videoUrl, { cache: "no-store" });
@@ -381,7 +388,7 @@ export function useStudioVariants({
         setVariantCards((current) =>
           current.map((item) =>
             item.variant.id === variantId
-              ? { ...item, render: { kind: "error", message } }
+              ? setVariantRemixErrorState(item, message)
               : item,
           ),
         );

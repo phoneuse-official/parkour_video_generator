@@ -370,6 +370,7 @@ export function resetVariantRuntimeState(card: VariantCard): VariantCard {
     ...card,
     preview: { kind: "idle" },
     render: { kind: "idle" },
+    remixError: undefined,
   };
 }
 
@@ -383,7 +384,19 @@ export function patchVariantScript(card: VariantCard, script: string): VariantCa
     variant: { ...card.variant, script },
     preview: { kind: "idle" },
     render: { kind: "idle" },
+    remixError: undefined,
   };
+}
+
+export function setVariantRemixErrorState(card: VariantCard, message: string): VariantCard {
+  return {
+    ...card,
+    remixError: message,
+  };
+}
+
+export function clearVariantRemixErrorState(card: VariantCard): VariantCard {
+  return card.remixError ? { ...card, remixError: undefined } : card;
 }
 
 export function variantToRenderMetadata(variant: VideoVariant | undefined) {

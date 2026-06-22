@@ -27,6 +27,7 @@ export type VariantCard = {
   variant: VideoVariant;
   preview: VariantPreviewState;
   render: VariantRenderState;
+  remixError?: string;
 };
 
 type VariantCardGridProps = {
@@ -372,6 +373,12 @@ export function VariantCardGrid({
                   {card.render.durationMs ? ` after ${formatDuration(card.render.durationMs)}` : ""}.
                   {" "}Click Download video.
                 </p>
+              )}
+
+              {card.remixError && (
+                <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm whitespace-pre-wrap text-amber-100">
+                  Send to Remix failed: {card.remixError}
+                </div>
               )}
 
               {card.render.kind === "error" && (
