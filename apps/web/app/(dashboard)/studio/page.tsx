@@ -153,6 +153,7 @@ export default function StudioPage() {
     handleCopyScript,
     handleRenderVariant,
     handleSendToRemix,
+    resetVariantRuntime,
     resetBrollVariantRuntime,
     setVariantCards,
     startPreviewGeneration,
@@ -174,11 +175,30 @@ export default function StudioPage() {
     startPreviewGeneration(nextCards);
   }, [createVariantCards, script, startPreviewGeneration]);
 
+  const handleScriptChange = useCallback((nextScript: string) => {
+    setScript(nextScript);
+    resetVariantRuntime();
+  }, [resetVariantRuntime]);
+
+  const handleSourceScriptChange = useCallback((nextScript: string) => {
+    setScript(nextScript);
+    setAlternateScript(nextScript);
+    resetVariantRuntime();
+  }, [resetVariantRuntime]);
+
+  const handleResetSample = useCallback(() => {
+    setScript(SAMPLE_SCRIPT);
+    setAlternateScript(ALT_SCRIPT);
+    resetBrollWorkbench();
+    resetVariantRuntime();
+  }, [resetBrollWorkbench, resetVariantRuntime]);
+
   const handleUseVariantScript = useCallback((nextScript: string) => {
     setScript(nextScript);
     setAlternateScript(nextScript);
+    resetVariantRuntime();
     setStudioStep("script");
-  }, []);
+  }, [resetVariantRuntime]);
 
   const transformPostIntoVariants = useCallback(
     async (post: SocialSourcePost, source: "manual" | "discovery") => {
@@ -462,14 +482,8 @@ export default function StudioPage() {
             sourceUrl={sourceUrl}
             sourceUrlStatus={sourceUrlStatus}
             onGenerateFromUrl={() => void handleGenerateFromUrl()}
-            onResetSample={() => {
-              setScript(SAMPLE_SCRIPT);
-              setAlternateScript(ALT_SCRIPT);
-            }}
-            onScriptChange={(value) => {
-              setScript(value);
-              setAlternateScript(value);
-            }}
+            onResetSample={handleResetSample}
+            onScriptChange={handleSourceScriptChange}
             onSelectCompany={setSelectedCompanyId}
             onSetSourceUrl={setSourceUrl}
             onSetSourceUrlStatus={setSourceUrlStatus}
@@ -493,11 +507,8 @@ export default function StudioPage() {
             onCandidateModeChange={setCandidateMode}
             onCandidateQueryChange={setCandidateQuery}
             onPlanBrollSlots={planBrollSlots}
-            onResetSample={() => {
-              setScript(SAMPLE_SCRIPT);
-              setAlternateScript(ALT_SCRIPT);
-            }}
-            onScriptChange={setScript}
+            onResetSample={handleResetSample}
+            onScriptChange={handleScriptChange}
             onAlternateScriptChange={setAlternateScript}
             onSearchCandidatesForSlot={() => void searchCandidatesForSlot()}
             onSelectCandidate={selectCandidate}
