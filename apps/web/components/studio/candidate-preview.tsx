@@ -30,13 +30,19 @@ export function CandidatePreview({
   fit?: CandidatePreviewFit;
   onPreviewError?: () => void;
 }) {
-  const previewUrl = candidate.thumbnailUrl || candidate.url;
+  const initialPreviewUrl = candidate.thumbnailUrl || candidate.url;
+  const [previewUrl, setPreviewUrl] = useState(initialPreviewUrl);
   const [hasPreviewError, setHasPreviewError] = useState(false);
   const objectFitClass = fit === "cover" ? "object-cover" : "object-contain";
   useEffect(() => {
+    setPreviewUrl(initialPreviewUrl);
     setHasPreviewError(false);
-  }, [previewUrl]);
+  }, [initialPreviewUrl]);
   const handlePreviewError = () => {
+    if (previewUrl !== candidate.url) {
+      setPreviewUrl(candidate.url);
+      return;
+    }
     setHasPreviewError(true);
     onPreviewError?.();
   };

@@ -241,3 +241,67 @@ test("studio lets operators detach an attached B-roll pick", async ({ page }) =>
   await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
   await expect(page.getByText(/Detached the B-roll pick/i)).toBeVisible();
 });
+
+test("studio falls back to the source URL when a B-roll thumbnail fails", async ({ page }) => {
+  let sourceImageRequests = 0;
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "Anthropic pays senior AI engineers 60 percent more.",
+            intent: "Show concrete proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "Anthropic senior AI engineer salary proof",
+            confirmed: false,
+            candidates: [
+              {
+                id: "thumbnail-fallback-proof",
+                type: "proof",
+                title: "Anthropic salary proof image",
+                url: "/generated/broll/source-proof.png",
+                thumbnailUrl: "/generated/broll/missing-thumbnail.png",
+                sourceUrl: "https://example.com/anthropic-salary",
+                evidenceText: "Anthropic senior AI engineer salary proof.",
+                relevanceScore: 96,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/missing-thumbnail.png", async (route) => {
+    await route.fulfill({ status: 404, body: "missing" });
+  });
+  await page.route("**/generated/broll/source-proof.png", async (route) => {
+    sourceImageRequests += 1;
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+
+  await expect.poll(() => sourceImageRequests, { timeout: 5_000 }).toBeGreaterThan(0);
+  await expect(page.getByText("preview failed")).toHaveCount(0);
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+});
