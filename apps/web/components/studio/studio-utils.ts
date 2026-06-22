@@ -209,6 +209,14 @@ export function canStartStudioRender(card: VariantCard): boolean {
     card.render.kind !== "rendering";
 }
 
+export function canGenerateStudioPreview(card: VariantCard): boolean {
+  return card.preview.kind !== "loading" &&
+    card.render.kind !== "queued" &&
+    card.render.kind !== "rendering" &&
+    card.render.kind !== "rendered" &&
+    card.variant.script.trim() !== "";
+}
+
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {

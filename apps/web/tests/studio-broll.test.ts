@@ -273,7 +273,7 @@ describe("Studio B-roll workflow APIs", () => {
   });
 
   it("does not allow duplicate Studio render starts while a render is queued or running", async () => {
-    const { canStartStudioRender } = await import("../components/studio/studio-utils");
+    const { canGenerateStudioPreview, canStartStudioRender } = await import("../components/studio/studio-utils");
     const baseCard: VariantCard = {
       variant: {
         id: "directed",
@@ -313,5 +313,14 @@ describe("Studio B-roll workflow APIs", () => {
       render: { kind: "rendering" as const, progress: 0.2, stage: "rendering" },
     }), false);
     assert.equal(canStartStudioRender({ ...baseCard, preview: { kind: "idle" as const } }), false);
+
+    assert.equal(canGenerateStudioPreview(baseCard), true);
+    assert.equal(canGenerateStudioPreview({ ...baseCard, preview: { kind: "loading" as const, progress: 0.1, stage: "queued" } }), false);
+    assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "queued" as const } }), false);
+    assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }), false);
+    assert.equal(canGenerateStudioPreview({
+      ...baseCard,
+      variant: { ...baseCard.variant, script: "   " },
+    }), false);
   });
 });

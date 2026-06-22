@@ -8,7 +8,7 @@ import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { GenerateResponse, MainCompositionInputProps } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { CompanyId } from "@/config/brand";
-import { canStartStudioRender } from "@/components/studio/studio-utils";
+import { canGenerateStudioPreview, canStartStudioRender } from "@/components/studio/studio-utils";
 
 export type VariantPreviewState =
   | { kind: "idle" }
@@ -82,6 +82,7 @@ export function VariantCardGrid({
             card.preview.kind === "ready"
               ? getCompositionDurationFrames(card.preview.props.segments)
               : 1;
+          const canGeneratePreview = canGenerateStudioPreview(card);
 
           return (
             <article
@@ -116,7 +117,8 @@ export function VariantCardGrid({
                 disabled={
                   card.preview.kind === "loading" ||
                   card.render.kind === "queued" ||
-                  card.render.kind === "rendering"
+                  card.render.kind === "rendering" ||
+                  card.render.kind === "rendered"
                 }
                 spellCheck={false}
               />
@@ -238,12 +240,7 @@ export function VariantCardGrid({
                     setActiveVariantId(card.variant.id);
                     onGeneratePreview(card.variant, index);
                   }}
-                  disabled={
-                    card.preview.kind === "loading" ||
-                    card.render.kind === "queued" ||
-                    card.render.kind === "rendering" ||
-                    card.variant.script.trim() === ""
-                  }
+                  disabled={!canGeneratePreview}
                   className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {card.preview.kind === "loading"
