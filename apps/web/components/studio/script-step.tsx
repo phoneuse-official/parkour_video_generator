@@ -3,6 +3,7 @@
 import { Check, Sparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { BrollWorkbench } from "./broll-workbench";
+import { canBuildStudioQualityPreviews } from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type ScriptStepProps = {
@@ -52,6 +53,12 @@ export function StudioScriptStep({
   onSelectCandidate,
   onSelectSlot,
 }: ScriptStepProps) {
+  const canBuildQualityPreviews = canBuildStudioQualityPreviews({
+    visualSlotCount: visualSlots.length,
+    confirmedSlotCount,
+    brollPlanStale,
+  });
+
   return (
     <>
       <section className="grid gap-4">
@@ -121,7 +128,7 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onBuildVariantCards}
-              disabled={visualSlots.length > 0 && (confirmedSlotCount === 0 || brollPlanStale)}
+              disabled={!canBuildQualityPreviews}
               className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
@@ -135,6 +142,16 @@ export function StudioScriptStep({
               Reset sample
             </button>
           </div>
+          {visualSlots.length === 0 && (
+            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+              Plan B-roll slots before building the clean and directed previews.
+            </p>
+          )}
+          {visualSlots.length > 0 && confirmedSlotCount === 0 && !brollPlanStale && (
+            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+              Attach at least one B-roll pick before building the directed cut.
+            </p>
+          )}
           {brollPlanStale && (
             <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
               Script changed after B-roll planning. Re-plan B-roll before building the directed cut.

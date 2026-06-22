@@ -195,6 +195,14 @@ export function isBrollPlanStale(params: {
   return normalizeScriptSnapshot(params.currentScript) !== normalizeScriptSnapshot(params.plannedScript);
 }
 
+export function canBuildStudioQualityPreviews(params: {
+  visualSlotCount: number;
+  confirmedSlotCount: number;
+  brollPlanStale: boolean;
+}): boolean {
+  return params.visualSlotCount > 0 && params.confirmedSlotCount > 0 && !params.brollPlanStale;
+}
+
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {

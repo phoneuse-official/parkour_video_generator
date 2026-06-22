@@ -218,6 +218,31 @@ describe("Studio B-roll workflow APIs", () => {
     }), true);
   });
 
+  it("requires planned and confirmed B-roll before building Studio quality previews", async () => {
+    const { canBuildStudioQualityPreviews } = await import("../components/studio/studio-utils");
+
+    assert.equal(canBuildStudioQualityPreviews({
+      visualSlotCount: 0,
+      confirmedSlotCount: 0,
+      brollPlanStale: false,
+    }), false);
+    assert.equal(canBuildStudioQualityPreviews({
+      visualSlotCount: 3,
+      confirmedSlotCount: 0,
+      brollPlanStale: false,
+    }), false);
+    assert.equal(canBuildStudioQualityPreviews({
+      visualSlotCount: 3,
+      confirmedSlotCount: 2,
+      brollPlanStale: true,
+    }), false);
+    assert.equal(canBuildStudioQualityPreviews({
+      visualSlotCount: 3,
+      confirmedSlotCount: 1,
+      brollPlanStale: false,
+    }), true);
+  });
+
   it("keeps clean-cut previews when only B-roll runtime is reset", async () => {
     const { resetBrollVariantRuntimeState } = await import("../components/studio/studio-utils");
     const clean = {
