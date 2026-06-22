@@ -44,6 +44,12 @@ type LlmBrollPlanResponse = {
   slots?: LlmSlotPlan[];
 };
 
+export type StudioProofSearchCandidateInput = {
+  title: string;
+  pageUrl: string;
+  source: string;
+};
+
 const REACTION_MANIFEST_PATH = path.join(process.cwd(), "public", "assets", "reactions", "manifest.json");
 const REACTION_ASSET_DIR = path.join(process.cwd(), "public", "assets", "reactions");
 const SAFE_GENERATED_KEY = /^[a-zA-Z0-9._-]+$/;
@@ -315,6 +321,81 @@ function candidateStatusCard(params: {
   }];
 }
 
+const PROOF_STOP_WORDS = new Set([
+  "actual",
+  "before",
+  "below",
+  "candidate",
+  "candidates",
+  "claim",
+  "claims",
+  "from",
+  "image",
+  "official",
+  "page",
+  "proof",
+  "receipt",
+  "screenshot",
+  "source",
+  "that",
+  "this",
+  "with",
+]);
+const PROOF_GENERIC_SOURCE_RE = /\b(alamy|canva|depositphotos|dreamstime|freepik|getty|istock|pexels|pixabay|pngtree|shutterstock|stock|stockphoto|unsplash|vecteezy)\b/i;
+const PROOF_IRRELEVANT_RE = /\b(coin|numismatic|ruble|rouble|currency symbol|clipart|emoji|icon pack|wallpaper)\b/i;
+
+function proofTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 3 && !PROOF_STOP_WORDS.has(token));
+}
+
+function hostTokens(url: string): string[] {
+  try {
+    return proofTokens(new URL(url).hostname.replace(/^www\./, "").replace(/\./g, " "));
+  } catch {
+    return proofTokens(url.replace(/\./g, " "));
+  }
+}
+
+export function scoreStudioProofCandidate(
+  query: string,
+  candidate: StudioProofSearchCandidateInput,
+): number {
+  const queryTokens = Array.from(new Set(proofTokens(query)));
+  if (queryTokens.length === 0) {
+    return 60;
+  }
+
+  const haystack = `${candidate.title} ${candidate.source} ${candidate.pageUrl}`;
+  const candidateTokens = new Set([
+    ...proofTokens(haystack),
+    ...hostTokens(candidate.pageUrl),
+  ]);
+  const overlap = queryTokens.filter((token) => candidateTokens.has(token));
+  const coverage = overlap.length / queryTokens.length;
+  let score = 46 + overlap.length * 11 + Math.round(coverage * 18);
+
+  const normalizedHaystack = haystack.toLowerCase();
+  const longQueryTokens = queryTokens.filter((token) => token.length >= 5);
+  if (longQueryTokens.length > 0 && longQueryTokens.some((token) => normalizedHaystack.includes(token))) {
+    score += 6;
+  }
+  if (/\b(github|linkedin|reddit|anthropic|openai|google|microsoft|meta|leetcode)\b/i.test(query) &&
+    /\b(github|linkedin|reddit|anthropic|openai|google|microsoft|meta|leetcode)\b/i.test(haystack)) {
+    score += 8;
+  }
+  if (PROOF_GENERIC_SOURCE_RE.test(haystack)) {
+    score -= 18;
+  }
+  if (PROOF_IRRELEVANT_RE.test(haystack) && overlap.length <= 1) {
+    score -= 24;
+  }
+
+  return Math.max(0, Math.min(96, score));
+}
+
 function sourceReceiptCandidate(sourceUrl: string): StudioBrollCandidate {
   return {
     id: `proof-source-${hashValue(sourceUrl).slice(0, 10)}`,
@@ -357,6 +438,10 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
   for (const candidate of candidates) {
     if (seen.has(candidate.imageUrl)) continue;
     seen.add(candidate.imageUrl);
+    const relevanceScore = scoreStudioProofCandidate(query, candidate);
+    if (relevanceScore < 58) {
+      continue;
+    }
     const cached = await cacheRemoteCandidate({
       url: candidate.imageUrl,
       key: `proof:${candidate.imageUrl}`,
@@ -370,7 +455,7 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
       thumbnailUrl: cached.url,
       sourceUrl: candidate.pageUrl || sourceUrl,
       evidenceText: candidate.source,
-      relevanceScore: 84,
+      relevanceScore,
       freshnessScore: 60,
       aiGenerated: false,
       provider: candidate.id.startsWith("serp") ? "google" : "brave",
@@ -380,7 +465,7 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
     if (results.length >= 6) break;
   }
 
-  return results;
+  return results.sort((left, right) => right.relevanceScore - left.relevanceScore);
 }
 
 type LocalReactionManifest = {

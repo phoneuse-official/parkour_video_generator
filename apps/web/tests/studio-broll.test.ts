@@ -131,6 +131,24 @@ describe("Studio B-roll workflow APIs", () => {
     assert.match(proofWithSource[0]?.url ?? "", /^card:\/\//);
   });
 
+  it("scores proof candidates by semantic overlap instead of generic image availability", async () => {
+    const { scoreStudioProofCandidate } = await import("../lib/studioBroll");
+    const relevant = scoreStudioProofCandidate("official GitHub repo source", {
+      title: "GitHub - example/repo: official project repository",
+      source: "GitHub",
+      pageUrl: "https://github.com/example/repo",
+    });
+    const unrelatedStock = scoreStudioProofCandidate("official GitHub repo source", {
+      title: "Spinning coin animation isolated icon",
+      source: "Shutterstock",
+      pageUrl: "https://www.shutterstock.com/image-vector/spinning-coin-animation",
+    });
+
+    assert.ok(relevant >= 70, `expected relevant score >= 70, got ${relevant}`);
+    assert.ok(unrelatedStock < 58, `expected unrelated score < 58, got ${unrelatedStock}`);
+    assert.ok(relevant > unrelatedStock + 25);
+  });
+
   it("rejects unsupported candidate search modes", async () => {
     const route = await import(`../app/api/studio/broll/search/route.ts?studioBrollInvalid=${Date.now()}`);
     const response = await route.POST(
