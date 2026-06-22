@@ -2,6 +2,7 @@ import "server-only";
 
 import { spawn } from "node:child_process";
 import path from "node:path";
+import type { ChildProcess } from "node:child_process";
 
 import { isLoopbackHostname } from "@/lib/workerProxyAccess";
 
@@ -52,10 +53,12 @@ export function productionWorkerStartCommand(repoRoot: string): {
 export function startProductionWorkerProcess(params: {
   repoRoot?: string;
   baseUrl: string;
+  spawnProcess?: typeof spawn;
 }): { pid: number | null; command: string } {
   const repoRoot = params.repoRoot ?? path.resolve(process.cwd(), "..", "..");
   const command = productionWorkerStartCommand(repoRoot);
-  const child = spawn(command.command, command.args, {
+  const spawnProcess = params.spawnProcess ?? spawn;
+  const child = spawnProcess(command.command, command.args, {
     cwd: command.cwd,
     detached: process.platform !== "win32",
     env: {
@@ -63,7 +66,15 @@ export function startProductionWorkerProcess(params: {
       PRODUCTION_WORKER_BASE_URL: params.baseUrl,
     },
     stdio: "ignore",
+  }) as ChildProcess;
+  child.once("error", (error) => {
+    console.error(
+      `[production-worker] failed to start ${command.label}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   });
+  if (!child.pid) {
+    throw new Error(`Failed to start ${command.label}. Run it manually from ${command.cwd}.`);
+  }
   child.unref();
-  return { pid: child.pid ?? null, command: command.label };
+  return { pid: child.pid, command: command.label };
 }

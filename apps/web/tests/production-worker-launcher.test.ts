@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { describe, it } from "node:test";
 
 describe("production worker launcher", () => {
@@ -53,5 +54,23 @@ describe("production worker launcher", () => {
     assert.deepEqual(command.args, ["production:worker"]);
     assert.equal(command.cwd, "/repo/root");
     assert.equal(command.label, "pnpm production:worker");
+  });
+
+  it("fails fast when the production worker process cannot be spawned", async () => {
+    const { startProductionWorkerProcess } = await import("../lib/productionWorkerLauncher");
+    const child = new EventEmitter() as EventEmitter & {
+      pid?: number;
+      unref: () => void;
+    };
+    child.unref = () => undefined;
+
+    assert.throws(
+      () => startProductionWorkerProcess({
+        repoRoot: "/repo/root",
+        baseUrl: "http://127.0.0.1:3000",
+        spawnProcess: (() => child) as never,
+      }),
+      /Failed to start pnpm production:worker/i,
+    );
   });
 });
