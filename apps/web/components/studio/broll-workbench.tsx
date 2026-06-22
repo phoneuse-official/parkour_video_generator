@@ -19,6 +19,7 @@ type BrollWorkbenchProps = {
   onCandidateQueryChange: (query: string) => void;
   onSearchCandidatesForSlot: () => void;
   onCandidatePreviewError: (slotId: string, candidateId: string) => void;
+  onDetachCandidate: (slotId: string) => void;
   onSelectCandidate: (slotId: string, candidateId: string) => void;
   onSelectSlot: (slot: StudioVisualSlot) => void;
 };
@@ -50,6 +51,7 @@ export function BrollWorkbench({
   onCandidateModeChange,
   onCandidateQueryChange,
   onCandidatePreviewError,
+  onDetachCandidate,
   onSearchCandidatesForSlot,
   onSelectCandidate,
   onSelectSlot,
@@ -288,6 +290,7 @@ export function BrollWorkbench({
                 const decision = autoAttachDecision(activeSlot, candidate);
                 const isAutoBest = activeAutoBestId === candidate.id;
                 const canAttach = candidateCanAttach(candidate);
+                const isAttached = activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed;
                 return (
                   <div
                     key={candidate.id}
@@ -368,12 +371,22 @@ export function BrollWorkbench({
                       <div className="flex shrink-0 flex-wrap items-start gap-2 md:justify-end">
                         <button
                           type="button"
-                          onClick={() => onSelectCandidate(activeSlot.id, candidate.id)}
+                          onClick={() => {
+                            if (isAttached) {
+                              onDetachCandidate(activeSlot.id);
+                              return;
+                            }
+                            onSelectCandidate(activeSlot.id, candidate.id);
+                          }}
                           disabled={!canAttach}
-                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                            isAttached
+                              ? "border border-border text-foreground hover:bg-muted"
+                              : "bg-blue-600 text-white hover:bg-blue-500"
+                          }`}
                         >
-                          {activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed
-                            ? "Attached"
+                          {isAttached
+                            ? "Detach"
                             : canAttach
                               ? "Attach"
                               : "Unavailable"}

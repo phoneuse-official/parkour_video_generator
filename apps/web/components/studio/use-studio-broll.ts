@@ -193,6 +193,21 @@ export function useStudioBroll({
     onSelectionChanged();
   }, [onSelectionChanged]);
 
+  const detachCandidate = useCallback((slotId: string) => {
+    setVisualSlots((current) =>
+      current.map((slot) =>
+        slot.id === slotId
+          ? { ...slot, selectedCandidateId: undefined, confirmed: false }
+          : slot,
+      ),
+    );
+    setBrollStatus({
+      kind: "ready",
+      message: "Detached the B-roll pick for this line. Choose another candidate before building the directed cut.",
+    });
+    onSelectionChanged();
+  }, [onSelectionChanged]);
+
   const markCandidatePreviewFailed = useCallback((slotId: string, candidateId: string) => {
     setVisualSlots((current) =>
       current.map((slot) => {
@@ -253,6 +268,7 @@ export function useStudioBroll({
     searchCandidatesForSlot,
     markCandidatePreviewFailed,
     markCandidatesPreflightFailed,
+    detachCandidate,
     selectCandidate,
     selectSlot,
     setCandidateMode,

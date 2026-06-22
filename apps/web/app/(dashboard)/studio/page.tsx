@@ -127,6 +127,7 @@ export default function StudioPage() {
     brollPlanStale,
     visualSlots,
     autoPickBestCandidates,
+    detachCandidate,
     markCandidatePreviewFailed,
     markCandidatesPreflightFailed,
     planBrollSlots,
@@ -516,6 +517,7 @@ export default function StudioPage() {
             onScriptChange={handleScriptChange}
             onAlternateScriptChange={setAlternateScript}
             onCandidatePreviewError={markCandidatePreviewFailed}
+            onDetachCandidate={detachCandidate}
             onSearchCandidatesForSlot={() => void searchCandidatesForSlot()}
             onSelectCandidate={selectCandidate}
             onSelectSlot={selectSlot}
