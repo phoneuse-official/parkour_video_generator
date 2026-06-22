@@ -44,6 +44,18 @@ type UseStudioVariantsOptions = {
   visualSlots: StudioVisualSlot[];
 };
 
+async function assertRenderedVideoReady(companyId: CompanyId, variantId: string) {
+  const url = `/api/render/file?companyId=${encodeURIComponent(companyId)}&variantId=${encodeURIComponent(variantId)}`;
+  const response = await fetch(url, { method: "HEAD", cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("Render finished, but no downloadable MP4 was found. Try Create MP4 again.");
+  }
+  const contentLength = Number(response.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(contentLength) || contentLength <= 0) {
+    throw new Error("Render finished, but the downloadable MP4 is empty. Try Create MP4 again.");
+  }
+}
+
 export function useStudioVariants({
   fallbackScript,
   selectedCompanyId,
@@ -296,6 +308,7 @@ export function useStudioVariants({
               ),
             );
           });
+          await assertRenderedVideoReady(selectedCompanyId, variantId);
         } catch (error) {
           terminal = {
             kind: "error",
