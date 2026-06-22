@@ -24,6 +24,7 @@ type ScriptStepProps = {
   onResetSample: () => void;
   onScriptChange: (script: string) => void;
   onAlternateScriptChange: (script: string) => void;
+  onCandidatePreviewError: (slotId: string, candidateId: string) => void;
   onSearchCandidatesForSlot: () => void;
   onSelectCandidate: (slotId: string, candidateId: string) => void;
   onSelectSlot: (slot: StudioVisualSlot) => void;
@@ -47,6 +48,7 @@ export function StudioScriptStep({
   onResetSample,
   onScriptChange,
   onAlternateScriptChange,
+  onCandidatePreviewError,
   onSearchCandidatesForSlot,
   onSelectCandidate,
   onSelectSlot,
@@ -160,6 +162,7 @@ export function StudioScriptStep({
         onAutoPickBestCandidates={onAutoPickBestCandidates}
         onCandidateModeChange={onCandidateModeChange}
         onCandidateQueryChange={onCandidateQueryChange}
+        onCandidatePreviewError={onCandidatePreviewError}
         onSearchCandidatesForSlot={onSearchCandidatesForSlot}
         onSelectCandidate={onSelectCandidate}
         onSelectSlot={onSelectSlot}

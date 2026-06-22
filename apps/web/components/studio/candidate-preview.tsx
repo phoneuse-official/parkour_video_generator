@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import type { StudioBrollCandidate } from "@/lib/studioBrollTypes";
 
@@ -22,13 +23,30 @@ export function CandidatePreview({
   candidate,
   size = "slot",
   fit = "contain",
+  onPreviewError,
 }: {
   candidate: StudioBrollCandidate;
   size?: CandidatePreviewSize;
   fit?: CandidatePreviewFit;
+  onPreviewError?: () => void;
 }) {
   const previewUrl = candidate.thumbnailUrl || candidate.url;
+  const [hasPreviewError, setHasPreviewError] = useState(false);
   const objectFitClass = fit === "cover" ? "object-cover" : "object-contain";
+  useEffect(() => {
+    setHasPreviewError(false);
+  }, [previewUrl]);
+  const handlePreviewError = () => {
+    setHasPreviewError(true);
+    onPreviewError?.();
+  };
+  if (hasPreviewError || candidate.status === "failed") {
+    return (
+      <div className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-lg border border-red-500/40 bg-red-950/40 p-3 text-center text-[11px] font-semibold uppercase tracking-[0.12em] text-red-200`}>
+        preview failed
+      </div>
+    );
+  }
   if (candidate.url.startsWith("card://")) {
     return (
       <div className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-lg border border-border bg-muted p-3 text-center text-[11px] font-semibold uppercase text-muted-foreground`}>
@@ -45,6 +63,7 @@ export function CandidatePreview({
         muted
         loop
         playsInline
+        onError={handlePreviewError}
         className={`${previewFrameClass[size]} shrink-0 rounded-lg border border-border bg-black ${objectFitClass}`}
       />
     );
@@ -57,6 +76,7 @@ export function CandidatePreview({
         fill
         sizes={imageSizes[size]}
         unoptimized
+        onError={handlePreviewError}
         className={objectFitClass}
       />
     </div>

@@ -18,6 +18,7 @@ type BrollWorkbenchProps = {
   onCandidateModeChange: (mode: StudioCandidateMode) => void;
   onCandidateQueryChange: (query: string) => void;
   onSearchCandidatesForSlot: () => void;
+  onCandidatePreviewError: (slotId: string, candidateId: string) => void;
   onSelectCandidate: (slotId: string, candidateId: string) => void;
   onSelectSlot: (slot: StudioVisualSlot) => void;
 };
@@ -48,6 +49,7 @@ export function BrollWorkbench({
   onAutoPickBestCandidates,
   onCandidateModeChange,
   onCandidateQueryChange,
+  onCandidatePreviewError,
   onSearchCandidatesForSlot,
   onSelectCandidate,
   onSelectSlot,
@@ -113,7 +115,12 @@ export function BrollWorkbench({
                       : "border-border bg-card hover:bg-muted"
                   }`}
                 >
-                  <CandidatePreview candidate={selected!} size="summary" fit="contain" />
+                  <CandidatePreview
+                    candidate={selected!}
+                    size="summary"
+                    fit="contain"
+                    onPreviewError={() => onCandidatePreviewError(slot.id, selected!.id)}
+                  />
                   <div className="mt-2 min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                       Line {slot.lineNumber} · {slot.timingHint}
@@ -146,7 +153,11 @@ export function BrollWorkbench({
               >
                 <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
                   {selected ? (
-                    <CandidatePreview candidate={selected} size="slot" />
+                    <CandidatePreview
+                      candidate={selected}
+                      size="slot"
+                      onPreviewError={() => onCandidatePreviewError(slot.id, selected.id)}
+                    />
                   ) : (
                     <div className="flex h-28 w-20 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
                       no pick
@@ -288,7 +299,12 @@ export function BrollWorkbench({
                           : "border-border"
                     }`}
                   >
-                    <CandidatePreview candidate={candidate} size="review" fit={previewFit} />
+                    <CandidatePreview
+                      candidate={candidate}
+                      size="review"
+                      fit={previewFit}
+                      onPreviewError={() => onCandidatePreviewError(activeSlot.id, candidate.id)}
+                    />
                     <div className="mt-3 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -315,6 +331,11 @@ export function BrollWorkbench({
                           {candidate.status === "provider_required" && (
                             <span className="rounded bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300">
                               provider hook
+                            </span>
+                          )}
+                          {candidate.status === "failed" && (
+                            <span className="rounded bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-300">
+                              preview failed
                             </span>
                           )}
                           {activeSlot.selectedCandidateId === candidate.id && (

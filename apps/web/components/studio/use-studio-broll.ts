@@ -188,6 +188,40 @@ export function useStudioBroll({
     onSelectionChanged();
   }, [onSelectionChanged]);
 
+  const markCandidatePreviewFailed = useCallback((slotId: string, candidateId: string) => {
+    setVisualSlots((current) =>
+      current.map((slot) => {
+        if (slot.id !== slotId) {
+          return slot;
+        }
+        const candidates = slot.candidates.map((candidate) => {
+          if (candidate.id !== candidateId || candidate.status === "failed") {
+            return candidate;
+          }
+          return {
+            ...candidate,
+            status: "failed" as const,
+            note: candidate.note || "Preview failed to load, so this asset is blocked from B-roll attach and render.",
+          };
+        });
+        if (slot.selectedCandidateId !== candidateId) {
+          return { ...slot, candidates };
+        }
+        return {
+          ...slot,
+          candidates,
+          confirmed: false,
+          selectedCandidateId: undefined,
+        };
+      }),
+    );
+    setBrollStatus({
+      kind: "error",
+      message: "A B-roll preview failed to load and was blocked. Pick another candidate or search again.",
+    });
+    onSelectionChanged();
+  }, [onSelectionChanged]);
+
   return {
     activeSlot,
     autoPickBestCandidates,
@@ -200,6 +234,7 @@ export function useStudioBroll({
     planBrollSlots,
     resetBrollWorkbench,
     searchCandidatesForSlot,
+    markCandidatePreviewFailed,
     selectCandidate,
     selectSlot,
     setCandidateMode,
