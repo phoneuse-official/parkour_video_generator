@@ -341,5 +341,6 @@ export function variantToRenderMetadata(variant: VideoVariant | undefined) {
     script: variant?.script,
     caption: variant?.caption,
     dmTemplate: variant?.dmTemplate,
+    analysisMode: "fast",
   };
 }

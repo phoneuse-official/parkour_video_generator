@@ -348,4 +348,16 @@ describe("Studio B-roll workflow APIs", () => {
       variant: { ...baseCard.variant, script: "   " },
     }), false);
   });
+
+  it("uses fast post-render analysis for Studio MP4 downloads", async () => {
+    const { variantToRenderMetadata } = await import("../components/studio/studio-utils");
+    const metadata = variantToRenderMetadata({
+      id: "directed",
+      title: "Directed B-roll Cut",
+      script: "Stewie: Test.",
+      enableBroll: true,
+    });
+
+    assert.equal(metadata.analysisMode, "fast");
+  });
 });
