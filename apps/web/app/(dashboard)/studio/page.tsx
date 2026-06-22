@@ -127,7 +127,6 @@ export default function StudioPage() {
     brollPlanStale,
     visualSlots,
     autoPickBestCandidates,
-    confirmSlot,
     planBrollSlots,
     resetBrollWorkbench,
     searchCandidatesForSlot,
@@ -493,7 +492,6 @@ export default function StudioPage() {
             onBuildVariantCards={buildVariantCards}
             onCandidateModeChange={setCandidateMode}
             onCandidateQueryChange={setCandidateQuery}
-            onConfirmSlot={confirmSlot}
             onPlanBrollSlots={planBrollSlots}
             onResetSample={() => {
               setScript(SAMPLE_SCRIPT);

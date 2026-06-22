@@ -20,7 +20,6 @@ type ScriptStepProps = {
   onBuildVariantCards: () => void;
   onCandidateModeChange: (mode: StudioCandidateMode) => void;
   onCandidateQueryChange: (query: string) => void;
-  onConfirmSlot: (slotId: string) => void;
   onPlanBrollSlots: () => void;
   onResetSample: () => void;
   onScriptChange: (script: string) => void;
@@ -44,7 +43,6 @@ export function StudioScriptStep({
   onBuildVariantCards,
   onCandidateModeChange,
   onCandidateQueryChange,
-  onConfirmSlot,
   onPlanBrollSlots,
   onResetSample,
   onScriptChange,
@@ -171,7 +169,6 @@ export function StudioScriptStep({
         onAutoPickBestCandidates={onAutoPickBestCandidates}
         onCandidateModeChange={onCandidateModeChange}
         onCandidateQueryChange={onCandidateQueryChange}
-        onConfirmSlot={onConfirmSlot}
         onSearchCandidatesForSlot={onSearchCandidatesForSlot}
         onSelectCandidate={onSelectCandidate}
         onSelectSlot={onSelectSlot}

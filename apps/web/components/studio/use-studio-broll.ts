@@ -238,7 +238,6 @@ export function useStudioBroll({
               ...item,
               query: trimmedQuery,
               candidates: merged,
-              selectedCandidateId: item.selectedCandidateId ?? merged[0]?.id,
             };
           }),
         );
@@ -264,15 +263,6 @@ export function useStudioBroll({
     onSelectionChanged();
   }, [onSelectionChanged]);
 
-  const confirmSlot = useCallback((slotId: string) => {
-    setVisualSlots((current) =>
-      current.map((slot) =>
-        slot.id === slotId ? { ...slot, confirmed: Boolean(slot.selectedCandidateId) } : slot,
-      ),
-    );
-    onSelectionChanged();
-  }, [onSelectionChanged]);
-
   return {
     activeSlot,
     autoPickBestCandidates,
@@ -282,7 +272,6 @@ export function useStudioBroll({
     confirmedSlotCount,
     brollPlanStale,
     visualSlots,
-    confirmSlot,
     planBrollSlots,
     resetBrollWorkbench,
     searchCandidatesForSlot,

@@ -16,7 +16,6 @@ type BrollWorkbenchProps = {
   onAutoPickBestCandidates: () => void;
   onCandidateModeChange: (mode: StudioCandidateMode) => void;
   onCandidateQueryChange: (query: string) => void;
-  onConfirmSlot: (slotId: string) => void;
   onSearchCandidatesForSlot: () => void;
   onSelectCandidate: (slotId: string, candidateId: string) => void;
   onSelectSlot: (slot: StudioVisualSlot) => void;
@@ -48,7 +47,6 @@ export function BrollWorkbench({
   onAutoPickBestCandidates,
   onCandidateModeChange,
   onCandidateQueryChange,
-  onConfirmSlot,
   onSearchCandidatesForSlot,
   onSelectCandidate,
   onSelectSlot,
@@ -330,15 +328,11 @@ export function BrollWorkbench({
                         disabled={!canAttach}
                         className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {canAttach ? "Attach" : "Unavailable"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onConfirmSlot(activeSlot.id)}
-                        disabled={!canAttach || activeSlot.selectedCandidateId !== candidate.id}
-                        className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-50"
-                      >
-                        Confirm
+                        {activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed
+                          ? "Attached"
+                          : canAttach
+                            ? "Attach"
+                            : "Unavailable"}
                       </button>
                     </div>
                   </div>
