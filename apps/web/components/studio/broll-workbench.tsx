@@ -54,6 +54,12 @@ export function BrollWorkbench({
   onSelectSlot,
 }: BrollWorkbenchProps) {
   const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
+  const attachedSlots = visualSlots
+    .map((slot) => ({
+      slot,
+      selected: slot.candidates.find((candidate) => candidate.id === slot.selectedCandidateId),
+    }))
+    .filter((item) => item.selected && item.slot.confirmed);
 
   return (
     <section className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
@@ -84,6 +90,45 @@ export function BrollWorkbench({
           <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(brollStatus.kind)}`}>
             {brollStatus.message}
           </p>
+        )}
+        {attachedSlots.length > 0 && (
+          <div className="mb-4 rounded-lg border border-border bg-background p-3">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold">Attached B-roll</h3>
+              </div>
+              <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+                {attachedSlots.length} attached
+              </span>
+            </div>
+            <div className="grid gap-3 lg:grid-cols-2">
+              {attachedSlots.map(({ slot, selected }) => (
+                <button
+                  key={slot.id}
+                  type="button"
+                  onClick={() => onSelectSlot(slot)}
+                  className={`rounded-lg border p-2 text-left transition ${
+                    activeSlot?.id === slot.id
+                      ? "border-blue-500 bg-blue-500/10"
+                      : "border-border bg-card hover:bg-muted"
+                  }`}
+                >
+                  <CandidatePreview candidate={selected!} size="summary" fit="contain" />
+                  <div className="mt-2 min-w-0">
+                    <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                      Line {slot.lineNumber} · {slot.timingHint}
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs font-semibold text-foreground">
+                      {selected!.title}
+                    </p>
+                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                      {slot.scriptText}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
         )}
         <div className="grid gap-3">
           {visualSlots.map((slot) => {

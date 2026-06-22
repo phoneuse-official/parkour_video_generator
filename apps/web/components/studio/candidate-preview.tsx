@@ -3,17 +3,19 @@
 import Image from "next/image";
 import type { StudioBrollCandidate } from "@/lib/studioBrollTypes";
 
-type CandidatePreviewSize = "slot" | "review";
+type CandidatePreviewSize = "slot" | "summary" | "review";
 type CandidatePreviewFit = "contain" | "cover";
 
 const previewFrameClass: Record<CandidatePreviewSize, string> = {
-  slot: "h-36 w-28",
-  review: "h-80 w-full",
+  slot: "h-40 w-32",
+  summary: "h-56 w-full sm:h-64",
+  review: "h-[22rem] w-full lg:h-[26rem]",
 };
 
 const imageSizes: Record<CandidatePreviewSize, string> = {
-  slot: "7rem",
-  review: "(min-width: 1280px) 34rem, 90vw",
+  slot: "8rem",
+  summary: "(min-width: 1280px) 20rem, (min-width: 640px) 45vw, 90vw",
+  review: "(min-width: 1280px) 42rem, 90vw",
 };
 
 export function CandidatePreview({
