@@ -5,6 +5,7 @@ export type VideoWorkerStatus = "checking" | "online" | "offline";
 export type ProductionWorkerStatus = {
   count: number;
   runtime: "sqlite" | "json-fallback" | "unknown";
+  starting?: boolean;
 };
 
 type WorkerRow = {
@@ -64,12 +65,16 @@ export function buildWorkerRows(
           ? "fallback"
           : productionWorkerStatus.count > 0
             ? `${productionWorkerStatus.count} active`
+            : productionWorkerStatus.starting
+              ? "starting"
             : "0 active",
       detail:
         productionWorkerStatus.runtime === "json-fallback"
           ? "Daily100 is running inside the web process because this server is below the worker runtime requirement."
           : productionWorkerStatus.count > 0
             ? `${productionWorkerStatus.count} worker process${productionWorkerStatus.count === 1 ? "" : "es"} processing Daily100 queue stages.`
+            : productionWorkerStatus.starting
+              ? "Production worker start was requested. Waiting for the first heartbeat."
             : job?.status === "running"
               ? "Queue is running but no production workers have heartbeated yet."
               : "Production workers start with the local production runner.",

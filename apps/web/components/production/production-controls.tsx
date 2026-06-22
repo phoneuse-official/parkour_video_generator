@@ -106,6 +106,7 @@ export function ProductionControls({
   const productionWorkerMissing =
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
+  const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
   const confirmStop = () => {
     const confirmed = window.confirm(
@@ -265,10 +266,16 @@ export function ProductionControls({
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <div className="font-semibold">
-                  {workerBlocked ? "Waiting for a production worker" : "Production worker required"}
+                  {productionWorkerStarting
+                    ? "Production worker starting"
+                    : workerBlocked
+                      ? "Waiting for a production worker"
+                      : "Production worker required"}
                 </div>
                 <p className="mt-1 leading-5 text-amber-100/80">
-                  {workerBlocked
+                  {productionWorkerStarting
+                    ? "A local production worker process was started. The console will unlock after its first heartbeat."
+                    : workerBlocked
                     ? "The Daily100 queue is running, but no worker has heartbeated."
                     : "Daily100 needs the separate production runner before starting a batch."}
                   {" "}Run <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
@@ -278,11 +285,15 @@ export function ProductionControls({
                 <button
                   type="button"
                   onClick={onStartProductionWorker}
-                  disabled={loading || workerStarting}
+                  disabled={loading || workerStarting || productionWorkerStarting}
                   className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {workerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                  {workerStarting ? "Starting worker..." : "Start production worker"}
+                  {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                  {workerStarting
+                    ? "Starting worker..."
+                    : productionWorkerStarting
+                      ? "Waiting for heartbeat"
+                      : "Start production worker"}
                 </button>
               </div>
             </div>

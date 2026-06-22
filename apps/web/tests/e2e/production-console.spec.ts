@@ -83,3 +83,38 @@ test("production console exposes scale controls", async ({ page }) => {
   await expect(page.getByText("Daily100 queued for test.")).toBeVisible();
   await expect(page.getByText("1").first()).toBeVisible();
 });
+
+test("production console shows worker startup while waiting for heartbeat", async ({ page }) => {
+  await page.route("**/api/production/workers", async (route) => {
+    if (route.request().method() === "POST") {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          started: true,
+          count: 0,
+          runtime: "sqlite",
+          message: "Production worker started. Waiting for heartbeat...",
+        }),
+      });
+      return;
+    }
+
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ count: 0, runtime: "sqlite", workers: [] }),
+    });
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ job: null }),
+    });
+  });
+
+  await page.goto("/production");
+  await expect(page.getByText("Production worker required")).toBeVisible();
+  await page.getByRole("button", { name: "Start production worker" }).click();
+  await expect(page.getByText("Production worker starting")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toBeDisabled();
+  await expect(page.getByText("Production worker start was requested. Waiting for the first heartbeat.")).toBeVisible();
+});

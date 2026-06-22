@@ -43,4 +43,16 @@ describe("worker status rows", () => {
     assert.equal(productionWorkers?.status, "fallback");
     assert.match(productionWorkers?.detail ?? "", /worker runtime requirement/i);
   });
+
+  it("shows production worker startup while waiting for heartbeat", () => {
+    const rows = buildWorkerRows(
+      { id: "daily-test", status: "running" },
+      "online",
+      { count: 0, runtime: "sqlite", starting: true },
+    );
+    const productionWorkers = rows.find((row) => row.name === "Production workers");
+
+    assert.equal(productionWorkers?.status, "starting");
+    assert.match(productionWorkers?.detail ?? "", /first heartbeat/i);
+  });
 });

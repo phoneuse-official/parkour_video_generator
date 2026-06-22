@@ -24,6 +24,7 @@ type Daily100Response = {
 type ProductionWorkersResponse = ProductionWorkerStatus & {
   error?: string;
   message?: string;
+  started?: boolean;
 };
 
 const DEFAULT_SETTINGS: ProductionSettings = {
@@ -73,9 +74,13 @@ export function ProductionDashboard() {
       void fetch("/api/production/workers", { cache: "no-store" })
         .then((response) => response.json())
         .then((data: ProductionWorkersResponse) => {
-          setProductionWorkerStatus({
-            count: data.count ?? 0,
-            runtime: data.runtime ?? "unknown",
+          setProductionWorkerStatus((current) => {
+            const count = data.count ?? 0;
+            return {
+              count,
+              runtime: data.runtime ?? "unknown",
+              starting: count > 0 ? false : current.starting,
+            };
           });
         })
         .catch(() => {
@@ -127,6 +132,7 @@ export function ProductionDashboard() {
         setProductionWorkerStatus({
           count: data.count ?? 0,
           runtime: data.runtime ?? "unknown",
+          starting: data.started === true && (data.count ?? 0) === 0,
         });
       }
       keepStartingUntilRefresh = true;
