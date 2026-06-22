@@ -163,6 +163,43 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   await expect(page.getByText("Best script - no B-roll")).toHaveCount(0);
 });
 
+test("studio clears consumed Create handoff when rewrite fails", async ({ page }) => {
+  const storageKey = "parkourforge:create-studio-handoff";
+  const backupKey = "parkourforge:create-studio-handoff-backup";
+  const handoff = {
+    version: 1,
+    sourceKind: "idea",
+    title: "Idea: fragile handoff",
+    text: "AI interview panic",
+    autoBuild: true,
+    createdAt: Date.now(),
+  };
+
+  await page.addInitScript(({ storageKey, backupKey, handoff }) => {
+    const payload = JSON.stringify(handoff);
+    window.localStorage.setItem(storageKey, payload);
+    window.localStorage.setItem(backupKey, payload);
+  }, { storageKey, backupKey, handoff });
+
+  await page.route("**/api/social/transform", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "rewrite unavailable" }),
+    });
+  });
+
+  await page.goto("/studio");
+  await expect(page.getByText("rewrite unavailable")).toBeVisible();
+  await expect(page.getByPlaceholder("Paste a script, rough idea, or notes here.")).toHaveValue(/AI interview panic/);
+  await expect.poll(async () =>
+    page.evaluate(([storageKey, backupKey]) => ({
+      primary: window.localStorage.getItem(storageKey),
+      backup: window.localStorage.getItem(backupKey),
+    }), [storageKey, backupKey]),
+  ).toEqual({ primary: null, backup: null });
+});
+
 test("remix URL intake can queue a worker job with default character tracks", async ({ page }) => {
   const preflightRequests: Array<Record<string, unknown>> = [];
   const jobRequests: Array<Record<string, unknown>> = [];

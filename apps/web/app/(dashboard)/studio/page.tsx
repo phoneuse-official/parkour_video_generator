@@ -363,6 +363,7 @@ export default function StudioPage() {
               ? "Source rewrite timed out. The original URL is still loaded; retry generation or continue manually."
               : error instanceof Error ? error.message : String(error),
           });
+          clearStudioHandoff(window.localStorage);
         });
       return;
     }
@@ -387,6 +388,7 @@ export default function StudioPage() {
             ? "Create idea rewrite timed out. The original idea is still loaded; retry generation or continue manually."
             : error instanceof Error ? error.message : String(error),
         });
+        clearStudioHandoff(window.localStorage);
       });
   }, [
     createVariantCards,
