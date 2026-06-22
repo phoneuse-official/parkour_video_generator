@@ -198,6 +198,26 @@ describe("Studio B-roll workflow APIs", () => {
     assert.deepEqual(payload, []);
   });
 
+  it("marks planned B-roll stale when the script changes after planning", async () => {
+    const { isBrollPlanStale } = await import("../components/studio/studio-utils");
+
+    assert.equal(isBrollPlanStale({
+      currentScript: "Stewie: New script.",
+      plannedScript: null,
+      visualSlotCount: 0,
+    }), false);
+    assert.equal(isBrollPlanStale({
+      currentScript: "Stewie: Same script.\nPeter: Same beat.",
+      plannedScript: "Stewie: Same script. Peter: Same beat.",
+      visualSlotCount: 2,
+    }), false);
+    assert.equal(isBrollPlanStale({
+      currentScript: "Stewie: Changed script.",
+      plannedScript: "Stewie: Old script.",
+      visualSlotCount: 2,
+    }), true);
+  });
+
   it("keeps clean-cut previews when only B-roll runtime is reset", async () => {
     const { resetBrollVariantRuntimeState } = await import("../components/studio/studio-utils");
     const clean = {

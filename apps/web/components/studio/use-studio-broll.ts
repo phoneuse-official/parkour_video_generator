@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
-import { mergeCandidates } from "./studio-utils";
+import { isBrollPlanStale, mergeCandidates } from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type UseStudioBrollOptions = {
@@ -99,6 +99,7 @@ export function useStudioBroll({
   const [candidateMode, setCandidateMode] = useState<StudioCandidateMode>("proof");
   const [candidateQuery, setCandidateQuery] = useState("");
   const [brollStatus, setBrollStatus] = useState<BrollWorkbenchStatus>({ kind: "idle" });
+  const [plannedScript, setPlannedScript] = useState<string | null>(null);
 
   const activeSlot = useMemo(
     () => visualSlots.find((slot) => slot.id === activeSlotId) ?? visualSlots[0] ?? null,
@@ -108,10 +109,19 @@ export function useStudioBroll({
     () => visualSlots.filter((slot) => slot.confirmed && slot.selectedCandidateId).length,
     [visualSlots],
   );
+  const brollPlanStale = useMemo(
+    () => isBrollPlanStale({
+      currentScript: script,
+      plannedScript,
+      visualSlotCount: visualSlots.length,
+    }),
+    [plannedScript, script, visualSlots.length],
+  );
 
   const resetBrollWorkbench = useCallback(() => {
     setVisualSlots([]);
     setActiveSlotId(null);
+    setPlannedScript(null);
     setBrollStatus({ kind: "idle" });
   }, []);
 
@@ -147,6 +157,7 @@ export function useStudioBroll({
         throw new Error(payload.error ?? `B-roll planning failed with HTTP ${response.status}.`);
       }
       setVisualSlots(payload.slots);
+      setPlannedScript(currentScript);
       setActiveSlotId(payload.slots[0]?.id ?? null);
       setCandidateQuery(payload.slots[0]?.query ?? "");
       setCandidateMode(payload.slots[0]?.preferredTypes.includes("proof") ? "proof" : "meme");
@@ -269,6 +280,7 @@ export function useStudioBroll({
     candidateMode,
     candidateQuery,
     confirmedSlotCount,
+    brollPlanStale,
     visualSlots,
     confirmSlot,
     planBrollSlots,

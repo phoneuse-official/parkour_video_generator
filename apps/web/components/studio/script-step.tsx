@@ -12,6 +12,7 @@ type ScriptStepProps = {
   candidateMode: StudioCandidateMode;
   candidateQuery: string;
   confirmedSlotCount: number;
+  brollPlanStale: boolean;
   script: string;
   visualSlots: StudioVisualSlot[];
   onAutoPickBestCandidates: () => void;
@@ -35,6 +36,7 @@ export function StudioScriptStep({
   candidateMode,
   candidateQuery,
   confirmedSlotCount,
+  brollPlanStale,
   script,
   visualSlots,
   onAutoPickBestCandidates,
@@ -119,7 +121,7 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onBuildVariantCards}
-              disabled={visualSlots.length > 0 && confirmedSlotCount === 0}
+              disabled={visualSlots.length > 0 && (confirmedSlotCount === 0 || brollPlanStale)}
               className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
@@ -133,6 +135,11 @@ export function StudioScriptStep({
               Reset sample
             </button>
           </div>
+          {brollPlanStale && (
+            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+              Script changed after B-roll planning. Re-plan B-roll before building the directed cut.
+            </p>
+          )}
         </div>
       </section>
 

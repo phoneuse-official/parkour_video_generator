@@ -177,6 +177,24 @@ export function mergeCandidates(
   return merged.sort((left, right) => right.relevanceScore - left.relevanceScore).slice(0, 16);
 }
 
+function normalizeScriptSnapshot(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+export function isBrollPlanStale(params: {
+  currentScript: string;
+  plannedScript: string | null;
+  visualSlotCount: number;
+}): boolean {
+  if (params.visualSlotCount === 0) {
+    return false;
+  }
+  if (!params.plannedScript) {
+    return true;
+  }
+  return normalizeScriptSnapshot(params.currentScript) !== normalizeScriptSnapshot(params.plannedScript);
+}
+
 export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {

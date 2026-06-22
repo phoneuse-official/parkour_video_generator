@@ -116,6 +116,7 @@ export default function StudioPage() {
     candidateMode,
     candidateQuery,
     confirmedSlotCount,
+    brollPlanStale,
     visualSlots,
     autoPickBestCandidates,
     confirmSlot,
@@ -458,6 +459,7 @@ export default function StudioPage() {
             candidateMode={candidateMode}
             candidateQuery={candidateQuery}
             confirmedSlotCount={confirmedSlotCount}
+            brollPlanStale={brollPlanStale}
             script={script}
             visualSlots={visualSlots}
             onAutoPickBestCandidates={autoPickBestCandidates}
