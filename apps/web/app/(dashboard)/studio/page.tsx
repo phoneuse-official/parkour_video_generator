@@ -54,6 +54,13 @@ Peter: How do I not go silent?
 Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
 
 const STUDIO_TRANSFORM_TIMEOUT_MS = 45_000;
+const SOURCE_EXTRACT_TIMEOUT_MS = 30_000;
+
+function handoffFingerprint(
+  handoff: NonNullable<ReturnType<typeof parseStudioHandoff>>,
+): string {
+  return `${handoff.createdAt}:${handoff.sourceKind}:${handoff.text}`;
+}
 
 function createHandoffSourcePost(
   handoff: NonNullable<ReturnType<typeof parseStudioHandoff>>,
@@ -96,6 +103,7 @@ export default function StudioPage() {
   });
   const [studioStep, setStudioStep] = useState<StudioStep>("source");
   const activeCompany = COMPANY_CONFIGS[selectedCompanyId];
+  const consumedHandoffRef = useRef<string | null>(null);
   const resetBrollVariantRuntimeRef = useRef<() => void>(() => undefined);
   const buildPreviewCardsOnlyRef = useRef<(baseScriptInput: string) => void>(
     () => undefined,
@@ -227,11 +235,14 @@ export default function StudioPage() {
   const generateVariantsFromUrl = useCallback(
     async (trimmedUrl: string, onStage?: (message: string) => void) => {
       onStage?.("Extracting source post...");
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), SOURCE_EXTRACT_TIMEOUT_MS);
       const extractResponse = await fetch("/api/source/extract", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: trimmedUrl }),
-      });
+      }).finally(() => window.clearTimeout(timeout));
       const extractJson = (await extractResponse.json().catch(() => ({}))) as
         | Partial<LinkedinExtractResponse>
         | { error?: string };
@@ -257,9 +268,13 @@ export default function StudioPage() {
     if (!handoff) {
       return;
     }
+    const fingerprint = handoffFingerprint(handoff);
+    if (consumedHandoffRef.current === fingerprint) {
+      return;
+    }
+    consumedHandoffRef.current = fingerprint;
 
     clearStudioHandoff(window.sessionStorage);
-    clearStudioHandoff(window.localStorage);
     const baseText = handoff.text.trim();
     if (!baseText) {
       return;
@@ -276,6 +291,7 @@ export default function StudioPage() {
         kind: "ready",
         message: `Loaded pasted script from Create: ${handoff.title}`,
       });
+      clearStudioHandoff(window.localStorage);
 
       if (handoff.autoBuild) {
         setVariantCards(createVariantCards(baseText));
@@ -290,6 +306,7 @@ export default function StudioPage() {
         kind: "ready",
         message: `Loaded from Create: ${handoff.title}`,
       });
+      clearStudioHandoff(window.localStorage);
       return;
     }
 
@@ -312,6 +329,7 @@ export default function StudioPage() {
             kind: "ready",
             message: `Generated ${count} Minecraft scripts from ${sourceLabelForPost(post)}.`,
           });
+          clearStudioHandoff(window.localStorage);
         })
         .catch((error) => {
           setHandoffStatus({
@@ -335,6 +353,7 @@ export default function StudioPage() {
           kind: "ready",
           message: `Generated ${count} Minecraft scripts from Create idea.`,
         });
+        clearStudioHandoff(window.localStorage);
       })
       .catch((error) => {
         setHandoffStatus({
@@ -373,7 +392,9 @@ export default function StudioPage() {
     } catch (error) {
       setSourceUrlStatus({
         kind: "error",
-        message: error instanceof Error ? error.message : String(error),
+        message: error instanceof DOMException && error.name === "AbortError"
+          ? "Source extraction timed out. The URL is still loaded; retry or continue manually."
+          : error instanceof Error ? error.message : String(error),
       });
     }
   }, [generateVariantsFromUrl, sourceUrl]);

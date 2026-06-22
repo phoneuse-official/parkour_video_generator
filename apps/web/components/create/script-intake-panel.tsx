@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Link2, Search } from "lucide-react";
 import {
@@ -66,6 +66,12 @@ export function ScriptIntakePanel({
   const [seedType, setSeedType] = useState<ScriptSeedType>(initialSeedType);
   const [seedValue, setSeedValue] = useState(initialSeedValue);
   const [handoffError, setHandoffError] = useState("");
+
+  useEffect(() => {
+    setSeedType(initialSeedType);
+    setSeedValue(initialSeedValue);
+    setHandoffError("");
+  }, [initialSeedType, initialSeedValue]);
 
   const activeSeed = seedOptions.find((option) => option.id === seedType) ?? seedOptions[0];
   const activeCopy = seedCopy[seedType];
