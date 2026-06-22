@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { after, before } from "node:test";
+
+import type { MainCompositionInputProps } from "../lib/types";
+
+const originalGeneratedDir = process.env.GENERATED_DIR;
+let generatedDir = "";
+
+before(async () => {
+  generatedDir = await mkdtemp(path.join(os.tmpdir(), "render-media-preflight-"));
+  process.env.GENERATED_DIR = generatedDir;
+});
+
+after(async () => {
+  if (originalGeneratedDir === undefined) {
+    delete process.env.GENERATED_DIR;
+  } else {
+    process.env.GENERATED_DIR = originalGeneratedDir;
+  }
+  if (generatedDir) {
+    await rm(generatedDir, { recursive: true, force: true });
+  }
+});
+
+function baseProps(overrides: Partial<MainCompositionInputProps> = {}): MainCompositionInputProps {
+  return {
+    fps: 30,
+    companyId: "interviewcoder" as MainCompositionInputProps["companyId"],
+    companyAssetFolder: "interviewcoder",
+    background: null,
+    segments: [
+      {
+        id: "line-1",
+        lineNumber: 1,
+        text: "Bad media should not reach Remotion.",
+        speaker: "Peter",
+        audioUrl: "/generated/audio/line-1.mp3",
+        durationInFrames: 90,
+        broll: null,
+        words: [],
+        captionGroups: [],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+const mp3Bytes = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(32)]);
+const pngBytes = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(32),
+]);
+const mp4Bytes = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x18]),
+  Buffer.from("ftypisom"),
+  Buffer.alloc(32),
+]);
+
+test("render media preflight accepts local audio, B-roll, cards, and background media", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await mkdir(path.join(generatedDir, "broll"), { recursive: true });
+  await mkdir(path.join(generatedDir, "backgrounds"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+  await writeFile(path.join(generatedDir, "broll", "visual.png"), pngBytes);
+  await writeFile(path.join(generatedDir, "backgrounds", "parkour.mp4"), mp4Bytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?ok=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps({
+    background: {
+      id: "generated-bg",
+      path: "/generated/backgrounds/parkour.mp4",
+      startSec: 0,
+    },
+    segments: [
+      {
+        ...baseProps().segments[0]!,
+        brolls: [
+          {
+            url: "/generated/broll/visual.png",
+            mediaType: "image",
+            source: "generated",
+            startFrame: 0,
+            endFrame: 60,
+            title: "visual",
+          },
+          {
+            url: "card://ignored",
+            mediaType: "image",
+            source: "generated",
+            startFrame: 60,
+            endFrame: 90,
+            title: "card",
+          },
+        ],
+      },
+    ],
+  }), {
+    probeMedia: async () => true,
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.checked, 3);
+  assert.deepEqual(result.issues, []);
+});
+
+test("render media preflight rejects unseekable audio before Remotion render", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?audio=${Date.now()}`);
+  const result = await preflightRenderMedia(baseProps(), {
+    probeMedia: async () => false,
+    validateLocalImage: async () => true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 1);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0]?.kind, "audio");
+  assert.match(result.issues[0]?.message ?? "", /no seekable duration/i);
+});
+
+test("render media preflight rejects corrupt B-roll image payloads", async () => {
+  await mkdir(path.join(generatedDir, "audio"), { recursive: true });
+  await mkdir(path.join(generatedDir, "broll"), { recursive: true });
+  await writeFile(path.join(generatedDir, "audio", "line-1.mp3"), mp3Bytes);
+  await writeFile(path.join(generatedDir, "broll", "corrupt.png"), pngBytes);
+
+  const { preflightRenderMedia } = await import(`../lib/renderMediaPreflight.ts?broll=${Date.now()}`);
+  const props = baseProps({
+    segments: [
+      {
+        ...baseProps().segments[0]!,
+        broll: {
+          url: "/generated/broll/corrupt.png",
+          mediaType: "image",
+          source: "generated",
+          startFrame: 0,
+          endFrame: 60,
+          title: "corrupt image",
+        },
+      },
+    ],
+  });
+  const result = await preflightRenderMedia(props, {
+    probeMedia: async () => true,
+    validateLocalImage: async () => false,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issues.length, 1);
+  assert.equal(result.issues[0]?.kind, "broll");
+  assert.equal(result.issues[0]?.lineNumber, 1);
+  assert.match(result.issues[0]?.message ?? "", /cannot be decoded/i);
+});

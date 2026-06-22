@@ -24,6 +24,7 @@ import {
 } from "@/lib/generatedPaths";
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import { canReuseExistingRender } from "@/lib/renderReuse";
+import { preflightRenderMedia } from "@/lib/renderMediaPreflight";
 import { OPENING_FRAME_ASSET_PARTS } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
@@ -826,6 +827,22 @@ export async function POST(req: Request) {
             keyword: postText.keyword,
           });
           return;
+        }
+
+        const mediaPreflight = await preflightRenderMedia(inputProps);
+        if (!mediaPreflight.ok) {
+          const detail = mediaPreflight.issues
+            .slice(0, 4)
+            .map((issue) =>
+              [
+                issue.kind,
+                issue.lineNumber ? `line ${issue.lineNumber}` : null,
+                issue.title ? `"${issue.title}"` : null,
+                issue.message,
+              ].filter(Boolean).join(" · "),
+            )
+            .join(" ");
+          throw new Error(`Render media preflight failed: ${detail}`);
         }
 
         const bundleKey = await getRemotionBundleKey();
