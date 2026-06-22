@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { VariantCard } from "../app/_components/VariantCardGrid";
+import type { StudioBrollCandidate, StudioVisualSlot } from "../lib/studioBrollTypes";
 
 describe("Studio B-roll workflow APIs", () => {
   it("plans editable visual slots from the current script", async () => {
@@ -148,6 +149,147 @@ describe("Studio B-roll workflow APIs", () => {
     assert.ok(relevant >= 70, `expected relevant score >= 70, got ${relevant}`);
     assert.ok(unrelatedStock < 58, `expected unrelated score < 58, got ${unrelatedStock}`);
     assert.ok(relevant > unrelatedStock + 25);
+  });
+
+  it("auto-attaches the most relevant ready candidate for proof slots", async () => {
+    const { bestReadyCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-proof",
+      lineNumber: 1,
+      speaker: "stewie",
+      scriptText: "Anthropic pays senior AI engineers 60 percent more than software engineers.",
+      intent: "Show concrete proof.",
+      timingHint: "proof",
+      preferredTypes: ["proof"],
+      query: "Anthropic senior AI engineer salary proof",
+      confirmed: false,
+      candidates: [],
+    };
+    const genericMeme: StudioBrollCandidate = {
+      id: "generic-meme",
+      type: "meme",
+      title: "Money rain reaction",
+      url: "/assets/reactions/money-rain.svg",
+      relevanceScore: 86,
+      memeScore: 95,
+      aiGenerated: false,
+      provider: "placeholder",
+      mediaType: "image",
+      status: "ready",
+    };
+    const relevantProof: StudioBrollCandidate = {
+      id: "relevant-proof",
+      type: "proof",
+      title: "Anthropic senior AI engineer salary comparison",
+      url: "/generated/proof/anthropic-salary.png",
+      sourceUrl: "https://example.com/anthropic-ai-engineer-salary",
+      evidenceText: "Anthropic senior AI engineer compensation compared with software engineers.",
+      relevanceScore: 80,
+      freshnessScore: 70,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, genericMeme), false);
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [genericMeme, relevantProof] })?.id, "relevant-proof");
+  });
+
+  it("does not auto-attach placeholder, failed, or unrelated proof candidates", async () => {
+    const { bestReadyCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-explain",
+      lineNumber: 3,
+      speaker: "peter",
+      scriptText: "At entry level, the gap is only 11 percent.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["proof", "web_screenshot"],
+      query: "entry level salary gap 11 percent chart",
+      confirmed: false,
+      candidates: [],
+    };
+    const cardReceipt: StudioBrollCandidate = {
+      id: "card-receipt",
+      type: "proof",
+      title: "Original source link",
+      url: "card://source",
+      relevanceScore: 100,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType: "image",
+      status: "ready",
+    };
+    const failedRelevant: StudioBrollCandidate = {
+      id: "failed-relevant",
+      type: "proof",
+      title: "Entry level salary gap chart",
+      url: "/generated/proof/failed.png",
+      relevanceScore: 96,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType: "image",
+      status: "failed",
+    };
+    const unrelated: StudioBrollCandidate = {
+      id: "unrelated",
+      type: "proof",
+      title: "Snowboarding gameplay clip",
+      url: "/backgrounds/snowboarding.mp4",
+      relevanceScore: 92,
+      aiGenerated: false,
+      provider: "placeholder",
+      mediaType: "video",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, cardReceipt), false);
+    assert.equal(canAutoAttach(slot, failedRelevant), false);
+    assert.equal(canAutoAttach(slot, unrelated), false);
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [cardReceipt, failedRelevant, unrelated] }), undefined);
+  });
+
+  it("auto-attaches high-scoring meme candidates for reaction slots", async () => {
+    const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-meme",
+      lineNumber: 2,
+      speaker: "peter",
+      scriptText: "Wait, so they both say engineer but one gets way more money?",
+      intent: "Add a fast emotional meme beat.",
+      timingHint: "meme",
+      preferredTypes: ["meme"],
+      query: "money reaction meme",
+      confirmed: false,
+      candidates: [],
+    };
+    const weak: StudioBrollCandidate = {
+      id: "weak",
+      type: "meme",
+      title: "Confused reaction",
+      url: "/assets/reactions/confused.svg",
+      relevanceScore: 42,
+      memeScore: 50,
+      aiGenerated: false,
+      provider: "placeholder",
+      mediaType: "image",
+      status: "ready",
+    };
+    const strong: StudioBrollCandidate = {
+      id: "strong",
+      type: "meme",
+      title: "Money rain reaction meme",
+      url: "/assets/reactions/money-rain.svg",
+      relevanceScore: 78,
+      memeScore: 95,
+      aiGenerated: false,
+      provider: "placeholder",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [weak, strong] })?.id, "strong");
   });
 
   it("rejects unsupported candidate search modes", async () => {
