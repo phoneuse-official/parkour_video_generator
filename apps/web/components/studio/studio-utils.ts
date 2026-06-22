@@ -181,7 +181,12 @@ export function selectedBrollPayload(slots: StudioVisualSlot[]) {
   return slots
     .map((slot) => {
       const candidate = slot.candidates.find((item) => item.id === slot.selectedCandidateId);
-      if (!candidate || candidate.url.startsWith("card://") || (candidate.status && candidate.status !== "ready")) {
+      if (
+        !slot.confirmed ||
+        !candidate ||
+        candidate.url.startsWith("card://") ||
+        (candidate.status && candidate.status !== "ready")
+      ) {
         return null;
       }
       return {
@@ -258,6 +263,10 @@ export function resetVariantRuntimeState(card: VariantCard): VariantCard {
     preview: { kind: "idle" },
     render: { kind: "idle" },
   };
+}
+
+export function resetBrollVariantRuntimeState(card: VariantCard): VariantCard {
+  return card.variant.enableBroll ? resetVariantRuntimeState(card) : card;
 }
 
 export function patchVariantScript(card: VariantCard, script: string): VariantCard {

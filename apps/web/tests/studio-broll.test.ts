@@ -126,4 +126,65 @@ describe("Studio B-roll workflow APIs", () => {
 
     assert.equal(response.status, 400);
   });
+
+  it("does not send unconfirmed prefilled B-roll to generation", async () => {
+    const { selectedBrollPayload } = await import("../components/studio/studio-utils");
+    const payload = selectedBrollPayload([
+      {
+        id: "slot-1",
+        lineNumber: 1,
+        speaker: "stewie",
+        scriptText: "This GitHub repo is the receipt.",
+        intent: "Show proof.",
+        timingHint: "proof",
+        preferredTypes: ["proof"],
+        query: "GitHub repo receipt",
+        selectedCandidateId: "candidate-1",
+        confirmed: false,
+        candidates: [
+          {
+            id: "candidate-1",
+            type: "proof",
+            title: "GitHub repo screenshot",
+            url: "/assets/reactions/confused-face.svg",
+            relevanceScore: 90,
+            aiGenerated: false,
+            provider: "manual",
+            mediaType: "image",
+            status: "ready",
+          },
+        ],
+      },
+    ]);
+
+    assert.deepEqual(payload, []);
+  });
+
+  it("keeps clean-cut previews when only B-roll runtime is reset", async () => {
+    const { resetBrollVariantRuntimeState } = await import("../components/studio/studio-utils");
+    const clean = {
+      variant: {
+        id: "clean",
+        title: "Clean Cut",
+        script: "Stewie: Test.",
+        enableBroll: false,
+      },
+      preview: { kind: "error" as const, message: "kept" },
+      render: { kind: "rendered" as const, at: 1 },
+    };
+    const directed = {
+      variant: {
+        id: "directed",
+        title: "Directed B-roll Cut",
+        script: "Stewie: Test.",
+        enableBroll: true,
+      },
+      preview: { kind: "error" as const, message: "reset" },
+      render: { kind: "rendered" as const, at: 1 },
+    };
+
+    assert.deepEqual(resetBrollVariantRuntimeState(clean), clean);
+    assert.equal(resetBrollVariantRuntimeState(directed).preview.kind, "idle");
+    assert.equal(resetBrollVariantRuntimeState(directed).render.kind, "idle");
+  });
 });

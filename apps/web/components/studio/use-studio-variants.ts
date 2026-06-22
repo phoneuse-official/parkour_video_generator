@@ -18,6 +18,7 @@ import {
   asRecord,
   createVariantCards as createStudioVariantCards,
   normalizeSourceVideo,
+  resetBrollVariantRuntimeState,
   readSse,
   resetVariantRuntimeState,
   selectedBrollPayload,
@@ -70,6 +71,10 @@ export function useStudioVariants({
 
   const resetVariantRuntime = useCallback(() => {
     setVariantCards((current) => current.map(resetVariantRuntimeState));
+  }, []);
+
+  const resetBrollVariantRuntime = useCallback(() => {
+    setVariantCards((current) => current.map(resetBrollVariantRuntimeState));
   }, []);
 
   const buildPreviewCardsOnly = useCallback(
@@ -374,6 +379,7 @@ export function useStudioVariants({
     handleRenderVariant,
     handleSendToRemix,
     resetVariantRuntime,
+    resetBrollVariantRuntime,
     setVariantCards,
     startPreviewGeneration,
   };

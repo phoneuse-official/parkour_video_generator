@@ -96,13 +96,13 @@ export default function StudioPage() {
   });
   const [studioStep, setStudioStep] = useState<StudioStep>("source");
   const activeCompany = COMPANY_CONFIGS[selectedCompanyId];
-  const resetVariantRuntimeRef = useRef<() => void>(() => undefined);
+  const resetBrollVariantRuntimeRef = useRef<() => void>(() => undefined);
   const buildPreviewCardsOnlyRef = useRef<(baseScriptInput: string) => void>(
     () => undefined,
   );
 
   const handleBrollSelectionChanged = useCallback(() => {
-    resetVariantRuntimeRef.current();
+    resetBrollVariantRuntimeRef.current();
   }, []);
 
   const handleBrollSlotsPlanned = useCallback(() => {
@@ -145,7 +145,7 @@ export default function StudioPage() {
     handleCopyScript,
     handleRenderVariant,
     handleSendToRemix,
-    resetVariantRuntime,
+    resetBrollVariantRuntime,
     setVariantCards,
     startPreviewGeneration,
   } = useStudioVariants({
@@ -155,9 +155,9 @@ export default function StudioPage() {
   });
 
   useEffect(() => {
-    resetVariantRuntimeRef.current = resetVariantRuntime;
+    resetBrollVariantRuntimeRef.current = resetBrollVariantRuntime;
     buildPreviewCardsOnlyRef.current = buildPreviewCardsOnly;
-  }, [buildPreviewCardsOnly, resetVariantRuntime]);
+  }, [buildPreviewCardsOnly, resetBrollVariantRuntime]);
 
   const buildVariantCards = useCallback(() => {
     const nextCards = createVariantCards(script);

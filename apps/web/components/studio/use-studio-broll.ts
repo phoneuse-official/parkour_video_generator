@@ -12,14 +12,80 @@ type UseStudioBrollOptions = {
   onSlotsPlanned: () => void;
 };
 
-function bestReadyCandidate(candidates: StudioBrollCandidate[]): StudioBrollCandidate | undefined {
-  return [...candidates]
-    .filter((candidate) => !candidate.url.startsWith("card://") && (!candidate.status || candidate.status === "ready"))
-    .sort((left, right) => {
-      const leftScore = left.relevanceScore + (left.memeScore ?? 0) * 0.25 + (left.freshnessScore ?? 0) * 0.1;
-      const rightScore = right.relevanceScore + (right.memeScore ?? 0) * 0.25 + (right.freshnessScore ?? 0) * 0.1;
-      return rightScore - leftScore;
-    })[0];
+const MIN_AUTO_ATTACH_SCORE = 72;
+const STOP_WORDS = new Set([
+  "about",
+  "after",
+  "before",
+  "below",
+  "because",
+  "could",
+  "from",
+  "gets",
+  "have",
+  "just",
+  "like",
+  "need",
+  "only",
+  "still",
+  "that",
+  "their",
+  "there",
+  "they",
+  "this",
+  "through",
+  "with",
+  "your",
+]);
+
+function relevanceTokens(value: string): string[] {
+  return value
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length >= 4 && !STOP_WORDS.has(token));
+}
+
+function semanticOverlap(slot: StudioVisualSlot, candidate: StudioBrollCandidate): number {
+  const slotTokens = new Set(relevanceTokens(`${slot.scriptText} ${slot.query}`));
+  if (slotTokens.size === 0) {
+    return 0;
+  }
+  const candidateTokens = new Set(relevanceTokens([
+    candidate.title,
+    candidate.evidenceText ?? "",
+    candidate.sourceUrl ?? "",
+    candidate.attributionSource ?? "",
+  ].join(" ")));
+  let hits = 0;
+  for (const token of slotTokens) {
+    if (candidateTokens.has(token)) {
+      hits++;
+    }
+  }
+  return hits;
+}
+
+function candidateAutoScore(slot: StudioVisualSlot, candidate: StudioBrollCandidate): number {
+  return candidate.relevanceScore +
+    (candidate.memeScore ?? 0) * 0.25 +
+    (candidate.freshnessScore ?? 0) * 0.1 +
+    semanticOverlap(slot, candidate) * 8;
+}
+
+function canAutoAttach(slot: StudioVisualSlot, candidate: StudioBrollCandidate): boolean {
+  if (candidate.url.startsWith("card://") || (candidate.status && candidate.status !== "ready")) {
+    return false;
+  }
+  if (slot.timingHint === "meme" || slot.timingHint === "reaction" || candidate.type === "meme") {
+    return candidateAutoScore(slot, candidate) >= MIN_AUTO_ATTACH_SCORE;
+  }
+  return semanticOverlap(slot, candidate) > 0 && candidateAutoScore(slot, candidate) >= MIN_AUTO_ATTACH_SCORE;
+}
+
+function bestReadyCandidate(slot: StudioVisualSlot): StudioBrollCandidate | undefined {
+  return [...slot.candidates]
+    .filter((candidate) => canAutoAttach(slot, candidate))
+    .sort((left, right) => candidateAutoScore(slot, right) - candidateAutoScore(slot, left))[0];
 }
 
 export function useStudioBroll({
@@ -102,7 +168,7 @@ export function useStudioBroll({
     let pickedCount = 0;
     let missingCount = 0;
     const nextSlots = visualSlots.map((slot) => {
-      const best = bestReadyCandidate(slot.candidates);
+      const best = bestReadyCandidate(slot);
       if (!best) {
         missingCount++;
         return { ...slot, confirmed: false };
