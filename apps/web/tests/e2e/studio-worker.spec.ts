@@ -450,6 +450,71 @@ test("studio lets operators detach an attached B-roll pick", async ({ page }) =>
   await expect(page.getByText(/Detached the B-roll pick/i)).toBeVisible();
 });
 
+test("studio confirms before resetting a workspace with B-roll picks", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "Anthropic pays senior AI engineers 60 percent more.",
+            intent: "Show concrete proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "Anthropic senior AI engineer salary proof",
+            selectedCandidateId: "attached-proof",
+            confirmed: true,
+            candidates: [
+              {
+                id: "attached-proof",
+                type: "proof",
+                title: "Anthropic salary proof image",
+                url: "/generated/broll/attached-proof.png",
+                sourceUrl: "https://example.com/anthropic-salary",
+                evidenceText: "Anthropic senior AI engineer salary proof.",
+                relevanceScore: 96,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/attached-proof.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+
+  page.once("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("Reset Studio to the sample script?");
+    await dialog.dismiss();
+  });
+  await page.getByRole("button", { name: "Reset sample" }).click();
+
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText("Anthropic salary proof image").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeEnabled();
+});
+
 test("studio advances to the next missing B-roll slot after attach", async ({ page }) => {
   await page.route("**/api/studio/broll/plan", async (route) => {
     await route.fulfill({

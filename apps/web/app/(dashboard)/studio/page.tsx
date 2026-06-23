@@ -191,11 +191,29 @@ export default function StudioPage() {
   }, [resetVariantRuntime]);
 
   const handleResetSample = useCallback(() => {
+    const hasWorkspaceState =
+      script.trim() !== SAMPLE_SCRIPT.trim() ||
+      alternateScript.trim() !== ALT_SCRIPT.trim() ||
+      visualSlots.length > 0 ||
+      variantCards.length > 0;
+    if (
+      hasWorkspaceState &&
+      !window.confirm("Reset Studio to the sample script?\n\nThis clears current B-roll picks and generated preview state.")
+    ) {
+      return;
+    }
     setScript(SAMPLE_SCRIPT);
     setAlternateScript(ALT_SCRIPT);
     resetBrollWorkbench();
     resetVariantRuntime();
-  }, [resetBrollWorkbench, resetVariantRuntime]);
+  }, [
+    alternateScript,
+    resetBrollWorkbench,
+    resetVariantRuntime,
+    script,
+    variantCards.length,
+    visualSlots.length,
+  ]);
 
   const handleUseVariantScript = useCallback((nextScript: string) => {
     setScript(nextScript);
