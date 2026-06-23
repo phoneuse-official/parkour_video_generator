@@ -242,6 +242,104 @@ test("studio lets operators detach an attached B-roll pick", async ({ page }) =>
   await expect(page.getByText(/Detached the B-roll pick/i)).toBeVisible();
 });
 
+test("studio advances to the next missing B-roll slot after attach", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "First line needs proof.",
+            intent: "Show proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "first proof",
+            confirmed: false,
+            candidates: [
+              {
+                id: "first-proof",
+                type: "proof",
+                title: "First visual",
+                url: "/generated/broll/first-proof.png",
+                sourceUrl: "https://example.com/first",
+                relevanceScore: 96,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+          {
+            id: "slot-2",
+            lineNumber: 2,
+            speaker: "peter",
+            scriptText: "Second line needs a reaction.",
+            intent: "Show reaction.",
+            timingHint: "meme",
+            preferredTypes: ["meme"],
+            query: "second reaction",
+            confirmed: false,
+            candidates: [
+              {
+                id: "second-meme",
+                type: "meme",
+                title: "Second visual",
+                url: "/generated/broll/second-meme.png",
+                sourceUrl: "https://example.com/second",
+                relevanceScore: 94,
+                memeScore: 91,
+                aiGenerated: false,
+                provider: "meme",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/first-proof.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+  await page.route("**/generated/broll/second-meme.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await expect(page.getByText("0/2 B-roll confirmed")).toBeVisible();
+
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await expect(page.getByText("Attached line 1. Next: line 2 still needs B-roll.")).toBeVisible();
+  await expect(page.getByText("1/2 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText("Second visual")).toBeVisible();
+
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  await expect(page.getByText("Attached line 2. All planned B-roll slots are ready.")).toBeVisible();
+  await expect(page.getByText("2/2 B-roll confirmed")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeEnabled();
+});
+
 test("studio falls back to the source URL when a B-roll thumbnail fails", async ({ page }) => {
   let sourceImageRequests = 0;
   await page.route("**/api/studio/broll/plan", async (route) => {

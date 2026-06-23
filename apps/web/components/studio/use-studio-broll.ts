@@ -9,6 +9,7 @@ import {
   isRenderableBrollCandidate,
   markFailedBrollCandidatesFromPreflight,
   mergeCandidates,
+  selectedRenderableCandidate,
   type StudioBrollPreflightIssue,
 } from "./studio-utils";
 import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
@@ -185,24 +186,42 @@ export function useStudioBroll({
   );
 
   const selectCandidate = useCallback((slotId: string, candidateId: string) => {
-    setVisualSlots((current) =>
-      current.map((slot) => {
-        if (slot.id !== slotId) {
-          return slot;
-        }
-        const candidate = slot.candidates.find((item) => item.id === candidateId);
-        if (!isRenderableBrollCandidate(candidate)) {
-          return {
-            ...slot,
-            selectedCandidateId: undefined,
-            confirmed: false,
-          };
-        }
-        return { ...slot, selectedCandidateId: candidateId, confirmed: true };
-      }),
-    );
+    let attachedLineNumber: number | null = null;
+    const nextSlots = visualSlots.map((slot) => {
+      if (slot.id !== slotId) {
+        return slot;
+      }
+      const candidate = slot.candidates.find((item) => item.id === candidateId);
+      if (!isRenderableBrollCandidate(candidate)) {
+        return {
+          ...slot,
+          selectedCandidateId: undefined,
+          confirmed: false,
+        };
+      }
+      attachedLineNumber = slot.lineNumber;
+      return { ...slot, selectedCandidateId: candidateId, confirmed: true };
+    });
+    setVisualSlots(nextSlots);
+    if (attachedLineNumber !== null) {
+      const nextMissingSlot = nextSlots.find((slot) => slot.id !== slotId && !selectedRenderableCandidate(slot));
+      if (nextMissingSlot) {
+        setActiveSlotId(nextMissingSlot.id);
+        setCandidateQuery(nextMissingSlot.query);
+        setCandidateMode(nextMissingSlot.preferredTypes.includes("proof") ? "proof" : "meme");
+        setBrollStatus({
+          kind: "ready",
+          message: `Attached line ${attachedLineNumber}. Next: line ${nextMissingSlot.lineNumber} still needs B-roll.`,
+        });
+      } else {
+        setBrollStatus({
+          kind: "ready",
+          message: `Attached line ${attachedLineNumber}. All planned B-roll slots are ready.`,
+        });
+      }
+    }
     onSelectionChanged();
-  }, [onSelectionChanged]);
+  }, [onSelectionChanged, visualSlots]);
 
   const detachCandidate = useCallback((slotId: string) => {
     setVisualSlots((current) =>
