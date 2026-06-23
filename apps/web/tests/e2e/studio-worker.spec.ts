@@ -470,6 +470,9 @@ test("studio auto attach focuses the first slot that still needs B-roll", async 
 
   await expect(page.getByText("1/2 B-roll confirmed")).toBeVisible();
   await expect(page.getByText(/1 line still need a searchable candidate/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Attached B-roll" })).toBeVisible();
+  await expect(page.getByText(/Auto \d+ · line match/i).first()).toBeVisible();
+  await expect(page.getByText("2 line matches")).toBeVisible();
   await expect(page.getByText("Second line still needs search.").nth(1)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Candidate search query" })).toHaveValue("second reaction");
   await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();

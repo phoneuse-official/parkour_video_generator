@@ -119,36 +119,49 @@ export function BrollWorkbench({
               </span>
             </div>
             <div className="grid gap-3 lg:grid-cols-2">
-              {attachedSlots.map(({ slot, selected }) => (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={() => onSelectSlot(slot)}
-                  className={`rounded-lg border p-2 text-left transition ${
-                    activeSlot?.id === slot.id
-                      ? "border-blue-500 bg-blue-500/10"
-                      : "border-border bg-card hover:bg-muted"
-                  }`}
-                >
-                  <CandidatePreview
-                    candidate={selected!}
-                    size="summary"
-                    fit="contain"
-                    onPreviewError={() => onCandidatePreviewError(slot.id, selected!.id)}
-                  />
-                  <div className="mt-2 min-w-0">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                      Line {slot.lineNumber} · {slot.timingHint}
+              {attachedSlots.map(({ slot, selected }) => {
+                const decision = autoAttachDecision(slot, selected!);
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    onClick={() => onSelectSlot(slot)}
+                    className={`rounded-lg border p-2 text-left transition ${
+                      activeSlot?.id === slot.id
+                        ? "border-blue-500 bg-blue-500/10"
+                        : "border-border bg-card hover:bg-muted"
+                    }`}
+                  >
+                    <CandidatePreview
+                      candidate={selected!}
+                      size="summary"
+                      fit="contain"
+                      onPreviewError={() => onCandidatePreviewError(slot.id, selected!.id)}
+                    />
+                    <div className="mt-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                          Line {slot.lineNumber} · {slot.timingHint}
+                        </div>
+                        <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+                          Auto {Math.round(decision.score)} · {decision.reason}
+                        </span>
+                        {decision.semanticHits > 0 && (
+                          <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-300">
+                            {decision.semanticHits} line match{decision.semanticHits === 1 ? "" : "es"}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-xs font-semibold text-foreground">
+                        {selected!.title}
+                      </p>
+                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                        {slot.scriptText}
+                      </p>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-xs font-semibold text-foreground">
-                      {selected!.title}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                      {slot.scriptText}
-                    </p>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
