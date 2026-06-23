@@ -786,6 +786,7 @@ type CompactRemixJobRowProps = {
   job: Job;
   selected: boolean;
   disabled: boolean;
+  disabledReason: string | null;
   errorExpanded: boolean;
   onSelect: () => void;
   onPreview: () => void;
@@ -800,6 +801,7 @@ function CompactRemixJobRow({
   job,
   selected,
   disabled,
+  disabledReason,
   errorExpanded,
   onSelect,
   onPreview,
@@ -868,7 +870,8 @@ function CompactRemixJobRow({
                 type="button"
                 onClick={onPreview}
                 disabled={disabled}
-                className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                title={disabledReason ?? undefined}
+                className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Preview
               </button>
@@ -884,7 +887,8 @@ function CompactRemixJobRow({
                   type="button"
                   onClick={onCreateVariants}
                   disabled={disabled}
-                  className="rounded-md border border-blue-500/60 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:opacity-50"
+                  title={disabledReason ?? undefined}
+                  className="rounded-md border border-blue-500/60 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Create variants
                 </button>
@@ -905,7 +909,8 @@ function CompactRemixJobRow({
                   type="button"
                   onClick={onStop}
                   disabled={disabled}
-                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
+                  title={disabledReason ?? undefined}
+                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
                   Stop
@@ -915,7 +920,8 @@ function CompactRemixJobRow({
                   type="button"
                   onClick={onRetry}
                   disabled={disabled}
-                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                  title={disabledReason ?? undefined}
+                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Retry
@@ -926,7 +932,8 @@ function CompactRemixJobRow({
                   type="button"
                   onClick={onCreateVariants}
                   disabled={disabled}
-                  className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                  title={disabledReason ?? undefined}
+                  className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Create variants
                 </button>
@@ -945,7 +952,8 @@ function CompactRemixJobRow({
                 type="button"
                 onClick={onDelete}
                 disabled={disabled}
-                className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                title={disabledReason ?? undefined}
+                className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete
@@ -1101,6 +1109,19 @@ export function RemixVideoPanel() {
   const allSelectableSelected =
     allSelectableJobIds.length > 0 &&
     allSelectableJobIds.every((jobId) => selectedJobIds.has(jobId));
+  const busyActionReason = busy !== null ? "Wait for the current Remix action to finish." : null;
+  const selectAllDisabledReason =
+    busyActionReason ??
+    (allSelectableJobIds.length === 0 ? "No Remix jobs are available to select yet." : null);
+  const pauseSelectedDisabledReason =
+    busyActionReason ??
+    (selectedActiveJobIds.length === 0 ? "Select queued or processing Remix jobs before pausing." : null);
+  const startSelectedDisabledReason =
+    busyActionReason ??
+    (selectedStartableJobIds.length === 0 ? "Select failed Remix jobs before starting them again." : null);
+  const deleteSelectedDisabledReason =
+    busyActionReason ??
+    (selectedDeleteCount === 0 ? "Select completed, failed, queued, or stopped Remix jobs before deleting." : null);
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -2164,8 +2185,9 @@ export function RemixVideoPanel() {
               <button
                 type="button"
                 onClick={toggleAllSelectedJobs}
-                disabled={busy !== null || allSelectableJobIds.length === 0}
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                disabled={Boolean(selectAllDisabledReason)}
+                title={selectAllDisabledReason ?? undefined}
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
                 {allSelectableSelected ? "Clear selection" : "Select all"}
@@ -2173,8 +2195,9 @@ export function RemixVideoPanel() {
               <button
                 type="button"
                 onClick={() => void runBatchJobAction("pause")}
-                disabled={busy !== null || selectedActiveJobIds.length === 0}
-                className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-sm font-semibold text-yellow-400 hover:bg-yellow-500 hover:text-black disabled:opacity-50"
+                disabled={Boolean(pauseSelectedDisabledReason)}
+                title={pauseSelectedDisabledReason ?? undefined}
+                className="inline-flex items-center gap-2 rounded-lg border border-yellow-500 px-3 py-2 text-sm font-semibold text-yellow-400 hover:bg-yellow-500 hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <StopCircle className="h-4 w-4" />
                 {busy === "pause-batch"
@@ -2184,8 +2207,9 @@ export function RemixVideoPanel() {
               <button
                 type="button"
                 onClick={() => void runBatchJobAction("start")}
-                disabled={busy !== null || selectedStartableJobIds.length === 0}
-                className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:opacity-50"
+                disabled={Boolean(startSelectedDisabledReason)}
+                title={startSelectedDisabledReason ?? undefined}
+                className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-sm font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Play className="h-4 w-4" />
                 {busy === "start-batch"
@@ -2195,8 +2219,9 @@ export function RemixVideoPanel() {
               <button
                 type="button"
                 onClick={deleteSelectedJobs}
-                disabled={busy !== null || selectedDeleteCount === 0}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500 hover:text-white disabled:opacity-50"
+                disabled={Boolean(deleteSelectedDisabledReason)}
+                title={deleteSelectedDisabledReason ?? undefined}
+                className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4" />
                 Delete selected{selectedDeleteCount > 0 ? ` (${selectedDeleteCount})` : ""}
@@ -2205,7 +2230,8 @@ export function RemixVideoPanel() {
                 type="button"
                 onClick={() => refreshBootstrap()}
                 disabled={busy !== null}
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+                title={busyActionReason ?? undefined}
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className="h-4 w-4" />
                 Refresh
@@ -2468,6 +2494,7 @@ export function RemixVideoPanel() {
                                 job={job}
                                 selected={selectedJobIds.has(job.id)}
                                 disabled={busy !== null}
+                                disabledReason={busyActionReason}
                                 errorExpanded={expandedErrorJobIds.has(job.id)}
                                 onSelect={() => toggleSelectedJob(job.id)}
                                 onPreview={() => setPreviewJobId(job.id)}

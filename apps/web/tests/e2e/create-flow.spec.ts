@@ -345,6 +345,11 @@ test("remix URL intake can queue a worker job with default character tracks", as
     "Load or upload at least one source video before generating remix videos.",
   );
   await expect(page.getByText("Load or upload at least one source video before generating remix videos.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Select all$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Select all$/ })).toHaveAttribute(
+    "title",
+    "No Remix jobs are available to select yet.",
+  );
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
