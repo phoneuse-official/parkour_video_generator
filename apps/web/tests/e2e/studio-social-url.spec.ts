@@ -103,3 +103,64 @@ test("studio URL import can recover after retrying a failed extraction", async (
   await expect(page.getByRole("button", { name: "Retry URL import" })).toHaveCount(0);
   expect(extractAttempts).toBe(2);
 });
+
+test("studio URL import keeps extracted text editable when rewrite rejects it", async ({ page }) => {
+  const sourceText = "A source post that is useful context but not ready for automatic rewrite.";
+
+  await page.route("**/api/source/extract", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        post: {
+          sourcePlatform: "linkedin",
+          sourceUrl: "https://example.com/rejected-source",
+          canonicalUrl: "https://example.com/rejected-source",
+          authorName: "Rewrite Tester",
+          authorHeadline: "Testing",
+          companyName: null,
+          postText: sourceText,
+          postDate: null,
+          reactionCount: null,
+          commentCount: null,
+          shareCount: null,
+          media: [],
+          raw: {},
+        },
+      }),
+    });
+  });
+
+  await page.route("**/api/social/transform", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        kind: "rejected",
+        companyId: "interviewcoder",
+        originalPost: {},
+        reason: "source-quality",
+        sourceQuality: {
+          grade: "REJECT",
+          verificationLevel: "rejected",
+          sourceType: "evergreen_advice",
+          issues: ["Source lacks a concrete claim."],
+          warnings: [],
+          hardFacts: {
+            numbers: [],
+            namedEntities: [],
+            timeAnchors: [],
+            sourceUrls: [],
+          },
+        },
+      }),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByLabel("Quick source URL import").fill("https://example.com/rejected-source");
+  await page.getByRole("button", { name: "Generate scripts from URL" }).click();
+
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(sourceText);
+  await expect(page.getByText(/Source lacks a concrete claim/i)).toBeVisible();
+  await expect(page.getByText(/extracted source text is loaded in the script editor/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
+});

@@ -285,11 +285,27 @@ export default function StudioPage() {
       }
 
       onStage?.("Turning source into Minecraft scripts...");
-      const count = await transformPostIntoVariants(extractJson.post, "manual");
+      let count: number;
+      try {
+        count = await transformPostIntoVariants(extractJson.post, "manual");
+      } catch (error) {
+        const sourceText = extractJson.post.postText.trim() || extractJson.post.sourceUrl;
+        setScript(sourceText);
+        setAlternateScript(sourceText);
+        resetBrollWorkbench();
+        resetVariantRuntime();
+        setStudioStep("script");
+        const reason = error instanceof DOMException && error.name === "AbortError"
+          ? "Source rewrite timed out."
+          : error instanceof Error ? error.message : String(error);
+        const message = `${reason} The extracted source text is loaded in the script editor; edit it or re-plan B-roll manually.`;
+        setHandoffStatus({ kind: "error", message });
+        throw new Error(message);
+      }
 
       return { count, post: extractJson.post };
     },
-    [transformPostIntoVariants],
+    [resetBrollWorkbench, resetVariantRuntime, transformPostIntoVariants],
   );
 
   useEffect(() => {
