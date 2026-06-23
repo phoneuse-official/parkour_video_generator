@@ -21,6 +21,13 @@ type SourceStepProps = {
   onSetStep: (step: StudioStep) => void;
 };
 
+function sourceUrlSubmitLabel(status: SourceUrlStatus) {
+  if (status.kind === "loading") return status.message;
+  if (status.kind === "error") return "Retry URL import";
+  if (status.kind === "ready") return "Generate again";
+  return "Generate scripts from URL";
+}
+
 export function StudioSourceStep({
   activeCompany,
   companies,
@@ -115,9 +122,7 @@ export function StudioSourceStep({
             className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
-            {sourceUrlStatus.kind === "loading"
-              ? sourceUrlStatus.message
-              : "Generate scripts from URL"}
+            {sourceUrlSubmitLabel(sourceUrlStatus)}
           </button>
           {sourceUrlStatus.kind !== "idle" && sourceUrlStatus.kind !== "loading" && (
             <p className={`mt-3 text-xs ${sourceUrlStatus.kind === "ready" ? "text-emerald-400" : "text-red-400"}`}>
