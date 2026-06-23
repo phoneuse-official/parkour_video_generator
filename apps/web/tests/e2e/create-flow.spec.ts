@@ -369,6 +369,10 @@ test("remix URL intake can queue a worker job with default character tracks", as
 });
 
 test("remix upload adds and selects a local source video", async ({ page }) => {
+  let finishUpload!: () => void;
+  const uploadCanFinish = new Promise<void>((resolve) => {
+    finishUpload = resolve;
+  });
   await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
@@ -401,6 +405,7 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
   });
 
   await page.route("**/api/worker/intake/upload", async (route) => {
+    await uploadCanFinish;
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -430,6 +435,13 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
     buffer: Buffer.from("fake mp4 bytes"),
   });
 
+  await expect(page.getByText("Uploading clip.mp4...")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Uploading..." })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Uploading..." })).toHaveAttribute(
+    "title",
+    "Wait for the current Remix action to finish.",
+  );
+  finishUpload();
   await expect(page.getByText("Uploaded 1 local video from clip.mp4.")).toBeVisible();
   const sourceCard = page.locator("label").filter({ hasText: "Uploaded source" });
   await expect(sourceCard).toBeVisible();

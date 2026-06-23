@@ -1060,9 +1060,10 @@ export function RemixVideoPanel() {
   const selectedPeterCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? "";
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
+  const remixBusyDisabledReason = busy !== null ? "Wait for the current Remix action to finish." : null;
   const loadUrlDisabledReason =
-    busy !== null
-      ? "Wait for the current Remix action to finish."
+    remixBusyDisabledReason
+      ? remixBusyDisabledReason
       : !sourceUrl.trim()
         ? "Paste a source video URL before loading."
         : null;
@@ -1070,8 +1071,8 @@ export function RemixVideoPanel() {
     projectMode !== "ad" ||
     Boolean(adBrief.productName.trim() && (adBrief.productSummary.trim() || adBrief.productUrl.trim()));
   const queueDisabledReason =
-    busy !== null
-      ? "Wait for the current Remix action to finish."
+    remixBusyDisabledReason
+      ? remixBusyDisabledReason
       : selectedSourceCount === 0
         ? "Load or upload at least one source video before generating remix videos."
         : !selectedLeftCharacterId || !selectedPeterCharacterId
@@ -1109,7 +1110,8 @@ export function RemixVideoPanel() {
   const allSelectableSelected =
     allSelectableJobIds.length > 0 &&
     allSelectableJobIds.every((jobId) => selectedJobIds.has(jobId));
-  const busyActionReason = busy !== null ? "Wait for the current Remix action to finish." : null;
+  const uploadDisabledReason = remixBusyDisabledReason;
+  const busyActionReason = remixBusyDisabledReason;
   const selectAllDisabledReason =
     busyActionReason ??
     (allSelectableJobIds.length === 0 ? "No Remix jobs are available to select yet." : null);
@@ -1777,7 +1779,8 @@ export function RemixVideoPanel() {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={busy !== null}
+                  disabled={Boolean(uploadDisabledReason)}
+                  title={uploadDisabledReason ?? undefined}
                   className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Upload className="h-4 w-4" />
