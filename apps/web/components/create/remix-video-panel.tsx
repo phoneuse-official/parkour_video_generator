@@ -1061,11 +1061,16 @@ export function RemixVideoPanel() {
   const softAdBriefReady =
     projectMode !== "ad" ||
     Boolean(adBrief.productName.trim() && (adBrief.productSummary.trim() || adBrief.productUrl.trim()));
-  const canQueue =
-    selectedSourceCount > 0 &&
-    Boolean(selectedLeftCharacterId && selectedPeterCharacterId) &&
-    softAdBriefReady &&
-    busy === null;
+  const queueDisabledReason =
+    busy !== null
+      ? "Wait for the current Remix action to finish."
+      : selectedSourceCount === 0
+        ? "Load or upload at least one source video before generating remix videos."
+        : !selectedLeftCharacterId || !selectedPeterCharacterId
+          ? "Choose both character tracks before generating remix videos."
+          : !softAdBriefReady
+            ? "Complete the ad brief before generating remix videos."
+            : null;
   const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
@@ -2099,8 +2104,9 @@ export function RemixVideoPanel() {
               <button
                 type="button"
                 onClick={createJobs}
-                disabled={!canQueue}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                disabled={Boolean(queueDisabledReason)}
+                title={queueDisabledReason ?? undefined}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 {busy === "queue"
@@ -2109,6 +2115,11 @@ export function RemixVideoPanel() {
                     ? `Generate ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}`
                     : "Generate remix videos"}
               </button>
+              {queueDisabledReason && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {queueDisabledReason}
+                </p>
+              )}
             </div>
           </div>
 
