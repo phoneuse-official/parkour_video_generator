@@ -109,6 +109,13 @@ export function ProductionControls({
   const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
+  const busyReason = loading ? "A Production request is already running." : null;
+  const startDisabledReason = productionWorkerMissing
+    ? "Start a production worker before starting Daily100."
+    : busyReason;
+  const workerStartDisabledReason = workerStarting || productionWorkerStarting
+    ? "Waiting for the production worker heartbeat."
+    : busyReason;
   const confirmStop = () => {
     const confirmed = window.confirm(
       "Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action.",
@@ -131,6 +138,7 @@ export function ProductionControls({
           type="button"
           onClick={onRefresh}
           disabled={loading}
+          title={busyReason ?? undefined}
           className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RefreshCw className="h-4 w-4" />
@@ -220,6 +228,7 @@ export function ProductionControls({
               type="button"
               onClick={onStart}
               disabled={loading || productionWorkerMissing}
+              title={startDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
             >
               <Play className="h-4 w-4" />
@@ -231,6 +240,7 @@ export function ProductionControls({
               type="button"
               onClick={onPauseRender}
               disabled={loading}
+              title={busyReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Pause className="h-4 w-4" />
@@ -242,6 +252,7 @@ export function ProductionControls({
               type="button"
               onClick={onResumeRender}
               disabled={loading}
+              title={busyReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <StepForward className="h-4 w-4" />
@@ -253,6 +264,7 @@ export function ProductionControls({
               type="button"
               onClick={confirmStop}
               disabled={loading}
+              title={busyReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Square className="h-4 w-4" />
@@ -287,6 +299,7 @@ export function ProductionControls({
                   type="button"
                   onClick={onStartProductionWorker}
                   disabled={loading || workerStarting || productionWorkerStarting}
+                  title={workerStartDisabledReason ?? undefined}
                   className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}

@@ -113,9 +113,18 @@ test("production console shows worker startup while waiting for heartbeat", asyn
 
   await page.goto("/production");
   await expect(page.getByRole("button", { name: "Start production worker" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toHaveAttribute(
+    "title",
+    "Start a production worker before starting Daily100.",
+  );
   await page.getByRole("button", { name: "Start production worker" }).click();
   await expect(page.getByText("Production worker starting")).toBeVisible();
   await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toHaveAttribute(
+    "title",
+    "Waiting for the production worker heartbeat.",
+  );
   await expect(page.getByText("Production worker start was requested. Waiting for the first heartbeat.")).toBeVisible();
 });
 
