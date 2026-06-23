@@ -315,6 +315,7 @@ export function VariantCardGrid({
                       key={`${card.variant.id}-${card.render.at}`}
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&t=${card.render.at}`}
                       download
+                      title="Download the verified MP4 render."
                       className="inline-flex items-center justify-center rounded-lg border border-green-500 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-500 hover:text-white"
                     >
                       Download video
@@ -322,6 +323,7 @@ export function VariantCardGrid({
                     <a
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&format=text&t=${card.render.at}`}
                       download
+                      title="Download the caption and DM reply text generated with this render."
                       className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                     >
                       Caption/DM file
@@ -331,6 +333,7 @@ export function VariantCardGrid({
                         type="button"
                         onClick={() => onSendToRemix(card.variant.id)}
                         disabled={sendingRemixVariantIds.has(card.variant.id)}
+                        title="Send this rendered MP4 to Remix Variants as a source video."
                         className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {sendingRemixVariantIds.has(card.variant.id)
