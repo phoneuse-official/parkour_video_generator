@@ -1,11 +1,10 @@
 import "server-only";
 
-import { execFile } from "node:child_process";
 import { access, open, stat } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { resolveGeneratedPath } from "@/lib/generatedPaths";
+import { validateLocalImageFile } from "@/lib/localImageDecode";
 import type { BrollMediaType } from "@/lib/types";
 
 export type StudioMediaPreflightItem = {
@@ -35,7 +34,6 @@ type StudioMediaPreflightOptions = {
 
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 const SAFE_PUBLIC_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/;
-const execFileAsync = promisify(execFile);
 
 function localAssetPath(url: string): string | null {
   if (url.startsWith("/generated/")) {
@@ -87,23 +85,6 @@ function shouldDecodeProbe(mediaType: BrollMediaType, filePath: string): boolean
   return /\.(avif|gif|jpe?g|png|webp)$/i.test(filePath);
 }
 
-async function defaultValidateLocalImage(filePath: string): Promise<boolean | null> {
-  try {
-    const { stdout } = await execFileAsync("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", filePath], {
-      timeout: 5000,
-    });
-    const width = /pixelWidth:\s*(\d+)/.exec(stdout)?.[1];
-    const height = /pixelHeight:\s*(\d+)/.exec(stdout)?.[1];
-    return Boolean(width && height && Number(width) > 0 && Number(height) > 0);
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError.code === "ENOENT") {
-      return null;
-    }
-    return false;
-  }
-}
-
 async function checkLocal(
   item: StudioMediaPreflightItem,
   filePath: string,
@@ -130,7 +111,7 @@ async function checkLocal(
       return [{ ...base, severity: "error", message: `B-roll asset does not look like a valid ${item.mediaType}.` }];
     }
     if (shouldDecodeProbe(item.mediaType, filePath)) {
-      const decodeOk = await (options.validateLocalImage ?? defaultValidateLocalImage)(filePath);
+      const decodeOk = await (options.validateLocalImage ?? validateLocalImageFile)(filePath);
       if (decodeOk === false) {
         return [{ ...base, severity: "error", message: "B-roll image file cannot be decoded by the local media decoder." }];
       }

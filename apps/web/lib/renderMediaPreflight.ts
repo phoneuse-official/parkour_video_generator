@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { resolveGeneratedPath } from "@/lib/generatedPaths";
+import { validateLocalImageFile } from "@/lib/localImageDecode";
 import type { BrollMediaType, MainCompositionInputProps } from "@/lib/types";
 
 export type RenderMediaPreflightIssue = {
@@ -151,20 +152,6 @@ async function defaultProbeMedia(filePath: string, mediaKind: LocalMediaKind): P
   }
 }
 
-async function defaultValidateLocalImage(filePath: string): Promise<boolean | null> {
-  try {
-    const { stdout } = await execFileAsync("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", filePath], {
-      timeout: 5000,
-    });
-    const width = /pixelWidth:\s*(\d+)/.exec(stdout)?.[1];
-    const height = /pixelHeight:\s*(\d+)/.exec(stdout)?.[1];
-    return Boolean(width && height && Number(width) > 0 && Number(height) > 0);
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    return nodeError.code === "ENOENT" ? null : false;
-  }
-}
-
 async function defaultProbeRemoteMedia(url: string, mediaKind: LocalMediaKind): Promise<boolean> {
   if (mediaKind !== "video") {
     return false;
@@ -292,7 +279,7 @@ async function checkRef(
         return [{ ...base, message: `${ref.kind} asset cannot be decoded or has no seekable duration.` }];
       }
     } else if (ref.mediaKind === "image" || ref.mediaKind === "gif") {
-      const imageOk = await (options.validateLocalImage ?? defaultValidateLocalImage)(filePath);
+      const imageOk = await (options.validateLocalImage ?? validateLocalImageFile)(filePath);
       if (imageOk === false) {
         return [{ ...base, message: `${ref.kind} image cannot be decoded by the local media decoder.` }];
       }

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
@@ -13,6 +13,7 @@ import {
   mimeTypeToExtension,
 } from "@/lib/_node/mediaDownload";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
+import { isRasterImageMimeType, validateLocalImageFile } from "@/lib/localImageDecode";
 import { searchGiphyGifs } from "@/lib/giphy";
 import { searchKlipyGifs } from "@/lib/klipy";
 import { parseScript } from "@/lib/parseScript";
@@ -282,6 +283,14 @@ async function cacheRemoteCandidate(params: {
     dir: GENERATED_BROLL_DIR,
     filename,
   });
+  if (isRasterImageMimeType(media.mimeType)) {
+    const filePath = path.join(GENERATED_BROLL_DIR, filename);
+    const decodeOk = await validateLocalImageFile(filePath);
+    if (decodeOk === false) {
+      await unlink(filePath).catch(() => undefined);
+      return null;
+    }
+  }
   return {
     url: generatedAssetUrl("broll", filename),
     mimeType: media.mimeType,
@@ -592,6 +601,12 @@ async function searchAiImageCandidates(query: string): Promise<StudioBrollCandid
       dir: GENERATED_BROLL_DIR,
       filename,
     });
+    const filePath = path.join(GENERATED_BROLL_DIR, filename);
+    const decodeOk = await validateLocalImageFile(filePath);
+    if (decodeOk === false) {
+      await unlink(filePath).catch(() => undefined);
+      throw new Error("Generated image could not be decoded by the local media decoder.");
+    }
     const url = generatedAssetUrl("broll", filename);
     return [{
       id: `ai-image-${hashValue(`${query}:${filename}`).slice(0, 10)}`,

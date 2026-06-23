@@ -1,6 +1,6 @@
 import "server-only";
 
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { CHARACTERS } from "@/config/characters";
@@ -13,6 +13,7 @@ import {
 import { searchBraveImages } from "./brave";
 import { searchGiphyGifs } from "./giphy";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "./generatedPaths";
+import { isRasterImageMimeType, validateLocalImageFile } from "./localImageDecode";
 import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
@@ -598,6 +599,14 @@ async function cacheImageBytes(
   const extension = mimeTypeToExtension(mimeType) ?? ".png";
   const fileName = `${hashValue(key)}${extension}`;
   await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename: fileName });
+  if (isRasterImageMimeType(mimeType)) {
+    const filePath = path.join(GENERATED_BROLL_DIR, fileName);
+    const decodeOk = await validateLocalImageFile(filePath);
+    if (decodeOk === false) {
+      await unlink(filePath).catch(() => undefined);
+      throw new Error(`Cached B-roll image cannot be decoded by the local media decoder: ${fileName}`);
+    }
+  }
 
   return generatedAssetUrl("broll", fileName);
 }
@@ -2145,7 +2154,16 @@ async function resolveGeneratedBroll(
         continue;
       }
 
-      const url = await cacheImageBytes(`${safePrompt}:attempt-${attempt}`, bytes, "image/png");
+      let url: string;
+      try {
+        url = await cacheImageBytes(`${safePrompt}:attempt-${attempt}`, bytes, "image/png");
+      } catch (error) {
+        console.warn(
+          "[broll] Generated image failed local decode validation:",
+          error instanceof Error ? error.message : String(error),
+        );
+        continue;
+      }
       return {
         url,
         source: "generated",
