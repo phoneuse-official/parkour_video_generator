@@ -89,6 +89,13 @@ function createHandoffSourcePost(
   };
 }
 
+function rewriteRecoveryMessage(error: unknown, sourceLabel: string): string {
+  const reason = error instanceof DOMException && error.name === "AbortError"
+    ? `${sourceLabel} rewrite timed out.`
+    : error instanceof Error ? error.message : String(error);
+  return `${reason} The original ${sourceLabel.toLowerCase()} is loaded in the script editor; edit it, then use Re-plan + auto attach to continue.`;
+}
+
 export default function StudioPage() {
   const [selectedCompanyId, setSelectedCompanyId] =
     useState<CompanyId>(DEFAULT_COMPANY_ID);
@@ -313,10 +320,7 @@ export default function StudioPage() {
         resetBrollWorkbench();
         resetVariantRuntime();
         setStudioStep("script");
-        const reason = error instanceof DOMException && error.name === "AbortError"
-          ? "Source rewrite timed out."
-          : error instanceof Error ? error.message : String(error);
-        const message = `${reason} The extracted source text is loaded in the script editor; edit it or re-plan B-roll manually.`;
+        const message = rewriteRecoveryMessage(error, "Source text");
         setHandoffStatus({ kind: "error", message });
         throw new Error(message);
       }
@@ -399,9 +403,7 @@ export default function StudioPage() {
         .catch((error) => {
           setHandoffStatus({
             kind: "error",
-            message: error instanceof DOMException && error.name === "AbortError"
-              ? "Source rewrite timed out. The original URL is still loaded; retry generation or continue manually."
-              : error instanceof Error ? error.message : String(error),
+            message: rewriteRecoveryMessage(error, "URL"),
           });
           clearStudioHandoff(window.localStorage);
         });
@@ -425,9 +427,7 @@ export default function StudioPage() {
         setStudioStep("script");
         setHandoffStatus({
           kind: "error",
-          message: error instanceof DOMException && error.name === "AbortError"
-            ? "Create idea rewrite timed out. The original idea is loaded in the script editor; edit it or re-plan B-roll manually."
-            : error instanceof Error ? error.message : String(error),
+          message: rewriteRecoveryMessage(error, "Create idea"),
         });
         clearStudioHandoff(window.localStorage);
       });

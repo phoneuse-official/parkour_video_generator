@@ -161,6 +161,6 @@ test("studio URL import keeps extracted text editable when rewrite rejects it", 
 
   await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(sourceText);
   await expect(page.getByText(/Source lacks a concrete claim/i)).toBeVisible();
-  await expect(page.getByText(/extracted source text is loaded in the script editor/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
+  await expect(page.getByText(/original source text is loaded in the script editor/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Re-plan \+ auto attach/i })).toBeVisible();
 });
