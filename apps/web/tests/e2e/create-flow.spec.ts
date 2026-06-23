@@ -334,6 +334,11 @@ test("remix URL intake can queue a worker job with default character tracks", as
   });
 
   await page.goto("/remix");
+  await expect(page.getByRole("button", { name: /Load URL/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Load URL/i })).toHaveAttribute(
+    "title",
+    "Paste a source video URL before loading.",
+  );
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
