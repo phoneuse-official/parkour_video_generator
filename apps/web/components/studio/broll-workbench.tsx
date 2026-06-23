@@ -11,6 +11,7 @@ import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 type BrollWorkbenchProps = {
   activeSlot: StudioVisualSlot | null;
   brollStatus: BrollWorkbenchStatus;
+  buildDisabledReason: string | null;
   candidateMode: StudioCandidateMode;
   candidateQuery: string;
   canBuildQualityPreviews: boolean;
@@ -42,6 +43,7 @@ function modeLabel(mode: StudioCandidateMode) {
 export function BrollWorkbench({
   activeSlot,
   brollStatus,
+  buildDisabledReason,
   candidateMode,
   candidateQuery,
   canBuildQualityPreviews,
@@ -93,6 +95,7 @@ export function BrollWorkbench({
               type="button"
               onClick={onBuildVariantCards}
               disabled={!canBuildQualityPreviews}
+              title={buildDisabledReason ?? undefined}
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:border-border disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />

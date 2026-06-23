@@ -63,6 +63,12 @@ export function StudioScriptStep({
     brollPlanStale,
   });
   const readiness = studioBrollReadiness({ visualSlots, brollPlanStale });
+  const autoAttachDisabledReason = visualSlots.length === 0
+    ? "Plan B-roll slots before auto-attaching picks."
+    : null;
+  const buildDisabledReason = canBuildQualityPreviews
+    ? null
+    : readiness.message;
   const readinessClass = readiness.tone === "ready"
     ? "border-green-500/30 bg-green-500/10 text-green-200"
     : "border-amber-500/30 bg-amber-500/10 text-amber-100";
@@ -133,6 +139,7 @@ export function StudioScriptStep({
               type="button"
               onClick={onAutoPickBestCandidates}
               disabled={visualSlots.length === 0}
+              title={autoAttachDisabledReason ?? undefined}
               className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
@@ -142,6 +149,7 @@ export function StudioScriptStep({
               type="button"
               onClick={onBuildVariantCards}
               disabled={!canBuildQualityPreviews}
+              title={buildDisabledReason ?? undefined}
               className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
@@ -164,6 +172,7 @@ export function StudioScriptStep({
       <BrollWorkbench
         activeSlot={activeSlot}
         brollStatus={brollStatus}
+        buildDisabledReason={buildDisabledReason}
         candidateMode={candidateMode}
         candidateQuery={candidateQuery}
         canBuildQualityPreviews={canBuildQualityPreviews}

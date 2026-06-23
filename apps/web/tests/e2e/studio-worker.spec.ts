@@ -5,6 +5,15 @@ test("studio exposes only the script-based generator workflow", async ({ page })
 
   await expect(page.getByRole("heading", { name: "Create Studio" })).toBeVisible();
   await expect(page.getByRole("button", { name: /脚本 & B-roll/i })).toBeVisible();
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await expect(page.getByRole("button", { name: /Auto attach best/i }).first()).toHaveAttribute(
+    "title",
+    "Plan B-roll slots before auto-attaching picks.",
+  );
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toHaveAttribute(
+    "title",
+    "Plan B-roll slots before building the clean and directed previews.",
+  );
   await expect(page.getByText(/ProjectX/i)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /ProjectX studio/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Plan in ProjectX/i })).toHaveCount(0);
