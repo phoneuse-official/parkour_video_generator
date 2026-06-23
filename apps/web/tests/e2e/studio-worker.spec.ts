@@ -302,6 +302,8 @@ test("studio falls back to the source URL when a B-roll thumbnail fails", async 
 
   await expect.poll(() => sourceImageRequests, { timeout: 5_000 }).toBeGreaterThan(0);
   await expect(page.getByText("preview failed")).toHaveCount(0);
+  await page.getByRole("button", { name: "Crop preview" }).click();
+  await expect(page.getByText("Crop preview").last()).toBeVisible();
   await page.getByRole("button", { name: "Attach", exact: true }).click();
   await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
 });

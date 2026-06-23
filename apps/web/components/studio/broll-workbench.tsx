@@ -279,7 +279,7 @@ export function BrollWorkbench({
                   }`}
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
-                  Fill crop
+                  Crop preview
                 </button>
               </div>
             </div>

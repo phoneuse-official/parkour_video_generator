@@ -34,6 +34,7 @@ export function CandidatePreview({
   const [previewUrl, setPreviewUrl] = useState(initialPreviewUrl);
   const [hasPreviewError, setHasPreviewError] = useState(false);
   const objectFitClass = fit === "cover" ? "object-cover" : "object-contain";
+  const showCropBadge = size === "review" && fit === "cover";
   useEffect(() => {
     setPreviewUrl(initialPreviewUrl);
     setHasPreviewError(false);
@@ -62,16 +63,23 @@ export function CandidatePreview({
   }
   if (candidate.mediaType === "video" || candidate.mediaType === "gif") {
     return (
-      <video
-        src={previewUrl}
-        autoPlay
-        controls={size === "review"}
-        muted
-        loop
-        playsInline
-        onError={handlePreviewError}
-        className={`${previewFrameClass[size]} shrink-0 rounded-lg border border-border bg-black ${objectFitClass}`}
-      />
+      <div className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}>
+        <video
+          src={previewUrl}
+          autoPlay
+          controls={size === "review"}
+          muted
+          loop
+          playsInline
+          onError={handlePreviewError}
+          className={`h-full w-full ${objectFitClass}`}
+        />
+        {showCropBadge && (
+          <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
+            Crop preview
+          </span>
+        )}
+      </div>
     );
   }
   return (
@@ -85,6 +93,11 @@ export function CandidatePreview({
         onError={handlePreviewError}
         className={objectFitClass}
       />
+      {showCropBadge && (
+        <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
+          Crop preview
+        </span>
+      )}
     </div>
   );
 }
