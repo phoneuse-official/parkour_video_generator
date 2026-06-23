@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, WandSparkles } from "lucide-react";
+import { CheckCircle2, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, WandSparkles, X } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { CandidatePreview } from "./candidate-preview";
 import { autoAttachDecision, bestReadyCandidate } from "./studio-broll-selection";
@@ -62,6 +62,7 @@ export function BrollWorkbench({
   onSelectSlot,
 }: BrollWorkbenchProps) {
   const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
+  const [inspectedCandidateId, setInspectedCandidateId] = useState<string | null>(null);
   const candidateSearchDisabledReason =
     brollStatus.kind === "loading" ? "Wait for B-roll planning or candidate search to finish." : null;
   const displayStatus =
@@ -81,6 +82,7 @@ export function BrollWorkbench({
     }))
     .filter((item) => item.selected);
   const activeAutoBestId = activeSlot ? bestReadyCandidate(activeSlot)?.id : null;
+  const inspectedCandidate = activeSlot?.candidates.find((candidate) => candidate.id === inspectedCandidateId) ?? null;
 
   return (
     <section className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
@@ -417,6 +419,14 @@ export function BrollWorkbench({
                       <div className="flex shrink-0 flex-wrap items-start gap-2 md:justify-end">
                         <button
                           type="button"
+                          onClick={() => setInspectedCandidateId(candidate.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                          Inspect
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             if (isAttached) {
                               onDetachCandidate(activeSlot.id);
@@ -456,6 +466,81 @@ export function BrollWorkbench({
           </div>
         )}
       </div>
+      {inspectedCandidate && activeSlot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="studio-broll-inspector-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div className="max-h-[94vh] w-full max-w-6xl overflow-auto rounded-lg border border-border bg-card p-4 shadow-2xl">
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                  Line {activeSlot.lineNumber} · {activeSlot.timingHint}
+                </div>
+                <h3 id="studio-broll-inspector-title" className="mt-1 line-clamp-2 text-lg font-semibold">
+                  {inspectedCandidate.title}
+                </h3>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-border bg-background p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFit("contain")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
+                      previewFit === "contain" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    Fit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFit("cover")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
+                      previewFit === "cover" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                    }`}
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    Crop preview
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectedCandidateId(null)}
+                  aria-label="Close B-roll inspector"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-foreground hover:bg-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <CandidatePreview
+              candidate={inspectedCandidate}
+              size="inspect"
+              fit={previewFit}
+              onPreviewError={() => onCandidatePreviewError(activeSlot.id, inspectedCandidate.id)}
+            />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+              <div>
+                Score {Math.round(inspectedCandidate.relevanceScore)}
+                {inspectedCandidate.memeScore ? ` · Meme ${Math.round(inspectedCandidate.memeScore)}` : ""}
+              </div>
+              {inspectedCandidate.sourceUrl && (
+                <a
+                  href={inspectedCandidate.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold text-blue-300 hover:text-blue-200"
+                >
+                  Source <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

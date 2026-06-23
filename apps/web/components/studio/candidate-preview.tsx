@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import type { StudioBrollCandidate } from "@/lib/studioBrollTypes";
 
-type CandidatePreviewSize = "slot" | "slotWide" | "summary" | "review";
+type CandidatePreviewSize = "slot" | "slotWide" | "summary" | "review" | "inspect";
 type CandidatePreviewFit = "contain" | "cover";
 
 const previewFrameClass: Record<CandidatePreviewSize, string> = {
@@ -12,6 +12,7 @@ const previewFrameClass: Record<CandidatePreviewSize, string> = {
   slotWide: "h-44 w-full sm:h-48 sm:w-64",
   summary: "h-56 w-full sm:h-64",
   review: "h-[22rem] w-full lg:h-[26rem]",
+  inspect: "h-[72vh] max-h-[760px] min-h-[28rem] w-full",
 };
 
 const imageSizes: Record<CandidatePreviewSize, string> = {
@@ -19,6 +20,7 @@ const imageSizes: Record<CandidatePreviewSize, string> = {
   slotWide: "(min-width: 640px) 16rem, 90vw",
   summary: "(min-width: 1280px) 20rem, (min-width: 640px) 45vw, 90vw",
   review: "(min-width: 1280px) 42rem, 90vw",
+  inspect: "90vw",
 };
 
 export function CandidatePreview({

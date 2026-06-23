@@ -578,6 +578,12 @@ test("studio advances to the next missing B-roll slot after attach", async ({ pa
   await expect(page.getByText("1/2 B-roll confirmed")).toBeVisible();
   await expect(page.getByText("Second visual")).toBeVisible();
 
+  await page.getByRole("button", { name: /Inspect/i }).click();
+  await expect(page.getByRole("dialog", { name: "Second visual" })).toBeVisible();
+  await expect(page.locator('[data-preview-size="inspect"]')).toBeVisible();
+  await page.getByRole("button", { name: "Close B-roll inspector" }).click();
+  await expect(page.getByRole("dialog", { name: "Second visual" })).toHaveCount(0);
+
   await page.getByRole("button", { name: "Attach", exact: true }).click();
   await expect(page.getByText("Attached line 2. All planned B-roll slots are ready.")).toBeVisible();
   await expect(page.getByText("2/2 B-roll confirmed")).toBeVisible();
