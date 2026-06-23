@@ -340,6 +340,90 @@ test("studio advances to the next missing B-roll slot after attach", async ({ pa
   await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeEnabled();
 });
 
+test("studio auto attach focuses the first slot that still needs B-roll", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "First line has a good proof candidate.",
+            intent: "Show proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "first proof",
+            confirmed: false,
+            candidates: [
+              {
+                id: "first-proof",
+                type: "proof",
+                title: "First proof visual",
+                url: "/generated/broll/first-proof-auto.png",
+                sourceUrl: "https://example.com/first",
+                relevanceScore: 97,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+          {
+            id: "slot-2",
+            lineNumber: 2,
+            speaker: "peter",
+            scriptText: "Second line still needs search.",
+            intent: "Find a better reaction.",
+            timingHint: "meme",
+            preferredTypes: ["meme"],
+            query: "second reaction",
+            confirmed: false,
+            candidates: [
+              {
+                id: "second-card",
+                type: "proof",
+                title: "Source card only",
+                url: "card://source",
+                sourceUrl: "https://example.com/second",
+                relevanceScore: 100,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/first-proof-auto.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await page.getByRole("button", { name: /Auto attach best/i }).first().click();
+
+  await expect(page.getByText("1/2 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText(/1 line still need a searchable candidate/i)).toBeVisible();
+  await expect(page.getByText("Second line still needs search.").nth(1)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Candidate search query" })).toHaveValue("second reaction");
+  await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
+});
+
 test("studio falls back to the source URL when a B-roll thumbnail fails", async ({ page }) => {
   let sourceImageRequests = 0;
   await page.route("**/api/studio/broll/plan", async (route) => {

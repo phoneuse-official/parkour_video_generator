@@ -126,6 +126,15 @@ export function useStudioBroll({
     });
 
     setVisualSlots(nextSlots);
+    const focusSlot =
+      nextSlots.find((slot) => !selectedRenderableCandidate(slot)) ??
+      nextSlots.find((slot) => selectedRenderableCandidate(slot)) ??
+      null;
+    if (focusSlot) {
+      setActiveSlotId(focusSlot.id);
+      setCandidateQuery(focusSlot.query);
+      setCandidateMode(focusSlot.preferredTypes.includes("proof") ? "proof" : "meme");
+    }
 
     if (pickedCount > 0) {
       onSelectionChanged();
