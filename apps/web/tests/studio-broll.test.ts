@@ -613,6 +613,7 @@ describe("Studio B-roll workflow APIs", () => {
   it("keeps rendered MP4 state when Send to Remix reports an error", async () => {
     const {
       clearVariantRemixErrorState,
+      patchVariantScript,
       resetVariantRuntimeState,
       setVariantRemixErrorState,
     } = await import("../components/studio/studio-utils");
@@ -633,6 +634,12 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(clearVariantRemixErrorState(withError).remixError, undefined);
     assert.equal(resetVariantRuntimeState(withError).render.kind, "idle");
     assert.equal(resetVariantRuntimeState(withError).remixError, undefined);
+
+    const patched = patchVariantScript(withError, "Stewie: Updated script.");
+    assert.equal(patched.variant.script, "Stewie: Updated script.");
+    assert.equal(patched.preview.kind, "idle");
+    assert.equal(patched.render.kind, "idle");
+    assert.equal(patched.remixError, undefined);
   });
 
   it("does not allow duplicate Studio render starts while a render is queued or running", async () => {

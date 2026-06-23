@@ -18,6 +18,7 @@ import {
   asRecord,
   createVariantCards as createStudioVariantCards,
   normalizeSourceVideo,
+  patchVariantScript,
   resetBrollVariantRuntimeState,
   readSse,
   resetVariantRuntimeState,
@@ -238,12 +239,7 @@ export function useStudioVariants({
     setVariantCards((current) =>
       current.map((card) =>
         card.variant.id === variantId
-          ? {
-              ...card,
-              variant: { ...card.variant, script: nextScript },
-              preview: { kind: "idle" },
-              render: { kind: "idle" },
-            }
+          ? patchVariantScript(card, nextScript)
           : card,
       ),
     );
