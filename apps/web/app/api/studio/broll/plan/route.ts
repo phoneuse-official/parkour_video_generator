@@ -7,7 +7,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-function primarySearchMode(slot: StudioVisualSlot): "proof" | "meme" {
+function primarySearchMode(slot: StudioVisualSlot): "proof" | "meme" | "hook_graphic" {
+  if (slot.timingHint === "opening") {
+    return slot.preferredTypes[0] === "hook_graphic" ? "hook_graphic" : "proof";
+  }
   if (slot.preferredTypes.includes("proof") || slot.preferredTypes.includes("web_screenshot")) {
     return "proof";
   }
@@ -48,7 +51,7 @@ export async function POST(req: Request) {
             ...candidate,
             slotId: slot.id,
           })),
-          selectedCandidateId: candidates[0]?.id,
+          selectedCandidateId: undefined,
         };
       }),
     );

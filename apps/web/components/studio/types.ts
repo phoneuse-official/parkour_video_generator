@@ -22,7 +22,7 @@ export type StudioStep = "source" | "script" | "final";
 
 export type StudioCandidateMode = Extract<
   StudioBrollCandidateType,
-  "proof" | "meme" | "ai_image" | "ai_video"
+  "proof" | "meme" | "hook_graphic" | "ai_image" | "ai_video"
 >;
 
 export function studioStatusClass(kind: "idle" | "loading" | "ready" | "error") {

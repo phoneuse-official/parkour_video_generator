@@ -3,6 +3,7 @@ import type { BrollMediaType, BrollSource } from "@/lib/types";
 export type StudioBrollCandidateType =
   | "proof"
   | "meme"
+  | "hook_graphic"
   | "ai_image"
   | "ai_video"
   | "web_screenshot"

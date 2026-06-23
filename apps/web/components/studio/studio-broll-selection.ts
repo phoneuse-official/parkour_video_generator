@@ -79,12 +79,19 @@ export function autoAttachDecision(slot: StudioVisualSlot, candidate: StudioBrol
       reason: candidate.status && candidate.status !== "ready" ? "not render-ready" : "source card only",
     };
   }
-  if (slot.timingHint === "meme" || slot.timingHint === "reaction") {
+  if (
+    slot.timingHint === "meme" ||
+    slot.timingHint === "reaction" ||
+    (slot.timingHint === "opening" && (candidate.type === "hook_graphic" || candidate.type === "meme"))
+  ) {
+    const minScore = slot.timingHint === "opening" ? Math.max(MIN_AUTO_ATTACH_SCORE, 88) : MIN_AUTO_ATTACH_SCORE;
     return {
-      eligible: score >= MIN_AUTO_ATTACH_SCORE,
+      eligible: score >= minScore,
       score,
       semanticHits,
-      reason: score >= MIN_AUTO_ATTACH_SCORE ? "reaction fit" : "score too low",
+      reason: score >= minScore
+        ? slot.timingHint === "opening" ? "hook fit" : "reaction fit"
+        : "score too low",
     };
   }
   if (semanticHits === 0) {

@@ -21,11 +21,73 @@ type UseStudioBrollOptions = {
   onSlotsPlanned: () => void;
 };
 
+function primaryCandidateMode(slot: StudioVisualSlot): StudioCandidateMode {
+  if (slot.preferredTypes[0] === "hook_graphic") return "hook_graphic";
+  if (slot.preferredTypes.includes("proof") || slot.preferredTypes.includes("web_screenshot")) return "proof";
+  return "meme";
+}
+
 type AttachBestResult = {
   slots: StudioVisualSlot[];
   pickedCount: number;
   missingCount: number;
 };
+
+async function fetchSlotCandidates(params: {
+  slot: StudioVisualSlot;
+  mode: StudioCandidateMode;
+  sourceUrl: string;
+}): Promise<StudioBrollCandidate[]> {
+  const response = await fetch("/api/studio/broll/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: params.mode,
+      query: params.slot.query,
+      sourceUrl: params.sourceUrl || params.slot.candidates.find((candidate) => candidate.sourceUrl)?.sourceUrl,
+    }),
+  });
+  const payload = await response.json().catch(() => ({})) as { candidates?: StudioBrollCandidate[]; error?: string };
+  if (!response.ok || !Array.isArray(payload.candidates)) {
+    throw new Error(payload.error ?? `Candidate search failed with HTTP ${response.status}.`);
+  }
+  return payload.candidates.map((candidate) => ({
+    ...candidate,
+    slotId: params.slot.id,
+  }));
+}
+
+async function hydrateMissingAutoAttachCandidates(
+  slots: StudioVisualSlot[],
+  sourceUrl: string,
+): Promise<StudioVisualSlot[]> {
+  const missing = slots.filter((slot) => !bestReadyCandidate(slot));
+  if (missing.length === 0) {
+    return slots;
+  }
+
+  const searches = await Promise.all(
+    missing.map(async (slot) => ({
+      slotId: slot.id,
+      candidates: await fetchSlotCandidates({
+        slot,
+        mode: primaryCandidateMode(slot),
+        sourceUrl,
+      }).catch(() => []),
+    })),
+  );
+  const bySlot = new Map(searches.map((result) => [result.slotId, result.candidates]));
+  return slots.map((slot) => {
+    const candidates = bySlot.get(slot.id);
+    if (!candidates || candidates.length === 0) {
+      return slot;
+    }
+    return {
+      ...slot,
+      candidates: mergeCandidates(slot.candidates, candidates),
+    };
+  });
+}
 
 function attachBestCandidates(slots: StudioVisualSlot[]): AttachBestResult {
   let pickedCount = 0;
@@ -99,7 +161,7 @@ export function useStudioBroll({
   const selectSlot = useCallback((slot: StudioVisualSlot) => {
     setActiveSlotId(slot.id);
     setCandidateQuery(slot.query);
-    setCandidateMode(slot.preferredTypes.includes("proof") ? "proof" : "meme");
+    setCandidateMode(primaryCandidateMode(slot));
   }, []);
 
   const planBrollSlots = useCallback(async (options: { autoAttachBest?: boolean } = {}) => {
@@ -133,14 +195,17 @@ export function useStudioBroll({
       if (!response.ok || !Array.isArray(payload.slots)) {
         throw new Error(payload.error ?? `B-roll planning failed with HTTP ${response.status}.`);
       }
-      const attachResult = autoAttachBest ? attachBestCandidates(payload.slots) : null;
+      const hydratedSlots = autoAttachBest
+        ? await hydrateMissingAutoAttachCandidates(payload.slots, sourceUrl.trim())
+        : payload.slots;
+      const attachResult = autoAttachBest ? attachBestCandidates(hydratedSlots) : null;
       const nextSlots = attachResult?.slots ?? payload.slots;
       const focusSlot = attachResult ? focusSlotAfterAttach(nextSlots) : nextSlots[0] ?? null;
       setVisualSlots(nextSlots);
       setPlannedScript(currentScript);
       setActiveSlotId(focusSlot?.id ?? null);
       setCandidateQuery(focusSlot?.query ?? "");
-      setCandidateMode(focusSlot?.preferredTypes.includes("proof") ? "proof" : "meme");
+      setCandidateMode(focusSlot ? primaryCandidateMode(focusSlot) : "proof");
       setBrollStatus({
         kind: attachResult && attachResult.missingCount > 0 ? "error" : "ready",
         message: attachResult
@@ -158,7 +223,7 @@ export function useStudioBroll({
     }
   }, [onSelectionChanged, onSlotsPlanned, script, sourceUrl]);
 
-  const autoPickBestCandidates = useCallback(() => {
+  const autoPickBestCandidates = useCallback(async () => {
     if (visualSlots.length === 0) {
       setBrollStatus({ kind: "error", message: "Plan B-roll slots before auto-attaching picks." });
       return;
@@ -170,14 +235,16 @@ export function useStudioBroll({
       });
       return;
     }
-    const { slots: nextSlots, pickedCount, missingCount } = attachBestCandidates(visualSlots);
+    setBrollStatus({ kind: "loading", message: "Searching gaps and auto-attaching the best B-roll picks..." });
+    const hydratedSlots = await hydrateMissingAutoAttachCandidates(visualSlots, sourceUrl.trim());
+    const { slots: nextSlots, pickedCount, missingCount } = attachBestCandidates(hydratedSlots);
 
     setVisualSlots(nextSlots);
     const focusSlot = focusSlotAfterAttach(nextSlots);
     if (focusSlot) {
       setActiveSlotId(focusSlot.id);
       setCandidateQuery(focusSlot.query);
-      setCandidateMode(focusSlot.preferredTypes.includes("proof") ? "proof" : "meme");
+      setCandidateMode(primaryCandidateMode(focusSlot));
     }
 
     if (pickedCount > 0) {
@@ -189,7 +256,7 @@ export function useStudioBroll({
         ? `Auto-attached ${pickedCount} B-roll pick${pickedCount === 1 ? "" : "s"}; ${missingCount} line${missingCount === 1 ? "" : "s"} still need a searchable candidate.`
         : `Auto-attached the best B-roll candidate for all ${pickedCount} visual slot${pickedCount === 1 ? "" : "s"}.`,
     });
-  }, [brollPlanStale, onSelectionChanged, visualSlots]);
+  }, [brollPlanStale, onSelectionChanged, sourceUrl, visualSlots]);
 
   const searchCandidatesForSlot = useCallback(
     async (slot: StudioVisualSlot | null = activeSlot, mode = candidateMode, query = candidateQuery) => {
@@ -263,7 +330,7 @@ export function useStudioBroll({
       if (nextMissingSlot) {
         setActiveSlotId(nextMissingSlot.id);
         setCandidateQuery(nextMissingSlot.query);
-        setCandidateMode(nextMissingSlot.preferredTypes.includes("proof") ? "proof" : "meme");
+        setCandidateMode(primaryCandidateMode(nextMissingSlot));
         setBrollStatus({
           kind: "ready",
           message: `Attached line ${attachedLineNumber}. Next: line ${nextMissingSlot.lineNumber} still needs B-roll.`,

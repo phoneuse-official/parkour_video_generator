@@ -102,7 +102,7 @@ describe("Studio B-roll workflow APIs", () => {
       }>;
     };
     assert.equal(payload.slots?.length, 1);
-    assert.ok(payload.slots?.[0]?.selectedCandidateId);
+    assert.equal(payload.slots?.[0]?.selectedCandidateId, undefined);
     assert.ok(
       payload.slots?.[0]?.candidates.some(
         (candidate) =>
@@ -293,6 +293,88 @@ describe("Studio B-roll workflow APIs", () => {
     };
 
     assert.equal(bestReadyCandidate({ ...slot, candidates: [weak, strong] })?.id, "strong");
+  });
+
+  it("plans opening hooks with hook graphic as the first B-roll mode", async () => {
+    const { planStudioVisualSlots } = await import("../lib/studioBroll");
+    const slots = planStudioVisualSlots("Stewie: AI apps are using tricks to make you keep scrolling.");
+
+    assert.equal(slots[0]?.timingHint, "opening");
+    assert.equal(slots[0]?.preferredTypes[0], "hook_graphic");
+    assert.ok(slots[0]?.preferredTypes.includes("meme"));
+  });
+
+  it("prefills hook graphic searches with fast local speed memes", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "hook_graphic",
+      query: "company spent 500 million on AI fast reaction",
+      fastPrefill: true,
+    });
+
+    assert.ok(candidates.length > 0);
+    assert.ok(candidates.every((candidate) => candidate.type === "meme"));
+    assert.ok(candidates.every((candidate) => candidate.provider === "manual"));
+  });
+
+  it("does not auto-prefill local memes marked unsafe for automatic use", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "meme",
+      query: "engineer money salary reaction",
+      fastPrefill: true,
+    });
+
+    assert.ok(candidates.length > 0);
+    assert.equal(
+      candidates.some((candidate) => /spinning coin|brain mri|frontal lobe/i.test(candidate.title)),
+      false,
+    );
+  });
+
+  it("ranks money-related local memes above generic speed reactions for salary hooks", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "hook_graphic",
+      query: "A company just spent 500 million dollars on AI in one month",
+      fastPrefill: true,
+    });
+
+    assert.match(candidates[0]?.title ?? "", /money|wallet|rain|cash/i);
+    assert.equal(
+      candidates.slice(0, 2).some((candidate) => /doomscroll/i.test(candidate.title)),
+      false,
+    );
+  });
+
+  it("auto-attaches high-scoring hook graphics and speed memes for opening slots", async () => {
+    const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-opening",
+      lineNumber: 1,
+      speaker: "stewie",
+      scriptText: "A company just spent 500 million on AI in one month.",
+      intent: "Open with a high-retention hook visual.",
+      timingHint: "opening",
+      preferredTypes: ["hook_graphic", "meme", "proof"],
+      query: "company spent 500 million AI one month",
+      confirmed: false,
+      candidates: [],
+    };
+    const speedMeme: StudioBrollCandidate = {
+      id: "speed-meme",
+      type: "meme",
+      title: "Fast typing panic reaction",
+      url: "/assets/reactions/viral-typing-panic.svg",
+      relevanceScore: 82,
+      memeScore: 90,
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [speedMeme] })?.id, "speed-meme");
   });
 
   it("rejects unsupported candidate search modes", async () => {

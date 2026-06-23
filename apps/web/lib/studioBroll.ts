@@ -25,7 +25,7 @@ import type {
   StudioVisualSlot,
 } from "@/lib/studioBrollTypes";
 
-type CandidateSearchMode = "proof" | "meme" | "ai_image" | "ai_video";
+type CandidateSearchMode = "proof" | "meme" | "hook_graphic" | "ai_image" | "ai_video";
 type CandidateSearchOptions = {
   fastPrefill?: boolean;
 };
@@ -104,7 +104,11 @@ function timingHint(text: string, index: number): StudioVisualSlot["timingHint"]
 }
 
 function preferredTypesForHint(hint: StudioVisualSlot["timingHint"], text: string): StudioBrollCandidateType[] {
-  if (hint === "opening") return ["proof", "web_screenshot", "meme", "ai_image"];
+  if (hint === "opening") {
+    return /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|\$|percent|%)\b/i.test(text)
+      ? ["proof", "hook_graphic", "meme", "ai_image"]
+      : ["hook_graphic", "proof", "meme", "ai_image"];
+  }
   if (hint === "proof") return ["proof", "web_screenshot", "uploaded", "ai_image"];
   if (hint === "meme" || hint === "reaction") return ["meme", "ai_image"];
   if (hint === "cta") return ["meme", "proof", "ai_image"];
@@ -155,6 +159,7 @@ function normalizePreferredTypes(value: unknown, fallback: StudioBrollCandidateT
   const allowed = new Set<LlmPreferredType>([
     "proof",
     "meme",
+    "hook_graphic",
     "ai_image",
     "ai_video",
     "web_screenshot",
@@ -213,11 +218,12 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
     "Plan concrete B-roll for each spoken line. The video already has captions, so do not plan text cards as the main visual.",
     "Prefer proof/screenshots for concrete claims, real tools, URLs, repos, job boards, posts, products, or source evidence.",
     "Prefer meme/reaction clips for Peter disbelief, panic, confusion, or punchline beats.",
+    "For opening hooks, prefer hook_graphic when the line needs a thumbnail-style human/portrait plus large claim text, or meme when a speed reaction is stronger.",
     "Prefer AI image/video only when no real proof or meme source would be more credible.",
     "Keep every query visual and searchable. Include named tools, platforms, companies, or objects when present.",
     "Return JSON only with key slots. Each slot must include lineNumber, intent, timingHint, preferredTypes, query.",
     "timingHint must be one of: opening, proof, meme, explain, reaction, cta.",
-    "preferredTypes items must be from: proof, web_screenshot, uploaded, meme, ai_image, ai_video.",
+    "preferredTypes items must be from: proof, web_screenshot, uploaded, meme, hook_graphic, ai_image, ai_video.",
     "Script lines:",
     JSON.stringify(
       ruleSlots.map((slot) => ({
@@ -304,7 +310,7 @@ function mediaTypeFromMime(mimeType: string): BrollMediaType {
 }
 
 function candidateStatusCard(params: {
-  mode: "ai_image" | "ai_video";
+  mode: "ai_image" | "ai_video" | "hook_graphic";
   query: string;
   title: string;
   lines: string[];
@@ -317,13 +323,13 @@ function candidateStatusCard(params: {
     title: params.title,
     url: `card://${Buffer.from(JSON.stringify({
       kind: "playbook_card",
-      eyebrow: params.mode === "ai_image" ? "AI IMAGE" : "AI VIDEO",
+      eyebrow: params.mode === "ai_video" ? "AI VIDEO" : params.mode === "hook_graphic" ? "HOOK" : "AI IMAGE",
       title: params.title,
       lines: params.lines.map((line) => compact(line, 64)),
     }), "utf8").toString("base64url")}`,
     relevanceScore: 35,
     aiGenerated: true,
-    provider: params.mode === "ai_image" ? "openai" : "gemini",
+    provider: params.mode === "ai_video" ? "gemini" : "openai",
     mediaType: "image",
     status: params.status,
     note: params.note,
@@ -485,19 +491,84 @@ type LocalReactionManifest = {
     tags?: string[];
     source?: string;
     sourceUrl?: string;
+    priority?: number;
+    autoUse?: boolean;
   }>;
 };
 
-async function localMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
+const MEME_STOP_WORDS = new Set([
+  "fast",
+  "meme",
+  "reaction",
+  "speed",
+  "viral",
+]);
+
+function memeQueryTerms(query: string): string[] {
+  const normalized = query.toLowerCase();
+  const terms = normalized
+    .split(/[^a-z0-9$%]+/)
+    .filter((term) => term.length >= 3 && !MEME_STOP_WORDS.has(term));
+
+  const hasMoneyIntent = /\b(\$|dollar|dollars|money|cash|salary|salaries|pay|paid|payout|compensation|bonus|offer|million|thousand|hundreds)\b/i.test(query);
+  const hasDataIntent = /\b(percent|%|data|chart|graph|down|up|hiring|jobs|revenue|growth|gap)\b/i.test(query);
+  const hasCodeIntent = /\b(panic|crash|error|debug|coding|leetcode|keyboard|typing|deadline)\b/i.test(query);
+
+  if (hasMoneyIntent) {
+    terms.push("money", "cash", "salary", "pay", "paid", "dollar");
+  }
+  if (hasDataIntent) {
+    terms.push("data", "chart", "percent", "graph");
+  }
+  if (!hasMoneyIntent && !hasDataIntent && /\b(wait|what|confused|huh|both|same|question)\b/i.test(query)) {
+    terms.push("confused", "what", "question");
+  }
+  if (hasCodeIntent) {
+    terms.push("panic", "coding", "typing", "keyboard");
+  }
+  if (/\b(proof|receipt|source|evidence|official|report|leak|exposed)\b/i.test(query)) {
+    terms.push("proof", "receipt", "source", "evidence");
+  }
+
+  return Array.from(new Set(terms));
+}
+
+function scoreLocalMemeCandidate(params: {
+  query: string;
+  title: string;
+  category: string;
+  tags: string[];
+  source?: string;
+  priority?: number;
+  autoUse?: boolean;
+}): number {
+  const terms = memeQueryTerms(params.query);
+  const haystack = `${params.title} ${params.category} ${params.tags.join(" ")} ${params.source ?? ""}`.toLowerCase();
+  const directHits = terms.filter((term) => haystack.includes(term)).length;
+  const priorityBoost = typeof params.priority === "number"
+    ? Math.max(0, Math.min(12, Math.round((params.priority - 80) / 2)))
+    : 0;
+  const projectBoost = /\bproject-owned\b/i.test(params.source ?? "") ? 4 : 0;
+  const base = params.autoUse === false ? 24 : 44;
+  const score = base + priorityBoost + projectBoost + directHits * 14;
+  return Math.max(12, Math.min(95, score));
+}
+
+async function localMemeCandidates(
+  query: string,
+  options: { autoOnly?: boolean } = {},
+): Promise<StudioBrollCandidate[]> {
   let manifest: LocalReactionManifest = {};
   try {
     manifest = JSON.parse(await readFile(REACTION_MANIFEST_PATH, "utf8")) as LocalReactionManifest;
   } catch {
     return [];
   }
-  const terms = query.toLowerCase().split(/[^a-z0-9]+/).filter((term) => term.length >= 3);
   const candidates: StudioBrollCandidate[] = [];
   for (const [index, asset] of (manifest.assets ?? []).entries()) {
+    if (options.autoOnly && asset.autoUse === false) {
+      continue;
+    }
     const file = asset.file?.replace(/^\/+/, "").replace(/^assets\/reactions\//, "").replace(/^reactions\//, "");
     if (!file || file.includes("..") || path.isAbsolute(file)) {
       continue;
@@ -505,8 +576,18 @@ async function localMemeCandidates(query: string): Promise<StudioBrollCandidate[
     if (!(await access(path.join(REACTION_ASSET_DIR, file)).then(() => true).catch(() => false))) {
       continue;
     }
-    const haystack = `${asset.title ?? ""} ${asset.category ?? ""} ${(asset.tags ?? []).join(" ")}`.toLowerCase();
-    const score = terms.reduce((sum, term) => sum + (haystack.includes(term) ? 12 : 0), 55 + (asset.category ? 8 : 0));
+    const tags = asset.tags ?? [];
+    const category = asset.category ?? "";
+    const title = asset.title ?? category ?? "Local meme";
+    const score = scoreLocalMemeCandidate({
+      query,
+      title,
+      category,
+      tags,
+      source: asset.source,
+      priority: asset.priority,
+      autoUse: asset.autoUse,
+    });
     const mediaType: BrollMediaType = file.toLowerCase().endsWith(".gif")
       ? "gif"
       : file.toLowerCase().endsWith(".mp4")
@@ -515,7 +596,7 @@ async function localMemeCandidates(query: string): Promise<StudioBrollCandidate[
     candidates.push({
       id: `local-meme-${index}-${hashValue(file).slice(0, 8)}`,
       type: "meme",
-      title: asset.title ?? asset.category ?? "Local meme",
+      title,
       url: `/assets/reactions/${file}`,
       thumbnailUrl: `/assets/reactions/${file}`,
       sourceUrl: asset.sourceUrl,
@@ -524,6 +605,7 @@ async function localMemeCandidates(query: string): Promise<StudioBrollCandidate[
       aiGenerated: false,
       provider: "manual",
       mediaType,
+      evidenceText: `${category} ${tags.join(" ")}`.trim(),
       attributionSource: asset.source,
     });
   }
@@ -566,7 +648,7 @@ async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate
 
 async function searchMemeCandidates(query: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
   if (options.fastPrefill) {
-    return localMemeCandidates(query);
+    return localMemeCandidates(query, { autoOnly: true });
   }
 
   const [local, remote] = await Promise.all([
@@ -581,6 +663,17 @@ async function searchMemeCandidates(query: string, options: CandidateSearchOptio
   }).slice(0, 10);
 }
 
+function hookGraphicPrompt(query: string): string {
+  return [
+    "Create a high-retention YouTube-short hook B-roll still for a vertical commentary video.",
+    "Style: dramatic editorial thumbnail, one expressive human portrait or hand/object focal point, huge clean headline typography, bold number if present, cinematic lighting, sharp contrast.",
+    "Composition: 9:16 mobile-first, readable at phone size, subject on one side and large stacked text on the other, similar to viral AI/business explainer thumbnails.",
+    "The graphic should look like a custom news/evidence hook, not a generic stock photo.",
+    "Avoid copyrighted characters, real person likenesses, and exact brand logos unless the prompt only asks for generic company context.",
+    `Hook line to visualize: ${compact(query, 220)}`,
+  ].join(" ");
+}
+
 function aiBrollPrompt(query: string, media: "image" | "video"): string {
   const medium = media === "image" ? "single still frame" : "short vertical video clip";
   return [
@@ -592,10 +685,18 @@ function aiBrollPrompt(query: string, media: "image" | "video"): string {
   ].join(" ");
 }
 
-async function searchAiImageCandidates(query: string): Promise<StudioBrollCandidate[]> {
+async function generateOpenAiImageCandidate(params: {
+  query: string;
+  prompt: string;
+  idPrefix: string;
+  titlePrefix: string;
+  type: Extract<StudioBrollCandidateType, "ai_image" | "hook_graphic">;
+  note: string;
+  relevanceScore: number;
+}): Promise<StudioBrollCandidate[]> {
   try {
-    const bytes = await generateImageWithOpenAI(aiBrollPrompt(query, "image"));
-    const filename = `ai-image-${hashValue(query).slice(0, 12)}.png`;
+    const bytes = await generateImageWithOpenAI(params.prompt);
+    const filename = `${params.idPrefix}-${hashValue(params.query).slice(0, 12)}.png`;
     await cacheToDisk({
       bytes,
       dir: GENERATED_BROLL_DIR,
@@ -609,29 +710,69 @@ async function searchAiImageCandidates(query: string): Promise<StudioBrollCandid
     }
     const url = generatedAssetUrl("broll", filename);
     return [{
-      id: `ai-image-${hashValue(`${query}:${filename}`).slice(0, 10)}`,
-      type: "ai_image",
-      title: `OpenAI image: ${compact(query, 54)}`,
+      id: `${params.idPrefix}-${hashValue(`${params.query}:${filename}`).slice(0, 10)}`,
+      type: params.type,
+      title: `${params.titlePrefix}: ${compact(params.query, 54)}`,
       url,
       thumbnailUrl: url,
-      relevanceScore: 88,
+      relevanceScore: params.relevanceScore,
       aiGenerated: true,
       provider: "openai",
       mediaType: "image",
       status: "ready",
-      note: "Generated with the configured OpenAI image model.",
+      note: params.note,
     }];
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return candidateStatusCard({
-      mode: "ai_image",
-      query,
-      title: "OpenAI image unavailable",
-      lines: ["Check OPENAI_API_KEY and image model access.", query],
+      mode: params.type,
+      query: params.query,
+      title: params.type === "hook_graphic" ? "Hook graphic unavailable" : "OpenAI image unavailable",
+      lines: ["Check OPENAI_API_KEY and image model access.", params.query],
       status: "provider_required",
       note: detail,
     });
   }
+}
+
+async function searchAiImageCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  return generateOpenAiImageCandidate({
+    query,
+    prompt: aiBrollPrompt(query, "image"),
+    idPrefix: "ai-image",
+    titlePrefix: "OpenAI image",
+    type: "ai_image",
+    note: "Generated with the configured OpenAI image model.",
+    relevanceScore: 88,
+  });
+}
+
+async function searchHookGraphicCandidates(query: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
+  const speedMemeQuery = `${query} fast reaction speed meme`;
+  if (options.fastPrefill) {
+    return (await localMemeCandidates(speedMemeQuery, { autoOnly: true })).slice(0, 4);
+  }
+
+  const [hookGraphic, speedMemes] = await Promise.all([
+    generateOpenAiImageCandidate({
+      query,
+      prompt: hookGraphicPrompt(query),
+      idPrefix: "hook-graphic",
+      titlePrefix: "Hook graphic",
+      type: "hook_graphic",
+      note: "Generated as a portrait-plus-headline hook graphic for the opening beat.",
+      relevanceScore: 91,
+    }),
+    searchMemeCandidates(speedMemeQuery).catch(() => []),
+  ]);
+
+  const renderableHook = hookGraphic.filter((candidate) => candidate.status === "ready");
+  const statusCards = hookGraphic.filter((candidate) => candidate.status && candidate.status !== "ready");
+  return [
+    ...renderableHook,
+    ...speedMemes.slice(0, 6),
+    ...statusCards,
+  ].slice(0, 8);
 }
 
 type ProjectXAssetResponse = {
@@ -761,6 +902,9 @@ export async function searchStudioBrollCandidates(params: {
   }
   if (params.mode === "meme") {
     return searchMemeCandidates(query, { fastPrefill: params.fastPrefill });
+  }
+  if (params.mode === "hook_graphic") {
+    return searchHookGraphicCandidates(query, { fastPrefill: params.fastPrefill });
   }
   if (params.mode === "ai_image") {
     return searchAiImageCandidates(query);

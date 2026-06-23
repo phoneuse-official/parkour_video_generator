@@ -36,6 +36,7 @@ function statusClass(kind: BrollWorkbenchStatus["kind"]) {
 }
 
 function modeLabel(mode: StudioCandidateMode) {
+  if (mode === "hook_graphic") return "hook graphic";
   if (mode === "ai_image") return "AI image";
   if (mode === "ai_video") return "AI video";
   return mode;
@@ -266,7 +267,7 @@ export function BrollWorkbench({
               <p className="mt-1 font-medium">{activeSlot.scriptText}</p>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {(["proof", "meme", "ai_image", "ai_video"] as const).map((mode) => (
+              {(["proof", "meme", "hook_graphic", "ai_image", "ai_video"] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
