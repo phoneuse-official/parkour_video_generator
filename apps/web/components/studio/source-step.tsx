@@ -2,7 +2,7 @@
 
 import { Check, Sparkles } from "lucide-react";
 import type { CompanyConfig, CompanyId } from "@/config/brand";
-import type { HandoffStatus, SourceUrlStatus, StudioStep } from "./types";
+import { studioStatusClass, type HandoffStatus, type SourceUrlStatus, type StudioStep } from "./types";
 
 type SourceStepProps = {
   activeCompany: CompanyConfig;
@@ -20,12 +20,6 @@ type SourceStepProps = {
   onSetSourceUrlStatus: (status: SourceUrlStatus) => void;
   onSetStep: (step: StudioStep) => void;
 };
-
-function statusClass(kind: HandoffStatus["kind"] | SourceUrlStatus["kind"]) {
-  if (kind === "error") return "border-red-500/30 bg-red-500/10 text-red-300";
-  if (kind === "loading") return "border-yellow-500/30 bg-yellow-500/10 text-yellow-200";
-  return "border-blue-500/30 bg-blue-500/10 text-blue-300";
-}
 
 export function StudioSourceStep({
   activeCompany,
@@ -58,7 +52,7 @@ export function StudioSourceStep({
           </div>
         </div>
         {handoffStatus.kind !== "idle" && (
-          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(handoffStatus.kind)}`}>
+          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${studioStatusClass(handoffStatus.kind)}`}>
             {handoffStatus.message}
           </p>
         )}

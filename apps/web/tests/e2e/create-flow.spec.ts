@@ -28,6 +28,24 @@ test("create can prefill from an idea", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: /Idea/i })).toHaveValue("AI interview panic");
 });
 
+test("create sends pasted scripts directly to Studio script editing", async ({ page }) => {
+  const pastedScript = [
+    "Stewie: This handoff needs to land on the editable script.",
+    "Peter: Wait, not hidden back on the source checkpoint?",
+    "Stewie: Correct. The next action should be B-roll planning.",
+  ].join("\n");
+
+  await page.goto("/create");
+  await page.getByRole("radio", { name: /Paste script/i }).check();
+  await page.getByRole("textbox", { name: /Script/i }).fill(pastedScript);
+  await page.getByRole("button", { name: /Send to Studio/i }).click();
+
+  await expect(page).toHaveURL(/\/studio/);
+  await expect(page.getByText(/Loaded pasted script from Create/i)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(pastedScript);
+  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
+});
+
 test("create goes straight to variant generation without draft creation", async ({ page }) => {
   await page.goto("/create?mode=script");
   await page.getByRole("textbox", { name: /URL/i }).fill(`https://example.com/test-${Date.now()}`);

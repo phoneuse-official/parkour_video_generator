@@ -4,7 +4,7 @@ import { Check, Sparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { BrollWorkbench } from "./broll-workbench";
 import { canBuildStudioQualityPreviews, studioBrollReadiness } from "./studio-utils";
-import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
+import { studioStatusClass, type BrollWorkbenchStatus, type HandoffStatus, type StudioCandidateMode } from "./types";
 
 type ScriptStepProps = {
   activeSlot: StudioVisualSlot | null;
@@ -14,6 +14,7 @@ type ScriptStepProps = {
   candidateQuery: string;
   confirmedSlotCount: number;
   brollPlanStale: boolean;
+  handoffStatus: HandoffStatus;
   script: string;
   visualSlots: StudioVisualSlot[];
   onAutoPickBestCandidates: () => void;
@@ -39,6 +40,7 @@ export function StudioScriptStep({
   candidateQuery,
   confirmedSlotCount,
   brollPlanStale,
+  handoffStatus,
   script,
   visualSlots,
   onAutoPickBestCandidates,
@@ -69,6 +71,11 @@ export function StudioScriptStep({
     <>
       <section className="grid gap-4">
         <div className="rounded-lg border border-border bg-card p-5">
+          {handoffStatus.kind !== "idle" && (
+            <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${studioStatusClass(handoffStatus.kind)}`}>
+              {handoffStatus.message}
+            </p>
+          )}
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
             <div>
               <div className="mb-2 flex items-center justify-between gap-3">

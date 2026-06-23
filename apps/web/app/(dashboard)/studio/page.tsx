@@ -316,6 +316,7 @@ export default function StudioPage() {
     if (handoff.sourceKind === "manual_script") {
       setScript(baseText);
       setAlternateScript(baseText);
+      setStudioStep("script");
       setHandoffStatus({
         kind: "ready",
         message: `Loaded pasted script from Create: ${handoff.title}`,
@@ -331,6 +332,7 @@ export default function StudioPage() {
     if (!handoff.autoBuild) {
       setScript(baseText);
       setAlternateScript(baseText);
+      setStudioStep("script");
       setHandoffStatus({
         kind: "ready",
         message: `Loaded from Create: ${handoff.title}`,
@@ -506,6 +508,7 @@ export default function StudioPage() {
             candidateQuery={candidateQuery}
             confirmedSlotCount={confirmedSlotCount}
             brollPlanStale={brollPlanStale}
+            handoffStatus={handoffStatus}
             script={script}
             visualSlots={visualSlots}
             onAutoPickBestCandidates={autoPickBestCandidates}
