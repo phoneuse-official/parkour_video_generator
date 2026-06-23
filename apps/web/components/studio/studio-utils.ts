@@ -413,6 +413,28 @@ export function selectedBrollPayload(slots: StudioVisualSlot[]) {
     .filter((item): item is NonNullable<typeof item> => item !== null);
 }
 
+export function studioRenderErrorMessage(rawMessage: string): string {
+  const message = rawMessage.trim() || "Render failed.";
+  const lower = message.toLowerCase();
+  const lineMatch = /audio\s+·\s+line\s+(\d+)/i.exec(message) ?? /audio[^\d]+line\s+(\d+)/i.exec(message);
+  if (
+    lower.includes("render media preflight failed") &&
+    lower.includes("audio") &&
+    (lower.includes("no seekable duration") || lower.includes("cannot be decoded"))
+  ) {
+    const line = lineMatch?.[1] ? ` on line ${lineMatch[1]}` : "";
+    return `The generated voice audio${line} is not seekable, so Remotion cannot scrub or render it. Regenerate the preview to create fresh audio, then click Create MP4 again.`;
+  }
+  if (
+    lower.includes("render media preflight failed") &&
+    lower.includes("broll") &&
+    lower.includes("cannot be decoded")
+  ) {
+    return `${message} Pick another B-roll candidate or re-run Auto attach best before creating the MP4 again.`;
+  }
+  return message;
+}
+
 export function markFailedBrollCandidatesFromPreflight(
   slots: StudioVisualSlot[],
   issues: StudioBrollPreflightIssue[],

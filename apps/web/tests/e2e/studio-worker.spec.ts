@@ -267,6 +267,125 @@ test("studio marks selected B-roll failed when media preflight rejects it", asyn
   await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
 });
 
+test("studio explains unseekable audio render failures with a recovery action", async ({ page }) => {
+  const mockGenerateResponse = {
+    fps: 30,
+    companyId: "interviewcoder",
+    companyAssetFolder: "interviewcoder",
+    background: {
+      path: "/backgrounds/default.mp4",
+      label: "Default",
+    },
+    segments: [
+      {
+        id: "seg-000",
+        lineNumber: 2,
+        text: "The generated audio will fail render preflight.",
+        speaker: "stewie",
+        speakerSource: "manual",
+        highlightPhrases: [],
+        highlightSource: "none",
+        audioUrl: "/generated/audio/bad-line-2.mp3",
+        durationSec: 1,
+        broll: null,
+        words: [{ text: "audio", start: 0, end: 1 }],
+      },
+    ],
+    qualityReport: {
+      brollSkipped: [],
+      ttsNormalizations: [],
+      captionWarnings: [],
+    },
+  };
+
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "This line has confirmed proof.",
+            intent: "Show proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "confirmed proof",
+            selectedCandidateId: "confirmed-proof",
+            confirmed: true,
+            candidates: [
+              {
+                id: "confirmed-proof",
+                type: "proof",
+                title: "Confirmed proof visual",
+                url: "/generated/broll/confirmed-proof.png",
+                sourceUrl: "https://example.com/confirmed-proof",
+                evidenceText: "This line has confirmed proof.",
+                relevanceScore: 96,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/confirmed-proof.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+  await page.route("**/api/studio/broll/preflight", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, checked: 1, issues: [] }),
+    });
+  });
+  await page.route("**/api/generate", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: `event: done\ndata: ${JSON.stringify(mockGenerateResponse)}\n\n`,
+    });
+  });
+  await page.route("**/api/render", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: [
+        "event: progress",
+        "data: {\"progress\":0.05,\"stage\":\"checking media\"}",
+        "",
+        "event: error",
+        "data: {\"message\":\"Render media preflight failed: audio · line 2 · audio asset cannot be decoded or has no seekable duration.\"}",
+        "",
+        "",
+      ].join("\n"),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await page.getByRole("button", { name: /Build quality previews/i }).last().click();
+
+  await expect(page.getByRole("button", { name: /^Create MP4$/ }).first()).toBeEnabled();
+  await page.getByRole("button", { name: /^Create MP4$/ }).first().click();
+
+  await expect(page.getByText(/voice audio on line 2 is not seekable/i)).toBeVisible();
+  await expect(page.getByText(/Regenerate the preview to create fresh audio/i)).toBeVisible();
+});
+
 test("studio lets operators detach an attached B-roll pick", async ({ page }) => {
   await page.route("**/api/studio/broll/plan", async (route) => {
     await route.fulfill({

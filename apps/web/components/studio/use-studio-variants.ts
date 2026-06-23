@@ -27,6 +27,7 @@ import {
   selectedBrollPayload,
   clearVariantRemixErrorState,
   setVariantRemixErrorState,
+  studioRenderErrorMessage,
   type StudioBrollPreflightIssue,
   studioPreviewBrollError,
   updateVariantCardAtIndex,
@@ -335,7 +336,7 @@ export function useStudioVariants({
         } catch (error) {
           terminal = {
             kind: "error",
-            message: error instanceof Error ? error.message : String(error),
+            message: studioRenderErrorMessage(error instanceof Error ? error.message : String(error)),
           };
         }
 
@@ -345,7 +346,7 @@ export function useStudioVariants({
           ),
         );
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = studioRenderErrorMessage(error instanceof Error ? error.message : String(error));
         setVariantCards((current) =>
           current.map((card) =>
             card.variant.id === variantId

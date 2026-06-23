@@ -771,4 +771,15 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(metadata.analysisMode, "fast");
     assert.equal(metadata.reuseExistingRender, true);
   });
+
+  it("turns unseekable audio render failures into Studio recovery guidance", async () => {
+    const { studioRenderErrorMessage } = await import("../components/studio/studio-utils");
+    const message = studioRenderErrorMessage(
+      "Render media preflight failed: audio · line 2 · audio asset cannot be decoded or has no seekable duration.",
+    );
+
+    assert.match(message, /voice audio on line 2 is not seekable/i);
+    assert.match(message, /Regenerate the preview/i);
+    assert.match(message, /Create MP4 again/i);
+  });
 });
