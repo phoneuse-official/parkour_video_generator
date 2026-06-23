@@ -111,6 +111,9 @@ export function ProductionControls({
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
   const busyReason = loading ? "A Production request is already running." : null;
+  const renderControlDisabledReason = usingLegacyRunner
+    ? "Pause and resume render require the sqlite production worker runtime."
+    : busyReason;
   const startDisabledReason = productionWorkerMissing
     ? "Start a production worker before starting Daily100."
     : busyReason;
@@ -248,8 +251,8 @@ export function ProductionControls({
             <button
               type="button"
               onClick={onPauseRender}
-              disabled={loading}
-              title={busyReason ?? undefined}
+              disabled={Boolean(renderControlDisabledReason)}
+              title={renderControlDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Pause className="h-4 w-4" />
@@ -260,8 +263,8 @@ export function ProductionControls({
             <button
               type="button"
               onClick={onResumeRender}
-              disabled={loading}
-              title={busyReason ?? undefined}
+              disabled={Boolean(renderControlDisabledReason)}
+              title={renderControlDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <StepForward className="h-4 w-4" />

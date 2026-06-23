@@ -157,3 +157,51 @@ test("production console explains legacy fallback runner without blocking start"
   await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Start production worker" })).toHaveCount(0);
 });
+
+test("production console disables render pause in legacy fallback mode", async ({ page }) => {
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ count: 0, runtime: "json-fallback", workers: [] }),
+    });
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        job: {
+          id: "legacy-running",
+          status: "running",
+          targetVideos: 100,
+          batchSize: 5,
+          maxBatches: 28,
+          productionMode: "fast",
+          renderQuality: "draft",
+          scanFirst: true,
+          producedCount: 0,
+          readyToPostCount: 0,
+          currentBatch: 1,
+          queueDepths: {
+            source: 1,
+            script: 0,
+            prepare: 0,
+            render: 0,
+            upload: 0,
+          },
+          renderPaused: false,
+          recentEvents: [],
+          lastMessage: "Legacy runner is active.",
+        },
+      }),
+    });
+  });
+
+  await page.goto("/production");
+  await expect(page.getByText("Legacy Daily100 runner active")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause render" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pause render" })).toHaveAttribute(
+    "title",
+    "Pause and resume render require the sqlite production worker runtime.",
+  );
+  await expect(page.getByRole("button", { name: "Stop" })).toBeEnabled();
+});
