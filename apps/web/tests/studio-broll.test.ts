@@ -111,6 +111,14 @@ describe("Studio B-roll workflow APIs", () => {
           candidate.sourceUrl === "https://github.com/example/repo",
       ),
     );
+    assert.ok(
+      payload.slots?.[0]?.candidates.some(
+        (candidate) =>
+          candidate.type === "proof" &&
+          /Evidence graphic/i.test(candidate.title) &&
+          candidate.sourceUrl === "https://github.com/example/repo",
+      ),
+    );
   });
 
   it("keeps first-pass B-roll prefill bounded to fast local candidates", async () => {
@@ -127,10 +135,14 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.deepEqual(proofWithoutSource, []);
-    assert.equal(proofWithSource.length, 1);
-    assert.equal(proofWithSource[0]?.title, "Original source link");
-    assert.match(proofWithSource[0]?.url ?? "", /^card:\/\//);
+    assert.equal(proofWithoutSource.length, 1);
+    assert.match(proofWithoutSource[0]?.title ?? "", /Evidence graphic/i);
+    assert.match(proofWithoutSource[0]?.url ?? "", /^\/generated\/broll\/evidence-/);
+    assert.equal(proofWithSource.length, 2);
+    assert.match(proofWithSource[0]?.title ?? "", /Evidence graphic/i);
+    assert.match(proofWithSource[0]?.url ?? "", /^\/generated\/broll\/evidence-/);
+    assert.equal(proofWithSource[1]?.title, "Original source link");
+    assert.match(proofWithSource[1]?.url ?? "", /^card:\/\//);
   });
 
   it("scores proof candidates by semantic overlap instead of generic image availability", async () => {
@@ -194,6 +206,33 @@ describe("Studio B-roll workflow APIs", () => {
 
     assert.equal(canAutoAttach(slot, genericMeme), false);
     assert.equal(bestReadyCandidate({ ...slot, candidates: [genericMeme, relevantProof] })?.id, "relevant-proof");
+  });
+
+  it("auto-attaches local evidence graphics when proof search has no remote screenshot", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-proof-fallback",
+      lineNumber: 3,
+      speaker: "stewie",
+      scriptText: "The official compensation report shows senior AI engineers making 60 percent more.",
+      intent: "Show concrete proof.",
+      timingHint: "proof",
+      preferredTypes: ["proof", "web_screenshot"],
+      query: "official compensation report senior AI engineers 60 percent more",
+      confirmed: false,
+      candidates: [],
+    };
+    const candidates = await searchStudioBrollCandidates({
+      mode: "proof",
+      query: slot.query,
+      sourceUrl: "https://example.com/official-compensation-report",
+      fastPrefill: true,
+    });
+    const best = bestReadyCandidate({ ...slot, candidates });
+
+    assert.match(best?.title ?? "", /Evidence graphic/i);
+    assert.match(best?.url ?? "", /^\/generated\/broll\/evidence-/);
   });
 
   it("does not auto-attach placeholder, failed, or unrelated proof candidates", async () => {
