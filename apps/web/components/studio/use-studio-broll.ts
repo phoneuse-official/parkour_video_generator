@@ -109,6 +109,13 @@ export function useStudioBroll({
       setBrollStatus({ kind: "error", message: "Plan B-roll slots before auto-attaching picks." });
       return;
     }
+    if (brollPlanStale) {
+      setBrollStatus({
+        kind: "error",
+        message: "Re-plan B-roll after script edits before auto-attaching picks.",
+      });
+      return;
+    }
     let pickedCount = 0;
     let missingCount = 0;
     const nextSlots = visualSlots.map((slot) => {
@@ -145,7 +152,7 @@ export function useStudioBroll({
         ? `Auto-attached ${pickedCount} B-roll pick${pickedCount === 1 ? "" : "s"}; ${missingCount} line${missingCount === 1 ? "" : "s"} still need a searchable candidate.`
         : `Auto-attached the best B-roll candidate for all ${pickedCount} visual slot${pickedCount === 1 ? "" : "s"}.`,
     });
-  }, [onSelectionChanged, visualSlots]);
+  }, [brollPlanStale, onSelectionChanged, visualSlots]);
 
   const searchCandidatesForSlot = useCallback(
     async (slot: StudioVisualSlot | null = activeSlot, mode = candidateMode, query = candidateQuery) => {

@@ -65,6 +65,8 @@ export function StudioScriptStep({
   const readiness = studioBrollReadiness({ visualSlots, brollPlanStale });
   const autoAttachDisabledReason = visualSlots.length === 0
     ? "Plan B-roll slots before auto-attaching picks."
+    : brollPlanStale
+      ? "Re-plan B-roll after script edits before auto-attaching picks."
     : null;
   const buildDisabledReason = canBuildQualityPreviews
     ? null
@@ -138,7 +140,7 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onAutoPickBestCandidates}
-              disabled={visualSlots.length === 0}
+              disabled={Boolean(autoAttachDisabledReason)}
               title={autoAttachDisabledReason ?? undefined}
               className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -171,6 +173,7 @@ export function StudioScriptStep({
 
       <BrollWorkbench
         activeSlot={activeSlot}
+        autoAttachDisabledReason={autoAttachDisabledReason}
         brollStatus={brollStatus}
         buildDisabledReason={buildDisabledReason}
         candidateMode={candidateMode}

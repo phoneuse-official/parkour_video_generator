@@ -478,6 +478,73 @@ test("studio auto attach focuses the first slot that still needs B-roll", async 
   await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
 });
 
+test("studio blocks auto attach after script edits stale the B-roll plan", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "Original line needs proof.",
+            intent: "Show proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "original proof",
+            confirmed: false,
+            candidates: [
+              {
+                id: "original-proof",
+                type: "proof",
+                title: "Original proof visual",
+                url: "/generated/broll/original-proof.png",
+                sourceUrl: "https://example.com/original",
+                relevanceScore: 98,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/original-proof.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
+
+  await page.getByLabel("Base script").fill("Stewie: Edited line needs a different visual.");
+
+  await expect(page.getByText(/Script changed after B-roll planning/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Auto attach best/i }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Auto attach best/i }).first()).toHaveAttribute(
+    "title",
+    "Re-plan B-roll after script edits before auto-attaching picks.",
+  );
+  await expect(page.getByRole("button", { name: /Auto attach best/i }).last()).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Auto attach best/i }).last()).toHaveAttribute(
+    "title",
+    "Re-plan B-roll after script edits before auto-attaching picks.",
+  );
+});
+
 test("studio falls back to the source URL when a B-roll thumbnail fails", async ({ page }) => {
   let sourceImageRequests = 0;
   await page.route("**/api/studio/broll/plan", async (route) => {
