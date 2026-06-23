@@ -650,6 +650,7 @@ describe("Studio B-roll workflow APIs", () => {
       canStartStudioRender,
       studioPreviewDisabledReason,
       studioRenderDisabledReason,
+      studioScriptEditDisabledReason,
     } = await import("../components/studio/studio-utils");
     const baseCard: VariantCard = {
       variant: {
@@ -718,16 +719,28 @@ describe("Studio B-roll workflow APIs", () => {
 
     assert.equal(canGenerateStudioPreview(baseCard), true);
     assert.equal(studioPreviewDisabledReason(baseCard), null);
+    assert.equal(studioScriptEditDisabledReason(baseCard), null);
     assert.equal(canRequestStudioPreview(baseCard, null), true);
     assert.equal(canRequestStudioPreview(baseCard, "directed"), false);
     assert.equal(canRequestStudioPreview(undefined, null), false);
     assert.equal(canGenerateStudioPreview({ ...baseCard, preview: { kind: "loading" as const, progress: 0.1, stage: "queued" } }), false);
+    assert.match(
+      studioScriptEditDisabledReason({
+        ...baseCard,
+        preview: { kind: "loading" as const, progress: 0.1, stage: "queued" },
+      }) ?? "",
+      /preview generation/i,
+    );
     assert.equal(canRequestStudioPreview({
       ...baseCard,
       preview: { kind: "loading" as const, progress: 0.1, stage: "queued" },
     }, null), false);
     assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "queued" as const } }), false);
     assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }), false);
+    assert.match(
+      studioScriptEditDisabledReason({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }) ?? "",
+      /already rendered/i,
+    );
     assert.equal(canRequestStudioPreview({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }, null), false);
     assert.match(
       studioPreviewDisabledReason({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }) ?? "",

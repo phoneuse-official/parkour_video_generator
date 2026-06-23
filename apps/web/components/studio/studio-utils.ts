@@ -361,6 +361,22 @@ export function studioPreviewDisabledReason(card: VariantCard): string | null {
   return null;
 }
 
+export function studioScriptEditDisabledReason(card: VariantCard): string | null {
+  if (card.preview.kind === "loading") {
+    return "Wait for preview generation to finish before editing this script.";
+  }
+  if (card.render.kind === "queued") {
+    return "Wait for the queued MP4 render before editing this script.";
+  }
+  if (card.render.kind === "rendering") {
+    return "Wait for the active MP4 render before editing this script.";
+  }
+  if (card.render.kind === "rendered") {
+    return "This cut is already rendered. Use this script again to make edits.";
+  }
+  return null;
+}
+
 export function studioPreviewBrollError(params: {
   enableBroll: boolean;
   selectedBrollCount: number;

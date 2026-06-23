@@ -13,6 +13,7 @@ import {
   canStartStudioRender,
   studioPreviewDisabledReason,
   studioRenderDisabledReason,
+  studioScriptEditDisabledReason,
 } from "@/components/studio/studio-utils";
 
 export type VariantPreviewState =
@@ -113,6 +114,7 @@ export function VariantCardGrid({
           const canGeneratePreview = canGenerateStudioPreview(card);
           const previewDisabledReason = studioPreviewDisabledReason(card);
           const renderDisabledReason = studioRenderDisabledReason(card);
+          const scriptEditDisabledReason = studioScriptEditDisabledReason(card);
           const renderElapsedMs = card.render.kind === "queued" && card.render.queuedAt
             ? now - card.render.queuedAt
             : card.render.kind === "rendering" && card.render.startedAt
@@ -149,14 +151,15 @@ export function VariantCardGrid({
                 className="mb-3 h-52 w-full rounded-lg border border-border bg-card p-3 font-mono text-xs leading-5 text-foreground outline-none transition focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                 value={card.variant.script}
                 onChange={(event) => onEditScript(card.variant.id, event.target.value)}
-                disabled={
-                  card.preview.kind === "loading" ||
-                  card.render.kind === "queued" ||
-                  card.render.kind === "rendering" ||
-                  card.render.kind === "rendered"
-                }
+                disabled={Boolean(scriptEditDisabledReason)}
+                title={scriptEditDisabledReason ?? undefined}
                 spellCheck={false}
               />
+              {scriptEditDisabledReason && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Script editing locked: {scriptEditDisabledReason}
+                </p>
+              )}
 
               {(card.variant.caption || card.variant.dmTemplate) && (
                 <div className="mb-4 space-y-3">
