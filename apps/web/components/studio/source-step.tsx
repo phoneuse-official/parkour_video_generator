@@ -44,6 +44,12 @@ export function StudioSourceStep({
   onSetSourceUrlStatus,
   onSetStep,
 }: SourceStepProps) {
+  const canGenerateFromUrl = sourceUrl.trim().length > 0 && sourceUrlStatus.kind !== "loading";
+  const sourceUrlDisabledReason = sourceUrlStatus.kind === "loading"
+    ? "URL import is already running."
+    : sourceUrl.trim().length === 0
+      ? "Paste a source URL before importing."
+      : null;
   return (
     <section className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
       <div className="rounded-lg border border-border bg-card p-5">
@@ -118,7 +124,8 @@ export function StudioSourceStep({
           />
           <button
             type="submit"
-            disabled={sourceUrlStatus.kind === "loading"}
+            disabled={!canGenerateFromUrl}
+            title={sourceUrlDisabledReason ?? undefined}
             className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
