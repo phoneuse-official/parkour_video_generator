@@ -645,6 +645,7 @@ describe("Studio B-roll workflow APIs", () => {
   it("does not allow duplicate Studio render starts while a render is queued or running", async () => {
     const {
       canGenerateStudioPreview,
+      canRequestStudioRender,
       canStartStudioRender,
       studioPreviewDisabledReason,
       studioRenderDisabledReason,
@@ -683,6 +684,9 @@ describe("Studio B-roll workflow APIs", () => {
 
     assert.equal(canStartStudioRender(baseCard), true);
     assert.equal(studioRenderDisabledReason(baseCard), null);
+    assert.equal(canRequestStudioRender(baseCard, null), true);
+    assert.equal(canRequestStudioRender(baseCard, "directed"), false);
+    assert.equal(canRequestStudioRender(undefined, null), false);
     assert.equal(canStartStudioRender({ ...baseCard, render: { kind: "queued" as const } }), false);
     assert.match(
       studioRenderDisabledReason({ ...baseCard, render: { kind: "queued" as const } }) ?? "",
@@ -693,6 +697,7 @@ describe("Studio B-roll workflow APIs", () => {
       render: { kind: "rendering" as const, progress: 0.2, stage: "rendering" },
     }), false);
     assert.equal(canStartStudioRender({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }), false);
+    assert.equal(canRequestStudioRender({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }, null), false);
     assert.match(
       studioRenderDisabledReason({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }) ?? "",
       /already rendered/i,

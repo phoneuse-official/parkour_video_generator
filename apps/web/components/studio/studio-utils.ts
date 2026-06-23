@@ -292,6 +292,13 @@ export function canStartStudioRender(card: VariantCard): boolean {
     card.render.kind !== "rendered";
 }
 
+export function canRequestStudioRender(card: VariantCard | undefined, activeRenderVariantId: string | null): boolean {
+  if (!card || !canStartStudioRender(card)) {
+    return false;
+  }
+  return activeRenderVariantId !== card.variant.id;
+}
+
 export function studioRenderDisabledReason(card: VariantCard): string | null {
   if (canStartStudioRender(card)) {
     return null;

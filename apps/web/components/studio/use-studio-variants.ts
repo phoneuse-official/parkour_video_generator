@@ -16,6 +16,7 @@ import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import {
   arrayValue,
   asRecord,
+  canRequestStudioRender,
   createVariantCards as createStudioVariantCards,
   normalizeSourceVideo,
   patchVariantScript,
@@ -247,7 +248,11 @@ export function useStudioVariants({
 
   const handleRenderVariant = useCallback(
     async (variantId: string) => {
+      const targetCard = variantCards.find((card) => card.variant.id === variantId);
       if (activeRenderVariantId) {
+        if (!canRequestStudioRender(targetCard, activeRenderVariantId)) {
+          return;
+        }
         setRenderQueue((current) =>
           current.includes(variantId) ? current : [...current, variantId],
         );
@@ -261,7 +266,11 @@ export function useStudioVariants({
         return;
       }
 
-      const variant = variantCards.find((card) => card.variant.id === variantId)?.variant;
+      if (!targetCard || !canRequestStudioRender(targetCard, activeRenderVariantId)) {
+        return;
+      }
+
+      const variant = targetCard.variant;
       const renderStartedAt = Date.now();
       setActiveRenderVariantId(variantId);
       setVariantCards((current) =>
