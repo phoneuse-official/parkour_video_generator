@@ -71,12 +71,16 @@ export type AutoAttachDecision = {
 export function autoAttachDecision(slot: StudioVisualSlot, candidate: StudioBrollCandidate): AutoAttachDecision {
   const score = candidateAutoScore(slot, candidate);
   const semanticHits = semanticOverlap(slot, candidate);
-  if (candidate.url.startsWith("card://") || (candidate.status && candidate.status !== "ready")) {
+  if (candidate.url.startsWith("card://") || /\.svg(?:$|[?#])/i.test(candidate.url) || (candidate.status && candidate.status !== "ready")) {
     return {
       eligible: false,
       score,
       semanticHits,
-      reason: candidate.status && candidate.status !== "ready" ? "not render-ready" : "source card only",
+      reason: candidate.status && candidate.status !== "ready"
+        ? "not render-ready"
+        : candidate.url.startsWith("card://")
+          ? "source card only"
+          : "svg b-roll blocked",
     };
   }
   if (candidate.type === "proof" && slot.timingHint !== "proof") {

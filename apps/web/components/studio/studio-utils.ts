@@ -209,6 +209,7 @@ export function isRenderableBrollCandidate(candidate: StudioBrollCandidate | und
   return Boolean(
     candidate &&
     !candidate.url.startsWith("card://") &&
+    !/\.svg(?:$|[?#])/i.test(candidate.url) &&
     (!candidate.status || candidate.status === "ready"),
   );
 }

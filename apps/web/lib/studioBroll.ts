@@ -1,6 +1,6 @@
 import "server-only";
 
-import { access, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { access, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
@@ -321,33 +321,6 @@ function mediaTypeFromMime(mimeType: string): BrollMediaType {
   return "image";
 }
 
-function candidateStatusCard(params: {
-  mode: "ai_image" | "ai_video" | "hook_graphic";
-  query: string;
-  title: string;
-  lines: string[];
-  status: StudioBrollCandidate["status"];
-  note: string;
-}): StudioBrollCandidate[] {
-  return [{
-    id: `${params.mode}-${params.status}-${hashValue(`${params.query}:${params.note}`).slice(0, 8)}`,
-    type: params.mode,
-    title: params.title,
-    url: `card://${Buffer.from(JSON.stringify({
-      kind: "playbook_card",
-      eyebrow: params.mode === "ai_video" ? "AI VIDEO" : params.mode === "hook_graphic" ? "HOOK" : "AI IMAGE",
-      title: params.title,
-      lines: params.lines.map((line) => compact(line, 64)),
-    }), "utf8").toString("base64url")}`,
-    relevanceScore: 35,
-    aiGenerated: true,
-    provider: params.mode === "ai_video" ? "gemini" : "openai",
-    mediaType: "image",
-    status: params.status,
-    note: params.note,
-  }];
-}
-
 const PROOF_STOP_WORDS = new Set([
   "actual",
   "before",
@@ -423,57 +396,6 @@ export function scoreStudioProofCandidate(
   return Math.max(0, Math.min(96, score));
 }
 
-function sourceReceiptCandidate(sourceUrl: string): StudioBrollCandidate {
-  return {
-    id: `proof-source-${hashValue(sourceUrl).slice(0, 10)}`,
-    type: "proof",
-    title: "Original source link",
-    url: `card://${Buffer.from(JSON.stringify({
-      kind: "source_receipt",
-      eyebrow: "SOURCE",
-      title: "Original source",
-      lines: [new URL(sourceUrl).hostname.replace(/^www\./, ""), "Open link for evidence"],
-    }), "utf8").toString("base64url")}`,
-    sourceUrl,
-    evidenceText: "Source link is attached for fact-checking and proof gathering.",
-    relevanceScore: 78,
-    aiGenerated: false,
-    provider: "proof",
-    mediaType: "image",
-    attributionSource: "source",
-  };
-}
-
-function escapeXml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function wrapSvgText(value: string, maxChars: number, maxLines: number): string[] {
-  const words = compact(value, maxChars * maxLines).split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    const next = current ? `${current} ${word}` : word;
-    if (next.length > maxChars && current) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = next;
-    }
-    if (lines.length >= maxLines) {
-      break;
-    }
-  }
-  if (current && lines.length < maxLines) {
-    lines.push(current);
-  }
-  return lines.length > 0 ? lines : ["Evidence visual"];
-}
-
 function sourceHost(sourceUrl?: string): string {
   if (!sourceUrl) {
     return "source";
@@ -483,13 +405,6 @@ function sourceHost(sourceUrl?: string): string {
   } catch {
     return "source";
   }
-}
-
-function canUseLocalEvidenceGraphic(query: string, sourceUrl?: string): boolean {
-  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
-    return true;
-  }
-  return /\b(official|source|report|study|data|salary|revenue|compensation|\$|percent|%|pricing|price|chart|graph|survey)\b/i.test(query);
 }
 
 export function extractSourcePreviewImageUrl(html: string, pageUrl: string): string | null {
@@ -560,84 +475,12 @@ async function sourcePreviewImageCandidate(query: string, sourceUrl?: string): P
   };
 }
 
-async function localEvidenceGraphicCandidate(query: string, sourceUrl?: string): Promise<StudioBrollCandidate> {
-  const key = hashValue(`evidence:${query}:${sourceUrl ?? ""}`).slice(0, 12);
-  const filename = `evidence-${key}.svg`;
-  const filePath = path.join(GENERATED_BROLL_DIR, filename);
-  const host = sourceHost(sourceUrl);
-  const lines = wrapSvgText(query, 18, 5);
-  const svgLines = lines.map((line, index) =>
-    `<text x="82" y="${210 + index * 78}" font-family="Inter, Arial, sans-serif" font-size="${index === 0 ? 62 : 58}" font-weight="900" fill="#f8fafc">${escapeXml(line.toUpperCase())}</text>`,
-  ).join("\n");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
-  <defs>
-    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
-      <stop offset="0" stop-color="#07111f"/>
-      <stop offset="0.52" stop-color="#111827"/>
-      <stop offset="1" stop-color="#172554"/>
-    </linearGradient>
-    <linearGradient id="accent" x1="0" x2="1">
-      <stop offset="0" stop-color="#22c55e"/>
-      <stop offset="1" stop-color="#38bdf8"/>
-    </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000" flood-opacity="0.45"/>
-    </filter>
-  </defs>
-  <rect width="1080" height="1920" fill="url(#bg)"/>
-  <circle cx="912" cy="228" r="340" fill="#2563eb" opacity="0.18"/>
-  <circle cx="178" cy="1626" r="420" fill="#16a34a" opacity="0.16"/>
-  <rect x="58" y="108" width="964" height="1064" rx="54" fill="#020617" opacity="0.78" stroke="#334155" stroke-width="3" filter="url(#shadow)"/>
-  <rect x="82" y="132" width="286" height="62" rx="31" fill="url(#accent)"/>
-  <text x="112" y="174" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="900" fill="#02111f" letter-spacing="3">EVIDENCE</text>
-  ${svgLines}
-  <g transform="translate(104 1228)" filter="url(#shadow)">
-    <rect width="872" height="472" rx="42" fill="#f8fafc"/>
-    <rect x="54" y="58" width="478" height="38" rx="19" fill="#cbd5e1"/>
-    <rect x="54" y="128" width="760" height="34" rx="17" fill="#94a3b8"/>
-    <rect x="54" y="200" width="684" height="34" rx="17" fill="#cbd5e1"/>
-    <rect x="54" y="272" width="732" height="34" rx="17" fill="#94a3b8"/>
-    <rect x="54" y="354" width="290" height="58" rx="12" fill="#16a34a"/>
-    <text x="84" y="393" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="900" fill="#ecfdf5">SOURCE</text>
-  </g>
-  <text x="92" y="1794" font-family="Inter, Arial, sans-serif" font-size="34" font-weight="800" fill="#93c5fd">${escapeXml(host.toUpperCase())}</text>
-  <text x="92" y="1844" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="700" fill="#cbd5e1">Generated local proof graphic for the B-roll slot</text>
-</svg>`;
-
-  await mkdir(GENERATED_BROLL_DIR, { recursive: true });
-  await writeFile(filePath, svg, "utf8");
-
-  const url = generatedAssetUrl("broll", filename);
-  return {
-    id: `proof-evidence-${key}`,
-    type: "proof",
-    title: `Evidence graphic: ${compact(query, 54)}`,
-    url,
-    thumbnailUrl: url,
-    sourceUrl,
-    evidenceText: `${query} ${host}`,
-    relevanceScore: 84,
-    freshnessScore: 55,
-    aiGenerated: false,
-    provider: "proof",
-    mediaType: "image",
-    attributionSource: sourceUrl ? host : "local evidence graphic",
-  };
-}
-
 async function searchProofCandidates(query: string, sourceUrl?: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
   const searchQuery = `${query} screenshot proof source`.trim();
   const results: StudioBrollCandidate[] = [];
 
-  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
-    results.push(sourceReceiptCandidate(sourceUrl));
-  }
-  const evidenceGraphic = canUseLocalEvidenceGraphic(query, sourceUrl)
-    ? await localEvidenceGraphicCandidate(query, sourceUrl)
-    : null;
-
   if (options.fastPrefill) {
-    return evidenceGraphic ? [evidenceGraphic, ...results] : results;
+    return results;
   }
 
   const sourcePreview = await sourcePreviewImageCandidate(query, sourceUrl).catch(() => null);
@@ -679,10 +522,6 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
       attributionSource: candidate.source,
     });
     if (results.length >= 6) break;
-  }
-
-  if (evidenceGraphic && !results.some((candidate) => !candidate.url.startsWith("card://"))) {
-    results.push(evidenceGraphic);
   }
 
   return results.sort((left, right) => right.relevanceScore - left.relevanceScore);
@@ -789,6 +628,9 @@ async function localMemeCandidates(
     }
     const file = asset.file?.replace(/^\/+/, "").replace(/^assets\/reactions\//, "").replace(/^reactions\//, "");
     if (!file || file.includes("..") || path.isAbsolute(file)) {
+      continue;
+    }
+    if (/\.svg$/i.test(file)) {
       continue;
     }
     if (!(await access(path.join(REACTION_ASSET_DIR, file)).then(() => true).catch(() => false))) {
@@ -958,14 +800,8 @@ async function generateOpenAiImageCandidate(params: {
     }];
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return candidateStatusCard({
-      mode: params.type,
-      query: params.query,
-      title: params.type === "hook_graphic" ? "Hook graphic unavailable" : "OpenAI image unavailable",
-      lines: ["Check OPENAI_API_KEY and image model access.", params.query],
-      status: "provider_required",
-      note: detail,
-    });
+    console.warn(`[studioBroll] ${params.type} generation failed:`, detail);
+    return [];
   }
 }
 
@@ -1075,27 +911,15 @@ async function searchAiVideoCandidates(query: string): Promise<StudioBrollCandid
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return candidateStatusCard({
-      mode: "ai_video",
-      query,
-      title: "Gemini video unavailable",
-      lines: [`Start ProjectX at ${PROJECTX_API_BASE}.`, "Check Gemini/VectorEngine video provider keys.", query],
-      status: "provider_required",
-      note: detail,
-    });
+    console.warn("[studioBroll] AI video generation failed:", detail);
+    return [];
   }
 
   const assetUrl = new URL(payload.asset.url, PROJECTX_API_BASE).toString();
   const media = await fetchLocalMedia(assetUrl, 36_000_000);
   if (!media) {
-    return candidateStatusCard({
-      mode: "ai_video",
-      query,
-      title: "Generated video could not be cached",
-      lines: [payload.asset.url, query],
-      status: "failed",
-      note: "ProjectX returned a video asset, but the dashboard could not download it into generated B-roll.",
-    });
+    console.warn("[studioBroll] ProjectX returned a video asset that could not be cached:", payload.asset.url);
+    return [];
   }
   const extension = mimeTypeToExtension(media.mimeType) ?? ".mp4";
   const filename = `ai-video-${hashValue(`${query}:${payload.asset.filename ?? assetUrl}`).slice(0, 12)}${extension}`;
@@ -1149,7 +973,7 @@ export async function searchStudioBrollCandidates(params: {
 export async function listLocalReactionFiles(): Promise<string[]> {
   try {
     return (await readdir(path.join(process.cwd(), "public", "assets", "reactions")))
-      .filter((file) => /\.(gif|mp4|png|jpg|jpeg|webp|svg)$/i.test(file));
+      .filter((file) => /\.(gif|mp4|png|jpg|jpeg|webp)$/i.test(file));
   } catch {
     return [];
   }

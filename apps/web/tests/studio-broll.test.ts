@@ -69,11 +69,8 @@ describe("Studio B-roll workflow APIs", () => {
         aiGenerated: boolean;
       }>;
     };
-    const receipt = payload.candidates?.find((candidate) => candidate.title === "Original source link");
-    assert.equal(receipt?.type, "proof");
-    assert.equal(receipt?.sourceUrl, "https://github.com/example/repo");
-    assert.equal(receipt?.aiGenerated, false);
-    assert.match(receipt?.url ?? "", /^card:\/\//);
+    assert.equal(payload.candidates?.some((candidate) => candidate.url.startsWith("card://")), false);
+    assert.equal(payload.candidates?.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url)), false);
   });
 
   it("can prefill planned slots with first-pass B-roll candidates", async () => {
@@ -98,27 +95,14 @@ describe("Studio B-roll workflow APIs", () => {
           title: string;
           type: string;
           sourceUrl?: string;
+          url?: string;
         }>;
       }>;
     };
     assert.equal(payload.slots?.length, 1);
     assert.equal(payload.slots?.[0]?.selectedCandidateId, undefined);
-    assert.ok(
-      payload.slots?.[0]?.candidates.some(
-        (candidate) =>
-          candidate.type === "proof" &&
-          candidate.title === "Original source link" &&
-          candidate.sourceUrl === "https://github.com/example/repo",
-      ),
-    );
-    assert.ok(
-      payload.slots?.[0]?.candidates.some(
-        (candidate) =>
-          candidate.type === "proof" &&
-          /Evidence graphic/i.test(candidate.title) &&
-          candidate.sourceUrl === "https://github.com/example/repo",
-      ),
-    );
+    assert.equal(payload.slots?.[0]?.candidates.some((candidate) => candidate.url?.startsWith("card://")), false);
+    assert.equal(payload.slots?.[0]?.candidates.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url ?? "")), false);
   });
 
   it("keeps first-pass B-roll prefill bounded to fast local candidates", async () => {
@@ -135,14 +119,8 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.equal(proofWithoutSource.length, 1);
-    assert.match(proofWithoutSource[0]?.title ?? "", /Evidence graphic/i);
-    assert.match(proofWithoutSource[0]?.url ?? "", /^\/generated\/broll\/evidence-/);
-    assert.equal(proofWithSource.length, 2);
-    assert.match(proofWithSource[0]?.title ?? "", /Evidence graphic/i);
-    assert.match(proofWithSource[0]?.url ?? "", /^\/generated\/broll\/evidence-/);
-    assert.equal(proofWithSource[1]?.title, "Original source link");
-    assert.match(proofWithSource[1]?.url ?? "", /^card:\/\//);
+    assert.deepEqual(proofWithoutSource, []);
+    assert.deepEqual(proofWithSource, []);
   });
 
   it("scores proof candidates by semantic overlap instead of generic image availability", async () => {
@@ -196,7 +174,7 @@ describe("Studio B-roll workflow APIs", () => {
       id: "generic-meme",
       type: "meme",
       title: "Money rain reaction",
-      url: "/assets/reactions/money-rain.svg",
+      url: "/assets/reactions/money-coin.gif",
       relevanceScore: 86,
       memeScore: 95,
       aiGenerated: false,
@@ -223,9 +201,8 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(bestReadyCandidate({ ...slot, candidates: [genericMeme, relevantProof] })?.id, "relevant-proof");
   });
 
-  it("auto-attaches local evidence graphics when proof search has no remote screenshot", async () => {
+  it("does not create synthetic proof cards when proof search has no remote screenshot", async () => {
     const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
-    const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
       id: "slot-proof-fallback",
       lineNumber: 3,
@@ -244,10 +221,8 @@ describe("Studio B-roll workflow APIs", () => {
       sourceUrl: "https://example.com/official-compensation-report",
       fastPrefill: true,
     });
-    const best = bestReadyCandidate({ ...slot, candidates });
 
-    assert.match(best?.title ?? "", /Evidence graphic/i);
-    assert.match(best?.url ?? "", /^\/generated\/broll\/evidence-/);
+    assert.deepEqual(candidates, []);
   });
 
   it("hydrates auto-attach gaps with a full candidate search before choosing proof B-roll", async () => {
@@ -335,7 +310,7 @@ describe("Studio B-roll workflow APIs", () => {
                 id: "pressure-meme",
                 type: "meme",
                 title: "Typing panic reaction",
-                url: "/assets/reactions/viral-typing-panic.svg",
+                url: "/assets/reactions/panic-terminal.gif",
                 evidenceText: "typing coding pressure panic",
                 relevanceScore: 90,
                 memeScore: 95,
@@ -392,9 +367,9 @@ describe("Studio B-roll workflow APIs", () => {
       query: "money gap reaction",
       confirmed: false,
       candidates: [
-        candidate("wallet", "Empty wallet reaction", "/assets/reactions/viral-empty-wallet.svg", 95),
-        candidate("rain", "Money rain reaction", "/assets/reactions/viral-money-rain.svg", 93),
-        candidate("shock", "Shocked reaction", "/assets/reactions/viral-shocked-pop.svg", 85),
+        candidate("wallet", "Empty wallet reaction", "/assets/reactions/money-coin.gif", 95),
+        candidate("rain", "Money rain reaction", "/assets/reactions/celebration-jani.gif", 93),
+        candidate("shock", "Shocked reaction", "/assets/reactions/confused-question-mark.gif", 85),
       ],
     });
 
@@ -461,6 +436,37 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(autoAttachDecision(slot, failedRelevant).reason, "not render-ready");
     assert.equal(autoAttachDecision(slot, unrelated).reason, "no line match");
     assert.equal(bestReadyCandidate({ ...slot, candidates: [cardReceipt, failedRelevant, unrelated] }), undefined);
+  });
+
+  it("does not auto-attach SVG B-roll candidates", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-svg-block",
+      lineNumber: 2,
+      speaker: "peter",
+      scriptText: "Bro, my brain freezes on the live screen.",
+      intent: "Add a fast emotional meme beat.",
+      timingHint: "meme",
+      preferredTypes: ["meme"],
+      query: "brain freeze reaction",
+      confirmed: false,
+      candidates: [],
+    };
+    const svgCandidate: StudioBrollCandidate = {
+      id: "svg-card",
+      type: "meme",
+      title: "Generated typing card",
+      url: "/generated/broll/evidence-card.svg",
+      relevanceScore: 95,
+      memeScore: 95,
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, svgCandidate), false);
+    assert.equal(autoAttachDecision(slot, svgCandidate).reason, "svg b-roll blocked");
   });
 
   it("does not auto-attach proof candidates to generic explain lines", async () => {
@@ -544,7 +550,7 @@ describe("Studio B-roll workflow APIs", () => {
       id: "local-typing-panic",
       type: "meme",
       title: "Project-owned typing panic reaction",
-      url: "/assets/reactions/typing-panic.svg",
+      url: "/assets/reactions/panic-terminal.gif",
       evidenceText: "coding typing panic keyboard",
       relevanceScore: 90,
       memeScore: 95,
@@ -576,7 +582,7 @@ describe("Studio B-roll workflow APIs", () => {
       id: "weak",
       type: "meme",
       title: "Confused reaction",
-      url: "/assets/reactions/confused.svg",
+      url: "/assets/reactions/confused-question-mark.gif",
       relevanceScore: 42,
       memeScore: 50,
       aiGenerated: false,
@@ -588,7 +594,7 @@ describe("Studio B-roll workflow APIs", () => {
       id: "strong",
       type: "meme",
       title: "Money rain reaction meme",
-      url: "/assets/reactions/money-rain.svg",
+      url: "/assets/reactions/money-coin.gif",
       relevanceScore: 78,
       memeScore: 95,
       aiGenerated: false,
@@ -681,7 +687,7 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
-  it("ranks money-related local memes above generic speed reactions for salary hooks", async () => {
+  it("keeps hook prefill on renderable non-SVG local media", async () => {
     const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
     const candidates = await searchStudioBrollCandidates({
       mode: "hook_graphic",
@@ -689,11 +695,9 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.match(candidates[0]?.title ?? "", /money|wallet|rain|cash/i);
-    assert.equal(
-      candidates.slice(0, 2).some((candidate) => /doomscroll/i.test(candidate.title)),
-      false,
-    );
+    assert.ok(candidates.length > 0);
+    assert.equal(candidates.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url)), false);
+    assert.equal(candidates.some((candidate) => candidate.url.startsWith("card://")), false);
   });
 
   it("auto-attaches high-scoring hook graphics and speed memes for opening slots", async () => {
@@ -714,7 +718,7 @@ describe("Studio B-roll workflow APIs", () => {
       id: "speed-meme",
       type: "meme",
       title: "Fast typing panic reaction",
-      url: "/assets/reactions/viral-typing-panic.svg",
+      url: "/assets/reactions/panic-terminal.gif",
       relevanceScore: 82,
       memeScore: 90,
       aiGenerated: false,
@@ -761,7 +765,7 @@ describe("Studio B-roll workflow APIs", () => {
             id: "candidate-1",
             type: "proof",
             title: "GitHub repo screenshot",
-            url: "/assets/reactions/confused-face.svg",
+            url: "/assets/reactions/confused-question-mark.gif",
             relevanceScore: 90,
             aiGenerated: false,
             provider: "manual",
