@@ -163,6 +163,21 @@ describe("Studio B-roll workflow APIs", () => {
     assert.ok(relevant > unrelatedStock + 25);
   });
 
+  it("extracts source preview images from Open Graph metadata", async () => {
+    const { extractSourcePreviewImageUrl } = await import("../lib/studioBroll");
+    const html = `
+      <html><head>
+        <meta property="og:title" content="Report">
+        <meta property="og:image" content="/images/report-preview.png">
+      </head></html>
+    `;
+
+    assert.equal(
+      extractSourcePreviewImageUrl(html, "https://example.com/reports/ai-salary"),
+      "https://example.com/images/report-preview.png",
+    );
+  });
+
   it("auto-attaches the most relevant ready candidate for proof slots", async () => {
     const { bestReadyCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
@@ -233,6 +248,110 @@ describe("Studio B-roll workflow APIs", () => {
 
     assert.match(best?.title ?? "", /Evidence graphic/i);
     assert.match(best?.url ?? "", /^\/generated\/broll\/evidence-/);
+  });
+
+  it("hydrates auto-attach gaps with a full candidate search before choosing proof B-roll", async () => {
+    const { hydrateMissingAutoAttachCandidates } = await import("../components/studio/use-studio-broll");
+    const originalFetch = globalThis.fetch;
+    const slot: StudioVisualSlot = {
+      id: "slot-proof-gap",
+      lineNumber: 1,
+      speaker: "stewie",
+      scriptText: "The source report shows the salary gap.",
+      intent: "Show proof.",
+      timingHint: "proof",
+      preferredTypes: ["proof", "web_screenshot"],
+      query: "source report salary gap",
+      confirmed: false,
+      candidates: [
+        {
+          id: "source-card",
+          type: "proof",
+          title: "Original source link",
+          url: "card://source",
+          sourceUrl: "https://example.com/report",
+          relevanceScore: 78,
+          aiGenerated: false,
+          provider: "proof",
+          mediaType: "image",
+        },
+      ],
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      assert.match(String(input), /\/api\/studio\/broll\/search$/);
+      return new Response(JSON.stringify({
+        candidates: [
+          {
+            id: "source-preview",
+            type: "proof",
+            title: "Source preview image: example.com",
+            url: "/generated/broll/source-preview.png",
+            sourceUrl: "https://example.com/report",
+            evidenceText: "source report salary gap example.com",
+            relevanceScore: 91,
+            aiGenerated: false,
+            provider: "proof",
+            mediaType: "image",
+            status: "ready",
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const hydrated = await hydrateMissingAutoAttachCandidates([slot], "https://example.com/report");
+      assert.ok(hydrated[0]?.candidates.some((candidate) => candidate.id === "source-preview"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("auto-attach avoids repeating the same B-roll URL when alternatives are available", async () => {
+    const { attachBestCandidates } = await import("../components/studio/use-studio-broll");
+    const candidate = (
+      id: string,
+      title: string,
+      url: string,
+      relevanceScore: number,
+      memeScore = 95,
+    ): StudioBrollCandidate => ({
+      id,
+      type: "meme",
+      title,
+      url,
+      relevanceScore,
+      memeScore,
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: "image",
+      status: "ready",
+    });
+    const slot = (lineNumber: number): StudioVisualSlot => ({
+      id: `slot-${lineNumber}`,
+      lineNumber,
+      speaker: lineNumber % 2 ? "stewie" : "peter",
+      scriptText: "Wait, that money gap is huge.",
+      intent: "Add a fast emotional meme beat.",
+      timingHint: "meme",
+      preferredTypes: ["meme"],
+      query: "money gap reaction",
+      confirmed: false,
+      candidates: [
+        candidate("wallet", "Empty wallet reaction", "/assets/reactions/viral-empty-wallet.svg", 95),
+        candidate("rain", "Money rain reaction", "/assets/reactions/viral-money-rain.svg", 93),
+        candidate("shock", "Shocked reaction", "/assets/reactions/viral-shocked-pop.svg", 85),
+      ],
+    });
+
+    const result = attachBestCandidates([slot(1), slot(2), slot(3)]);
+    const selectedUrls = result.slots.map((item) =>
+      item.candidates.find((candidateItem) => candidateItem.id === item.selectedCandidateId)?.url,
+    );
+
+    assert.deepEqual(new Set(selectedUrls).size, 3);
   });
 
   it("does not auto-attach placeholder, failed, or unrelated proof candidates", async () => {

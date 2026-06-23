@@ -300,6 +300,49 @@ export async function fetchMedia(
   }
 }
 
+export async function fetchPublicText(
+  url: string,
+  options: {
+    accept?: string;
+    maxBytes?: number;
+    timeoutMs?: number;
+  } = {},
+): Promise<string | null> {
+  if (!isHttpUrl(url)) {
+    return null;
+  }
+
+  const maxBytes = options.maxBytes ?? 750_000;
+  const controller = new AbortController();
+  const timeout = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  );
+
+  try {
+    const response = await fetchPublicHttpUrl(url, {
+      headers: {
+        Accept: options.accept ?? "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+        "User-Agent": DEFAULT_USER_AGENT,
+      },
+      signal: controller.signal,
+    });
+    if (!response?.ok) {
+      return null;
+    }
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml")) {
+      return null;
+    }
+    const bytes = await readResponseBufferWithLimit(response, maxBytes);
+    return bytes ? bytes.toString("utf8") : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function cacheToDisk(params: {
   bytes: Buffer;
   dir: string;

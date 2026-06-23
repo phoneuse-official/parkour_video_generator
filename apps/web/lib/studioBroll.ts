@@ -10,6 +10,7 @@ import { searchBraveImages } from "@/lib/brave";
 import {
   cacheToDisk,
   fetchMedia,
+  fetchPublicText,
   mimeTypeToExtension,
 } from "@/lib/_node/mediaDownload";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
@@ -473,6 +474,74 @@ function sourceHost(sourceUrl?: string): string {
   }
 }
 
+export function extractSourcePreviewImageUrl(html: string, pageUrl: string): string | null {
+  const metaTagRe = /<meta\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = metaTagRe.exec(html)) !== null) {
+    const tag = match[0];
+    const property = /\b(?:property|name)=["']([^"']+)["']/i.exec(tag)?.[1]?.toLowerCase();
+    if (
+      property !== "og:image" &&
+      property !== "og:image:url" &&
+      property !== "twitter:image" &&
+      property !== "twitter:image:src"
+    ) {
+      continue;
+    }
+    const content = /\bcontent=["']([^"']+)["']/i.exec(tag)?.[1]?.trim();
+    if (!content) {
+      continue;
+    }
+    try {
+      const resolved = new URL(content, pageUrl);
+      return resolved.protocol === "https:" || resolved.protocol === "http:" ? resolved.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function sourcePreviewImageCandidate(query: string, sourceUrl?: string): Promise<StudioBrollCandidate | null> {
+  if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) {
+    return null;
+  }
+  const html = await fetchPublicText(sourceUrl, {
+    maxBytes: 650_000,
+    timeoutMs: 8_000,
+  });
+  if (!html) {
+    return null;
+  }
+  const previewImageUrl = extractSourcePreviewImageUrl(html, sourceUrl);
+  if (!previewImageUrl) {
+    return null;
+  }
+  const cached = await cacheRemoteCandidate({
+    url: previewImageUrl,
+    key: `source-preview:${sourceUrl}:${previewImageUrl}`,
+  });
+  if (!cached) {
+    return null;
+  }
+  const host = sourceHost(sourceUrl);
+  return {
+    id: `proof-source-preview-${hashValue(`${sourceUrl}:${previewImageUrl}`).slice(0, 10)}`,
+    type: "proof",
+    title: `Source preview image: ${host}`,
+    url: cached.url,
+    thumbnailUrl: cached.url,
+    sourceUrl,
+    evidenceText: `${query} ${host} source preview image`,
+    relevanceScore: 89,
+    freshnessScore: 70,
+    aiGenerated: false,
+    provider: "proof",
+    mediaType: mediaTypeFromMime(cached.mimeType),
+    attributionSource: host,
+  };
+}
+
 async function localEvidenceGraphicCandidate(query: string, sourceUrl?: string): Promise<StudioBrollCandidate> {
   const key = hashValue(`evidence:${query}:${sourceUrl ?? ""}`).slice(0, 12);
   const filename = `evidence-${key}.svg`;
@@ -549,6 +618,11 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
 
   if (options.fastPrefill) {
     return [evidenceGraphic, ...results];
+  }
+
+  const sourcePreview = await sourcePreviewImageCandidate(query, sourceUrl).catch(() => null);
+  if (sourcePreview) {
+    results.push(sourcePreview);
   }
 
   const candidates = [

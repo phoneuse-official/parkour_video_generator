@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
-import { bestReadyCandidate } from "./studio-broll-selection";
+import { bestReadyCandidate, canAutoAttach, candidateAutoScore } from "./studio-broll-selection";
 import {
   confirmedRenderableSlotCount,
   isBrollPlanStale,
@@ -57,7 +57,7 @@ async function fetchSlotCandidates(params: {
   }));
 }
 
-async function hydrateMissingAutoAttachCandidates(
+export async function hydrateMissingAutoAttachCandidates(
   slots: StudioVisualSlot[],
   sourceUrl: string,
 ): Promise<StudioVisualSlot[]> {
@@ -89,15 +89,20 @@ async function hydrateMissingAutoAttachCandidates(
   });
 }
 
-function attachBestCandidates(slots: StudioVisualSlot[]): AttachBestResult {
+export function attachBestCandidates(slots: StudioVisualSlot[]): AttachBestResult {
   let pickedCount = 0;
   let missingCount = 0;
+  const usedUrls = new Set<string>();
   const nextSlots = slots.map((slot) => {
-    const best = bestReadyCandidate(slot);
+    const eligible = [...slot.candidates]
+      .filter((candidate) => canAutoAttach(slot, candidate))
+      .sort((left, right) => candidateAutoScore(slot, right) - candidateAutoScore(slot, left));
+    const best = eligible.find((candidate) => !usedUrls.has(candidate.url)) ?? bestReadyCandidate(slot);
     if (!best) {
       missingCount++;
       return { ...slot, selectedCandidateId: undefined, confirmed: false };
     }
+    usedUrls.add(best.url);
     pickedCount++;
     return {
       ...slot,
