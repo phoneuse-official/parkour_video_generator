@@ -187,11 +187,11 @@ export function BrollWorkbench({
                   {selected ? (
                     <CandidatePreview
                       candidate={selected}
-                      size="slot"
+                      size="slotWide"
                       onPreviewError={() => onCandidatePreviewError(slot.id, selected.id)}
                     />
                   ) : (
-                    <div className="flex h-28 w-20 shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    <div className="flex h-44 w-full shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground sm:h-48 sm:w-64">
                       no pick
                     </div>
                   )}
