@@ -177,7 +177,7 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
     /Stewie: Your fake reference check/,
   );
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeVisible();
   await expect(page.getByText("Best script - no B-roll")).toHaveCount(0);
 });
 

@@ -166,9 +166,11 @@ export function StudioScriptStep({
         brollStatus={brollStatus}
         candidateMode={candidateMode}
         candidateQuery={candidateQuery}
+        canBuildQualityPreviews={canBuildQualityPreviews}
         confirmedSlotCount={confirmedSlotCount}
         visualSlots={visualSlots}
         onAutoPickBestCandidates={onAutoPickBestCandidates}
+        onBuildVariantCards={onBuildVariantCards}
         onCandidateModeChange={onCandidateModeChange}
         onCandidateQueryChange={onCandidateQueryChange}
         onCandidatePreviewError={onCandidatePreviewError}

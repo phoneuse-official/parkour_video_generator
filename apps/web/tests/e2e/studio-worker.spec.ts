@@ -61,7 +61,8 @@ test("studio blocks B-roll candidates whose previews fail to load", async ({ pag
 
   await page.getByRole("button", { name: /Auto attach best/i }).first().click();
   await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
 });
 
 test("studio marks selected B-roll failed when media preflight rejects it", async ({ page }) => {
@@ -171,7 +172,7 @@ test("studio marks selected B-roll failed when media preflight rejects it", asyn
   await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
   await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
 
-  await page.getByRole("button", { name: /Build quality previews/i }).click();
+  await page.getByRole("button", { name: /Build quality previews/i }).last().click();
   await expect(page.getByText(/B-roll image file cannot be decoded/i)).toBeVisible();
 
   await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
@@ -233,12 +234,14 @@ test("studio lets operators detach an attached B-roll pick", async ({ page }) =>
   await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
   await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
   await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeEnabled();
 
   await page.getByRole("button", { name: "Detach" }).click();
 
   await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
   await expect(page.getByText(/Detached the B-roll pick/i)).toBeVisible();
 });
 
@@ -323,6 +326,42 @@ test("studio advances to the next missing B-roll slot after attach", async ({ pa
       ),
     });
   });
+  await page.route("**/api/generate", async (route) => {
+    await route.fulfill({
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+      body: `event: done\ndata: ${JSON.stringify({
+        fps: 30,
+        companyId: "interviewcoder",
+        companyAssetFolder: "interviewcoder",
+        background: null,
+        segments: [
+          {
+            id: "seg-000",
+            lineNumber: 1,
+            text: "This preview was built from the B-roll workbench.",
+            speaker: "stewie",
+            speakerSource: "manual",
+            highlightPhrases: [],
+            highlightSource: "none",
+            audioUrl: "/generated/audio/test.mp3",
+            durationSec: 1,
+            broll: null,
+            words: [
+              { text: "This", start: 0, end: 0.2 },
+              { text: "preview", start: 0.2, end: 0.6 },
+              { text: "works", start: 0.6, end: 1 },
+            ],
+          },
+        ],
+        qualityReport: {
+          brollSkipped: [],
+          ttsNormalizations: [],
+          captionWarnings: [],
+        },
+      })}\n\n`,
+    });
+  });
 
   await page.goto("/studio");
   await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
@@ -337,7 +376,10 @@ test("studio advances to the next missing B-roll slot after attach", async ({ pa
   await page.getByRole("button", { name: "Attach", exact: true }).click();
   await expect(page.getByText("Attached line 2. All planned B-roll slots are ready.")).toBeVisible();
   await expect(page.getByText("2/2 B-roll confirmed")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeEnabled();
+  await page.getByRole("button", { name: /Build quality previews/i }).last().click();
+  await expect(page.getByRole("heading", { name: "Video Variants" })).toBeVisible();
 });
 
 test("studio auto attach focuses the first slot that still needs B-roll", async ({ page }) => {
@@ -536,5 +578,6 @@ test("studio does not count source cards as renderable attached B-roll", async (
   await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
   await expect(page.getByText(/Attach B-roll picks for lines 1/i)).toBeVisible();
   await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
 });
