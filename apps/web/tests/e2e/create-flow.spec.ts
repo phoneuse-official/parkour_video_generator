@@ -13,6 +13,11 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByRole("radio", { name: /From URL/i })).toBeVisible();
   await expect(page.getByRole("radio", { name: /Idea/i })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /URL/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Send to Studio/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Send to Studio/i })).toHaveAttribute(
+    "title",
+    "Paste a url to start.",
+  );
   await expect(page.getByText("Reference/product")).toHaveCount(0);
   await expect(page.getByText("Manual script")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);

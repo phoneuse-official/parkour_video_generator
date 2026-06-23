@@ -80,6 +80,9 @@ export function ScriptIntakePanel({
     [activeCopy.title, seedValue],
   );
   const canSendToStudio = seedValue.trim().length > 0;
+  const sendDisabledReason = canSendToStudio
+    ? null
+    : `Paste a ${activeCopy.inputLabel.toLowerCase()} to start.`;
 
   const sendToStudio = () => {
     const text = trimStudioHandoffText(seedValue);
@@ -204,6 +207,7 @@ export function ScriptIntakePanel({
         <button
           type="button"
           disabled={!canSendToStudio}
+          title={sendDisabledReason ?? undefined}
           onClick={sendToStudio}
           className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
         >
@@ -213,7 +217,7 @@ export function ScriptIntakePanel({
         <span className="text-sm text-muted-foreground">
           {canSendToStudio
             ? "Studio will build the two cuts from this source."
-            : `Paste a ${activeCopy.inputLabel.toLowerCase()} to start.`}
+            : sendDisabledReason}
         </span>
       </div>
       {handoffError && (
