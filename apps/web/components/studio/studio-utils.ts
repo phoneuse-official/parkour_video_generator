@@ -288,7 +288,8 @@ export function studioBrollReadiness(params: {
 export function canStartStudioRender(card: VariantCard): boolean {
   return card.preview.kind === "ready" &&
     card.render.kind !== "queued" &&
-    card.render.kind !== "rendering";
+    card.render.kind !== "rendering" &&
+    card.render.kind !== "rendered";
 }
 
 export function studioRenderDisabledReason(card: VariantCard): string | null {
@@ -300,6 +301,9 @@ export function studioRenderDisabledReason(card: VariantCard): string | null {
   }
   if (card.render.kind === "rendering") {
     return "This MP4 is rendering now.";
+  }
+  if (card.render.kind === "rendered") {
+    return "This MP4 is already rendered. Download it or use this script again before creating another MP4.";
   }
   if (card.preview.kind === "loading") {
     return "Preview is still generating. Create the MP4 after the preview is ready.";

@@ -692,6 +692,11 @@ describe("Studio B-roll workflow APIs", () => {
       ...baseCard,
       render: { kind: "rendering" as const, progress: 0.2, stage: "rendering" },
     }), false);
+    assert.equal(canStartStudioRender({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }), false);
+    assert.match(
+      studioRenderDisabledReason({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }) ?? "",
+      /already rendered/i,
+    );
     assert.equal(canStartStudioRender({ ...baseCard, preview: { kind: "idle" as const } }), false);
     assert.match(
       studioRenderDisabledReason({ ...baseCard, preview: { kind: "idle" as const } }) ?? "",
