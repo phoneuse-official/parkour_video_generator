@@ -68,8 +68,11 @@ export function ProductionDashboard() {
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (options: { showLoading?: boolean } = {}) => {
+    const showLoading = options.showLoading ?? true;
+    if (showLoading) {
+      setLoading(true);
+    }
     setError(null);
     try {
       void refreshVideoWorker();
@@ -117,7 +120,9 @@ export function ProductionDashboard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   }, [refreshVideoWorker, workerStartRequestedAt]);
 
@@ -169,7 +174,7 @@ export function ProductionDashboard() {
       keepStartingUntilRefresh = true;
       window.setTimeout(() => {
         setWorkerStarting(false);
-        void refresh();
+        void refresh({ showLoading: false });
       }, 2500);
     } catch (err) {
       setWorkerStartRequestedAt(null);
@@ -182,12 +187,12 @@ export function ProductionDashboard() {
   }, [refresh]);
 
   useEffect(() => {
-    void refresh();
+    void refresh({ showLoading: true });
   }, [refresh]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void refresh();
+      void refresh({ showLoading: false });
     }, 5000);
     return () => window.clearInterval(timer);
   }, [refresh]);
@@ -203,7 +208,7 @@ export function ProductionDashboard() {
           workerStarting={workerStarting}
           error={error}
           onSettingsChange={setSettings}
-          onRefresh={refresh}
+          onRefresh={() => void refresh({ showLoading: true })}
           onStart={() => postAction(settings)}
           onStartProductionWorker={startProductionWorker}
           onStop={() => postAction({ action: "stop", jobId: job?.id })}

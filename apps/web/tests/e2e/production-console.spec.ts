@@ -164,6 +164,83 @@ test("production console surfaces worker status check failures", async ({ page }
   await expect(page.getByRole("button", { name: "Start production worker" })).toHaveCount(0);
 });
 
+test("production background refresh does not block start controls", async ({ page }) => {
+  let blockNextDailyGet = false;
+  let releaseSecondGet: () => void = () => undefined;
+  let markSecondGetStarted: () => void = () => undefined;
+  const secondGetStarted = new Promise<void>((resolve) => {
+    markSecondGetStarted = resolve;
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    if (route.request().method() === "POST") {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          job: {
+            id: "daily-started",
+            status: "running",
+            targetVideos: 100,
+            batchSize: 5,
+            maxBatches: 28,
+            productionMode: "fast",
+            renderQuality: "draft",
+            scanFirst: true,
+            producedCount: 0,
+            readyToPostCount: 0,
+            currentBatch: 0,
+            queueDepths: { source: 1, script: 0, prepare: 0, render: 0, upload: 0 },
+            recentEvents: [],
+            lastMessage: "Daily100 started from an unblocked control.",
+          },
+        }),
+      });
+      return;
+    }
+
+    if (blockNextDailyGet) {
+      blockNextDailyGet = false;
+      markSecondGetStarted();
+      await new Promise<void>((release) => {
+        releaseSecondGet = release;
+      });
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ job: null }),
+    });
+  });
+
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        count: 1,
+        runtime: "sqlite",
+        workers: [
+          {
+            workerId: "worker-ready",
+            pid: 123,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            baseUrl: "http://127.0.0.1:3000",
+            concurrency: { source: 1, script: 1, prepare: 1, render: 1, upload: 1 },
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/production");
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeEnabled();
+
+  blockNextDailyGet = true;
+  await secondGetStarted;
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Start Daily100", exact: true }).click();
+  await expect(page.getByText("Daily100 started from an unblocked control.")).toBeVisible();
+  releaseSecondGet();
+});
+
 test("production console explains failed runs and allows a fresh start", async ({ page }) => {
   await page.route("**/api/production/workers", async (route) => {
     await route.fulfill({
