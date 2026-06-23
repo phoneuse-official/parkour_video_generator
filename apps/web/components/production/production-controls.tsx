@@ -104,7 +104,9 @@ export function ProductionControls({
   const isRunning = job?.status === "running";
   const startLabel = `Start Daily${settings.targetVideos}`;
   const settingsDisabledReason = isRunning ? "Stop the current Daily100 run before changing settings." : null;
+  const workerStatusCheckFailed = Boolean(productionWorkerStatus.error);
   const productionWorkerMissing =
+    !workerStatusCheckFailed &&
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
   const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
@@ -114,7 +116,9 @@ export function ProductionControls({
   const renderControlDisabledReason = usingLegacyRunner
     ? "Pause and resume render require the sqlite production worker runtime."
     : busyReason;
-  const startDisabledReason = productionWorkerMissing
+  const startDisabledReason = workerStatusCheckFailed
+    ? "Fix the production worker status check before starting Daily100."
+    : productionWorkerMissing
     ? "Start a production worker before starting Daily100."
     : busyReason;
   const workerStartDisabledReason = workerStarting || productionWorkerStarting
@@ -239,7 +243,7 @@ export function ProductionControls({
             <button
               type="button"
               onClick={onStart}
-              disabled={loading || productionWorkerMissing}
+              disabled={loading || productionWorkerMissing || workerStatusCheckFailed}
               title={startDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
             >
@@ -285,7 +289,22 @@ export function ProductionControls({
           )}
         </div>
 
-        {(workerBlocked || (!isRunning && productionWorkerMissing)) && (
+        {workerStatusCheckFailed && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-100">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <div>
+                <div className="font-semibold">Production worker status check failed</div>
+                <p className="mt-1 leading-5 text-red-100/80">
+                  Daily100 cannot tell whether production workers are available: {productionWorkerStatus.error}
+                  {" "}Use Refresh after fixing the worker status endpoint or server logs.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!workerStatusCheckFailed && (workerBlocked || (!isRunning && productionWorkerMissing)) && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

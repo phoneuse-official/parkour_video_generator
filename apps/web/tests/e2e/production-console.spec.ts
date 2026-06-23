@@ -154,7 +154,14 @@ test("production console surfaces worker status check failures", async ({ page }
   await page.goto("/production");
   await expect(page.getByText("status error")).toBeVisible();
   await expect(page.getByText(/Production worker status check failed: worker status endpoint failed/i)).toBeVisible();
+  await expect(page.getByText("Production worker status check failed", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Daily100 cannot tell whether production workers are available: worker status endpoint failed/i)).toBeVisible();
   await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toHaveAttribute(
+    "title",
+    "Fix the production worker status check before starting Daily100.",
+  );
+  await expect(page.getByRole("button", { name: "Start production worker" })).toHaveCount(0);
 });
 
 test("production console explains legacy fallback runner without blocking start", async ({ page }) => {
