@@ -74,7 +74,13 @@ export function ProductionDashboard() {
     try {
       void refreshVideoWorker();
       void fetch("/api/production/workers", { cache: "no-store" })
-        .then((response) => response.json())
+        .then(async (response) => {
+          const data = (await response.json().catch(() => ({}))) as ProductionWorkersResponse;
+          if (!response.ok) {
+            throw new Error(data.error ?? `Production worker status returned HTTP ${response.status}.`);
+          }
+          return data;
+        })
         .then((data: ProductionWorkersResponse) => {
           setProductionWorkerStatus((current) => {
             const next = productionWorkerStartupState({
@@ -95,11 +101,16 @@ export function ProductionDashboard() {
               count: next.count,
               runtime: next.runtime,
               starting: next.starting,
+              error: undefined,
             };
           });
         })
-        .catch(() => {
-          setProductionWorkerStatus({ count: 0, runtime: "unknown" });
+        .catch((err) => {
+          setProductionWorkerStatus({
+            count: 0,
+            runtime: "unknown",
+            error: err instanceof Error ? err.message : String(err),
+          });
         });
       const response = await fetch("/api/production/daily100", { cache: "no-store" });
       setJob(await parseDaily100Response(response));

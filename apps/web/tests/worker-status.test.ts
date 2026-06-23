@@ -67,4 +67,16 @@ describe("worker status rows", () => {
     assert.equal(productionWorkers?.status, "starting");
     assert.match(productionWorkers?.detail ?? "", /first heartbeat/i);
   });
+
+  it("surfaces production worker status check failures", () => {
+    const rows = buildWorkerRows(
+      null,
+      "online",
+      { count: 0, runtime: "unknown", error: "Workers API returned HTTP 500." },
+    );
+    const productionWorkers = rows.find((row) => row.name === "Production workers");
+
+    assert.equal(productionWorkers?.status, "status error");
+    assert.match(productionWorkers?.detail ?? "", /Workers API returned HTTP 500/i);
+  });
 });

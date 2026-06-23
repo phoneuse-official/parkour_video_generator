@@ -136,6 +136,27 @@ test("production console shows worker startup while waiting for heartbeat", asyn
   await expect(page.getByText("Production worker start was requested. Waiting for the first heartbeat.")).toBeVisible();
 });
 
+test("production console surfaces worker status check failures", async ({ page }) => {
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "worker status endpoint failed" }),
+    });
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ job: null }),
+    });
+  });
+
+  await page.goto("/production");
+  await expect(page.getByText("status error")).toBeVisible();
+  await expect(page.getByText(/Production worker status check failed: worker status endpoint failed/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeDisabled();
+});
+
 test("production console explains legacy fallback runner without blocking start", async ({ page }) => {
   await page.route("**/api/production/workers", async (route) => {
     await route.fulfill({

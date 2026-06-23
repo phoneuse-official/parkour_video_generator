@@ -6,6 +6,7 @@ export type ProductionWorkerStatus = {
   count: number;
   runtime: "sqlite" | "json-fallback" | "unknown";
   starting?: boolean;
+  error?: string;
 };
 
 type WorkerRow = {
@@ -61,27 +62,31 @@ export function buildWorkerRows(
     {
       name: "Production workers",
       status:
-        productionWorkerStatus.runtime === "json-fallback"
-          ? job?.status === "running"
-            ? "legacy runner"
-            : "worker unavailable"
-          : productionWorkerStatus.count > 0
-            ? `${productionWorkerStatus.count} active`
-            : productionWorkerStatus.starting
-              ? "starting"
-            : "0 active",
+        productionWorkerStatus.error
+          ? "status error"
+          : productionWorkerStatus.runtime === "json-fallback"
+            ? job?.status === "running"
+              ? "legacy runner"
+              : "worker unavailable"
+            : productionWorkerStatus.count > 0
+              ? `${productionWorkerStatus.count} active`
+              : productionWorkerStatus.starting
+                ? "starting"
+                : "0 active",
       detail:
-        productionWorkerStatus.runtime === "json-fallback"
-          ? job?.status === "running"
-            ? "Daily100 is using the legacy web-process runner because this server is below the sqlite worker runtime requirement."
-            : "Production workers require Node 22.5+ with node:sqlite. Set PARKOURFORGE_NODE or use a compatible Node runtime before starting the worker pipeline."
-          : productionWorkerStatus.count > 0
-            ? `${productionWorkerStatus.count} worker process${productionWorkerStatus.count === 1 ? "" : "es"} processing Daily100 queue stages.`
-            : productionWorkerStatus.starting
-              ? "Production worker start was requested. Waiting for the first heartbeat."
-            : job?.status === "running"
-              ? "Queue is running but no production workers have heartbeated yet."
-              : "Production workers start with the local production runner.",
+        productionWorkerStatus.error
+          ? `Production worker status check failed: ${productionWorkerStatus.error}`
+          : productionWorkerStatus.runtime === "json-fallback"
+            ? job?.status === "running"
+              ? "Daily100 is using the legacy web-process runner because this server is below the sqlite worker runtime requirement."
+              : "Production workers require Node 22.5+ with node:sqlite. Set PARKOURFORGE_NODE or use a compatible Node runtime before starting the worker pipeline."
+            : productionWorkerStatus.count > 0
+              ? `${productionWorkerStatus.count} worker process${productionWorkerStatus.count === 1 ? "" : "es"} processing Daily100 queue stages.`
+              : productionWorkerStatus.starting
+                ? "Production worker start was requested. Waiting for the first heartbeat."
+                : job?.status === "running"
+                  ? "Queue is running but no production workers have heartbeated yet."
+                  : "Production workers start with the local production runner.",
     },
     videoWorker,
   ];
