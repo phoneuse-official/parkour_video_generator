@@ -586,7 +586,10 @@ test("studio does not count source cards as renderable attached B-roll", async (
 
   await expect(page.getByText("0/1 B-roll confirmed")).toBeVisible();
   await expect(page.getByText(/Attach B-roll picks for lines 1/i)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Unavailable" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unavailable" })).toHaveAttribute(
+    "title",
+    "Unavailable: source card only.",
+  );
   await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeDisabled();
   await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
 });

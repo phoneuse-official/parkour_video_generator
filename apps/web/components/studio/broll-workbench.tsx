@@ -304,6 +304,9 @@ export function BrollWorkbench({
                 const decision = autoAttachDecision(activeSlot, candidate);
                 const isAutoBest = activeAutoBestId === candidate.id;
                 const canAttach = isRenderableBrollCandidate(candidate);
+                const attachDisabledReason = canAttach
+                  ? null
+                  : `Unavailable: ${decision.reason}.`;
                 const isAttached = activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed && canAttach;
                 return (
                   <div
@@ -393,6 +396,7 @@ export function BrollWorkbench({
                             onSelectCandidate(activeSlot.id, candidate.id);
                           }}
                           disabled={!canAttach}
+                          title={attachDisabledReason ?? undefined}
                           className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                             isAttached
                               ? "border border-border text-foreground hover:bg-muted"
