@@ -355,6 +355,15 @@ export function ProductionControls({
           </div>
         )}
 
+        {job?.status === "failed" && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-100">
+            <div className="font-semibold">Daily100 run failed</div>
+            <p className="mt-1 leading-5 text-red-100/80">
+              {job.lastMessage || "Review the latest Daily100 activity, fix the blocking issue, then start a fresh run."}
+            </p>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
             {error}

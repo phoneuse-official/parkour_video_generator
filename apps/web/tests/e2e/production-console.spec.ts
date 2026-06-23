@@ -164,6 +164,63 @@ test("production console surfaces worker status check failures", async ({ page }
   await expect(page.getByRole("button", { name: "Start production worker" })).toHaveCount(0);
 });
 
+test("production console explains failed runs and allows a fresh start", async ({ page }) => {
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        count: 1,
+        runtime: "sqlite",
+        workers: [
+          {
+            workerId: "worker-ready",
+            pid: 123,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            baseUrl: "http://127.0.0.1:3000",
+            concurrency: { source: 1, script: 1, prepare: 1, render: 1, upload: 1 },
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        job: {
+          id: "daily-failed",
+          status: "failed",
+          targetVideos: 100,
+          batchSize: 5,
+          maxBatches: 28,
+          productionMode: "fast",
+          renderQuality: "draft",
+          scanFirst: true,
+          producedCount: 0,
+          readyToPostCount: 0,
+          currentBatch: 1,
+          queueDepths: {
+            source: 0,
+            script: 0,
+            prepare: 0,
+            render: 0,
+            upload: 0,
+          },
+          recentEvents: [],
+          lastMessage: "No ready-to-render script passed quality gate.",
+        },
+      }),
+    });
+  });
+
+  await page.goto("/production");
+  const failedPanel = page.locator("div").filter({ hasText: "Daily100 run failed" }).first();
+  await expect(failedPanel).toBeVisible();
+  await expect(failedPanel).toContainText("No ready-to-render script passed quality gate.");
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeEnabled();
+});
+
 test("production console explains legacy fallback runner without blocking start", async ({ page }) => {
   await page.route("**/api/production/workers", async (route) => {
     await route.fulfill({
