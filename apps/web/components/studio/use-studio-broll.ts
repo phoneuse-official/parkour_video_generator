@@ -23,7 +23,14 @@ type UseStudioBrollOptions = {
 
 function primaryCandidateMode(slot: StudioVisualSlot): StudioCandidateMode {
   if (slot.preferredTypes[0] === "hook_graphic") return "hook_graphic";
-  if (slot.preferredTypes.includes("proof") || slot.preferredTypes.includes("web_screenshot")) return "proof";
+  const text = `${slot.scriptText} ${slot.query}`;
+  const hasProofSignal = /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|compensation|pricing|price|chart|graph|survey|\$|percent|%)\b/i.test(text);
+  if (
+    slot.timingHint === "proof" ||
+    ((slot.preferredTypes.includes("proof") || slot.preferredTypes.includes("web_screenshot")) && hasProofSignal)
+  ) {
+    return "proof";
+  }
   return "meme";
 }
 
@@ -67,14 +74,29 @@ export async function hydrateMissingAutoAttachCandidates(
   }
 
   const searches = await Promise.all(
-    missing.map(async (slot) => ({
-      slotId: slot.id,
-      candidates: await fetchSlotCandidates({
+    missing.map(async (slot) => {
+      const primaryMode = primaryCandidateMode(slot);
+      const primaryCandidates = await fetchSlotCandidates({
         slot,
-        mode: primaryCandidateMode(slot),
+        mode: primaryMode,
         sourceUrl,
-      }).catch(() => []),
-    })),
+      }).catch(() => []);
+      const primarySlot = {
+        ...slot,
+        candidates: mergeCandidates(slot.candidates, primaryCandidates),
+      };
+      const fallbackCandidates = primaryMode !== "meme" && !bestReadyCandidate(primarySlot)
+        ? await fetchSlotCandidates({
+          slot,
+          mode: "meme",
+          sourceUrl,
+        }).catch(() => [])
+        : [];
+      return {
+        slotId: slot.id,
+        candidates: [...primaryCandidates, ...fallbackCandidates],
+      };
+    }),
   );
   const bySlot = new Map(searches.map((result) => [result.slotId, result.candidates]));
   return slots.map((slot) => {

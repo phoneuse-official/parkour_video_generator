@@ -79,6 +79,17 @@ export function autoAttachDecision(slot: StudioVisualSlot, candidate: StudioBrol
       reason: candidate.status && candidate.status !== "ready" ? "not render-ready" : "source card only",
     };
   }
+  if (candidate.type === "proof" && slot.timingHint !== "proof") {
+    const hasProofSignal = /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|compensation|pricing|price|chart|graph|survey|\$|percent|%)\b/i.test(`${slot.scriptText} ${slot.query}`);
+    if (!hasProofSignal) {
+      return {
+        eligible: false,
+        score,
+        semanticHits,
+        reason: "not a proof line",
+      };
+    }
+  }
   if (
     slot.timingHint === "meme" ||
     slot.timingHint === "reaction" ||
@@ -92,6 +103,22 @@ export function autoAttachDecision(slot: StudioVisualSlot, candidate: StudioBrol
       reason: score >= minScore
         ? slot.timingHint === "opening" ? "hook fit" : "reaction fit"
         : "score too low",
+    };
+  }
+  if (candidate.type === "meme" && candidate.provider !== "manual" && semanticHits < 2) {
+    return {
+      eligible: false,
+      score,
+      semanticHits,
+      reason: "weak remote meme match",
+    };
+  }
+  if (candidate.type === "meme" && candidate.provider === "manual" && score >= 78) {
+    return {
+      eligible: true,
+      score,
+      semanticHits,
+      reason: semanticHits > 0 ? "line match" : "local fallback",
     };
   }
   if (semanticHits === 0) {

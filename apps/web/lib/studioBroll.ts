@@ -96,9 +96,17 @@ function keywordQuery(text: string): string {
   );
 }
 
+export function hasProofEvidenceSignal(text: string): boolean {
+  return /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|compensation|pricing|price|chart|graph|survey|\$|percent|%)\b/i.test(text);
+}
+
+function hasCtaSignal(text: string): boolean {
+  return /\b(comment|dm|discount|link|below|coupon|promo)\b|(?:discount|promo)\s+code|code\s+below|interviewpeter/i.test(text);
+}
+
 function timingHint(text: string, index: number): StudioVisualSlot["timingHint"] {
   if (index === 0) return "opening";
-  if (/\b(comment|dm|discount|code|link|below)\b/i.test(text)) return "cta";
+  if (hasCtaSignal(text)) return "cta";
   if (/\b(wait|what|bro|panic|freeze|cooked|shocked|confused|red flag|ghosted|rejected)\b/i.test(text)) return "meme";
   if (/\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|leetcode|job board|official|source)\b/i.test(text)) return "proof";
   return "explain";
@@ -112,9 +120,12 @@ function preferredTypesForHint(hint: StudioVisualSlot["timingHint"], text: strin
   }
   if (hint === "proof") return ["proof", "web_screenshot", "uploaded", "ai_image"];
   if (hint === "meme" || hint === "reaction") return ["meme", "ai_image"];
-  if (hint === "cta") return ["meme", "proof", "ai_image"];
+  if (hint === "cta") return ["meme", "ai_image", "proof"];
   if (/\b(video|motion|walkthrough|scroll|demo)\b/i.test(text)) return ["proof", "ai_video", "ai_image", "meme"];
-  return ["proof", "meme", "ai_image"];
+  if (hasProofEvidenceSignal(text)) {
+    return ["proof", "meme", "ai_image"];
+  }
+  return ["meme", "ai_image", "proof"];
 }
 
 export function planStudioVisualSlots(script: string): StudioVisualSlot[] {
@@ -474,6 +485,13 @@ function sourceHost(sourceUrl?: string): string {
   }
 }
 
+function canUseLocalEvidenceGraphic(query: string, sourceUrl?: string): boolean {
+  if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
+    return true;
+  }
+  return /\b(official|source|report|study|data|salary|revenue|compensation|\$|percent|%|pricing|price|chart|graph|survey)\b/i.test(query);
+}
+
 export function extractSourcePreviewImageUrl(html: string, pageUrl: string): string | null {
   const metaTagRe = /<meta\b[^>]*>/gi;
   let match: RegExpExecArray | null;
@@ -614,10 +632,12 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
   if (sourceUrl && /^https?:\/\//i.test(sourceUrl)) {
     results.push(sourceReceiptCandidate(sourceUrl));
   }
-  const evidenceGraphic = await localEvidenceGraphicCandidate(query, sourceUrl);
+  const evidenceGraphic = canUseLocalEvidenceGraphic(query, sourceUrl)
+    ? await localEvidenceGraphicCandidate(query, sourceUrl)
+    : null;
 
   if (options.fastPrefill) {
-    return [evidenceGraphic, ...results];
+    return evidenceGraphic ? [evidenceGraphic, ...results] : results;
   }
 
   const sourcePreview = await sourcePreviewImageCandidate(query, sourceUrl).catch(() => null);
@@ -661,7 +681,7 @@ async function searchProofCandidates(query: string, sourceUrl?: string, options:
     if (results.length >= 6) break;
   }
 
-  if (!results.some((candidate) => !candidate.url.startsWith("card://"))) {
+  if (evidenceGraphic && !results.some((candidate) => !candidate.url.startsWith("card://"))) {
     results.push(evidenceGraphic);
   }
 
@@ -711,11 +731,26 @@ function memeQueryTerms(query: string): string[] {
   if (hasCodeIntent) {
     terms.push("panic", "coding", "typing", "keyboard");
   }
+  if (/\b(trap|patterns?|backup|preparation|structure|plan|checklist|practice|interview|round|call)\b/i.test(query)) {
+    terms.push("thinking", "coding", "typing", "panic", "proof", "receipt");
+  }
   if (/\b(proof|receipt|source|evidence|official|report|leak|exposed)\b/i.test(query)) {
     terms.push("proof", "receipt", "source", "evidence");
   }
 
   return Array.from(new Set(terms));
+}
+
+function memeTermHitCount(params: {
+  query: string;
+  title: string;
+  category: string;
+  tags: string[];
+  source?: string;
+}): number {
+  const terms = memeQueryTerms(params.query);
+  const haystack = `${params.title} ${params.category} ${params.tags.join(" ")} ${params.source ?? ""}`.toLowerCase();
+  return terms.filter((term) => haystack.includes(term)).length;
 }
 
 function scoreLocalMemeCandidate(params: {
@@ -727,9 +762,7 @@ function scoreLocalMemeCandidate(params: {
   priority?: number;
   autoUse?: boolean;
 }): number {
-  const terms = memeQueryTerms(params.query);
-  const haystack = `${params.title} ${params.category} ${params.tags.join(" ")} ${params.source ?? ""}`.toLowerCase();
-  const directHits = terms.filter((term) => haystack.includes(term)).length;
+  const directHits = memeTermHitCount(params);
   const priorityBoost = typeof params.priority === "number"
     ? Math.max(0, Math.min(12, Math.round((params.priority - 80) / 2)))
     : 0;
@@ -807,6 +840,22 @@ async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate
   const results: StudioBrollCandidate[] = [];
   for (const item of remote) {
     const media = item as { id: string; title: string; mp4Url: string; gifUrl?: string; source: "klipy" | "giphy" };
+    const hitCount = memeTermHitCount({
+      query,
+      title: media.title || "Remote meme reaction",
+      category: media.source,
+      tags: [],
+      source: media.source,
+    });
+    const rawScore = scoreLocalMemeCandidate({
+      query,
+      title: media.title || "Remote meme reaction",
+      category: media.source,
+      tags: [],
+      source: media.source,
+      autoUse: true,
+    });
+    const score = hitCount >= 3 ? rawScore : Math.min(rawScore, 60);
     const cached = await cacheRemoteCandidate({
       url: media.mp4Url,
       key: `meme:${media.source}:${media.id}:${media.mp4Url}`,
@@ -820,8 +869,8 @@ async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate
       url: cached.url,
       thumbnailUrl: cached.url,
       sourceUrl: media.gifUrl ?? media.mp4Url,
-      relevanceScore: 80,
-      memeScore: 86,
+      relevanceScore: score,
+      memeScore: Math.min(90, score + 8),
       aiGenerated: false,
       provider: media.source,
       mediaType: "video",

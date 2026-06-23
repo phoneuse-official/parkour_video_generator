@@ -309,6 +309,58 @@ describe("Studio B-roll workflow APIs", () => {
     }
   });
 
+  it("falls back to meme search when unsourced proof search has no renderable candidate", async () => {
+    const { hydrateMissingAutoAttachCandidates } = await import("../components/studio/use-studio-broll");
+    const originalFetch = globalThis.fetch;
+    const modes: string[] = [];
+    const slot: StudioVisualSlot = {
+      id: "slot-unsourced-proof",
+      lineNumber: 3,
+      speaker: "stewie",
+      scriptText: "LeetCode practice is calm. The real round is a pressure test.",
+      intent: "Show proof.",
+      timingHint: "proof",
+      preferredTypes: ["proof", "web_screenshot"],
+      query: "LeetCode practice calm real round pressure test",
+      confirmed: false,
+      candidates: [],
+    };
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { mode?: string };
+      modes.push(body.mode ?? "");
+      return new Response(JSON.stringify({
+        candidates: body.mode === "meme"
+          ? [
+              {
+                id: "pressure-meme",
+                type: "meme",
+                title: "Typing panic reaction",
+                url: "/assets/reactions/viral-typing-panic.svg",
+                evidenceText: "typing coding pressure panic",
+                relevanceScore: 90,
+                memeScore: 95,
+                aiGenerated: false,
+                provider: "manual",
+                mediaType: "image",
+                status: "ready",
+              },
+            ]
+          : [],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const hydrated = await hydrateMissingAutoAttachCandidates([slot], "");
+      assert.deepEqual(modes, ["proof", "meme"]);
+      assert.ok(hydrated[0]?.candidates.some((candidate) => candidate.id === "pressure-meme"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("auto-attach avoids repeating the same B-roll URL when alternatives are available", async () => {
     const { attachBestCandidates } = await import("../components/studio/use-studio-broll");
     const candidate = (
@@ -411,6 +463,101 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(bestReadyCandidate({ ...slot, candidates: [cardReceipt, failedRelevant, unrelated] }), undefined);
   });
 
+  it("does not auto-attach proof candidates to generic explain lines", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-generic-explain",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "That is the trap. You need patterns before the call and backup during it.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["meme", "ai_image", "proof"],
+      query: "trap patterns before call backup",
+      confirmed: false,
+      candidates: [],
+    };
+    const unrelatedProof: StudioBrollCandidate = {
+      id: "proof-trap",
+      type: "proof",
+      title: "Payment Proof Trap: Why Blackmailers Want Transaction Screenshots",
+      url: "/generated/broll/payment-proof-trap.png",
+      evidenceText: "Payment proof trap screenshots",
+      relevanceScore: 88,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, unrelatedProof), false);
+    assert.equal(autoAttachDecision(slot, unrelatedProof).reason, "not a proof line");
+  });
+
+  it("does not auto-attach weak remote memes to generic explain lines", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-generic-explain-remote",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "That is the trap. You need patterns before the call and backup during it.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["meme", "ai_image", "proof"],
+      query: "trap patterns before call backup",
+      confirmed: false,
+      candidates: [],
+    };
+    const remoteMeme: StudioBrollCandidate = {
+      id: "remote-parent-trap",
+      type: "meme",
+      title: "The Parent Trap: You Need Some Serious Help",
+      url: "/generated/broll/parent-trap.mp4",
+      evidenceText: "giphy",
+      relevanceScore: 80,
+      memeScore: 86,
+      aiGenerated: false,
+      provider: "giphy",
+      mediaType: "video",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, remoteMeme), false);
+    assert.equal(autoAttachDecision(slot, remoteMeme).reason, "weak remote meme match");
+  });
+
+  it("uses high-scoring local memes as explain-line fallback", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-generic-explain-local",
+      lineNumber: 7,
+      speaker: "stewie",
+      scriptText: "Precisely. Preparation gets you in. Structure gets you through.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["meme", "ai_image", "proof"],
+      query: "preparation structure interview plan",
+      confirmed: false,
+      candidates: [],
+    };
+    const localMeme: StudioBrollCandidate = {
+      id: "local-typing-panic",
+      type: "meme",
+      title: "Project-owned typing panic reaction",
+      url: "/assets/reactions/typing-panic.svg",
+      evidenceText: "coding typing panic keyboard",
+      relevanceScore: 90,
+      memeScore: 95,
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, localMeme), true);
+    assert.equal(autoAttachDecision(slot, localMeme).reason, "local fallback");
+  });
+
   it("auto-attaches high-scoring meme candidates for reaction slots", async () => {
     const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
@@ -460,6 +607,50 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(slots[0]?.timingHint, "opening");
     assert.equal(slots[0]?.preferredTypes[0], "hook_graphic");
     assert.ok(slots[0]?.preferredTypes.includes("meme"));
+  });
+
+  it("does not classify ordinary code dialogue as CTA", async () => {
+    const { planStudioVisualSlots } = await import("../lib/studioBroll");
+    const slots = planStudioVisualSlots([
+      "Stewie: The setup is calm.",
+      "Peter: Bro, my brain turns into mashed potatoes when they watch me code.",
+    ].join("\n"));
+
+    assert.equal(slots[1]?.timingHint, "meme");
+    assert.equal(slots[1]?.preferredTypes[0], "meme");
+  });
+
+  it("keeps comment freeze lines classified as CTA instead of generic meme", async () => {
+    const { planStudioVisualSlots } = await import("../lib/studioBroll");
+    const slots = planStudioVisualSlots([
+      "Stewie: The setup is calm.",
+      "Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.",
+    ].join("\n"));
+
+    assert.equal(slots[1]?.timingHint, "cta");
+    assert.equal(slots[1]?.preferredTypes[0], "meme");
+  });
+
+  it("keeps generic explain lines off proof-first evidence graphics", async () => {
+    const { planStudioVisualSlots } = await import("../lib/studioBroll");
+    const slots = planStudioVisualSlots([
+      "Stewie: The hook starts here.",
+      "Stewie: That is the trap. You need patterns before the call and backup during it.",
+    ].join("\n"));
+
+    assert.equal(slots[1]?.timingHint, "explain");
+    assert.equal(slots[1]?.preferredTypes[0], "meme");
+  });
+
+  it("does not create local evidence graphics for unsourced generic proof-like lines", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "proof",
+      query: "LeetCode practice calm real round pressure test",
+      fastPrefill: true,
+    });
+
+    assert.deepEqual(candidates, []);
   });
 
   it("prefills hook graphic searches with fast local speed memes", async () => {
