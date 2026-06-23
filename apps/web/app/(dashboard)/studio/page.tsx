@@ -550,7 +550,8 @@ export default function StudioPage() {
             onBuildVariantCards={buildVariantCards}
             onCandidateModeChange={setCandidateMode}
             onCandidateQueryChange={setCandidateQuery}
-            onPlanBrollSlots={planBrollSlots}
+            onPlanBrollSlots={() => void planBrollSlots()}
+            onPlanAndAutoPickBestCandidates={() => void planBrollSlots({ autoAttachBest: true })}
             onResetSample={handleResetSample}
             onScriptChange={handleScriptChange}
             onAlternateScriptChange={setAlternateScript}

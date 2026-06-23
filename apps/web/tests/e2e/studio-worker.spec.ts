@@ -813,6 +813,71 @@ test("studio blocks auto attach after script edits stale the B-roll plan", async
   );
 });
 
+test("studio re-plans and auto-attaches after script edits", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    const request = route.request().postDataJSON() as { script?: string };
+    const edited = request.script?.includes("Edited line needs updated proof") ?? false;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: edited ? "slot-edited" : "slot-original",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: edited ? "Edited line needs updated proof." : "Original line needs proof.",
+            intent: edited ? "Show updated proof." : "Show original proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: edited ? "edited updated proof" : "original proof",
+            confirmed: false,
+            candidates: [
+              {
+                id: edited ? "edited-proof" : "original-proof",
+                type: "proof",
+                title: edited ? "Edited updated proof visual" : "Original proof visual",
+                url: edited ? "/generated/broll/edited-proof.png" : "/generated/broll/original-proof.png",
+                sourceUrl: edited ? "https://example.com/edited" : "https://example.com/original",
+                relevanceScore: 98,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/*.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan \+ auto attach/i }).click();
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Original proof visual" })).toBeVisible();
+
+  await page.getByLabel("Base script").fill("Stewie: Edited line needs updated proof.");
+  await expect(page.getByText(/Script changed after B-roll planning/i)).toBeVisible();
+
+  await page.getByRole("button", { name: /Re-plan \+ auto attach/i }).click();
+  await expect(page.getByText(/Re-planned 1 visual slot and auto-attached the best candidate for every line/i)).toBeVisible();
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Edited updated proof visual" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Original proof visual" })).toHaveCount(0);
+});
+
 test("studio falls back to the source URL when a B-roll thumbnail fails", async ({ page }) => {
   let sourceImageRequests = 0;
   await page.route("**/api/studio/broll/plan", async (route) => {

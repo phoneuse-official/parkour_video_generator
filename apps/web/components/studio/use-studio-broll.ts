@@ -21,6 +21,44 @@ type UseStudioBrollOptions = {
   onSlotsPlanned: () => void;
 };
 
+type AttachBestResult = {
+  slots: StudioVisualSlot[];
+  pickedCount: number;
+  missingCount: number;
+};
+
+function attachBestCandidates(slots: StudioVisualSlot[]): AttachBestResult {
+  let pickedCount = 0;
+  let missingCount = 0;
+  const nextSlots = slots.map((slot) => {
+    const best = bestReadyCandidate(slot);
+    if (!best) {
+      missingCount++;
+      return { ...slot, selectedCandidateId: undefined, confirmed: false };
+    }
+    pickedCount++;
+    return {
+      ...slot,
+      selectedCandidateId: best.id,
+      confirmed: true,
+    };
+  });
+
+  return {
+    slots: nextSlots,
+    pickedCount,
+    missingCount,
+  };
+}
+
+function focusSlotAfterAttach(slots: StudioVisualSlot[]): StudioVisualSlot | null {
+  return (
+    slots.find((slot) => !selectedRenderableCandidate(slot)) ??
+    slots.find((slot) => selectedRenderableCandidate(slot)) ??
+    null
+  );
+}
+
 export function useStudioBroll({
   script,
   sourceUrl,
@@ -64,13 +102,19 @@ export function useStudioBroll({
     setCandidateMode(slot.preferredTypes.includes("proof") ? "proof" : "meme");
   }, []);
 
-  const planBrollSlots = useCallback(async () => {
+  const planBrollSlots = useCallback(async (options: { autoAttachBest?: boolean } = {}) => {
     const currentScript = script.trim();
     if (!currentScript) {
       setBrollStatus({ kind: "error", message: "Add or generate a script before planning B-roll." });
       return;
     }
-    setBrollStatus({ kind: "loading", message: "Planning B-roll slots and collecting first-pass candidates..." });
+    const autoAttachBest = options.autoAttachBest ?? false;
+    setBrollStatus({
+      kind: "loading",
+      message: autoAttachBest
+        ? "Planning B-roll slots and auto-attaching best candidates..."
+        : "Planning B-roll slots and collecting first-pass candidates...",
+    });
     try {
       const response = await fetch("/api/studio/broll/plan", {
         method: "POST",
@@ -89,20 +133,30 @@ export function useStudioBroll({
       if (!response.ok || !Array.isArray(payload.slots)) {
         throw new Error(payload.error ?? `B-roll planning failed with HTTP ${response.status}.`);
       }
-      setVisualSlots(payload.slots);
+      const attachResult = autoAttachBest ? attachBestCandidates(payload.slots) : null;
+      const nextSlots = attachResult?.slots ?? payload.slots;
+      const focusSlot = attachResult ? focusSlotAfterAttach(nextSlots) : nextSlots[0] ?? null;
+      setVisualSlots(nextSlots);
       setPlannedScript(currentScript);
-      setActiveSlotId(payload.slots[0]?.id ?? null);
-      setCandidateQuery(payload.slots[0]?.query ?? "");
-      setCandidateMode(payload.slots[0]?.preferredTypes.includes("proof") ? "proof" : "meme");
+      setActiveSlotId(focusSlot?.id ?? null);
+      setCandidateQuery(focusSlot?.query ?? "");
+      setCandidateMode(focusSlot?.preferredTypes.includes("proof") ? "proof" : "meme");
       setBrollStatus({
-        kind: "ready",
-        message: `Planned ${payload.slots.length} visual slot${payload.slots.length === 1 ? "" : "s"} with ${payload.planSource === "claude" ? "Claude B-roll director" : "rule planner"} and first-pass candidates.`,
+        kind: attachResult && attachResult.missingCount > 0 ? "error" : "ready",
+        message: attachResult
+          ? attachResult.missingCount > 0
+            ? `Re-planned ${nextSlots.length} visual slot${nextSlots.length === 1 ? "" : "s"} and auto-attached ${attachResult.pickedCount}; ${attachResult.missingCount} line${attachResult.missingCount === 1 ? "" : "s"} still need search.`
+            : `Re-planned ${nextSlots.length} visual slot${nextSlots.length === 1 ? "" : "s"} and auto-attached the best candidate for every line.`
+          : `Planned ${payload.slots.length} visual slot${payload.slots.length === 1 ? "" : "s"} with ${payload.planSource === "claude" ? "Claude B-roll director" : "rule planner"} and first-pass candidates.`,
       });
       onSlotsPlanned();
+      if (attachResult && attachResult.pickedCount > 0) {
+        onSelectionChanged();
+      }
     } catch (error) {
       setBrollStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [onSlotsPlanned, script, sourceUrl]);
+  }, [onSelectionChanged, onSlotsPlanned, script, sourceUrl]);
 
   const autoPickBestCandidates = useCallback(() => {
     if (visualSlots.length === 0) {
@@ -116,27 +170,10 @@ export function useStudioBroll({
       });
       return;
     }
-    let pickedCount = 0;
-    let missingCount = 0;
-    const nextSlots = visualSlots.map((slot) => {
-      const best = bestReadyCandidate(slot);
-      if (!best) {
-        missingCount++;
-        return { ...slot, confirmed: false };
-      }
-      pickedCount++;
-      return {
-        ...slot,
-        selectedCandidateId: best.id,
-        confirmed: true,
-      };
-    });
+    const { slots: nextSlots, pickedCount, missingCount } = attachBestCandidates(visualSlots);
 
     setVisualSlots(nextSlots);
-    const focusSlot =
-      nextSlots.find((slot) => !selectedRenderableCandidate(slot)) ??
-      nextSlots.find((slot) => selectedRenderableCandidate(slot)) ??
-      null;
+    const focusSlot = focusSlotAfterAttach(nextSlots);
     if (focusSlot) {
       setActiveSlotId(focusSlot.id);
       setCandidateQuery(focusSlot.query);

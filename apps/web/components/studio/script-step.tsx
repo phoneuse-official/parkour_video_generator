@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles, WandSparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import { BrollWorkbench } from "./broll-workbench";
 import { canBuildStudioQualityPreviews, studioBrollReadiness } from "./studio-utils";
@@ -22,6 +22,7 @@ type ScriptStepProps = {
   onCandidateModeChange: (mode: StudioCandidateMode) => void;
   onCandidateQueryChange: (query: string) => void;
   onPlanBrollSlots: () => void;
+  onPlanAndAutoPickBestCandidates: () => void;
   onResetSample: () => void;
   onScriptChange: (script: string) => void;
   onAlternateScriptChange: (script: string) => void;
@@ -48,6 +49,7 @@ export function StudioScriptStep({
   onCandidateModeChange,
   onCandidateQueryChange,
   onPlanBrollSlots,
+  onPlanAndAutoPickBestCandidates,
   onResetSample,
   onScriptChange,
   onAlternateScriptChange,
@@ -136,6 +138,14 @@ export function StudioScriptStep({
             >
               <Sparkles className="h-4 w-4" />
               Re-plan B-roll
+            </button>
+            <button
+              type="button"
+              onClick={onPlanAndAutoPickBestCandidates}
+              className="inline-flex items-center gap-2 rounded-lg border border-green-500 px-4 py-2 text-sm font-semibold text-green-300 transition hover:bg-green-500 hover:text-white"
+            >
+              <WandSparkles className="h-4 w-4" />
+              Re-plan + auto attach
             </button>
             <button
               type="button"
