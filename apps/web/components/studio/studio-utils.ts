@@ -332,6 +332,13 @@ export function canGenerateStudioPreview(card: VariantCard): boolean {
     card.variant.script.trim() !== "";
 }
 
+export function canRequestStudioPreview(card: VariantCard | undefined, activePreviewVariantId: string | null): boolean {
+  if (!card || !canGenerateStudioPreview(card)) {
+    return false;
+  }
+  return activePreviewVariantId !== card.variant.id;
+}
+
 export function studioPreviewDisabledReason(card: VariantCard): string | null {
   if (canGenerateStudioPreview(card)) {
     return null;

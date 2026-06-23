@@ -16,6 +16,7 @@ import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import {
   arrayValue,
   asRecord,
+  canRequestStudioPreview,
   canRequestStudioRender,
   createVariantCards as createStudioVariantCards,
   normalizeSourceVideo,
@@ -114,7 +115,13 @@ export function useStudioVariants({
 
   const generateVariantPreview = useCallback(
     async (variant: VideoVariant, cardIndex: number) => {
+      const targetCard = variantCards[cardIndex]?.variant.id === variant.id
+        ? variantCards[cardIndex]
+        : { variant, preview: { kind: "idle" as const }, render: { kind: "idle" as const } };
       if (activePreviewVariantId && activePreviewVariantId !== variant.id) {
+        if (!canRequestStudioPreview(targetCard, activePreviewVariantId)) {
+          return;
+        }
         setPreviewQueue((current) =>
           current.includes(variant.id) ? current : [...current, variant.id],
         );
@@ -125,6 +132,10 @@ export function useStudioVariants({
             render: { kind: "idle" },
           })),
         );
+        return;
+      }
+
+      if (!canRequestStudioPreview(targetCard, activePreviewVariantId)) {
         return;
       }
 
@@ -220,7 +231,7 @@ export function useStudioVariants({
         setActivePreviewVariantId(null);
       }
     },
-    [activePreviewVariantId, onBrollPreflightFailed, selectedCompanyId, visualSlots],
+    [activePreviewVariantId, onBrollPreflightFailed, selectedCompanyId, variantCards, visualSlots],
   );
 
   const startPreviewGeneration = useCallback(
