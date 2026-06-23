@@ -109,6 +109,7 @@ export function ProductionControls({
     !workerStatusCheckFailed &&
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
+  const primaryStartLabel = productionWorkerMissing ? "Start worker first" : startLabel;
   const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
@@ -118,8 +119,8 @@ export function ProductionControls({
     : busyReason;
   const startDisabledReason = workerStatusCheckFailed
     ? "Fix the production worker status check before starting Daily100."
-    : productionWorkerMissing
-    ? "Start a production worker before starting Daily100."
+    : productionWorkerStarting
+    ? "Waiting for the production worker heartbeat."
     : busyReason;
   const workerStartDisabledReason = workerStarting || productionWorkerStarting
     ? "Waiting for the production worker heartbeat."
@@ -242,13 +243,13 @@ export function ProductionControls({
           {!isRunning && (
             <button
               type="button"
-              onClick={onStart}
-              disabled={loading || productionWorkerMissing || workerStatusCheckFailed}
+              onClick={productionWorkerMissing ? onStartProductionWorker : onStart}
+              disabled={loading || workerStatusCheckFailed || productionWorkerStarting}
               title={startDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
             >
-              <Play className="h-4 w-4" />
-              {startLabel}
+              {productionWorkerStarting ? <RefreshCw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {productionWorkerStarting ? "Waiting for heartbeat" : primaryStartLabel}
             </button>
           )}
           {isRunning && !job?.renderPaused && (

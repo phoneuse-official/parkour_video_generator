@@ -93,8 +93,11 @@ test("production console exposes scale controls", async ({ page }) => {
 });
 
 test("production console shows worker startup while waiting for heartbeat", async ({ page }) => {
+  let workerStartRequests = 0;
+  let dailyStartRequests = 0;
   await page.route("**/api/production/workers", async (route) => {
     if (route.request().method() === "POST") {
+      workerStartRequests += 1;
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
@@ -113,6 +116,9 @@ test("production console shows worker startup while waiting for heartbeat", asyn
     });
   });
   await page.route("**/api/production/daily100", async (route) => {
+    if (route.request().method() === "POST") {
+      dailyStartRequests += 1;
+    }
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({ job: null }),
@@ -121,15 +127,13 @@ test("production console shows worker startup while waiting for heartbeat", asyn
 
   await page.goto("/production");
   await expect(page.getByRole("button", { name: "Start production worker" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toHaveAttribute(
-    "title",
-    "Start a production worker before starting Daily100.",
-  );
-  await page.getByRole("button", { name: "Start production worker" }).click();
+  await expect(page.getByRole("button", { name: "Start worker first", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Start worker first", exact: true }).click();
+  expect(workerStartRequests).toBe(1);
+  expect(dailyStartRequests).toBe(0);
   await expect(page.getByText("Production worker starting")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: "Waiting for heartbeat" }).first()).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Waiting for heartbeat" }).first()).toHaveAttribute(
     "title",
     "Waiting for the production worker heartbeat.",
   );
