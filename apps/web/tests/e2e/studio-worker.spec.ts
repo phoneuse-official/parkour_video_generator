@@ -915,5 +915,5 @@ test("studio explains candidate search while B-roll search is running", async ({
   );
 
   finishSearch();
-  await expect(page.getByText("Added 0 candidates to line 1.")).toBeVisible();
+  await expect(page.getByText("No proof candidates found for line 1. Try another mode or a more specific query.")).toBeVisible();
 });

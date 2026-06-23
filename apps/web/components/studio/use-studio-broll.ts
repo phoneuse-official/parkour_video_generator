@@ -192,7 +192,9 @@ export function useStudioBroll({
         );
         setBrollStatus({
           kind: "ready",
-          message: `Added ${payload.candidates.length} candidate${payload.candidates.length === 1 ? "" : "s"} to line ${slot.lineNumber}.`,
+          message: payload.candidates.length === 0
+            ? `No ${mode.replace("_", " ")} candidates found for line ${slot.lineNumber}. Try another mode or a more specific query.`
+            : `Added ${payload.candidates.length} candidate${payload.candidates.length === 1 ? "" : "s"} to line ${slot.lineNumber}.`,
         });
       } catch (error) {
         setBrollStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
