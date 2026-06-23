@@ -82,6 +82,14 @@ test("production console exposes scale controls", async ({ page }) => {
   expect(startPayloads[0]?.targetVideos).toBe(10);
   await expect(page.getByText("Daily100 queued for test.")).toBeVisible();
   await expect(page.getByText("1").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Daily25", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Daily25", exact: true })).toHaveAttribute(
+    "title",
+    "Stop the current Daily100 run before changing settings.",
+  );
+  await expect(page.getByRole("button", { name: "Final quality" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Post-ready renders" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Find new ideas first" })).toBeDisabled();
 });
 
 test("production console shows worker startup while waiting for heartbeat", async ({ page }) => {

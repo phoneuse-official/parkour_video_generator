@@ -103,6 +103,7 @@ export function ProductionControls({
 }: ProductionControlsProps) {
   const isRunning = job?.status === "running";
   const startLabel = `Start Daily${settings.targetVideos}`;
+  const settingsDisabledReason = isRunning ? "Stop the current Daily100 run before changing settings." : null;
   const productionWorkerMissing =
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
@@ -155,6 +156,8 @@ export function ProductionControls({
                 key={target.label}
                 type="button"
                 aria-pressed={settings.targetVideos === target.value}
+                disabled={Boolean(settingsDisabledReason)}
+                title={settingsDisabledReason ?? undefined}
                 onClick={() =>
                   onSettingsChange({
                     ...settings,
@@ -164,7 +167,7 @@ export function ProductionControls({
                 }
                 className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                   settings.targetVideos === target.value,
-                )}`}
+                )} disabled:cursor-not-allowed disabled:opacity-60`}
               >
                 {target.label}
               </button>
@@ -181,10 +184,12 @@ export function ProductionControls({
                   key={mode.id}
                   type="button"
                   aria-pressed={settings.productionMode === mode.id}
+                  disabled={Boolean(settingsDisabledReason)}
+                  title={settingsDisabledReason ?? undefined}
                   onClick={() => onSettingsChange({ ...settings, productionMode: mode.id })}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.productionMode === mode.id,
-                  )}`}
+                  )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
                   {mode.label}
                 </button>
@@ -199,10 +204,12 @@ export function ProductionControls({
                   key={mode.id}
                   type="button"
                   aria-pressed={settings.renderQuality === mode.id}
+                  disabled={Boolean(settingsDisabledReason)}
+                  title={settingsDisabledReason ?? undefined}
                   onClick={() => onSettingsChange({ ...settings, renderQuality: mode.id })}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.renderQuality === mode.id,
-                  )}`}
+                  )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
                   {mode.label}
                 </button>
@@ -215,10 +222,12 @@ export function ProductionControls({
           <button
             type="button"
             aria-pressed={settings.scanFirst}
+            disabled={Boolean(settingsDisabledReason)}
+            title={settingsDisabledReason ?? undefined}
             onClick={() => onSettingsChange({ ...settings, scanFirst: !settings.scanFirst })}
             className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
               settings.scanFirst,
-            )}`}
+            )} disabled:cursor-not-allowed disabled:opacity-60`}
           >
             <Search className="h-4 w-4" />
             Find new ideas first
