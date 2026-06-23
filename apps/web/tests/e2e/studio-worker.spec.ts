@@ -664,3 +664,60 @@ test("studio does not count source cards as renderable attached B-roll", async (
   await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeDisabled();
   await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
 });
+
+test("studio explains candidate search while B-roll search is running", async ({ page }) => {
+  let finishSearch!: () => void;
+  let markSearchStarted!: () => void;
+  const searchStarted = new Promise<void>((resolve) => {
+    markSearchStarted = resolve;
+  });
+  await page.route("**/api/studio/broll/search", async (route) => {
+    markSearchStarted();
+    await new Promise<void>((finish) => {
+      finishSearch = finish;
+    });
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ candidates: [] }),
+    });
+  });
+
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-search",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "This line needs a better proof image.",
+            intent: "Show proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "better proof image",
+            confirmed: false,
+            candidates: [],
+          },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+  await expect(page.getByRole("textbox", { name: "Candidate search query" })).toHaveValue("better proof image");
+
+  await page.getByRole("button", { name: /^Search$/ }).click();
+  await searchStarted;
+  await expect(page.getByRole("button", { name: /^Search$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Search$/ })).toHaveAttribute(
+    "title",
+    "Wait for B-roll planning or candidate search to finish.",
+  );
+
+  finishSearch();
+  await expect(page.getByText("Added 0 candidates to line 1.")).toBeVisible();
+});

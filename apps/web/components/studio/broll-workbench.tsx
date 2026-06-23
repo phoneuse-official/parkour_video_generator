@@ -62,6 +62,8 @@ export function BrollWorkbench({
   onSelectSlot,
 }: BrollWorkbenchProps) {
   const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
+  const candidateSearchDisabledReason =
+    brollStatus.kind === "loading" ? "Wait for B-roll planning or candidate search to finish." : null;
   const attachedSlots = visualSlots
     .map((slot) => ({
       slot,
@@ -281,8 +283,9 @@ export function BrollWorkbench({
               <button
                 type="button"
                 onClick={onSearchCandidatesForSlot}
-                disabled={brollStatus.kind === "loading"}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                disabled={Boolean(candidateSearchDisabledReason)}
+                title={candidateSearchDisabledReason ?? undefined}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {brollStatus.kind === "loading" ? <RefreshCw className="h-4 w-4" /> : <Search className="h-4 w-4" />}
                 Search
