@@ -62,7 +62,9 @@ export function buildWorkerRows(
       name: "Production workers",
       status:
         productionWorkerStatus.runtime === "json-fallback"
-          ? "fallback"
+          ? job?.status === "running"
+            ? "legacy runner"
+            : "worker unavailable"
           : productionWorkerStatus.count > 0
             ? `${productionWorkerStatus.count} active`
             : productionWorkerStatus.starting
@@ -70,7 +72,9 @@ export function buildWorkerRows(
             : "0 active",
       detail:
         productionWorkerStatus.runtime === "json-fallback"
-          ? "Daily100 is running inside the web process because this server is below the worker runtime requirement."
+          ? job?.status === "running"
+            ? "Daily100 is using the legacy web-process runner because this server is below the sqlite worker runtime requirement."
+            : "Production workers require Node 22.5+ with node:sqlite. Set PARKOURFORGE_NODE or use a compatible Node runtime before starting the worker pipeline."
           : productionWorkerStatus.count > 0
             ? `${productionWorkerStatus.count} worker process${productionWorkerStatus.count === 1 ? "" : "es"} processing Daily100 queue stages.`
             : productionWorkerStatus.starting

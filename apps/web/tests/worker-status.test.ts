@@ -32,7 +32,19 @@ describe("worker status rows", () => {
     assert.match(productionWorkers?.detail ?? "", /processing Daily100/i);
   });
 
-  it("warns when a running production queue is using the fallback runtime", () => {
+  it("warns when the production worker runtime is unavailable", () => {
+    const rows = buildWorkerRows(
+      null,
+      "online",
+      { count: 0, runtime: "json-fallback" },
+    );
+    const productionWorkers = rows.find((row) => row.name === "Production workers");
+
+    assert.equal(productionWorkers?.status, "worker unavailable");
+    assert.match(productionWorkers?.detail ?? "", /Node 22\.5\+/i);
+  });
+
+  it("shows when a running production queue is using the legacy fallback runner", () => {
     const rows = buildWorkerRows(
       { id: "daily-test", status: "running" },
       "online",
@@ -40,8 +52,8 @@ describe("worker status rows", () => {
     );
     const productionWorkers = rows.find((row) => row.name === "Production workers");
 
-    assert.equal(productionWorkers?.status, "fallback");
-    assert.match(productionWorkers?.detail ?? "", /worker runtime requirement/i);
+    assert.equal(productionWorkers?.status, "legacy runner");
+    assert.match(productionWorkers?.detail ?? "", /legacy web-process runner/i);
   });
 
   it("shows production worker startup while waiting for heartbeat", () => {
