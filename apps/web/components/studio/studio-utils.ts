@@ -291,12 +291,56 @@ export function canStartStudioRender(card: VariantCard): boolean {
     card.render.kind !== "rendering";
 }
 
+export function studioRenderDisabledReason(card: VariantCard): string | null {
+  if (canStartStudioRender(card)) {
+    return null;
+  }
+  if (card.render.kind === "queued") {
+    return "This MP4 is queued. Wait for the active render to finish.";
+  }
+  if (card.render.kind === "rendering") {
+    return "This MP4 is rendering now.";
+  }
+  if (card.preview.kind === "loading") {
+    return "Preview is still generating. Create the MP4 after the preview is ready.";
+  }
+  if (card.preview.kind === "error") {
+    return "Fix or regenerate the failed preview before creating the MP4.";
+  }
+  if (card.preview.kind === "idle") {
+    return "Generate a preview first, then create the MP4.";
+  }
+  return null;
+}
+
 export function canGenerateStudioPreview(card: VariantCard): boolean {
   return card.preview.kind !== "loading" &&
     card.render.kind !== "queued" &&
     card.render.kind !== "rendering" &&
     card.render.kind !== "rendered" &&
     card.variant.script.trim() !== "";
+}
+
+export function studioPreviewDisabledReason(card: VariantCard): string | null {
+  if (canGenerateStudioPreview(card)) {
+    return null;
+  }
+  if (card.variant.script.trim() === "") {
+    return "Add script text before generating the preview.";
+  }
+  if (card.preview.kind === "loading") {
+    return "Preview is already generating.";
+  }
+  if (card.render.kind === "queued") {
+    return "Wait for the queued MP4 render before changing the preview.";
+  }
+  if (card.render.kind === "rendering") {
+    return "Wait for the active MP4 render before changing the preview.";
+  }
+  if (card.render.kind === "rendered") {
+    return "This cut is already rendered. Use this script again to make changes.";
+  }
+  return null;
 }
 
 export function studioPreviewBrollError(params: {

@@ -636,7 +636,12 @@ describe("Studio B-roll workflow APIs", () => {
   });
 
   it("does not allow duplicate Studio render starts while a render is queued or running", async () => {
-    const { canGenerateStudioPreview, canStartStudioRender } = await import("../components/studio/studio-utils");
+    const {
+      canGenerateStudioPreview,
+      canStartStudioRender,
+      studioPreviewDisabledReason,
+      studioRenderDisabledReason,
+    } = await import("../components/studio/studio-utils");
     const baseCard: VariantCard = {
       variant: {
         id: "directed",
@@ -670,21 +675,49 @@ describe("Studio B-roll workflow APIs", () => {
     };
 
     assert.equal(canStartStudioRender(baseCard), true);
+    assert.equal(studioRenderDisabledReason(baseCard), null);
     assert.equal(canStartStudioRender({ ...baseCard, render: { kind: "queued" as const } }), false);
+    assert.match(
+      studioRenderDisabledReason({ ...baseCard, render: { kind: "queued" as const } }) ?? "",
+      /queued/i,
+    );
     assert.equal(canStartStudioRender({
       ...baseCard,
       render: { kind: "rendering" as const, progress: 0.2, stage: "rendering" },
     }), false);
     assert.equal(canStartStudioRender({ ...baseCard, preview: { kind: "idle" as const } }), false);
+    assert.match(
+      studioRenderDisabledReason({ ...baseCard, preview: { kind: "idle" as const } }) ?? "",
+      /Generate a preview first/i,
+    );
+    assert.match(
+      studioRenderDisabledReason({
+        ...baseCard,
+        preview: { kind: "error" as const, message: "Bad media" },
+      }) ?? "",
+      /failed preview/i,
+    );
 
     assert.equal(canGenerateStudioPreview(baseCard), true);
+    assert.equal(studioPreviewDisabledReason(baseCard), null);
     assert.equal(canGenerateStudioPreview({ ...baseCard, preview: { kind: "loading" as const, progress: 0.1, stage: "queued" } }), false);
     assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "queued" as const } }), false);
     assert.equal(canGenerateStudioPreview({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }), false);
+    assert.match(
+      studioPreviewDisabledReason({ ...baseCard, render: { kind: "rendered" as const, at: 1 } }) ?? "",
+      /already rendered/i,
+    );
     assert.equal(canGenerateStudioPreview({
       ...baseCard,
       variant: { ...baseCard.variant, script: "   " },
     }), false);
+    assert.match(
+      studioPreviewDisabledReason({
+        ...baseCard,
+        variant: { ...baseCard.variant, script: "   " },
+      }) ?? "",
+      /Add script text/i,
+    );
   });
 
   it("uses fast reusable renders for Studio MP4 downloads", async () => {
