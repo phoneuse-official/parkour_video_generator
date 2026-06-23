@@ -118,3 +118,25 @@ test("production console shows worker startup while waiting for heartbeat", asyn
   await expect(page.getByRole("button", { name: "Waiting for heartbeat" })).toBeDisabled();
   await expect(page.getByText("Production worker start was requested. Waiting for the first heartbeat.")).toBeVisible();
 });
+
+test("production console explains legacy fallback runner without blocking start", async ({ page }) => {
+  await page.route("**/api/production/workers", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ count: 0, runtime: "json-fallback", workers: [] }),
+    });
+  });
+  await page.route("**/api/production/daily100", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ job: null }),
+    });
+  });
+
+  await page.goto("/production");
+  await expect(page.getByText("Legacy Daily100 runner active")).toBeVisible();
+  await expect(page.getByText("web-process fallback runner")).toBeVisible();
+  await expect(page.getByText("A production worker heartbeat will not appear in this mode.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start Daily100", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start production worker" })).toHaveCount(0);
+});

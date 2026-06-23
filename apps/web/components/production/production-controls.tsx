@@ -106,6 +106,7 @@ export function ProductionControls({
   const productionWorkerMissing =
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
+  const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
   const confirmStop = () => {
@@ -297,6 +298,16 @@ export function ProductionControls({
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {usingLegacyRunner && (
+          <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-100">
+            <div className="font-semibold">Legacy Daily100 runner active</div>
+            <p className="mt-1 leading-5 text-blue-100/80">
+              This server cannot launch the separate sqlite production worker, so Start Daily uses the
+              web-process fallback runner. A production worker heartbeat will not appear in this mode.
+            </p>
           </div>
         )}
 
