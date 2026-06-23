@@ -255,6 +255,9 @@ export function useStudioBroll({
   }, [onSelectionChanged]);
 
   const markCandidatePreviewFailed = useCallback((slotId: string, candidateId: string) => {
+    let replacementLineNumber: number | null = null;
+    let replacementTitle = "";
+    let nonBlockingPreviewFailure = false;
     setVisualSlots((current) =>
       current.map((slot) => {
         if (slot.id !== slotId) {
@@ -270,8 +273,20 @@ export function useStudioBroll({
             note: candidate.note || "Preview failed to load, so this asset is blocked from B-roll attach and render.",
           };
         });
+        const updatedSlot = { ...slot, candidates };
         if (slot.selectedCandidateId !== candidateId) {
-          return { ...slot, candidates };
+          nonBlockingPreviewFailure = Boolean(selectedRenderableCandidate(updatedSlot));
+          return updatedSlot;
+        }
+        const fallback = bestReadyCandidate(updatedSlot);
+        if (fallback) {
+          replacementLineNumber = slot.lineNumber;
+          replacementTitle = fallback.title;
+          return {
+            ...updatedSlot,
+            selectedCandidateId: fallback.id,
+            confirmed: true,
+          };
         }
         return {
           ...slot,
@@ -281,10 +296,19 @@ export function useStudioBroll({
         };
       }),
     );
-    setBrollStatus({
-      kind: "error",
-      message: "A B-roll preview failed to load and was blocked. Pick another candidate or search again.",
-    });
+    if (replacementLineNumber !== null) {
+      setBrollStatus({
+        kind: "ready",
+        message: `B-roll preview failed on line ${replacementLineNumber}; replaced it with ${replacementTitle}.`,
+      });
+    } else if (nonBlockingPreviewFailure) {
+      return;
+    } else {
+      setBrollStatus({
+        kind: "error",
+        message: "A B-roll preview failed to load and was blocked. Pick another candidate or search again.",
+      });
+    }
     onSelectionChanged();
   }, [onSelectionChanged]);
 

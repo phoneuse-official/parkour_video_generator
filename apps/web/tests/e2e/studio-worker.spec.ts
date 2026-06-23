@@ -74,6 +74,83 @@ test("studio blocks B-roll candidates whose previews fail to load", async ({ pag
   await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeDisabled();
 });
 
+test("studio replaces a selected B-roll pick when a backup preview is available", async ({ page }) => {
+  await page.route("**/api/studio/broll/plan", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        planSource: "rules",
+        slots: [
+          {
+            id: "slot-1",
+            lineNumber: 1,
+            speaker: "stewie",
+            scriptText: "Anthropic pays senior AI engineers 60 percent more.",
+            intent: "Show concrete proof.",
+            timingHint: "proof",
+            preferredTypes: ["proof"],
+            query: "Anthropic senior AI engineer salary proof",
+            selectedCandidateId: "broken-primary",
+            confirmed: true,
+            candidates: [
+              {
+                id: "broken-primary",
+                type: "proof",
+                title: "Broken Anthropic proof",
+                url: "/generated/broll/broken-primary.png",
+                sourceUrl: "https://example.com/anthropic-salary-primary",
+                evidenceText: "Anthropic senior AI engineer salary proof.",
+                relevanceScore: 99,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+              {
+                id: "backup-proof",
+                type: "proof",
+                title: "Backup Anthropic salary proof",
+                url: "/generated/broll/backup-proof.png",
+                sourceUrl: "https://example.com/anthropic-salary-backup",
+                evidenceText: "Anthropic senior AI engineer salary proof backup.",
+                relevanceScore: 94,
+                freshnessScore: 80,
+                aiGenerated: false,
+                provider: "proof",
+                mediaType: "image",
+                status: "ready",
+              },
+            ],
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/generated/broll/broken-primary.png", async (route) => {
+    await route.fulfill({ status: 404, body: "missing" });
+  });
+  await page.route("**/generated/broll/backup-proof.png", async (route) => {
+    await route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+  });
+
+  await page.goto("/studio");
+  await page.getByRole("button", { name: /脚本 & B-roll/i }).click();
+  await page.getByRole("button", { name: /Re-plan B-roll/i }).click();
+
+  await expect(page.getByText("1/1 B-roll confirmed")).toBeVisible();
+  await expect(page.getByText(/Recovered from a failed B-roll preview/i)).toBeVisible();
+  await expect(page.getByText("Backup Anthropic salary proof").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).last()).toBeEnabled();
+});
+
 test("studio marks selected B-roll failed when media preflight rejects it", async ({ page }) => {
   const mockGenerateResponse = {
     fps: 30,

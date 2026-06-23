@@ -64,6 +64,16 @@ export function BrollWorkbench({
   const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
   const candidateSearchDisabledReason =
     brollStatus.kind === "loading" ? "Wait for B-roll planning or candidate search to finish." : null;
+  const displayStatus =
+    brollStatus.kind === "error" &&
+    visualSlots.length > 0 &&
+    confirmedSlotCount === visualSlots.length &&
+    /preview failed/i.test(brollStatus.message)
+      ? {
+          kind: "ready" as const,
+          message: "Recovered from a failed B-roll preview; all planned slots still have attached B-roll.",
+        }
+      : brollStatus;
   const attachedSlots = visualSlots
     .map((slot) => ({
       slot,
@@ -108,9 +118,9 @@ export function BrollWorkbench({
             </button>
           </div>
         </div>
-        {brollStatus.kind !== "idle" && (
-          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(brollStatus.kind)}`}>
-            {brollStatus.message}
+        {displayStatus.kind !== "idle" && (
+          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(displayStatus.kind)}`}>
+            {displayStatus.message}
           </p>
         )}
         {attachedSlots.length > 0 && (
