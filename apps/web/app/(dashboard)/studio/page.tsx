@@ -388,10 +388,11 @@ export default function StudioPage() {
         clearStudioHandoff(window.localStorage);
       })
       .catch((error) => {
+        setStudioStep("script");
         setHandoffStatus({
           kind: "error",
           message: error instanceof DOMException && error.name === "AbortError"
-            ? "Create idea rewrite timed out. The original idea is still loaded; retry generation or continue manually."
+            ? "Create idea rewrite timed out. The original idea is loaded in the script editor; edit it or re-plan B-roll manually."
             : error instanceof Error ? error.message : String(error),
         });
         clearStudioHandoff(window.localStorage);

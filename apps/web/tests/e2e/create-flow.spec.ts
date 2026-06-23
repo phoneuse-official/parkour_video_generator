@@ -214,7 +214,8 @@ test("studio clears consumed Create handoff when rewrite fails", async ({ page }
 
   await page.goto("/studio");
   await expect(page.getByText("rewrite unavailable")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: /Script or idea/i })).toHaveValue(/AI interview panic/);
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(/AI interview panic/);
+  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
   await expect.poll(async () =>
     page.evaluate(([storageKey, backupKey]) => ({
       primary: window.localStorage.getItem(storageKey),
