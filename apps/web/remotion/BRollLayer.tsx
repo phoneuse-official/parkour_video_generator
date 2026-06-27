@@ -1,6 +1,5 @@
 import {
   AbsoluteFill,
-  Img,
   interpolate,
   OffthreadVideo,
   spring,
@@ -8,7 +7,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { Gif } from "@remotion/gif";
+import { useEffect, useState } from "react";
 import type { CreativeVisualStyle, FrameBroll } from "@/lib/types";
 
 type CardBrollPayload = {
@@ -47,14 +46,6 @@ function parseCardBroll(url: string): CardBrollPayload | null {
   return null;
 }
 
-function percentToPixels(value: string, total: number, fallback: number): number {
-  const match = value.match(/^(\d+(?:\.\d+)?)%$/);
-  if (!match) {
-    return fallback;
-  }
-  return Math.round((Number(match[1]) / 100) * total);
-}
-
 /**
  * Large top cutaway. B-roll is paid-for visual context, so it should fill its
  * slot cleanly instead of sitting inside a framed card with dead space.
@@ -65,6 +56,12 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  const [mediaFailed, setMediaFailed] = useState(false);
+
+  useEffect(() => {
+    setMediaFailed(false);
+  }, [broll.url]);
+
   const maxDisplayFrames = Math.round(fps * (broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.6));
   const visualEndFrame = Math.min(broll.endFrame, broll.startFrame + maxDisplayFrames);
 
@@ -113,6 +110,19 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
   };
 
   const renderMedia = () => {
+    if (mediaFailed) {
+      return (
+        <div
+          style={{
+            ...mediaStyle,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "linear-gradient(135deg, rgba(8,13,24,0.95), rgba(30,41,59,0.9))",
+          }}
+        />
+      );
+    }
     if (card) {
       const accent =
         card.kind === "source_receipt"
@@ -291,16 +301,9 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
       case "video":
         return <OffthreadVideo src={staticFile(src)} muted style={mediaStyle} delayRenderTimeoutInMilliseconds={120000} delayRenderRetries={2} />;
       case "gif":
-        return (
-          <Gif
-            src={staticFile(src)}
-            width={percentToPixels(frameConfig.width, 1080, 860)}
-            height={percentToPixels(frameConfig.height, 1920, 560)}
-            fit="contain"
-          />
-        );
+        return <img src={staticFile(src)} onError={() => setMediaFailed(true)} style={mediaStyle} />;
       default:
-        return <Img src={staticFile(src)} delayRenderTimeoutInMilliseconds={120000} delayRenderRetries={2} style={mediaStyle} />;
+        return <img src={staticFile(src)} onError={() => setMediaFailed(true)} style={mediaStyle} />;
     }
   };
 

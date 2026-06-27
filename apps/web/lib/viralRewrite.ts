@@ -1106,6 +1106,9 @@ function buildPrompt(
     company.scriptGuardrails?.length
       ? `Client quality guardrails: ${company.scriptGuardrails.join(" ")}`
       : "",
+    company.upperFunnelHookStrategy.length
+      ? `Upper-funnel soft-ad hook strategy: ${company.upperFunnelHookStrategy.join(" ")}`
+      : "",
     company.scriptFormatExamples?.length
       ? `Client-approved ${company.name} script formats: ${company.scriptFormatExamples.join(" ")}`
       : "",
@@ -1856,6 +1859,8 @@ function buildInterviewWithPeterRules(company: CompanyConfig, sourceText = ""): 
     ...(company.clientAuthorizedClaims ?? []).map((claim) => `- ${claim}`),
     company.scriptGuardrails?.length ? "Client-specific guardrails:" : "",
     ...(company.scriptGuardrails ?? []).map((rule) => `- ${rule}`),
+    company.upperFunnelHookStrategy.length ? "Upper-funnel soft-ad hook strategy:" : "",
+    ...company.upperFunnelHookStrategy.map((rule) => `- ${rule}`),
     company.scriptFormatExamples?.length ? "Client script format examples:" : "",
     ...(company.scriptFormatExamples ?? []).map((example) => `- ${example}`),
     "",

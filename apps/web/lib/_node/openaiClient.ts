@@ -2,9 +2,9 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 
-const OPENAI_API_BASE = resolveOpenAIBaseUrl();
 const DEFAULT_STRUCTURED_MODEL =
   process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
 const DEFAULT_TEXT_MODEL =
@@ -96,6 +96,12 @@ type ImageGenerationResponse = {
   }>;
 };
 
+type OpenAIImageSize = "1024x1024" | "1536x1024" | "1024x1536" | "auto";
+
+type ImageGenerationOptions = {
+  size?: OpenAIImageSize;
+};
+
 export type ImageReferenceInput = {
   bytes: Buffer;
   mimeType: string;
@@ -154,6 +160,16 @@ type ProviderUnavailableRecord = {
 
 const unavailableProviderModels = new Map<string, ProviderUnavailableRecord>();
 let unavailableCredentials: ProviderUnavailableRecord | null = null;
+let providerEnvLoadPromise: Promise<void> | null = null;
+
+async function ensureProviderEnvLoaded(): Promise<void> {
+  providerEnvLoadPromise ??= loadEnvFiles();
+  await providerEnvLoadPromise;
+}
+
+function openAIApiBase(): string {
+  return resolveOpenAIBaseUrl();
+}
 
 function parseLimit(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -407,6 +423,7 @@ export async function openaiStructuredOutput<T>({
   temperature = 0.2,
   reasoningEffort,
 }: StructuredOutputOptions): Promise<T> {
+  await ensureProviderEnvLoaded();
   assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const content: InputPart[] = [{ type: "input_text", text: prompt }];
@@ -420,7 +437,7 @@ export async function openaiStructuredOutput<T>({
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+    response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
       method: "POST",
       signal: controller.signal,
       headers: {
@@ -511,6 +528,7 @@ export async function openaiText({
   maxOutputTokens = 3000,
   temperature = 0.7,
 }: TextOutputOptions): Promise<string> {
+  await ensureProviderEnvLoaded();
   assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const input = system
@@ -525,7 +543,7 @@ export async function openaiText({
         },
       ];
 
-  const response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+  const response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getOpenAIApiKey()}`,
@@ -586,9 +604,14 @@ export async function openaiVisionStructuredOutput<T>({
   });
 }
 
-export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
+export async function generateImageWithOpenAI(
+  prompt: string,
+  options: ImageGenerationOptions = {},
+): Promise<Buffer> {
+  await ensureProviderEnvLoaded();
   const models = Array.from(new Set([DEFAULT_IMAGE_MODEL, FALLBACK_IMAGE_MODEL].filter(Boolean)));
   let lastErrorBody = "";
+  const size = options.size ?? "1024x1024";
 
   for (const model of models) {
     try {
@@ -602,7 +625,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
     const timeout = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
     let response: Response;
     try {
-      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/generations`, {
+      response = await fetchWithRetry(`${openAIApiBase()}/images/generations`, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -613,7 +636,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
           model,
           prompt,
           quality: "low",
-          size: "1024x1024",
+          size,
         }),
       });
     } catch (error) {
@@ -654,7 +677,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
       kind: "image",
       model,
       status: "ok",
-      note: "quality=low size=1024x1024",
+      note: `quality=low size=${size}`,
     });
     const b64 = payload.data?.[0]?.b64_json;
     if (!b64) {
@@ -671,6 +694,7 @@ export async function generateImageWithOpenAIReferences(params: {
   prompt: string;
   images: ImageReferenceInput[];
 }): Promise<Buffer> {
+  await ensureProviderEnvLoaded();
   if (params.images.length === 0) {
     return generateImageWithOpenAI(params.prompt);
   }
@@ -704,7 +728,7 @@ export async function generateImageWithOpenAIReferences(params: {
     const timeout = setTimeout(() => controller.abort(), IMAGE_EDIT_TIMEOUT_MS);
     let response: Response;
     try {
-      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/edits`, {
+      response = await fetchWithRetry(`${openAIApiBase()}/images/edits`, {
         method: "POST",
         signal: controller.signal,
         headers: {

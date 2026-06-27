@@ -23,6 +23,7 @@ type ScriptStepProps = {
   onCandidateQueryChange: (query: string) => void;
   onPlanBrollSlots: () => void;
   onPlanAndAutoPickBestCandidates: () => void;
+  onRewriteTextAndAutoBroll: () => void;
   onResetSample: () => void;
   onScriptChange: (script: string) => void;
   onAlternateScriptChange: (script: string) => void;
@@ -50,6 +51,7 @@ export function StudioScriptStep({
   onCandidateQueryChange,
   onPlanBrollSlots,
   onPlanAndAutoPickBestCandidates,
+  onRewriteTextAndAutoBroll,
   onResetSample,
   onScriptChange,
   onAlternateScriptChange,
@@ -131,6 +133,14 @@ export function StudioScriptStep({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={onRewriteTextAndAutoBroll}
+              className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-500"
+            >
+              <WandSparkles className="h-4 w-4" />
+              Rewrite text + auto B-roll
+            </button>
             <button
               type="button"
               onClick={onPlanBrollSlots}

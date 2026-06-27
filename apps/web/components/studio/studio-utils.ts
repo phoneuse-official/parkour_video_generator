@@ -486,6 +486,7 @@ export function markFailedBrollCandidatesFromPreflight(
 export async function readSse<T>(
   response: Response,
   onProgress: (payload: { progress: number; stage: string }) => void,
+  options: { inactivityTimeoutMs?: number } = {},
 ): Promise<T> {
   if (!response.body) {
     throw new Error("Response body is empty.");
@@ -494,9 +495,27 @@ export async function readSse<T>(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const inactivityTimeoutMs = options.inactivityTimeoutMs ?? 0;
 
   while (true) {
-    const { value, done } = await reader.read();
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const readPromise = reader.read();
+    const timeoutPromise = inactivityTimeoutMs > 0
+      ? new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            void reader.cancel().catch(() => undefined);
+            reject(new Error(`Stream stalled for ${Math.round(inactivityTimeoutMs / 1000)}s without progress.`));
+          }, inactivityTimeoutMs);
+        })
+      : null;
+    const { value, done } = await (timeoutPromise
+      ? Promise.race([readPromise, timeoutPromise])
+      : readPromise
+    ).finally(() => {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    });
     if (done) {
       break;
     }

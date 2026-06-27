@@ -71,7 +71,7 @@ export function CandidatePreview({
       </div>
     );
   }
-  if (candidate.mediaType === "video" || candidate.mediaType === "gif") {
+  if (candidate.mediaType === "video") {
     return (
       <div
         data-preview-size={size}
@@ -84,6 +84,26 @@ export function CandidatePreview({
           muted
           loop
           playsInline
+          onError={handlePreviewError}
+          className={`h-full w-full ${objectFitClass}`}
+        />
+        {showCropBadge && (
+          <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
+            Crop preview
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (candidate.mediaType === "gif") {
+    return (
+      <div
+        data-preview-size={size}
+        className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}
+      >
+        <img
+          src={previewUrl}
+          alt=""
           onError={handlePreviewError}
           className={`h-full w-full ${objectFitClass}`}
         />

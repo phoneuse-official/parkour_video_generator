@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("create page consolidates creation into script and remix tabs", async ({ page }) => {
   await page.goto("/create");
-  await expect(page.getByRole("tab", { name: /^Source video$/i })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Remix$/i })).toBeVisible();
   await expect(page.getByRole("tab", { name: /^Script or URL$/i })).toBeVisible();
   await page.getByRole("tab", { name: /^Script or URL$/i }).click();
   await expect(page.getByText("Required input type")).toBeVisible();
@@ -22,9 +22,10 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByText("Manual script")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
-  await expect(page.getByRole("heading", { name: /Source video remix/i })).toBeVisible();
-  await expect(page.getByRole("link", { name: /Open remix workspace/i })).toHaveAttribute("href", "/remix");
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await expect(page.getByRole("heading", { name: /Add source video/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Choose characters/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Preview and export/i })).toBeVisible();
 });
 
 test("create can prefill from an idea", async ({ page }) => {
@@ -214,9 +215,11 @@ test("studio clears consumed Create handoff when rewrite fails", async ({ page }
 
   await page.goto("/studio");
   await expect(page.getByText("rewrite unavailable")).toBeVisible();
-  await expect(page.getByText(/original create idea is loaded in the script editor/i)).toBeVisible();
+  await expect(page.getByText(/local 9-line script fallback is loaded/i)).toBeVisible();
   await expect(page.getByRole("button", { name: /Re-plan \+ auto attach/i })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(/AI interview panic/);
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
+    /Stewie: The brutal part of coding interviews is not the problem\./,
+  );
   await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
   await expect.poll(async () =>
     page.evaluate(([storageKey, backupKey]) => ({

@@ -1,11 +1,15 @@
 import "server-only";
 
-import { access, readFile, readdir, unlink } from "node:fs/promises";
+import { access, copyFile, mkdir, readFile, readdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { claudeText } from "@/lib/_node/anthropicClient";
-import { generateImageWithOpenAI } from "@/lib/openai";
+import {
+  generateImageWithOpenAI,
+  generateImageWithOpenAIReferences,
+  type ImageReferenceInput,
+} from "@/lib/openai";
 import { searchBraveImages } from "@/lib/brave";
 import {
   cacheToDisk,
@@ -19,6 +23,7 @@ import { searchGiphyGifs } from "@/lib/giphy";
 import { searchKlipyGifs } from "@/lib/klipy";
 import { parseScript } from "@/lib/parseScript";
 import { searchSerpApiImages } from "@/lib/serpapi";
+import type { CompanyId } from "@/config/brand";
 import type { BrollMediaType } from "@/lib/types";
 import type {
   StudioBrollCandidate,
@@ -29,6 +34,7 @@ import type {
 type CandidateSearchMode = "proof" | "meme" | "hook_graphic" | "ai_image" | "ai_video";
 type CandidateSearchOptions = {
   fastPrefill?: boolean;
+  companyId?: CompanyId;
 };
 type StudioBrollPlanSource = "claude" | "rules";
 type LlmTimingHint = StudioVisualSlot["timingHint"];
@@ -54,6 +60,11 @@ export type StudioProofSearchCandidateInput = {
 
 const REACTION_MANIFEST_PATH = path.join(process.cwd(), "public", "assets", "reactions", "manifest.json");
 const REACTION_ASSET_DIR = path.join(process.cwd(), "public", "assets", "reactions");
+const DEFAULT_SPEED_MEME_SELECTED_SSD_DIR = "/Volumes/Mac SSD/ParkourForge/broll/speed-meme-selected";
+const SPEED_MEME_SELECTED_PUBLIC_DIR = path.join(REACTION_ASSET_DIR, "speed-meme-selected");
+const USER_BROLL_MANIFEST_PATH = path.join(process.cwd(), "public", "assets", "user-broll", "manifest.json");
+const USER_BROLL_ASSET_DIR = path.join(process.cwd(), "public", "assets", "user-broll");
+const BRAND_REFERENCE_ASSET_DIR = path.join(process.cwd(), "public", "assets", "brand-reference");
 const SAFE_GENERATED_KEY = /^[a-zA-Z0-9._-]+$/;
 const STUDIO_BROLL_PLANNER_TIMEOUT_MS = Number(process.env.STUDIO_BROLL_PLANNER_TIMEOUT_MS ?? 2500);
 const PROJECTX_API_BASE =
@@ -101,7 +112,7 @@ export function hasProofEvidenceSignal(text: string): boolean {
 }
 
 function hasCtaSignal(text: string): boolean {
-  return /\b(comment|dm|discount|link|below|coupon|promo)\b|(?:discount|promo)\s+code|code\s+below|interviewpeter/i.test(text);
+  return /\b(comment|dm|discount|link|below|coupon|promo|try|download|sign up|before your next|next live round|next coding round)\b|(?:discount|promo)\s+code|code\s+below|interviewpeter/i.test(text);
 }
 
 function timingHint(text: string, index: number): StudioVisualSlot["timingHint"] {
@@ -114,18 +125,16 @@ function timingHint(text: string, index: number): StudioVisualSlot["timingHint"]
 
 function preferredTypesForHint(hint: StudioVisualSlot["timingHint"], text: string): StudioBrollCandidateType[] {
   if (hint === "opening") {
-    return /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|\$|percent|%)\b/i.test(text)
-      ? ["proof", "hook_graphic", "meme", "ai_image"]
-      : ["hook_graphic", "proof", "meme", "ai_image"];
+    return ["hook_graphic", "meme"];
   }
   if (hint === "proof") return ["proof", "web_screenshot", "uploaded", "ai_image"];
   if (hint === "meme" || hint === "reaction") return ["meme", "ai_image"];
-  if (hint === "cta") return ["meme", "ai_image", "proof"];
-  if (/\b(video|motion|walkthrough|scroll|demo)\b/i.test(text)) return ["proof", "ai_video", "ai_image", "meme"];
+  if (hint === "cta") return ["ai_image", "meme"];
+  if (/\b(video|motion|walkthrough|scroll|demo)\b/i.test(text)) return ["ai_video", "ai_image", "meme"];
   if (hasProofEvidenceSignal(text)) {
-    return ["proof", "meme", "ai_image"];
+    return ["proof", "ai_image", "meme"];
   }
-  return ["meme", "ai_image", "proof"];
+  return ["ai_image", "meme"];
 }
 
 export function planStudioVisualSlots(script: string): StudioVisualSlot[] {
@@ -204,13 +213,16 @@ function mergeLlmPlanWithRuleSlots(
     }
     appliedCount++;
     const timing = normalizeTimingHint(planned.timingHint, slot.timingHint);
+    const preferredTypes = timing === "opening"
+      ? ["hook_graphic", "meme"] satisfies StudioBrollCandidateType[]
+      : normalizePreferredTypes(planned.preferredTypes, preferredTypesForHint(timing, slot.scriptText));
     return {
       ...slot,
       intent: typeof planned.intent === "string" && planned.intent.trim()
         ? compact(planned.intent, 180)
         : slot.intent,
       timingHint: timing,
-      preferredTypes: normalizePreferredTypes(planned.preferredTypes, preferredTypesForHint(timing, slot.scriptText)),
+      preferredTypes,
       query: typeof planned.query === "string" && planned.query.trim()
         ? compact(planned.query, 100)
         : slot.query,
@@ -230,7 +242,7 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
     "Plan concrete B-roll for each spoken line. The video already has captions, so do not plan text cards as the main visual.",
     "Prefer proof/screenshots for concrete claims, real tools, URLs, repos, job boards, posts, products, or source evidence.",
     "Prefer meme/reaction clips for Peter disbelief, panic, confusion, or punchline beats.",
-    "For opening hooks, prefer hook_graphic when the line needs a thumbnail-style human/portrait plus large claim text, or meme when a speed reaction is stronger.",
+    "For opening hooks, use only hook_graphic or a clearly marked speed meme. Never use proof screenshots or ordinary reaction memes for the opening hook.",
     "Prefer AI image/video only when no real proof or meme source would be more credible.",
     "Keep every query visual and searchable. Include named tools, platforms, companies, or objects when present.",
     "Return JSON only with key slots. Each slot must include lineNumber, intent, timingHint, preferredTypes, query.",
@@ -396,6 +408,82 @@ export function scoreStudioProofCandidate(
   return Math.max(0, Math.min(96, score));
 }
 
+type UserBrollManifest = {
+  assets?: Array<{
+    file?: string;
+    title?: string;
+    triggers?: string[];
+    avoid?: string[];
+    priority?: number;
+    source?: string;
+    sourceUrl?: string;
+    autoUse?: boolean;
+  }>;
+};
+
+function phraseMatchesSource(phrase: string, source: string): boolean {
+  const normalizedPhrase = phrase.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normalizedSource = source.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  if (!normalizedPhrase) return false;
+  if (normalizedSource.includes(normalizedPhrase)) return true;
+  const phraseTokens = proofTokens(normalizedPhrase);
+  if (phraseTokens.length === 0) return false;
+  const sourceTokens = new Set(proofTokens(normalizedSource));
+  const hits = phraseTokens.filter((token) => sourceTokens.has(token)).length;
+  return hits >= Math.min(2, phraseTokens.length);
+}
+
+async function localProofSourceCandidates(query: string): Promise<StudioBrollCandidate[]> {
+  let manifest: UserBrollManifest = {};
+  try {
+    manifest = JSON.parse(await readFile(USER_BROLL_MANIFEST_PATH, "utf8")) as UserBrollManifest;
+  } catch {
+    return [];
+  }
+
+  const normalizedQuery = query.toLowerCase();
+  const candidates: StudioBrollCandidate[] = [];
+  for (const [index, asset] of (manifest.assets ?? []).entries()) {
+    if (asset.autoUse === false || asset.source !== "public source screenshot") continue;
+    const file = asset.file?.replace(/^\/+/, "").replace(/^assets\/user-broll\//, "").replace(/^user-broll\//, "");
+    if (!file || file.includes("..") || path.isAbsolute(file) || /\.svg(?:$|[?#])/i.test(file)) continue;
+    if (asset.avoid?.some((avoid) => phraseMatchesSource(avoid, normalizedQuery))) continue;
+    const triggers = asset.triggers ?? [];
+    const triggerHits = triggers.filter((trigger) => phraseMatchesSource(trigger, normalizedQuery)).length;
+    const proofScore = scoreStudioProofCandidate(query, {
+      title: asset.title ?? file,
+      pageUrl: asset.sourceUrl ?? file,
+      source: `${asset.source ?? ""} ${triggers.join(" ")}`,
+    });
+    const priorityBoost = typeof asset.priority === "number" ? Math.max(0, Math.min(8, Math.round((asset.priority - 80) / 3))) : 0;
+    const relevanceScore = Math.max(proofScore, 42 + triggerHits * 18 + priorityBoost);
+    if (triggerHits === 0 && relevanceScore < 68) continue;
+    if (!(await access(path.join(USER_BROLL_ASSET_DIR, file)).then(() => true).catch(() => false))) continue;
+
+    const mediaType: BrollMediaType = file.toLowerCase().endsWith(".gif")
+      ? "gif"
+      : file.toLowerCase().endsWith(".mp4")
+        ? "video"
+        : "image";
+    candidates.push({
+      id: `local-proof-${index}-${hashValue(file).slice(0, 8)}`,
+      type: "proof",
+      title: asset.title ?? "Local source proof",
+      url: `/assets/user-broll/${file}`,
+      thumbnailUrl: `/assets/user-broll/${file}`,
+      sourceUrl: asset.sourceUrl,
+      evidenceText: `${asset.title ?? ""} ${triggers.join(" ")}`.trim(),
+      relevanceScore: Math.min(96, relevanceScore),
+      freshnessScore: 68,
+      aiGenerated: false,
+      provider: "proof",
+      mediaType,
+      attributionSource: asset.source,
+    });
+  }
+  return candidates.sort((left, right) => right.relevanceScore - left.relevanceScore).slice(0, 6);
+}
+
 function sourceHost(sourceUrl?: string): string {
   if (!sourceUrl) {
     return "source";
@@ -477,10 +565,11 @@ async function sourcePreviewImageCandidate(query: string, sourceUrl?: string): P
 
 async function searchProofCandidates(query: string, sourceUrl?: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
   const searchQuery = `${query} screenshot proof source`.trim();
-  const results: StudioBrollCandidate[] = [];
+  const localProofs = await localProofSourceCandidates(query).catch(() => []);
+  const results: StudioBrollCandidate[] = [...localProofs];
 
   if (options.fastPrefill) {
-    return results;
+    return results.slice(0, 6);
   }
 
   const sourcePreview = await sourcePreviewImageCandidate(query, sourceUrl).catch(() => null);
@@ -674,6 +763,66 @@ async function localMemeCandidates(
     .slice(0, 8);
 }
 
+function selectedSpeedMemeMediaType(file: string): BrollMediaType {
+  const lower = file.toLowerCase();
+  if (lower.endsWith(".gif")) return "gif";
+  if (lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mov")) return "video";
+  return "image";
+}
+
+function shouldPreferSelectedHookMeme(query: string): boolean {
+  const bucket = Number.parseInt(hashValue(`hook-meme-share:${query}`).slice(0, 8), 16) % 100;
+  return bucket >= 80;
+}
+
+async function selectedSpeedMemeCandidates(query = "", options: { promote?: boolean } = {}): Promise<StudioBrollCandidate[]> {
+  const sourceDir = process.env.SPEED_MEME_SELECTED_DIR || DEFAULT_SPEED_MEME_SELECTED_SSD_DIR;
+  const sourceFiles = await readdir(sourceDir).catch(() => []);
+  if (sourceFiles.length === 0) {
+    return [];
+  }
+  await mkdir(SPEED_MEME_SELECTED_PUBLIC_DIR, { recursive: true }).catch(() => undefined);
+
+  const candidates: StudioBrollCandidate[] = [];
+  for (const file of sourceFiles.sort()) {
+    if (file.startsWith(".") || file.includes("..") || path.isAbsolute(file)) continue;
+    if (!/\.(?:gif|mp4|webm|mov|png|jpe?g)$/i.test(file)) continue;
+    const sourcePath = path.join(sourceDir, file);
+    const sourceStat = await stat(sourcePath).catch(() => null);
+    if (!sourceStat?.isFile() || sourceStat.size < 10_000 || sourceStat.size > 20_000_000) continue;
+
+    const publicPath = path.join(SPEED_MEME_SELECTED_PUBLIC_DIR, file);
+    const publicStat = await stat(publicPath).catch(() => null);
+    if (!publicStat || publicStat.size !== sourceStat.size || publicStat.mtimeMs < sourceStat.mtimeMs) {
+      await copyFile(sourcePath, publicPath).catch(() => undefined);
+    }
+    if (!(await access(publicPath).then(() => true).catch(() => false))) continue;
+
+    const title = file
+      .replace(/\.[^.]+$/, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim() || "selected hook meme";
+    const promoted = options.promote === true;
+    candidates.push({
+      id: `selected-speed-meme-${hashValue(`${file}:${sourceStat.size}`).slice(0, 10)}`,
+      type: "meme",
+      title: `Hook meme: ${compact(title, 56)}`,
+      url: `/assets/reactions/speed-meme-selected/${file}`,
+      thumbnailUrl: `/assets/reactions/speed-meme-selected/${file}`,
+      relevanceScore: promoted ? Math.max(88, 96 - candidates.length) : 58,
+      memeScore: promoted ? 95 : 70,
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: selectedSpeedMemeMediaType(file),
+      evidenceText: `selected hook meme hook meme pool opening reaction ${query}`,
+      attributionSource: "SSD hook meme pool",
+      note: promoted ? "Auto-eligible selected speed meme for the 20% hook meme lane." : "Selected speed meme available for manual hook replacement.",
+    });
+  }
+  return candidates.slice(0, 12);
+}
+
 async function remoteMemeCandidates(query: string): Promise<StudioBrollCandidate[]> {
   const remote = [
     ...(await searchKlipyGifs(query, 4).catch(() => [])),
@@ -739,23 +888,199 @@ async function searchMemeCandidates(query: string, options: CandidateSearchOptio
   }).slice(0, 10);
 }
 
-function hookGraphicPrompt(query: string): string {
+function isSpeedMemeCandidate(candidate: StudioBrollCandidate): boolean {
+  const haystack = [
+    candidate.title,
+    candidate.evidenceText ?? "",
+    candidate.attributionSource ?? "",
+    candidate.sourceUrl ?? "",
+  ].join(" ");
+  return /\b(?:selected\s+hook\s+meme|hook\s+meme\s+pool|speed\s*meme|fast\s+reaction\s+speed\s*meme|speed\s+reaction)\b/i.test(haystack);
+}
+
+type HookBrandReferenceConfig = {
+  brand: "InterviewCoder" | "Cluely" | "levels.fyi";
+  match: RegExp;
+  referenceFiles: string[];
+  guidance: string;
+};
+
+const HOOK_BRAND_REFERENCE_CONFIGS: HookBrandReferenceConfig[] = [
+  {
+    brand: "InterviewCoder",
+    match: /\b(interview\s*coder|interviewcoder)\b/i,
+    referenceFiles: ["interviewcoder/homepage.png"],
+    guidance:
+      "Use the attached InterviewCoder homepage reference for dark/yellow visual language, product category, layout density, and live coding interview context. Do not copy homepage text, website marketing copy, stealth/detection language, rule-breaking language, or claims from the homepage.",
+  },
+  {
+    brand: "Cluely",
+    match: /\bcluely\b/i,
+    referenceFiles: ["cluely/homepage.png"],
+    guidance:
+      "Use the attached Cluely homepage reference for the light blue premium assistant visual language, product category, and live meeting context. Do not copy webpage text or invent product claims.",
+  },
+  {
+    brand: "levels.fyi",
+    match: /\b(levels?\.?fyi|levels)\b/i,
+    referenceFiles: ["levelsfyi/compensation-page.png"],
+    guidance:
+      "Use the attached levels.fyi page reference for compensation transparency context, salary-card layout language, and clean data-product feel. Do not copy exact salary numbers unless the hook provides them.",
+  },
+];
+
+function hookBrandReferenceConfig(query: string, companyId?: CompanyId): HookBrandReferenceConfig | null {
+  if (companyId === "interviewcoder") {
+    return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.brand === "InterviewCoder") ?? null;
+  }
+  if (companyId === "cluely") {
+    return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.brand === "Cluely") ?? null;
+  }
+  if (companyId === "levelsfyi") {
+    return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.brand === "levels.fyi") ?? null;
+  }
+  return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.match.test(query)) ?? null;
+}
+
+export function hookBrandReferenceAssetPaths(query: string, companyId?: CompanyId): string[] {
+  const config = hookBrandReferenceConfig(query, companyId);
+  if (!config) return [];
+  return config.referenceFiles.map((file) => path.join(BRAND_REFERENCE_ASSET_DIR, file));
+}
+
+function mimeTypeForReferencePath(filePath: string): string {
+  if (/\.jpe?g$/i.test(filePath)) return "image/jpeg";
+  if (/\.webp$/i.test(filePath)) return "image/webp";
+  return "image/png";
+}
+
+async function hookBrandReferenceImages(query: string, companyId?: CompanyId): Promise<{
+  brand: HookBrandReferenceConfig["brand"];
+  guidance: string;
+  images: ImageReferenceInput[];
+} | null> {
+  const config = hookBrandReferenceConfig(query, companyId);
+  if (!config) return null;
+
+  const images: ImageReferenceInput[] = [];
+  for (const filePath of hookBrandReferenceAssetPaths(query, companyId)) {
+    try {
+      await access(filePath);
+      images.push({
+        bytes: await readFile(filePath),
+        mimeType: mimeTypeForReferencePath(filePath),
+        filename: path.basename(filePath),
+      });
+    } catch {
+    }
+  }
+
+  return images.length > 0
+    ? { brand: config.brand, guidance: config.guidance, images }
+    : null;
+}
+
+export function hookGraphicPrompt(query: string, companyId?: CompanyId): string {
+  const brandRules = hookBrandVisualRules(query, companyId);
+  const visualBrief = hookGraphicVisualBrief(query, companyId);
   return [
-    "Create a high-retention YouTube-short hook B-roll still for a vertical commentary video.",
-    "Style: dramatic editorial thumbnail, one expressive human portrait or hand/object focal point, huge clean headline typography, bold number if present, cinematic lighting, sharp contrast.",
-    "Composition: 9:16 mobile-first, readable at phone size, subject on one side and large stacked text on the other, similar to viral AI/business explainer thumbnails.",
-    "The graphic should look like a custom news/evidence hook, not a generic stock photo.",
-    "Avoid copyrighted characters, real person likenesses, and exact brand logos unless the prompt only asks for generic company context.",
-    `Hook line to visualize: ${compact(query, 220)}`,
+    "Create a horizontal 16:9 viral tech/business YouTube-thumbnail style hook graphic for the opening beat of a vertical commentary video.",
+    "The video renderer will place or crop this wide image inside a vertical short, so keep the main subject centered with safe margins on every side.",
+    "Reference style: high-budget YouTube evidence collage, dramatic thumbnail, business-news shock visual, not a generic stock photo.",
+    "Composition: one huge visual claim, one concrete proof object, and one emotional focal subject. Use bold scale contrast, cinematic lighting, dark premium background, saturated accent colors, and sharp foreground depth.",
+    "Use big readable headline typography or a giant number when it materially strengthens the hook. Keep text short, 3 to 7 words, derived from the hook line, with safe margins and no tiny paragraphs.",
+    "Build the image from concrete evidence-like elements: public document pages, salary tables, charts, laptops, AI chat phone, server racks, money stacks, puppet strings, warning stamps, arrows, or dramatic portraits when relevant.",
+    "If the hook mentions a known company, product, public institution, money amount, percentage, or ranking, make that the visual anchor instead of a generic person at a desk.",
+    "Never invent fake brand logos, fake branded company buildings, fake leaked documents, fake placement reports, fake scandal stamps, or negative claims about the featured product.",
+    "Avoid boring single-person laptop scenes, podcast rooms, blank offices, flat UI mockups, SVG-style illustrations, simple cards, pastel vector art, and generic stock-photo anxiety.",
+    "Do not invent dense small text, fake paragraphs, or unreadable tables. Prefer large headline words, one clear number, icon-like proof marks, and visually legible evidence panels.",
+    "Do not imitate copyrighted characters or a specific private person's likeness.",
+    "If brand reference images are attached, use them only for visual language, product context, colors, and layout cues; do not copy their text, fabricate official claims, or make a screenshot collage.",
+    brandRules,
+    `Visual brief to create: ${compact(visualBrief, 260)}`,
   ].join(" ");
 }
 
-function aiBrollPrompt(query: string, media: "image" | "video"): string {
-  const medium = media === "image" ? "single still frame" : "short vertical video clip";
+function hookGraphicVisualBrief(query: string, companyId?: CompanyId): string {
+  if (companyId === "interviewcoder" || /\b(interview\s*coder|interviewcoder)\b/i.test(query)) {
+    return [
+      "Upper-funnel InterviewCoder hook, not a direct product ad.",
+      "Live coding interview panic and survival is one valid visual lane when the hook is about interviews.",
+      "Make the image about interview/job-market news, candidate pressure, live coding panic, recruiter screens, LeetCode culture, or AI hiring shifts depending on the hook.",
+      "If the line is a broad career/news hook, show the concrete news/pain object first, then subtle live-coding pressure cues.",
+      "Visible headline must be about the news or viewer pain, not the product name. Make the headline about the viewer pain.",
+      "Suggested headline families: LIVE ROUND PANIC, INTERVIEW FREEZE, HIRING GOT HARDER, or THE REAL TEST.",
+      `Original hook context, not visible text: ${compact(query, 120)}`,
+    ].join(" ");
+  }
+  if (companyId === "cluely" || /\bcluely\b/i.test(query)) {
+    return [
+      "Upper-funnel Cluely hook, not a direct product ad.",
+      "Make the image about meeting pressure, sales-call nerves, job-interview answers, performance reviews, client calls, negotiation moments, context loss, or freezing while everyone waits.",
+      "Use Cluely homepage reference for light blue premium assistant feel and call context, but keep the first visual about the situation.",
+      "Visible headline must be about the workplace/call pressure, not the product name.",
+      `Original hook context, not visible text: ${compact(query, 120)}`,
+    ].join(" ");
+  }
+  if (companyId === "levelsfyi" || /\b(levels?\.?fyi|levels)\b/i.test(query)) {
+    return [
+      "Upper-funnel levels.fyi hook, not a direct product ad.",
+      "Make the image about salary news, offer shock, under-leveling, equity/base/bonus confusion, recruiter negotiation, public pay data, or salary transparency.",
+      "Use levels.fyi reference for clean compensation-data language, but keep the visual anchored on the compensation story.",
+      "Visible headline must be about pay clarity, offer leverage, or salary shock, not the product name.",
+      `Original hook context, not visible text: ${compact(query, 120)}`,
+    ].join(" ");
+  }
+  return query;
+}
+
+function hookBrandVisualRules(query: string, companyId?: CompanyId): string {
+  if (companyId === "interviewcoder" || /\b(interview\s*coder|interviewcoder)\b/i.test(query)) {
+    return [
+      "Brand visual system: InterviewCoder.",
+      "Show InterviewCoder as live coding interview pressure and invisible real-time help, not as a corporation or scandal.",
+      "Allowed InterviewCoder visuals: nervous candidate on a live coding screen, code editor, interviewer silhouette, countdown timer, edge-case checklist, system design board, screen-share frame, subtle invisible assistant overlay, backup-brain glow, pressure meter, cursor freezing.",
+      "Forbidden InterviewCoder visuals: company headquarters, exterior building logo, fake logo, hacker hoodie, anonymous cybercriminal, data breach, leaked placement results, exposed/scam framing, academic-honesty slogans, stealth/detection slogans, negative safety claim, fake pricing, fake salary table, fake app UI with readable product copy.",
+      "Never write the brand name as the main headline inside the image. Make the headline about the viewer pain, source story, or interview/news conflict.",
+      "The thumbnail should feel like interview/job-market content that can naturally bridge to a live-round backup brain, not a product scandal or direct ad.",
+    ].join(" ");
+  }
+  if (companyId === "cluely" || /\bcluely\b/i.test(query)) {
+    return [
+      "Brand visual system: Cluely.",
+      "Show Cluely as live conversation assistance, not a cybersecurity hack or a corporate scandal.",
+      "Allowed Cluely visuals: video call grid, interview call, meeting pressure, negotiation moment, person about to answer, subtle real-time prompt overlay, context bubbles, screen-aware assistant glow.",
+      "Forbidden Cluely visuals: hacker hoodie, fake HQ/logo building, leaked documents, exposed/scam stamps, spyware visuals, negative safety claims, fake pricing, fake product UI with readable claims.",
+      "The thumbnail should feel like workplace/call pressure content that can naturally bridge to real-time answer help, not a product scandal or direct ad.",
+      "If the hook directly says Cluely, the thumbnail should feel like real-time answer help during a call, not Cluely leaked.",
+    ].join(" ");
+  }
+  if (companyId === "levelsfyi" || /\b(levels?\.?fyi|levels)\b/i.test(query)) {
+    return [
+      "Brand visual system: levels.fyi.",
+      "Show levels.fyi as compensation transparency, salary benchmarking, offer comparison, and leveling clarity.",
+      "Allowed levels.fyi visuals: salary bands, offer letter, compensation dashboard, pay comparison table, equity/base/bonus split, recruiter email, negotiation desk, company logos only as generic blurred context.",
+      "Forbidden levels.fyi visuals: hacker hoodie, fake leak/scandal framing, fake exact salary numbers unless the hook itself provides the number, fake branded UI, guaranteed salary increase claim, unrelated interview-assistant or call-assistant imagery.",
+      "The thumbnail should feel like salary/offer news that can naturally bridge to a compensation receipt before negotiation, not a product scandal or direct ad.",
+      "If the hook directly says levels.fyi, the thumbnail should feel like a salary receipt before negotiation, not levels.fyi exposed.",
+    ].join(" ");
+  }
+  return [
+    "Brand visual system: source-first hook.",
+    "If a product is mentioned, do not invent its logo, office, scandal, leaked report, pricing, or fake UI. Keep the drama attached to the viewer pain or public source, not to a fabricated brand incident.",
+  ].join(" ");
+}
+
+export function aiBrollPrompt(query: string, media: "image" | "video"): string {
+  const medium = media === "image" ? "single horizontal 16:9 still frame" : "short horizontal 16:9 video clip";
   return [
     `Create a ${medium} for a vertical short-form commentary video.`,
+    "The renderer will crop or fit the wide asset inside a vertical composition, so the important subject must stay center-safe.",
     "The visual should feel like concrete internet culture B-roll, not a generic stock asset.",
-    "Use a 9:16 mobile-first composition with one clear subject, strong lighting, and no readable text overlays.",
+    "Use one clear concrete subject, strong lighting, and no readable text overlays.",
+    "Avoid generic creators, people shrugging at desks, podcasts, microphones, empty offices, and vague productivity scenes unless the line specifically requires them.",
+    "Do not make a poster, card, infographic, slide, UI mockup, SVG-style illustration, or typography-led thumbnail.",
+    "No readable text, captions, labels, numbers, charts, tables, UI copy, headlines, or logo-like marks inside the image.",
     "Do not imitate copyrighted characters, logos, or a specific real person's likeness.",
     `Scene to support: ${compact(query, 220)}`,
   ].join(" ");
@@ -764,15 +1089,36 @@ function aiBrollPrompt(query: string, media: "image" | "video"): string {
 async function generateOpenAiImageCandidate(params: {
   query: string;
   prompt: string;
+  referenceImages?: ImageReferenceInput[];
   idPrefix: string;
   titlePrefix: string;
   type: Extract<StudioBrollCandidateType, "ai_image" | "hook_graphic">;
   note: string;
+  referenceFallbackNote?: string;
   relevanceScore: number;
 }): Promise<StudioBrollCandidate[]> {
+  let usedReferenceImages = false;
   try {
-    const bytes = await generateImageWithOpenAI(params.prompt);
-    const filename = `${params.idPrefix}-${hashValue(params.query).slice(0, 12)}.png`;
+    let bytes: Buffer;
+    if (params.referenceImages?.length) {
+      try {
+        bytes = await generateImageWithOpenAIReferences({
+          prompt: params.prompt,
+          images: params.referenceImages,
+        });
+        usedReferenceImages = true;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.warn(`[studioBroll] ${params.type} reference generation failed; falling back to text prompt:`, detail);
+        bytes = await generateImageWithOpenAI(params.prompt, { size: "1536x1024" });
+      }
+    } else {
+      bytes = await generateImageWithOpenAI(params.prompt, { size: "1536x1024" });
+    }
+    const referenceKey = params.referenceImages
+      ?.map((image) => `${image.filename ?? "reference"}:${image.bytes.length}`)
+      .join("|") ?? "";
+    const filename = `${params.idPrefix}-${hashValue(`${params.query}:${params.prompt}:${referenceKey}`).slice(0, 12)}.png`;
     await cacheToDisk({
       bytes,
       dir: GENERATED_BROLL_DIR,
@@ -796,7 +1142,11 @@ async function generateOpenAiImageCandidate(params: {
       provider: "openai",
       mediaType: "image",
       status: "ready",
-      note: params.note,
+      note: usedReferenceImages
+        ? params.note
+        : params.referenceImages?.length
+          ? (params.referenceFallbackNote ?? params.note)
+          : params.note,
     }];
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -818,29 +1168,44 @@ async function searchAiImageCandidates(query: string): Promise<StudioBrollCandid
 }
 
 async function searchHookGraphicCandidates(query: string, options: CandidateSearchOptions = {}): Promise<StudioBrollCandidate[]> {
-  const speedMemeQuery = `${query} fast reaction speed meme`;
+  const preferSelectedMeme = shouldPreferSelectedHookMeme(query);
+  const selectedSpeedMemes = await selectedSpeedMemeCandidates(query, { promote: preferSelectedMeme }).catch(() => []);
   if (options.fastPrefill) {
-    return (await localMemeCandidates(speedMemeQuery, { autoOnly: true })).slice(0, 4);
+    if (!preferSelectedMeme) {
+      return [];
+    }
+    return selectedSpeedMemes
+      .filter(isSpeedMemeCandidate)
+      .slice(0, 8);
   }
 
-  const [hookGraphic, speedMemes] = await Promise.all([
-    generateOpenAiImageCandidate({
-      query,
-      prompt: hookGraphicPrompt(query),
-      idPrefix: "hook-graphic",
-      titlePrefix: "Hook graphic",
-      type: "hook_graphic",
-      note: "Generated as a portrait-plus-headline hook graphic for the opening beat.",
-      relevanceScore: 91,
-    }),
-    searchMemeCandidates(speedMemeQuery).catch(() => []),
-  ]);
+  const brandReference = await hookBrandReferenceImages(query, options.companyId);
+  const hookGraphic = await generateOpenAiImageCandidate({
+    query,
+    prompt: brandReference
+      ? `${hookGraphicPrompt(query, options.companyId)} ${brandReference.guidance}`
+      : hookGraphicPrompt(query, options.companyId),
+    referenceImages: brandReference?.images,
+    idPrefix: "hook-graphic",
+    titlePrefix: "Hook graphic",
+    type: "hook_graphic",
+    note: brandReference
+      ? `Generated as a horizontal, center-safe hook cutaway using ${brandReference.brand} brand references.`
+      : "Generated as a horizontal, center-safe hook cutaway for the opening beat.",
+    referenceFallbackNote: brandReference
+      ? `Generated with the ${brandReference.brand} brand-safe hook prompt after reference edit fallback.`
+      : undefined,
+    relevanceScore: 91,
+  });
 
   const renderableHook = hookGraphic.filter((candidate) => candidate.status === "ready");
   const statusCards = hookGraphic.filter((candidate) => candidate.status && candidate.status !== "ready");
+  const selectedHookMemes = renderableHook.length > 0
+    ? selectedSpeedMemes
+    : await selectedSpeedMemeCandidates(query, { promote: true }).catch(() => []);
   return [
     ...renderableHook,
-    ...speedMemes.slice(0, 6),
+    ...selectedHookMemes.filter(isSpeedMemeCandidate),
     ...statusCards,
   ].slice(0, 8);
 }
@@ -952,6 +1317,7 @@ export async function searchStudioBrollCandidates(params: {
   query: string;
   sourceUrl?: string;
   fastPrefill?: boolean;
+  companyId?: CompanyId;
 }): Promise<StudioBrollCandidate[]> {
   const query = params.query.trim();
   if (!query) return [];
@@ -962,7 +1328,7 @@ export async function searchStudioBrollCandidates(params: {
     return searchMemeCandidates(query, { fastPrefill: params.fastPrefill });
   }
   if (params.mode === "hook_graphic") {
-    return searchHookGraphicCandidates(query, { fastPrefill: params.fastPrefill });
+    return searchHookGraphicCandidates(query, { fastPrefill: params.fastPrefill, companyId: params.companyId });
   }
   if (params.mode === "ai_image") {
     return searchAiImageCandidates(query);

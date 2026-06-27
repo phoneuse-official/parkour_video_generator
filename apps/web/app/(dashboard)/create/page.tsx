@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { Clapperboard, FileText, Upload } from "lucide-react";
+import { RemixVideoPanel } from "@/components/create/remix-video-panel";
 import {
   isScriptSeedType,
   ScriptIntakePanel,
@@ -71,7 +71,7 @@ export default function CreatePage() {
                 }`}
               >
                 <Upload className="h-4 w-4" />
-                Source video
+                Remix
               </button>
               <button
                 type="button"
@@ -100,21 +100,9 @@ export default function CreatePage() {
           <section
             role="tabpanel"
             aria-label="Source-video remix"
-            className="rounded-lg border border-border bg-card p-5"
+            className="min-w-0"
           >
-            <div className="max-w-2xl">
-              <h2 className="text-lg font-semibold">Source video remix</h2>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                Open the remix workspace to upload source videos, review running jobs, and export variants.
-              </p>
-              <Link
-                href="/remix"
-                className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500"
-              >
-                <Upload className="h-4 w-4" />
-                Open remix workspace
-              </Link>
-            </div>
+            <RemixVideoPanel />
           </section>
         )}
       </div>

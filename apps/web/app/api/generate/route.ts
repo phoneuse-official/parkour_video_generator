@@ -38,6 +38,7 @@ import {
 } from "@/lib/backgroundCacheFallback";
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
+import { preflightStudioMedia } from "@/lib/studioMediaPreflight";
 import type {
   GenerateResponse,
   InputSegment,
@@ -666,6 +667,50 @@ function selectedBrollMap(value: unknown): Map<number, RenderedBroll> {
   return result;
 }
 
+async function filterSelectedBrollMapForPreview(
+  selectedBrolls: Map<number, RenderedBroll>,
+): Promise<{
+  selectedBrolls: Map<number, RenderedBroll>;
+  skipped: GenerateQualityReport["brollSkipped"];
+}> {
+  if (selectedBrolls.size === 0) {
+    return { selectedBrolls, skipped: [] };
+  }
+
+  const entries = Array.from(selectedBrolls.entries());
+  const preflight = await preflightStudioMedia(entries.map(([lineNumber, broll]) => ({
+    lineNumber,
+    url: broll.url,
+    mediaType: broll.mediaType,
+    title: broll.title,
+  })));
+  if (preflight.ok) {
+    return { selectedBrolls, skipped: [] };
+  }
+
+  const failed = new Set(
+    preflight.issues
+      .filter((issue) => issue.severity === "error")
+      .map((issue) => `${issue.lineNumber}:${issue.url}`),
+  );
+  const filtered = new Map<number, RenderedBroll>();
+  for (const [lineNumber, broll] of entries) {
+    if (!failed.has(`${lineNumber}:${broll.url}`)) {
+      filtered.set(lineNumber, broll);
+    }
+  }
+
+  return {
+    selectedBrolls: filtered,
+    skipped: preflight.issues
+      .filter((issue) => issue.severity === "error")
+      .map((issue) => ({
+        lineNumber: issue.lineNumber,
+        reason: `Skipped invalid selected B-roll before preview: ${issue.title ?? issue.url} (${issue.message})`,
+      })),
+  };
+}
+
 export async function POST(req: Request) {
   let body: {
     companyId?: unknown;
@@ -725,7 +770,8 @@ export async function POST(req: Request) {
     body.recordCreativeUsage !== false &&
     body.smoke !== true &&
     body.scope !== "smoke";
-  const selectedBrolls = selectedBrollMap(body.selectedBrolls);
+  const selectedBrollPreflight = await filterSelectedBrollMapForPreview(selectedBrollMap(body.selectedBrolls));
+  const selectedBrolls = selectedBrollPreflight.selectedBrolls;
 
   let parsed: InputSegment[];
   try {
@@ -813,7 +859,7 @@ export async function POST(req: Request) {
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
         const usedReactionCategories = new Set<string>();
-        const brollSkipped: GenerateQualityReport["brollSkipped"] = [];
+        const brollSkipped: GenerateQualityReport["brollSkipped"] = [...selectedBrollPreflight.skipped];
         const ttsNormalizations: GenerateQualityReport["ttsNormalizations"] = [];
         const captionWarnings: GenerateQualityReport["captionWarnings"] = [];
 

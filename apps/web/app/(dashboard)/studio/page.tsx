@@ -6,6 +6,7 @@ import { ArrowLeft, Sparkles } from "lucide-react";
 import {
   COMPANY_CONFIGS,
   DEFAULT_COMPANY_ID,
+  VISIBLE_COMPANY_CONFIGS,
   type CompanyId,
 } from "@/config/brand";
 import { VariantCardGrid } from "@/app/_components/VariantCardGrid";
@@ -30,6 +31,7 @@ import {
   buildCardsFromAcceptedRewrite,
   sourceLabelForPost,
 } from "@/components/studio/studio-utils";
+import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
 import { useStudioBroll } from "@/components/studio/use-studio-broll";
 import { useStudioVariants } from "@/components/studio/use-studio-variants";
 
@@ -40,8 +42,8 @@ Peter: Bro, my brain turns into mashed potatoes when they watch me code.
 Stewie: That is the trap. You need patterns before the call and backup during it.
 Peter: So I need the study list and the panic plan?
 Stewie: Precisely. Preparation gets you in. Structure gets you through.
-Peter: Where do I grab the panic plan?
-Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
+Peter: So the actual survival skill is staying clear while someone watches?
+Stewie: Exactly. Try InterviewCoder before your next live round if pressure makes you go silent.`;
 
 const ALT_SCRIPT = `Stewie: AI hiring did not make interviews easier. It moved the bar.
 Peter: Wait, so using AI just makes them ask harder questions?
@@ -51,9 +53,9 @@ Stewie: That is the modern screen. One blank pause makes you look cooked.
 Peter: So the problem is not just solving it?
 Stewie: No. It is explaining the path while the clock is eating you alive.
 Peter: How do I not go silent?
-Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`;
+Stewie: Try InterviewCoder before your next live round if pressure makes you go silent.`;
 
-const STUDIO_TRANSFORM_TIMEOUT_MS = 45_000;
+const STUDIO_TRANSFORM_TIMEOUT_MS = 120_000;
 const SOURCE_EXTRACT_TIMEOUT_MS = 30_000;
 
 function handoffFingerprint(
@@ -89,11 +91,43 @@ function createHandoffSourcePost(
   };
 }
 
+function createManualSourcePost(postText: string, sourceUrl: string): SocialSourcePost {
+  const trimmedSourceUrl = sourceUrl.trim();
+  return {
+    sourcePlatform: "web",
+    sourceUrl: trimmedSourceUrl || `manual://studio/text/${Date.now()}`,
+    canonicalUrl: trimmedSourceUrl || null,
+    authorName: "ParkourForge Studio",
+    authorHeadline: null,
+    companyName: null,
+    postText,
+    postDate: null,
+    reactionCount: null,
+    commentCount: null,
+    shareCount: null,
+    media: [],
+    raw: {
+      sourceKind: "manual_text",
+      title: "Studio pasted text",
+    },
+  };
+}
+
 function rewriteRecoveryMessage(error: unknown, sourceLabel: string): string {
   const reason = error instanceof DOMException && error.name === "AbortError"
     ? `${sourceLabel} rewrite timed out.`
     : error instanceof Error ? error.message : String(error);
+  if (sourceLabel === "URL") {
+    return `${reason} Paste the post text into Base script, then click Rewrite text + auto B-roll to regenerate the script and B-roll without Apify.`;
+  }
   return `${reason} The original ${sourceLabel.toLowerCase()} is loaded in the script editor; edit it, then use Re-plan + auto attach to continue.`;
+}
+
+function createIdeaFallbackMessage(error: unknown): string {
+  const reason = error instanceof DOMException && error.name === "AbortError"
+    ? "Create idea rewrite timed out."
+    : error instanceof Error ? error.message : String(error);
+  return `${reason} A local 9-line script fallback is loaded, so Re-plan + auto attach will still build a full video.`;
 }
 
 export default function StudioPage() {
@@ -147,6 +181,7 @@ export default function StudioPage() {
   } = useStudioBroll({
     script,
     sourceUrl,
+    companyId: selectedCompanyId,
     onSelectionChanged: handleBrollSelectionChanged,
     onSlotsPlanned: handleBrollSlotsPlanned,
   });
@@ -275,13 +310,17 @@ export default function StudioPage() {
       const recommended =
         transformJson.variants.find((variant) => variant.id === transformJson.recommendedVariantId) ??
         transformJson.variants[0];
-      setScript(recommended?.script ?? "");
-      setAlternateScript(recommended?.script ?? "");
+      const recommendedScript = recommended?.script ?? "";
+      setScript(recommendedScript);
+      setAlternateScript(recommendedScript);
       setVariantCards(nextCards);
       resetBrollWorkbench();
       setStudioStep("script");
 
-      return nextCards.length;
+      return {
+        count: nextCards.length,
+        script: recommendedScript,
+      };
     },
     [resetBrollWorkbench, selectedCompanyId, setVariantCards],
   );
@@ -310,9 +349,9 @@ export default function StudioPage() {
       }
 
       onStage?.("Turning source into Minecraft scripts...");
-      let count: number;
+      let transformResult: { count: number; script: string };
       try {
-        count = await transformPostIntoVariants(extractJson.post, "manual");
+        transformResult = await transformPostIntoVariants(extractJson.post, "manual");
       } catch (error) {
         const sourceText = extractJson.post.postText.trim() || extractJson.post.sourceUrl;
         setScript(sourceText);
@@ -325,7 +364,7 @@ export default function StudioPage() {
         throw new Error(message);
       }
 
-      return { count, post: extractJson.post };
+      return { count: transformResult.count, post: extractJson.post };
     },
     [resetBrollWorkbench, resetVariantRuntime, transformPostIntoVariants],
   );
@@ -379,12 +418,11 @@ export default function StudioPage() {
       return;
     }
 
-    setScript(baseText);
-    setAlternateScript(baseText);
-    setVariantCards(createVariantCards(baseText));
-
     if (handoff.sourceKind === "social_url") {
       const url = handoff.url ?? baseText;
+      setScript(baseText);
+      setAlternateScript(baseText);
+      setVariantCards(createVariantCards(baseText));
       setSourceUrl(url);
       setHandoffStatus({
         kind: "loading",
@@ -410,16 +448,27 @@ export default function StudioPage() {
       return;
     }
 
+    const fallbackScript = expandCreateIdeaToStudioScript({
+      idea: baseText,
+      companyId: activeCompany.id,
+      companyName: activeCompany.name,
+      ctaText: activeCompany.discountCtaText,
+    });
     const sourcePost = createHandoffSourcePost(handoff, baseText);
+    setScript(fallbackScript);
+    setAlternateScript(fallbackScript);
+    setVariantCards(createVariantCards(fallbackScript));
+    resetBrollWorkbench();
+    setStudioStep("script");
     setHandoffStatus({
       kind: "loading",
-      message: "Rewriting Create idea into Minecraft parkour scripts...",
+      message: "Rewriting Create idea into Minecraft parkour scripts... A local full-script fallback is ready if rewrite is slow.",
     });
     void transformPostIntoVariants(sourcePost, "discovery")
-      .then((count) => {
+      .then((result) => {
         setHandoffStatus({
           kind: "ready",
-          message: `Generated ${count} Minecraft scripts from Create idea.`,
+          message: `Generated ${result.count} Minecraft scripts from Create idea.`,
         });
         clearStudioHandoff(window.localStorage);
       })
@@ -427,14 +476,91 @@ export default function StudioPage() {
         setStudioStep("script");
         setHandoffStatus({
           kind: "error",
-          message: rewriteRecoveryMessage(error, "Create idea"),
+          message: createIdeaFallbackMessage(error),
         });
         clearStudioHandoff(window.localStorage);
       });
   }, [
+    activeCompany.discountCtaText,
+    activeCompany.id,
+    activeCompany.name,
     createVariantCards,
     generateVariantsFromUrl,
+    resetBrollWorkbench,
     setVariantCards,
+    transformPostIntoVariants,
+  ]);
+
+  const rewriteTextAndAutoBroll = useCallback(async () => {
+    const sourceText = script.trim();
+    if (!sourceText) {
+      setHandoffStatus({
+        kind: "error",
+        message: "Paste source text before rewriting.",
+      });
+      return;
+    }
+    setHandoffStatus({
+      kind: "loading",
+      message: "Rewriting pasted text into a full Minecraft script...",
+    });
+    let scriptForBroll = "";
+    let scriptCount = 0;
+    try {
+      const sourcePost = createManualSourcePost(sourceText, sourceUrl);
+      const result = await transformPostIntoVariants(sourcePost, "manual");
+      if (!result.script.trim()) {
+        throw new Error("Rewrite returned an empty script.");
+      }
+      scriptForBroll = result.script;
+      scriptCount = result.count;
+    } catch (error) {
+      const fallbackScript = expandCreateIdeaToStudioScript({
+        idea: sourceText,
+        companyId: activeCompany.id,
+        companyName: activeCompany.name,
+        ctaText: activeCompany.discountCtaText,
+      });
+      setScript(fallbackScript);
+      setAlternateScript(fallbackScript);
+      setVariantCards(createVariantCards(fallbackScript));
+      resetBrollWorkbench();
+      setHandoffStatus({
+        kind: "loading",
+        message: `Rewrite provider was slow or unavailable (${error instanceof Error ? error.message : String(error)}). Loaded local full-script fallback and planning B-roll...`,
+      });
+      scriptForBroll = fallbackScript;
+      scriptCount = 2;
+    }
+    try {
+      setHandoffStatus({
+        kind: "loading",
+        message: `Generated ${scriptCount} script cuts. Planning and auto-attaching B-roll...`,
+      });
+      await planBrollSlots({
+        autoAttachBest: true,
+        scriptOverride: scriptForBroll,
+      });
+      setHandoffStatus({
+        kind: "ready",
+        message: `Rewrote pasted text and auto-attached B-roll for ${scriptCount} script cuts.`,
+      });
+    } catch (error) {
+      setHandoffStatus({
+        kind: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }, [
+    activeCompany.discountCtaText,
+    activeCompany.id,
+    activeCompany.name,
+    createVariantCards,
+    planBrollSlots,
+    resetBrollWorkbench,
+    script,
+    setVariantCards,
+    sourceUrl,
     transformPostIntoVariants,
   ]);
 
@@ -518,7 +644,7 @@ export default function StudioPage() {
         {studioStep === "source" && (
           <StudioSourceStep
             activeCompany={activeCompany}
-            companies={Object.values(COMPANY_CONFIGS)}
+            companies={VISIBLE_COMPANY_CONFIGS}
             handoffStatus={handoffStatus}
             readyCount={readyCount}
             script={script}
@@ -552,6 +678,7 @@ export default function StudioPage() {
             onCandidateQueryChange={setCandidateQuery}
             onPlanBrollSlots={() => void planBrollSlots()}
             onPlanAndAutoPickBestCandidates={() => void planBrollSlots({ autoAttachBest: true })}
+            onRewriteTextAndAutoBroll={() => void rewriteTextAndAutoBroll()}
             onResetSample={handleResetSample}
             onScriptChange={handleScriptChange}
             onAlternateScriptChange={setAlternateScript}

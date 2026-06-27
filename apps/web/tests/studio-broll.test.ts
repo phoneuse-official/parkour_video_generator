@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, it } from "node:test";
 import type { VariantCard } from "../app/_components/VariantCardGrid";
 import type { StudioBrollCandidate, StudioVisualSlot } from "../lib/studioBrollTypes";
@@ -36,7 +38,8 @@ describe("Studio B-roll workflow APIs", () => {
       assert.equal(payload.planSource, "rules");
       assert.equal(payload.slots?.[0]?.lineNumber, 1);
       assert.match(payload.slots?.[0]?.query ?? "", /GitHub repo/i);
-      assert.ok(payload.slots?.[0]?.preferredTypes.includes("proof"));
+      assert.equal(payload.slots?.[0]?.preferredTypes[0], "hook_graphic");
+      assert.equal(payload.slots?.[0]?.preferredTypes.includes("proof"), false);
       assert.deepEqual(payload.slots?.[0]?.candidates, []);
     } finally {
       if (originalAnthropicKey) {
@@ -71,6 +74,22 @@ describe("Studio B-roll workflow APIs", () => {
     };
     assert.equal(payload.candidates?.some((candidate) => candidate.url.startsWith("card://")), false);
     assert.equal(payload.candidates?.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url)), false);
+  });
+
+  it("returns curated local source-proof screenshots during proof prefill", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "proof",
+      query: "levels.fyi openai software engineer salary compensation",
+      fastPrefill: true,
+    });
+
+    assert.ok(candidates.some((candidate) =>
+      candidate.type === "proof" &&
+      candidate.provider === "proof" &&
+      /levels\.fyi openai/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`) &&
+      candidate.url.startsWith("/assets/user-broll/source-proof/"),
+    ));
   });
 
   it("can prefill planned slots with first-pass B-roll candidates", async () => {
@@ -181,6 +200,7 @@ describe("Studio B-roll workflow APIs", () => {
       provider: "placeholder",
       mediaType: "image",
       status: "ready",
+      note: "Auto-eligible selected speed meme for the 20% hook meme lane.",
     };
     const relevantProof: StudioBrollCandidate = {
       id: "relevant-proof",
@@ -222,7 +242,8 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.deepEqual(candidates, []);
+    assert.equal(candidates.some((candidate) => candidate.url.startsWith("card://")), false);
+    assert.equal(candidates.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url)), false);
   });
 
   it("hydrates auto-attach gaps with a full candidate search before choosing proof B-roll", async () => {
@@ -284,7 +305,7 @@ describe("Studio B-roll workflow APIs", () => {
     }
   });
 
-  it("falls back to meme search when unsourced proof search has no renderable candidate", async () => {
+  it("falls back to AI image search when unsourced proof search has no renderable candidate", async () => {
     const { hydrateMissingAutoAttachCandidates } = await import("../components/studio/use-studio-broll");
     const originalFetch = globalThis.fetch;
     const modes: string[] = [];
@@ -304,18 +325,17 @@ describe("Studio B-roll workflow APIs", () => {
       const body = JSON.parse(String(init?.body ?? "{}")) as { mode?: string };
       modes.push(body.mode ?? "");
       return new Response(JSON.stringify({
-        candidates: body.mode === "meme"
+        candidates: body.mode === "ai_image"
           ? [
               {
-                id: "pressure-meme",
-                type: "meme",
-                title: "Typing panic reaction",
-                url: "/assets/reactions/025-tenor-panic-reaction-a-man-s-head-with-the-word-panik-written-on-it.gif",
-                evidenceText: "typing coding pressure panic",
+                id: "pressure-ai",
+                type: "ai_image",
+                title: "OpenAI image: live coding pressure test",
+                url: "/generated/broll/live-coding-pressure.png",
+                evidenceText: "leetcode practice live round pressure code editor screen",
                 relevanceScore: 90,
-                memeScore: 95,
-                aiGenerated: false,
-                provider: "manual",
+                aiGenerated: true,
+                provider: "openai",
                 mediaType: "image",
                 status: "ready",
               },
@@ -329,8 +349,65 @@ describe("Studio B-roll workflow APIs", () => {
 
     try {
       const hydrated = await hydrateMissingAutoAttachCandidates([slot], "");
-      assert.deepEqual(modes, ["proof", "meme"]);
-      assert.ok(hydrated[0]?.candidates.some((candidate) => candidate.id === "pressure-meme"));
+      assert.deepEqual(modes, ["proof", "ai_image"]);
+      assert.ok(hydrated[0]?.candidates.some((candidate) => candidate.id === "pressure-ai"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("uses a speed meme fallback search for reaction slots when the primary query is unavailable", async () => {
+    const { attachBestCandidates, hydrateMissingAutoAttachCandidates } = await import("../components/studio/use-studio-broll");
+    const originalFetch = globalThis.fetch;
+    const queries: string[] = [];
+    const slot: StudioVisualSlot = {
+      id: "slot-generic-habit",
+      lineNumber: 3,
+      speaker: "stewie",
+      scriptText: "Peter: Bro, my morning routine starts with instant panic.",
+      intent: "Add a fast emotional meme beat.",
+      timingHint: "meme",
+      preferredTypes: ["meme"],
+      query: "morning routine panic reaction",
+      confirmed: false,
+      candidates: [],
+    };
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { mode?: string; query?: string };
+      queries.push(body.query ?? "");
+      const isFallback = /confused panic side eye shock wait reaction speed meme/i.test(body.query ?? "");
+      return new Response(JSON.stringify({
+        candidates: isFallback
+          ? [
+              {
+                id: "confused-fallback",
+                type: "meme",
+                title: "Confused panic reaction",
+                url: "/assets/reactions/023-tenor-confused-reaction-a-man-with-curly-hair-and-glasses-is-making-a-funny-face.gif",
+                evidenceText: "confused panic reaction speed meme",
+                relevanceScore: 92,
+                memeScore: 95,
+                aiGenerated: false,
+                provider: "manual",
+                mediaType: "gif",
+                status: "ready",
+              },
+            ]
+          : [],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const hydrated = await hydrateMissingAutoAttachCandidates([slot], "");
+      const result = attachBestCandidates(hydrated);
+      assert.equal(queries.length, 2);
+      assert.match(queries[0] ?? "", /morning routine panic/i);
+      assert.match(queries[1] ?? "", /confused panic side eye shock wait reaction speed meme/i);
+      assert.equal(result.missingCount, 0);
+      assert.equal(result.slots[0]?.selectedCandidateId, "confused-fallback");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -379,6 +456,40 @@ describe("Studio B-roll workflow APIs", () => {
     );
 
     assert.deepEqual(new Set(selectedUrls).size, 3);
+  });
+
+  it("auto-attach uses a renderable manual meme fallback only for reaction slots", async () => {
+    const { attachBestCandidates } = await import("../components/studio/use-studio-broll");
+    const slot: StudioVisualSlot = {
+      id: "slot-fallback",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "Bro, my morning routine starts with instant panic.",
+      intent: "Add a fast emotional meme beat.",
+      timingHint: "meme",
+      preferredTypes: ["meme"],
+      query: "habit momentum",
+      confirmed: false,
+      candidates: [
+        {
+          id: "manual-confused",
+          type: "meme",
+          title: "Confused reaction",
+          url: "/assets/reactions/023-tenor-confused-reaction-a-man-with-curly-hair-and-glasses-is-making-a-funny-face.gif",
+          relevanceScore: 40,
+          memeScore: 45,
+          aiGenerated: false,
+          provider: "manual",
+          mediaType: "gif",
+          status: "ready",
+        },
+      ],
+    };
+
+    const result = attachBestCandidates([slot]);
+    assert.equal(result.missingCount, 0);
+    assert.equal(result.slots[0]?.confirmed, true);
+    assert.equal(result.slots[0]?.selectedCandidateId, "manual-confused");
   });
 
   it("does not auto-attach placeholder, failed, or unrelated proof candidates", async () => {
@@ -463,6 +574,7 @@ describe("Studio B-roll workflow APIs", () => {
       provider: "manual",
       mediaType: "image",
       status: "ready",
+      note: "Auto-eligible selected speed meme for the 20% hook meme lane.",
     };
 
     assert.equal(canAutoAttach(slot, svgCandidate), false);
@@ -529,10 +641,10 @@ describe("Studio B-roll workflow APIs", () => {
     };
 
     assert.equal(canAutoAttach(slot, remoteMeme), false);
-    assert.equal(autoAttachDecision(slot, remoteMeme).reason, "weak remote meme match");
+    assert.equal(autoAttachDecision(slot, remoteMeme).reason, "meme blocked for non-reaction line");
   });
 
-  it("uses high-scoring local memes as explain-line fallback", async () => {
+  it("does not use high-scoring local memes as explain-line fallback", async () => {
     const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
       id: "slot-generic-explain-local",
@@ -549,19 +661,112 @@ describe("Studio B-roll workflow APIs", () => {
     const localMeme: StudioBrollCandidate = {
       id: "local-typing-panic",
       type: "meme",
-      title: "Project-owned typing panic reaction",
+      title: "Project-owned speed reaction",
       url: "/assets/reactions/025-tenor-panic-reaction-a-man-s-head-with-the-word-panik-written-on-it.gif",
-      evidenceText: "coding typing panic keyboard",
+      evidenceText: "speed reaction meme",
       relevanceScore: 90,
       memeScore: 95,
       aiGenerated: false,
       provider: "manual",
       mediaType: "image",
       status: "ready",
+      note: "Auto-eligible selected speed meme for the 20% hook meme lane.",
     };
 
-    assert.equal(canAutoAttach(slot, localMeme), true);
-    assert.equal(autoAttachDecision(slot, localMeme).reason, "local fallback");
+    assert.equal(canAutoAttach(slot, localMeme), false);
+    assert.equal(autoAttachDecision(slot, localMeme).reason, "meme blocked for non-reaction line");
+  });
+
+  it("does not use manual meme fallback for abstract explain slots", async () => {
+    const { bestRenderableFallbackCandidate, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-explain-no-meme-fallback",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "Most people make morning habits too big and too vague.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["meme"],
+      query: "morning habits vague",
+      confirmed: false,
+      candidates: [{
+        id: "manual-confused",
+        type: "meme",
+        title: "Confused reaction",
+        url: "/assets/reactions/023-tenor-confused-reaction-a-man-with-curly-hair-and-glasses-is-making-a-funny-face.gif",
+        relevanceScore: 95,
+        memeScore: 95,
+        aiGenerated: false,
+        provider: "manual",
+        mediaType: "gif",
+        status: "ready",
+      }],
+    };
+
+    assert.equal(bestRenderableFallbackCandidate(slot), undefined);
+    assert.equal(canAutoAttach(slot, slot.candidates[0]!), false);
+  });
+
+  it("does not auto-attach generated AI images for abstract explain lines", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-generic-explain-ai",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "Most people make morning habits too big and too vague.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["ai_image", "meme"],
+      query: "morning habits too big vague",
+      confirmed: false,
+      candidates: [],
+    };
+    const aiImage: StudioBrollCandidate = {
+      id: "ai-morning-habits",
+      type: "ai_image",
+      title: "OpenAI image: morning habits too big vague",
+      url: "/generated/broll/ai-morning-habits.png",
+      evidenceText: "morning habits routine visual",
+      relevanceScore: 88,
+      aiGenerated: true,
+      provider: "openai",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, aiImage), false);
+    assert.equal(autoAttachDecision(slot, aiImage).reason, "abstract generated visual blocked");
+  });
+
+  it("auto-attaches generated AI images for concrete visual explain lines", async () => {
+    const { autoAttachDecision, canAutoAttach } = await import("../components/studio/studio-broll-selection");
+    const slot: StudioVisualSlot = {
+      id: "slot-concrete-explain-ai",
+      lineNumber: 5,
+      speaker: "stewie",
+      scriptText: "The screen shows a code editor, cursor, and timer while the interview clock runs.",
+      intent: "Support the spoken line with a concrete visual.",
+      timingHint: "explain",
+      preferredTypes: ["ai_image", "meme"],
+      query: "code editor cursor timer interview screen",
+      confirmed: false,
+      candidates: [],
+    };
+    const aiImage: StudioBrollCandidate = {
+      id: "ai-code-editor-timer",
+      type: "ai_image",
+      title: "OpenAI image: code editor cursor timer interview screen",
+      url: "/generated/broll/ai-code-editor-timer.png",
+      evidenceText: "code editor cursor timer interview screen",
+      relevanceScore: 88,
+      aiGenerated: true,
+      provider: "openai",
+      mediaType: "image",
+      status: "ready",
+    };
+
+    assert.equal(canAutoAttach(slot, aiImage), true);
+    assert.equal(autoAttachDecision(slot, aiImage).reason, "generated visual fit");
   });
 
   it("auto-attaches high-scoring meme candidates for reaction slots", async () => {
@@ -613,6 +818,7 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(slots[0]?.timingHint, "opening");
     assert.equal(slots[0]?.preferredTypes[0], "hook_graphic");
     assert.ok(slots[0]?.preferredTypes.includes("meme"));
+    assert.equal(slots[0]?.preferredTypes.includes("proof"), false);
   });
 
   it("does not classify ordinary code dialogue as CTA", async () => {
@@ -634,7 +840,7 @@ describe("Studio B-roll workflow APIs", () => {
     ].join("\n"));
 
     assert.equal(slots[1]?.timingHint, "cta");
-    assert.equal(slots[1]?.preferredTypes[0], "meme");
+    assert.equal(slots[1]?.preferredTypes[0], "ai_image");
   });
 
   it("keeps generic explain lines off proof-first evidence graphics", async () => {
@@ -645,7 +851,7 @@ describe("Studio B-roll workflow APIs", () => {
     ].join("\n"));
 
     assert.equal(slots[1]?.timingHint, "explain");
-    assert.equal(slots[1]?.preferredTypes[0], "meme");
+    assert.equal(slots[1]?.preferredTypes[0], "ai_image");
   });
 
   it("does not create local evidence graphics for unsourced generic proof-like lines", async () => {
@@ -659,7 +865,7 @@ describe("Studio B-roll workflow APIs", () => {
     assert.deepEqual(candidates, []);
   });
 
-  it("prefills hook graphic searches with fast local speed memes", async () => {
+  it("does not prefill hook graphic searches with ordinary local reaction memes", async () => {
     const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
     const candidates = await searchStudioBrollCandidates({
       mode: "hook_graphic",
@@ -667,9 +873,10 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.ok(candidates.length > 0);
-    assert.ok(candidates.every((candidate) => candidate.type === "meme"));
-    assert.ok(candidates.every((candidate) => candidate.provider === "manual"));
+    assert.equal(
+      candidates.some((candidate) => /panik|kalm|confused|side-eye/i.test(candidate.title)),
+      false,
+    );
   });
 
   it("does not auto-prefill local memes marked unsafe for automatic use", async () => {
@@ -687,7 +894,7 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
-  it("keeps hook prefill on renderable non-SVG local media", async () => {
+  it("keeps hook prefill limited to renderable non-SVG speed memes", async () => {
     const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
     const candidates = await searchStudioBrollCandidates({
       mode: "hook_graphic",
@@ -695,12 +902,114 @@ describe("Studio B-roll workflow APIs", () => {
       fastPrefill: true,
     });
 
-    assert.ok(candidates.length > 0);
     assert.equal(candidates.some((candidate) => /\.svg(?:$|[?#])/i.test(candidate.url)), false);
     assert.equal(candidates.some((candidate) => candidate.url.startsWith("card://")), false);
+    assert.equal(
+      candidates.every((candidate) =>
+        /\b(?:selected\s+hook\s+meme|hook\s+meme\s+pool|speed\s*meme|fast\s+reaction\s+speed\s*meme|speed\s+reaction)\b/i.test(
+          `${candidate.title} ${candidate.evidenceText ?? ""} ${candidate.attributionSource ?? ""} ${candidate.sourceUrl ?? ""}`,
+        ),
+      ),
+      true,
+    );
   });
 
-  it("auto-attaches high-scoring hook graphics and speed memes for opening slots", async () => {
+  it("uses the SSD speed-meme-selected folder as the hook meme source", async () => {
+    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+    const candidates = await searchStudioBrollCandidates({
+      mode: "hook_graphic",
+      query: "A company just spent 500 million dollars on AI in one month",
+      fastPrefill: true,
+    });
+
+    assert.ok(candidates.some((candidate) =>
+      candidate.url.startsWith("/assets/reactions/speed-meme-selected/") &&
+      /selected hook meme|hook meme pool/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`),
+    ));
+  });
+
+  it("keeps hook meme prefill empty for the 80 percent generated-hook bucket", async () => {
+    const sourceDir = path.join(process.cwd(), ".local", "test-speed-meme-selected-ai-bucket");
+    await rm(sourceDir, { recursive: true, force: true });
+    await mkdir(sourceDir, { recursive: true });
+    await writeFile(path.join(sourceDir, "manual-hook-meme.mp4"), Buffer.alloc(12_000, 1));
+
+    const originalDir = process.env.SPEED_MEME_SELECTED_DIR;
+    process.env.SPEED_MEME_SELECTED_DIR = sourceDir;
+    const { searchStudioBrollCandidates } = await import(`../lib/studioBroll.ts?selectedSpeedAiBucket=${Date.now()}`);
+    try {
+      const candidates = await searchStudioBrollCandidates({
+        mode: "hook_graphic",
+        query: "Wait, this is insane",
+        fastPrefill: true,
+      });
+
+      assert.deepEqual(candidates, []);
+    } finally {
+      if (originalDir === undefined) {
+        delete process.env.SPEED_MEME_SELECTED_DIR;
+      } else {
+        process.env.SPEED_MEME_SELECTED_DIR = originalDir;
+      }
+      await rm(sourceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks generated B-roll for horizontal cutaways while reserving thumbnail text for hooks", async () => {
+    const { aiBrollPrompt, hookGraphicPrompt } = await import("../lib/studioBroll");
+    const hookPrompt = hookGraphicPrompt("the brutal truth about coding interviews");
+    const aiPrompt = aiBrollPrompt("candidate panics during live coding interview", "image");
+
+    for (const prompt of [hookPrompt, aiPrompt]) {
+      assert.match(prompt, /horizontal 16:9/i);
+      assert.doesNotMatch(prompt, /9:16|mobile-first|huge clean headline|large stacked text/i);
+    }
+    assert.match(hookPrompt, /YouTube-thumbnail/i);
+    assert.match(hookPrompt, /big readable headline typography|giant number/i);
+    assert.match(aiPrompt, /No readable text/i);
+    assert.doesNotMatch(aiPrompt, /YouTube-thumbnail|giant number/i);
+  });
+
+  it("locks hook graphics to brand-specific visual systems", async () => {
+    const { hookBrandReferenceAssetPaths, hookGraphicPrompt } = await import("../lib/studioBroll");
+
+    const interviewCoderPrompt = hookGraphicPrompt("Here is the brutal truth about InterviewCoder.");
+    assert.match(interviewCoderPrompt, /Brand visual system: InterviewCoder/i);
+    assert.match(interviewCoderPrompt, /live coding interview pressure/i);
+    assert.match(interviewCoderPrompt, /Forbidden InterviewCoder visuals/i);
+    assert.match(interviewCoderPrompt, /company headquarters/i);
+    assert.match(interviewCoderPrompt, /hacker hoodie/i);
+    assert.match(interviewCoderPrompt, /academic-honesty slogans/i);
+    assert.match(interviewCoderPrompt, /never write the brand name as the main headline/i);
+    assert.match(interviewCoderPrompt, /product scandal/i);
+    assert.match(interviewCoderPrompt, /Visual brief to create/i);
+    assert.match(interviewCoderPrompt, /Live coding interview panic and survival/i);
+    assert.match(interviewCoderPrompt, /Make the headline about the viewer pain/i);
+    assert.ok(
+      hookBrandReferenceAssetPaths("Here is the brutal truth about InterviewCoder.")
+        .some((filePath) => filePath.endsWith("brand-reference/interviewcoder/homepage.png")),
+    );
+
+    const cluelyPrompt = hookGraphicPrompt("Cluely saves you when the call gets serious.");
+    assert.match(cluelyPrompt, /Brand visual system: Cluely/i);
+    assert.match(cluelyPrompt, /live conversation assistance/i);
+    assert.match(cluelyPrompt, /real-time answer help during a call/i);
+    assert.ok(
+      hookBrandReferenceAssetPaths("Cluely saves you when the call gets serious.")
+        .some((filePath) => filePath.endsWith("brand-reference/cluely/homepage.png")),
+    );
+
+    const levelsPrompt = hookGraphicPrompt("levels.fyi shows whether your offer is fake good.");
+    assert.match(levelsPrompt, /Brand visual system: levels\.fyi/i);
+    assert.match(levelsPrompt, /compensation transparency/i);
+    assert.match(levelsPrompt, /salary receipt before negotiation/i);
+    assert.ok(
+      hookBrandReferenceAssetPaths("levels.fyi shows whether your offer is fake good.")
+        .some((filePath) => filePath.endsWith("brand-reference/levelsfyi/compensation-page.png")),
+    );
+  });
+
+  it("auto-attaches hook graphics and marked speed memes for opening slots, not ordinary reactions", async () => {
     const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {
       id: "slot-opening",
@@ -719,15 +1028,38 @@ describe("Studio B-roll workflow APIs", () => {
       type: "meme",
       title: "Fast typing panic reaction",
       url: "/assets/reactions/025-tenor-panic-reaction-a-man-s-head-with-the-word-panik-written-on-it.gif",
+      evidenceText: "fast reaction speed meme",
       relevanceScore: 82,
       memeScore: 90,
       aiGenerated: false,
       provider: "manual",
       mediaType: "image",
       status: "ready",
+      note: "Auto-eligible selected speed meme for the 20% hook meme lane.",
+    };
+    const ordinaryReaction: StudioBrollCandidate = {
+      ...speedMeme,
+      id: "ordinary-reaction",
+      title: "Panik reaction",
+      evidenceText: "panic reaction meme",
+      relevanceScore: 95,
+      memeScore: 95,
+    };
+    const hookGraphic: StudioBrollCandidate = {
+      id: "hook-graphic",
+      type: "hook_graphic",
+      title: "Hook graphic: company AI spending",
+      url: "/generated/broll/hook-graphic-ai-spend.png",
+      relevanceScore: 91,
+      aiGenerated: true,
+      provider: "openai",
+      mediaType: "image",
+      status: "ready",
     };
 
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [ordinaryReaction] }), undefined);
     assert.equal(bestReadyCandidate({ ...slot, candidates: [speedMeme] })?.id, "speed-meme");
+    assert.equal(bestReadyCandidate({ ...slot, candidates: [ordinaryReaction, hookGraphic] })?.id, "hook-graphic");
   });
 
   it("rejects unsupported candidate search modes", async () => {

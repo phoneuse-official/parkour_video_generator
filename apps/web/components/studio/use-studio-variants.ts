@@ -115,10 +115,11 @@ export function useStudioVariants({
   );
 
   const generateVariantPreview = useCallback(
-    async (variant: VideoVariant, cardIndex: number) => {
+    async (variant: VideoVariant, cardIndex: number, options: { fromQueue?: boolean } = {}) => {
       const targetCard = variantCards[cardIndex]?.variant.id === variant.id
         ? variantCards[cardIndex]
         : { variant, preview: { kind: "idle" as const }, render: { kind: "idle" as const } };
+      const queuedPreviewStart = options.fromQueue && targetCard.preview.kind === "loading";
       if (activePreviewVariantId && activePreviewVariantId !== variant.id) {
         if (!canRequestStudioPreview(targetCard, activePreviewVariantId)) {
           return;
@@ -136,7 +137,7 @@ export function useStudioVariants({
         return;
       }
 
-      if (!canRequestStudioPreview(targetCard, activePreviewVariantId)) {
+      if (!queuedPreviewStart && !canRequestStudioPreview(targetCard, activePreviewVariantId)) {
         return;
       }
 
@@ -150,7 +151,7 @@ export function useStudioVariants({
       );
 
       try {
-        const selectedBrolls = variant.enableBroll
+        let selectedBrolls = variant.enableBroll
           ? selectedBrollPayload(visualSlots)
           : [];
         const brollError = studioPreviewBrollError({
@@ -170,15 +171,19 @@ export function useStudioVariants({
           const preflightJson = (await preflightResponse.json().catch(() => ({}))) as StudioMediaPreflightResponse;
           if (!preflightResponse.ok || preflightJson.ok === false) {
             onBrollPreflightFailed?.(preflightJson.issues ?? []);
-            const detail = preflightJson.issues?.slice(0, 3).map((issue) =>
-              `Line ${issue.lineNumber}${issue.title ? ` (${issue.title})` : ""}: ${issue.message}`,
-            ).join(" ");
-            throw new Error(detail || preflightJson.error || "Selected B-roll failed media preflight.");
+            const failedUrls = new Set((preflightJson.issues ?? []).map((issue) => issue.url).filter(Boolean));
+            selectedBrolls = selectedBrolls.filter((item) => !failedUrls.has(item.url));
+            if (selectedBrolls.length === 0) {
+              throw new Error(preflightJson.error || "Every selected B-roll failed media preflight.");
+            }
           }
         }
 
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 75_000);
         const res = await fetch("/api/generate", {
           method: "POST",
+          signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             companyId: selectedCompanyId,
@@ -190,25 +195,29 @@ export function useStudioVariants({
             creativeMode: "standard",
             selectedBrolls,
           }),
-        });
+        }).finally(() => window.clearTimeout(timeout));
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
 
-        const finalResponse = await readSse<GenerateResponse>(res, (progress) => {
-          setVariantCards((current) =>
-            updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
-              ...card,
-              preview: {
-                kind: "loading",
-                progress: progress.progress,
-                stage: progress.stage,
-              },
-            })),
-          );
-        });
+        const finalResponse = await readSse<GenerateResponse>(
+          res,
+          (progress) => {
+            setVariantCards((current) =>
+              updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
+                ...card,
+                preview: {
+                  kind: "loading",
+                  progress: progress.progress,
+                  stage: progress.stage,
+                },
+              })),
+            );
+          },
+          { inactivityTimeoutMs: 45_000 },
+        );
 
         setVariantCards((current) =>
           updateVariantCardAtIndex(current, cardIndex, variant.id, (card) => ({
@@ -259,8 +268,9 @@ export function useStudioVariants({
   }, []);
 
   const handleRenderVariant = useCallback(
-    async (variantId: string) => {
+    async (variantId: string, options: { fromQueue?: boolean } = {}) => {
       const targetCard = variantCards.find((card) => card.variant.id === variantId);
+      const queuedRenderStart = options.fromQueue && targetCard?.render.kind === "queued";
       if (activeRenderVariantId) {
         if (!canRequestStudioRender(targetCard, activeRenderVariantId)) {
           return;
@@ -278,7 +288,7 @@ export function useStudioVariants({
         return;
       }
 
-      if (!targetCard || !canRequestStudioRender(targetCard, activeRenderVariantId)) {
+      if (!targetCard || (!queuedRenderStart && !canRequestStudioRender(targetCard, activeRenderVariantId))) {
         return;
       }
 
@@ -294,15 +304,18 @@ export function useStudioVariants({
       );
 
       try {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 120_000);
         const res = await fetch("/api/render", {
           method: "POST",
+          signal: controller.signal,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             companyId: selectedCompanyId,
             variantId,
             ...variantToRenderMetadata(variant),
           }),
-        });
+        }).finally(() => window.clearTimeout(timeout));
 
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -315,23 +328,27 @@ export function useStudioVariants({
           durationMs: Date.now() - renderStartedAt,
         };
         try {
-          await readSse(res, (progress) => {
-            setVariantCards((current) =>
-              current.map((card) =>
-                card.variant.id === variantId
-                  ? {
-                      ...card,
-                      render: {
-                        kind: "rendering",
-                        progress: progress.progress,
-                        stage: progress.stage,
-                        startedAt: renderStartedAt,
-                      },
-                    }
-                  : card,
-              ),
-            );
-          });
+          await readSse(
+            res,
+            (progress) => {
+              setVariantCards((current) =>
+                current.map((card) =>
+                  card.variant.id === variantId
+                    ? {
+                        ...card,
+                        render: {
+                          kind: "rendering",
+                          progress: progress.progress,
+                          stage: progress.stage,
+                          startedAt: renderStartedAt,
+                        },
+                      }
+                    : card,
+                ),
+              );
+            },
+            { inactivityTimeoutMs: 90_000 },
+          );
           await assertRenderedVideoReady(selectedCompanyId, variantId);
         } catch (error) {
           terminal = {
@@ -435,7 +452,7 @@ export function useStudioVariants({
     const nextVariant = variantCards[nextIndex]?.variant;
     setPreviewQueue(rest);
     if (nextVariant && nextIndex >= 0) {
-      void generateVariantPreview(nextVariant, nextIndex);
+      void generateVariantPreview(nextVariant, nextIndex, { fromQueue: true });
     }
   }, [activePreviewVariantId, generateVariantPreview, previewQueue, variantCards]);
 
@@ -446,7 +463,7 @@ export function useStudioVariants({
 
     const [next, ...rest] = renderQueue;
     setRenderQueue(rest);
-    void handleRenderVariant(next);
+    void handleRenderVariant(next, { fromQueue: true });
   }, [activeRenderVariantId, handleRenderVariant, renderQueue]);
 
   const readyCount = useMemo(

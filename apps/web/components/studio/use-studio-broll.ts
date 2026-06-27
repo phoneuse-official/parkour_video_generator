@@ -1,8 +1,14 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import type { CompanyId } from "@/config/brand";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
-import { bestReadyCandidate, canAutoAttach, candidateAutoScore } from "./studio-broll-selection";
+import {
+  bestReadyCandidate,
+  bestRenderableFallbackCandidate,
+  canAutoAttach,
+  candidateAutoScore,
+} from "./studio-broll-selection";
 import {
   confirmedRenderableSlotCount,
   isBrollPlanStale,
@@ -17,12 +23,15 @@ import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 type UseStudioBrollOptions = {
   script: string;
   sourceUrl: string;
+  companyId: CompanyId;
   onSelectionChanged: () => void;
   onSlotsPlanned: () => void;
 };
 
 function primaryCandidateMode(slot: StudioVisualSlot): StudioCandidateMode {
   if (slot.preferredTypes[0] === "hook_graphic") return "hook_graphic";
+  if (slot.preferredTypes[0] === "ai_image") return "ai_image";
+  if (slot.preferredTypes[0] === "ai_video") return "ai_video";
   const text = `${slot.scriptText} ${slot.query}`;
   const hasProofSignal = /\b(github|linkedin|reddit|x\.com|website|post|repo|tool|dashboard|job board|official|source|report|study|data|salary|revenue|compensation|pricing|price|chart|graph|survey|\$|percent|%)\b/i.test(text);
   if (
@@ -44,13 +53,16 @@ async function fetchSlotCandidates(params: {
   slot: StudioVisualSlot;
   mode: StudioCandidateMode;
   sourceUrl: string;
+  companyId?: CompanyId;
+  query?: string;
 }): Promise<StudioBrollCandidate[]> {
   const response = await fetch("/api/studio/broll/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       mode: params.mode,
-      query: params.slot.query,
+      query: params.query ?? params.slot.query,
+      companyId: params.companyId,
       sourceUrl: params.sourceUrl || params.slot.candidates.find((candidate) => candidate.sourceUrl)?.sourceUrl,
     }),
   });
@@ -64,9 +76,34 @@ async function fetchSlotCandidates(params: {
   }));
 }
 
+function speedMemeFallbackQuery(slot: StudioVisualSlot): string {
+  return [
+    slot.query,
+    slot.scriptText,
+    "confused panic side eye shock wait reaction speed meme",
+  ].join(" ");
+}
+
+function fallbackCandidateModes(slot: StudioVisualSlot, primaryMode: StudioCandidateMode): StudioCandidateMode[] {
+  if (slot.timingHint === "opening") {
+    return primaryMode === "hook_graphic" ? [] : ["hook_graphic"];
+  }
+  if (slot.timingHint === "meme" || slot.timingHint === "reaction") {
+    return primaryMode === "meme" ? ["meme", "ai_image"] : ["meme", "ai_image"];
+  }
+  if (slot.timingHint === "proof") {
+    return primaryMode === "proof" ? ["ai_image"] : ["proof", "ai_image"];
+  }
+  if (slot.timingHint === "cta") {
+    return primaryMode === "ai_image" ? ["proof"] : ["ai_image", "proof"];
+  }
+  return primaryMode === "ai_image" ? ["proof"] : ["ai_image", "proof"];
+}
+
 export async function hydrateMissingAutoAttachCandidates(
   slots: StudioVisualSlot[],
   sourceUrl: string,
+  companyId?: CompanyId,
 ): Promise<StudioVisualSlot[]> {
   const missing = slots.filter((slot) => !bestReadyCandidate(slot));
   if (missing.length === 0) {
@@ -80,18 +117,37 @@ export async function hydrateMissingAutoAttachCandidates(
         slot,
         mode: primaryMode,
         sourceUrl,
+        companyId,
       }).catch(() => []);
       const primarySlot = {
         ...slot,
         candidates: mergeCandidates(slot.candidates, primaryCandidates),
       };
-      const fallbackCandidates = primaryMode !== "meme" && !bestReadyCandidate(primarySlot)
-        ? await fetchSlotCandidates({
-          slot,
-          mode: "meme",
-          sourceUrl,
-        }).catch(() => [])
-        : [];
+      const fallbackCandidates: StudioBrollCandidate[] = [];
+      if (!bestReadyCandidate(primarySlot)) {
+        for (const mode of fallbackCandidateModes(slot, primaryMode)) {
+          const query = mode === "meme" ? speedMemeFallbackQuery(slot) : slot.query;
+          const candidates = await fetchSlotCandidates({
+            slot,
+            mode,
+            sourceUrl,
+            companyId,
+            query,
+          }).catch(() => []);
+          fallbackCandidates.push(...candidates);
+          const slotWithFallbacks = {
+            ...slot,
+            candidates: mergeCandidates(slot.candidates, [...primaryCandidates, ...fallbackCandidates]),
+          };
+          if (bestReadyCandidate(slotWithFallbacks)) {
+            break;
+          }
+        }
+      }
+      const mergedSlot = {
+        ...slot,
+        candidates: mergeCandidates(slot.candidates, [...primaryCandidates, ...fallbackCandidates]),
+      };
       return {
         slotId: slot.id,
         candidates: [...primaryCandidates, ...fallbackCandidates],
@@ -119,7 +175,10 @@ export function attachBestCandidates(slots: StudioVisualSlot[]): AttachBestResul
     const eligible = [...slot.candidates]
       .filter((candidate) => canAutoAttach(slot, candidate))
       .sort((left, right) => candidateAutoScore(slot, right) - candidateAutoScore(slot, left));
-    const best = eligible.find((candidate) => !usedUrls.has(candidate.url)) ?? bestReadyCandidate(slot);
+    const fallback = bestRenderableFallbackCandidate(slot);
+    const unusedEligible = eligible.find((candidate) => !usedUrls.has(candidate.url));
+    const unusedFallback = fallback && !usedUrls.has(fallback.url) ? fallback : undefined;
+    const best = unusedEligible ?? unusedFallback ?? bestReadyCandidate(slot) ?? fallback;
     if (!best) {
       missingCount++;
       return { ...slot, selectedCandidateId: undefined, confirmed: false };
@@ -151,6 +210,7 @@ function focusSlotAfterAttach(slots: StudioVisualSlot[]): StudioVisualSlot | nul
 export function useStudioBroll({
   script,
   sourceUrl,
+  companyId,
   onSelectionChanged,
   onSlotsPlanned,
 }: UseStudioBrollOptions) {
@@ -191,8 +251,8 @@ export function useStudioBroll({
     setCandidateMode(primaryCandidateMode(slot));
   }, []);
 
-  const planBrollSlots = useCallback(async (options: { autoAttachBest?: boolean } = {}) => {
-    const currentScript = script.trim();
+  const planBrollSlots = useCallback(async (options: { autoAttachBest?: boolean; scriptOverride?: string } = {}) => {
+    const currentScript = (options.scriptOverride ?? script).trim();
     if (!currentScript) {
       setBrollStatus({ kind: "error", message: "Add or generate a script before planning B-roll." });
       return;
@@ -212,6 +272,7 @@ export function useStudioBroll({
           script: currentScript,
           includeCandidates: true,
           sourceUrl: sourceUrl.trim(),
+          companyId,
         }),
       });
       const payload = await response.json().catch(() => ({})) as {
@@ -223,7 +284,7 @@ export function useStudioBroll({
         throw new Error(payload.error ?? `B-roll planning failed with HTTP ${response.status}.`);
       }
       const hydratedSlots = autoAttachBest
-        ? await hydrateMissingAutoAttachCandidates(payload.slots, sourceUrl.trim())
+        ? await hydrateMissingAutoAttachCandidates(payload.slots, sourceUrl.trim(), companyId)
         : payload.slots;
       const attachResult = autoAttachBest ? attachBestCandidates(hydratedSlots) : null;
       const nextSlots = attachResult?.slots ?? payload.slots;
@@ -248,7 +309,7 @@ export function useStudioBroll({
     } catch (error) {
       setBrollStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [onSelectionChanged, onSlotsPlanned, script, sourceUrl]);
+  }, [companyId, onSelectionChanged, onSlotsPlanned, script, sourceUrl]);
 
   const autoPickBestCandidates = useCallback(async () => {
     if (visualSlots.length === 0) {
@@ -263,7 +324,7 @@ export function useStudioBroll({
       return;
     }
     setBrollStatus({ kind: "loading", message: "Searching gaps and auto-attaching the best B-roll picks..." });
-    const hydratedSlots = await hydrateMissingAutoAttachCandidates(visualSlots, sourceUrl.trim());
+    const hydratedSlots = await hydrateMissingAutoAttachCandidates(visualSlots, sourceUrl.trim(), companyId);
     const { slots: nextSlots, pickedCount, missingCount } = attachBestCandidates(hydratedSlots);
 
     setVisualSlots(nextSlots);
@@ -283,7 +344,7 @@ export function useStudioBroll({
         ? `Auto-attached ${pickedCount} B-roll pick${pickedCount === 1 ? "" : "s"}; ${missingCount} line${missingCount === 1 ? "" : "s"} still need a searchable candidate.`
         : `Auto-attached the best B-roll candidate for all ${pickedCount} visual slot${pickedCount === 1 ? "" : "s"}.`,
     });
-  }, [brollPlanStale, onSelectionChanged, sourceUrl, visualSlots]);
+  }, [brollPlanStale, companyId, onSelectionChanged, sourceUrl, visualSlots]);
 
   const searchCandidatesForSlot = useCallback(
     async (slot: StudioVisualSlot | null = activeSlot, mode = candidateMode, query = candidateQuery) => {
@@ -300,6 +361,7 @@ export function useStudioBroll({
           body: JSON.stringify({
             mode,
             query: trimmedQuery,
+            companyId,
             sourceUrl: sourceUrl.trim() || slot.candidates.find((candidate) => candidate.sourceUrl)?.sourceUrl,
           }),
         });
@@ -331,7 +393,7 @@ export function useStudioBroll({
         setBrollStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
       }
     },
-    [activeSlot, candidateMode, candidateQuery, sourceUrl],
+    [activeSlot, candidateMode, candidateQuery, companyId, sourceUrl],
   );
 
   const selectCandidate = useCallback((slotId: string, candidateId: string) => {

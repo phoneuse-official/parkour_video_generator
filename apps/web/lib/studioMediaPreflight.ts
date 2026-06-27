@@ -1,7 +1,9 @@
 import "server-only";
 
+import { execFile } from "node:child_process";
 import { access, open, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { resolveGeneratedPath } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
@@ -30,10 +32,12 @@ export type StudioMediaPreflightResult = {
 
 type StudioMediaPreflightOptions = {
   validateLocalImage?: (filePath: string) => Promise<boolean | null>;
+  probeLocalVideo?: (filePath: string) => Promise<boolean | null>;
 };
 
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 const SAFE_PUBLIC_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/;
+const execFileAsync = promisify(execFile);
 
 function localAssetPath(url: string): string | null {
   if (url.startsWith("/generated/")) {
@@ -83,6 +87,26 @@ function shouldDecodeProbe(mediaType: BrollMediaType, filePath: string): boolean
   return /\.(avif|gif|jpe?g|png|webp)$/i.test(filePath);
 }
 
+async function probeLocalVideoFile(filePath: string): Promise<boolean | null> {
+  try {
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v",
+      "error",
+      "-select_streams",
+      "v:0",
+      "-show_entries",
+      "stream=codec_type,width,height",
+      "-of",
+      "default=noprint_wrappers=1",
+      filePath,
+    ], { timeout: 8000 });
+    return /codec_type=video/.test(stdout) && /width=\d+/.test(stdout) && /height=\d+/.test(stdout);
+  } catch (error) {
+    const nodeError = error as NodeJS.ErrnoException;
+    return nodeError.code === "ENOENT" ? null : false;
+  }
+}
+
 async function checkLocal(
   item: StudioMediaPreflightItem,
   filePath: string,
@@ -112,6 +136,12 @@ async function checkLocal(
       const decodeOk = await (options.validateLocalImage ?? validateLocalImageFile)(filePath);
       if (decodeOk === false) {
         return [{ ...base, severity: "error", message: "B-roll image file cannot be decoded by the local media decoder." }];
+      }
+    }
+    if (item.mediaType === "video" || item.mediaType === "gif") {
+      const probeOk = await (options.probeLocalVideo ?? probeLocalVideoFile)(filePath);
+      if (probeOk === false) {
+        return [{ ...base, severity: "error", message: `B-roll ${item.mediaType} file cannot be decoded by ffprobe.` }];
       }
     }
     return [];

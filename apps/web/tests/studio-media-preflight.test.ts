@@ -69,3 +69,27 @@ test("studio media preflight rejects image files that pass magic bytes but fail 
   assert.equal(result.issues.length, 1);
   assert.match(result.issues[0]?.message ?? "", /cannot be decoded/i);
 });
+
+test("studio media preflight rejects GIF and video files that fail media probing", async () => {
+  await mkdir(path.join(generatedDir, "broll"), { recursive: true });
+  await writeFile(
+    path.join(generatedDir, "broll", "bad.gif"),
+    Buffer.concat([Buffer.from("GIF89a"), Buffer.from("not actually an animated image")]),
+  );
+  await writeFile(path.join(generatedDir, "broll", "bad.mp4"), Buffer.from("not actually a video"));
+
+  const { preflightStudioMedia } = await import(`../lib/studioMediaPreflight.ts?probe=${Date.now()}`);
+  const result = await preflightStudioMedia([
+    { lineNumber: 5, url: "/generated/broll/bad.gif", mediaType: "gif", title: "bad gif" },
+    { lineNumber: 6, url: "/generated/broll/bad.mp4", mediaType: "video", title: "bad video" },
+  ], {
+    validateLocalImage: async () => true,
+    probeLocalVideo: async () => false,
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.checked, 2);
+  assert.equal(result.issues.length, 2);
+  assert.match(result.issues[0]?.message ?? "", /gif file cannot be decoded/i);
+  assert.match(result.issues[1]?.message ?? "", /valid video|video file cannot be decoded/i);
+});

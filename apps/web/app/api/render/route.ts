@@ -1,8 +1,11 @@
 import path from "node:path";
 import os from "node:os";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
@@ -15,6 +18,7 @@ import { openaiVisionStructuredOutput } from "@/lib/openai";
 import { repairFrameCaptionTimelines } from "@/lib/toFrameSegments";
 import {
   GENERATED_BACKGROUNDS_DIR,
+  GENERATED_BROLL_DIR,
   GENERATED_DIR,
   generatedAssetUrl,
   getGeneratedPropsPath,
@@ -24,10 +28,14 @@ import {
 } from "@/lib/generatedPaths";
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import { canReuseExistingRender } from "@/lib/renderReuse";
-import { preflightRenderMedia } from "@/lib/renderMediaPreflight";
+import {
+  preflightRenderMedia,
+  type RenderMediaPreflightIssue,
+} from "@/lib/renderMediaPreflight";
 import { OPENING_FRAME_ASSET_PARTS } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
+  type FrameBroll,
   type MainCompositionInputProps,
 } from "@/lib/types";
 import { recordCreativeUsage } from "@/lib/creativeUsageStore";
@@ -66,6 +74,136 @@ const PREFERRED_RENDER_BACKGROUND_IDS = [
   "background-022",
 ];
 const execFileAsync = promisify(execFile);
+
+function localBrollAssetPathFromUrl(url: string): string | null {
+  if (url.startsWith("/generated/")) {
+    const parts = url
+      .slice("/generated/".length)
+      .split("/")
+      .map((part) => decodeURIComponent(part))
+      .filter(Boolean);
+    return resolveGeneratedPath(parts);
+  }
+
+  const normalized = url.startsWith("/assets/")
+    ? url.slice("/assets/".length)
+    : url.startsWith("assets/")
+      ? url.slice("assets/".length)
+      : null;
+  if (!normalized) {
+    return null;
+  }
+  const parts = normalized
+    .split("/")
+    .map((part) => decodeURIComponent(part))
+    .filter(Boolean);
+  if (
+    parts.length === 0 ||
+    parts.some((part) => part === "." || part === ".." || path.isAbsolute(part))
+  ) {
+    return null;
+  }
+  const root = path.resolve(process.cwd(), "public", "assets");
+  const filePath = path.resolve(root, ...parts);
+  return filePath.startsWith(`${root}${path.sep}`) ? filePath : null;
+}
+
+async function transcodeGifBrollToMp4(broll: FrameBroll): Promise<FrameBroll> {
+  if (broll.mediaType !== "gif") {
+    return broll;
+  }
+  const source = localBrollAssetPathFromUrl(broll.url);
+  if (!source) {
+    return broll;
+  }
+  const fingerprint = createHash("sha1")
+    .update(`${broll.url}:${source}`)
+    .digest("hex")
+    .slice(0, 16);
+  const filename = `gif-broll-${fingerprint}.mp4`;
+  const output = path.join(GENERATED_BROLL_DIR, filename);
+
+  try {
+    const existing = await stat(output).catch(() => null);
+    if (!existing || existing.size <= 0) {
+      await mkdir(GENERATED_BROLL_DIR, { recursive: true });
+      const tmp = path.join(GENERATED_BROLL_DIR, `.tmp-${filename}`);
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-i",
+        source,
+        "-movflags",
+        "+faststart",
+        "-pix_fmt",
+        "yuv420p",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        tmp,
+      ], { timeout: 30_000 });
+      await stat(tmp);
+      await copyFileWithStreamFallback(tmp, output);
+    }
+    return {
+      ...broll,
+      url: generatedAssetUrl("broll", filename),
+      mediaType: "video",
+      title: broll.title ? `${broll.title} (render-safe mp4)` : "Render-safe GIF B-roll",
+    };
+  } catch (error) {
+    console.warn(
+      `[render] Failed to transcode GIF B-roll for line asset ${broll.url}; it will be skipped if preflight rejects it:`,
+      error,
+    );
+    return broll;
+  }
+}
+
+async function normalizeGifBrollForRender(
+  inputProps: MainCompositionInputProps,
+): Promise<MainCompositionInputProps> {
+  const segments = await Promise.all(inputProps.segments.map(async (segment) => {
+    const broll = segment.broll
+      ? await transcodeGifBrollToMp4(segment.broll)
+      : segment.broll;
+    const brolls = segment.brolls
+      ? await Promise.all(segment.brolls.map((item) => transcodeGifBrollToMp4(item)))
+      : segment.brolls;
+    return { ...segment, broll, brolls };
+  }));
+
+  return { ...inputProps, segments };
+}
+
+function dropFailedBrollRefs(
+  inputProps: MainCompositionInputProps,
+  issues: RenderMediaPreflightIssue[],
+): MainCompositionInputProps {
+  const brollIssues = issues.filter((issue) => issue.kind === "broll");
+  if (brollIssues.length === 0) {
+    return inputProps;
+  }
+
+  const shouldDrop = (lineNumber: number, broll: { url: string; title?: string }) =>
+    brollIssues.some((issue) =>
+      issue.lineNumber === lineNumber &&
+      (issue.url === broll.url || (issue.title && issue.title === broll.title))
+    );
+
+  return {
+    ...inputProps,
+    segments: inputProps.segments.map((segment) => {
+      const broll = segment.broll && shouldDrop(segment.lineNumber, segment.broll)
+        ? null
+        : segment.broll;
+      const brolls = segment.brolls?.filter((item) => !shouldDrop(segment.lineNumber, item));
+      return {
+        ...segment,
+        broll,
+        ...(segment.brolls ? { brolls } : {}),
+      };
+    }),
+  };
+}
 
 type RenderFrameQa = {
   qaScore: number;
@@ -112,6 +250,18 @@ function isBundlerServiceFailure(message: string): boolean {
     /module build failed/i.test(message) ||
     /service (was stopped|is no longer running)/i.test(message)
   );
+}
+
+async function remotionBundleExists(bundleUrl: string | undefined): Promise<boolean> {
+  if (!bundleUrl) {
+    return false;
+  }
+  try {
+    const info = await stat(path.join(bundleUrl, "index.html"));
+    return info.isFile() && info.size > 0;
+  } catch {
+    return false;
+  }
 }
 
 function parseRenderScope(
@@ -682,7 +832,24 @@ async function syncReferencedGeneratedAssets(
     await stat(source);
     const destination = path.join(dstGenDir, ...parts);
     await mkdir(path.dirname(destination), { recursive: true });
+    await copyFileWithStreamFallback(source, destination);
+  }
+}
+
+async function copyFileWithStreamFallback(
+  source: string,
+  destination: string,
+): Promise<void> {
+  try {
     await copyFile(source, destination);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error
+      ? String(error.code)
+      : "";
+    if (!["EPERM", "EXDEV", "EINVAL"].includes(code)) {
+      throw error;
+    }
+    await pipeline(createReadStream(source), createWriteStream(destination));
   }
 }
 
@@ -812,9 +979,11 @@ export async function POST(req: Request) {
         }
         const companyInputProps = normalizeInputPropsForCompany(rawInputProps, company);
         const backgroundSafeProps = await repairDisabledRenderBackground(companyInputProps, variantId);
-        const inputProps = normalizeBrollCaptionLayout(
+        let inputProps = normalizeBrollCaptionLayout(
           repairFrameCaptionTimelines(backgroundSafeProps),
         );
+        const renderWarnings: Array<{ code: string; message: string }> = [];
+        inputProps = await normalizeGifBrollForRender(inputProps);
         if (canReuseExistingRender({
           reuseExistingRender,
           inputPropsMtimeMs: inputPropsStats.mtimeMs,
@@ -854,7 +1023,19 @@ export async function POST(req: Request) {
           return;
         }
 
-        const mediaPreflight = await preflightRenderMedia(inputProps);
+        let mediaPreflight = await preflightRenderMedia(inputProps);
+        if (!mediaPreflight.ok) {
+          const blockingIssues = mediaPreflight.issues.filter((issue) => issue.kind !== "broll");
+          const skippedBrollIssues = mediaPreflight.issues.filter((issue) => issue.kind === "broll");
+          if (blockingIssues.length === 0 && skippedBrollIssues.length > 0) {
+            inputProps = dropFailedBrollRefs(inputProps, skippedBrollIssues);
+            renderWarnings.push({
+              code: "broll_preflight_skipped",
+              message: `Skipped ${skippedBrollIssues.length} invalid B-roll asset${skippedBrollIssues.length === 1 ? "" : "s"} instead of blocking the render.`,
+            });
+            mediaPreflight = await preflightRenderMedia(inputProps);
+          }
+        }
         if (!mediaPreflight.ok) {
           const detail = mediaPreflight.issues
             .slice(0, 4)
@@ -871,7 +1052,11 @@ export async function POST(req: Request) {
         }
 
         const bundleKey = await getRemotionBundleKey();
-        if (!g.__remotionBundleUrl || g.__remotionBundleKey !== bundleKey) {
+        if (
+          !g.__remotionBundleUrl ||
+          g.__remotionBundleKey !== bundleKey ||
+          !(await remotionBundleExists(g.__remotionBundleUrl))
+        ) {
           send("progress", { progress: 0, stage: "bundling" });
           g.__remotionBundleUrl = await bundle({
             entryPoint: ENTRY_POINT,
@@ -968,7 +1153,7 @@ export async function POST(req: Request) {
             },
           };
         }
-        const warnings: Array<{ code: string; message: string }> = [];
+        const warnings: Array<{ code: string; message: string }> = [...renderWarnings];
         if (typeof fps === "number" && fps < MIN_ACCEPTABLE_RENDER_FPS) {
           warnings.push({
             code: "render_fps_warning",

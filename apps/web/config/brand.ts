@@ -1,4 +1,4 @@
-export type CompanyId = "interviewcoder" | "cluely" | "luel" | "kled";
+export type CompanyId = "interviewcoder" | "cluely" | "levelsfyi" | "luel" | "kled";
 
 export type CompanyConfig = {
   id: CompanyId;
@@ -19,6 +19,7 @@ export type CompanyConfig = {
   scriptGuardrails?: string[];
   contentAngles: string[];
   contentFocusInstruction: string;
+  upperFunnelHookStrategy: string[];
   bridgeLines: string[];
   productSolutionLines: string[];
   productHookLine: string;
@@ -61,6 +62,11 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
     ],
     contentFocusInstruction:
       "Prefer viral tech/job-market stories, interview pressure, blanking under stress, missed edge cases, recruiter screens, live coding panic, system design confusion, or undetectable interview-assistant angles over calm product explanation.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention InterviewCoder. Prefer Interview Peter style upper-funnel hooks about interview news, hiring changes, recruiting pressure, LeetCode culture, ghost jobs, AI hiring shifts, new-grad panic, resume filters, Big Tech interview stories, or live coding failures.",
+      "Open on the source controversy or candidate pain first, then bridge to InterviewCoder late as the live-round safety net.",
+      "Do not make the first visual or first line a pure product ad, company-logo reveal, fake scandal, or 'InterviewCoder exposed' angle.",
+    ],
     bridgeLines: [
       "So InterviewCoder is what stops me from freezing in the live round",
       "So InterviewCoder helps me turn panic into an actual solution plan",
@@ -91,14 +97,14 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
       "Use code, terminal, system-design diagrams, charts, and screenshot text when the line claims technical credibility or gives a list.",
       "Keep each B-roll flash short, around 2 seconds, and anchor it to the exact phrase being spoken.",
     ],
-    discountCtaText: "Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.",
+    discountCtaText: "Try InterviewCoder before your next live coding round if you freeze when someone watches you code.",
     defaultScript: `Stewie: You can grind LeetCode all day and still lose the live round.
 Peter: Wait, I solve the problem and still get rejected?
 Stewie: Precisely. The code is only half the test. Explaining tradeoffs is where people crumble.
 Peter: Bro, my brain goes silent when the interviewer stares.
 Stewie: That is why InterviewCoder helps with approach, edge cases, and complexity while you talk.
 Peter: So it is a backup brain for the part where humans judge me?
-Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`,
+Stewie: Try InterviewCoder before your next live coding round if you freeze when someone watches you code.`,
     defaultManualPost: `Most candidates do not fail coding interviews because they know nothing.
 
 They fail because the timer starts, pressure hits, and their thoughts stop coming out in a clean order.
@@ -111,7 +117,7 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
       "Peter: So I finally get the call and forget what an array is?",
       "Stewie: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
       "Peter: So the resource gets me in, and the backup brain gets me through it?",
-      "Stewie: Exactly. Comment FREEZE below for the live-round checklist plus interviewpeter20.",
+      "Stewie: Exactly. Try InterviewCoder before your next live coding round if you freeze when someone watches you code.",
     ],
   },
   cluely: {
@@ -140,6 +146,11 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
     ],
     contentFocusInstruction:
       "Prefer live-call pressure, forgetting what to say, negotiation anxiety, interview nerves, meeting confusion, or screen-context help over calm product explanation.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention Cluely. Prefer upper-funnel hooks about meeting pressure, sales-call nerves, job-interview answers, performance reviews, client calls, negotiation moments, remote-work communication, context loss, or people freezing when everyone waits.",
+      "Open on the workplace/call situation first, then bridge to Cluely late as real-time conversation backup.",
+      "Do not make the first visual or first line a pure product ad, fake company HQ, cybersecurity hack, spyware, leak, or scandal angle.",
+    ],
     bridgeLines: [
       "So Cluely is what saves me when my brain buffers on a call",
       "So Cluely helps me answer when the meeting suddenly gets serious",
@@ -188,6 +199,101 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
       "Stewie: So I finally get the call and instantly forget my own resume.",
       "Peter: Cluely gives real-time context and prompts while the conversation happens.",
       "Stewie: The opportunity gets you in. Cluely helps you answer. Comment CALL below for the call checklist plus cluelypeter20.",
+    ],
+  },
+  levelsfyi: {
+    id: "levelsfyi",
+    name: "levels.fyi",
+    mentionAliases: ["levels.fyi", "Levels.fyi", "Levels", "levels"],
+    defaultAuthor: "levels.fyi",
+    defaultCompany: "levels.fyi",
+    defaultLinkedinUrl: "",
+    followHandle: "Interview Peter",
+    discountCode: "LEVELS",
+    assetFolder: "levelsfyi",
+    websiteUrl: "https://www.levels.fyi",
+    voiceDescription:
+      "salary-data focused, blunt, practical, compensation-aware, and job-market native",
+    productDescription:
+      "levels.fyi helps people compare tech compensation, salary bands, total compensation, leveling, offers, and company pay data so they can understand what roles are actually worth.",
+    officialFacts: [
+      "levels.fyi publishes compensation and leveling data for technology roles.",
+      "levels.fyi helps compare salary, equity, bonus, and total compensation across companies and levels.",
+      "levels.fyi is commonly used by tech workers to benchmark offers and negotiate compensation.",
+    ],
+    scriptGuardrails: [
+      "Do not invent exact salaries, company pay numbers, or offer details unless they appear in the source.",
+      "Frame levels.fyi around salary transparency, offer comparison, leveling, and negotiation.",
+      "Do not make guaranteed salary increase claims.",
+      "Avoid unrelated interview-assistant, call-assistant, or training-data marketplace language.",
+    ],
+    contentAngles: [
+      "salary transparency",
+      "tech compensation comparison",
+      "offer negotiation",
+      "leveling mismatch",
+      "total compensation breakdown",
+      "equity versus base salary",
+      "new grad salary gaps",
+      "senior engineer pay bands",
+      "FAANG compensation",
+      "job offer benchmarking",
+    ],
+    contentFocusInstruction:
+      "Prefer compensation proof, salary gaps, leveling mismatches, offer negotiation, total compensation breakdowns, and job-market pay transparency over generic career advice.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention levels.fyi. Prefer upper-funnel hooks about tech salary news, public pay data, offer shock, under-leveling, equity/base/bonus confusion, recruiter negotiation, Big Tech compensation gaps, layoff market pressure, or salary transparency.",
+      "Open on the compensation story or offer decision first, then bridge to levels.fyi late as the pay receipt before negotiation.",
+      "Do not make the first visual or first line a pure product ad, fake leaked salary scandal, fake exact salary table, or guaranteed raise claim.",
+    ],
+    bridgeLines: [
+      "So levels.fyi is where I check whether the offer is actually good",
+      "So levels.fyi shows the pay band before I get politely underpaid",
+      "So levels.fyi turns salary rumors into numbers I can compare",
+      "So levels.fyi is the receipt before the negotiation starts",
+    ],
+    productSolutionLines: [
+      "Exactly. levels.fyi helps compare total compensation across roles, companies, and levels",
+      "Exactly. levels.fyi shows salary bands so the offer does not rely on vibes",
+      "Exactly. levels.fyi helps you benchmark base, equity, bonus, and level before negotiating",
+      "Exactly. levels.fyi gives the pay context recruiters usually hope you do not have",
+    ],
+    productHookLine:
+      "levels.fyi is salary transparency for tech offers and leveling.",
+    engagementStrategy: [
+      "Open with salary gaps, offer shock, under-leveling, negotiation mistakes, or company pay comparisons.",
+      "Use proof-first framing with compensation tables, offer numbers, salary bands, levels, and company comparisons.",
+      "Make the middle explain why total compensation, level, equity, and location can change the real value of an offer.",
+      "Use the payoff pattern: the job offer sounds good, levels.fyi shows whether the numbers actually hold up.",
+      "Avoid generic motivation. Keep the viewer focused on concrete compensation decisions.",
+    ],
+    brollStrategy: [
+      "Prioritize proof B-roll: salary tables, compensation charts, offer letters with sensitive details obscured, company pages, level bands, equity/base/bonus breakdowns, and recruiter emails.",
+      "Use meme/reaction visuals for underpaid, lowball, negotiation panic, and offer shock beats.",
+      "Use AI image B-roll for clean salary-proof thumbnails only when no real proof asset exists.",
+      "Avoid fake UI with readable invented numbers. If numbers are shown, they must come from the source or be visibly generic.",
+      "Keep B-roll concrete and evidence-led, not generic office stock footage.",
+    ],
+    discountCtaText: "Comment LEVELS below. He'll DM you the offer negotiation checklist.",
+    defaultScript: `Stewie: A job offer can look amazing until you check the level.
+Peter: Wait, so the title can sound senior while the pay is doing entry-level cosplay?
+Stewie: Precisely. Base salary is only one piece. Equity, bonus, location, and level change the whole deal.
+Peter: Bro, I was about to negotiate using pure vibes.
+Stewie: levels.fyi shows compensation data so you can compare the offer before accepting it.
+Peter: So the recruiter says competitive, and I bring receipts?
+Stewie: Comment LEVELS below. He'll DM you the offer negotiation checklist.`,
+    defaultManualPost: `A tech offer is not just a title and a base salary.
+
+The real number depends on level, equity, bonus, location, and what similar people are getting paid at similar companies.
+
+levels.fyi helps benchmark compensation so candidates can compare offers with actual market context before they negotiate.`,
+    integrationExample: [
+      "Stewie: The company says the offer is competitive.",
+      "Peter: Wonderful. Competitive with what, my rent?",
+      "Stewie: Base salary is only one piece. Level, equity, bonus, and location change the real number.",
+      "Peter: So I need receipts before I negotiate.",
+      "Stewie: levels.fyi gives compensation benchmarks so the offer is not just a feeling.",
+      "Peter: Comment LEVELS below for the negotiation checklist.",
     ],
   },
   luel: {
@@ -240,6 +346,10 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
     ],
     contentFocusInstruction:
       "Prefer AI data bottlenecks, licensing risk, model training demand, rights-cleared video/audio/image datasets, creator contribution markets, and enterprise data procurement over generic AI hype.",
+    upperFunnelHookStrategy: [
+      "Hooks can open on AI data shortages, copyright fights, creator data value, or enterprise training-data bottlenecks before Luel appears as the rights-cleared data marketplace.",
+      "Do not make the opening a generic product ad or get-rich payout claim unless the source explicitly provides that angle.",
+    ],
     bridgeLines: [
       "So Luel is where companies get training data without stepping on licensing landmines",
       "So Luel turns creator uploads into rights-cleared AI datasets",
@@ -352,6 +462,10 @@ Luel helps teams source AI training data through a marketplace and collection en
     ],
     contentFocusInstruction:
       "Prefer consumer side-hustle hooks, payout reveals, phone camera-roll uploads, normal photos, activity/vacation/food content, and AI companies paying for human data over enterprise data procurement or generic AI news.",
+    upperFunnelHookStrategy: [
+      "Hooks can open on camera-roll value, normal-photo payout reveals, AI companies needing human data, or creator data ownership before Kled appears as the phone-first upload path.",
+      "Do not make the opening a generic product ad, guaranteed-income claim, or spammy side-hustle promise.",
+    ],
     bridgeLines: [
       "So Kled is where my camera roll turns into paid AI training data",
       "So Kled lets normal people upload normal photos and get paid when AI companies need them",
@@ -405,6 +519,12 @@ Kled helps people upload normal camera-roll content and get paid when AI compani
   },
 };
 
+export const VISIBLE_COMPANY_CONFIGS: CompanyConfig[] = [
+  COMPANY_CONFIGS.interviewcoder,
+  COMPANY_CONFIGS.cluely,
+  COMPANY_CONFIGS.levelsfyi,
+];
+
 function normalizeCompanyText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
@@ -421,7 +541,7 @@ export function getCompanyConfig(value: unknown): CompanyConfig | null {
 }
 
 export function companyIdErrorMessage(): string {
-  return `\`companyId\` must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
+  return `\`companyId\` must be one of: ${VISIBLE_COMPANY_CONFIGS.map((company) => company.id).join(", ")}.`;
 }
 
 export function textMentionsCompany(

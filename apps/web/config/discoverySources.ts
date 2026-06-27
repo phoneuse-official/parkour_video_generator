@@ -16,6 +16,14 @@ const DEFAULT_X_HANDLES: Record<CompanyId, string[]> = {
     "pramp",
   ],
   cluely: ["cluely", "im_roy_lee", "otter_ai", "firefliesai", "ReadAI_"],
+  levelsfyi: [
+    "Levelsfyi",
+    "levels_fyi",
+    "TeamBlind",
+    "LeetCode",
+    "FAANGPath",
+    "LayoffsTracker",
+  ],
   luel: [
     "luel_ai",
     "LuelAI",
@@ -58,6 +66,11 @@ const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
     "https://www.linkedin.com/company/fireflies-inc",
     "https://www.linkedin.com/company/fathom-video",
     "https://www.linkedin.com/company/readinc",
+  ],
+  levelsfyi: [
+    "https://www.linkedin.com/company/levels-fyi",
+    "https://www.linkedin.com/company/teamblind",
+    "https://www.linkedin.com/company/leetcode",
   ],
   luel: [
     "https://www.linkedin.com/company/luel-ai",
@@ -130,6 +143,16 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "productivity",
         "startups",
       ],
+      levelsfyi: [
+        "cscareerquestions",
+        "ExperiencedDevs",
+        "csMajors",
+        "Salary",
+        "personalfinance",
+        "recruitinghell",
+        "jobs",
+        "careerguidance",
+      ],
       luel: [
         "artificial",
         "MachineLearning",
@@ -171,6 +194,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       cluely: mergeTargets(
         DEFAULT_X_HANDLES.cluely,
         process.env.DISCOVERY_X_HANDLES_CLUELY,
+      ),
+      levelsfyi: mergeTargets(
+        DEFAULT_X_HANDLES.levelsfyi,
+        process.env.DISCOVERY_X_HANDLES_LEVELSFYI,
       ),
       luel: mergeTargets(
         DEFAULT_X_HANDLES.luel,
@@ -214,6 +241,18 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "interview nerves",
         "AI meeting assistant",
       ],
+      levelsfyi: [
+        "levels.fyi",
+        "tech salary",
+        "software engineer compensation",
+        "total compensation",
+        "offer negotiation",
+        "salary negotiation",
+        "new grad salary",
+        "senior engineer salary",
+        "FAANG compensation",
+        "underleveled offer",
+      ],
       luel: [
         "AI training data marketplace",
         "rights cleared AI training data",
@@ -249,6 +288,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       cluely: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.cluely,
         process.env.DISCOVERY_LINKEDIN_HANDLES_CLUELY,
+      ),
+      levelsfyi: mergeTargets(
+        DEFAULT_LINKEDIN_TARGET_URLS.levelsfyi,
+        process.env.DISCOVERY_LINKEDIN_HANDLES_LEVELSFYI,
       ),
       luel: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.luel,
@@ -289,6 +332,16 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "job interview AI assistant candidates 2026",
         "meeting productivity AI assistant statistics 2026",
       ],
+      levelsfyi: [
+        "levels.fyi software engineer compensation data 2026",
+        "tech salary levels.fyi compensation report 2026",
+        "software engineer total compensation salary data 2026",
+        "FAANG compensation levels salary bands 2026",
+        "new grad software engineer salary compensation 2026",
+        "senior software engineer salary total compensation 2026",
+        "tech offer negotiation salary equity bonus levels",
+        "underleveled software engineer offer compensation",
+      ],
       luel: [
         "AI training data marketplace 2026 report",
         "rights cleared AI training data licensing 2026",
@@ -327,6 +380,12 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "parkour gameplay",
       ],
       cluely: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+      levelsfyi: [
         "minecraft parkour",
         "minecraft parkour gameplay",
         "viral minecraft parkour",

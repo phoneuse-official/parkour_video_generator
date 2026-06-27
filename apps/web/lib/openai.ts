@@ -8,3 +8,4 @@ export {
   openaiText,
   openaiVisionStructuredOutput,
 } from "./_node/openaiClient";
+export type { ImageReferenceInput } from "./_node/openaiClient";

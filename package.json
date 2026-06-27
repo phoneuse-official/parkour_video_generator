@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "dev:web": "pnpm --filter @parkourforge/web dev",
+    "start:web": "node scripts/start-web.mjs",
     "build": "pnpm --filter @parkourforge/web build",
     "lint": "pnpm --filter @parkourforge/web lint",
     "typecheck": "pnpm --filter @parkourforge/web typecheck",
