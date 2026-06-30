@@ -51,6 +51,31 @@ describe("render file route", () => {
       assert.doesNotMatch(disposition, /X-Injected/);
       const filename = disposition.replace(/^attachment; filename="/, "").replace(/"$/, "");
       assert.doesNotMatch(filename, /"/);
+
+      const readyVariantId = "ready-head-video";
+      const emptyVariantId = "empty-video";
+      const readyPath = getGeneratedRenderPath("interviewcoder", readyVariantId);
+      const emptyPath = getGeneratedRenderPath("interviewcoder", emptyVariantId);
+      await writeFile(readyPath, Buffer.from("fake mp4"));
+      await writeFile(emptyPath, Buffer.alloc(0));
+      const readyResponse = await route.HEAD(
+        new Request(
+          `http://localhost/api/render/file?companyId=interviewcoder&variantId=${readyVariantId}`,
+          { method: "HEAD" },
+        ),
+      );
+      const emptyResponse = await route.HEAD(
+        new Request(
+          `http://localhost/api/render/file?companyId=interviewcoder&variantId=${emptyVariantId}`,
+          { method: "HEAD" },
+        ),
+      );
+
+      assert.equal(readyResponse.status, 200);
+      assert.equal(readyResponse.headers.get("content-type"), "video/mp4");
+      assert.equal(readyResponse.headers.get("content-length"), "8");
+      assert.equal(emptyResponse.status, 404);
+      assert.match((await emptyResponse.json() as { error?: string }).error ?? "", /empty/i);
     } finally {
       if (originalGeneratedDir === undefined) {
         delete process.env.GENERATED_DIR;

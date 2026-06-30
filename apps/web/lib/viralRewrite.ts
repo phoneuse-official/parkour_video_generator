@@ -19,10 +19,12 @@ import {
 } from "@/lib/scriptQuality";
 import { extractVariantKeyword, usedScriptKeywords } from "@/lib/keywordRegistry";
 import { buildMinecraftParkourScriptGuidance } from "@/lib/minecraftParkourScriptGuidance";
+import { formatActiveScriptModeForPrompt, formatPlaybookScriptRulesForPrompt } from "@/lib/brandPlaybooks";
 import { extractSourceDna, formatSourceDnaForPrompt, type SourceDna } from "@/lib/sourceDna";
 import { openaiStructuredOutput, openaiText } from "./openai";
 import type {
   LinkedinPost,
+  ScriptMode,
   SourceQualityResult,
   ViralRewriteAcceptedResponse,
   ViralScriptVariant,
@@ -1048,6 +1050,7 @@ function buildPrompt(
   company: CompanyConfig,
   bridgePlan?: BridgePlan,
   extraGuidance?: string,
+  scriptMode: ScriptMode = "soft_ad_short",
 ): string {
   const luelShortMode = company.id === "luel";
   const kledShortMode = company.id === "kled";
@@ -1105,6 +1108,11 @@ function buildPrompt(
       : "",
     company.scriptGuardrails?.length
       ? `Client quality guardrails: ${company.scriptGuardrails.join(" ")}`
+      : "",
+    formatPlaybookScriptRulesForPrompt(company),
+    formatActiveScriptModeForPrompt(company, scriptMode),
+    company.upperFunnelHookStrategy.length
+      ? `Upper-funnel soft-ad hook strategy: ${company.upperFunnelHookStrategy.join(" ")}`
       : "",
     company.scriptFormatExamples?.length
       ? `Client-approved ${company.name} script formats: ${company.scriptFormatExamples.join(" ")}`
@@ -1834,7 +1842,11 @@ function clientKeywordInstruction(company: CompanyConfig): string {
   return "Prefer low-friction keywords people can type instantly: FREEZE, GHOST, LEVEL, JOBS, HIRE, CASH, TIER, AGENT, TOKEN, SKILL, LOOP, BROKEN.";
 }
 
-function buildInterviewWithPeterRules(company: CompanyConfig, sourceText = ""): string {
+function buildInterviewWithPeterRules(
+  company: CompanyConfig,
+  sourceText = "",
+  scriptMode: ScriptMode = "soft_ad_short",
+): string {
   const luelShortMode = company.id === "luel";
   const kledShortMode = company.id === "kled";
   const shortClientMode = clientSevenSlotMode(company);
@@ -1856,6 +1868,10 @@ function buildInterviewWithPeterRules(company: CompanyConfig, sourceText = ""): 
     ...(company.clientAuthorizedClaims ?? []).map((claim) => `- ${claim}`),
     company.scriptGuardrails?.length ? "Client-specific guardrails:" : "",
     ...(company.scriptGuardrails ?? []).map((rule) => `- ${rule}`),
+    formatPlaybookScriptRulesForPrompt(company),
+    formatActiveScriptModeForPrompt(company, scriptMode),
+    company.upperFunnelHookStrategy.length ? "Upper-funnel soft-ad hook strategy:" : "",
+    ...company.upperFunnelHookStrategy.map((rule) => `- ${rule}`),
     company.scriptFormatExamples?.length ? "Client script format examples:" : "",
     ...(company.scriptFormatExamples ?? []).map((example) => `- ${example}`),
     "",
@@ -1981,12 +1997,14 @@ async function claudeCreativePlan(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
   sourceDna: SourceDna;
+  scriptMode: ScriptMode;
 }): Promise<ClaudeCreativePlan> {
   const luelShortMode = params.company.id === "luel";
   const kledShortMode = params.company.id === "kled";
   const sourceDnaText = formatSourceDnaForPrompt(params.sourceDna);
   const prompt = [
     "Analyze this input for a short-form Peter and Stewie video.",
+    formatActiveScriptModeForPrompt(params.company, params.scriptMode),
     buildMinecraftParkourScriptGuidance({
       companyName: params.company.name,
       sourceText: params.post.postText,
@@ -2064,11 +2082,12 @@ async function claudeHookPlan(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
   sourceDna: SourceDna;
+  scriptMode: ScriptMode;
 }): Promise<ClaudeHookPlan> {
   const luelShortMode = params.company.id === "luel";
   const kledShortMode = params.company.id === "kled";
   const prompt = [
-    buildInterviewWithPeterRules(params.company, params.post.postText),
+    buildInterviewWithPeterRules(params.company, params.post.postText, params.scriptMode),
     "Generate 3 possible Stewie opening hooks for this plan.",
     "Each hook must be 9 to 18 words and must not use banned TTS symbols.",
     "Start with the controversy itself. Do not use Peter, picture this, Picture it, Imagine this, Today, This week, or In 2026 as an opener.",
@@ -2121,12 +2140,13 @@ async function claudeDraftScripts(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
   sourceDna: SourceDna;
+  scriptMode: ScriptMode;
 }): Promise<ClaudeDraftResponse> {
   const luelShortMode = params.company.id === "luel";
   const kledShortMode = params.company.id === "kled";
   const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
-    buildInterviewWithPeterRules(params.company, params.post.postText),
+    buildInterviewWithPeterRules(params.company, params.post.postText, params.scriptMode),
     buildClaudeStyleGuide(params.examples),
     buildMinecraftParkourScriptGuidance({
       companyName: params.company.name,
@@ -2267,12 +2287,13 @@ async function punchUpClaudeVariant(params: {
   sourceQuality?: SourceQualityResult;
   usedKeywords?: string[];
   sourceDna: SourceDna;
+  scriptMode: ScriptMode;
 }): Promise<ViralScriptVariant> {
   const luelShortMode = params.company.id === "luel";
   const kledShortMode = params.company.id === "kled";
   const shortClientMode = clientSevenSlotMode(params.company);
   const prompt = [
-    buildInterviewWithPeterRules(params.company, params.post.postText),
+    buildInterviewWithPeterRules(params.company, params.post.postText, params.scriptMode),
     buildMinecraftParkourScriptGuidance({
       companyName: params.company.name,
       sourceText: params.post.postText,
@@ -2759,6 +2780,7 @@ async function rewriteWithClaudeScripts(params: {
   post: LinkedinPost;
   bridgePlan?: BridgePlan;
   sourceQuality?: SourceQualityResult;
+  scriptMode: ScriptMode;
 }): Promise<ViralRewriteAcceptedResponse> {
   const sourceDna = extractSourceDna(params.post);
   const usedKeywords = await usedScriptKeywords();
@@ -2775,6 +2797,7 @@ async function rewriteWithClaudeScripts(params: {
     sourceQuality: params.sourceQuality,
     usedKeywords,
     sourceDna,
+    scriptMode: params.scriptMode,
   });
   const drafts = await claudeDraftScripts({
     ...params,
@@ -2848,6 +2871,7 @@ async function rewriteWithClaudeScripts(params: {
         sourceQuality: params.sourceQuality,
         usedKeywords: activeUsedKeywords,
         sourceDna,
+        scriptMode: params.scriptMode,
       });
       variant = enforceVariantCta({
         variant,
@@ -2952,6 +2976,7 @@ async function rewriteWithClaudeScripts(params: {
   return {
     kind: "accepted",
     companyId: params.company.id,
+    scriptMode: params.scriptMode,
     originalPost: params.post,
     recommendedVariantId: ranked[0]?.id ?? variants[0]?.id ?? "claude-variant-1",
     variants,
@@ -2967,10 +2992,11 @@ export async function rewriteLinkedinPostToViralScripts(
   intensity: "normal" | "aggressive" = "normal",
   bridgePlan?: BridgePlan,
   sourceQuality?: SourceQualityResult,
+  scriptMode: ScriptMode = "soft_ad_short",
 ): Promise<ViralRewriteAcceptedResponse> {
   if (mode === "full" && hasInterviewScriptProvider(company)) {
     try {
-      return await rewriteWithClaudeScripts({ company, post, bridgePlan, sourceQuality });
+      return await rewriteWithClaudeScripts({ company, post, bridgePlan, sourceQuality, scriptMode });
     } catch (error) {
       console.warn(
         "[viralRewrite] Interview with Peter script pipeline failed, falling back to legacy pipeline:",
@@ -3041,6 +3067,7 @@ export async function rewriteLinkedinPostToViralScripts(
         ]
           .filter(Boolean)
           .join("\n\n"),
+        scriptMode,
       ),
       schemaName: "viral_social_rewrite",
       schema: rewriteSchema,
@@ -3144,6 +3171,7 @@ export async function rewriteLinkedinPostToViralScripts(
   return {
     kind: "accepted",
     companyId: company.id,
+    scriptMode,
     originalPost: post,
     recommendedVariantId: bestVariant?.id ?? recommendedVariantId,
     variants: rescoredVariants,

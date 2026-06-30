@@ -2,13 +2,14 @@ import {
   AbsoluteFill,
   Img,
   interpolate,
+  Loop,
   OffthreadVideo,
   spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { Gif } from "@remotion/gif";
+import { useEffect, useState } from "react";
 import type { CreativeVisualStyle, FrameBroll } from "@/lib/types";
 
 type CardBrollPayload = {
@@ -47,12 +48,87 @@ function parseCardBroll(url: string): CardBrollPayload | null {
   return null;
 }
 
-function percentToPixels(value: string, total: number, fallback: number): number {
-  const match = value.match(/^(\d+(?:\.\d+)?)%$/);
-  if (!match) {
-    return fallback;
+function brollSlotKind(broll: FrameBroll): "product" | "cta" | "proof" | "hook" | "generic" {
+  const descriptor = `${broll.url} ${broll.title ?? ""} ${broll.query ?? ""}`.toLowerCase();
+  if (/\b(cta_card|qr|start trading)\b/.test(descriptor)) {
+    return "cta";
   }
-  return Math.round((Number(match[1]) / 100) * total);
+  if (/\b(proof_source|source_receipt|receipt|article)\b/.test(descriptor)) {
+    return "proof";
+  }
+  if (/\b(hook_graphic|hook_eligible|authority)\b/.test(descriptor)) {
+    return "hook";
+  }
+  if (
+    /\b(product_bridge|trydapital|app ui|watchlist)\b/.test(descriptor) ||
+    /\/generated\/broll\/dapital-dapital_clip_/i.test(broll.url)
+  ) {
+    return "product";
+  }
+  return "generic";
+}
+
+function brollFrameConfig(kind: ReturnType<typeof brollSlotKind>): {
+  width: string;
+  height: string;
+  paddingTop: number;
+  radius: number;
+  rotate: number;
+  objectFit: "cover" | "contain";
+  background: string;
+} {
+  switch (kind) {
+    case "product":
+      return {
+        width: "88%",
+        height: "58%",
+        paddingTop: 34,
+        radius: 0,
+        rotate: 0,
+        objectFit: "contain",
+        background: "transparent",
+      };
+    case "cta":
+      return {
+        width: "82%",
+        height: "42%",
+        paddingTop: 58,
+        radius: 0,
+        rotate: 0,
+        objectFit: "contain",
+        background: "transparent",
+      };
+    case "proof":
+      return {
+        width: "72%",
+        height: "50%",
+        paddingTop: 28,
+        radius: 0,
+        rotate: 0,
+        objectFit: "contain",
+        background: "transparent",
+      };
+    case "hook":
+      return {
+        width: "92%",
+        height: "36%",
+        paddingTop: 52,
+        radius: 0,
+        rotate: 0,
+        objectFit: "cover",
+        background: "transparent",
+      };
+    default:
+      return {
+        width: "90%",
+        height: "38%",
+        paddingTop: 54,
+        radius: 0,
+        rotate: 0,
+        objectFit: "cover",
+        background: "transparent",
+      };
+  }
 }
 
 /**
@@ -65,7 +141,20 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const maxDisplayFrames = Math.round(fps * (broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.6));
+  const [mediaFailed, setMediaFailed] = useState(false);
+
+  useEffect(() => {
+    setMediaFailed(false);
+  }, [broll.url]);
+
+  const slotKind = brollSlotKind(broll);
+  const maxDisplaySec =
+    slotKind === "product" || slotKind === "cta" || slotKind === "proof"
+      ? 7.2
+      : broll.mediaType === "video" || broll.mediaType === "gif"
+        ? 5.6
+        : 5.8;
+  const maxDisplayFrames = Math.round(fps * maxDisplaySec);
   const visualEndFrame = Math.min(broll.endFrame, broll.startFrame + maxDisplayFrames);
 
   if (frame < broll.startFrame || frame >= visualEndFrame) {
@@ -73,6 +162,7 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
   }
 
   const localFrame = frame - broll.startFrame;
+  const visibleDurationFrames = Math.max(1, visualEndFrame - broll.startFrame);
   const enter = spring({
     frame: localFrame,
     fps,
@@ -96,23 +186,31 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
 
   const card = parseCardBroll(broll.url);
   const src = broll.url.startsWith("/") ? broll.url.slice(1) : broll.url;
+  const mediaSrc = /^https?:\/\//i.test(src) ? src : staticFile(src);
+  const frameConfig = brollFrameConfig(slotKind);
 
   const mediaStyle = {
     width: "100%",
     height: "100%",
-    objectFit: "contain" as const,
-    objectPosition: "center top",
+    objectFit: frameConfig.objectFit,
+    objectPosition: "center center",
     borderRadius: 0,
-  };
-  const frameConfig = {
-    width: "100%",
-    height: "62%",
-    paddingTop: 0,
-    radius: 0,
-    rotate: 0,
   };
 
   const renderMedia = () => {
+    if (mediaFailed) {
+      return (
+        <div
+          style={{
+            ...mediaStyle,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "linear-gradient(135deg, rgba(8,13,24,0.95), rgba(30,41,59,0.9))",
+          }}
+        />
+      );
+    }
     if (card) {
       const accent =
         card.kind === "source_receipt"
@@ -289,18 +387,28 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
     }
     switch (broll.mediaType) {
       case "video":
-        return <OffthreadVideo src={staticFile(src)} muted style={mediaStyle} delayRenderTimeoutInMilliseconds={120000} delayRenderRetries={2} />;
-      case "gif":
-        return (
-          <Gif
-            src={staticFile(src)}
-            width={percentToPixels(frameConfig.width, 1080, 860)}
-            height={percentToPixels(frameConfig.height, 1920, 560)}
-            fit="contain"
-          />
+        const loopDurationFrames = Math.max(
+          8,
+          Math.min(
+            visibleDurationFrames,
+            Math.round(fps * (broll.sourceDurationSec && broll.sourceDurationSec > 0 ? broll.sourceDurationSec : 1.35)),
+          ),
         );
+        return (
+          <Loop durationInFrames={loopDurationFrames}>
+            <OffthreadVideo
+              src={mediaSrc}
+              muted
+              style={mediaStyle}
+              delayRenderTimeoutInMilliseconds={120000}
+              delayRenderRetries={2}
+            />
+          </Loop>
+        );
+      case "gif":
+        return <Img src={mediaSrc} onError={() => setMediaFailed(true)} style={mediaStyle} />;
       default:
-        return <Img src={staticFile(src)} delayRenderTimeoutInMilliseconds={120000} delayRenderRetries={2} style={mediaStyle} />;
+        return <Img src={mediaSrc} onError={() => setMediaFailed(true)} style={mediaStyle} />;
     }
   };
 
@@ -311,6 +419,7 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
         alignItems: "center",
         paddingTop: frameConfig.paddingTop,
         pointerEvents: "none",
+        zIndex: 10,
       }}
     >
       <div
@@ -324,7 +433,7 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
           justifyContent: "center",
           alignItems: "center",
           overflow: "hidden",
-          background: "transparent",
+          background: frameConfig.background,
           border: "none",
           boxShadow: "none",
           padding: 0,

@@ -163,6 +163,7 @@ export type RenderedScriptMetadata = {
     gapFrames: number;
     emptyCaptionSegments: number;
   };
+  sopCompliance?: unknown;
   publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
   profileSlot?: number;
   backgroundId?: string | null;
@@ -176,6 +177,22 @@ export type RenderedScriptMetadata = {
   characterPreset?: string;
   voiceVariation?: string;
   brollStyle?: string;
+};
+
+export type SopGateAction = "pass" | "observe" | "warn" | "would_block" | "block";
+
+export type SopGateDecision = {
+  mode: string;
+  blockingEnabled: boolean;
+  action: SopGateAction;
+  status: "pass" | "needs_review" | "fail";
+  label: string;
+  reason: string;
+  productPlacementPct: number | null;
+  ctaKeyword: string | null;
+  issueCount: number;
+  topIssues: string[];
+  hardBlockCandidates: string[];
 };
 
 export type QueueEntry = {
@@ -287,6 +304,8 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
           gapFrames: number;
           emptyCaptionSegments: number;
         };
+        sopCompliance?: unknown;
+        sopGate?: SopGateDecision | null;
         publishingQueuedStatus?: "not_applicable" | "requested" | "failed";
         profileSlot?: number;
         backgroundId?: string | null;

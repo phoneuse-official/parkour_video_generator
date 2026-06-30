@@ -1,0 +1,39 @@
+video_plan:
+  brand_id: "levelsfyi"
+  target_user: "job_switcher"
+  hook_type: "scenario"
+  script_mode: "soft_ad_short"
+  content_territory: "recruiter_says_competitive"
+  script:
+    - { id: "l1", speaker: "Stewie", label: "hook", text: "When a recruiter says the offer is competitive, ask competitive with what.", source_required: false }
+    - { id: "l2", speaker: "Peter", label: "reaction", text: "Competitive with my rent would be a strong start.", source_required: false }
+    - { id: "l3", speaker: "Stewie", label: "misconception", text: "Base salary is only one piece. Level, equity, bonus, and location change the real number.", source_required: false }
+    - { id: "l4", speaker: "Peter", label: "tension", text: "So negotiating without the range is just confidence cosplay.", source_required: false }
+    - { id: "l5", speaker: "Stewie", label: "product_bridge", text: "levels.fyi helps compare compensation by company, role, and level before you respond.", source_required: false }
+    - { id: "l6", speaker: "Peter", label: "cta", text: "Comment OFFER and I will send the offer review checklist.", source_required: false }
+  product_placement:
+    first_product_line_index: 5
+    total_lines: 6
+    first_product_timeline_pct: 67
+  broll_plan:
+    density: "strong_anchor_first"
+    slots:
+      - { line_id: "l1", slot_type: "hook_graphic", asset_intent: "generated_image", source_required: false, readable_text_allowed: false, generated_text_allowed: false, anchor_phrase: "competitive", reuse_reason: "none" }
+      - { line_id: "l3", slot_type: "concept_visual", asset_intent: "source_screenshot", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "base salary", reuse_reason: "none" }
+      - { line_id: "l4", slot_type: "reaction_meme", asset_intent: "gif", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "confidence cosplay", reuse_reason: "none" }
+      - { line_id: "l5", slot_type: "product_bridge", asset_intent: "product_ui", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "levels.fyi", reuse_reason: "none" }
+      - { line_id: "l6", slot_type: "cta_card", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Comment OFFER", reuse_reason: "none" }
+  acquisition_plan:
+    discovery_scope: "all_web"
+    default_auto_use: true
+    candidates:
+      - { slot_line_id: "l1", source_origin: "generated", rights_status: "generated", publish_risk: "low", brand_safety: "pass", required_metadata: ["decode_status", "preflight_status"] }
+      - { slot_line_id: "l3", source_origin: "public_web", rights_status: "public_candidate", publish_risk: "medium", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l5", source_origin: "local", rights_status: "approved", publish_risk: "low", brand_safety: "pass", required_metadata: ["decode_status", "preflight_status"] }
+  cta:
+    keyword: "OFFER"
+    promise: "offer review checklist"
+    offer_code: ""
+  qa:
+    status: "pass"
+    issues: []

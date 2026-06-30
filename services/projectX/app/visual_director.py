@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
 import time
 import uuid
 from urllib.parse import parse_qs, urlparse
@@ -12,7 +11,6 @@ from typing import Any, Callable
 
 from .asset_ingest import PageCaptureError, RemoteAssetError, import_url_asset
 from .asset_search import AssetSearchError, search_asset_ideas
-from .comfly_client import ComflyError, chat_completion, extract_text
 from .config import (
     VISUAL_DIRECTOR_DIR,
 )
@@ -21,412 +19,40 @@ from .pexels_client import PexelsError, download_pexels_asset, search_photos, se
 from .tenor_client import TenorError, download_tenor_asset, search_gifs
 from .vectorengine_client import VectorEngineError, _encode_image_data_uri
 from .vectorengine_client import chat_completion as ve_chat_completion
-from .config import COMFLY_TEXT_MODELS, UPLOADS_DIR, VECTORENGINE_TEXT_MODEL, VECTORENGINE_TEXT_MODELS, VECTORENGINE_VISION_MODEL
+from .config import UPLOADS_DIR, VECTORENGINE_VISION_MODEL
 from .media_plan import suggest_placement
-from .product_resolver import PRODUCT_CATALOG, product_search_query, resolve_product_mention, resolve_product_root
+from .product_resolver import product_search_query, resolve_product_mention, resolve_product_root
 from .scene_intelligence import apply_product_scene_adapter, _is_range_proof_scene, _prefers_generated_data_visual, _scene_prefers_compare_capture, build_retrieval_attempts, plan_sequence, policy_for_scene, rank_candidates_for_scene, sequence_priority, select_palette, filter_strategy_by_palette
 from .page_capture import capture_page_screenshot
+from .visual_director_constants import (
+    DIRECTOR_REASONING_MODEL,
+    IMAGE_DETAIL_PAGE_HOSTS,
+    VISUAL_INTENT_HINTS,
+)
+from .visual_director_text import (
+    clean_entity_term as _clean_entity_term,
+    clean_product_candidate_term as _clean_product_candidate_term,
+    matched_brand_terms as _matched_brand_terms,
+)
+from .visual_director_reasoning import (
+    VisualDirectorError,
+    _director_reasoning_json,
+    _execution_json,
+)
+from .visual_director_quality import (
+    _candidate_host_url,
+    _candidate_text_blob,
+    _has_evidence_signal,
+    _has_product_ui_signal,
+    _heuristic_candidate_score,
+    _looks_academic_or_template_junk,
+    _looks_generic_product_context,
+    _needs_evidence_signal,
+    _required_term_hits,
+)
 
 
 log = logging.getLogger("projectX.visual_director")
-DIRECTOR_REASONING_MODEL = "gemini-3.1-pro-preview"
-
-
-class VisualDirectorError(RuntimeError):
-    pass
-
-
-_IMAGE_DETAIL_PAGE_HOSTS = {
-    "unsplash.com",
-    "pexels.com",
-    "pixabay.com",
-    "freepik.com",
-    "shutterstock.com",
-    "istockphoto.com",
-    "gettyimages.com",
-    "alamy.com",
-    "storyblocks.com",
-    "motionarray.com",
-    "iconscout.com",
-    "photos-public-domain.com",
-    "lightstock.com",
-    "pakutaso.com",
-}
-
-
-KNOWN_BRANDS = {
-    "adobe": "Adobe",
-    "amazon": "Amazon",
-    "anthropic": "Anthropic",
-    "apple": "Apple",
-    "chatgpt": "ChatGPT",
-    "claude": "Claude",
-    "cursor": "Cursor",
-    "figma": "Figma",
-    "gemini": "Gemini",
-    "github": "GitHub",
-    "google": "Google",
-    "google docs": "Google Docs",
-    "heygen": "HeyGen",
-    "notebooklm": "NotebookLM",
-    "intuit": "Intuit",
-    "interviewcoder": "InterviewCoder",
-    "levels.fyi": "Levels.fyi",
-    "linkedin": "LinkedIn",
-    "lovable": "Lovable",
-    "meta": "Meta",
-    "microsoft": "Microsoft",
-    "midjourney": "Midjourney",
-    "openai": "OpenAI",
-    "oracle": "Oracle",
-    "perplexity": "Perplexity",
-    "runway": "Runway",
-    "salesforce": "Salesforce",
-    "sap": "SAP",
-    "servicenow": "ServiceNow",
-    "shopify": "Shopify",
-    "suno": "Suno",
-    "synthesia": "Synthesia",
-    "twitter": "Twitter",
-    "youtube": "YouTube",
-}
-
-for _product in PRODUCT_CATALOG:
-    for _alias in list(_product.get("aliases") or []):
-        KNOWN_BRANDS.setdefault(str(_alias).lower(), str(_product.get("name") or _alias))
-
-VISUAL_INTENT_HINTS = {
-    "pdf": ["pdf", "document", "paper", "file preview"],
-    "document": ["document", "report", "paper", "screenshot"],
-    "slides": ["slides", "presentation", "deck"],
-    "website": ["website", "homepage", "landing page", "product page"],
-    "dashboard": ["dashboard", "ui", "interface", "app screen"],
-    "chart": ["chart", "graph", "analytics"],
-    "code": ["code editor", "terminal", "developer screen"],
-    "video": ["video player", "timeline", "clip preview"],
-    "podcast": ["podcast player", "audio waveform", "conversation card"],
-}
-
-_NON_ENTITY_TERMS = {
-    "link",
-    "comment",
-    "comment link",
-    "plain english",
-    "official company pages",
-    "official page",
-    "official pages",
-    "data explorer",
-}
-
-
-def _matched_brand_terms(*parts: str) -> list[str]:
-    blob = " ".join(str(part or "") for part in parts).lower()
-    matched: list[str] = []
-    for key, label in KNOWN_BRANDS.items():
-        normalized_key = str(key or "").lower().strip()
-        if not normalized_key:
-            continue
-        if any(ch in normalized_key for ch in ".:/"):
-            start = blob.find(normalized_key)
-            hit = start >= 0
-        else:
-            match = re.search(rf"\b{re.escape(normalized_key)}\b", blob)
-            start = match.start() if match else -1
-            hit = bool(match)
-        if hit and not re.search(
-            r"\b(don['’]?t|dont|do\s+not|never|not|no)\s+"
-            r"(?:say|use|using|choose|pick|show|recommend|mention|open|capture)?\s*$",
-            blob[max(0, start - 36) : start],
-        ):
-            matched.append(label)
-    return list(dict.fromkeys(matched))
-
-
-def _clean_entity_term(value: str) -> str:
-    text = " ".join(str(value or "").split()).strip(" ,.:;!?-")
-    if not text:
-        return ""
-    lowered = text.lower()
-    if lowered in _NON_ENTITY_TERMS:
-        return ""
-    if re.search(r"[<>/=]", text):
-        return ""
-    if len(text) > 48:
-        return ""
-    if len(text.split()) > 3 and "." not in text:
-        return ""
-    if not re.search(r"[a-z0-9]", lowered):
-        return ""
-    return text
-
-
-def _clean_product_candidate_term(value: str) -> str:
-    text = _clean_entity_term(value)
-    if not text:
-        return ""
-    filler_suffixes = {
-        "instead",
-        "official",
-        "website",
-        "homepage",
-        "home",
-        "page",
-        "product",
-        "interface",
-        "screenshot",
-        "demo",
-        "today",
-        "now",
-    }
-    parts = text.split()
-    while len(parts) > 1 and parts[-1].lower().strip(" ,.:;!?-") in filler_suffixes:
-        parts.pop()
-    return _clean_entity_term(" ".join(parts))
-
-
-def _ve_extract_text(payload: dict[str, Any]) -> str:
-    choices = payload.get("choices") or []
-    if not choices:
-        return ""
-    message = choices[0].get("message") or {}
-    return str(message.get("content") or "").strip()
-
-
-def _run_with_deadline(fn: Callable[[], Any], *, deadline_seconds: float) -> Any:
-    result: dict[str, Any] = {}
-    error: dict[str, BaseException] = {}
-
-    def _runner() -> None:
-        try:
-            result["value"] = fn()
-        except BaseException as exc:  # pragma: no cover - worker exception forwarding
-            error["exc"] = exc
-
-    worker = threading.Thread(target=_runner, daemon=True)
-    worker.start()
-    worker.join(max(0.1, float(deadline_seconds or 0)))
-    if worker.is_alive():
-        raise TimeoutError(f"Director reasoning exceeded {deadline_seconds:.1f}s deadline.")
-    if "exc" in error:
-        raise error["exc"]
-    return result.get("value")
-
-
-def _sub2api_is_disabled() -> bool:
-    return True
-
-
-def _disable_sub2api_temporarily(reason: str, *, seconds: float = 180.0) -> None:
-    return None
-
-
-def _is_sub2api_capacity_error(exc: BaseException) -> bool:
-    text = str(exc).lower()
-    return any(
-        token in text
-        for token in (
-            "no available gemini accounts",
-            "sub2api http 503",
-            "resource_exhausted",
-            "quota",
-            "rate limit",
-        )
-    )
-
-
-def _looks_like_comfly_unavailable(exc: BaseException) -> bool:
-    text = str(exc or "").lower()
-    return any(
-        token in text
-        for token in (
-            "timed out",
-            "timeout",
-            "request failed",
-            "connection reset",
-            "connection aborted",
-            "temporarily",
-            "http 500",
-            "http 502",
-            "http 503",
-            "http 504",
-        )
-    )
-
-
-def _director_reasoning_json(
-    *,
-    messages: list[dict[str, str]],
-    temperature: float,
-    request_timeout: int,
-    deadline_seconds: float,
-    retries: int = 1,
-    model: str = DIRECTOR_REASONING_MODEL,
-    log_label: str = "director_reasoning",
-) -> dict[str, Any]:
-    last_exc: BaseException | None = None
-    comfly_unavailable = False
-    comfly_chain: list[str] = []
-    for candidate_model in [model] + list(COMFLY_TEXT_MODELS or ()):
-        cleaned = str(candidate_model or "").strip()
-        if cleaned and cleaned not in comfly_chain:
-            comfly_chain.append(cleaned)
-    for candidate_model in comfly_chain:
-        for attempt_index in range(max(1, retries + 1)):
-            try:
-                payload = _run_with_deadline(
-                    lambda: chat_completion(
-                        model=candidate_model,
-                        messages=messages,
-                        temperature=temperature,
-                        timeout=request_timeout,
-                    ),
-                    deadline_seconds=deadline_seconds,
-                )
-                return json.loads(_extract_json_object(extract_text(payload)))
-            except (TimeoutError, ComflyError, json.JSONDecodeError, ValueError, TypeError) as exc:
-                last_exc = exc
-                log.warning(
-                    "%s comfly model %s attempt %d/%d failed: %s",
-                    log_label,
-                    candidate_model,
-                    attempt_index + 1,
-                    max(1, retries + 1),
-                    exc,
-                )
-                if _looks_like_comfly_unavailable(exc):
-                    comfly_unavailable = True
-                    break
-        if comfly_unavailable:
-            break
-    vector_chain: list[str] = []
-    for candidate_model in list(VECTORENGINE_TEXT_MODELS or ()) + [VECTORENGINE_TEXT_MODEL, model]:
-        cleaned = str(candidate_model or "").strip()
-        if cleaned and cleaned not in vector_chain:
-            vector_chain.append(cleaned)
-    if comfly_unavailable or last_exc:
-        for vector_model in vector_chain:
-            try:
-                payload = _run_with_deadline(
-                    lambda: ve_chat_completion(
-                        model=vector_model,
-                        messages=messages,
-                        temperature=temperature,
-                        timeout=request_timeout,
-                    ),
-                    deadline_seconds=deadline_seconds,
-                )
-                return json.loads(_extract_json_object(extract_text(payload)))
-            except (TimeoutError, VectorEngineError, json.JSONDecodeError, ValueError, TypeError) as exc:
-                last_exc = exc
-                log.warning("%s vectorengine model %s failed: %s", log_label, vector_model, exc)
-    raise VisualDirectorError(str(last_exc or "Director reasoning failed."))
-
-
-def _execution_json(
-    *,
-    messages: list[dict[str, str]],
-    timeout: int = 20,
-    deadline_seconds: float = 24,
-    retries: int = 0,
-    log_label: str = "execution_reasoning",
-) -> dict[str, Any]:
-    last_exc: BaseException | None = None
-    comfly_unavailable = False
-    comfly_chain: list[str] = []
-    for candidate_model in [DIRECTOR_REASONING_MODEL] + list(COMFLY_TEXT_MODELS or ()):
-        cleaned = str(candidate_model or "").strip()
-        if cleaned and cleaned not in comfly_chain:
-            comfly_chain.append(cleaned)
-    for candidate_model in comfly_chain:
-        for attempt_index in range(max(1, retries + 1)):
-            try:
-                payload = _run_with_deadline(
-                    lambda: chat_completion(
-                        model=candidate_model,
-                        messages=messages,
-                        temperature=0,
-                        timeout=timeout,
-                    ),
-                    deadline_seconds=deadline_seconds,
-                )
-                return json.loads(_extract_json_object(extract_text(payload)))
-            except (TimeoutError, ComflyError, json.JSONDecodeError, ValueError, TypeError) as exc:
-                last_exc = exc
-                log.warning(
-                    "%s comfly model %s attempt %d/%d failed: %s",
-                    log_label,
-                    candidate_model,
-                    attempt_index + 1,
-                    max(1, retries + 1),
-                    exc,
-                )
-                if _looks_like_comfly_unavailable(exc):
-                    comfly_unavailable = True
-                    break
-        if comfly_unavailable:
-            break
-    vector_chain: list[str] = []
-    for candidate_model in list(VECTORENGINE_TEXT_MODELS or ()) + [VECTORENGINE_TEXT_MODEL, DIRECTOR_REASONING_MODEL]:
-        cleaned = str(candidate_model or "").strip()
-        if cleaned and cleaned not in vector_chain:
-            vector_chain.append(cleaned)
-    if comfly_unavailable or last_exc:
-        for vector_model in vector_chain:
-            try:
-                payload = _run_with_deadline(
-                    lambda: ve_chat_completion(
-                        model=vector_model,
-                        messages=messages,
-                        temperature=0,
-                        timeout=timeout,
-                    ),
-                    deadline_seconds=deadline_seconds,
-                )
-                return json.loads(_extract_json_object(extract_text(payload)))
-            except (TimeoutError, VectorEngineError, json.JSONDecodeError, ValueError, TypeError) as exc:
-                last_exc = exc
-                log.warning("%s vectorengine model %s failed: %s", log_label, vector_model, exc)
-    raise VisualDirectorError(str(last_exc or "Execution reasoning failed."))
-
-
-def _extract_sub2api_text(payload: dict[str, Any]) -> str:
-    candidates = payload.get("candidates") or []
-    if not candidates:
-        return ""
-    content = (candidates[0] or {}).get("content") or {}
-    for part in list(content.get("parts") or []):
-        text = str((part or {}).get("text") or "").strip()
-        if text:
-            return text
-    return ""
-
-
-def _messages_to_sub2api_contents(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    parts: list[dict[str, str]] = []
-    for message in messages:
-        role = str(message.get("role") or "user").upper()
-        content = message.get("content")
-        if isinstance(content, list):
-            text_chunks: list[str] = []
-            for item in content:
-                if isinstance(item, dict) and item.get("type") == "text":
-                    text_chunks.append(str(item.get("text") or ""))
-            text = "\n".join(chunk for chunk in text_chunks if chunk).strip()
-        else:
-            text = str(content or "").strip()
-        if text:
-            parts.append({"text": f"[{role}]\n{text}"})
-    return [{"role": "user", "parts": parts or [{"text": ""}]}]
-
-
-def _sub2api_chat_completion(
-    *,
-    model: str,
-    messages: list[dict[str, Any]],
-    temperature: float,
-    timeout: float,
-) -> dict[str, Any]:
-    raise VectorEngineError("Sub2API/local Gemini path is temporarily disabled.")
 
 
 def _quoted_terms(*parts: str) -> list[str]:
@@ -490,7 +116,7 @@ def _scene_mentions_product(scene: dict[str, Any], product_root: str) -> bool:
 def _looks_like_image_detail_page(value: str) -> bool:
     blob = str(value or "").lower()
     host = _source_host(blob)
-    if host in _IMAGE_DETAIL_PAGE_HOSTS:
+    if host in IMAGE_DETAIL_PAGE_HOSTS:
         return True
     return any(
         token in blob
@@ -2565,39 +2191,6 @@ def _materialize_candidate_asset(picked_metadata: dict[str, Any], *, import_mode
         device="desktop",
         force_browser=force_browser,
     )
-
-
-def _extract_json_object(raw: str) -> str:
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.strip("`")
-        if text.lower().startswith("json"):
-            text = text[4:].strip()
-    start = text.find("{")
-    if start == -1:
-        return text
-    depth = 0
-    in_string = False
-    escaped = False
-    for index in range(start, len(text)):
-        char = text[index]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
-            in_string = True
-        elif char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return text[start : index + 1]
-    return text[start:]
 
 
 def _scene_blob(scene: dict[str, Any], index: int) -> str:
@@ -5291,142 +4884,6 @@ Return strict JSON only:
     return 0, "Vision scoring failed."
 
 
-def _tokenize_relevance_text(*parts: str) -> set[str]:
-    tokens = set()
-    for part in parts:
-        for token in re.findall(r"[a-z0-9.+-]{3,}", str(part or "").lower()):
-            if token not in {"with", "from", "that", "this", "they", "them", "their", "about"}:
-                tokens.add(token)
-    return tokens
-
-
-def _heuristic_candidate_score(scene: dict[str, Any], directive: dict[str, Any], candidate: dict[str, Any]) -> tuple[int, str]:
-    line = str(scene.get("line") or "")
-    visual = str(scene.get("visual") or "")
-    purpose = str(scene.get("purpose") or "")
-    candidate_title = str(candidate.get("title") or "")
-    candidate_rationale = str(candidate.get("rationale") or "")
-    candidate_url = str(candidate.get("url") or "")
-    candidate_blob = " ".join([candidate_title, candidate_rationale, candidate_url]).lower()
-    query = str(directive.get("query") or "")
-
-    score = 0
-    reasons: list[str] = []
-    required_terms = [str(item).lower() for item in (directive.get("requiredTerms") or []) if str(item).strip()]
-    excluded_terms = [str(item).lower() for item in (directive.get("excludedTerms") or []) if str(item).strip()]
-    must_have = [str(item).lower() for item in (directive.get("mustHaveElements") or []) if str(item).strip()]
-    must_not = [str(item).lower() for item in (directive.get("mustNotHaveElements") or []) if str(item).strip()]
-    target_visual = str(directive.get("targetVisual") or directive.get("visualIntent") or "").lower()
-    visual_form = str(directive.get("visualForm") or "").lower()
-    intent_subtype = str(directive.get("intentSubtype") or "").lower()
-
-    if any(term and term in candidate_blob for term in required_terms):
-        score += 6
-        reasons.append("matched required entity")
-    candidate_tokens = _tokenize_relevance_text(candidate_title, candidate_rationale, candidate_url)
-    if any(term and term in candidate_blob for term in excluded_terms):
-        score -= 8
-        reasons.append("contains excluded entity")
-    must_have_hits = [term for term in must_have if term and term in candidate_blob]
-    if must_have_hits:
-        score += min(8, len(must_have_hits) * 2)
-        reasons.append("matched execution cues: " + ", ".join(must_have_hits[:3]))
-    elif must_have:
-        score -= min(6, len(must_have))
-        reasons.append("missing execution cues")
-    if any(term and term in candidate_blob for term in must_not):
-        score -= 10
-        reasons.append("contains forbidden execution cues")
-    if target_visual:
-        target_tokens = _tokenize_relevance_text(target_visual)
-        target_overlap = sorted(target_tokens & candidate_tokens)
-        if target_overlap:
-            score += min(6, len(target_overlap))
-            reasons.append("target visual overlap: " + ", ".join(target_overlap[:3]))
-    scene_tokens = _tokenize_relevance_text(line, visual, purpose, query)
-    overlap = sorted(scene_tokens & candidate_tokens)
-    if overlap:
-        score += min(5, len(overlap))
-        reasons.append("shared terms: " + ", ".join(overlap[:3]))
-
-    source_type = str(candidate.get("source_type") or "").lower()
-    asset_type = str(candidate.get("asset_type") or "").lower()
-    scene_type = str(directive.get("sceneType") or "").lower()
-    preferred_strategies = {str(item or "").lower() for item in list(directive.get("preferredStrategies") or []) if str(item or "").strip()}
-    avoid_strategies = {str(item or "").lower() for item in list(directive.get("avoidStrategies") or []) if str(item or "").strip()}
-    if source_type in {"brand", "documentation"}:
-        score += 2
-        reasons.append("credible source")
-    if asset_type in {"screenshot", "image", "photo"}:
-        score += 1
-    if asset_type == "video":
-        score -= 1
-    if candidate_url.lower().endswith(".svg"):
-        score -= 4
-        reasons.append("svg asset")
-
-    candidate_strategy_hint = ""
-    if source_type == "gif" or asset_type == "gif" or "tenor.com" in candidate_url or "giphy.com" in candidate_url:
-        candidate_strategy_hint = "gif_search"
-    elif asset_type == "video":
-        candidate_strategy_hint = "pexels_video"
-    elif source_type in {"webpage", "documentation", "screenshot"}:
-        candidate_strategy_hint = "webpage_capture"
-    elif source_type in {"brand", "image"}:
-        candidate_strategy_hint = "brave_image_search"
-    if candidate_strategy_hint in preferred_strategies:
-        score += 4
-        reasons.append(f"preferred for hook zone: {candidate_strategy_hint}")
-    if candidate_strategy_hint in avoid_strategies:
-        score -= 5
-        reasons.append(f"deprioritized for hook zone: {candidate_strategy_hint}")
-
-    has_ui_signal = _has_product_ui_signal(candidate_blob)
-    if scene_type in {"product_demo", "cta"}:
-        if has_ui_signal:
-            score += 6
-            reasons.append("product ui signal")
-        if _looks_generic_product_context(candidate_blob) and not has_ui_signal:
-            score -= 10
-            reasons.append("generic office context")
-    if scene_type in {"proof", "product_demo", "cta", "brand_compare", "brand_focus"} and _looks_academic_or_template_junk(candidate_blob):
-        score -= 14
-        reasons.append("academic/template junk")
-    if intent_subtype == "builder_workflow" and any(token in candidate_blob for token in ("landing page", "pricing", "homepage", "hero section")):
-        score -= 10
-        reasons.append("builder workflow drifted to marketing page")
-    if intent_subtype == "scale_visual_proof" and source_type in {"webpage", "documentation", "screenshot"}:
-        score -= 8
-        reasons.append("scale proof drifted to webpage")
-    if intent_subtype == "mechanism_explainer" and source_type in {"webpage", "documentation", "screenshot"}:
-        score -= 8
-        reasons.append("mechanism explainer drifted to webpage")
-    if visual_form == "developer_workflow" and not any(token in candidate_blob for token in ("developer", "coding", "code", "terminal", "editor", "screen")):
-        score -= 6
-        reasons.append("missing developer workflow cues")
-
-    return score, "; ".join(reasons) or "Heuristic default."
-
-
-def _candidate_text_blob(candidate: dict[str, Any]) -> str:
-    return " ".join(
-        [
-            str(candidate.get("title") or ""),
-            str(candidate.get("rationale") or ""),
-            str(candidate.get("url") or ""),
-            str(candidate.get("page_url") or ""),
-            str(candidate.get("sourceUrl") or ""),
-        ]
-    ).lower()
-
-
-def _candidate_host_url(candidate: dict[str, Any]) -> str:
-    source_url = str(candidate.get("sourceUrl") or "").strip()
-    if source_url.startswith(("http://", "https://")):
-        return source_url
-    return str(candidate.get("url") or "").strip()
-
-
 def _expected_product_host(directive: dict[str, Any], scene: dict[str, Any]) -> str:
     blob = " ".join(
         [
@@ -5444,71 +4901,6 @@ def _expected_product_host(directive: dict[str, Any], scene: dict[str, Any]) -> 
         if host:
             return host
     return ""
-
-
-def _required_term_hits(candidate: dict[str, Any], required_terms: list[str]) -> tuple[int, int]:
-    if not required_terms:
-        return 0, 0
-    blob = _candidate_text_blob(candidate)
-    matched = 0
-    for term in required_terms:
-        normalized = str(term or "").strip().lower()
-        if normalized and normalized in blob:
-            matched += 1
-    return matched, len(required_terms)
-
-
-def _needs_evidence_signal(directive: dict[str, Any], scene: dict[str, Any]) -> bool:
-    """Check if scene requires quantitative/evidence-based content."""
-    blob = " ".join(
-        [
-            str(directive.get("query") or ""),
-            str(directive.get("acceptance") or ""),
-            str(scene.get("line") or ""),
-            str(scene.get("visual") or ""),
-            str(scene.get("purpose") or ""),
-        ]
-    ).lower()
-    return bool(
-        "$" in blob
-        or re.search(r"\b\d+(?:\.\d+)?[kKmMbB%]\b", blob)
-        or re.search(r"\b(chart|graph|ranking|report|data|statistics|comparison|versus)\b", blob)
-    )
-
-
-def _has_evidence_signal(candidate: dict[str, Any]) -> bool:
-    """Check if candidate contains quantitative/evidence content."""
-    blob = _candidate_text_blob(candidate)
-    return bool(
-        "$" in blob
-        or re.search(r"\b\d+(?:\.\d+)?[kKmMbB%]\b", blob)
-        or re.search(r"\b(chart|graph|ranking|report|data|statistics|table|dashboard)\b", blob)
-    )
-
-
-def _has_product_ui_signal(value: str) -> bool:
-    blob = str(value or "").lower()
-    return any(
-        token in blob
-        for token in (
-            "dashboard",
-            "pricing",
-            "interface",
-            "ui",
-            "screen",
-            "screenshot",
-            "platform",
-            "product page",
-            "homepage",
-            "app",
-            "workspace",
-            "console",
-            "analytics",
-            "usage",
-            "api",
-            "tokens",
-        )
-    )
 
 
 def _official_capture_fallback_candidate_gate(candidate: dict[str, Any], candidate_blob: str) -> tuple[bool, str]:
@@ -5530,51 +4922,6 @@ def _official_capture_fallback_candidate_gate(candidate: dict[str, Any], candida
     if not _has_product_ui_signal(candidate_blob):
         return False, "Rejected official-capture fallback that does not look like product UI."
     return True, ""
-
-
-def _looks_generic_product_context(value: str) -> bool:
-    blob = str(value or "").lower()
-    return any(
-        token in blob
-        for token in (
-            "office",
-            "meeting",
-            "teamwork",
-            "coworker",
-            "coworking",
-            "conference room",
-            "business people",
-            "startup team",
-            "laptop on desk",
-            "workspace photo",
-            "collaboration",
-            "brainstorming",
-            "corporate",
-            "generic",
-            "stock photo",
-            "stock image",
-            "person working",
-        )
-    )
-
-
-def _looks_academic_or_template_junk(value: str) -> bool:
-    blob = str(value or "").lower()
-    return any(
-        token in blob
-        for token in (
-            "worksheet",
-            "teacher",
-            "classroom",
-            "mystery picture",
-            "lesson plan",
-            "printable",
-            "math activity",
-            "tes resources",
-            "twinkl",
-            "teachers pay teachers",
-        )
-    )
 
 
 def _passes_candidate_quality_gate(
@@ -5636,7 +4983,7 @@ def _passes_candidate_quality_gate(
     official_product_host_for_gate = _source_host(str(directive.get("officialProductRoot") or ""))
     if strategy in {"webpage_capture", "webpage_clip"} and not _web_asset_allowed_for_scene(scene, directive, topic=""):
         return False, "Rejected webpage capture for a scene contract that does not allow web assets."
-    if actual_host_for_gate in _IMAGE_DETAIL_PAGE_HOSTS and scene_type not in {"cta", "product_demo", "proof", "brand_compare", "brand_focus"}:
+    if actual_host_for_gate in IMAGE_DETAIL_PAGE_HOSTS and scene_type not in {"cta", "product_demo", "proof", "brand_compare", "brand_focus"}:
         return False, "Rejected image-detail page for a semantic scene; use the image itself or a generated visual instead."
     if (
         scene_type in {"concept", "reaction", "transition"}
@@ -5644,7 +4991,7 @@ def _passes_candidate_quality_gate(
         and _looks_like_image_detail_page(candidate_blob)
     ):
         return False, "Rejected stock-photo detail page returned by image search; import the image itself or generate the visual."
-    if strategy == "webpage_clip" and actual_host_for_gate in _IMAGE_DETAIL_PAGE_HOSTS:
+    if strategy == "webpage_clip" and actual_host_for_gate in IMAGE_DETAIL_PAGE_HOSTS:
         return False, "Rejected image-site detail page as webpage clip; import the media or generate a visual instead."
     if strategy == "webpage_capture" and scene_type in {"concept", "reaction", "transition"} and not directive_query.startswith(("http://", "https://")):
         return False, "Rejected webpage capture for a semantic scene; use direct media or a generated visual instead."
@@ -6313,7 +5660,7 @@ def _should_force_browser_capture(
     host = _source_host(url)
     if re.search(r"\.(png|jpe?g|webp|gif)(\?|$)", url):
         return False
-    if host in _IMAGE_DETAIL_PAGE_HOSTS:
+    if host in IMAGE_DETAIL_PAGE_HOSTS:
         return False
     if source_type in {"webpage", "documentation", "screenshot"}:
         return True

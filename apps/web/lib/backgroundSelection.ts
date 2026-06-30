@@ -1,5 +1,8 @@
 import "server-only";
 
+import { existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+
 import { BACKGROUND_VIDEOS, type BackgroundVideo } from "@/config/backgroundVideos";
 import type { CompanyId } from "@/config/brand";
 import {
@@ -14,6 +17,51 @@ import type {
 } from "@/lib/types";
 
 const BACKGROUND_SAFETY_MARGIN_SEC = 1;
+const LOCAL_BACKGROUND_CLIP_SEC = 5;
+const BLOCKED_LOCAL_BACKGROUND_IDS = new Set([
+  // Black/dim end slate in the local parkour pool; surfaced in Dapital frame QA.
+  "background-210-006",
+]);
+const LOCAL_BACKGROUND_DIR =
+  process.env.PARKOUR_BACKGROUNDS_DIR?.trim() ||
+  "/Users/abdullaababakre/Desktop/backgrounds";
+
+function localBackgroundVideos(): BackgroundVideo[] {
+  if (process.env.DISABLE_LOCAL_DESKTOP_BACKGROUNDS === "1" || !existsSync(LOCAL_BACKGROUND_DIR)) {
+    return [];
+  }
+  try {
+    return readdirSync(LOCAL_BACKGROUND_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .filter((name) => /\.(mp4|mov|m4v)$/i.test(name) && !name.startsWith("._"))
+      .sort()
+      .filter((name) => !BLOCKED_LOCAL_BACKGROUND_IDS.has(name.replace(/\.(mp4|mov|m4v)$/i, "")))
+      .map((name) => {
+        const id = name.replace(/\.(mp4|mov|m4v)$/i, "");
+        const durationSec = LOCAL_BACKGROUND_CLIP_SEC;
+        return {
+          id,
+          path: path.join(LOCAL_BACKGROUND_DIR, name),
+          durationSec,
+          usableStartSec: 0,
+          usableEndSec: durationSec,
+          tags: ["local_desktop_background", "minecraft_parkour"],
+        };
+      });
+  } catch (error) {
+    console.warn(
+      `[backgroundSelection] Failed to read local backgrounds from ${LOCAL_BACKGROUND_DIR}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+    return [];
+  }
+}
+
+function backgroundPool(): BackgroundVideo[] {
+  const local = localBackgroundVideos();
+  return local.length > 0 ? local : BACKGROUND_VIDEOS;
+}
 
 function randomItem<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)];
@@ -141,7 +189,8 @@ export function selectRandomBackgroundVideo(params: {
   profileSlot?: number;
   recentUsage?: CreativeUsageRecord[];
 }): SelectedBackgroundVideo | null {
-  if (BACKGROUND_VIDEOS.length === 0) {
+  const allBackgrounds = backgroundPool();
+  if (allBackgrounds.length === 0) {
     return null;
   }
 
@@ -149,7 +198,7 @@ export function selectRandomBackgroundVideo(params: {
   const requiredSec =
     compositionDurationFrames / params.fps + BACKGROUND_SAFETY_MARGIN_SEC;
 
-  const companyBackgrounds = BACKGROUND_VIDEOS.filter((background) => {
+  const companyBackgrounds = allBackgrounds.filter((background) => {
     if (!background.companies) {
       return true;
     }
@@ -206,7 +255,7 @@ export function selectRandomBackgroundVideo(params: {
   const clipDurationSec = clips.reduce((sum, clip) => sum + clip.durationSec, 0);
 
   console.info(
-    `Background combo pick: ${clips.length} clips total=${clipDurationSec.toFixed(1)}s penalty=${penalty} eligible=${eligibleBackgrounds.length}/${BACKGROUND_VIDEOS.length} company=${params.companyId}`,
+    `Background combo pick: ${clips.length} clips total=${clipDurationSec.toFixed(1)}s penalty=${penalty} eligible=${eligibleBackgrounds.length}/${allBackgrounds.length} company=${params.companyId}`,
   );
 
   return toSelectedBackgroundVideo(clips);
@@ -217,7 +266,8 @@ export function selectStandardBackgroundVideo(params: {
   fps: number;
   segments: FrameSegment[];
 }): SelectedBackgroundVideo | null {
-  if (BACKGROUND_VIDEOS.length === 0) {
+  const allBackgrounds = backgroundPool();
+  if (allBackgrounds.length === 0) {
     return null;
   }
 
@@ -225,7 +275,7 @@ export function selectStandardBackgroundVideo(params: {
   const requiredSec =
     compositionDurationFrames / params.fps + BACKGROUND_SAFETY_MARGIN_SEC;
 
-  const eligibleBackgrounds = BACKGROUND_VIDEOS
+  const eligibleBackgrounds = allBackgrounds
     .filter((background) => {
       if (!background.companies) {
         return true;
@@ -250,7 +300,7 @@ export function selectStandardBackgroundVideo(params: {
   const clipDurationSec = clips.reduce((sum, clip) => sum + clip.durationSec, 0);
 
   console.info(
-    `Standard background combo pick: ${clips.length} clips total=${clipDurationSec.toFixed(1)}s eligible=${eligibleBackgrounds.length}/${BACKGROUND_VIDEOS.length} company=${params.companyId}`,
+    `Standard background combo pick: ${clips.length} clips total=${clipDurationSec.toFixed(1)}s eligible=${eligibleBackgrounds.length}/${allBackgrounds.length} company=${params.companyId}`,
   );
 
   return toSelectedBackgroundVideo(clips);

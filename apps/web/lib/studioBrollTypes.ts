@@ -1,8 +1,9 @@
-import type { BrollMediaType, BrollSource } from "@/lib/types";
+import type { BrollMediaType, BrollSource, ScriptMode } from "@/lib/types";
 
 export type StudioBrollCandidateType =
   | "proof"
   | "meme"
+  | "hook_graphic"
   | "ai_image"
   | "ai_video"
   | "web_screenshot"
@@ -31,6 +32,7 @@ export type StudioBrollCandidate = {
 export type StudioVisualSlot = {
   id: string;
   lineNumber: number;
+  scriptMode?: ScriptMode;
   speaker: string;
   scriptText: string;
   intent: string;

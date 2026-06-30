@@ -35,6 +35,8 @@ Fill `.env.local` with the API keys required for the workflows you want to run. 
 
 Install local-only secrets from the secrets bundle only on the operator machine. Do not commit those files.
 
+This machine keeps large generated/runtime directories on the always-connected SSD at `/Volumes/Mac SSD/parkour_video_generator_external/`. The repo paths are symlinks; see `docs/SECRETS_AND_ASSETS.md` before moving or replacing them.
+
 Add local background MP4s here:
 
 ```text

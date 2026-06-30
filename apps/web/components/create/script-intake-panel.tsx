@@ -1,14 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Link2, Search } from "lucide-react";
 import {
-  STUDIO_HANDOFF_STORAGE_KEY,
   trimStudioHandoffText,
+  writeStudioHandoff,
   type StudioHandoff,
 } from "@/lib/studioHandoff";
 import type { ProjectSourceKind } from "@/lib/projects/types";
+import type { ScriptMode } from "@/lib/types";
+import { STUDIO_SCRIPT_MODE_OPTIONS } from "@/components/studio/types";
 
 export type ScriptSeedType = "idea" | "script" | "url";
 
@@ -65,7 +67,14 @@ export function ScriptIntakePanel({
   const router = useRouter();
   const [seedType, setSeedType] = useState<ScriptSeedType>(initialSeedType);
   const [seedValue, setSeedValue] = useState(initialSeedValue);
+  const [scriptMode, setScriptMode] = useState<ScriptMode>("soft_ad_short");
   const [handoffError, setHandoffError] = useState("");
+
+  useEffect(() => {
+    setSeedType(initialSeedType);
+    setSeedValue(initialSeedValue);
+    setHandoffError("");
+  }, [initialSeedType, initialSeedValue]);
 
   const activeSeed = seedOptions.find((option) => option.id === seedType) ?? seedOptions[0];
   const activeCopy = seedCopy[seedType];
@@ -74,6 +83,9 @@ export function ScriptIntakePanel({
     [activeCopy.title, seedValue],
   );
   const canSendToStudio = seedValue.trim().length > 0;
+  const sendDisabledReason = canSendToStudio
+    ? null
+    : `Paste a ${activeCopy.inputLabel.toLowerCase()} to start.`;
 
   const sendToStudio = () => {
     const text = trimStudioHandoffText(seedValue);
@@ -87,12 +99,14 @@ export function ScriptIntakePanel({
       sourceKind: activeSeed.sourceKind,
       title: handoffTitle,
       text,
+      scriptMode,
       url: seedType === "url" ? text : undefined,
       autoBuild: true,
       createdAt: Date.now(),
     };
 
-    window.sessionStorage.setItem(STUDIO_HANDOFF_STORAGE_KEY, JSON.stringify(handoff));
+    writeStudioHandoff(window.sessionStorage, handoff);
+    writeStudioHandoff(window.localStorage, handoff);
     router.push("/studio?from=create");
   };
 
@@ -174,6 +188,29 @@ export function ScriptIntakePanel({
       <div className="mt-5 border-t border-border pt-4">
         <h3 className="text-sm font-semibold">2. Video options</h3>
         <div className="mt-3 grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label
+              htmlFor="create-script-mode"
+              className="mb-2 block text-sm font-semibold text-foreground"
+            >
+              Script mode
+            </label>
+            <select
+              id="create-script-mode"
+              className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-blue-500"
+              value={scriptMode}
+              onChange={(event) => setScriptMode(event.target.value as ScriptMode)}
+            >
+              {STUDIO_SCRIPT_MODE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-muted-foreground">
+              {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail}
+            </p>
+          </div>
           <div>
             <span className="font-medium text-foreground">Format:</span>{" "}
             9:16 Minecraft parkour short
@@ -197,6 +234,7 @@ export function ScriptIntakePanel({
         <button
           type="button"
           disabled={!canSendToStudio}
+          title={sendDisabledReason ?? undefined}
           onClick={sendToStudio}
           className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
         >
@@ -206,7 +244,7 @@ export function ScriptIntakePanel({
         <span className="text-sm text-muted-foreground">
           {canSendToStudio
             ? "Studio will build the two cuts from this source."
-            : `Paste a ${activeCopy.inputLabel.toLowerCase()} to start.`}
+            : sendDisabledReason}
         </span>
       </div>
       {handoffError && (

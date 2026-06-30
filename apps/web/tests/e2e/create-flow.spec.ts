@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("create page consolidates creation into script and remix tabs", async ({ page }) => {
   await page.goto("/create");
-  await expect(page.getByRole("tab", { name: /^Source video$/i })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Remix$/i })).toBeVisible();
   await expect(page.getByRole("tab", { name: /^Script or URL$/i })).toBeVisible();
   await page.getByRole("tab", { name: /^Script or URL$/i }).click();
   await expect(page.getByText("Required input type")).toBeVisible();
@@ -13,19 +13,43 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByRole("radio", { name: /From URL/i })).toBeVisible();
   await expect(page.getByRole("radio", { name: /Idea/i })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /URL/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Send to Studio/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Send to Studio/i })).toHaveAttribute(
+    "title",
+    "Paste a url to start.",
+  );
   await expect(page.getByText("Reference/product")).toHaveCount(0);
   await expect(page.getByText("Manual script")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
-  await expect(page.getByRole("button", { name: /Upload MP4/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Load URL/i })).toBeVisible();
+  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await expect(page.getByRole("heading", { name: /Add source video/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Choose characters/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Preview and export/i })).toBeVisible();
 });
 
 test("create can prefill from an idea", async ({ page }) => {
   await page.goto("/create?seed=idea&text=AI%20interview%20panic");
   await expect(page.getByRole("radio", { name: /Idea/i })).toBeChecked();
   await expect(page.getByRole("textbox", { name: /Idea/i })).toHaveValue("AI interview panic");
+});
+
+test("create sends pasted scripts directly to Studio script editing", async ({ page }) => {
+  const pastedScript = [
+    "Stewie: This handoff needs to land on the editable script.",
+    "Peter: Wait, not hidden back on the source checkpoint?",
+    "Stewie: Correct. The next action should be B-roll planning.",
+  ].join("\n");
+
+  await page.goto("/create");
+  await page.getByRole("radio", { name: /Paste script/i }).check();
+  await page.getByRole("textbox", { name: /Script/i }).fill(pastedScript);
+  await page.getByRole("button", { name: /Send to Studio/i }).click();
+
+  await expect(page).toHaveURL(/\/studio/);
+  await expect(page.getByText(/Loaded pasted script from Create/i)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(pastedScript);
+  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
 });
 
 test("create goes straight to variant generation without draft creation", async ({ page }) => {
@@ -159,8 +183,50 @@ Stewie: Document it, route it through a lawyer, and stop guessing in silence.`;
   await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
     /Stewie: Your fake reference check/,
   );
-  await expect(page.getByRole("button", { name: /Build quality previews/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Build quality previews/i }).first()).toBeVisible();
   await expect(page.getByText("Best script - no B-roll")).toHaveCount(0);
+});
+
+test("studio clears consumed Create handoff when rewrite fails", async ({ page }) => {
+  const storageKey = "parkourforge:create-studio-handoff";
+  const backupKey = "parkourforge:create-studio-handoff-backup";
+  const handoff = {
+    version: 1,
+    sourceKind: "idea",
+    title: "Idea: fragile handoff",
+    text: "AI interview panic",
+    autoBuild: true,
+    createdAt: Date.now(),
+  };
+
+  await page.addInitScript(({ storageKey, backupKey, handoff }) => {
+    const payload = JSON.stringify(handoff);
+    window.localStorage.setItem(storageKey, payload);
+    window.localStorage.setItem(backupKey, payload);
+  }, { storageKey, backupKey, handoff });
+
+  await page.route("**/api/social/transform", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "rewrite unavailable" }),
+    });
+  });
+
+  await page.goto("/studio");
+  await expect(page.getByText("rewrite unavailable")).toBeVisible();
+  await expect(page.getByText(/local 9-line script fallback is loaded/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Re-plan \+ auto attach/i })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /BASE SCRIPT/i })).toHaveValue(
+    /Stewie: The brutal part of coding interviews is not the problem\./,
+  );
+  await expect(page.getByRole("button", { name: /Re-plan B-roll/i })).toBeVisible();
+  await expect.poll(async () =>
+    page.evaluate(([storageKey, backupKey]) => ({
+      primary: window.localStorage.getItem(storageKey),
+      backup: window.localStorage.getItem(backupKey),
+    }), [storageKey, backupKey]),
+  ).toEqual({ primary: null, backup: null });
 });
 
 test("remix URL intake can queue a worker job with default character tracks", async ({ page }) => {
@@ -273,8 +339,23 @@ test("remix URL intake can queue a worker job with default character tracks", as
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
+  await expect(page.getByRole("button", { name: /Load URL/i })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Load URL/i })).toHaveAttribute(
+    "title",
+    "Paste a source video URL before loading.",
+  );
+  await expect(page.getByRole("button", { name: /^Generate remix videos$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Generate remix videos$/ })).toHaveAttribute(
+    "title",
+    "Load or upload at least one source video before generating remix videos.",
+  );
+  await expect(page.getByText("Load or upload at least one source video before generating remix videos.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Select all$/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Select all$/ })).toHaveAttribute(
+    "title",
+    "No Remix jobs are available to select yet.",
+  );
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://www.instagram.com/p/DS-tWvXE8mn/");
@@ -294,6 +375,10 @@ test("remix URL intake can queue a worker job with default character tracks", as
 });
 
 test("remix upload adds and selects a local source video", async ({ page }) => {
+  let finishUpload!: () => void;
+  const uploadCanFinish = new Promise<void>((resolve) => {
+    finishUpload = resolve;
+  });
   await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
@@ -326,6 +411,7 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
   });
 
   await page.route("**/api/worker/intake/upload", async (route) => {
+    await uploadCanFinish;
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
@@ -348,14 +434,20 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByLabel("Upload MP4").setInputFiles({
     name: "clip.mp4",
     mimeType: "video/mp4",
     buffer: Buffer.from("fake mp4 bytes"),
   });
 
+  await expect(page.getByText("Uploading clip.mp4...")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Uploading..." })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Uploading..." })).toHaveAttribute(
+    "title",
+    "Wait for the current Remix action to finish.",
+  );
+  finishUpload();
   await expect(page.getByText("Uploaded 1 local video from clip.mp4.")).toBeVisible();
   const sourceCard = page.locator("label").filter({ hasText: "Uploaded source" });
   await expect(sourceCard).toBeVisible();
@@ -409,15 +501,14 @@ test("remix upload shows readable text for non-JSON server failures", async ({ p
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByLabel("Upload MP4").setInputFiles({
     name: "clip.mp4",
     mimeType: "video/mp4",
     buffer: Buffer.from("fake mp4 bytes"),
   });
 
-  await expect(page.getByLabel("Source-video remix").getByRole("alert")).toHaveText("Upload failed with HTTP 500");
+  await expect(page.getByRole("alert").filter({ hasText: "Upload failed with HTTP 500" })).toBeVisible();
 });
 
 test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
@@ -474,8 +565,7 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page.getByRole("button", { name: /^Preview$/ }).click();
 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
@@ -564,8 +654,7 @@ test("remix preflight failure stops queueing before worker jobs are created", as
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
   await page
     .getByPlaceholder("Instagram reel, profile, or direct video URL")
     .fill("https://example.com/source.mp4");
@@ -575,7 +664,9 @@ test("remix preflight failure stops queueing before worker jobs are created", as
 
   await expect(page.getByText("Remix setup needs attention")).toBeVisible();
   await expect(
-    page.getByLabel("Source-video remix").locator("li").filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
+    page.locator("li")
+      .filter({ hasText: "Gemini provider" })
+      .filter({ hasText: "HEYTOKEN_API_BASE and HEYTOKEN_API_KEY" }),
   ).toBeVisible();
   expect(jobRequests).toBe(0);
 });
@@ -633,8 +724,7 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({ 
     });
   });
 
-  await page.goto("/create");
-  await page.getByRole("tab", { name: /^Source video$/i }).click();
+  await page.goto("/remix");
 
   await expect(page.getByText("Missing worker artifact")).toBeVisible();
   await expect(page.getByText(/Retry this job/i)).toBeVisible();

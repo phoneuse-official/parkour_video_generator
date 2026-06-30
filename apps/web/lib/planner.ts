@@ -2,6 +2,8 @@ import "server-only";
 
 import { CHARACTERS, listCharacterNames } from "@/config/characters";
 import type { CompanyConfig } from "@/config/brand";
+import { formatPlaybookBrollRulesForPrompt } from "@/lib/brandPlaybooks";
+import { inferBrollSopSlotType, inferScriptMode } from "@/lib/sopCompliance";
 import { openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import type {
@@ -9,6 +11,7 @@ import type {
   InputSegment,
   PlannedBroll,
   PlannedSegment,
+  ScriptMode,
   SpeakerSource,
 } from "./types";
 
@@ -45,7 +48,10 @@ type PlannerResponse = {
   segments: PlannerSegment[];
 };
 
-function buildFallbackPlan(segments: InputSegment[]): PlannedSegment[] {
+function buildFallbackPlan(
+  segments: InputSegment[],
+  scriptMode: ScriptMode,
+): PlannedSegment[] {
   const speakerNames = listCharacterNames();
   return segments.map((segment, index) => {
     const fallbackSpeaker =
@@ -63,6 +69,7 @@ function buildFallbackPlan(segments: InputSegment[]): PlannedSegment[] {
       lineNumber: segment.lineNumber,
       rawLine: segment.rawLine,
       text: segment.text,
+      scriptMode,
       speaker: fallbackSpeaker,
       speakerSource,
       manualBroll: segment.manualBroll,
@@ -80,6 +87,30 @@ function buildFallbackPlan(segments: InputSegment[]): PlannedSegment[] {
             visualReason: "Manual B-roll override.",
           }
         : null,
+    };
+  });
+}
+
+function annotateSopSlotTypes(
+  segments: PlannedSegment[],
+  company?: CompanyConfig,
+): PlannedSegment[] {
+  if (!company) return segments;
+  return segments.map((segment, lineIndex) => {
+    const annotate = (plan: PlannedBroll): PlannedBroll => ({
+      ...plan,
+      sopSlotType: inferBrollSopSlotType({
+        plan,
+        segmentText: segment.text,
+        lineIndex,
+        totalLines: segments.length,
+        company,
+      }),
+    });
+    return {
+      ...segment,
+      brollPlan: segment.brollPlan ? annotate(segment.brollPlan) : segment.brollPlan,
+      brollPlans: segment.brollPlans?.map(annotate),
     };
   });
 }
@@ -616,6 +647,7 @@ function applyBrollBudget(segments: PlannedSegment[]): PlannedSegment[] {
 export async function planSegments(
   segments: InputSegment[],
   company?: CompanyConfig,
+  scriptModeOverride?: ScriptMode,
 ): Promise<PlannedSegment[]> {
   if (segments.length === 0) {
     return [];
@@ -625,11 +657,13 @@ export async function planSegments(
   if (speakerNames.length === 0) {
     throw new Error("No characters are configured in config/characters.ts");
   }
+  const scriptMode = scriptModeOverride ?? inferScriptMode(segments);
 
   const plannerPrompt = [
     "You are planning a short-form vertical video made from dialogue lines.",
     "Return exactly one plan object for each segment id.",
     "Available speakers must only come from the provided character list.",
+    `Script mode: ${scriptMode}. Apply this mode's script and B-roll distribution rules from the brand playbook.`,
     "Rules:",
     "- If manualSpeaker is present, keep that speaker exactly.",
     "- If manualHighlightPhrases is non-empty, keep only those exact phrases and do not invent new ones.",
@@ -683,6 +717,7 @@ export async function planSegments(
     company
       ? `Company B-roll strategy: ${company.brollStrategy.join(" ")}`
       : "",
+    company ? formatPlaybookBrollRulesForPrompt(company) : "",
     company?.id === "luel"
       ? [
           "Luel-specific B-roll rules:",
@@ -722,6 +757,7 @@ export async function planSegments(
         id: segment.id,
         lineNumber: segment.lineNumber,
         text: segment.text,
+        scriptMode,
         manualSpeaker: segment.manualSpeaker,
         manualBroll: segment.manualBroll,
         manualHighlightPhrases: segment.manualHighlightPhrases,
@@ -859,6 +895,7 @@ export async function planSegments(
         lineNumber: segment.lineNumber,
         rawLine: segment.rawLine,
         text: segment.text,
+        scriptMode,
         speaker,
         speakerSource,
         manualBroll: segment.manualBroll,
@@ -867,12 +904,18 @@ export async function planSegments(
         brollPlan,
       };
     });
-    return applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(plannedSegments)));
+    return annotateSopSlotTypes(
+      applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(plannedSegments))),
+      company,
+    );
   } catch (error) {
     console.warn(
       "[planner] Falling back to heuristic planning:",
       error instanceof Error ? error.message : String(error),
     );
-    return applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(buildFallbackPlan(segments))));
+    return annotateSopSlotTypes(
+      applyBrollBudget(diversifyBrollPlans(ensureMinimumBrollPlans(buildFallbackPlan(segments, scriptMode)))),
+      company,
+    );
   }
 }

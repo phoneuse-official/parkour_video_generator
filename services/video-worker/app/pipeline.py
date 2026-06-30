@@ -624,6 +624,20 @@ def _safe_video_duration(path: Path | str) -> float:
         return 0.0
 
 
+def _opencv_readable_video_duration(path: Path | str) -> float:
+    cap = cv2.VideoCapture(str(path))
+    try:
+        if not cap.isOpened():
+            return 0.0
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        frames = float(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0)
+        if fps <= 0.0 or frames <= 0.0:
+            return 0.0
+        return max(0.0, frames / fps)
+    finally:
+        cap.release()
+
+
 def _ensure_background_video(
     background_path: Path | str,
     work_dir: Path,
@@ -632,12 +646,13 @@ def _ensure_background_video(
     background_start_sec: float = 0.0,
 ) -> Path:
     candidate = Path(str(background_path))
-    if _safe_video_duration(candidate) > 0.0:
+    required_duration = max(3.0, float(background_start_sec or 0.0) + max(0.0, float(target_duration_sec or 0.0)) + 0.25)
+    if _safe_video_duration(candidate) >= required_duration:
         return candidate
 
     work_dir.mkdir(parents=True, exist_ok=True)
     fallback_path = work_dir / "generated_fallback_background.mp4"
-    required_duration = max(3.0, float(background_start_sec or 0.0) + max(0.0, float(target_duration_sec or 0.0)) + 10.0)
+    required_duration = max(required_duration + 9.75, 3.0)
     if _safe_video_duration(fallback_path) >= required_duration - 0.25:
         return fallback_path
 
@@ -2796,23 +2811,24 @@ def _build_background_mosaic(
         "\n".join(_concat_file_line(chunk) for chunk in chunk_paths) + "\n",
         encoding="utf-8",
     )
+    concat_args = [
+        "ffmpeg",
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        concat_path.name,
+    ]
+    if used_fast_local_concat:
+        concat_args.extend(["-c", "copy"])
+    else:
+        concat_args.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", "30", "-an"])
+    concat_args.extend(["-movflags", "+faststart", str(output_path)])
     try:
         run_process(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                concat_path.name,
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                str(output_path),
-            ],
+            concat_args,
             cwd=str(chunks_dir),
             on_heartbeat=lambda: None,
         )
@@ -2835,6 +2851,25 @@ def _build_background_mosaic(
         raise
     if not output_path.exists() or output_path.stat().st_size < 1024:
         return None
+    output_duration = _safe_video_duration(output_path)
+    readable_duration = _opencv_readable_video_duration(output_path)
+    if min(output_duration, readable_duration) < float(target_duration_sec) - 0.25:
+        if used_fast_local_concat and allow_fast_local_concat:
+            try:
+                output_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return _build_background_mosaic(
+                job_id=job_id,
+                work_dir=work_dir,
+                seed_key=seed_key,
+                target_duration_sec=target_duration_sec,
+                variant_index=variant_index,
+                selection_seed_key=selection_seed_key,
+                excluded_background_ids=excluded_background_ids,
+                allow_fast_local_concat=False,
+            )
+        return None
 
     recipe_path.write_text(
         json.dumps(
@@ -2850,6 +2885,8 @@ def _build_background_mosaic(
                 "excludedBackgroundCount": len(excluded_ids),
                 "targetDurationSec": round(float(target_duration_sec), 3),
                 "mosaicDurationSec": round(elapsed, 3),
+                "outputDurationSec": round(output_duration, 3),
+                "readableDurationSec": round(readable_duration, 3),
                 "segments": segments,
                 "output": str(output_path),
             },

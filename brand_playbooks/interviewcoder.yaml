@@ -1,0 +1,264 @@
+version: "0.1"
+source_markdown: "docs/brand-playbooks/interviewcoder.md"
+brand_id: "interviewcoder"
+brand_name: "InterviewCoder"
+aliases:
+  - "InterviewCoder"
+  - "Interview Coder"
+asset_folder: "public/assets/interviewcoder"
+default_discount_code: "interviewpeter20"
+
+positioning:
+  one_line: "AI interview assistant for coding interviews that helps candidates with approach, edge cases, complexity, tradeoffs, and answer structure during high-pressure technical rounds."
+  core_user: "Software engineering candidates preparing for or entering live technical interviews."
+  core_pain: "The candidate can study resources and get interviews, but the live coding round adds pressure, screen-share anxiety, interviewer silence, edge-case scrutiny, and explanation pressure."
+  desired_outcome: "Stay composed, structure the solution, explain tradeoffs clearly, catch edge cases, and avoid going blank."
+  must_not_be_described_as:
+    - "guaranteed job offer"
+    - "guaranteed interview pass"
+    - "replacement for learning to code"
+    - "fake Big Tech insider leak"
+    - "resume-writing product"
+    - "salary negotiation product"
+
+claims:
+  official_facts:
+    - "InterviewCoder helps with coding interview pressure."
+    - "InterviewCoder can be framed around real-time help during live coding rounds."
+    - "InterviewCoder helps candidates structure approaches, edge cases, complexity, and tradeoff explanations."
+  authorized_claims:
+    - "Helps with approach, edge cases, tradeoffs, and complexity while the candidate talks."
+    - "Helps candidates avoid blanking during live coding pressure."
+    - "Helps turn coding interview panic into a more structured explanation."
+  banned_claims:
+    - "Guarantees a job, offer, callback, salary increase, or interview pass."
+    - "Claims exact acceptance rates, pass rates, salary gains, or placement outcomes without a provided source."
+    - "Claims specific company approval, endorsement, partnership, or use unless provided by source."
+    - "Claims it hacks, leaks, bypasses, or breaks into interview systems."
+  source_required_for:
+    - "exact hiring statistic"
+    - "specific company policy"
+    - "named GitHub repo"
+    - "named course or job board"
+    - "comparison against another product"
+
+target_users:
+  - id: "new_grad_swe"
+    likely_hooks: ["internship_sites", "new_grad_hiring_news", "resume_filtering", "leetcode_freeze"]
+  - id: "career_switcher"
+    likely_hooks: ["free_courses", "coding_roadmaps", "interview_misconceptions", "live_round_pressure"]
+  - id: "experienced_swe"
+    likely_hooks: ["system_design_mistakes", "big_tech_interview_news", "compensation_motivated_job_switch", "interviewer_followups"]
+
+hook_territories:
+  - { id: "leetcode_brain_freeze", hook_types: ["pain", "scenario", "misconception"], bridge_fit: "practice knowledge to live explanation support" }
+  - { id: "system_design_pressure", hook_types: ["pain", "scenario", "misconception"], bridge_fit: "real-time structure and tradeoff reminders" }
+  - { id: "edge_case_misses", hook_types: ["pain", "scenario"], bridge_fit: "catching edge cases before interviewer follow-up" }
+  - { id: "interviewer_silence", hook_types: ["pain", "scenario"], bridge_fit: "keeping answer flow organized" }
+  - { id: "resume_gets_you_in", hook_types: ["misconception", "pain"], bridge_fit: "application success to live interview support" }
+  - { id: "underrated_job_sites", hook_types: ["resource", "tool_list"], bridge_fit: "resource gets interviews; product helps live round" }
+  - { id: "internship_sites", hook_types: ["resource", "tool_list"], bridge_fit: "internship list to technical round pressure" }
+  - { id: "github_interview_repo", hook_types: ["resource", "proof"], bridge_fit: "repo teaches; product helps execute under pressure" }
+  - { id: "free_coding_courses", hook_types: ["resource", "tool_list"], bridge_fit: "course builds knowledge; product supports live structure" }
+  - { id: "hiring_market_shift", hook_types: ["news", "data"], bridge_fit: "scarcer interviews make live performance matter more" }
+  - { id: "ai_hiring_tools", hook_types: ["news", "tool_list", "misconception"], bridge_fit: "candidate-side interview support" }
+  - { id: "big_tech_interview_story", hook_types: ["news", "scenario"], bridge_fit: "follow-up reasoning support" }
+  - { id: "dsa_pattern_misconception", hook_types: ["misconception", "resource"], bridge_fit: "adapting solution explanation and tradeoffs" }
+  - { id: "mock_interview_gap", hook_types: ["misconception", "pain"], bridge_fit: "live pressure support layer" }
+  - { id: "recruiter_screen_to_technical", hook_types: ["scenario", "pain"], bridge_fit: "opportunity to technical execution" }
+  - { id: "coding_assessment_timeout", hook_types: ["pain", "scenario"], bridge_fit: "edge-case thinking and structured debugging" }
+  - { id: "explain_complexity", hook_types: ["pain", "misconception"], bridge_fit: "complexity explanation support" }
+  - { id: "follow_up_questions", hook_types: ["scenario", "pain"], bridge_fit: "tradeoff and edge-case support" }
+  - { id: "job_search_to_live_round", hook_types: ["resource", "misconception"], bridge_fit: "resource list to live-round support" }
+  - { id: "interview_red_flags", hook_types: ["misconception", "pain", "tool_list"], bridge_fit: "structured answer flow" }
+
+product_bridge_patterns:
+  - "resource_to_live_round"
+  - "practice_to_pressure"
+  - "edge_case_rescue"
+  - "system_design_structure"
+  - "interviewer_silence"
+  - "scarce_opportunity"
+  - "follow_up_defense"
+  - "cta_direct_try"
+
+broll_slot_rules:
+  hook_graphic:
+    preferred_asset_intents: ["source_screenshot", "source_video", "screen_recording", "generated_image", "search_image"]
+    banned_asset_intents: ["brand_asset_first", "fake_logo", "fake_hq"]
+    hook_graphic_mode: "source_enhanced_ai_allowed"
+  proof_source:
+    preferred_asset_intents: ["source_screenshot", "source_video", "screen_recording", "official_page", "repo", "workflow_screenshot"]
+    banned_asset_intents: ["gif", "unsourced_generated_image"]
+    readable_text_allowed: true
+  concept_visual:
+    preferred_asset_intents: ["generated_image", "search_image", "source_video", "local_asset"]
+    banned_asset_intents: ["fake_ui", "fake_chart", "fake_logo"]
+  reaction_meme:
+    preferred_asset_intents: ["gif", "social_video", "local_asset", "generated_image"]
+    max_slots_default: 3
+  product_bridge:
+    preferred_asset_intents: ["brand_asset", "product_ui", "homepage_screenshot", "screen_recording", "logo"]
+    banned_asset_intents: ["generated_product_ui", "fake_pricing", "fake_checkout"]
+  cta_card:
+    preferred_asset_intents: ["brand_asset", "generated_image", "local_asset"]
+    banned_asset_intents: ["wrong_brand_code", "unrelated_keyword"]
+
+script_rules:
+  default_line_count: [8, 10]
+  script_modes:
+    soft_ad_short: { semantic_beats: [8, 10], rendered_lines: [8, 12], product_placement_pct: { min: 65, max: 80 } }
+    fix_tutorial: { semantic_beats: [7, 9], rendered_lines: [12, 18], product_placement_pct: { min: 70, max: 85 } }
+    technical_explainer: { semantic_beats: [8, 12], rendered_lines: [20, 33], product_placement_pct: { min: 75, max: 90 } }
+    tool_or_resource: { semantic_beats: [8, 10], rendered_lines: [10, 18], product_placement_pct: { min: 65, max: 80 } }
+  required_labels: ["hook", "tension", "product_bridge", "cta"]
+  product_placement_pct: { min: 65, max: 80 }
+  direct_ad_can_override_product_placement: true
+  wrong_brand_checks: ["Cluely", "levels.fyi", "Dapital", "Luel", "Kled"]
+
+broll_defaults:
+  density: "strong_anchor_first"
+  default_structure: "front_strong_middle_proof_tension_late_product_cta"
+  hook_window_sec: [0, 3]
+  proof_readable_text_allowed: true
+  generated_text_allowed: false
+  generated_fake_ui_allowed: false
+  generated_fake_logo_allowed: false
+  generated_fake_chart_allowed: false
+  product_generated_ui_allowed: false
+  source_enhanced_ai_hook_graphic: true
+
+acquisition_rules:
+  discovery_scope: "all_web"
+  default_auto_use: true
+  priority:
+    - "approved_brand_assets"
+    - "local_curated_source_assets"
+    - "official_page_screenshot_or_screen_recording"
+    - "public_web_screenshot_or_video"
+    - "public_social_video"
+    - "search_image"
+    - "gif_reaction_library"
+    - "source_enhanced_ai_hook_graphic"
+    - "generated_concept_visual"
+    - "none"
+  proof_slots_require_real_source: true
+  product_slots_require_approved_brand_asset: true
+
+video_broll_rules:
+  preferred_types: ["website_screen_recording", "app_screen_recording", "workflow_recording", "public_web_video", "public_social_video", "local_approved_video"]
+  use_when: ["workflow", "repo", "job_board", "coding_screen", "live_interview", "product_ui", "proof_moment"]
+  banned: ["irrelevant_viral_clip_as_proof", "false_endorsement", "fake_ui", "unreadable_caption_overlap"]
+
+source_policy:
+  real_screenshot_text_allowed: true
+  real_video_text_allowed: true
+  generated_visual_text_allowed: false
+  generated_visual_can_satisfy_proof: false
+
+publish_safety_metadata:
+  required_fields: ["source_url", "source_origin", "rights_status", "publish_risk", "brand_safety", "decode_status", "preflight_status"]
+  blocking_failures: ["decode_fail", "preflight_fail", "wrong_brand", "fake_product_ui", "generated_proof", "obvious_brand_safety_fail"]
+
+visual_quality_rules:
+  recommended_slot_distribution:
+    hook_graphic: { min_pct: 10, max_pct: 20 }
+    proof_source: { min_pct: 15, max_pct: 30 }
+    concept_visual: { min_pct: 15, max_pct: 30 }
+    reaction_meme: { min_pct: 10, max_pct: 25 }
+    product_bridge: { min_pct: 8, max_pct: 16 }
+    cta_card: { min_pct: 8, max_pct: 16 }
+  mode_slot_distribution:
+    soft_ad_short:
+      hook_graphic: { min_pct: 10, max_pct: 15 }
+      proof_source: { min_pct: 15, max_pct: 25 }
+      screen_recording_ui: { min_pct: 5, max_pct: 20 }
+      concept_diagram: { min_pct: 15, max_pct: 30 }
+      reaction_meme: { min_pct: 10, max_pct: 20 }
+      product_cta: { min_pct: 10, max_pct: 15 }
+    fix_tutorial:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 20, max_pct: 35 }
+      screen_recording_ui: { min_pct: 25, max_pct: 45 }
+      concept_diagram: { min_pct: 5, max_pct: 15 }
+      reaction_meme: { min_pct: 0, max_pct: 10 }
+      product_cta: { min_pct: 0, max_pct: 10 }
+    technical_explainer:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 10, max_pct: 20 }
+      screen_recording_ui: { min_pct: 5, max_pct: 15 }
+      concept_diagram: { min_pct: 30, max_pct: 50 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 0, max_pct: 10 }
+    tool_or_resource:
+      hook_graphic: { min_pct: 10, max_pct: 20 }
+      proof_source: { min_pct: 25, max_pct: 40 }
+      screen_recording_ui: { min_pct: 15, max_pct: 30 }
+      concept_diagram: { min_pct: 10, max_pct: 20 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 10, max_pct: 30 }
+  broll_reuse_rules:
+    require_reuse_reason: true
+    allowed_reasons: ["same_mechanism_new_step", "before_after_comparison", "source_reinforcement"]
+    fail_if_reused_without_reason: true
+  meme_rules:
+    max_slots_default: 3
+    require_reaction_context: true
+    allowed_contexts: ["panic", "confusion", "freeze", "awkward_silence", "rejection", "punchline", "disbelief"]
+    banned_families: ["irrelevant_animal", "unrelated_streamer", "random_anime", "proof_meme"]
+  generated_visual_rules:
+    generated_text_allowed: false
+    fake_ui_allowed: false
+    fake_chart_allowed: false
+    use_when: ["interview_pressure", "blank_screen_panic", "job_search_maze", "character_reaction", "concept_visual"]
+  proof_visual_rules:
+    generated_proof_allowed: false
+    require_readable_real_source: true
+    preferred_sources: ["github_repo", "coding_screen", "job_board", "official_page", "source_screenshot"]
+  product_bridge_rules:
+    generated_product_ui_allowed: false
+    required_asset_types: ["homepage_screenshot", "product_ui", "brand_asset", "screen_recording"]
+  cta_visual_rules:
+    prefer_branded_card: true
+    allowed_asset_types: ["brand_asset", "generated_comment_visual", "local_asset"]
+
+sop_gate_policy:
+  mode: "observe_only"
+  blocking_enabled: false
+  status_actions:
+    pass: "pass"
+    needs_review: "warn"
+    fail: "would_block"
+  hard_block_candidates:
+    - "product_first_hook"
+    - "product_before_tension"
+    - "generated_proof"
+    - "generated_product_ui"
+    - "wrong_brand_cta"
+    - "broll_visual_quality"
+  notes: "Current rollout is non-blocking; would_block means the output should be reviewed before hard gates are enabled."
+
+cta_library:
+  comment_keywords:
+    - { keyword: "INTERVIEW", use_when: "live coding, DSA, system design, or interview-freeze hook", promise: "interview checklist" }
+    - { keyword: "JOBS", use_when: "job site, internship, remote-job, or application resource hook", promise: "job/resource list" }
+    - { keyword: "TECH", use_when: "tech resource, GitHub repo, tool list, or career roadmap hook", promise: "tech resource list" }
+    - { keyword: "DSA", use_when: "LeetCode, patterns, algorithms, edge cases, or complexity hook", promise: "DSA checklist" }
+    - { keyword: "SYSTEM", use_when: "system design, architecture, senior interview, or tradeoff hook", promise: "system design checklist" }
+  discount_codes:
+    - { code: "interviewpeter20", offer: "InterviewCoder discount", use_when: "direct try-product CTA after pressure/live-round script" }
+  banned_ctas:
+    - "Comment CALL unless intentionally mapped to Cluely."
+    - "Comment SALARY unless compensation hook is explicitly approved."
+
+qa_rules:
+  fail_if:
+    - "First line is a direct InterviewCoder pitch."
+    - "InterviewCoder appears before a tension line."
+    - "Product appears before 60% of script progress without direct-ad brief."
+    - "CTA uses another brand keyword or code."
+    - "Script implies guaranteed passing, cheating, hacking, or employer endorsement."
+  pass_if:
+    - "Script is useful without the product."
+    - "Tension clearly leads to a live interview failure mode."
+    - "InterviewCoder solves the pressure moment, not the whole career problem."

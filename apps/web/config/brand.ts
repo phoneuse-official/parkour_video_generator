@@ -1,4 +1,4 @@
-export type CompanyId = "interviewcoder" | "cluely" | "luel" | "kled";
+export type CompanyId = "interviewcoder" | "cluely" | "levelsfyi" | "dapital" | "luel" | "kled";
 
 export type CompanyConfig = {
   id: CompanyId;
@@ -19,6 +19,7 @@ export type CompanyConfig = {
   scriptGuardrails?: string[];
   contentAngles: string[];
   contentFocusInstruction: string;
+  upperFunnelHookStrategy: string[];
   bridgeLines: string[];
   productSolutionLines: string[];
   productHookLine: string;
@@ -61,6 +62,11 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
     ],
     contentFocusInstruction:
       "Prefer viral tech/job-market stories, interview pressure, blanking under stress, missed edge cases, recruiter screens, live coding panic, system design confusion, or undetectable interview-assistant angles over calm product explanation.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention InterviewCoder. Prefer Interview Peter style upper-funnel hooks about interview news, hiring changes, recruiting pressure, LeetCode culture, ghost jobs, AI hiring shifts, new-grad panic, resume filters, Big Tech interview stories, or live coding failures.",
+      "Open on the source controversy or candidate pain first, then bridge to InterviewCoder late as the live-round safety net.",
+      "Do not make the first visual or first line a pure product ad, company-logo reveal, fake scandal, or 'InterviewCoder exposed' angle.",
+    ],
     bridgeLines: [
       "So InterviewCoder is what stops me from freezing in the live round",
       "So InterviewCoder helps me turn panic into an actual solution plan",
@@ -91,14 +97,14 @@ export const COMPANY_CONFIGS: Record<CompanyId, CompanyConfig> = {
       "Use code, terminal, system-design diagrams, charts, and screenshot text when the line claims technical credibility or gives a list.",
       "Keep each B-roll flash short, around 2 seconds, and anchor it to the exact phrase being spoken.",
     ],
-    discountCtaText: "Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.",
+    discountCtaText: "Try InterviewCoder before your next live coding round if you freeze when someone watches you code.",
     defaultScript: `Stewie: You can grind LeetCode all day and still lose the live round.
 Peter: Wait, I solve the problem and still get rejected?
 Stewie: Precisely. The code is only half the test. Explaining tradeoffs is where people crumble.
 Peter: Bro, my brain goes silent when the interviewer stares.
 Stewie: That is why InterviewCoder helps with approach, edge cases, and complexity while you talk.
 Peter: So it is a backup brain for the part where humans judge me?
-Stewie: Comment FREEZE below. He'll DM you live-round checklist plus interviewpeter20.`,
+Stewie: Try InterviewCoder before your next live coding round if you freeze when someone watches you code.`,
     defaultManualPost: `Most candidates do not fail coding interviews because they know nothing.
 
 They fail because the timer starts, pressure hits, and their thoughts stop coming out in a clean order.
@@ -111,7 +117,7 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
       "Peter: So I finally get the call and forget what an array is?",
       "Stewie: InterviewCoder helps with the approach, edge cases, and tradeoffs while you talk.",
       "Peter: So the resource gets me in, and the backup brain gets me through it?",
-      "Stewie: Exactly. Comment FREEZE below for the live-round checklist plus interviewpeter20.",
+      "Stewie: Exactly. Try InterviewCoder before your next live coding round if you freeze when someone watches you code.",
     ],
   },
   cluely: {
@@ -140,6 +146,11 @@ InterviewCoder helps turn coding interview panic into structured approaches, edg
     ],
     contentFocusInstruction:
       "Prefer live-call pressure, forgetting what to say, negotiation anxiety, interview nerves, meeting confusion, or screen-context help over calm product explanation.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention Cluely. Prefer upper-funnel hooks about meeting pressure, sales-call nerves, job-interview answers, performance reviews, client calls, negotiation moments, remote-work communication, context loss, or people freezing when everyone waits.",
+      "Open on the workplace/call situation first, then bridge to Cluely late as real-time conversation backup.",
+      "Do not make the first visual or first line a pure product ad, fake company HQ, cybersecurity hack, spyware, leak, or scandal angle.",
+    ],
     bridgeLines: [
       "So Cluely is what saves me when my brain buffers on a call",
       "So Cluely helps me answer when the meeting suddenly gets serious",
@@ -188,6 +199,206 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
       "Stewie: So I finally get the call and instantly forget my own resume.",
       "Peter: Cluely gives real-time context and prompts while the conversation happens.",
       "Stewie: The opportunity gets you in. Cluely helps you answer. Comment CALL below for the call checklist plus cluelypeter20.",
+    ],
+  },
+  levelsfyi: {
+    id: "levelsfyi",
+    name: "levels.fyi",
+    mentionAliases: ["levels.fyi", "Levels.fyi", "Levels", "levels"],
+    defaultAuthor: "levels.fyi",
+    defaultCompany: "levels.fyi",
+    defaultLinkedinUrl: "",
+    followHandle: "Interview Peter",
+    discountCode: "LEVELS",
+    assetFolder: "levelsfyi",
+    websiteUrl: "https://www.levels.fyi",
+    voiceDescription:
+      "salary-data focused, blunt, practical, compensation-aware, and job-market native",
+    productDescription:
+      "levels.fyi helps people compare tech compensation, salary bands, total compensation, leveling, offers, and company pay data so they can understand what roles are actually worth.",
+    officialFacts: [
+      "levels.fyi publishes compensation and leveling data for technology roles.",
+      "levels.fyi helps compare salary, equity, bonus, and total compensation across companies and levels.",
+      "levels.fyi is commonly used by tech workers to benchmark offers and negotiate compensation.",
+    ],
+    scriptGuardrails: [
+      "Do not invent exact salaries, company pay numbers, or offer details unless they appear in the source.",
+      "Frame levels.fyi around salary transparency, offer comparison, leveling, and negotiation.",
+      "Do not make guaranteed salary increase claims.",
+      "Avoid unrelated interview-assistant, call-assistant, or training-data marketplace language.",
+    ],
+    contentAngles: [
+      "salary transparency",
+      "tech compensation comparison",
+      "offer negotiation",
+      "leveling mismatch",
+      "total compensation breakdown",
+      "equity versus base salary",
+      "new grad salary gaps",
+      "senior engineer pay bands",
+      "FAANG compensation",
+      "job offer benchmarking",
+    ],
+    contentFocusInstruction:
+      "Prefer compensation proof, salary gaps, leveling mismatches, offer negotiation, total compensation breakdowns, and job-market pay transparency over generic career advice.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention levels.fyi. Prefer upper-funnel hooks about tech salary news, public pay data, offer shock, under-leveling, equity/base/bonus confusion, recruiter negotiation, Big Tech compensation gaps, layoff market pressure, or salary transparency.",
+      "Open on the compensation story or offer decision first, then bridge to levels.fyi late as the pay receipt before negotiation.",
+      "Do not make the first visual or first line a pure product ad, fake leaked salary scandal, fake exact salary table, or guaranteed raise claim.",
+    ],
+    bridgeLines: [
+      "So levels.fyi is where I check whether the offer is actually good",
+      "So levels.fyi shows the pay band before I get politely underpaid",
+      "So levels.fyi turns salary rumors into numbers I can compare",
+      "So levels.fyi is the receipt before the negotiation starts",
+    ],
+    productSolutionLines: [
+      "Exactly. levels.fyi helps compare total compensation across roles, companies, and levels",
+      "Exactly. levels.fyi shows salary bands so the offer does not rely on vibes",
+      "Exactly. levels.fyi helps you benchmark base, equity, bonus, and level before negotiating",
+      "Exactly. levels.fyi gives the pay context recruiters usually hope you do not have",
+    ],
+    productHookLine:
+      "levels.fyi is salary transparency for tech offers and leveling.",
+    engagementStrategy: [
+      "Open with salary gaps, offer shock, under-leveling, negotiation mistakes, or company pay comparisons.",
+      "Use proof-first framing with compensation tables, offer numbers, salary bands, levels, and company comparisons.",
+      "Make the middle explain why total compensation, level, equity, and location can change the real value of an offer.",
+      "Use the payoff pattern: the job offer sounds good, levels.fyi shows whether the numbers actually hold up.",
+      "Avoid generic motivation. Keep the viewer focused on concrete compensation decisions.",
+    ],
+    brollStrategy: [
+      "Prioritize proof B-roll: salary tables, compensation charts, offer letters with sensitive details obscured, company pages, level bands, equity/base/bonus breakdowns, and recruiter emails.",
+      "Use meme/reaction visuals for underpaid, lowball, negotiation panic, and offer shock beats.",
+      "Use AI image B-roll for clean salary-proof thumbnails only when no real proof asset exists.",
+      "Avoid fake UI with readable invented numbers. If numbers are shown, they must come from the source or be visibly generic.",
+      "Keep B-roll concrete and evidence-led, not generic office stock footage.",
+    ],
+    discountCtaText: "Comment LEVELS below. He'll DM you the offer negotiation checklist.",
+    defaultScript: `Stewie: A job offer can look amazing until you check the level.
+Peter: Wait, so the title can sound senior while the pay is doing entry-level cosplay?
+Stewie: Precisely. Base salary is only one piece. Equity, bonus, location, and level change the whole deal.
+Peter: Bro, I was about to negotiate using pure vibes.
+Stewie: levels.fyi shows compensation data so you can compare the offer before accepting it.
+Peter: So the recruiter says competitive, and I bring receipts?
+Stewie: Comment LEVELS below. He'll DM you the offer negotiation checklist.`,
+    defaultManualPost: `A tech offer is not just a title and a base salary.
+
+The real number depends on level, equity, bonus, location, and what similar people are getting paid at similar companies.
+
+levels.fyi helps benchmark compensation so candidates can compare offers with actual market context before they negotiate.`,
+    integrationExample: [
+      "Stewie: The company says the offer is competitive.",
+      "Peter: Wonderful. Competitive with what, my rent?",
+      "Stewie: Base salary is only one piece. Level, equity, bonus, and location change the real number.",
+      "Peter: So I need receipts before I negotiate.",
+      "Stewie: levels.fyi gives compensation benchmarks so the offer is not just a feeling.",
+      "Peter: Comment LEVELS below for the negotiation checklist.",
+    ],
+  },
+  dapital: {
+    id: "dapital",
+    name: "Dapital",
+    mentionAliases: ["Dapital", "trydapital", "dapital.xyz"],
+    defaultAuthor: "Dapital",
+    defaultCompany: "Dapital",
+    defaultLinkedinUrl: "",
+    followHandle: "Dapital Peter",
+    discountCode: "ALPHA",
+    assetFolder: "dapital",
+    websiteUrl: "https://dapital.xyz",
+    voiceDescription:
+      "trading-native, global-alpha focused, fast, proof-led, and risk-aware",
+    productDescription:
+      "Dapital is an invite-only social-first neobrokerage and financial social network for digital assets and stocks where users can discover trade ideas in a feed, copy trades from high-conviction traders, follow performance-driven rankings, and where creators can earn from trading activity generated by their posts.",
+    officialFacts: [
+      "Dapital positions itself as a social-first neobrokerage for digital assets and stocks.",
+      "Dapital says users can discover and copy trades from a feed.",
+      "Dapital says its rankings are driven by real trading performance rather than only virality or engagement.",
+      "Dapital says creators can earn from trading fees generated by posts.",
+      "Dapital's homepage lists perpetuals up to 50x leverage as a product capability.",
+      "Dapital describes multi-asset and multi-chain support, including Solana-native support with BNB and Base readiness.",
+      "Dapital describes private-market access to names such as SpaceX, Neuralink, and Anduril.",
+      "Dapital's homepage shows an example creator payout panel with total earned of 467.69 dollars.",
+      "Dapital is an invite-only beta product by Meatspace Industries, Inc.",
+    ],
+    scriptGuardrails: [
+      "Dapital is a financial trading product. Do not give investment advice or tell viewers to buy, sell, short, long, or use leverage.",
+      "Do not promise profit, alpha, returns, income, creator revenue, private-market access, allocation, or trade execution results.",
+      "Do not invent exact PnL, account balances, follower counts, creator earnings, leverage usage, or trade performance unless supplied by an approved source.",
+      "If 50x leverage or perpetuals are mentioned, frame them as product capability and risk context, never as a recommendation.",
+      "Do not create fake trading screenshots, fake broker UI, fake PnL, fake leaderboard ranks, fake SEC/FINRA claims, or fake private-market availability.",
+      "Do not imply Dapital is available to all users if the brief says invite-only beta.",
+      "Avoid Robinhood/Public comparison claims unless framed as category positioning, not superiority or guaranteed execution.",
+    ],
+    contentAngles: [
+      "language arbitrage",
+      "global alpha before English Twitter",
+      "copy trading from a feed",
+      "performance-ranked trading social feed",
+      "creator trading-fee revenue",
+      "private-market access curiosity",
+      "multi-chain token discovery",
+      "Solana-native trading feed",
+      "crypto trader information gap",
+      "social-first neobrokerage",
+    ],
+    contentFocusInstruction:
+      "Prefer language-arbitrage, global market signal, feed-native copy trading, performance-ranked creators, creator monetization, and private-market curiosity hooks over generic brokerage product explanation.",
+    upperFunnelHookStrategy: [
+      "Hooks do not need to mention Dapital. Prefer upper-funnel hooks about English Twitter being late, Seoul/Tokyo/Shanghai catching a move first, noisy trading timelines, creator trade ideas being monetized, or private-market names people recognize.",
+      "Open on the information gap or trading-social problem first, then bridge to Dapital late as the feed where discovery, rankings, and execution sit together.",
+      "Do not make the first line a direct product ad, guaranteed-profit claim, fake PnL reveal, fake Wall Street scandal, or leverage hype.",
+    ],
+    bridgeLines: [
+      "So Dapital is where the trading feed and the execution button live in the same place",
+      "So Dapital shows traders by performance instead of just who yells loudest on the timeline",
+      "So Dapital helps me find global trade ideas before they reach English Twitter",
+      "So Dapital lets creators earn when their trade ideas actually drive trades",
+      "So Dapital is the social feed built around trades, not just takes",
+    ],
+    productSolutionLines: [
+      "Exactly. Dapital turns the feed into a trading layer where performance can surface better signals",
+      "Exactly. Dapital is built for finding global alpha across languages, assets, and chains without leaving the feed",
+      "Exactly. Dapital lets people follow trade ideas in a feed while creators can share in the activity they generate",
+      "Exactly. Dapital makes the social layer and execution layer feel like one product, with risk still very real",
+    ],
+    productHookLine:
+      "Dapital is a social-first neobrokerage for global trading signals.",
+    engagementStrategy: [
+      "Open with language-arbitrage anxiety: English Twitter is late while another region already caught the move.",
+      "Use split-screen ideas: sleepy English timeline versus Korean, Chinese, Japanese, or global feed signals moving first.",
+      "Make proof beats about source screenshots, real product page claims, public founder/product posts, market timelines, or private-market name references.",
+      "Use the payoff pattern: social trading is noisy, Dapital ranks by trading performance and connects feed discovery to execution.",
+      "For creator hooks, use the line: you are already posting trade ideas for free, so why not get paid when they generate trading activity.",
+    ],
+    brollStrategy: [
+      "Prioritize proof and screen-recording style B-roll: Dapital homepage, product UI, public X posts, invite beta screenshots, feed mock reference only if approved, multi-language timeline examples, and market charts from real sources.",
+      "Use reaction memes for being late to a move, English Twitter waking up late, and noisy timeline panic.",
+      "Use generated hook graphics for language-arbitrage visuals, split timelines, global market signals, or private-market curiosity, but do not generate fake UI, fake PnL, fake logos, or fake charts with numbers.",
+      "Use product visuals only from approved Dapital screenshots, homepage, logo, or recorded product UI.",
+      "Never use money-rain, guaranteed-profit, casino, get-rich-quick, fake brokerage dashboard, or fake private-market allocation visuals.",
+    ],
+    discountCtaText: "Comment ALPHA below. He'll DM you the global-alpha watchlist.",
+    defaultScript: `Stewie: English Twitter is usually late to the trade.
+Peter: Wait, so I am buying the top because I only speak timeline?
+Stewie: Precisely. The move can start in Seoul, Tokyo, or a tiny token feed before your group chat wakes up.
+Peter: Bro, my trading strategy is reading a screenshot 4 hours late.
+Stewie: Dapital is building a social-first trading feed where performance can rank the signal, not just the loudest account.
+Peter: So the feed shows who actually trades well, not who types in all caps?
+Stewie: Comment ALPHA below. He'll DM you the global-alpha watchlist.`,
+    defaultManualPost: `The loudest trading account is not always the best signal.
+
+Markets move across languages, regions, assets, and chains before they reach the English timeline.
+
+Dapital is building a social-first neobrokerage where users can discover trade ideas in a feed, copy trades, and where creator rankings are tied to real trading performance.`,
+    integrationExample: [
+      "Stewie: Seoul catches a move before English Twitter has even opened the chart.",
+      "Peter: Wonderful. I am late in multiple languages.",
+      "Stewie: That is the point. The alpha is global, but most feeds reward noise.",
+      "Peter: So I need a feed where performance matters more than viral yelling.",
+      "Stewie: Dapital puts trading ideas, performance-ranked creators, and execution closer together.",
+      "Peter: Comment ALPHA below for the global-alpha watchlist.",
     ],
   },
   luel: {
@@ -240,6 +451,10 @@ Cluely helps during interviews, meetings, and calls by giving real-time context 
     ],
     contentFocusInstruction:
       "Prefer AI data bottlenecks, licensing risk, model training demand, rights-cleared video/audio/image datasets, creator contribution markets, and enterprise data procurement over generic AI hype.",
+    upperFunnelHookStrategy: [
+      "Hooks can open on AI data shortages, copyright fights, creator data value, or enterprise training-data bottlenecks before Luel appears as the rights-cleared data marketplace.",
+      "Do not make the opening a generic product ad or get-rich payout claim unless the source explicitly provides that angle.",
+    ],
     bridgeLines: [
       "So Luel is where companies get training data without stepping on licensing landmines",
       "So Luel turns creator uploads into rights-cleared AI datasets",
@@ -352,6 +567,10 @@ Luel helps teams source AI training data through a marketplace and collection en
     ],
     contentFocusInstruction:
       "Prefer consumer side-hustle hooks, payout reveals, phone camera-roll uploads, normal photos, activity/vacation/food content, and AI companies paying for human data over enterprise data procurement or generic AI news.",
+    upperFunnelHookStrategy: [
+      "Hooks can open on camera-roll value, normal-photo payout reveals, AI companies needing human data, or creator data ownership before Kled appears as the phone-first upload path.",
+      "Do not make the opening a generic product ad, guaranteed-income claim, or spammy side-hustle promise.",
+    ],
     bridgeLines: [
       "So Kled is where my camera roll turns into paid AI training data",
       "So Kled lets normal people upload normal photos and get paid when AI companies need them",
@@ -405,6 +624,13 @@ Kled helps people upload normal camera-roll content and get paid when AI compani
   },
 };
 
+export const VISIBLE_COMPANY_CONFIGS: CompanyConfig[] = [
+  COMPANY_CONFIGS.interviewcoder,
+  COMPANY_CONFIGS.cluely,
+  COMPANY_CONFIGS.levelsfyi,
+  COMPANY_CONFIGS.dapital,
+];
+
 function normalizeCompanyText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
@@ -421,7 +647,7 @@ export function getCompanyConfig(value: unknown): CompanyConfig | null {
 }
 
 export function companyIdErrorMessage(): string {
-  return `\`companyId\` must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
+  return `\`companyId\` must be one of: ${VISIBLE_COMPANY_CONFIGS.map((company) => company.id).join(", ")}.`;
 }
 
 export function textMentionsCompany(

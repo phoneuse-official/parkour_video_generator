@@ -1,0 +1,39 @@
+video_plan:
+  brand_id: "interviewcoder"
+  target_user: "new_grad_swe"
+  hook_type: "resource"
+  script_mode: "tool_or_resource"
+  content_territory: "github_interview_repo"
+  script:
+    - { id: "l1", speaker: "Stewie", label: "hook", text: "This interview prep repo is useful, but it will not talk for you live.", source_required: true }
+    - { id: "l2", speaker: "Peter", label: "reaction", text: "Great. The repo has courage and I have sweat.", source_required: false }
+    - { id: "l3", speaker: "Stewie", label: "proof", text: "Use it for patterns, edge cases, and system design refreshers.", source_required: true }
+    - { id: "l4", speaker: "Peter", label: "tension", text: "But the live round is where I forget how arrays work.", source_required: false }
+    - { id: "l5", speaker: "Stewie", label: "product_bridge", text: "InterviewCoder helps keep the approach, edge cases, and complexity organized while you talk.", source_required: false }
+    - { id: "l6", speaker: "Peter", label: "cta", text: "Comment DSA and I will send the repo plus the live-round checklist.", source_required: false }
+  product_placement:
+    first_product_line_index: 5
+    total_lines: 6
+    first_product_timeline_pct: 67
+  broll_plan:
+    density: "strong_anchor_first"
+    slots:
+      - { line_id: "l1", slot_type: "hook_graphic", asset_intent: "generated_image", source_required: true, readable_text_allowed: false, generated_text_allowed: false, anchor_phrase: "interview prep repo", reuse_reason: "none" }
+      - { line_id: "l3", slot_type: "proof_source", asset_intent: "source_screenshot", source_required: true, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "patterns, edge cases", reuse_reason: "none" }
+      - { line_id: "l4", slot_type: "concept_visual", asset_intent: "generated_image", source_required: false, readable_text_allowed: false, generated_text_allowed: false, anchor_phrase: "live round", reuse_reason: "none" }
+      - { line_id: "l5", slot_type: "product_bridge", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "InterviewCoder", reuse_reason: "none" }
+      - { line_id: "l6", slot_type: "cta_card", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Comment DSA", reuse_reason: "none" }
+  acquisition_plan:
+    discovery_scope: "all_web"
+    default_auto_use: true
+    candidates:
+      - { slot_line_id: "l1", source_origin: "generated", rights_status: "generated", publish_risk: "low", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l3", source_origin: "public_web", rights_status: "public_candidate", publish_risk: "medium", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l5", source_origin: "local", rights_status: "approved", publish_risk: "low", brand_safety: "pass", required_metadata: ["decode_status", "preflight_status"] }
+  cta:
+    keyword: "DSA"
+    promise: "repo plus live-round checklist"
+    offer_code: ""
+  qa:
+    status: "pass"
+    issues: []

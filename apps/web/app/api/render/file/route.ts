@@ -89,7 +89,7 @@ function fileStream(req: Request, filePath: string): ReadableStream<Uint8Array> 
   });
 }
 
-export async function GET(req: Request) {
+async function renderFileResponse(req: Request, includeBody: boolean) {
   const { searchParams } = new URL(req.url);
   const company = getCompanyConfig(searchParams.get("companyId"));
   if (!company) {
@@ -133,8 +133,8 @@ export async function GET(req: Request) {
       keyword: postInfo?.keyword,
       date: safeDate(postInfo?.renderedAt, textStats.mtime),
     });
-    const webStream = fileStream(req, postTextPath);
-    return new Response(webStream, {
+    const body = includeBody ? fileStream(req, postTextPath) : null;
+    return new Response(body, {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Content-Length": String(textStats.size),
@@ -155,6 +155,12 @@ export async function GET(req: Request) {
       { status: 404 },
     );
   }
+  if (stats.size <= 0) {
+    return Response.json(
+      { error: "Rendered video file is empty. Render again before downloading." },
+      { status: 404 },
+    );
+  }
 
   const filename =
     postInfo?.videoFilename ??
@@ -164,9 +170,9 @@ export async function GET(req: Request) {
       keyword: postInfo?.keyword,
       date: safeDate(postInfo?.renderedAt, stats.mtime),
     })}.mp4`;
-  const webStream = fileStream(req, outputPath);
+  const body = includeBody ? fileStream(req, outputPath) : null;
 
-  return new Response(webStream, {
+  return new Response(body, {
     headers: {
       "Content-Type": "video/mp4",
       "Content-Length": String(stats.size),
@@ -174,4 +180,12 @@ export async function GET(req: Request) {
       "Cache-Control": "no-store",
     },
   });
+}
+
+export async function GET(req: Request) {
+  return renderFileResponse(req, true);
+}
+
+export async function HEAD(req: Request) {
+  return renderFileResponse(req, false);
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Player } from "@remotion/player";
 
 import { MainComposition } from "@/remotion/MainComposition";
@@ -8,6 +8,13 @@ import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { GenerateResponse, MainCompositionInputProps } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { CompanyId } from "@/config/brand";
+import {
+  canGenerateStudioPreview,
+  canStartStudioRender,
+  studioPreviewDisabledReason,
+  studioRenderDisabledReason,
+  studioScriptEditDisabledReason,
+} from "@/components/studio/studio-utils";
 
 export type VariantPreviewState =
   | { kind: "idle" }
@@ -17,15 +24,16 @@ export type VariantPreviewState =
 
 export type VariantRenderState =
   | { kind: "idle" }
-  | { kind: "queued" }
-  | { kind: "rendering"; progress: number; stage: string }
-  | { kind: "rendered"; at: number }
+  | { kind: "queued"; queuedAt?: number }
+  | { kind: "rendering"; progress: number; stage: string; startedAt?: number }
+  | { kind: "rendered"; at: number; durationMs?: number }
   | { kind: "error"; message: string };
 
 export type VariantCard = {
   variant: VideoVariant;
   preview: VariantPreviewState;
   render: VariantRenderState;
+  remixError?: string;
 };
 
 type VariantCardGridProps = {
@@ -41,6 +49,30 @@ type VariantCardGridProps = {
   sendingRemixVariantIds?: Set<string>;
 };
 
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes === 0) {
+    return `${seconds}s`;
+  }
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+function scriptModeLabel(value: string | undefined): string {
+  if (value === "soft_ad_short") return "Soft ad short";
+  if (value === "tool_or_resource") return "Tool/resource";
+  if (value === "technical_explainer") return "Technical explainer";
+  if (value === "fix_tutorial") return "Fix tutorial";
+  return value ?? "Not set";
+}
+
+function sopToneClass(status: string | undefined): string {
+  if (status === "pass") return "border-green-500/30 bg-green-500/10 text-green-300";
+  if (status === "fail") return "border-red-500/30 bg-red-500/10 text-red-300";
+  return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+}
+
 export function VariantCardGrid({
   cards,
   companyId,
@@ -54,6 +86,18 @@ export function VariantCardGrid({
   sendingRemixVariantIds = new Set(),
 }: VariantCardGridProps) {
   const [activeVariantId, setActiveVariantId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const hasActiveRender = cards.some((card) =>
+      card.render.kind === "queued" || card.render.kind === "rendering",
+    );
+    if (!hasActiveRender) {
+      return;
+    }
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [cards]);
 
   if (cards.length === 0) {
     return null;
@@ -81,6 +125,15 @@ export function VariantCardGrid({
             card.preview.kind === "ready"
               ? getCompositionDurationFrames(card.preview.props.segments)
               : 1;
+          const canGeneratePreview = canGenerateStudioPreview(card);
+          const previewDisabledReason = studioPreviewDisabledReason(card);
+          const renderDisabledReason = studioRenderDisabledReason(card);
+          const scriptEditDisabledReason = studioScriptEditDisabledReason(card);
+          const renderElapsedMs = card.render.kind === "queued" && card.render.queuedAt
+            ? now - card.render.queuedAt
+            : card.render.kind === "rendering" && card.render.startedAt
+              ? now - card.render.startedAt
+              : null;
 
           return (
             <article
@@ -112,13 +165,49 @@ export function VariantCardGrid({
                 className="mb-3 h-52 w-full rounded-lg border border-border bg-card p-3 font-mono text-xs leading-5 text-foreground outline-none transition focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                 value={card.variant.script}
                 onChange={(event) => onEditScript(card.variant.id, event.target.value)}
-                disabled={
-                  card.preview.kind === "loading" ||
-                  card.render.kind === "queued" ||
-                  card.render.kind === "rendering"
-                }
+                disabled={Boolean(scriptEditDisabledReason)}
+                title={scriptEditDisabledReason ?? undefined}
                 spellCheck={false}
               />
+              {scriptEditDisabledReason && (
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Script editing locked: {scriptEditDisabledReason}
+                </p>
+              )}
+
+              {card.preview.kind === "ready" && (
+                <div className="mb-3 rounded-lg border border-border bg-card p-3 text-xs">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-muted px-2 py-1 font-semibold text-foreground">
+                      Mode: {scriptModeLabel(
+                        card.preview.response.scriptMode ??
+                          card.preview.response.qualityReport?.sopCompliance?.script.scriptMode,
+                      )}
+                    </span>
+                    <span className={`rounded border px-2 py-1 font-semibold ${sopToneClass(card.preview.response.qualityReport?.sopCompliance?.status)}`}>
+                      SOP: {card.preview.response.qualityReport?.sopCompliance?.status ?? "not checked"}
+                    </span>
+                    <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
+                      B-roll slots: {card.preview.response.qualityReport?.sopCompliance?.broll.slots.length ?? 0}
+                    </span>
+                    {typeof card.preview.response.qualityReport?.visualBeats?.brollQualityScore === "number" && (
+                      <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
+                        B-roll score: {card.preview.response.qualityReport.visualBeats.brollQualityScore}
+                      </span>
+                    )}
+                  </div>
+                  {card.preview.response.qualityReport?.sopCompliance?.issues[0] && (
+                    <p className="text-muted-foreground">
+                      First SOP issue: {card.preview.response.qualityReport.sopCompliance.issues[0].message}
+                    </p>
+                  )}
+                  {card.preview.response.qualityReport?.visualBeats?.brollStyleWarnings?.[0] && (
+                    <p className="mt-1 text-muted-foreground">
+                      B-roll warning: {card.preview.response.qualityReport.visualBeats.brollStyleWarnings[0]}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {(card.variant.caption || card.variant.dmTemplate) && (
                 <div className="mb-4 space-y-3">
@@ -237,12 +326,8 @@ export function VariantCardGrid({
                     setActiveVariantId(card.variant.id);
                     onGeneratePreview(card.variant, index);
                   }}
-                  disabled={
-                    card.preview.kind === "loading" ||
-                    card.render.kind === "queued" ||
-                    card.render.kind === "rendering" ||
-                    card.variant.script.trim() === ""
-                  }
+                  disabled={!canGeneratePreview}
+                  title={previewDisabledReason ?? undefined}
                   className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {card.preview.kind === "loading"
@@ -265,7 +350,8 @@ export function VariantCardGrid({
                 </button>
                 <button
                   onClick={() => onRender(card.variant.id)}
-                  disabled={card.preview.kind !== "ready" || card.render.kind === "rendering"}
+                  disabled={!canStartStudioRender(card)}
+                  title={renderDisabledReason ?? undefined}
                   className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {card.render.kind === "queued"
@@ -280,6 +366,7 @@ export function VariantCardGrid({
                       key={`${card.variant.id}-${card.render.at}`}
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&t=${card.render.at}`}
                       download
+                      title="Download the verified MP4 render."
                       className="inline-flex items-center justify-center rounded-lg border border-green-500 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-500 hover:text-white"
                     >
                       Download video
@@ -287,6 +374,7 @@ export function VariantCardGrid({
                     <a
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&format=text&t=${card.render.at}`}
                       download
+                      title="Download the caption and DM reply text generated with this render."
                       className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                     >
                       Caption/DM file
@@ -296,6 +384,7 @@ export function VariantCardGrid({
                         type="button"
                         onClick={() => onSendToRemix(card.variant.id)}
                         disabled={sendingRemixVariantIds.has(card.variant.id)}
+                        title="Send this rendered MP4 to Remix Variants as a source video."
                         className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {sendingRemixVariantIds.has(card.variant.id)
@@ -307,16 +396,63 @@ export function VariantCardGrid({
                 )}
               </div>
 
+              {(previewDisabledReason || renderDisabledReason) && (
+                <div className="mt-3 grid gap-2 text-xs text-muted-foreground">
+                  {previewDisabledReason && (
+                    <p>Preview: {previewDisabledReason}</p>
+                  )}
+                  {renderDisabledReason && (
+                    <p>MP4: {renderDisabledReason}</p>
+                  )}
+                </div>
+              )}
+
               {card.render.kind === "idle" && card.preview.kind === "ready" && (
                 <p className="mt-3 text-xs text-muted-foreground">
                   Click Create MP4 to generate the final downloadable video.
                 </p>
               )}
 
+              {(card.render.kind === "queued" || card.render.kind === "rendering") && (
+                <div className="mt-3 rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-xs text-blue-100">
+                  <div className="mb-2 h-2 w-full overflow-hidden rounded-full bg-blue-950/60">
+                    <div
+                      className="h-full bg-blue-400 transition-[width] duration-300"
+                      style={{
+                        width: `${card.render.kind === "rendering"
+                          ? Math.max(3, Math.round(card.render.progress * 100))
+                          : 3}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {card.render.kind === "queued" ? "Waiting for current render" : card.render.stage}
+                    </span>
+                    {renderElapsedMs !== null && (
+                      <span className="text-blue-200">
+                        elapsed {formatDuration(renderElapsedMs)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-blue-200/80">
+                    Remotion renders can pause near media-heavy stages; progress is still updating while this panel is visible.
+                  </p>
+                </div>
+              )}
+
               {card.render.kind === "rendered" && (
                 <p className="mt-3 text-xs text-green-400">
-                  Your final video is ready. Click Download video.
+                  Your final video is ready
+                  {card.render.durationMs ? ` after ${formatDuration(card.render.durationMs)}` : ""}.
+                  {" "}Click Download video.
                 </p>
+              )}
+
+              {card.remixError && (
+                <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm whitespace-pre-wrap text-amber-100">
+                  Send to Remix failed: {card.remixError}
+                </div>
               )}
 
               {card.render.kind === "error" && (

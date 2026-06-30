@@ -1,0 +1,205 @@
+version: "0.1"
+
+brands:
+  - "interviewcoder"
+  - "cluely"
+  - "levelsfyi"
+  - "dapital"
+
+required_top_level_fields:
+  - "version"
+  - "source_markdown"
+  - "brand_id"
+  - "brand_name"
+  - "aliases"
+  - "asset_folder"
+  - "positioning"
+  - "claims"
+  - "target_users"
+  - "hook_territories"
+  - "product_bridge_patterns"
+  - "broll_slot_rules"
+  - "script_rules"
+  - "broll_defaults"
+  - "acquisition_rules"
+  - "video_broll_rules"
+  - "source_policy"
+  - "publish_safety_metadata"
+  - "visual_quality_rules"
+  - "sop_gate_policy"
+  - "cta_library"
+  - "qa_rules"
+
+minimums:
+  hook_territories: 20
+  target_users: 1
+  cta_comment_keywords: 1
+  product_bridge_patterns: 1
+
+slot_types:
+  - "hook_graphic"
+  - "proof_source"
+  - "concept_visual"
+  - "reaction_meme"
+  - "product_bridge"
+  - "cta_card"
+
+script_rules:
+  script_modes:
+    - "soft_ad_short"
+    - "fix_tutorial"
+    - "technical_explainer"
+    - "tool_or_resource"
+  required_labels:
+    - "hook"
+    - "tension"
+    - "product_bridge"
+    - "cta"
+  product_placement_pct:
+    min: 65
+    max: 80
+
+broll_defaults:
+  density: "strong_anchor_first"
+  default_structure: "front_strong_middle_proof_tension_late_product_cta"
+  hook_window_sec: [0, 3]
+  proof_readable_text_allowed: true
+  generated_text_allowed: false
+  generated_fake_ui_allowed: false
+  generated_fake_logo_allowed: false
+  generated_fake_chart_allowed: false
+  product_generated_ui_allowed: false
+  source_enhanced_ai_hook_graphic: true
+
+acquisition_rules:
+  discovery_scope: "all_web"
+  default_auto_use: true
+  required_priority_entries:
+    - "approved_brand_assets"
+    - "local_curated_source_assets"
+    - "official_page_screenshot_or_screen_recording"
+    - "public_web_screenshot_or_video"
+    - "public_social_video"
+    - "search_image"
+    - "gif_reaction_library"
+    - "source_enhanced_ai_hook_graphic"
+    - "generated_concept_visual"
+    - "none"
+
+source_policy:
+  real_screenshot_text_allowed: true
+  real_video_text_allowed: true
+  generated_visual_text_allowed: false
+  generated_visual_can_satisfy_proof: false
+
+publish_safety_metadata:
+  required_fields:
+    - "source_url"
+    - "source_origin"
+    - "rights_status"
+    - "publish_risk"
+    - "brand_safety"
+    - "decode_status"
+    - "preflight_status"
+
+visual_quality_rules:
+  required_fields:
+    - "recommended_slot_distribution"
+    - "mode_slot_distribution"
+    - "broll_reuse_rules"
+    - "meme_rules"
+    - "generated_visual_rules"
+    - "proof_visual_rules"
+    - "product_bridge_rules"
+    - "cta_visual_rules"
+  recommended_slot_distribution:
+    required_slots:
+      - "hook_graphic"
+      - "proof_source"
+      - "concept_visual"
+      - "reaction_meme"
+      - "product_bridge"
+      - "cta_card"
+  mode_slot_distribution:
+    required_modes:
+      - "soft_ad_short"
+      - "fix_tutorial"
+      - "technical_explainer"
+      - "tool_or_resource"
+    required_categories:
+      - "hook_graphic"
+      - "proof_source"
+      - "screen_recording_ui"
+      - "concept_diagram"
+      - "reaction_meme"
+      - "product_cta"
+  broll_reuse_rules:
+    required_allowed_reasons:
+      - "same_mechanism_new_step"
+      - "before_after_comparison"
+      - "source_reinforcement"
+    require_reuse_reason: true
+  meme_rules:
+    max_slots_default: 3
+    require_reaction_context: true
+  generated_visual_rules:
+    generated_text_allowed: false
+    fake_ui_allowed: false
+    fake_chart_allowed: false
+  proof_visual_rules:
+    generated_proof_allowed: false
+  product_bridge_rules:
+    generated_product_ui_allowed: false
+  cta_visual_rules:
+    prefer_branded_card: true
+
+sop_gate_policy:
+  mode: "observe_only"
+  blocking_enabled: false
+  status_actions:
+    pass: "pass"
+    needs_review: "warn"
+    fail: "would_block"
+  required_hard_block_candidates:
+    - "product_first_hook"
+    - "product_before_tension"
+    - "generated_proof"
+    - "generated_product_ui"
+    - "wrong_brand_cta"
+
+fixture_requirements:
+  required_top_level_fields:
+    - "video_plan"
+  required_video_plan_fields:
+    - "brand_id"
+    - "target_user"
+    - "hook_type"
+    - "script_mode"
+    - "content_territory"
+    - "script"
+    - "product_placement"
+    - "broll_plan"
+    - "acquisition_plan"
+    - "cta"
+    - "qa"
+  required_line_fields:
+    - "id"
+    - "speaker"
+    - "label"
+    - "text"
+    - "source_required"
+  required_broll_slot_fields:
+    - "line_id"
+    - "slot_type"
+    - "asset_intent"
+    - "source_required"
+    - "readable_text_allowed"
+    - "generated_text_allowed"
+    - "anchor_phrase"
+    - "reuse_reason"
+  required_candidate_fields:
+    - "slot_line_id"
+    - "source_origin"
+    - "rights_status"
+    - "publish_risk"
+    - "brand_safety"

@@ -26,6 +26,8 @@ const nextConfig: NextConfig = {
         aggregateTimeout: 300,
         ignored: [
           "**/.next/**",
+          "**/backgrounds/**",
+          "**/public/generated/**",
           "**/.venv/**",
           "**/services/**/runtime/**",
           "**/services/**/.runtime/**",

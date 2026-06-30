@@ -20,11 +20,13 @@ import {
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
+import { inferScriptMode } from "@/lib/sopCompliance";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
 import {
   isSelectedBackgroundVideo,
+  isScriptMode,
   type GenerateResponse,
   type InputSegment,
   type MainCompositionInputProps,
@@ -133,6 +135,7 @@ export async function PATCH(req: Request) {
     replacementText?: string;
     sourceUrl?: string;
     postText?: string;
+    scriptMode?: unknown;
   };
   try {
     body = await req.json();
@@ -184,7 +187,13 @@ export async function PATCH(req: Request) {
   }
 
   await ensureGeneratedDirs();
-  const planned = await planSegments(parsed, company);
+  const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
+  let planned = await planSegments(parsed, company, requestedScriptMode);
+  const scriptMode =
+    requestedScriptMode ??
+    planned.find((segment) => segment.scriptMode)?.scriptMode ??
+    inferScriptMode(planned);
+  planned = planned.map((segment) => ({ ...segment, scriptMode }));
   const rendered: RenderedSegment[] = [];
   const usedBrollUrls = new Set<string>();
 
@@ -222,7 +231,7 @@ export async function PATCH(req: Request) {
 
     const measuredSec = await measureMp3DurationSec(filePath);
     if (measuredSec === null) {
-      console.warn(`[generate/segment] ffprobe unavailable for ${fileName}, falling back to Whisper-estimated duration`);
+      throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
     }
 
     let timedWords = speech.words;
@@ -266,6 +275,7 @@ export async function PATCH(req: Request) {
       id: segment.id,
       lineNumber: segment.lineNumber,
       text: preparedText.captionText,
+      scriptMode: segment.scriptMode ?? scriptMode,
       speaker: segment.speaker,
       speakerSource: segment.speakerSource,
       highlightPhrases: segment.highlightPhrases,
@@ -281,6 +291,7 @@ export async function PATCH(req: Request) {
     fps: 30,
     companyId: company.id,
     companyAssetFolder: company.assetFolder,
+    scriptMode,
     background: existingBackground,
     visualStyle: existingVisualStyle,
     segments: rendered,

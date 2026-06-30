@@ -1,6 +1,6 @@
 {
   "createdAt": "2026-05-13T00:00:00.000Z",
-  "instructions": "Drop image/video files into public/assets/user-broll and add entries to assets. The resolver matches triggers against script text, B-roll search query, reaction query, generation prompt, and visual reason.",
+  "instructions": "Drop image/video files into public/assets/user-broll and add entries to assets. The resolver matches triggers against script text, B-roll search query, reaction query, generation prompt, and visual reason. Source-proof screenshots are curated from public pages and mirrored to /Volumes/Mac SSD/ParkourForge/broll.",
   "assets": [
     {
       "file": "linkedin-recruiter-dm-01.png",
@@ -17,7 +17,14 @@
         "accept request",
         "linkedin outreach"
       ],
-      "avoid": ["leetcode", "offer letter", "layoff", "hiring freeze", "calendar invite", "ats rejection"],
+      "avoid": [
+        "leetcode",
+        "offer letter",
+        "layoff",
+        "hiring freeze",
+        "calendar invite",
+        "ats rejection"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -37,7 +44,14 @@
         "accept request",
         "linkedin outreach"
       ],
-      "avoid": ["leetcode", "offer letter", "layoff", "hiring freeze", "calendar invite", "ats rejection"],
+      "avoid": [
+        "leetcode",
+        "offer letter",
+        "layoff",
+        "hiring freeze",
+        "calendar invite",
+        "ats rejection"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -57,7 +71,11 @@
         "resume rejected",
         "other candidates"
       ],
-      "avoid": ["offer letter", "salary negotiation", "linkedin connection"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "linkedin connection"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -77,7 +95,11 @@
         "resume rejected",
         "keep your application on file"
       ],
-      "avoid": ["offer letter", "salary negotiation", "linkedin connection"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "linkedin connection"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -99,7 +121,11 @@
         "3sum",
         "longest substring"
       ],
-      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "avoid": [
+        "offer letter",
+        "layoff",
+        "calendar invite"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -121,7 +147,11 @@
         "accepted solution",
         "data structure"
       ],
-      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "avoid": [
+        "offer letter",
+        "layoff",
+        "calendar invite"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -141,7 +171,11 @@
         "shared screen",
         "camera turns on"
       ],
-      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "avoid": [
+        "offer letter",
+        "layoff",
+        "calendar invite"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -161,7 +195,11 @@
         "shared screen",
         "backend engineer interview"
       ],
-      "avoid": ["offer letter", "layoff", "calendar invite"],
+      "avoid": [
+        "offer letter",
+        "layoff",
+        "calendar invite"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -181,7 +219,12 @@
         "negotiation chat",
         "revised offer"
       ],
-      "avoid": ["rejection", "layoff", "hiring freeze", "ats rejection"],
+      "avoid": [
+        "rejection",
+        "layoff",
+        "hiring freeze",
+        "ats rejection"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -201,7 +244,12 @@
         "negotiation chat",
         "revised offer"
       ],
-      "avoid": ["rejection", "layoff", "hiring freeze", "ats rejection"],
+      "avoid": [
+        "rejection",
+        "layoff",
+        "hiring freeze",
+        "ats rejection"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -221,7 +269,11 @@
         "macroeconomic headwinds",
         "difficult news"
       ],
-      "avoid": ["offer letter", "salary negotiation", "leetcode"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "leetcode"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -241,7 +293,11 @@
         "workplace news",
         "about 12 percent"
       ],
-      "avoid": ["offer letter", "salary negotiation", "leetcode"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "leetcode"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -261,7 +317,11 @@
         "load balancer",
         "message queue"
       ],
-      "avoid": ["leetcode", "offer letter", "linkedin connection"],
+      "avoid": [
+        "leetcode",
+        "offer letter",
+        "linkedin connection"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -281,7 +341,11 @@
         "load balancer",
         "high level design"
       ],
-      "avoid": ["leetcode", "offer letter", "linkedin connection"],
+      "avoid": [
+        "leetcode",
+        "offer letter",
+        "linkedin connection"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -301,7 +365,12 @@
         "calendar event",
         "reschedule"
       ],
-      "avoid": ["offer letter", "rejection", "linkedin connection", "layoff"],
+      "avoid": [
+        "offer letter",
+        "rejection",
+        "linkedin connection",
+        "layoff"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -321,7 +390,12 @@
         "technical discussion",
         "ten minutes before"
       ],
-      "avoid": ["offer letter", "rejection", "linkedin connection", "layoff"],
+      "avoid": [
+        "offer letter",
+        "rejection",
+        "linkedin connection",
+        "layoff"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -341,7 +415,12 @@
         "ghosted",
         "where things stand"
       ],
-      "avoid": ["offer letter", "salary negotiation", "layoff", "leetcode"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "layoff",
+        "leetcode"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -361,7 +440,12 @@
         "next steps",
         "ghosted"
       ],
-      "avoid": ["offer letter", "salary negotiation", "layoff", "leetcode"],
+      "avoid": [
+        "offer letter",
+        "salary negotiation",
+        "layoff",
+        "leetcode"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
@@ -381,7 +465,12 @@
         "wave on zoom",
         "live call"
       ],
-      "avoid": ["screen share", "leetcode", "offer letter", "calendar invite"],
+      "avoid": [
+        "screen share",
+        "leetcode",
+        "offer letter",
+        "calendar invite"
+      ],
       "priority": 98,
       "source": "user generated asset",
       "autoUse": true
@@ -401,10 +490,276 @@
         "wave on zoom",
         "live call"
       ],
-      "avoid": ["screen share", "leetcode", "offer letter", "calendar invite"],
+      "avoid": [
+        "screen share",
+        "leetcode",
+        "offer letter",
+        "calendar invite"
+      ],
       "priority": 96,
       "source": "user generated asset",
       "autoUse": true
+    },
+    {
+      "file": "source-proof/levelsfyi-software-engineer-compensation-36d020ea.png",
+      "title": "Levels.fyi software engineer compensation page",
+      "triggers": [
+        "levels.fyi",
+        "levels fyi",
+        "software engineer compensation",
+        "salary levels",
+        "total compensation",
+        "engineer salary",
+        "salary data",
+        "compensation data",
+        "big tech salary",
+        "pay band"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 98,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.levels.fyi/t/software-engineer",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/levelsfyi-openai-software-engineer-dad0fb66.png",
+      "title": "Levels.fyi OpenAI software engineer salaries",
+      "triggers": [
+        "openai salary",
+        "openai compensation",
+        "openai software engineer salary",
+        "levels.fyi openai",
+        "ai engineer salary",
+        "senior ai engineer compensation"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 97,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.levels.fyi/companies/openai/salaries/software-engineer",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/levelsfyi-google-software-engineer-830681de.png",
+      "title": "Levels.fyi Google software engineer salaries",
+      "triggers": [
+        "google salary",
+        "google compensation",
+        "google software engineer salary",
+        "levels.fyi google",
+        "software engineer pay",
+        "big tech compensation"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 96,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.levels.fyi/companies/google/salaries/software-engineer",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/levelsfyi-meta-software-engineer-c548c91d.png",
+      "title": "Levels.fyi Meta software engineer salaries",
+      "triggers": [
+        "meta salary",
+        "facebook salary",
+        "meta compensation",
+        "meta software engineer salary",
+        "levels.fyi meta",
+        "big tech compensation"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 95,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.levels.fyi/companies/facebook/salaries/software-engineer",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/github-trending-developer-tools-70e49103.png",
+      "title": "GitHub trending developer repositories",
+      "triggers": [
+        "github repo",
+        "github trending",
+        "open source repo",
+        "developer tools",
+        "typescript repo",
+        "repository proof",
+        "github proof",
+        "stars"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 94,
+      "source": "public source screenshot",
+      "sourceUrl": "https://github.com/trending/typescript?since=weekly",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/github-copilot-feature-page-ec57d26d.png",
+      "title": "GitHub Copilot product page",
+      "triggers": [
+        "github copilot",
+        "ai coding assistant",
+        "coding assistant",
+        "developer ai tool",
+        "ai code completion",
+        "copilot"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 93,
+      "source": "public source screenshot",
+      "sourceUrl": "https://github.com/features/copilot",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/openai-careers-page-08aa5edd.png",
+      "title": "OpenAI careers page",
+      "triggers": [
+        "openai careers",
+        "openai jobs",
+        "ai company hiring",
+        "ai lab careers",
+        "job posting",
+        "career page"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 92,
+      "source": "public source screenshot",
+      "sourceUrl": "https://openai.com/careers/",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/anthropic-careers-page-131d7342.png",
+      "title": "Anthropic careers page",
+      "triggers": [
+        "anthropic careers",
+        "anthropic jobs",
+        "ai company hiring",
+        "ai lab careers",
+        "job posting",
+        "career page",
+        "claude jobs"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 91,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.anthropic.com/careers",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/cluely-homepage-720e8a3d.png",
+      "title": "Cluely product homepage",
+      "triggers": [
+        "cluely",
+        "cluely app",
+        "interview ai assistant",
+        "ai meeting assistant",
+        "product homepage",
+        "ai assistant product"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 90,
+      "source": "public source screenshot",
+      "sourceUrl": "https://cluely.com/",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/yc-companies-ai-directory-27457f62.png",
+      "title": "Y Combinator AI company directory",
+      "triggers": [
+        "yc ai startups",
+        "y combinator ai",
+        "startup directory",
+        "ai startup",
+        "company directory",
+        "startup proof"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 89,
+      "source": "public source screenshot",
+      "sourceUrl": "https://www.ycombinator.com/companies?tags=Artificial%20Intelligence",
+      "autoUse": true
+    },
+    {
+      "file": "source-proof/hacker-news-front-page-f1f3bd09.png",
+      "title": "Hacker News front page",
+      "triggers": [
+        "hacker news",
+        "hn discussion",
+        "tech post",
+        "startup news",
+        "developer discussion",
+        "source post"
+      ],
+      "avoid": [
+        "meme",
+        "reaction",
+        "panic",
+        "side eye",
+        "cartoon"
+      ],
+      "priority": 88,
+      "source": "public source screenshot",
+      "sourceUrl": "https://news.ycombinator.com/",
+      "autoUse": true
     }
-  ]
+  ],
+  "updatedAt": "2026-06-24T00:00:00.000Z"
 }

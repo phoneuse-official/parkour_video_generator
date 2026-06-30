@@ -4,13 +4,29 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lightbulb, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CandidateCard } from "@/components/discovery/candidate-card";
-import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID, type CompanyId } from "@/config/brand";
+import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID, VISIBLE_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import type { QueueEntryDto } from "@/lib/discovery/types";
 
 type QueueResponse = {
   entries: QueueEntryDto[];
   total: number;
   outputDir: string;
+};
+
+type ScanPlatformSummary = {
+  fetched: number;
+  keptAfterFilters: number;
+  scored: number;
+  disabled: boolean;
+  rateLimited: boolean;
+  errors: string[];
+};
+
+type ScanResponse = {
+  newCount?: number;
+  totalQueued?: number;
+  perPlatform?: Record<string, ScanPlatformSummary>;
+  error?: string;
 };
 
 function formatScore(score: number | undefined): string {
@@ -24,6 +40,7 @@ export default function DiscoveryPage() {
   const [companyId, setCompanyId] = useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [queue, setQueue] = useState<QueueResponse | null>(null);
   const [queueError, setQueueError] = useState("");
+  const [scanMessage, setScanMessage] = useState("");
   const [busy, setBusy] = useState<"scan" | "refresh" | null>(null);
   const activeCompany = COMPANY_CONFIGS[companyId];
 
@@ -69,11 +86,24 @@ export default function DiscoveryPage() {
     setBusy("scan");
     try {
       const res = await fetch("/api/discovery/scan", { method: "POST" });
+      const summary = (await res.json().catch(() => ({}))) as ScanResponse;
       if (!res.ok) {
-        throw new Error(`Scan failed: HTTP ${res.status}`);
+        throw new Error(summary.error || `Scan failed: HTTP ${res.status}`);
       }
       await loadQueue();
-      toast.success("Ideas refreshed.");
+      const providerErrors = Object.entries(summary.perPlatform ?? {})
+        .flatMap(([provider, platform]) =>
+          platform.errors.slice(0, 3).map((error) => `${provider}: ${error}`),
+        );
+      if ((summary.newCount ?? 0) === 0 && providerErrors.length > 0) {
+        const message = `No ideas found. ${providerErrors.join(" · ")}`;
+        setScanMessage(message);
+        toast.error(message);
+      } else {
+        const message = `Ideas refreshed: ${summary.newCount ?? 0} new, ${summary.totalQueued ?? queue?.total ?? 0} queued.`;
+        setScanMessage(message);
+        toast.success(message);
+      }
     } finally {
       setBusy(null);
     }
@@ -105,7 +135,7 @@ export default function DiscoveryPage() {
               value={companyId}
               onChange={(event) => setCompanyId(event.target.value as CompanyId)}
             >
-              {Object.values(COMPANY_CONFIGS).map((company) => (
+              {VISIBLE_COMPANY_CONFIGS.map((company) => (
                 <option key={company.id} value={company.id}>
                   {company.name}
                 </option>
@@ -156,6 +186,11 @@ export default function DiscoveryPage() {
           </div>
 
           <div className="grid gap-3">
+            {scanMessage && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+                {scanMessage}
+              </div>
+            )}
             {initialLoading ? (
               <div className="rounded-lg border border-border bg-background p-5">
                 <div className="h-4 w-40 animate-shimmer rounded" />

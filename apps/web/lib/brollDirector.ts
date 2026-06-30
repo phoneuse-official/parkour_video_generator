@@ -1,8 +1,16 @@
 import "server-only";
 
 import type { CompanyConfig } from "@/config/brand";
+import { claudeText } from "@/lib/_node/anthropicClient";
+import { formatPlaybookBrollRulesForPrompt, getBrandPlaybook } from "@/lib/brandPlaybooks";
+import {
+  listDapitalLibraryCandidatesForSlot,
+  type DapitalLibraryCandidateSummary,
+  type DapitalLibrarySlot,
+} from "@/lib/dapitalBrollLibrary";
 import { openaiBrollStructuredOutput } from "@/lib/openai";
-import type { PlannedBroll, PlannedSegment } from "@/lib/types";
+import { inferBrollSopSlotType, inferScriptMode } from "@/lib/sopCompliance";
+import type { PlannedBroll, PlannedSegment, ScriptMode } from "@/lib/types";
 
 type DirectorVisualType =
   | "company_visual"
@@ -21,10 +29,13 @@ type DirectorAssetIntent =
   | "company_asset"
   | "none";
 
+type DirectorReuseReason = NonNullable<PlannedBroll["reuseReason"]>;
+
 type DirectorShot = {
   segmentId: string;
   assetIntent: DirectorAssetIntent;
   visualType: DirectorVisualType;
+  reuseReason: DirectorReuseReason;
   priority: number;
   targetStartSec: number;
   targetDurationSec: number;
@@ -37,6 +48,33 @@ type DirectorShot = {
 
 type DirectorResponse = {
   shots: DirectorShot[];
+};
+
+type DapitalLibraryPlanEntry = {
+  key: string;
+  lineNumber: number;
+  planIndex: number;
+  speaker: string;
+  text: string;
+  slotType: DapitalLibrarySlot;
+  visualType: PlannedBroll["visualType"];
+  targetStartSec?: number;
+  targetDurationSec?: number;
+  currentReason: string;
+  candidates: DapitalLibraryCandidateSummary[];
+};
+
+type DapitalLibraryPlacement = {
+  key?: string;
+  lineNumber?: number;
+  planIndex?: number;
+  clipId?: string;
+  targetDurationSec?: number;
+  reason?: string;
+};
+
+type DapitalLibraryDirectorResponse = {
+  placements?: DapitalLibraryPlacement[];
 };
 
 const directorSchema = {
@@ -53,6 +91,7 @@ const directorSchema = {
           "segmentId",
           "assetIntent",
           "visualType",
+          "reuseReason",
           "priority",
           "targetStartSec",
           "targetDurationSec",
@@ -81,6 +120,15 @@ const directorSchema = {
               "none",
             ],
           },
+          reuseReason: {
+            type: "string",
+            enum: [
+              "none",
+              "same_mechanism_new_step",
+              "before_after_comparison",
+              "source_reinforcement",
+            ],
+          },
           priority: { type: "number" },
           targetStartSec: { type: "number" },
           targetDurationSec: { type: "number" },
@@ -94,6 +142,21 @@ const directorSchema = {
     },
   },
 } satisfies Record<string, unknown>;
+
+function parseJsonObject<T>(text: string): T | null {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  const candidate = fenced?.[1] ?? text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start < 0 || end < start) {
+    return null;
+  }
+  try {
+    return JSON.parse(candidate.slice(start, end + 1)) as T;
+  } catch {
+    return null;
+  }
+}
 
 function estimateSegmentDurationSec(text: string): number {
   const words = text.split(/\s+/).filter(Boolean).length;
@@ -131,6 +194,17 @@ function sanitizeVisualType(value: DirectorVisualType): PlannedBroll["visualType
   return value;
 }
 
+function sanitizeReuseReason(value: string | undefined): DirectorReuseReason {
+  if (
+    value === "same_mechanism_new_step" ||
+    value === "before_after_comparison" ||
+    value === "source_reinforcement"
+  ) {
+    return value;
+  }
+  return "none";
+}
+
 function sanitizeAnchorPhrase(candidate: string, text: string): string | null {
   const phrase = candidate.replace(/\s+/g, " ").trim();
   if (!phrase) return null;
@@ -158,6 +232,17 @@ function compact(value: string, maxLength: number): string {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function clampedLibraryDuration(value: unknown, fallback: number, candidate?: DapitalLibraryCandidateSummary): number {
+  const parsed = typeof value === "number" && Number.isFinite(value) ? value : fallback;
+  const mediaCap =
+    candidate?.mediaType === "image"
+      ? 5.8
+      : candidate?.durationSec && candidate.durationSec > 0
+        ? Math.max(2.6, Math.min(6.4, candidate.durationSec * 1.6))
+        : 5.8;
+  return Math.round(clamp(parsed, 2.4, mediaCap) * 10) / 10;
 }
 
 function fallbackAnchor(text: string): string | null {
@@ -226,6 +311,7 @@ function shotToPlan(
     generationPrompt: wantsGenerated ? compact(shot.generationPrompt, 520) : "",
     anchorPhrase,
     confidence: Math.max(0.45, Math.min(0.98, shot.priority)),
+    reuseReason: sanitizeReuseReason(shot.reuseReason),
     visualReason:
       `B-roll director: ${compact(shot.reason, 180)} ` +
       `(target ${Math.max(0, Math.round(shot.targetStartSec * 10) / 10)}s, ` +
@@ -233,6 +319,29 @@ function shotToPlan(
     targetStartSec: Math.round(relativeStartSec * 10) / 10,
     targetDurationSec: Math.round(targetDurationSec * 10) / 10,
   };
+}
+
+function annotatePlansWithSopSlotTypes(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  return segments.map((segment, lineIndex) => {
+    const annotate = (plan: PlannedBroll): PlannedBroll => ({
+      ...plan,
+      sopSlotType: inferBrollSopSlotType({
+        plan,
+        segmentText: segment.text,
+        lineIndex,
+        totalLines: segments.length,
+        company,
+      }),
+    });
+    return {
+      ...segment,
+      brollPlan: segment.brollPlan ? annotate(segment.brollPlan) : segment.brollPlan,
+      brollPlans: segment.brollPlans?.map(annotate),
+    };
+  });
 }
 
 function deterministicOpeningFallback(segment: PlannedSegment): PlannedBroll {
@@ -246,6 +355,7 @@ function deterministicOpeningFallback(segment: PlannedSegment): PlannedBroll {
       "Peter looks suddenly confused while holding a phone; Stewie looks smug and unimpressed beside him. Bright clean cartoon reaction still, compact top-half cutaway composition. No speech bubbles, captions, labels, readable text, letters, numbers, logos, or UI.",
     anchorPhrase: fallbackAnchor(segment.text),
     confidence: 0.86,
+    reuseReason: "none",
     visualReason: `B-roll director fallback: opening line needs an immediate visual hook for ${text}.`,
   };
 }
@@ -259,6 +369,7 @@ function deterministicSegmentFallback(segment: PlannedSegment, index: number): P
     anchorPhrase,
     targetStartSec: 0,
     targetDurationSec: index === 0 ? 2.8 : 2.4,
+    reuseReason: "none" as const,
   };
 
   if (index === 0) {
@@ -403,6 +514,7 @@ function requiredProofPlan(segment: PlannedSegment, plans: PlannedBroll[]): Plan
     anchorPhrase: fallbackAnchor(segment.text),
     targetStartSec: 0,
     targetDurationSec: 2.4,
+    reuseReason: "none" as const,
   };
 
   if (
@@ -487,11 +599,597 @@ function requiredProofPlan(segment: PlannedSegment, plans: PlannedBroll[]): Plan
   return null;
 }
 
+function levelsFyiProofSearchQuery(text: string): string {
+  if (/\b(equity|stock|rsu|bonus|base|total comp|components?|breakdown)\b/i.test(text)) {
+    return "Levels.fyi compensation breakdown base bonus equity screenshot";
+  }
+  if (/\b(level|leveling|senior|staff|scope|title)\b/i.test(text)) {
+    return "Levels.fyi software engineer leveling compensation table screenshot";
+  }
+  if (/\b(offer|lowball|recruiter|deadline|range|number|negotiat)\b/i.test(text)) {
+    return "Levels.fyi offer comparison salary negotiation screenshot";
+  }
+  if (/\b(salary|pay|competitive|compensation|market|band)\b/i.test(text)) {
+    return "Levels.fyi salary range compensation by company level screenshot";
+  }
+  return "Levels.fyi compensation table salary by company and level screenshot";
+}
+
+function dapitalProofSearchQuery(text: string): string {
+  if (/\b(private|spacex|neuralink|anduril|allocation)\b/i.test(text)) {
+    return "Dapital homepage private market access SpaceX Neuralink Anduril screenshot";
+  }
+  if (/\b(creator|fee|revenue|earn|payout|kol)\b/i.test(text)) {
+    return "Dapital creator trading fee revenue demo screenshot";
+  }
+  if (/\b(seoul|tokyo|shanghai|language|global|english|timeline|alpha)\b/i.test(text)) {
+    return "Dapital homepage global alpha language arbitrage trading feed screenshot";
+  }
+  if (/\b(rank|performance|leaderboard|signal|viral|loud)\b/i.test(text)) {
+    return "Dapital performance ranked trading feed homepage screenshot";
+  }
+  if (/\b(copy|perp|perpetual|50x|trade|feed)\b/i.test(text)) {
+    return "Dapital copy trade feed perpetuals homepage screenshot";
+  }
+  return "Dapital official homepage social-first neobrokerage screenshot";
+}
+
+function genericProofSearchQuery(segment: PlannedSegment, company: CompanyConfig): string {
+  if (company.id === "levelsfyi") {
+    return levelsFyiProofSearchQuery(segment.text);
+  }
+  if (company.id === "dapital") {
+    return dapitalProofSearchQuery(segment.text);
+  }
+  return `${company.name} official homepage product proof screenshot`;
+}
+
+function sourceFirstProofPlan(
+  segment: PlannedSegment,
+  plan: PlannedBroll | null,
+  company: CompanyConfig,
+): PlannedBroll {
+  return {
+    ...(plan ?? {
+      searchQuery: "",
+      reactionQuery: "",
+      generationPrompt: "",
+      anchorPhrase: null,
+      confidence: 0.8,
+      reuseReason: "none" as const,
+      visualReason: "",
+    }),
+    decisionSource: "director",
+    sopSlotType: "proof_source",
+    visualType: "screenshot",
+    searchQuery: genericProofSearchQuery(segment, company),
+    reactionQuery: plan?.reactionQuery || "proof source check",
+    generationPrompt: "",
+    anchorPhrase: plan?.anchorPhrase ?? fallbackAnchor(segment.text),
+    confidence: Math.max(plan?.confidence ?? 0.8, 0.9),
+    visualReason:
+      `B-roll director source-first repair: ${company.name} proof must use a real readable source screenshot, not a generated visual.`,
+  };
+}
+
+function isProofVisualType(visualType: PlannedBroll["visualType"]): boolean {
+  return visualType === "screenshot" ||
+    visualType === "source_receipt" ||
+    visualType === "proof" ||
+    visualType === "chart" ||
+    visualType === "data_card" ||
+    visualType === "proof_card" ||
+    visualType === "data_visual" ||
+    visualType === "company_visual" ||
+    visualType === "playbook_visual";
+}
+
+export function enforceSourceFirstProofPlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  const playbook = getBrandPlaybook(company);
+  const generatedProofAllowed =
+    playbook?.source_policy.generated_visual_can_satisfy_proof === true ||
+    playbook?.visual_quality_rules.proof_visual_rules.generated_proof_allowed === true;
+  if (generatedProofAllowed) {
+    return segments;
+  }
+
+  const repairPlan = (
+    segment: PlannedSegment,
+    plan: PlannedBroll,
+    lineIndex: number,
+  ): PlannedBroll => {
+    const sopSlotType = plan.sopSlotType ?? inferBrollSopSlotType({
+      plan,
+      segmentText: segment.text,
+      lineIndex,
+      totalLines: segments.length,
+      company,
+    });
+    if (sopSlotType === "proof_source" && !isProofVisualType(plan.visualType)) {
+      return sourceFirstProofPlan(segment, plan, company);
+    }
+    return plan;
+  };
+
+  return segments.map((segment, lineIndex) => ({
+    ...segment,
+    brollPlan: segment.brollPlan ? repairPlan(segment, segment.brollPlan, lineIndex) : segment.brollPlan,
+    brollPlans: segment.brollPlans?.map((plan) => repairPlan(segment, plan, lineIndex)),
+  }));
+}
+
+function isCtaLine(text: string): boolean {
+  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
+    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
+}
+
+function hasReactionOrPressureContext(text: string): boolean {
+  return /\b(wait|bro|wonderful|great|so basically|that is when|insane|wild|what|dude|how quaint|precisely|freeze|blank|panic|live|call|interview|meeting|screen|timer|watched|silent|rambling|pressure|brutal|fantastic)\b/i.test(text);
+}
+
+function ctaCardPlan(segment: PlannedSegment, company: CompanyConfig): PlannedBroll {
+  const isDapital = company.id === "dapital";
+  return {
+    decisionSource: "director",
+    sopSlotType: "cta_card",
+    visualType: "company_visual",
+    searchQuery: isDapital
+      ? "Dapital official CTA brand loop comment TRADE hop on trade button"
+      : `${company.name} branded comment CTA card screenshot`,
+    reactionQuery: "",
+    generationPrompt: "",
+    anchorPhrase: fallbackAnchor(segment.text),
+    confidence: 0.9,
+    reuseReason: "none",
+    visualReason:
+      isDapital
+        ? "B-roll director CTA repair: final Dapital CTA must use an approved official CTA/product asset, never a reaction meme."
+        : "B-roll director CTA repair: comment, DM, checklist, template, and code lines need a branded CTA/comment visual instead of a reaction meme.",
+    targetStartSec: 0,
+    targetDurationSec: isDapital ? 4.2 : 2.4,
+  };
+}
+
+export function enforceRequiredCtaPlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  return segments.map((segment) => {
+    if (!isCtaLine(segment.text) || segment.manualBroll) {
+      return segment;
+    }
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const safeCtaPlans = plans
+      .filter((plan) => plan.visualType !== "reaction_meme" && plan.visualType !== "reaction")
+      .map((plan) => ({
+        ...plan,
+        sopSlotType: "cta_card" as const,
+        visualType: plan.generationPrompt.trim() ? "company_visual" as const : plan.visualType,
+        generationPrompt: "",
+        searchQuery: company.id === "dapital"
+          ? "Dapital official CTA brand loop comment TRADE hop on trade button"
+          : plan.searchQuery || `${company.name} branded comment CTA card screenshot`,
+        visualReason:
+          company.id === "dapital"
+            ? "B-roll director CTA repair: final Dapital CTA uses an approved official CTA/product asset, never a reaction meme."
+            : plan.visualReason || "B-roll director CTA repair: CTA line uses branded/comment visual.",
+      }));
+    const updatedPlans = safeCtaPlans.length > 0 ? safeCtaPlans : [ctaCardPlan(segment, company)];
+    return {
+      ...segment,
+      brollPlan: updatedPlans[0],
+      brollPlans: updatedPlans.slice(0, 1),
+    };
+  });
+}
+
+function shouldInjectMidProof(company: CompanyConfig, scriptMode: ScriptMode): boolean {
+  return scriptMode === "soft_ad_short" && company.id === "cluely";
+}
+
+function isProofPlan(plan: PlannedBroll | null | undefined): boolean {
+  return Boolean(plan && plan.sopSlotType === "proof_source" && isProofVisualType(plan.visualType));
+}
+
+export function enforceMidVideoProofPlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+  scriptMode: ScriptMode,
+): PlannedSegment[] {
+  if (!shouldInjectMidProof(company, scriptMode)) {
+    return segments;
+  }
+  const hasProof = segments.some((segment) => {
+    const plans = segment.brollPlans?.length ? segment.brollPlans : segment.brollPlan ? [segment.brollPlan] : [];
+    return plans.some(isProofPlan);
+  });
+  if (hasProof) {
+    return segments;
+  }
+
+  const firstProductIndex = segments.findIndex((segment) => segmentMentionsCompany(segment, company));
+  const candidateIndex = segments.findIndex((segment, index) =>
+    index > 0 &&
+    (firstProductIndex < 0 || index < firstProductIndex) &&
+    !segment.manualBroll &&
+    !isCtaLine(segment.text) &&
+    !hasReactionOrPressureContext(segment.text),
+  );
+  const proofIndex = candidateIndex >= 0 ? candidateIndex : Math.max(1, Math.min(segments.length - 2, 2));
+
+  return segments.map((segment, index) => {
+    if (index !== proofIndex || segment.manualBroll) {
+      return segment;
+    }
+    const proofPlan = sourceFirstProofPlan(segment, null, company);
+    return {
+      ...segment,
+      brollPlan: proofPlan,
+      brollPlans: [proofPlan],
+    };
+  });
+}
+
+function conceptReplacementForMeme(segment: PlannedSegment): PlannedBroll {
+  const text = compact(segment.text, 120);
+  return {
+    decisionSource: "director",
+    sopSlotType: "concept_visual",
+    visualType: "generated",
+    searchQuery: text,
+    reactionQuery: "",
+    generationPrompt:
+      `A concrete text-free visual metaphor for this line: ${text}. Show a clear human work/trading/interview/meeting situation with no readable words, letters, numbers, logos, captions, UI, signs, or charts.`,
+    anchorPhrase: fallbackAnchor(segment.text),
+    confidence: 0.78,
+    reuseReason: "none",
+    visualReason:
+      "B-roll director meme-context repair: non-reaction lines should use concept/proof/product visuals, not reaction memes.",
+    targetStartSec: 0,
+    targetDurationSec: 2.4,
+  };
+}
+
+export function enforceReactionMemeContextPlans(segments: PlannedSegment[]): PlannedSegment[] {
+  return segments.map((segment) => {
+    if (segment.manualBroll || hasReactionOrPressureContext(segment.text)) {
+      return segment;
+    }
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const repairedPlans = plans.map((plan) =>
+      plan.sopSlotType === "reaction_meme" || plan.visualType === "reaction_meme" || plan.visualType === "reaction"
+        ? conceptReplacementForMeme(segment)
+        : plan,
+    );
+    return {
+      ...segment,
+      brollPlan: repairedPlans[0] ?? segment.brollPlan,
+      brollPlans: repairedPlans.length > 0 ? repairedPlans : segment.brollPlans,
+    };
+  });
+}
+
+function brollReuseKey(plan: PlannedBroll): string {
+  return [
+    plan.visualType,
+    plan.sopSlotType ?? "",
+    plan.searchQuery.trim().toLowerCase(),
+    plan.reactionQuery.trim().toLowerCase(),
+    plan.generationPrompt.trim().toLowerCase(),
+  ].join("|");
+}
+
+export function enforceReuseReasons(segments: PlannedSegment[]): PlannedSegment[] {
+  const seen = new Set<string>();
+  return segments.map((segment) => {
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const updatedPlans = plans.map((plan) => {
+      if (plan.visualType === "none") {
+        return plan;
+      }
+      const key = brollReuseKey(plan);
+      const isRepeat = seen.has(key);
+      seen.add(key);
+      if (!isRepeat || (plan.reuseReason && plan.reuseReason !== "none")) {
+        return plan;
+      }
+      return {
+        ...plan,
+        reuseReason: "source_reinforcement" as const,
+        visualReason: `${plan.visualReason} B-roll director reuse repair: repeated visual intentionally reinforces the same source or mechanism.`,
+      };
+    });
+    return {
+      ...segment,
+      brollPlan: updatedPlans[0] ?? segment.brollPlan,
+      brollPlans: updatedPlans.length > 0 ? updatedPlans : segment.brollPlans,
+    };
+  });
+}
+
+function isDapitalClosingProductLeadIn(text: string): boolean {
+  return /\b(see it,\s*talk it,\s*trade it|see it talk it trade it|all one spot|mid trading app|chart casino|prove themselves|performance context|app-hop|hop on|best way to hop on)\b/i.test(text);
+}
+
+function enforceDapitalClosingProductLeadInPlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  if (company.id !== "dapital") {
+    return segments;
+  }
+  return segments.map((segment) => {
+    if (segment.manualBroll || !isDapitalClosingProductLeadIn(segment.text)) {
+      return segment;
+    }
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const reactionPlans = plans.filter((plan) =>
+      plan.sopSlotType === "reaction_meme" ||
+      plan.visualType === "reaction_meme" ||
+      plan.visualType === "reaction",
+    );
+    const productPlan = {
+      ...requiredProductBridgePlan(segment, company),
+      visualReason:
+        "B-roll director closing repair: Dapital closing product lead-in should show approved product flow, not authority/proof footage.",
+      targetStartSec: 0,
+      targetDurationSec: 3.8,
+    };
+    const secondProductPlan = {
+      ...secondDapitalProductBridgePlan(segment, company),
+      visualReason:
+        "B-roll director closing repair: long Dapital closing line needs a second approved product workflow beat so the CTA lead-in does not drop to empty background.",
+      targetStartSec: 3.2,
+      targetDurationSec: 3.6,
+    };
+    const updatedPlans = needsSecondDapitalProductBeat(segment)
+      ? [productPlan, secondProductPlan]
+      : [...reactionPlans.slice(0, 1), productPlan].slice(0, 2);
+    return {
+      ...segment,
+      brollPlan: updatedPlans[0],
+      brollPlans: updatedPlans,
+    };
+  });
+}
+
+export function enforceBrollQualityRepairs(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+  scriptMode: ScriptMode,
+): PlannedSegment[] {
+  return enforceReuseReasons(
+    enforceDapitalClosingProductLeadInPlans(
+      enforceReactionMemeContextPlans(
+        enforceRequiredCtaPlans(
+          enforceDapitalHookDensityPlans(
+            enforceRequiredProductBridgePlans(
+              enforceMidVideoProofPlans(
+                enforceSourceFirstProofPlans(segments, company),
+                company,
+                scriptMode,
+              ),
+              company,
+            ),
+            company,
+          ),
+          company,
+        ),
+      ),
+      company,
+    ),
+  );
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function segmentMentionsCompany(segment: PlannedSegment, company: CompanyConfig): boolean {
+  const playbook = getBrandPlaybook(company);
+  const aliases = [
+    company.name,
+    company.id,
+    ...(playbook?.aliases ?? []),
+  ]
+    .map((alias) => alias.trim())
+    .filter(Boolean);
+  if (aliases.length === 0) return false;
+  const pattern = new RegExp(`\\b(?:${aliases.map(escapeRegExp).join("|")})\\b`, "i");
+  return pattern.test(segment.text);
+}
+
+function productBridgeSearchQuery(segment: PlannedSegment, company: CompanyConfig): string {
+  if (company.id === "dapital") {
+    return "Dapital homepage social-first trading feed product UI screenshot";
+  }
+  if (company.id === "levelsfyi") {
+    return "Levels.fyi compensation comparison product page screenshot";
+  }
+  if (company.id === "cluely") {
+    return "Cluely homepage live meeting assistant product screenshot";
+  }
+  if (company.id === "interviewcoder") {
+    return "InterviewCoder homepage live coding interview product screenshot";
+  }
+  return `${company.name} homepage product screenshot`;
+}
+
+function requiredProductBridgePlan(segment: PlannedSegment, company: CompanyConfig): PlannedBroll {
+  return {
+    decisionSource: "director",
+    sopSlotType: "product_bridge",
+    visualType: "company_visual",
+    searchQuery: productBridgeSearchQuery(segment, company),
+    reactionQuery: "",
+    generationPrompt: "",
+    anchorPhrase: fallbackAnchor(segment.text),
+    confidence: 0.92,
+    reuseReason: "none",
+    visualReason:
+      `B-roll director product-bridge injection: ${company.name} mention needs approved brand, homepage, product UI, or screen-recording visual.`,
+    targetStartSec: 0,
+    targetDurationSec: 2.6,
+  };
+}
+
+function needsSecondDapitalProductBeat(segment: PlannedSegment): boolean {
+  const wordCount = segment.text.split(/\s+/).filter(Boolean).length;
+  return wordCount >= 15 || segment.text.length >= 92;
+}
+
+function needsSecondDapitalHookBeat(segment: PlannedSegment): boolean {
+  const wordCount = segment.text.split(/\s+/).filter(Boolean).length;
+  return segment.lineNumber === 1 && (wordCount >= 12 || segment.text.length >= 78);
+}
+
+function secondDapitalProductBridgePlan(segment: PlannedSegment, company: CompanyConfig): PlannedBroll {
+  return {
+    ...requiredProductBridgePlan(segment, company),
+    anchorPhrase:
+      sanitizeAnchorPhrase("cleaner view", segment.text) ??
+      sanitizeAnchorPhrase("easier to act on", segment.text) ??
+      sanitizeAnchorPhrase("setup is easier", segment.text) ??
+      fallbackAnchor(segment.text),
+    reuseReason: "same_mechanism_new_step",
+    visualReason:
+      "B-roll director product density repair: long Dapital product bridge should show a second official workflow beat instead of leaving the back half visually empty.",
+    targetStartSec: 3.1,
+    targetDurationSec: 3.0,
+  };
+}
+
+function secondDapitalHookPlan(segment: PlannedSegment): PlannedBroll {
+  return {
+    decisionSource: "director",
+    sopSlotType: "hook_graphic",
+    visualType: "data_visual",
+    searchQuery: "retail trading signal speed across markets",
+    reactionQuery: "",
+    generationPrompt: "",
+    anchorPhrase:
+      sanitizeAnchorPhrase("across markets", segment.text) ??
+      sanitizeAnchorPhrase("different speeds", segment.text) ??
+      fallbackAnchor(segment.text),
+    confidence: 0.88,
+    reuseReason: "same_mechanism_new_step",
+    visualReason:
+      "B-roll director hook density repair: long Dapital hook should keep approved hook-library B-roll through the second half instead of dropping to empty background.",
+    targetStartSec: 3.1,
+    targetDurationSec: 2.8,
+  };
+}
+
+function isProductBridgePlan(plan: PlannedBroll): boolean {
+  return plan.sopSlotType === "product_bridge" ||
+    plan.visualType === "company_visual" ||
+    plan.visualType === "screenshot" ||
+    plan.visualType === "playbook_visual" ||
+    plan.visualType === "source_receipt";
+}
+
+function isUnsafeProductBridgePlan(plan: PlannedBroll): boolean {
+  return plan.visualType === "generated" || plan.generationPrompt.trim().length > 0;
+}
+
+export function enforceRequiredProductBridgePlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  return segments.map((segment) => {
+    if (!segmentMentionsCompany(segment, company) || segment.manualBroll) {
+      return segment;
+    }
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const safeProductPlans = plans.filter((plan) =>
+      isProductBridgePlan(plan) && !isUnsafeProductBridgePlan(plan),
+    );
+    if (safeProductPlans.length > 0) {
+      const updatedPlans = plans.map((plan) =>
+        isProductBridgePlan(plan) && !isUnsafeProductBridgePlan(plan)
+          ? { ...plan, sopSlotType: "product_bridge" as const }
+          : plan,
+      ).filter((plan) => !(isProductBridgePlan(plan) && isUnsafeProductBridgePlan(plan)));
+      const productPlanCount = updatedPlans.filter(isProductBridgePlan).length;
+      if (company.id === "dapital" && productPlanCount === 1 && needsSecondDapitalProductBeat(segment)) {
+        updatedPlans.push(secondDapitalProductBridgePlan(segment, company));
+      }
+      return {
+        ...segment,
+        brollPlan: updatedPlans[0],
+        brollPlans: updatedPlans,
+      };
+    }
+    const productPlan = requiredProductBridgePlan(segment, company);
+    return {
+      ...segment,
+      brollPlan: productPlan,
+      brollPlans:
+        company.id === "dapital" && needsSecondDapitalProductBeat(segment)
+          ? [productPlan, secondDapitalProductBridgePlan(segment, company)]
+          : [productPlan],
+    };
+  });
+}
+
+export function enforceDapitalHookDensityPlans(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): PlannedSegment[] {
+  if (company.id !== "dapital") {
+    return segments;
+  }
+  return segments.map((segment) => {
+    if (segment.manualBroll || !needsSecondDapitalHookBeat(segment)) {
+      return segment;
+    }
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const hookPlanCount = plans.filter((plan) => plan.sopSlotType === "hook_graphic").length;
+    if (hookPlanCount !== 1) {
+      return segment;
+    }
+    const updatedPlans = [...plans, secondDapitalHookPlan(segment)];
+    return {
+      ...segment,
+      brollPlan: updatedPlans[0],
+      brollPlans: updatedPlans,
+    };
+  });
+}
+
 function secondaryPlanAfterProof(segment: PlannedSegment, requiredPlan: PlannedBroll): PlannedBroll | null {
   const lower = segment.text.toLowerCase();
   const base = {
     decisionSource: "director" as const,
     targetDurationSec: 2.4,
+    reuseReason: "none" as const,
   };
 
   if (
@@ -523,6 +1221,7 @@ function compoundProofPlans(segment: PlannedSegment): PlannedBroll[] | null {
   const base = {
     decisionSource: "director" as const,
     confidence: 0.9,
+    reuseReason: "none" as const,
   };
 
   if (
@@ -597,15 +1296,250 @@ function compoundProofPlans(segment: PlannedSegment): PlannedBroll[] | null {
   return null;
 }
 
+function asDapitalLibrarySlot(value: PlannedBroll["sopSlotType"] | undefined): DapitalLibrarySlot | null {
+  return value === "hook_graphic" ||
+    value === "proof_source" ||
+    value === "concept_visual" ||
+    value === "reaction_meme" ||
+    value === "product_bridge" ||
+    value === "cta_card"
+    ? value
+    : null;
+}
+
+async function buildDapitalLibraryPlanEntries(
+  segments: PlannedSegment[],
+  company: CompanyConfig,
+): Promise<DapitalLibraryPlanEntry[]> {
+  const entries: DapitalLibraryPlanEntry[] = [];
+  for (const [segmentIndex, segment] of segments.entries()) {
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    for (const [planIndex, plan] of plans.entries()) {
+      const slotType = asDapitalLibrarySlot(plan.sopSlotType ?? inferBrollSopSlotType({
+        plan,
+        segmentText: segment.text,
+        lineIndex: segmentIndex,
+        totalLines: segments.length,
+        company,
+      }));
+      if (!slotType) {
+        continue;
+      }
+      const candidates = await listDapitalLibraryCandidatesForSlot({
+        slot: slotType,
+        segment: {
+          ...segment,
+          brollPlan: plan,
+        },
+        limit: slotType === "product_bridge" || slotType === "cta_card" ? 12 : 8,
+      });
+      if (candidates.length === 0) {
+        continue;
+      }
+      entries.push({
+        key: `${segment.lineNumber}:${planIndex}`,
+        lineNumber: segment.lineNumber,
+        planIndex,
+        speaker: segment.speaker,
+        text: segment.text,
+        slotType,
+        visualType: plan.visualType,
+        targetStartSec: plan.targetStartSec,
+        targetDurationSec: plan.targetDurationSec,
+        currentReason: compact(plan.visualReason, 180),
+        candidates,
+      });
+    }
+  }
+  return entries.slice(0, 28);
+}
+
+function candidateForPlacement(
+  entry: DapitalLibraryPlanEntry,
+  placement: DapitalLibraryPlacement,
+): DapitalLibraryCandidateSummary | null {
+  const clipId = typeof placement.clipId === "string" ? placement.clipId.trim() : "";
+  if (!clipId) {
+    return null;
+  }
+  return entry.candidates.find((candidate) => candidate.clipId === clipId) ?? null;
+}
+
+function applyDapitalLibraryPlacements(
+  segments: PlannedSegment[],
+  entries: DapitalLibraryPlanEntry[],
+  response: DapitalLibraryDirectorResponse | null,
+): PlannedSegment[] {
+  if (!response?.placements?.length) {
+    return segments;
+  }
+  const entryByKey = new Map(entries.map((entry) => [entry.key, entry]));
+  const placementByKey = new Map<string, {
+    placement: DapitalLibraryPlacement;
+    candidate: DapitalLibraryCandidateSummary;
+  }>();
+  for (const placement of response.placements) {
+    const key =
+      typeof placement.key === "string" && placement.key.trim()
+        ? placement.key.trim()
+        : typeof placement.lineNumber === "number" && typeof placement.planIndex === "number"
+          ? `${placement.lineNumber}:${placement.planIndex}`
+          : "";
+    const entry = entryByKey.get(key);
+    if (!entry) {
+      continue;
+    }
+    const candidate = candidateForPlacement(entry, placement);
+    if (!candidate) {
+      continue;
+    }
+    placementByKey.set(key, { placement, candidate });
+  }
+  if (placementByKey.size === 0) {
+    return segments;
+  }
+
+  return segments.map((segment) => {
+    const plans = segment.brollPlans?.length
+      ? segment.brollPlans
+      : segment.brollPlan
+        ? [segment.brollPlan]
+        : [];
+    const updatedPlans = plans.map((plan, planIndex) => {
+      const match = placementByKey.get(`${segment.lineNumber}:${planIndex}`);
+      if (!match) {
+        return plan;
+      }
+      const { placement, candidate } = match;
+      const reason = typeof placement.reason === "string" && placement.reason.trim()
+        ? compact(placement.reason, 160)
+        : `selected reviewed ${candidate.slot} asset ${candidate.clipId}`;
+      const fallbackDuration =
+        plan.sopSlotType === "product_bridge"
+          ? 4.6
+          : plan.sopSlotType === "hook_graphic"
+            ? 3.8
+            : plan.targetDurationSec ?? 3.6;
+      return {
+        ...plan,
+        searchQuery: `dapital_clip_id:${candidate.clipId} | ${plan.searchQuery || candidate.summary || candidate.group || candidate.slot}`,
+        targetDurationSec: clampedLibraryDuration(placement.targetDurationSec, fallbackDuration, candidate),
+        visualReason: `${plan.visualReason} Dapital library director: ${reason}.`,
+      };
+    });
+    return {
+      ...segment,
+      brollPlan: updatedPlans[0] ?? segment.brollPlan,
+      brollPlans: updatedPlans.length > 0 ? updatedPlans : segment.brollPlans,
+    };
+  });
+}
+
+async function applyDapitalLibraryDirector(params: {
+  segments: PlannedSegment[];
+  company: CompanyConfig;
+  scriptMode: ScriptMode;
+}): Promise<PlannedSegment[]> {
+  if (params.company.id !== "dapital" || process.env.DAPITAL_BROLL_LIBRARY_DIRECTOR_MODE === "off") {
+    return params.segments;
+  }
+  const provider = (process.env.DAPITAL_BROLL_LIBRARY_DIRECTOR_PROVIDER ?? "claude").trim().toLowerCase();
+  if (provider !== "claude") {
+    return params.segments;
+  }
+  if (!process.env.ANTHROPIC_API_KEY && !process.env.VECTORENGINE_API_KEY) {
+    return params.segments;
+  }
+
+  const entries = await buildDapitalLibraryPlanEntries(params.segments, params.company);
+  if (entries.length === 0) {
+    return params.segments;
+  }
+
+  try {
+    const prompt = [
+      "You are the Dapital B-roll continuity director for a Peter/Stewie Minecraft parkour short.",
+      "The script, slot types, and candidate library are already approved. You may only choose from the listed clipIds.",
+      "Do not invent assets. Do not request VGS cards, self-made cards, generated text cards, or external search.",
+      "Prefer continuity over frantic switching. If one line has two product_bridge beats, choose workflow clips that feel like one app journey.",
+      "Product bridge should prefer official Dapital screen recordings/workflow clips, not tiny static social screenshots.",
+      "CTA should prefer official Dapital CTA/brand loop/trade-button/product-entry assets. Never choose reaction memes for CTA.",
+      "Hook/reaction meme choices should match the emotion. Celebration/W clips are fine for wins, but not for risk, late entry, or language confusion.",
+      "Proof/source should use real market context, authority clips, charts, or Dapital official proof, not generic memes.",
+      "Return JSON only: {\"placements\":[{\"key\":\"line:planIndex\",\"clipId\":\"...\",\"targetDurationSec\":4.2,\"reason\":\"short reason\"}]}",
+      "Skip a placement if none of the listed candidates fits. Never output a clipId that is not in that entry's candidates.",
+      `Script mode: ${params.scriptMode}`,
+      "Entries:",
+      JSON.stringify(
+        entries.map((entry) => ({
+          key: entry.key,
+          lineNumber: entry.lineNumber,
+          planIndex: entry.planIndex,
+          speaker: entry.speaker,
+          text: entry.text,
+          slotType: entry.slotType,
+          visualType: entry.visualType,
+          targetStartSec: entry.targetStartSec,
+          targetDurationSec: entry.targetDurationSec,
+          currentReason: entry.currentReason,
+          candidates: entry.candidates.map((candidate) => ({
+            clipId: candidate.clipId,
+            mediaType: candidate.mediaType,
+            durationSec: candidate.durationSec,
+            score: candidate.score,
+            group: candidate.group,
+            summary: candidate.summary,
+            semanticTags: candidate.semanticTags.slice(0, 8),
+            assetIntents: candidate.assetIntents.slice(0, 6),
+            memeCategories: candidate.memeCategories.slice(0, 6),
+            hookUseCases: candidate.hookUseCases.slice(0, 6),
+            selectionPriority: candidate.selectionPriority,
+          })),
+        })),
+        null,
+        2,
+      ),
+    ].join("\n\n");
+
+    const text = await claudeText({
+      prompt,
+      system: "Return valid JSON only. Choose only provided Dapital clipIds.",
+      maxTokens: Math.min(5000, Math.max(1800, entries.length * 180)),
+      temperature: 0.2,
+      timeoutMs: Number(process.env.DAPITAL_BROLL_LIBRARY_DIRECTOR_TIMEOUT_MS ?? 7000),
+    });
+    return applyDapitalLibraryPlacements(
+      params.segments,
+      entries,
+      parseJsonObject<DapitalLibraryDirectorResponse>(text),
+    );
+  } catch (error) {
+    console.warn(
+      "[brollDirector] Dapital library director failed; keeping deterministic library scoring:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return params.segments;
+  }
+}
+
 export async function applyBrollDirector(params: {
   segments: PlannedSegment[];
   company: CompanyConfig;
+  scriptMode?: ScriptMode;
 }): Promise<PlannedSegment[]> {
   if (params.segments.length === 0 || process.env.BROLL_DIRECTOR_MODE === "off") {
     return params.segments;
   }
 
   const timeline = estimatedTimeline(params.segments);
+  const scriptMode =
+    params.scriptMode ??
+    params.segments.find((segment) => segment.scriptMode)?.scriptMode ??
+    inferScriptMode(params.segments);
   const estimatedTotalDuration = timeline[timeline.length - 1]?.endSec ?? 0;
   const targetAutoBeats = Math.min(
     18,
@@ -638,10 +1572,12 @@ export async function applyBrollDirector(params: {
         "- Big typography like '4,000 PHOTOS' or '$0 MADE' belongs to captions/overlays, not generated B-roll.",
         "- For Peter/Stewie reaction visuals, say Peter and Stewie only. Do not mention any show name or character surname.",
         "- CTA lines should get comment/DM/notification-style visuals, but generated visuals must not contain readable text.",
+        `Script mode: ${scriptMode}. Follow this mode's visual distribution and density rules from the brand playbook.`,
         `Target automatic B-roll beats: ${targetAutoBeats}.`,
         `Return no more than ${targetAutoBeats} shots total. Keep every string short and concrete so the JSON does not bloat.`,
         `Company: ${params.company.name}`,
         `Company B-roll strategy: ${params.company.brollStrategy.join(" ")}`,
+        formatPlaybookBrollRulesForPrompt(params.company),
         "Return 1-2 shots per segment id. Short reaction lines usually need 1 shot. Long evidence/product lines may need 2 shots. The first segment must have a strong visual in the first second.",
         "Timeline:",
         JSON.stringify(
@@ -649,6 +1585,7 @@ export async function applyBrollDirector(params: {
             id: item.id,
             lineNumber: item.lineNumber,
             speaker: item.speaker,
+            scriptMode,
             approxStartSec: item.startSec,
             approxEndSec: item.endSec,
             text: item.text,
@@ -668,7 +1605,7 @@ export async function applyBrollDirector(params: {
       shots.push(shot);
       shotsById.set(shot.segmentId, shots);
     }
-    return params.segments.map((segment, index) => {
+    const plannedSegments = params.segments.map((segment, index) => {
       if (shouldPreserveExisting(segment)) {
         return segment;
       }
@@ -728,15 +1665,33 @@ export async function applyBrollDirector(params: {
         brollPlans: plans.length > 0 ? plans : segment.brollPlans,
       };
     });
+    const repaired = annotatePlansWithSopSlotTypes(
+      enforceBrollQualityRepairs(plannedSegments, params.company, scriptMode),
+      params.company,
+    );
+    return await applyDapitalLibraryDirector({
+      segments: repaired,
+      company: params.company,
+      scriptMode,
+    });
   } catch (error) {
     console.warn(
       "[brollDirector] Shotlist generation failed; using segment planner output:",
       error instanceof Error ? error.message : String(error),
     );
-    return params.segments.map((segment, index) =>
+    const plannedSegments = params.segments.map((segment, index) =>
       !segment.brollPlan && !segment.brollPlans?.length && !shouldPreserveExisting(segment)
         ? { ...segment, brollPlan: deterministicSegmentFallback(segment, index) }
         : segment,
     );
+    const repaired = annotatePlansWithSopSlotTypes(
+      enforceBrollQualityRepairs(plannedSegments, params.company, scriptMode),
+      params.company,
+    );
+    return await applyDapitalLibraryDirector({
+      segments: repaired,
+      company: params.company,
+      scriptMode,
+    });
   }
 }

@@ -14,6 +14,7 @@ import {
   type ProductionWorkerStatus,
   type VideoWorkerStatus,
 } from "@/components/production/worker-status";
+import { productionWorkerStartupState } from "@/lib/productionWorkerStartup";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 
 type Daily100Response = {
@@ -23,6 +24,8 @@ type Daily100Response = {
 
 type ProductionWorkersResponse = ProductionWorkerStatus & {
   error?: string;
+  message?: string;
+  started?: boolean;
 };
 
 const DEFAULT_SETTINGS: ProductionSettings = {
@@ -47,6 +50,8 @@ export function ProductionDashboard() {
   const [job, setJob] = useState<ProductionJobClient | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workerStarting, setWorkerStarting] = useState(false);
+  const [workerStartRequestedAt, setWorkerStartRequestedAt] = useState<number | null>(null);
   const [videoWorkerStatus, setVideoWorkerStatus] = useState<VideoWorkerStatus>("checking");
   const [productionWorkerStatus, setProductionWorkerStatus] = useState<ProductionWorkerStatus>({
     count: 0,
@@ -63,30 +68,63 @@ export function ProductionDashboard() {
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (options: { showLoading?: boolean } = {}) => {
+    const showLoading = options.showLoading ?? true;
+    if (showLoading) {
+      setLoading(true);
+    }
     setError(null);
     try {
       void refreshVideoWorker();
       void fetch("/api/production/workers", { cache: "no-store" })
-        .then((response) => response.json())
+        .then(async (response) => {
+          const data = (await response.json().catch(() => ({}))) as ProductionWorkersResponse;
+          if (!response.ok) {
+            throw new Error(data.error ?? `Production worker status returned HTTP ${response.status}.`);
+          }
+          return data;
+        })
         .then((data: ProductionWorkersResponse) => {
-          setProductionWorkerStatus({
-            count: data.count ?? 0,
-            runtime: data.runtime ?? "unknown",
+          setProductionWorkerStatus((current) => {
+            const next = productionWorkerStartupState({
+              currentStarting: current.starting,
+              currentRuntime: current.runtime,
+              responseCount: data.count,
+              responseRuntime: data.runtime,
+              startRequestedAt: workerStartRequestedAt,
+              now: Date.now(),
+            });
+            if (next.count > 0 || next.timedOut) {
+              setWorkerStartRequestedAt(null);
+            }
+            if (next.timedOut) {
+              setError("Production worker did not heartbeat within 30 seconds. Check the terminal or run `pnpm production:worker` manually.");
+            }
+            return {
+              count: next.count,
+              runtime: next.runtime,
+              starting: next.starting,
+              error: undefined,
+            };
           });
         })
-        .catch(() => {
-          setProductionWorkerStatus({ count: 0, runtime: "unknown" });
+        .catch((err) => {
+          setProductionWorkerStatus({
+            count: 0,
+            runtime: "unknown",
+            error: err instanceof Error ? err.message : String(err),
+          });
         });
       const response = await fetch("/api/production/daily100", { cache: "no-store" });
       setJob(await parseDaily100Response(response));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
-  }, [refreshVideoWorker]);
+  }, [refreshVideoWorker, workerStartRequestedAt]);
 
   const postAction = useCallback(
     async (body: Record<string, unknown>) => {
@@ -108,13 +146,53 @@ export function ProductionDashboard() {
     [],
   );
 
+  const startProductionWorker = useCallback(async () => {
+    setWorkerStarting(true);
+    const requestedAt = Date.now();
+    setWorkerStartRequestedAt(requestedAt);
+    setError(null);
+    let keepStartingUntilRefresh = false;
+    try {
+      const response = await fetch("/api/production/workers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = (await response.json().catch(() => ({}))) as ProductionWorkersResponse;
+      if (!response.ok) {
+        throw new Error(data.error ?? `Production worker start returned HTTP ${response.status}.`);
+      }
+      if (typeof data.count === "number" || data.runtime) {
+        setProductionWorkerStatus({
+          count: data.count ?? 0,
+          runtime: data.runtime ?? "unknown",
+          starting: data.started === true && (data.count ?? 0) === 0,
+        });
+        if ((data.count ?? 0) > 0 || data.started !== true) {
+          setWorkerStartRequestedAt(null);
+        }
+      }
+      keepStartingUntilRefresh = true;
+      window.setTimeout(() => {
+        setWorkerStarting(false);
+        void refresh({ showLoading: false });
+      }, 2500);
+    } catch (err) {
+      setWorkerStartRequestedAt(null);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!keepStartingUntilRefresh) {
+        setWorkerStarting(false);
+      }
+    }
+  }, [refresh]);
+
   useEffect(() => {
-    void refresh();
+    void refresh({ showLoading: true });
   }, [refresh]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void refresh();
+      void refresh({ showLoading: false });
     }, 5000);
     return () => window.clearInterval(timer);
   }, [refresh]);
@@ -127,10 +205,12 @@ export function ProductionDashboard() {
           productionWorkerStatus={productionWorkerStatus}
           settings={settings}
           loading={loading}
+          workerStarting={workerStarting}
           error={error}
           onSettingsChange={setSettings}
-          onRefresh={refresh}
+          onRefresh={() => void refresh({ showLoading: true })}
           onStart={() => postAction(settings)}
+          onStartProductionWorker={startProductionWorker}
           onStop={() => postAction({ action: "stop", jobId: job?.id })}
           onPauseRender={() => postAction({ action: "pause-render", jobId: job?.id })}
           onResumeRender={() => postAction({ action: "resume-render", jobId: job?.id })}

@@ -2,23 +2,34 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 
-const OPENAI_API_BASE = resolveOpenAIBaseUrl();
-const DEFAULT_STRUCTURED_MODEL =
-  process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
-const DEFAULT_TEXT_MODEL =
-  process.env.OPENAI_SCRIPT_MODEL ??
-  process.env.OPENAI_STRUCTURED_MODEL ??
-  "gpt-4.1";
-const DEFAULT_IMAGE_MODEL =
-  process.env.OPENAI_IMAGE_GENERATION_MODEL ?? "gpt-image-2";
-const DEFAULT_IMAGE_EDIT_MODEL =
-  process.env.OPENAI_IMAGE_EDIT_MODEL ?? DEFAULT_IMAGE_MODEL;
-const FALLBACK_IMAGE_MODEL =
-  process.env.OPENAI_IMAGE_GENERATION_FALLBACK_MODEL ?? "gpt-image-1-mini";
-const DEFAULT_BROLL_MODEL =
-  process.env.OPENAI_BROLL_MODEL ?? "gpt-5.5";
+function defaultStructuredModel(): string {
+  return process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
+}
+
+function defaultTextModel(): string {
+  return process.env.OPENAI_SCRIPT_MODEL ??
+    process.env.OPENAI_STRUCTURED_MODEL ??
+    "gpt-4.1";
+}
+
+function defaultImageModel(): string {
+  return process.env.OPENAI_IMAGE_GENERATION_MODEL ?? "gpt-image-2";
+}
+
+function defaultImageEditModel(): string {
+  return process.env.OPENAI_IMAGE_EDIT_MODEL ?? defaultImageModel();
+}
+
+function fallbackImageModel(): string {
+  return process.env.OPENAI_IMAGE_GENERATION_FALLBACK_MODEL ?? defaultImageModel();
+}
+
+function defaultBrollModel(): string {
+  return process.env.OPENAI_BROLL_MODEL ?? "gpt-5.5";
+}
 type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh";
 const REASONING_EFFORTS = new Set<string>([
   "none",
@@ -96,6 +107,12 @@ type ImageGenerationResponse = {
   }>;
 };
 
+type OpenAIImageSize = "1024x1024" | "1536x1024" | "1024x1536" | "auto";
+
+type ImageGenerationOptions = {
+  size?: OpenAIImageSize;
+};
+
 export type ImageReferenceInput = {
   bytes: Buffer;
   mimeType: string;
@@ -154,6 +171,16 @@ type ProviderUnavailableRecord = {
 
 const unavailableProviderModels = new Map<string, ProviderUnavailableRecord>();
 let unavailableCredentials: ProviderUnavailableRecord | null = null;
+let providerEnvLoadPromise: Promise<void> | null = null;
+
+async function ensureProviderEnvLoaded(): Promise<void> {
+  providerEnvLoadPromise ??= loadEnvFiles();
+  await providerEnvLoadPromise;
+}
+
+function openAIApiBase(): string {
+  return resolveOpenAIBaseUrl();
+}
 
 function parseLimit(value: string | undefined, fallback: number): number {
   const parsed = Number(value);
@@ -402,11 +429,13 @@ export async function openaiStructuredOutput<T>({
   schemaName,
   schema,
   imageInputs = [],
-  model = DEFAULT_STRUCTURED_MODEL,
+  model,
   maxOutputTokens = 1600,
   temperature = 0.2,
   reasoningEffort,
 }: StructuredOutputOptions): Promise<T> {
+  await ensureProviderEnvLoaded();
+  model ??= defaultStructuredModel();
   assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const content: InputPart[] = [{ type: "input_text", text: prompt }];
@@ -420,7 +449,7 @@ export async function openaiStructuredOutput<T>({
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+    response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
       method: "POST",
       signal: controller.signal,
       headers: {
@@ -494,7 +523,8 @@ export async function openaiBrollStructuredOutput<T>(
     reasoningEffort?: ReasoningEffort;
   },
 ): Promise<T> {
-  const model = options.model ?? DEFAULT_BROLL_MODEL;
+  await ensureProviderEnvLoaded();
+  const model = options.model ?? defaultBrollModel();
   return openaiStructuredOutput<T>({
     ...options,
     model,
@@ -507,10 +537,12 @@ export async function openaiBrollStructuredOutput<T>(
 export async function openaiText({
   prompt,
   system,
-  model = DEFAULT_TEXT_MODEL,
+  model,
   maxOutputTokens = 3000,
   temperature = 0.7,
 }: TextOutputOptions): Promise<string> {
+  await ensureProviderEnvLoaded();
+  model ??= defaultTextModel();
   assertProviderAvailable("responses", model);
   await claimUsageBudget("responses", model);
   const input = system
@@ -525,7 +557,7 @@ export async function openaiText({
         },
       ];
 
-  const response = await fetchWithRetry(`${OPENAI_API_BASE}/responses`, {
+  const response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getOpenAIApiKey()}`,
@@ -586,9 +618,15 @@ export async function openaiVisionStructuredOutput<T>({
   });
 }
 
-export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
-  const models = Array.from(new Set([DEFAULT_IMAGE_MODEL, FALLBACK_IMAGE_MODEL].filter(Boolean)));
+export async function generateImageWithOpenAI(
+  prompt: string,
+  options: ImageGenerationOptions = {},
+): Promise<Buffer> {
+  await ensureProviderEnvLoaded();
+  const fallbackModel = fallbackImageModel();
+  const models = Array.from(new Set([defaultImageModel(), fallbackModel].filter(Boolean)));
   let lastErrorBody = "";
+  const size = options.size ?? "1024x1024";
 
   for (const model of models) {
     try {
@@ -602,7 +640,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
     const timeout = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
     let response: Response;
     try {
-      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/generations`, {
+      response = await fetchWithRetry(`${openAIApiBase()}/images/generations`, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -613,7 +651,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
           model,
           prompt,
           quality: "low",
-          size: "1024x1024",
+          size,
         }),
       });
     } catch (error) {
@@ -638,12 +676,12 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
       });
       lastErrorBody = `OpenAI image generation failed (${response.status}) using ${model}: ${body}`;
       const canTryFallback =
-        model !== FALLBACK_IMAGE_MODEL &&
+        model !== fallbackModel &&
         ((response.status === 400 &&
           /\b(model|unsupported|not found|does not exist|invalid_model)\b/i.test(body)) ||
           isProviderUnavailableFailure(response.status, body));
       if (canTryFallback) {
-        console.warn(`[openai] Image model ${model} unavailable; falling back to ${FALLBACK_IMAGE_MODEL}.`);
+        console.warn(`[openai] Image model ${model} unavailable; falling back to ${fallbackModel}.`);
         continue;
       }
       throw new Error(lastErrorBody);
@@ -654,7 +692,7 @@ export async function generateImageWithOpenAI(prompt: string): Promise<Buffer> {
       kind: "image",
       model,
       status: "ok",
-      note: "quality=low size=1024x1024",
+      note: `quality=low size=${size}`,
     });
     const b64 = payload.data?.[0]?.b64_json;
     if (!b64) {
@@ -671,11 +709,13 @@ export async function generateImageWithOpenAIReferences(params: {
   prompt: string;
   images: ImageReferenceInput[];
 }): Promise<Buffer> {
+  await ensureProviderEnvLoaded();
   if (params.images.length === 0) {
     return generateImageWithOpenAI(params.prompt);
   }
 
-  const models = Array.from(new Set([DEFAULT_IMAGE_EDIT_MODEL, FALLBACK_IMAGE_MODEL].filter(Boolean)));
+  const fallbackModel = fallbackImageModel();
+  const models = Array.from(new Set([defaultImageEditModel(), fallbackModel].filter(Boolean)));
   let lastErrorBody = "";
 
   for (const model of models) {
@@ -704,7 +744,7 @@ export async function generateImageWithOpenAIReferences(params: {
     const timeout = setTimeout(() => controller.abort(), IMAGE_EDIT_TIMEOUT_MS);
     let response: Response;
     try {
-      response = await fetchWithRetry(`${OPENAI_API_BASE}/images/edits`, {
+      response = await fetchWithRetry(`${openAIApiBase()}/images/edits`, {
         method: "POST",
         signal: controller.signal,
         headers: {
@@ -734,12 +774,12 @@ export async function generateImageWithOpenAIReferences(params: {
       });
       lastErrorBody = `OpenAI image edit failed (${response.status}) using ${model}: ${body}`;
       const canTryFallback =
-        model !== FALLBACK_IMAGE_MODEL &&
+        model !== fallbackModel &&
         ((response.status === 400 &&
           /\b(model|unsupported|not found|does not exist|invalid_model|edits?)\b/i.test(body)) ||
           isProviderUnavailableFailure(response.status, body));
       if (canTryFallback) {
-        console.warn(`[openai] Image edit model ${model} unavailable; falling back to ${FALLBACK_IMAGE_MODEL}.`);
+        console.warn(`[openai] Image edit model ${model} unavailable; falling back to ${fallbackModel}.`);
         continue;
       }
       throw new Error(lastErrorBody);

@@ -9,11 +9,13 @@ import { AUDIO_FADE_FRAMES } from "@/lib/audioTiming";
 export const AudioLayer: React.FC<{
   audioUrl: string;
   durationInFrames: number;
-}> = ({ audioUrl, durationInFrames }) => {
+  playbackRate?: number;
+}> = ({ audioUrl, durationInFrames, playbackRate = 1 }) => {
   // audioUrl starts with "/generated/..." and Remotion staticFile expects
   // a root-relative asset path, so strip the leading slash.
   const frame = useCurrentFrame();
   const src = audioUrl.startsWith("/") ? audioUrl.slice(1) : audioUrl;
+  const audioSrc = /^https?:\/\//i.test(src) ? src : staticFile(src);
   const fadeIn = interpolate(frame, [0, AUDIO_FADE_FRAMES], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -28,5 +30,5 @@ export const AudioLayer: React.FC<{
     },
   );
 
-  return <Audio src={staticFile(src)} volume={Math.min(fadeIn, fadeOut)} />;
+  return <Audio src={audioSrc} playbackRate={playbackRate} volume={Math.min(fadeIn, fadeOut)} />;
 };

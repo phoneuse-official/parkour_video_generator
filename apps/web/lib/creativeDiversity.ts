@@ -16,7 +16,6 @@ import type {
   CharacterPresetId,
   CreativeVisualStyle,
   MotionPresetId,
-  StewieAssetVariantId,
   VoiceVariationId,
   SelectedBackgroundVideo,
 } from "@/lib/types";

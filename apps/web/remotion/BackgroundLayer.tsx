@@ -53,8 +53,12 @@ export const BackgroundLayer: React.FC<{
     return fallback;
   }
 
-  const sourceForPath = (path: string): string =>
-    isRemoteBackgroundPath(path) ? path : staticFile(path.replace(/^\/+/, ""));
+  const sourceForPath = (path: string): string => {
+    if (isRemoteBackgroundPath(path)) {
+      return path;
+    }
+    return staticFile(path.replace(/^\/+/, ""));
+  };
   const videoForClip = (clip: {
     id: string;
     path: string;

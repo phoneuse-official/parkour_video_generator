@@ -1,13 +1,21 @@
 import { NextResponse } from "next/server";
 
+import { getCompanyConfig } from "@/config/brand";
 import { planStudioVisualSlotsDirected, searchStudioBrollCandidates } from "@/lib/studioBroll";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
+import type { StudioCandidateMode } from "@/components/studio/types";
+import { isScriptMode } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
-function primarySearchMode(slot: StudioVisualSlot): "proof" | "meme" {
+function primarySearchMode(slot: StudioVisualSlot): StudioCandidateMode {
+  if (slot.timingHint === "opening") {
+    return "hook_graphic";
+  }
+  if (slot.preferredTypes[0] === "ai_image") return "ai_image";
+  if (slot.preferredTypes[0] === "ai_video") return "ai_video";
   if (slot.preferredTypes.includes("proof") || slot.preferredTypes.includes("web_screenshot")) {
     return "proof";
   }
@@ -15,7 +23,7 @@ function primarySearchMode(slot: StudioVisualSlot): "proof" | "meme" {
 }
 
 export async function POST(req: Request) {
-  let body: { script?: unknown; includeCandidates?: unknown; sourceUrl?: unknown } = {};
+  let body: { script?: unknown; includeCandidates?: unknown; sourceUrl?: unknown; companyId?: unknown; scriptMode?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -27,19 +35,23 @@ export async function POST(req: Request) {
   }
 
   try {
-    const plan = await planStudioVisualSlotsDirected(body.script);
+    const scriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
+    const plan = await planStudioVisualSlotsDirected(body.script, { scriptMode });
     const slots = plan.slots;
     if (body.includeCandidates !== true) {
       return NextResponse.json({ slots, planSource: plan.source });
     }
 
     const sourceUrl = typeof body.sourceUrl === "string" ? body.sourceUrl : undefined;
+    const company = getCompanyConfig(body.companyId);
     const hydrated = await Promise.all(
       slots.map(async (slot) => {
         const candidates = await searchStudioBrollCandidates({
           mode: primarySearchMode(slot),
           query: slot.query,
           sourceUrl,
+          companyId: company?.id,
+          fastPrefill: true,
         }).catch(() => []);
         return {
           ...slot,
@@ -47,7 +59,7 @@ export async function POST(req: Request) {
             ...candidate,
             slotId: slot.id,
           })),
-          selectedCandidateId: candidates[0]?.id,
+          selectedCandidateId: undefined,
         };
       }),
     );

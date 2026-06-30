@@ -206,17 +206,17 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
 
   // Highlighted: multi-color emphasis with the same thick black stroke.
   // Normal: bright yellow with the same stroke.
-  const fontSize = Math.min(166, Math.round((activeGroup.layout?.fontSize ?? 108) * 1.22));
+  const fontSize = Math.min(152, Math.round((activeGroup.layout?.fontSize ?? 108) * 1.02));
   const rows = wordsByRows(activeGroup);
   const theme = CAPTION_THEMES[activeGroup.layout?.themeId ?? "classic-yellow"];
   const xPercent = activeGroup.layout?.xPercent ?? 50;
   const rawYPercent = activeGroup.layout?.yPercent ?? 50;
   const yPercent =
-    rawYPercent > 62
-      ? 48
+    rawYPercent > 78
+      ? 76
       : rawYPercent < 30
         ? 36
-        : Math.max(40, Math.min(56, rawYPercent));
+        : Math.max(36, Math.min(76, rawYPercent));
   const anchor = activeGroup.layout?.anchor ?? "center";
   const translateX =
     anchor === "left" ? "0%" : anchor === "right" ? "-100%" : "-50%";
@@ -236,6 +236,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
         justifyContent: "flex-start",
         alignItems: "flex-start",
         pointerEvents: "none",
+        zIndex: 60,
       }}
     >
       <div

@@ -63,6 +63,32 @@ services/video-worker/runtime/
 
 Keep them out of git. If an output needs to be preserved, move it to external storage or an operator-controlled asset folder.
 
+## SSD-Backed Local Runtime
+
+On this operator machine, the largest local runtime directories were moved to the always-connected SSD on 2026-06-27. The repo paths remain in place as symlinks, so application code should continue to use the normal repo-relative paths.
+
+SSD root:
+
+```text
+/Volumes/Mac SSD/parkour_video_generator_external/
+```
+
+Symlinked repo paths:
+
+```text
+services/video-worker/.runtime -> /Volumes/Mac SSD/parkour_video_generator_external/services/video-worker/.runtime
+vendor/proven-video/.runtime -> /Volumes/Mac SSD/parkour_video_generator_external/vendor/proven-video/.runtime
+services/projectX/runtime -> /Volumes/Mac SSD/parkour_video_generator_external/services/projectX/runtime
+apps/web/public/generated -> /Volumes/Mac SSD/parkour_video_generator_external/apps/web/public/generated
+output -> /Volumes/Mac SSD/parkour_video_generator_external/output
+```
+
+Do not replace these symlinks with real directories unless the data is intentionally being moved back onto the internal disk. To verify the links:
+
+```bash
+find services/video-worker/.runtime vendor/proven-video/.runtime services/projectX/runtime apps/web/public/generated output -maxdepth 0 -type l -ls
+```
+
 ## Background Videos
 
 Large background videos belong in:

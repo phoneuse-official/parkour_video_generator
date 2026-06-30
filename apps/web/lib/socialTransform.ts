@@ -10,17 +10,24 @@ import {
 } from "@/lib/discovery/store";
 import { appendHistoryEntry } from "@/lib/history";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
+import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
 import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
+import { isScriptMode } from "@/lib/types";
 import type {
+  ScriptMode,
   SocialSourcePost,
   ViralRewriteAcceptedResponse,
   ViralRewriteRejectedResponse,
   ViralRewriteResponse,
 } from "@/lib/types";
-import type { CompanyId } from "@/config/brand";
+import type { CompanyConfig, CompanyId } from "@/config/brand";
 
 const QUEUE_PERSIST_LOCK_RETRIES = 3;
 const QUEUE_PERSIST_RETRY_DELAY_MS = 350;
+const SOCIAL_REWRITE_TIMEOUT_MS = Math.max(
+  15_000,
+  Number(process.env.SOCIAL_REWRITE_TIMEOUT_MS ?? 55_000) || 55_000,
+);
 
 export type SocialTransformRequest = {
   companyId: CompanyId;
@@ -29,6 +36,7 @@ export type SocialTransformRequest = {
   source: "manual" | "discovery";
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
+  scriptMode?: ScriptMode;
   force?: boolean;
   allowWeakBridge?: boolean;
 };
@@ -58,6 +66,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
     source: body.source,
     mode: body.mode,
     intensity: body.intensity,
+    scriptMode: isScriptMode(body.scriptMode) ? body.scriptMode : undefined,
     force: body.force === true,
     allowWeakBridge: body.allowWeakBridge === true,
   };
@@ -151,6 +160,131 @@ function lockAcceptedRewriteScripts(
   };
 }
 
+function isCreateIdeaPost(post: SocialSourcePost): boolean {
+  const raw = post.raw as { sourceKind?: unknown } | null | undefined;
+  const sourceKind = raw?.sourceKind;
+  const sourceUrl = post.sourceUrl ?? "";
+  return (
+    sourceKind === "idea" ||
+    (
+      sourceKind === "discovery_candidate" &&
+      /^manual:\/\/create\/discovery_candidate\//i.test(sourceUrl)
+    ) ||
+    /^manual:\/\/create\/idea\//i.test(sourceUrl)
+  );
+}
+
+function fastCreateIdeaRewrite(request: SocialTransformRequest): ViralRewriteAcceptedResponse | null {
+  if (request.source !== "discovery" || !isCreateIdeaPost(request.post)) {
+    return null;
+  }
+  const company = getCompanyConfig(request.companyId);
+  if (!company) {
+    throw new Error(companyIdErrorMessage());
+  }
+  return fallbackRewriteResponse({
+    company,
+    post: request.post,
+    recommendedVariantId: "create-idea-fast",
+    angle: "Fast Create idea rewrite",
+    scriptMode: request.scriptMode,
+  });
+}
+
+function fallbackRewriteResponse(params: {
+  company: CompanyConfig;
+  post: SocialSourcePost;
+  recommendedVariantId: string;
+  angle: string;
+  scriptMode?: ScriptMode;
+}): ViralRewriteAcceptedResponse {
+  const { company, post, recommendedVariantId, angle } = params;
+  const scriptMode = params.scriptMode ?? "soft_ad_short";
+  const script = expandCreateIdeaToStudioScript({
+    idea: post.postText,
+    companyId: company.id,
+    companyName: company.name,
+    ctaText: company.discountCtaText,
+    scriptMode,
+  });
+  const titleSource = post.postText.replace(/\s+/g, " ").trim();
+  const variants = [
+    {
+      id: recommendedVariantId,
+      angle,
+      title: `Fallback script: ${titleSource.slice(0, 64)}`,
+      hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
+      script,
+      caption: post.postText,
+      cta: company.discountCtaText,
+      visualBeats: ["Topic hook", "Reaction beat", "Simple steps", "CTA"],
+      score: 88,
+      readyToRender: true,
+      viralPotentialScore: 82,
+      firstThreeSecondsScore: 86,
+      socialResponseScore: 78,
+      viralCandidate: true,
+    },
+    {
+      id: `${recommendedVariantId}-clean`,
+      angle: "Clean full-script fallback",
+      title: "Clean script",
+      hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
+      script,
+      caption: post.postText,
+      cta: company.discountCtaText,
+      visualBeats: ["Clean cut", "Captions", "CTA"],
+      score: 84,
+      readyToRender: true,
+      viralPotentialScore: 78,
+      firstThreeSecondsScore: 84,
+      socialResponseScore: 74,
+      viralCandidate: true,
+    },
+    {
+      id: `${recommendedVariantId}-broll`,
+      angle: "Directed B-roll fallback",
+      title: "Directed B-roll script",
+      hook: script.split(/\r?\n/)[0]?.replace(/^Stewie:\s*/i, "") ?? post.postText,
+      script,
+      caption: post.postText,
+      cta: company.discountCtaText,
+      visualBeats: ["Hook cutaway", "Speed meme", "Proof or concept visual", "CTA"],
+      score: 83,
+      readyToRender: true,
+      viralPotentialScore: 77,
+      firstThreeSecondsScore: 84,
+      socialResponseScore: 73,
+      viralCandidate: true,
+    },
+  ];
+
+  return {
+    kind: "accepted",
+    companyId: company.id,
+    scriptMode,
+    originalPost: post,
+    recommendedVariantId,
+    variants,
+  };
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timeout: NodeJS.Timeout | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
+}
+
 export async function transformSocialPost(
   request: SocialTransformRequest,
   options: { appendHistoryOnAccepted?: boolean } = {},
@@ -160,11 +294,20 @@ export async function transformSocialPost(
     throw new Error(companyIdErrorMessage());
   }
 
+  const fastRewrite = fastCreateIdeaRewrite(request);
+  if (fastRewrite) {
+    if (options.appendHistoryOnAccepted) {
+      await appendHistoryEntry(request.post, fastRewrite);
+    }
+    return fastRewrite;
+  }
+
   const sourceQuality = await gradeSourceQuality(request.post);
   if (sourceQuality.grade === "REJECT" && !request.force) {
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
+      scriptMode: request.scriptMode ?? "soft_ad_short",
       originalPost: request.post,
       reason: "source-quality",
       sourceQuality,
@@ -184,6 +327,7 @@ export async function transformSocialPost(
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
+      scriptMode: request.scriptMode ?? "soft_ad_short",
       originalPost: request.post,
       reason: "forced-bridge",
       bridgePlan: decision.plan,
@@ -201,20 +345,45 @@ export async function transformSocialPost(
         : `Weak bridge accepted for automation fallback: ${decision.plan.judgeReasoning}`
       : decision.bridgeWarning;
 
-  const accepted = await rewriteLinkedinPostToViralScripts(
-    company,
-    request.post,
-    request.mode ?? "full",
-    request.intensity ?? "normal",
-    bridgePlan,
-    sourceQuality,
-  );
-  const response: ViralRewriteAcceptedResponse = {
-    ...accepted,
-    bridgePlan,
-    bridgeWarning,
-    sourceQuality,
-  };
+  let response: ViralRewriteAcceptedResponse;
+  try {
+    const accepted = await withTimeout(
+      rewriteLinkedinPostToViralScripts(
+        company,
+        request.post,
+        request.mode ?? "full",
+        request.intensity ?? "normal",
+        bridgePlan,
+        sourceQuality,
+        request.scriptMode ?? "soft_ad_short",
+      ),
+      SOCIAL_REWRITE_TIMEOUT_MS,
+      "Social rewrite",
+    );
+    response = {
+      ...accepted,
+      bridgePlan,
+      bridgeWarning,
+      sourceQuality,
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.warn("[socialTransform] Rewrite failed; using Studio fallback:", detail);
+    response = {
+      ...fallbackRewriteResponse({
+        company,
+        post: request.post,
+        recommendedVariantId: "rewrite-fallback",
+        angle: "Rewrite fallback",
+        scriptMode: request.scriptMode,
+      }),
+      bridgePlan,
+      bridgeWarning: bridgeWarning
+        ? `${bridgeWarning} Rewrite fallback used: ${detail}`
+        : `Rewrite fallback used: ${detail}`,
+      sourceQuality,
+    };
+  }
   const lockedResponse = lockAcceptedRewriteScripts(response);
 
   await persistTransformResult(request, lockedResponse);

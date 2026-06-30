@@ -14,6 +14,7 @@ import {
 import path from "node:path";
 
 import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import { evaluateSopGatePolicy } from "@/lib/sopGatePolicy";
 import {
   DISCOVERY_BASELINES_PATH,
   DISCOVERY_DATA_DIR,
@@ -493,6 +494,8 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         viralCandidate: metadata?.viralCandidate,
         visualBeats: metadata?.visualBeats,
         captionCoverage: metadata?.captionCoverage,
+        sopCompliance: metadata?.sopCompliance,
+        sopGate: evaluateSopGatePolicy(metadata?.sopCompliance, companyId),
         publishingQueuedStatus: metadata?.publishingQueuedStatus,
         profileSlot: metadata?.profileSlot,
         backgroundId: metadata?.backgroundId,

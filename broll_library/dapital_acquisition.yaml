@@ -1,0 +1,279 @@
+version: "0.1"
+brand_id: "dapital"
+collection_id: "dapital-video-broll-v0.1"
+library_root: "/Volumes/Mac SSD/ParkourForge/broll"
+default_policy:
+  download_with_cookies_from_browser: "chrome"
+  default_rights_status: "unknown_high_risk"
+  default_allowed_use: "research_reference"
+  default_publish_risk: "high"
+  no_vgs_self_made_cards: true
+  no_fake_pnl: true
+  no_fake_broker_ui: true
+  no_investment_advice_visuals: true
+  official_or_owned_only_for_auto_attach: true
+slot_targets:
+  hook_graphic:
+    tags: ["language_arbitrage", "english_twitter_late", "global_alpha", "market_signal", "authority_speaker", "recognizable_market_meme", "good_afternoon", "buy_hold_sell", "trading_stress"]
+  proof_source:
+    tags: ["official_source", "dapital_homepage", "ecosystem_announcement", "market_source", "authority_speaker", "no_subtitle_preferred"]
+  concept_visual:
+    tags: ["trading_feed", "timeline_late", "market_context", "multilingual_feed"]
+  reaction_meme:
+    tags: ["stock_meme", "late_to_trade", "buying_the_top", "missed_move", "buy_hold_sell", "trading_stress", "market_pump_dump"]
+  product_bridge:
+    tags: ["dapital_product", "feed_ui", "watchlist", "creator_rewards"]
+  cta_card:
+    tags: ["real_product_ui", "dapital_brand_asset"]
+seed_urls:
+  - url: "https://x.com/trydapital/status/2070867104572526877?s=20"
+    platform: "x"
+    handle: "trydapital"
+    group: "dapital_official"
+    tags: ["dapital_official", "product_bridge", "official_source"]
+    rights_status: "public_official"
+    allowed_use: "research_reference"
+  - url: "https://x.com/trydapital/status/2069350750250312074?s=20"
+    platform: "x"
+    handle: "trydapital"
+    group: "dapital_official"
+    tags: ["dapital_official", "product_bridge", "official_source"]
+    rights_status: "public_official"
+    allowed_use: "research_reference"
+  - url: "https://x.com/EASYResidency/status/2056528687089283401?s=20"
+    platform: "x"
+    handle: "EASYResidency"
+    group: "ecosystem"
+    tags: ["ecosystem_announcement", "yzilabs", "dapital_official_context"]
+    rights_status: "public_candidate"
+    allowed_use: "research_reference"
+  - url: "https://x.com/trydapital/status/2054030837524615455?s=20"
+    platform: "x"
+    handle: "trydapital"
+    group: "dapital_official"
+    tags: ["dapital_official", "product_bridge", "official_source"]
+    rights_status: "public_official"
+    allowed_use: "research_reference"
+  - url: "https://x.com/DOKDODAO/status/2052577433237516601?s=20"
+    platform: "x"
+    handle: "DOKDODAO"
+    group: "ecosystem"
+    tags: ["ecosystem_announcement", "korea", "seoul_signal", "language_arbitrage"]
+    rights_status: "public_candidate"
+    allowed_use: "research_reference"
+  - url: "https://x.com/antibearthesis/status/2069893110763504115?s=20"
+    platform: "x"
+    handle: "antibearthesis"
+    group: "stock_meme"
+    tags: ["stock_meme", "reaction_meme", "late_to_trade", "buying_the_top"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/CryptoCred/status/2070830798995865810"
+    platform: "x"
+    handle: "CryptoCred"
+    group: "x_search_trading_context"
+    tags: ["crypto_market", "trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/slomdumballs/status/2070594671118577901"
+    platform: "x"
+    handle: "slomdumballs"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "trading_meme", "reaction_meme"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/doze_web3/status/2070593834078351394"
+    platform: "x"
+    handle: "doze_web3"
+    group: "x_search_trading_context"
+    tags: ["crypto_market", "trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/Spybef0rey0ubuy/status/2070189034660311256"
+    platform: "x"
+    handle: "Spybef0rey0ubuy"
+    group: "x_search_stock_context"
+    tags: ["stock_market", "trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/SprotelBitcoin/status/2070121528687984801"
+    platform: "x"
+    handle: "SprotelBitcoin"
+    group: "x_search_crypto_context"
+    tags: ["crypto_market", "bitcoin", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/helloimvan/status/2070082392296210669"
+    platform: "x"
+    handle: "helloimvan"
+    group: "x_search_trading_context"
+    tags: ["trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/Yung_Margin/status/2069904852885688361"
+    platform: "x"
+    handle: "Yung_Margin"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "trading_meme", "reaction_meme"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/Yung_Margin/status/2069903460179612090"
+    platform: "x"
+    handle: "Yung_Margin"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "trading_meme", "reaction_meme"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/Yung_Margin/status/2069902744882962611"
+    platform: "x"
+    handle: "Yung_Margin"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "trading_meme", "reaction_meme"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/Yung_Margin/status/2069902499314835597"
+    platform: "x"
+    handle: "Yung_Margin"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "trading_meme", "reaction_meme"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/BBlifeanalysis/status/2069553561025888731"
+    platform: "x"
+    handle: "BBlifeanalysis"
+    group: "x_search_market_context"
+    tags: ["market_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/MizkifLive_/status/2069544744825364682"
+    platform: "x"
+    handle: "MizkifLive_"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "reaction_meme", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/timcryptocon/status/2069541009281921109"
+    platform: "x"
+    handle: "timcryptocon"
+    group: "x_search_crypto_context"
+    tags: ["crypto_market", "trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/lockintrade/status/2069435409273373138"
+    platform: "x"
+    handle: "lockintrade"
+    group: "x_search_trading_context"
+    tags: ["trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/TimKotzman/status/2069073679938388307"
+    platform: "x"
+    handle: "TimKotzman"
+    group: "x_search_market_context"
+    tags: ["market_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/leshka_eth/status/2068345453243220213"
+    platform: "x"
+    handle: "leshka_eth"
+    group: "x_search_crypto_context"
+    tags: ["crypto_market", "trading_context", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+  - url: "https://x.com/noskce/status/2068242452511961438"
+    platform: "x"
+    handle: "noskce"
+    group: "x_search_trading_meme"
+    tags: ["stock_meme", "reaction_meme", "research_reference"]
+    rights_status: "unknown_high_risk"
+    allowed_use: "research_reference"
+search_queries:
+  youtube:
+    - group: "authority_powell_good_afternoon"
+      query: "Jerome Powell good afternoon everyone stock market speech no subtitles"
+      max_results: 10
+      tags: ["jerome_powell", "fed_speech", "good_afternoon", "authority_speaker", "no_subtitle_preferred"]
+    - group: "authority_fed_market_move"
+      query: "Federal Reserve Jerome Powell press conference market reaction speech clean clip"
+      max_results: 10
+      tags: ["fed_speech", "market_reaction", "authority_speaker", "clean_interview_clip"]
+    - group: "trading_meme_buy_hold_sell"
+      query: "when you buy when you hold when you sell stock market meme"
+      max_results: 8
+      tags: ["buy_hold_sell", "stock_meme", "reaction_meme", "market_timing"]
+    - group: "trading_meme_stress"
+      query: "who said trading was stressful meme stock market"
+      max_results: 8
+      tags: ["trading_stress", "stock_meme", "reaction_meme"]
+    - group: "wall_street_context"
+      query: "Wall Street trading floor stock market b roll"
+      max_results: 8
+      tags: ["wall_street", "trading_floor", "market_context"]
+    - group: "stock_market_context"
+      query: "stock market trading screen b roll"
+      max_results: 8
+      tags: ["stock_market", "trading_screen", "market_context"]
+    - group: "trading_meme"
+      query: "stock market meme trading buying the top"
+      max_results: 8
+      tags: ["stock_meme", "buying_the_top", "reaction_meme"]
+    - group: "global_market_context"
+      query: "Asian stock market open trading floor b roll"
+      max_results: 6
+      tags: ["asian_market_open", "global_alpha", "market_context"]
+    - group: "private_market_context"
+      query: "SpaceX Neuralink Anduril private market news clip"
+      max_results: 6
+      tags: ["private_market", "spacex", "neuralink", "anduril"]
+    - group: "authority_context"
+      query: "Warren Buffett Charlie Munger stock market interview clip"
+      max_results: 6
+      tags: ["market_legend", "investing_speech", "authority_context"]
+    - group: "authority_context_no_subtitle"
+      query: "Jamie Dimon Ken Griffin Larry Fink Ray Dalio Bill Ackman interview no subtitles market"
+      max_results: 10
+      tags: ["authority_speaker", "market_interview", "no_subtitle_preferred"]
+  google_images_or_gif:
+    - group: "powell_good_afternoon_meme"
+      query: "Jerome Powell good afternoon stock market meme gif"
+      max_results: 12
+      tags: ["jerome_powell", "good_afternoon", "stock_meme", "reaction_meme"]
+    - group: "tenor_stock_market_gif"
+      query: "site:tenor.com stock market trading gif"
+      max_results: 20
+      tags: ["tenor", "stock_market_gif", "reaction_meme", "market_pump_dump"]
+    - group: "buy_hold_sell_meme"
+      query: "\"When you buy\" \"When you hold\" \"When you sell\" stock meme"
+      max_results: 12
+      tags: ["buy_hold_sell", "stock_meme", "market_timing"]
+    - group: "trading_stress_meme"
+      query: "\"Who said trading was stressful\" meme"
+      max_results: 12
+      tags: ["trading_stress", "stock_meme", "reaction_meme"]
+    - group: "trading_app_context"
+      query: "social trading app copy trading feed demo"
+      max_results: 8
+      tags: ["social_trading", "copy_trading", "trade_feed"]
+    - group: "multilingual_market_context"
+      query: "Korean crypto trading market news"
+      max_results: 6
+      tags: ["korea", "crypto_market", "language_arbitrage"]
+    - group: "multilingual_market_context"
+      query: "Japanese crypto trading market news"
+      max_results: 6
+      tags: ["tokyo_signal", "crypto_market", "language_arbitrage"]
+    - group: "multilingual_market_context"
+      query: "Chinese crypto trading market news"
+      max_results: 6
+      tags: ["chinese_market", "crypto_market", "language_arbitrage"]
+owned_capture_targets:
+  - id: "dapital_homepage_hero_scroll"
+    url: "https://dapital.xyz"
+    group: "dapital_owned_capture"
+    tags: ["dapital_homepage", "official_source", "product_bridge"]
+    preferred_slot_types: ["proof_source", "product_bridge"]
+  - id: "dapital_product_feed_focus"
+    url: "https://dapital.xyz"
+    group: "dapital_owned_capture"
+    tags: ["feed_ui", "watchlist", "product_bridge"]
+    preferred_slot_types: ["product_bridge"]

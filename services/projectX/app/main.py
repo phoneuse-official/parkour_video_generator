@@ -72,6 +72,24 @@ from .render_pipeline import (
     variant_subtitle_template,
 )
 from .reference_video import ReferenceVideoError, run_reference_pipeline
+from .schemas import (
+    AdBrief,
+    AiImageRequest,
+    AiVideoRequest,
+    AssetSearchRequest,
+    AutoAssetRequest,
+    BatchTaskVariantsRequest,
+    ImportUrlRequest,
+    MediaPlanRequest,
+    NeuralScoreRequest,
+    PageCaptureRequest,
+    ReferencePlanRequest,
+    RenderRequest,
+    ScriptHooksRequest,
+    ScriptPlanRequest,
+    SearchImportRequest,
+    TtsPreviewRequest,
+)
 from .tenor_client import TenorError, download_tenor_asset
 from .url_safety import PublicUrlError, validate_public_http_url
 from .vectorengine_client import VectorEngineError
@@ -772,74 +790,6 @@ Current plan:
     return repaired, used_model, raw_text
 
 
-class AdBrief(BaseModel):
-    productName: str = ""
-    productSummary: str = ""
-    productUrl: str = ""
-    targetAudience: str = ""
-    ctaText: str = ""
-    assetIds: list[str] = []
-
-
-class ScriptPlanRequest(BaseModel):
-    inputMode: str
-    topic: str = ""
-    scriptText: str = ""
-    projectMode: str = "growth"
-    styleId: str = "educational"
-    durationId: str = "30"
-    scriptIntent: str = "auto"
-    adBrief: AdBrief | None = None
-
-
-class ReferencePlanRequest(BaseModel):
-    sourceUrl: str = ""
-    referenceAssetId: str = ""
-    assets: list[dict[str, Any]] = []
-    projectMode: str = "growth"
-    styleId: str = "educational"
-    durationId: str = "30"
-    adBrief: AdBrief | None = None
-
-
-class TtsPreviewRequest(BaseModel):
-    characterId: str = ""
-    voice_id: str = ""
-    text: str
-    speed: float | None = None
-
-
-class RenderRequest(BaseModel):
-    plan: dict[str, Any]
-    backgroundIndex: int = 0
-    assets: list[dict[str, Any]] = []
-    adBrief: dict[str, Any] | None = None
-    projectMode: str = "growth"
-    sceneMedia: list[dict[str, Any]] = []
-    directorQa: dict[str, Any] | None = None
-    forceRenderWeak: bool = False
-    subtitleTemplateId: str = "signal-yellow"
-    subtitlePosition: str = "center"
-    referenceAudioMode: str = "paced"  # "free" | "paced" | "original"
-    characterId: str = "peter"  # which peter variant to use
-    scriptInputMode: str = "topic"
-    ttsSettings: dict[str, Any] = {}
-    soundEffectsEnabled: bool = True
-
-
-class NeuralScoreRequest(BaseModel):
-    videoPath: str
-    script: str = ""
-    plan: dict[str, Any] | None = None
-    metadata: dict[str, Any] = {}
-
-
-class BatchTaskVariantsRequest(BaseModel):
-    count: int = 3
-    subtitleTemplateId: str = ""
-    subtitlePosition: str = ""
-
-
 def _find_asset_in_codex_editor_states(asset_id: str) -> dict[str, Any] | None:
     if not asset_id:
         return None
@@ -987,67 +937,6 @@ def _repair_scene_media_for_render(request: RenderRequest) -> list[str]:
     return warnings
 
 
-class PageCaptureRequest(BaseModel):
-    url: str
-    device: str = "desktop"
-
-
-class AssetSearchRequest(BaseModel):
-    query: str
-    provider: str = "gpt_search"
-    count: int = 6
-    searchMode: str = "mixed"
-
-
-class ImportUrlRequest(BaseModel):
-    url: str
-    mode: str = "image"
-    device: str = "desktop"
-
-
-class SearchImportRequest(BaseModel):
-    query: str
-    provider: str = "gpt_search"
-    importMode: str = "image"
-    count: int = 6
-    autoImportCount: int = 2
-    searchMode: str = "mixed"
-
-
-class AiImageRequest(BaseModel):
-    prompt: str
-    sceneLine: str = ""
-    scenePurpose: str = ""
-    sceneType: str = "concept"
-
-
-class AiVideoRequest(BaseModel):
-    prompt: str
-    sceneLine: str = ""
-    scenePurpose: str = ""
-    sceneType: str = "concept"
-    duration: int = 4
-
-
-class AutoAssetRequest(BaseModel):
-    topic: str = ""
-    plan: dict[str, Any] | None = None
-    provider: str = "gpt_search"
-    autoImportCount: int = 3
-    searchMode: str = "mixed"
-    sceneEngineMode: str = "fast"
-    inputMode: str = "topic"
-    styleId: str = "educational"
-    durationId: str = "30"
-    backgroundIndex: int = 0
-    characterId: str = "peter"
-    referenceAudioMode: str = "paced"
-    soundEffectsEnabled: bool = True
-    assets: list[dict[str, Any]] = []
-    projectMode: str = "growth"
-    adBrief: dict[str, Any] | None = None
-
-
 def _auto_asset_production_context(request: AutoAssetRequest) -> dict[str, Any]:
     background_index = int(request.backgroundIndex or 0)
     background_path = Path(str(BACKGROUND_VIDEOS[background_index])) if 0 <= background_index < len(BACKGROUND_VIDEOS) else None
@@ -1069,13 +958,6 @@ def _auto_asset_production_context(request: AutoAssetRequest) -> dict[str, Any]:
         "soundEffectsEnabled": bool(request.soundEffectsEnabled),
         "adBrief": dict(request.adBrief or {}),
     }
-
-
-class MediaPlanRequest(BaseModel):
-    plan: dict[str, Any]
-    assets: list[dict[str, Any]] = []
-    adBrief: dict[str, Any] | None = None
-    sceneMedia: list[dict[str, Any]] = []
 
 
 def _scene_target_indexes(plan: dict[str, Any]) -> list[int]:
@@ -2323,15 +2205,6 @@ async def script_plan(request: ScriptPlanRequest) -> dict[str, Any]:
         "scriptCritic": plan.get("scriptCritic"),
         "scriptRepair": plan.get("scriptRepair") or repair_info,
     }
-
-
-class ScriptHooksRequest(BaseModel):
-    topic: str = ""
-    scriptText: str = ""
-    inputMode: str = "topic"
-    styleId: str = "educational"
-    durationId: str = "30"
-    currentScenes: list[dict[str, Any]] = []
 
 
 @app.post("/api/script/hooks")

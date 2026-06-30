@@ -198,6 +198,40 @@ function expandCaptionTokenForSpeech(token: string, changes: string[]): string[]
   return [token];
 }
 
+function expandContextualSlangToken(
+  captionTokens: string[],
+  index: number,
+  changes: string[],
+): string[] | null {
+  const { core, suffix } = splitAffixes(captionTokens[index] ?? "");
+  const normalized = normalizeToken(core);
+  if (normalized === "fr") {
+    addChange(changes, "expanded slang fr");
+    return withSuffix(["for", "real"], suffix);
+  }
+  if (normalized === "live") {
+    const next = normalizeToken(splitAffixes(captionTokens[index + 1] ?? "").core);
+    if (next === "in" || next === "inside") {
+      addChange(changes, "disambiguated live verb");
+      return withSuffix(["exist"], suffix);
+    }
+  }
+  if (normalized === "bet") {
+    const previous = captionTokens[index - 1] ?? "";
+    const next = captionTokens[index + 1] ?? "";
+    const standaloneResponse =
+      index === 0 ||
+      /[.!?]$/.test(previous) ||
+      next === "" ||
+      /^[.!?]/.test(next);
+    if (standaloneResponse) {
+      addChange(changes, "smoothed slang bet");
+      return withSuffix(["yeah,", "bet"], suffix);
+    }
+  }
+  return null;
+}
+
 export function prepareTtsText(text: string): PreparedTtsText {
   const changes: string[] = [];
   const captionText = stripJunkTokens(text);
@@ -205,8 +239,11 @@ export function prepareTtsText(text: string): PreparedTtsText {
   const spokenTokens: string[] = [];
   const tokenMap: TtsTokenMapEntry[] = [];
 
-  for (const captionToken of captionTokens) {
-    const expanded = expandCaptionTokenForSpeech(captionToken, changes);
+  for (let index = 0; index < captionTokens.length; index++) {
+    const captionToken = captionTokens[index];
+    const expanded =
+      expandContextualSlangToken(captionTokens, index, changes) ??
+      expandCaptionTokenForSpeech(captionToken, changes);
     const spokenStart = spokenTokens.length;
     spokenTokens.push(...expanded);
     tokenMap.push({

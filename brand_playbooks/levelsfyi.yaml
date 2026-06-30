@@ -1,0 +1,264 @@
+version: "0.1"
+source_markdown: "docs/brand-playbooks/levelsfyi.md"
+brand_id: "levelsfyi"
+brand_name: "levels.fyi"
+aliases:
+  - "levels.fyi"
+  - "Levels.fyi"
+  - "Levels"
+  - "levels"
+website_url: "https://www.levels.fyi"
+asset_folder: "public/assets/levelsfyi"
+default_discount_code: "LEVELS"
+
+positioning:
+  one_line: "Compensation and leveling data product that helps tech workers compare salary bands, total compensation, offers, and company pay data."
+  core_user: "Tech workers, software engineers, candidates, new grads, and experienced employees comparing offers, levels, base salary, equity, bonus, location, and company compensation bands."
+  core_pain: "The user has an offer, recruiter conversation, or compensation decision but does not know if the level, base, equity, bonus, or total compensation is fair."
+  desired_outcome: "Understand market ranges, compare offers, avoid being under-leveled or underpaid, and negotiate with better information."
+  must_not_be_described_as:
+    - "guaranteed salary increase"
+    - "job placement service"
+    - "interview assistant"
+    - "call assistant"
+    - "fake leaked salary database"
+    - "replacement for legal, tax, immigration, or financial advice"
+
+claims:
+  official_facts:
+    - "levels.fyi publishes compensation and leveling data for technology roles."
+    - "levels.fyi helps compare salary, equity, bonus, and total compensation across companies and levels."
+    - "levels.fyi is commonly used by tech workers to benchmark offers and negotiate compensation."
+  authorized_claims:
+    - "Helps users compare total compensation across companies, roles, levels, and locations."
+    - "Helps users understand salary bands before negotiating."
+    - "Helps users benchmark offers using market context."
+  banned_claims:
+    - "Guarantees a raise, offer, promotion, or negotiation win."
+    - "Invents exact salaries, company pay numbers, or offer details without source."
+    - "Claims exclusive leaked compensation data."
+    - "Gives legal, tax, immigration, or financial advice."
+  source_required_for:
+    - "exact salary"
+    - "total compensation"
+    - "equity or bonus number"
+    - "company comparison"
+    - "market trend or pay gap claim"
+
+target_users:
+  - id: "new_grad_offer"
+    likely_hooks: ["new_grad_salary_gap", "offer_breakdown", "company_comparison"]
+  - id: "experienced_swe"
+    likely_hooks: ["leveling_mismatch", "faang_comp", "equity_vs_base"]
+  - id: "job_switcher"
+    likely_hooks: ["offer_lowball", "recruiter_range", "location_pay"]
+
+hook_territories:
+  - { id: "offer_lowball", hook_types: ["pain", "scenario"], bridge_fit: "checking market bands before accepting" }
+  - { id: "total_comp_confusion", hook_types: ["misconception", "resource"], bridge_fit: "comparing base, equity, bonus, and TC" }
+  - { id: "equity_vs_base", hook_types: ["misconception", "data"], bridge_fit: "total compensation comparison" }
+  - { id: "leveling_mismatch", hook_types: ["pain", "scenario"], bridge_fit: "checking levels and bands" }
+  - { id: "recruiter_says_competitive", hook_types: ["scenario", "pain"], bridge_fit: "market data before negotiating" }
+  - { id: "new_grad_salary_gap", hook_types: ["data", "pain"], bridge_fit: "comparing levels and TC" }
+  - { id: "senior_staff_gap", hook_types: ["data", "misconception"], bridge_fit: "level comparison" }
+  - { id: "location_pay_difference", hook_types: ["data", "scenario"], bridge_fit: "location-aware compensation comparison" }
+  - { id: "company_comp_comparison", hook_types: ["data", "tool_list"], bridge_fit: "company-level comp comparison" }
+  - { id: "offer_deadline_pressure", hook_types: ["pain", "scenario"], bridge_fit: "checking data before responding" }
+  - { id: "sign_on_bonus", hook_types: ["data", "misconception"], bridge_fit: "total compensation view" }
+  - { id: "bonus_structure", hook_types: ["data", "misconception"], bridge_fit: "compensation component breakdown" }
+  - { id: "rsu_refreshers", hook_types: ["misconception", "data"], bridge_fit: "total comp context" }
+  - { id: "negotiation_before_number", hook_types: ["misconception", "scenario"], bridge_fit: "checking levels.fyi before the call" }
+  - { id: "title_inflation", hook_types: ["misconception", "pain"], bridge_fit: "level and compensation comparison" }
+  - { id: "faang_comp_benchmark", hook_types: ["data", "resource"], bridge_fit: "compensation benchmark" }
+  - { id: "counteroffer_decision", hook_types: ["scenario", "pain"], bridge_fit: "benchmarking alternatives" }
+  - { id: "internal_promotion_pay", hook_types: ["pain", "data"], bridge_fit: "salary band comparison" }
+  - { id: "startup_offer_math", hook_types: ["misconception", "scenario"], bridge_fit: "comparing offer components with context" }
+  - { id: "pay_transparency_news", hook_types: ["news", "data"], bridge_fit: "comparing real compensation data" }
+
+product_bridge_patterns:
+  - "offer_to_market_data"
+  - "base_to_total_comp"
+  - "title_to_level"
+  - "negotiation_receipt"
+
+broll_slot_rules:
+  hook_graphic:
+    preferred_asset_intents: ["data_screenshot", "source_screenshot", "source_video", "screen_recording", "generated_image"]
+    banned_asset_intents: ["brand_asset_first", "fake_salary_table"]
+    hook_graphic_mode: "source_enhanced_ai_allowed"
+  proof_source:
+    preferred_asset_intents: ["data_screenshot", "source_screenshot", "source_video", "screen_recording", "official_page"]
+    banned_asset_intents: ["gif", "unsourced_generated_image"]
+    readable_text_allowed: true
+  concept_visual:
+    preferred_asset_intents: ["generated_image", "search_image", "source_video"]
+    banned_asset_intents: ["fake_chart_with_numbers", "investment_advice_visual"]
+  reaction_meme:
+    preferred_asset_intents: ["gif", "social_video", "local_asset"]
+    max_slots_default: 3
+  product_bridge:
+    preferred_asset_intents: ["brand_asset", "homepage_screenshot", "product_ui", "screen_recording"]
+    banned_asset_intents: ["generated_product_ui", "fake_salary_numbers"]
+  cta_card:
+    preferred_asset_intents: ["brand_asset", "local_asset", "generated_image"]
+    banned_asset_intents: ["wrong_brand_code", "guaranteed_raise"]
+
+script_rules:
+  default_line_count: [8, 10]
+  script_modes:
+    soft_ad_short: { semantic_beats: [8, 10], rendered_lines: [8, 12], product_placement_pct: { min: 65, max: 80 } }
+    fix_tutorial: { semantic_beats: [7, 9], rendered_lines: [12, 18], product_placement_pct: { min: 70, max: 85 } }
+    technical_explainer: { semantic_beats: [8, 12], rendered_lines: [20, 33], product_placement_pct: { min: 75, max: 90 } }
+    tool_or_resource: { semantic_beats: [8, 10], rendered_lines: [10, 18], product_placement_pct: { min: 65, max: 80 } }
+  required_labels: ["hook", "tension", "product_bridge", "cta"]
+  product_placement_pct: { min: 65, max: 80 }
+  direct_ad_can_override_product_placement: true
+  wrong_brand_checks: ["InterviewCoder", "Cluely", "Dapital", "Luel", "Kled"]
+
+broll_defaults:
+  density: "strong_anchor_first"
+  default_structure: "front_strong_middle_proof_tension_late_product_cta"
+  hook_window_sec: [0, 3]
+  proof_readable_text_allowed: true
+  generated_text_allowed: false
+  generated_fake_ui_allowed: false
+  generated_fake_logo_allowed: false
+  generated_fake_chart_allowed: false
+  product_generated_ui_allowed: false
+  source_enhanced_ai_hook_graphic: true
+
+acquisition_rules:
+  discovery_scope: "all_web"
+  default_auto_use: true
+  priority:
+    - "approved_brand_assets"
+    - "local_curated_source_assets"
+    - "official_page_screenshot_or_screen_recording"
+    - "public_web_screenshot_or_video"
+    - "public_social_video"
+    - "search_image"
+    - "gif_reaction_library"
+    - "source_enhanced_ai_hook_graphic"
+    - "generated_concept_visual"
+    - "none"
+  proof_slots_require_real_source: true
+  product_slots_require_approved_brand_asset: true
+
+video_broll_rules:
+  preferred_types: ["website_screen_recording", "app_screen_recording", "workflow_recording", "public_web_video", "public_social_video", "local_approved_video"]
+  use_when: ["salary_table", "compensation_page", "offer_review", "recruiter_email", "leveling_table", "product_ui", "proof_moment"]
+  banned: ["fake_salary_table", "fake_offer_letter", "irrelevant_money_clip_as_proof", "false_endorsement", "investment_advice_visual"]
+
+source_policy:
+  real_screenshot_text_allowed: true
+  real_video_text_allowed: true
+  generated_visual_text_allowed: false
+  generated_visual_can_satisfy_proof: false
+
+publish_safety_metadata:
+  required_fields: ["source_url", "source_origin", "rights_status", "publish_risk", "brand_safety", "decode_status", "preflight_status"]
+  blocking_failures: ["decode_fail", "preflight_fail", "wrong_brand", "fake_product_ui", "generated_proof", "fake_salary_number", "obvious_brand_safety_fail"]
+
+visual_quality_rules:
+  recommended_slot_distribution:
+    hook_graphic: { min_pct: 10, max_pct: 20 }
+    proof_source: { min_pct: 20, max_pct: 35 }
+    concept_visual: { min_pct: 8, max_pct: 22 }
+    reaction_meme: { min_pct: 10, max_pct: 22 }
+    product_bridge: { min_pct: 8, max_pct: 16 }
+    cta_card: { min_pct: 8, max_pct: 16 }
+  mode_slot_distribution:
+    soft_ad_short:
+      hook_graphic: { min_pct: 10, max_pct: 15 }
+      proof_source: { min_pct: 20, max_pct: 35 }
+      screen_recording_ui: { min_pct: 5, max_pct: 30 }
+      concept_diagram: { min_pct: 10, max_pct: 25 }
+      reaction_meme: { min_pct: 10, max_pct: 20 }
+      product_cta: { min_pct: 10, max_pct: 30 }
+    fix_tutorial:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 25, max_pct: 40 }
+      screen_recording_ui: { min_pct: 20, max_pct: 40 }
+      concept_diagram: { min_pct: 5, max_pct: 15 }
+      reaction_meme: { min_pct: 0, max_pct: 10 }
+      product_cta: { min_pct: 5, max_pct: 15 }
+    technical_explainer:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 15, max_pct: 30 }
+      screen_recording_ui: { min_pct: 0, max_pct: 10 }
+      concept_diagram: { min_pct: 25, max_pct: 45 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 0, max_pct: 10 }
+    tool_or_resource:
+      hook_graphic: { min_pct: 10, max_pct: 20 }
+      proof_source: { min_pct: 25, max_pct: 40 }
+      screen_recording_ui: { min_pct: 15, max_pct: 30 }
+      concept_diagram: { min_pct: 10, max_pct: 20 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 10, max_pct: 30 }
+  broll_reuse_rules:
+    require_reuse_reason: true
+    allowed_reasons: ["same_mechanism_new_step", "before_after_comparison", "source_reinforcement"]
+    fail_if_reused_without_reason: true
+  meme_rules:
+    max_slots_default: 3
+    require_reaction_context: true
+    allowed_contexts: ["salary_shock", "lowball_reaction", "confusion", "deadline_pressure", "punchline", "disbelief"]
+    banned_families: ["irrelevant_animal", "random_anime", "unrelated_streamer", "investment_advice_meme", "proof_meme"]
+  generated_visual_rules:
+    generated_text_allowed: false
+    fake_ui_allowed: false
+    fake_chart_allowed: false
+    use_when: ["salary_pressure_concept", "negotiation_pressure", "abstract_money_pressure", "reaction_cutaway"]
+  proof_visual_rules:
+    generated_proof_allowed: false
+    require_readable_real_source: true
+    preferred_sources: ["levelsfyi_table", "compensation_page", "offer_comparison", "salary_band", "leveling_table", "official_page"]
+  product_bridge_rules:
+    generated_product_ui_allowed: false
+    required_asset_types: ["homepage_screenshot", "product_ui", "brand_asset", "screen_recording"]
+  cta_visual_rules:
+    prefer_branded_card: true
+    allowed_asset_types: ["brand_asset", "branded_cta_card", "generated_comment_visual"]
+
+sop_gate_policy:
+  mode: "observe_only"
+  blocking_enabled: false
+  status_actions:
+    pass: "pass"
+    needs_review: "warn"
+    fail: "would_block"
+  hard_block_candidates:
+    - "product_first_hook"
+    - "product_before_tension"
+    - "generated_proof"
+    - "generated_product_ui"
+    - "wrong_brand_cta"
+    - "broll_visual_quality"
+  notes: "Current rollout is non-blocking; would_block means the output should be reviewed before hard gates are enabled."
+
+cta_library:
+  comment_keywords:
+    - { keyword: "LEVELS", use_when: "general levels.fyi, leveling, or compensation benchmark hook", promise: "offer negotiation checklist" }
+    - { keyword: "SALARY", use_when: "salary band, pay gap, new-grad salary, or company comp hook", promise: "salary comparison checklist" }
+    - { keyword: "OFFER", use_when: "offer review, lowball, deadline, or counteroffer hook", promise: "offer review checklist" }
+    - { keyword: "NEGOTIATE", use_when: "negotiation or recruiter range hook", promise: "negotiation prep template" }
+  discount_codes:
+    - { code: "LEVELS", offer: "levels.fyi offer or campaign code when approved", use_when: "direct code CTA after compensation benchmark script" }
+  banned_ctas:
+    - "Comment DSA."
+    - "Comment CALL unless script is explicitly about salary negotiation calls and Cluely is not mentioned."
+    - "Any CTA promising a guaranteed raise, offer, or negotiation win."
+
+qa_rules:
+  fail_if:
+    - "Exact compensation numbers appear without source context."
+    - "Product appears before the compensation tension."
+    - "Script promises guaranteed salary increase or negotiation success."
+    - "CTA uses InterviewCoder or Cluely language."
+    - "Script gives legal, tax, immigration, or investment advice."
+  pass_if:
+    - "Hook is compensation-native."
+    - "Proof is credible when exact numbers are mentioned."
+    - "levels.fyi appears late as the market-context tool."
+    - "CTA matches salary, offer, or leveling territory."

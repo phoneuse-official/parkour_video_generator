@@ -8,6 +8,20 @@ export type SpeakerSource = "manual" | "inferred";
 export type HighlightSource = "manual" | "inferred" | "none";
 export type BrollSource = "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
 export type BrollMediaType = "image" | "gif" | "video";
+export type ScriptMode =
+  | "soft_ad_short"
+  | "fix_tutorial"
+  | "technical_explainer"
+  | "tool_or_resource";
+
+export function isScriptMode(value: unknown): value is ScriptMode {
+  return (
+    value === "soft_ad_short" ||
+    value === "fix_tutorial" ||
+    value === "technical_explainer" ||
+    value === "tool_or_resource"
+  );
+}
 
 export type SelectedBackgroundClip = {
   id: string;
@@ -169,6 +183,7 @@ export type InputSegment = {
   lineNumber: number;
   rawLine: string;
   text: string;
+  scriptMode?: ScriptMode;
   manualSpeaker: string | null;
   manualBroll: string | null;
   manualHighlightPhrases: string[];
@@ -176,6 +191,14 @@ export type InputSegment = {
 
 export type PlannedBroll = {
   decisionSource: "manual" | "inferred" | "director";
+  sopSlotType?:
+    | "hook_graphic"
+    | "proof_source"
+    | "concept_visual"
+    | "reaction_meme"
+    | "product_bridge"
+    | "cta_card"
+    | "none";
   visualType:
     | "company_visual"
     | "person_visual"
@@ -196,6 +219,11 @@ export type PlannedBroll = {
   reactionQuery: string;
   generationPrompt: string;
   anchorPhrase: string | null;
+  reuseReason?:
+    | "same_mechanism_new_step"
+    | "before_after_comparison"
+    | "source_reinforcement"
+    | "none";
   confidence: number;
   visualReason: string;
   targetStartSec?: number;
@@ -207,6 +235,7 @@ export type PlannedSegment = {
   lineNumber: number;
   rawLine: string;
   text: string;
+  scriptMode?: ScriptMode;
   speaker: string;
   speakerSource: SpeakerSource;
   manualBroll: string | null;
@@ -220,6 +249,7 @@ export type RenderedBroll = {
   url: string;
   start: number;
   end: number;
+  sourceDurationSec?: number;
   source: BrollSource;
   mediaType: BrollMediaType;
   query?: string;
@@ -238,6 +268,7 @@ export type RenderedSegment = {
   id: string;
   lineNumber: number;
   text: string;
+  scriptMode?: ScriptMode;
   speaker: string;
   speakerSource: SpeakerSource;
   highlightPhrases: string[];
@@ -256,6 +287,7 @@ export type GenerateResponse = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  scriptMode?: ScriptMode;
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
   segments: RenderedSegment[];
@@ -276,6 +308,35 @@ export type GenerateResponse = {
       coveragePercent: number;
       gapFrames: number;
       emptyCaptionSegments: number;
+    };
+    brollAssetQa?: {
+      status: "pass" | "needs_review" | "fail";
+      score: number;
+      issues: Array<{
+        severity: "warning" | "error";
+        lineNumber: number;
+        slotType: string;
+        message: string;
+        asset?: {
+          url: string;
+          source: BrollSource;
+          mediaType: BrollMediaType;
+          title?: string;
+          attributionUrl?: string;
+          attributionSource?: string;
+        };
+      }>;
+      checkedSlots: number;
+      attachedAssets: Array<{
+        lineNumber: number;
+        slotType: string;
+        url: string;
+        source: BrollSource;
+        mediaType: BrollMediaType;
+        title?: string;
+        attributionUrl?: string;
+        attributionSource?: string;
+      }>;
     };
     visualBeats?: {
       planned: number;
@@ -314,6 +375,53 @@ export type GenerateResponse = {
       stewieAssetFile?: string;
       voiceVariation?: string;
       brollStyle?: string;
+    };
+    sopCompliance?: {
+      status: "pass" | "needs_review" | "fail";
+      issues: Array<{
+        area: "script" | "broll";
+        severity: "warning" | "error";
+        message: string;
+        lineNumber?: number;
+      }>;
+      script: {
+        status: "pass" | "needs_review" | "fail";
+        scriptMode: ScriptMode;
+        productPlacementPct: number | null;
+        firstProductLineNumber: number | null;
+        ctaKeyword: string | null;
+        lines: Array<{
+          lineNumber: number;
+          label: string;
+          claimType: "sourced" | "official" | "opinion" | "no_claim";
+          sourceRequired: boolean;
+        }>;
+      };
+      broll: {
+        status: "pass" | "needs_review" | "fail";
+        distribution: {
+          score: number;
+          grade: "excellent" | "good" | "needs_work" | "poor";
+          scriptMode: ScriptMode;
+          slotCount: number;
+          counts: Record<string, number>;
+          percentages: Record<string, number>;
+          modeCounts: Record<string, number>;
+          modePercentages: Record<string, number>;
+          strengths: string[];
+          weaknesses: string[];
+          notes: string[];
+        };
+        slots: Array<{
+          lineNumber: number;
+          sopSlotType: string;
+          visualType: string;
+          sourceRequired: boolean;
+          generatedProofRisk: boolean;
+          productAssetRisk: boolean;
+          reuseReason?: PlannedBroll["reuseReason"];
+        }>;
+      };
     };
   };
 };
@@ -357,8 +465,10 @@ export type FrameSegment = {
   id: string;
   lineNumber: number;
   text: string;
+  scriptMode?: ScriptMode;
   speaker: string;
   audioUrl: string;
+  audioPlaybackRate?: number;
   durationInFrames: number;
   broll: FrameBroll | null;
   brolls?: FrameBroll[];
@@ -370,8 +480,13 @@ export type MainCompositionInputProps = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  assetBaseUrl?: string;
+  disableAudio?: boolean;
+  disableSfx?: boolean;
+  scriptMode?: ScriptMode;
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
+  qualityReport?: GenerateResponse["qualityReport"];
   segments: FrameSegment[];
 };
 
@@ -479,6 +594,7 @@ export type ViralRewriteRequest = {
   post: SocialSourcePost;
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
+  scriptMode?: ScriptMode;
 };
 
 export type ManualLinkedinPostInput = {
@@ -493,6 +609,7 @@ export type ManualLinkedinPostInput = {
 export type ViralRewriteAcceptedResponse = {
   kind: "accepted";
   companyId: CompanyId;
+  scriptMode?: ScriptMode;
   originalPost: SocialSourcePost;
   recommendedVariantId: string;
   variants: ViralScriptVariant[];
@@ -504,6 +621,7 @@ export type ViralRewriteAcceptedResponse = {
 export type ViralRewriteRejectedResponse = {
   kind: "rejected";
   companyId: CompanyId;
+  scriptMode?: ScriptMode;
   originalPost: SocialSourcePost;
   reason: "forced-bridge" | "source-quality";
   bridgePlan?: BridgePlan;
