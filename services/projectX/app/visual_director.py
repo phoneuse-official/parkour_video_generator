@@ -23,100 +23,24 @@ from .vectorengine_client import VectorEngineError, _encode_image_data_uri
 from .vectorengine_client import chat_completion as ve_chat_completion
 from .config import COMFLY_TEXT_MODELS, UPLOADS_DIR, VECTORENGINE_TEXT_MODEL, VECTORENGINE_TEXT_MODELS, VECTORENGINE_VISION_MODEL
 from .media_plan import suggest_placement
-from .product_resolver import PRODUCT_CATALOG, product_search_query, resolve_product_mention, resolve_product_root
+from .product_resolver import product_search_query, resolve_product_mention, resolve_product_root
 from .scene_intelligence import apply_product_scene_adapter, _is_range_proof_scene, _prefers_generated_data_visual, _scene_prefers_compare_capture, build_retrieval_attempts, plan_sequence, policy_for_scene, rank_candidates_for_scene, sequence_priority, select_palette, filter_strategy_by_palette
 from .page_capture import capture_page_screenshot
+from .visual_director_constants import (
+    DIRECTOR_REASONING_MODEL,
+    IMAGE_DETAIL_PAGE_HOSTS,
+    KNOWN_BRANDS,
+    NON_ENTITY_TERMS,
+    VISUAL_INTENT_HINTS,
+)
 
 
 log = logging.getLogger("projectX.visual_director")
-DIRECTOR_REASONING_MODEL = "gemini-3.1-pro-preview"
 
 
 class VisualDirectorError(RuntimeError):
     pass
 
-
-_IMAGE_DETAIL_PAGE_HOSTS = {
-    "unsplash.com",
-    "pexels.com",
-    "pixabay.com",
-    "freepik.com",
-    "shutterstock.com",
-    "istockphoto.com",
-    "gettyimages.com",
-    "alamy.com",
-    "storyblocks.com",
-    "motionarray.com",
-    "iconscout.com",
-    "photos-public-domain.com",
-    "lightstock.com",
-    "pakutaso.com",
-}
-
-
-KNOWN_BRANDS = {
-    "adobe": "Adobe",
-    "amazon": "Amazon",
-    "anthropic": "Anthropic",
-    "apple": "Apple",
-    "chatgpt": "ChatGPT",
-    "claude": "Claude",
-    "cursor": "Cursor",
-    "figma": "Figma",
-    "gemini": "Gemini",
-    "github": "GitHub",
-    "google": "Google",
-    "google docs": "Google Docs",
-    "heygen": "HeyGen",
-    "notebooklm": "NotebookLM",
-    "intuit": "Intuit",
-    "interviewcoder": "InterviewCoder",
-    "levels.fyi": "Levels.fyi",
-    "linkedin": "LinkedIn",
-    "lovable": "Lovable",
-    "meta": "Meta",
-    "microsoft": "Microsoft",
-    "midjourney": "Midjourney",
-    "openai": "OpenAI",
-    "oracle": "Oracle",
-    "perplexity": "Perplexity",
-    "runway": "Runway",
-    "salesforce": "Salesforce",
-    "sap": "SAP",
-    "servicenow": "ServiceNow",
-    "shopify": "Shopify",
-    "suno": "Suno",
-    "synthesia": "Synthesia",
-    "twitter": "Twitter",
-    "youtube": "YouTube",
-}
-
-for _product in PRODUCT_CATALOG:
-    for _alias in list(_product.get("aliases") or []):
-        KNOWN_BRANDS.setdefault(str(_alias).lower(), str(_product.get("name") or _alias))
-
-VISUAL_INTENT_HINTS = {
-    "pdf": ["pdf", "document", "paper", "file preview"],
-    "document": ["document", "report", "paper", "screenshot"],
-    "slides": ["slides", "presentation", "deck"],
-    "website": ["website", "homepage", "landing page", "product page"],
-    "dashboard": ["dashboard", "ui", "interface", "app screen"],
-    "chart": ["chart", "graph", "analytics"],
-    "code": ["code editor", "terminal", "developer screen"],
-    "video": ["video player", "timeline", "clip preview"],
-    "podcast": ["podcast player", "audio waveform", "conversation card"],
-}
-
-_NON_ENTITY_TERMS = {
-    "link",
-    "comment",
-    "comment link",
-    "plain english",
-    "official company pages",
-    "official page",
-    "official pages",
-    "data explorer",
-}
 
 
 def _matched_brand_terms(*parts: str) -> list[str]:
@@ -147,7 +71,7 @@ def _clean_entity_term(value: str) -> str:
     if not text:
         return ""
     lowered = text.lower()
-    if lowered in _NON_ENTITY_TERMS:
+    if lowered in NON_ENTITY_TERMS:
         return ""
     if re.search(r"[<>/=]", text):
         return ""
@@ -490,7 +414,7 @@ def _scene_mentions_product(scene: dict[str, Any], product_root: str) -> bool:
 def _looks_like_image_detail_page(value: str) -> bool:
     blob = str(value or "").lower()
     host = _source_host(blob)
-    if host in _IMAGE_DETAIL_PAGE_HOSTS:
+    if host in IMAGE_DETAIL_PAGE_HOSTS:
         return True
     return any(
         token in blob
@@ -5636,7 +5560,7 @@ def _passes_candidate_quality_gate(
     official_product_host_for_gate = _source_host(str(directive.get("officialProductRoot") or ""))
     if strategy in {"webpage_capture", "webpage_clip"} and not _web_asset_allowed_for_scene(scene, directive, topic=""):
         return False, "Rejected webpage capture for a scene contract that does not allow web assets."
-    if actual_host_for_gate in _IMAGE_DETAIL_PAGE_HOSTS and scene_type not in {"cta", "product_demo", "proof", "brand_compare", "brand_focus"}:
+    if actual_host_for_gate in IMAGE_DETAIL_PAGE_HOSTS and scene_type not in {"cta", "product_demo", "proof", "brand_compare", "brand_focus"}:
         return False, "Rejected image-detail page for a semantic scene; use the image itself or a generated visual instead."
     if (
         scene_type in {"concept", "reaction", "transition"}
@@ -5644,7 +5568,7 @@ def _passes_candidate_quality_gate(
         and _looks_like_image_detail_page(candidate_blob)
     ):
         return False, "Rejected stock-photo detail page returned by image search; import the image itself or generate the visual."
-    if strategy == "webpage_clip" and actual_host_for_gate in _IMAGE_DETAIL_PAGE_HOSTS:
+    if strategy == "webpage_clip" and actual_host_for_gate in IMAGE_DETAIL_PAGE_HOSTS:
         return False, "Rejected image-site detail page as webpage clip; import the media or generate a visual instead."
     if strategy == "webpage_capture" and scene_type in {"concept", "reaction", "transition"} and not directive_query.startswith(("http://", "https://")):
         return False, "Rejected webpage capture for a semantic scene; use direct media or a generated visual instead."
@@ -6313,7 +6237,7 @@ def _should_force_browser_capture(
     host = _source_host(url)
     if re.search(r"\.(png|jpe?g|webp|gif)(\?|$)", url):
         return False
-    if host in _IMAGE_DETAIL_PAGE_HOSTS:
+    if host in IMAGE_DETAIL_PAGE_HOSTS:
         return False
     if source_type in {"webpage", "documentation", "screenshot"}:
         return True
