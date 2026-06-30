@@ -12,7 +12,9 @@ import { appendHistoryEntry } from "@/lib/history";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
 import { rewriteLinkedinPostToViralScripts } from "@/lib/viralRewrite";
+import { isScriptMode } from "@/lib/types";
 import type {
+  ScriptMode,
   SocialSourcePost,
   ViralRewriteAcceptedResponse,
   ViralRewriteRejectedResponse,
@@ -34,6 +36,7 @@ export type SocialTransformRequest = {
   source: "manual" | "discovery";
   mode?: "full" | "hooks-only";
   intensity?: "normal" | "aggressive";
+  scriptMode?: ScriptMode;
   force?: boolean;
   allowWeakBridge?: boolean;
 };
@@ -63,6 +66,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
     source: body.source,
     mode: body.mode,
     intensity: body.intensity,
+    scriptMode: isScriptMode(body.scriptMode) ? body.scriptMode : undefined,
     force: body.force === true,
     allowWeakBridge: body.allowWeakBridge === true,
   };
@@ -183,6 +187,7 @@ function fastCreateIdeaRewrite(request: SocialTransformRequest): ViralRewriteAcc
     post: request.post,
     recommendedVariantId: "create-idea-fast",
     angle: "Fast Create idea rewrite",
+    scriptMode: request.scriptMode,
   });
 }
 
@@ -191,13 +196,16 @@ function fallbackRewriteResponse(params: {
   post: SocialSourcePost;
   recommendedVariantId: string;
   angle: string;
+  scriptMode?: ScriptMode;
 }): ViralRewriteAcceptedResponse {
   const { company, post, recommendedVariantId, angle } = params;
+  const scriptMode = params.scriptMode ?? "soft_ad_short";
   const script = expandCreateIdeaToStudioScript({
     idea: post.postText,
     companyId: company.id,
     companyName: company.name,
     ctaText: company.discountCtaText,
+    scriptMode,
   });
   const titleSource = post.postText.replace(/\s+/g, " ").trim();
   const variants = [
@@ -254,6 +262,7 @@ function fallbackRewriteResponse(params: {
   return {
     kind: "accepted",
     companyId: company.id,
+    scriptMode,
     originalPost: post,
     recommendedVariantId,
     variants,
@@ -298,6 +307,7 @@ export async function transformSocialPost(
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
+      scriptMode: request.scriptMode ?? "soft_ad_short",
       originalPost: request.post,
       reason: "source-quality",
       sourceQuality,
@@ -317,6 +327,7 @@ export async function transformSocialPost(
     const rejected: ViralRewriteRejectedResponse = {
       kind: "rejected",
       companyId: company.id,
+      scriptMode: request.scriptMode ?? "soft_ad_short",
       originalPost: request.post,
       reason: "forced-bridge",
       bridgePlan: decision.plan,
@@ -344,6 +355,7 @@ export async function transformSocialPost(
         request.intensity ?? "normal",
         bridgePlan,
         sourceQuality,
+        request.scriptMode ?? "soft_ad_short",
       ),
       SOCIAL_REWRITE_TIMEOUT_MS,
       "Social rewrite",
@@ -363,6 +375,7 @@ export async function transformSocialPost(
         post: request.post,
         recommendedVariantId: "rewrite-fallback",
         angle: "Rewrite fallback",
+        scriptMode: request.scriptMode,
       }),
       bridgePlan,
       bridgeWarning: bridgeWarning

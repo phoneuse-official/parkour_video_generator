@@ -32,7 +32,7 @@ export const CHARACTERS: Record<string, CharacterConfig> = {
     voice: {
       provider: "fish",
       referenceEnvVar: "PETER_FISH_REFERENCE_ID",
-      speed: 1.2,
+      speed: 1.0,
     },
   },
   stewie: {
@@ -45,7 +45,7 @@ export const CHARACTERS: Record<string, CharacterConfig> = {
     voice: {
       provider: "fish",
       referenceEnvVar: "STEWIE_FISH_REFERENCE_ID",
-      speed: 1.0,
+      speed: 1.2,
     },
   },
 };

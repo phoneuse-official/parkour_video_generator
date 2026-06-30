@@ -1,4 +1,5 @@
 import type { ProjectSourceKind } from "@/lib/projects/types";
+import { isScriptMode, type ScriptMode } from "@/lib/types";
 
 export const STUDIO_HANDOFF_STORAGE_KEY = "parkourforge:create-studio-handoff";
 export const STUDIO_HANDOFF_BACKUP_STORAGE_KEY = "parkourforge:create-studio-handoff-backup";
@@ -8,6 +9,7 @@ export type StudioHandoff = {
   sourceKind: ProjectSourceKind;
   title: string;
   text: string;
+  scriptMode?: ScriptMode;
   url?: string;
   autoBuild: boolean;
   createdAt: number;
@@ -44,6 +46,7 @@ export function parseStudioHandoff(value: string | null): StudioHandoff | null {
       sourceKind: parsed.sourceKind,
       title: parsed.title,
       text: parsed.text,
+      scriptMode: isScriptMode(parsed.scriptMode) ? parsed.scriptMode : undefined,
       url: typeof parsed.url === "string" ? parsed.url : undefined,
       autoBuild: parsed.autoBuild,
       createdAt: parsed.createdAt,

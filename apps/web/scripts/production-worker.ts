@@ -19,6 +19,8 @@ import {
 } from "@/lib/productionWorkerHeartbeat";
 import type { CompanyId } from "@/config/brand";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
+import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
+import type { GenerateResponse } from "@/lib/types";
 
 type QueueEntryDto = {
   candidate: {
@@ -133,6 +135,7 @@ type GeneratePayload = {
       voiceVariation?: string;
       brollStyle?: string;
     };
+    sopCompliance?: NonNullable<GenerateResponse["qualityReport"]>["sopCompliance"];
   };
   visualStyle?: {
     profileSlot: number;
@@ -746,6 +749,7 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
         source: "discovery",
         mode: "full",
         intensity: "aggressive",
+        scriptMode: "soft_ad_short",
         allowWeakBridge: job.productionMode === "fast",
       }),
     });
@@ -993,6 +997,7 @@ async function patchRenderedDecision(params: {
         viralCandidate: params.variant.viralCandidate,
         visualBeats: params.generatePayload.qualityReport?.visualBeats,
         captionCoverage: params.generatePayload.qualityReport?.captionCoverage,
+        sopCompliance: params.generatePayload.qualityReport?.sopCompliance,
         profileSlot: params.generatePayload.visualStyle?.profileSlot ?? params.generatePayload.qualityReport?.creativeDiversity?.profileSlot,
         backgroundId: params.generatePayload.visualStyle?.backgroundId ?? params.generatePayload.qualityReport?.creativeDiversity?.backgroundId,
         creativeFingerprint: params.generatePayload.visualStyle?.creativeFingerprint ?? params.generatePayload.qualityReport?.creativeDiversity?.creativeFingerprint,
@@ -1030,16 +1035,18 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     return;
   }
   const renderQuality = job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft");
-  const notes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
+  const gateNotes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
+  const sopNotes = formatSopComplianceNotes(generatePayload.qualityReport?.sopCompliance);
+  const publishNotes = [...gateNotes, ...sopNotes];
   const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
   const readyToPost =
     renderQuality === "final" &&
-    notes.length === 0 &&
+    gateNotes.length === 0 &&
     variant.viralCandidate === true;
   const shouldCountProduced = renderQuality === "draft" || readyToPost;
   const publishScore = readyToPost
     ? 90
-    : Math.max(35, 72 - notes.length * 5 - (variant.viralCandidate === true ? 0 : 10));
+    : Math.max(35, 72 - gateNotes.length * 5 - (variant.viralCandidate === true ? 0 : 10));
   if (!shouldCountProduced) {
     await patchRenderedDecision({
       jobId: task.jobId,
@@ -1051,16 +1058,16 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
       renderPayload,
       readyToPost: false,
       publishScore,
-      publishNotes: notes,
+      publishNotes,
       publishingQueuedStatus: "not_applicable",
     });
     appendProductionEvent(task.jobId, {
       stage: "skip",
       candidateId: entry.candidate.id,
       title: entry.candidate.title,
-      message: `${variantId} failed production quality gate and was not counted: ${notes.slice(0, 3).join(" ")}`,
+      message: `${variantId} failed production quality gate and was not counted: ${gateNotes.slice(0, 3).join(" ")}`,
     });
-    completeTask(task.id, { readyToPost: false, qualityRejected: true, notes });
+    completeTask(task.id, { readyToPost: false, qualityRejected: true, notes: gateNotes });
     return;
   }
 
@@ -1074,7 +1081,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     renderPayload,
     readyToPost,
     publishScore,
-    publishNotes: notes,
+    publishNotes,
     publishingQueuedStatus: "not_applicable",
   });
 
@@ -1142,7 +1149,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     renderPayload,
     readyToPost,
     publishScore,
-    publishNotes: notes,
+    publishNotes,
     driveMetadata,
     publishingQueuedStatus,
   });
@@ -1155,7 +1162,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     stage: publishingQueuedStatus === "requested" ? "uploaded" : "upload",
     candidateId: entry.candidate.id,
     title: entry.candidate.title,
-    message: `${variantId} finished. readyToPost=${readyToPost}.`,
+    message: `${variantId} finished. readyToPost=${readyToPost}.${sopNotes[0] ? ` ${sopNotes[0]}` : ""}`,
   });
   completeTask(task.id, { readyToPost, publishingQueuedStatus });
 }

@@ -161,6 +161,11 @@ export function BrollWorkbench({
                         <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                           Line {slot.lineNumber} · {slot.timingHint}
                         </div>
+                        {slot.scriptMode && (
+                          <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                            {slot.scriptMode}
+                          </span>
+                        )}
                         <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
                           Auto {Math.round(decision.score)} · {decision.reason}
                         </span>
@@ -216,6 +221,11 @@ export function BrollWorkbench({
                         <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                           Line {slot.lineNumber} · {slot.timingHint}
                         </div>
+                        {slot.scriptMode && (
+                          <div className="mt-1 text-[11px] font-medium text-muted-foreground">
+                            Mode: {slot.scriptMode}
+                          </div>
+                        )}
                         <p className="mt-1 text-sm font-semibold text-foreground">{slot.scriptText}</p>
                       </div>
                       <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
@@ -479,6 +489,7 @@ export function BrollWorkbench({
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                   Line {activeSlot.lineNumber} · {activeSlot.timingHint}
+                  {activeSlot.scriptMode ? ` · ${activeSlot.scriptMode}` : ""}
                 </div>
                 <h3 id="studio-broll-inspector-title" className="mt-1 line-clamp-2 text-lg font-semibold">
                   {inspectedCandidate.title}

@@ -13,6 +13,17 @@ describe("provider config", () => {
     );
   });
 
+  it("falls back to Vector Engine base URL aliases for OpenAI-compatible gateways", () => {
+    assert.equal(
+      resolveOpenAIBaseUrl({ VECTORENGINE_BASE_URL: "https://vectorengine.ai/v1/" }),
+      "https://vectorengine.ai/v1",
+    );
+    assert.equal(
+      resolveOpenAIBaseUrl({ VECTOR_ENGINE_BASE_URL: "https://vectorengine.ai/v1/" }),
+      "https://vectorengine.ai/v1",
+    );
+  });
+
   it("falls back to the official OpenAI API base", () => {
     assert.equal(resolveOpenAIBaseUrl({}), "https://api.openai.com/v1");
   });

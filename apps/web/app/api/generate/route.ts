@@ -15,7 +15,12 @@ import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
 import { planSegments } from "@/lib/planner";
-import { applyBrollDirector } from "@/lib/brollDirector";
+import {
+  applyBrollDirector,
+  enforceBrollQualityRepairs,
+} from "@/lib/brollDirector";
+import { buildSopComplianceReport, inferScriptMode } from "@/lib/sopCompliance";
+import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import {
@@ -39,13 +44,15 @@ import {
 import { updateHistorySelection } from "@/lib/history";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { preflightStudioMedia } from "@/lib/studioMediaPreflight";
-import type {
-  GenerateResponse,
-  InputSegment,
-  MainCompositionInputProps,
-  RenderedBroll,
-  RenderedSegment,
-  SelectedBackgroundClip,
+import {
+  isScriptMode,
+  type GenerateResponse,
+  type InputSegment,
+  type MainCompositionInputProps,
+  type PlannedSegment,
+  type RenderedBroll,
+  type RenderedSegment,
+  type SelectedBackgroundClip,
 } from "@/lib/types";
 
 type GenerateQualityReport = NonNullable<GenerateResponse["qualityReport"]>;
@@ -94,6 +101,59 @@ function segmentBrolls(segment: RenderedSegment): RenderedBroll[] {
     return segment.brolls;
   }
   return segment.broll ? [segment.broll] : [];
+}
+
+function textMentionsCompany(text: string, company: { name: string; mentionAliases: string[]; id: string }): boolean {
+  const aliases = [company.name, ...company.mentionAliases, company.id]
+    .filter(Boolean)
+    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`\\b(?:${aliases.join("|")})\\b`, "i").test(text);
+}
+
+function textLooksLikeCta(text: string): boolean {
+  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
+    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
+}
+
+const DAPITAL_DEFAULT_CTA_LINE = "Comment TRADE and I'll send you the best way to hop on.";
+
+function ensureDapitalFinalCta(
+  parsed: InputSegment[],
+  companyId: string,
+): InputSegment[] {
+  if (companyId !== "dapital" || parsed.length === 0) {
+    return parsed;
+  }
+  const hasFinalCta = parsed
+    .slice(Math.max(0, parsed.length - 3))
+    .some((segment) => textLooksLikeCta(segment.text));
+  if (hasFinalCta) {
+    return parsed;
+  }
+  const lineNumber = Math.max(...parsed.map((segment) => segment.lineNumber), 0) + 1;
+  return [
+    ...parsed,
+    {
+      id: `seg-${String(parsed.length).padStart(3, "0")}`,
+      lineNumber,
+      rawLine: `Stewie: ${DAPITAL_DEFAULT_CTA_LINE}`,
+      text: DAPITAL_DEFAULT_CTA_LINE,
+      scriptMode: "soft_ad_short",
+      manualSpeaker: "stewie",
+      manualBroll: null,
+      manualHighlightPhrases: ["Comment TRADE"],
+    },
+  ];
+}
+
+function allowsIntentionalBrollReuse(segment: PlannedSegment | undefined, company: { name: string; mentionAliases: string[]; id: string }): boolean {
+  if (!segment) {
+    return false;
+  }
+  const plans = segment.brollPlans?.length ? segment.brollPlans : segment.brollPlan ? [segment.brollPlan] : [];
+  return plans.some((plan) => plan.sopSlotType === "product_bridge" || plan.sopSlotType === "cta_card") ||
+    textMentionsCompany(segment.text, company) ||
+    textLooksLikeCta(segment.text);
 }
 
 function brollDistributionReport(segments: RenderedSegment[]): {
@@ -189,7 +249,7 @@ function normalizeSegmentBrollWindows(
   return normalized;
 }
 
-function extendBrollCoverage(segments: RenderedSegment[]): RenderedSegment[] {
+function extendBrollCoverage(segments: RenderedSegment[], options: { denseDapital?: boolean } = {}): RenderedSegment[] {
   return segments.map((segment) => {
     const brolls = segmentBrolls(segment);
     if (brolls.length > 0) {
@@ -203,11 +263,15 @@ function extendBrollCoverage(segments: RenderedSegment[]): RenderedSegment[] {
             : Math.min(broll.start, earlyStart);
         const nextStart = hasMultipleBeats ? brolls[index + 1]?.start : undefined;
         const maxHold = hasMultipleBeats
-          ? broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.5
-          : broll.mediaType === "video" || broll.mediaType === "gif" ? 3.6 : 3.0;
+          ? options.denseDapital
+            ? broll.mediaType === "video" || broll.mediaType === "gif" ? 6.2 : 5.8
+            : broll.mediaType === "video" || broll.mediaType === "gif" ? 4.1 : 4.5
+          : options.denseDapital
+            ? broll.mediaType === "video" || broll.mediaType === "gif" ? 4.8 : 4.4
+            : broll.mediaType === "video" || broll.mediaType === "gif" ? 3.6 : 3.0;
         const plannedEnd =
           hasMultipleBeats && typeof nextStart === "number"
-            ? Math.min(nextStart, start + maxHold)
+            ? Math.min(options.denseDapital ? Math.max(start + 1.1, nextStart - 0.15) : nextStart, start + maxHold)
             : Math.min(broll.end + 0.25, start + maxHold);
         const end = Math.min(
           segment.durationSec,
@@ -464,9 +528,36 @@ const LOCAL_BACKGROUND_QUALITY: Record<string, number> = {
   "background-033": 24,
 };
 
+function localBackgroundFileName(backgroundPath: string): string | null {
+  if (!/^\/(?:Users|Volumes)\//.test(backgroundPath)) {
+    return null;
+  }
+  const fileName = path.basename(backgroundPath);
+  return /^background-[\w.-]+\.mp4$/i.test(fileName) ? fileName : null;
+}
+
 async function cacheLocalBackgroundPath(backgroundPath: string): Promise<string | null> {
   if (isRemoteBackgroundPath(backgroundPath)) {
     return backgroundPath;
+  }
+
+  const localFileName = localBackgroundFileName(backgroundPath);
+  if (localFileName) {
+    const generatedFilePath = path.join(GENERATED_BACKGROUNDS_DIR, localFileName);
+    try {
+      await stat(generatedFilePath);
+      return generatedAssetUrl("backgrounds", localFileName);
+    } catch {
+    }
+
+    try {
+      await stat(backgroundPath);
+      await mkdir(GENERATED_BACKGROUNDS_DIR, { recursive: true });
+      await copyFile(backgroundPath, generatedFilePath);
+      return generatedAssetUrl("backgrounds", localFileName);
+    } catch {
+      return null;
+    }
   }
 
   const generatedFileName = generatedBackgroundFileName(backgroundPath);
@@ -727,6 +818,7 @@ export async function POST(req: Request) {
     smoke?: unknown;
     scope?: unknown;
     selectedBrolls?: unknown;
+    scriptMode?: unknown;
   };
   try {
     body = await req.json();
@@ -776,6 +868,7 @@ export async function POST(req: Request) {
   let parsed: InputSegment[];
   try {
     parsed = parseScript(script);
+    parsed = ensureDapitalFinalCta(parsed, company.id);
   } catch (error) {
     if (error instanceof ScriptParseError) {
       return NextResponse.json(
@@ -847,15 +940,27 @@ export async function POST(req: Request) {
             })
           : undefined;
 
-        let planned = await planSegments(parsed, company);
+        const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
+        let planned = await planSegments(parsed, company, requestedScriptMode);
+        let scriptMode = requestedScriptMode ?? planned.find((segment) => segment.scriptMode)?.scriptMode ?? inferScriptMode(planned);
+        planned = planned.map((segment) => ({ ...segment, scriptMode }));
         if (body.enableBroll !== false) {
           send("progress", { stage: "broll-director", progress: 0.08 });
-          planned = await applyBrollDirector({ segments: planned, company });
+          planned = await applyBrollDirector({ segments: planned, company, scriptMode });
+          scriptMode = requestedScriptMode ?? planned.find((segment) => segment.scriptMode)?.scriptMode ?? inferScriptMode(planned);
+          planned = planned.map((segment) => ({ ...segment, scriptMode }));
         }
+        planned = enforceBrollQualityRepairs(planned, company, scriptMode)
+          .map((segment) => ({ ...segment, scriptMode }));
         const plannedVisualBeats = planned.reduce(
           (sum, segment) => sum + (segment.brollPlans?.length ?? (segment.brollPlan ? 1 : 0)),
           0,
         );
+        const sopCompliance = buildSopComplianceReport({
+          plannedSegments: planned,
+          company,
+          scriptMode,
+        });
         const rendered: Array<RenderedSegment | null> = new Array(planned.length).fill(null);
         const usedBrollUrls = new Set<string>();
         const usedReactionCategories = new Set<string>();
@@ -990,6 +1095,7 @@ export async function POST(req: Request) {
                   id: segment.id,
                   lineNumber: segment.lineNumber,
                   text: preparedText.captionText,
+                  scriptMode: segment.scriptMode ?? scriptMode,
                   speaker: segment.speaker,
                   speakerSource: segment.speakerSource,
                   highlightPhrases: segment.highlightPhrases,
@@ -1007,8 +1113,9 @@ export async function POST(req: Request) {
           for (const item of batchResults) {
             if (item.result !== null) {
               const uniqueBrolls: RenderedBroll[] = [];
+              const allowReuse = allowsIntentionalBrollReuse(planned[item.index], company);
               for (const broll of segmentBrolls(item.result)) {
-                if (usedBrollUrls.has(broll.url)) {
+                if (usedBrollUrls.has(broll.url) && !allowReuse) {
                   brollSkipped.push({
                     lineNumber: item.result.lineNumber,
                     reason: `Skipped duplicate B-roll asset: ${broll.title ?? broll.url}`,
@@ -1044,7 +1151,7 @@ export async function POST(req: Request) {
                   visualStyle: visualProfile,
                 });
                 for (const retryBroll of retryBrolls) {
-                  if (usedBrollUrls.has(retryBroll.url)) {
+                  if (usedBrollUrls.has(retryBroll.url) && !allowReuse) {
                     continue;
                   }
                   if (retryBroll.reactionCategory && usedReactionCategories.has(retryBroll.reactionCategory)) {
@@ -1080,14 +1187,19 @@ export async function POST(req: Request) {
           fps: 30,
           companyId: company.id,
           companyAssetFolder: company.assetFolder,
+          scriptMode,
           background: null,
           segments: body.enableBroll === false
             ? rendered.filter((segment): segment is RenderedSegment => segment !== null)
-            : extendBrollCoverage(rendered.filter((segment): segment is RenderedSegment => segment !== null)),
+            : extendBrollCoverage(
+                rendered.filter((segment): segment is RenderedSegment => segment !== null),
+                { denseDapital: company.id === "dapital" },
+              ),
           qualityReport: {
             brollSkipped,
             ttsNormalizations,
             captionWarnings,
+            sopCompliance,
           },
         };
 
@@ -1126,6 +1238,11 @@ export async function POST(req: Request) {
             : []),
         ];
         response.qualityReport!.captionCoverage = coverage;
+        response.qualityReport!.brollAssetQa = buildBrollAssetQaReport({
+          segments: response.segments,
+          company,
+          sopCompliance,
+        });
         const cardBroll = resolvedBroll.filter((segment) => segment.broll?.url.startsWith("card://"));
         const genericCardCount = cardBroll.filter((segment) => isGenericCardUrl(segment.broll!.url)).length;
         const generatedBrollCount = resolvedBroll.filter((segment) => segment.broll?.source === "generated").length;

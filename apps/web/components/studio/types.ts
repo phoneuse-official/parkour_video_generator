@@ -1,4 +1,5 @@
 import type { StudioBrollCandidateType } from "@/lib/studioBrollTypes";
+import type { ScriptMode } from "@/lib/types";
 
 export type SourceUrlStatus =
   | { kind: "idle" }
@@ -19,6 +20,33 @@ export type BrollWorkbenchStatus =
   | { kind: "error"; message: string };
 
 export type StudioStep = "source" | "script" | "final";
+
+export const STUDIO_SCRIPT_MODE_OPTIONS: Array<{
+  value: ScriptMode;
+  label: string;
+  detail: string;
+}> = [
+  {
+    value: "soft_ad_short",
+    label: "Soft ad short",
+    detail: "Hook, proof, tension, late product bridge, CTA.",
+  },
+  {
+    value: "tool_or_resource",
+    label: "Tool/resource",
+    detail: "Resource-first value with proof-heavy B-roll.",
+  },
+  {
+    value: "technical_explainer",
+    label: "Technical explainer",
+    detail: "Concept and mechanism visuals with fewer memes.",
+  },
+  {
+    value: "fix_tutorial",
+    label: "Fix tutorial",
+    detail: "Step-by-step workflow with screen or process visuals.",
+  },
+];
 
 export type StudioCandidateMode = Extract<
   StudioBrollCandidateType,

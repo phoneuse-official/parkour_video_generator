@@ -17,6 +17,7 @@ export type ActivityRow = {
   message: string;
   detail: string | null;
   progressLabel: string | null;
+  sopLabel: string | null;
 };
 
 function formatTime(timestamp: string): string {
@@ -50,6 +51,13 @@ export function formatActivityRows(events?: ProductionActivityEvent[]): Activity
         typeof event.progress === "number"
           ? `${Math.round(Math.max(0, Math.min(1, event.progress)) * 100)}%`
           : null,
+      sopLabel: /\bSOP:\s*pass\b/i.test(event.message)
+        ? "SOP pass"
+        : /\bSOP:\s*needs_review\b/i.test(event.message)
+          ? "SOP review"
+          : /\bSOP:\s*fail\b/i.test(event.message)
+            ? "SOP fail"
+            : null,
     }));
 }
 
@@ -92,9 +100,16 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
                   <div className="mt-1 text-xs text-muted-foreground">{row.detail}</div>
                 )}
               </div>
-              {row.progressLabel && (
-                <div className="text-xs font-semibold text-muted-foreground">{row.progressLabel}</div>
-              )}
+              <div className="flex items-center justify-end gap-2">
+                {row.sopLabel && (
+                  <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-100">
+                    {row.sopLabel}
+                  </span>
+                )}
+                {row.progressLabel && (
+                  <div className="text-xs font-semibold text-muted-foreground">{row.progressLabel}</div>
+                )}
+              </div>
             </div>
           ))}
         </div>

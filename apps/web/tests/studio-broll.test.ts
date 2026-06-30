@@ -821,6 +821,34 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(slots[0]?.preferredTypes.includes("proof"), false);
   });
 
+  it("carries script mode through Studio B-roll slot planning", async () => {
+    const originalAnthropicKey = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    const route = await import(`../app/api/studio/broll/plan/route.ts?studioBrollMode=${Date.now()}`);
+    try {
+      const response = await route.POST(
+        new Request("http://localhost/api/studio/broll/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            script: "Stewie: This GitHub repo is the receipt.",
+            scriptMode: "tool_or_resource",
+          }),
+        }),
+      );
+
+      assert.equal(response.status, 200);
+      const payload = (await response.json()) as {
+        slots?: Array<{ scriptMode?: string }>;
+      };
+      assert.equal(payload.slots?.[0]?.scriptMode, "tool_or_resource");
+    } finally {
+      if (originalAnthropicKey) {
+        process.env.ANTHROPIC_API_KEY = originalAnthropicKey;
+      }
+    }
+  });
+
   it("does not classify ordinary code dialogue as CTA", async () => {
     const { planStudioVisualSlots } = await import("../lib/studioBroll");
     const slots = planStudioVisualSlots([
@@ -1006,6 +1034,17 @@ describe("Studio B-roll workflow APIs", () => {
     assert.ok(
       hookBrandReferenceAssetPaths("levels.fyi shows whether your offer is fake good.")
         .some((filePath) => filePath.endsWith("brand-reference/levelsfyi/compensation-page.png")),
+    );
+
+    const dapitalPrompt = hookGraphicPrompt("Dapital catches global alpha before English Twitter wakes up.");
+    assert.match(dapitalPrompt, /Brand visual system: Dapital/i);
+    assert.match(dapitalPrompt, /social-first trading discovery/i);
+    assert.match(dapitalPrompt, /language-arbitrage signals/i);
+    assert.match(dapitalPrompt, /fake PnL/i);
+    assert.match(dapitalPrompt, /guaranteed-profit/i);
+    assert.ok(
+      hookBrandReferenceAssetPaths("Dapital catches global alpha before English Twitter wakes up.")
+        .some((filePath) => filePath.endsWith("brand-reference/dapital/homepage.png")),
     );
   });
 
@@ -1238,6 +1277,13 @@ describe("Studio B-roll workflow APIs", () => {
     assert.equal(isBrollPlanStale({
       currentScript: "Stewie: Changed script.",
       plannedScript: "Stewie: Old script.",
+      visualSlotCount: 2,
+    }), true);
+    assert.equal(isBrollPlanStale({
+      currentScript: "Stewie: Same script.",
+      plannedScript: "Stewie: Same script.",
+      currentScriptMode: "technical_explainer",
+      plannedScriptMode: "soft_ad_short",
       visualSlotCount: 2,
     }), true);
   });

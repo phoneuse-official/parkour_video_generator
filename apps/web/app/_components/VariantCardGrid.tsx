@@ -59,6 +59,20 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
+function scriptModeLabel(value: string | undefined): string {
+  if (value === "soft_ad_short") return "Soft ad short";
+  if (value === "tool_or_resource") return "Tool/resource";
+  if (value === "technical_explainer") return "Technical explainer";
+  if (value === "fix_tutorial") return "Fix tutorial";
+  return value ?? "Not set";
+}
+
+function sopToneClass(status: string | undefined): string {
+  if (status === "pass") return "border-green-500/30 bg-green-500/10 text-green-300";
+  if (status === "fail") return "border-red-500/30 bg-red-500/10 text-red-300";
+  return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+}
+
 export function VariantCardGrid({
   cards,
   companyId,
@@ -159,6 +173,40 @@ export function VariantCardGrid({
                 <p className="mb-3 text-xs text-muted-foreground">
                   Script editing locked: {scriptEditDisabledReason}
                 </p>
+              )}
+
+              {card.preview.kind === "ready" && (
+                <div className="mb-3 rounded-lg border border-border bg-card p-3 text-xs">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-muted px-2 py-1 font-semibold text-foreground">
+                      Mode: {scriptModeLabel(
+                        card.preview.response.scriptMode ??
+                          card.preview.response.qualityReport?.sopCompliance?.script.scriptMode,
+                      )}
+                    </span>
+                    <span className={`rounded border px-2 py-1 font-semibold ${sopToneClass(card.preview.response.qualityReport?.sopCompliance?.status)}`}>
+                      SOP: {card.preview.response.qualityReport?.sopCompliance?.status ?? "not checked"}
+                    </span>
+                    <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
+                      B-roll slots: {card.preview.response.qualityReport?.sopCompliance?.broll.slots.length ?? 0}
+                    </span>
+                    {typeof card.preview.response.qualityReport?.visualBeats?.brollQualityScore === "number" && (
+                      <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
+                        B-roll score: {card.preview.response.qualityReport.visualBeats.brollQualityScore}
+                      </span>
+                    )}
+                  </div>
+                  {card.preview.response.qualityReport?.sopCompliance?.issues[0] && (
+                    <p className="text-muted-foreground">
+                      First SOP issue: {card.preview.response.qualityReport.sopCompliance.issues[0].message}
+                    </p>
+                  )}
+                  {card.preview.response.qualityReport?.visualBeats?.brollStyleWarnings?.[0] && (
+                    <p className="mt-1 text-muted-foreground">
+                      B-roll warning: {card.preview.response.qualityReport.visualBeats.brollStyleWarnings[0]}
+                    </p>
+                  )}
+                </div>
               )}
 
               {(card.variant.caption || card.variant.dmTemplate) && (

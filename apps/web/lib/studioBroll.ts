@@ -24,7 +24,7 @@ import { searchKlipyGifs } from "@/lib/klipy";
 import { parseScript } from "@/lib/parseScript";
 import { searchSerpApiImages } from "@/lib/serpapi";
 import type { CompanyId } from "@/config/brand";
-import type { BrollMediaType } from "@/lib/types";
+import type { BrollMediaType, ScriptMode } from "@/lib/types";
 import type {
   StudioBrollCandidate,
   StudioBrollCandidateType,
@@ -137,13 +137,17 @@ function preferredTypesForHint(hint: StudioVisualSlot["timingHint"], text: strin
   return ["ai_image", "meme"];
 }
 
-export function planStudioVisualSlots(script: string): StudioVisualSlot[] {
+export function planStudioVisualSlots(
+  script: string,
+  options: { scriptMode?: ScriptMode } = {},
+): StudioVisualSlot[] {
   const segments = parseScript(script);
   return segments.map((segment, index) => {
     const hint = timingHint(segment.text, index);
     return {
       id: `slot-${segment.id}`,
       lineNumber: segment.lineNumber,
+      scriptMode: options.scriptMode,
       speaker: segment.manualSpeaker ?? (index % 2 === 0 ? "stewie" : "peter"),
       scriptText: segment.text,
       intent: hint === "proof"
@@ -243,6 +247,7 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
     "Prefer proof/screenshots for concrete claims, real tools, URLs, repos, job boards, posts, products, or source evidence.",
     "Prefer meme/reaction clips for Peter disbelief, panic, confusion, or punchline beats.",
     "For opening hooks, use only hook_graphic or a clearly marked speed meme. Never use proof screenshots or ordinary reaction memes for the opening hook.",
+    `Script mode: ${ruleSlots[0]?.scriptMode ?? "soft_ad_short"}. Use the mode to choose B-roll density and proof/reaction/product/CTA balance.`,
     "Prefer AI image/video only when no real proof or meme source would be more credible.",
     "Keep every query visual and searchable. Include named tools, platforms, companies, or objects when present.",
     "Return JSON only with key slots. Each slot must include lineNumber, intent, timingHint, preferredTypes, query.",
@@ -254,6 +259,7 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
         lineNumber: slot.lineNumber,
         speaker: slot.speaker,
         text: slot.scriptText,
+        scriptMode: slot.scriptMode,
         ruleTimingHint: slot.timingHint,
         ruleQuery: slot.query,
       })),
@@ -274,11 +280,14 @@ async function planStudioVisualSlotsWithClaude(script: string, ruleSlots: Studio
   return mergeLlmPlanWithRuleSlots(ruleSlots, parseJsonObject<LlmBrollPlanResponse>(text));
 }
 
-export async function planStudioVisualSlotsDirected(script: string): Promise<{
+export async function planStudioVisualSlotsDirected(
+  script: string,
+  options: { scriptMode?: ScriptMode } = {},
+): Promise<{
   slots: StudioVisualSlot[];
   source: StudioBrollPlanSource;
 }> {
-  const ruleSlots = planStudioVisualSlots(script);
+  const ruleSlots = planStudioVisualSlots(script, options);
   try {
     const claudeSlots = await planStudioVisualSlotsWithClaude(script, ruleSlots);
     if (claudeSlots) {
@@ -899,7 +908,7 @@ function isSpeedMemeCandidate(candidate: StudioBrollCandidate): boolean {
 }
 
 type HookBrandReferenceConfig = {
-  brand: "InterviewCoder" | "Cluely" | "levels.fyi";
+  brand: "InterviewCoder" | "Cluely" | "levels.fyi" | "Dapital";
   match: RegExp;
   referenceFiles: string[];
   guidance: string;
@@ -927,6 +936,13 @@ const HOOK_BRAND_REFERENCE_CONFIGS: HookBrandReferenceConfig[] = [
     guidance:
       "Use the attached levels.fyi page reference for compensation transparency context, salary-card layout language, and clean data-product feel. Do not copy exact salary numbers unless the hook provides them.",
   },
+  {
+    brand: "Dapital",
+    match: /\b(dapital|trydapital|dapital\.xyz)\b/i,
+    referenceFiles: ["dapital/homepage.png"],
+    guidance:
+      "Use the attached Dapital reference for social trading, global feed, and premium fintech visual language. Do not copy webpage text, invent trading performance, fabricate PnL, generate broker UI, or imply guaranteed returns.",
+  },
 ];
 
 function hookBrandReferenceConfig(query: string, companyId?: CompanyId): HookBrandReferenceConfig | null {
@@ -938,6 +954,9 @@ function hookBrandReferenceConfig(query: string, companyId?: CompanyId): HookBra
   }
   if (companyId === "levelsfyi") {
     return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.brand === "levels.fyi") ?? null;
+  }
+  if (companyId === "dapital") {
+    return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.brand === "Dapital") ?? null;
   }
   return HOOK_BRAND_REFERENCE_CONFIGS.find((config) => config.match.test(query)) ?? null;
 }
@@ -1031,6 +1050,16 @@ function hookGraphicVisualBrief(query: string, companyId?: CompanyId): string {
       `Original hook context, not visible text: ${compact(query, 120)}`,
     ].join(" ");
   }
+  if (companyId === "dapital" || /\b(dapital|trydapital|dapital\.xyz)\b/i.test(query)) {
+    return [
+      "Upper-funnel Dapital hook, not a direct product ad.",
+      "Make the image about language arbitrage, global alpha, English Twitter being late, performance-ranked traders, social trading feeds, creator trade ideas, or private-market curiosity.",
+      "Use Dapital reference for premium fintech/feed language, but keep the first visual about the information gap or market-signal problem.",
+      "Visible headline must be about global alpha, late timelines, or trading-signal noise, not the product name.",
+      "Do not show fake PnL, fake brokerage UI, fake charts with numbers, or guaranteed-profit language.",
+      `Original hook context, not visible text: ${compact(query, 120)}`,
+    ].join(" ");
+  }
   return query;
 }
 
@@ -1063,6 +1092,16 @@ function hookBrandVisualRules(query: string, companyId?: CompanyId): string {
       "Forbidden levels.fyi visuals: hacker hoodie, fake leak/scandal framing, fake exact salary numbers unless the hook itself provides the number, fake branded UI, guaranteed salary increase claim, unrelated interview-assistant or call-assistant imagery.",
       "The thumbnail should feel like salary/offer news that can naturally bridge to a compensation receipt before negotiation, not a product scandal or direct ad.",
       "If the hook directly says levels.fyi, the thumbnail should feel like a salary receipt before negotiation, not levels.fyi exposed.",
+    ].join(" ");
+  }
+  if (companyId === "dapital" || /\b(dapital|trydapital|dapital\.xyz)\b/i.test(query)) {
+    return [
+      "Brand visual system: Dapital.",
+      "Show Dapital as social-first trading discovery, global alpha, language-arbitrage signals, and performance-ranked trading feeds.",
+      "Allowed Dapital visuals: split global timelines, Korean/Japanese/Chinese/English feed contrast, trader leaderboard concept without fake ranks, phone feed, abstract trade route map, real source screenshots, private-market name curiosity, creator revenue concept with generic receipts.",
+      "Forbidden Dapital visuals: fake PnL, fake brokerage dashboard, fake trade ticket, fake exact chart numbers, guaranteed-profit claim, casino imagery, money rain, Wall Street scandal/exposed stamps, fake SEC/FINRA badges, fake private-market allocation confirmation, leverage hype.",
+      "The thumbnail should feel like global market signal content that can naturally bridge to a social-first neobrokerage, not a product scandal or direct ad.",
+      "If the hook directly says Dapital, the thumbnail should feel like a trading feed signal layer, not Dapital exposed.",
     ].join(" ");
   }
   return [

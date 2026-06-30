@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import type { CompanyId } from "@/config/brand";
+import type { ScriptMode } from "@/lib/types";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
 import {
   bestReadyCandidate,
@@ -22,6 +23,7 @@ import type { BrollWorkbenchStatus, StudioCandidateMode } from "./types";
 
 type UseStudioBrollOptions = {
   script: string;
+  scriptMode: ScriptMode;
   sourceUrl: string;
   companyId: CompanyId;
   onSelectionChanged: () => void;
@@ -144,10 +146,6 @@ export async function hydrateMissingAutoAttachCandidates(
           }
         }
       }
-      const mergedSlot = {
-        ...slot,
-        candidates: mergeCandidates(slot.candidates, [...primaryCandidates, ...fallbackCandidates]),
-      };
       return {
         slotId: slot.id,
         candidates: [...primaryCandidates, ...fallbackCandidates],
@@ -209,6 +207,7 @@ function focusSlotAfterAttach(slots: StudioVisualSlot[]): StudioVisualSlot | nul
 
 export function useStudioBroll({
   script,
+  scriptMode,
   sourceUrl,
   companyId,
   onSelectionChanged,
@@ -220,6 +219,7 @@ export function useStudioBroll({
   const [candidateQuery, setCandidateQuery] = useState("");
   const [brollStatus, setBrollStatus] = useState<BrollWorkbenchStatus>({ kind: "idle" });
   const [plannedScript, setPlannedScript] = useState<string | null>(null);
+  const [plannedScriptMode, setPlannedScriptMode] = useState<ScriptMode | null>(null);
 
   const activeSlot = useMemo(
     () => visualSlots.find((slot) => slot.id === activeSlotId) ?? visualSlots[0] ?? null,
@@ -233,15 +233,18 @@ export function useStudioBroll({
     () => isBrollPlanStale({
       currentScript: script,
       plannedScript,
+      currentScriptMode: scriptMode,
+      plannedScriptMode,
       visualSlotCount: visualSlots.length,
     }),
-    [plannedScript, script, visualSlots.length],
+    [plannedScript, plannedScriptMode, script, scriptMode, visualSlots.length],
   );
 
   const resetBrollWorkbench = useCallback(() => {
     setVisualSlots([]);
     setActiveSlotId(null);
     setPlannedScript(null);
+    setPlannedScriptMode(null);
     setBrollStatus({ kind: "idle" });
   }, []);
 
@@ -273,6 +276,7 @@ export function useStudioBroll({
           includeCandidates: true,
           sourceUrl: sourceUrl.trim(),
           companyId,
+          scriptMode,
         }),
       });
       const payload = await response.json().catch(() => ({})) as {
@@ -291,6 +295,7 @@ export function useStudioBroll({
       const focusSlot = attachResult ? focusSlotAfterAttach(nextSlots) : nextSlots[0] ?? null;
       setVisualSlots(nextSlots);
       setPlannedScript(currentScript);
+      setPlannedScriptMode(scriptMode);
       setActiveSlotId(focusSlot?.id ?? null);
       setCandidateQuery(focusSlot?.query ?? "");
       setCandidateMode(focusSlot ? primaryCandidateMode(focusSlot) : "proof");
@@ -309,7 +314,7 @@ export function useStudioBroll({
     } catch (error) {
       setBrollStatus({ kind: "error", message: error instanceof Error ? error.message : String(error) });
     }
-  }, [companyId, onSelectionChanged, onSlotsPlanned, script, sourceUrl]);
+  }, [companyId, onSelectionChanged, onSlotsPlanned, script, scriptMode, sourceUrl]);
 
   const autoPickBestCandidates = useCallback(async () => {
     if (visualSlots.length === 0) {

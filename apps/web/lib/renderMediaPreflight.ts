@@ -76,6 +76,16 @@ function publicAssetPathFromUrl(url: string): string | null {
 }
 
 function localPathFromUrl(url: string): string | null {
+  if (/^file:\/\//i.test(url)) {
+    try {
+      return new URL(url).pathname;
+    } catch {
+      return null;
+    }
+  }
+  if (/^\/(?:Users|Volumes|private|tmp|var|opt)\//.test(url)) {
+    return url;
+  }
   return generatedPathFromUrl(url) ?? publicAssetPathFromUrl(url);
 }
 

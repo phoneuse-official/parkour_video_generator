@@ -70,4 +70,36 @@ describe("social transform fast paths", () => {
     assert.match(response.variants[0]?.script ?? "", /多喝水治不了疲劳/);
     assert.equal(Date.now() - startedAt < 500, true);
   });
+
+  it("preserves scriptMode through the local Create idea rewrite path", async () => {
+    const response = await transformSocialPost({
+      companyId: "interviewcoder",
+      source: "discovery",
+      mode: "full",
+      intensity: "aggressive",
+      scriptMode: "tool_or_resource",
+      force: true,
+      allowWeakBridge: true,
+      post: {
+        sourcePlatform: "web",
+        sourceUrl: "manual://create/idea/resource-mode",
+        canonicalUrl: null,
+        authorName: "ParkourForge Create",
+        authorHeadline: null,
+        companyName: null,
+        postText: "free GitHub repo for coding interview patterns",
+        postDate: null,
+        reactionCount: null,
+        commentCount: null,
+        shareCount: null,
+        media: [],
+        raw: { sourceKind: "idea" },
+      },
+    });
+
+    assert.equal(response.kind, "accepted");
+    assert.equal(response.scriptMode, "tool_or_resource");
+    assert.match(response.variants[0]?.script ?? "", /GitHub repo/i);
+    assert.match(response.variants[0]?.script ?? "", /resource gives information/i);
+  });
 });

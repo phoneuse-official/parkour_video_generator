@@ -57,6 +57,50 @@ describe("Create idea Studio fallback", () => {
     assert.doesNotMatch(script, /Comment FREEZE|interviewpeter20/i);
   });
 
+  it("expands InterviewCoder tool/resource mode into a resource-first structure", () => {
+    const script = expandCreateIdeaToStudioScript({
+      idea: "free GitHub repo for coding interview patterns",
+      companyName: "InterviewCoder",
+      ctaText: "Comment DSA below. He'll DM you the DSA checklist.",
+      scriptMode: "tool_or_resource",
+    });
+
+    const lines = script.split("\n");
+    assert.equal(lines.length, 9);
+    assert.match(lines[0] ?? "", /GitHub repo/i);
+    assert.match(script, /resource gives information/i);
+    assert.match(lines[7] ?? "", /InterviewCoder/);
+    assert.match(lines[8] ?? "", /Comment DSA/);
+  });
+
+  it("expands InterviewCoder technical explainer mode into mechanism-first dialogue", () => {
+    const script = expandCreateIdeaToStudioScript({
+      idea: "why candidates freeze explaining dynamic programming in a coding interview",
+      companyName: "InterviewCoder",
+      ctaText: "Comment DP below. He'll DM you the DP checklist.",
+      scriptMode: "technical_explainer",
+    });
+
+    assert.equal(script.split("\n").length, 9);
+    assert.match(script, /mechanism/i);
+    assert.match(script, /invariant|edge case|complexity|tradeoff/i);
+    assert.match(script, /cannot explain why the move works/i);
+  });
+
+  it("expands InterviewCoder fix tutorial mode into ordered action steps", () => {
+    const script = expandCreateIdeaToStudioScript({
+      idea: "coding interview freeze when interviewer watches screen",
+      companyName: "InterviewCoder",
+      ctaText: "Comment FIX below. He'll DM you the live routine.",
+      scriptMode: "fix_tutorial",
+    });
+
+    assert.equal(script.split("\n").length, 9);
+    assert.match(script, /First,/);
+    assert.match(script, /Then/);
+    assert.match(script, /next small step/i);
+  });
+
   it("rejects a single idea line as an unusable Studio dialogue script", () => {
     assert.equal(hasUsableStudioDialogueScript("AI interview panic"), false);
   });
@@ -124,5 +168,20 @@ describe("Create idea Studio fallback", () => {
 
     assert.match(script, /Comment SLEEP below/);
     assert.doesNotMatch(script, /FREEZE|interviewpeter20/i);
+  });
+
+  it("expands Dapital ideas into a trading-native fallback script", () => {
+    const script = expandCreateIdeaToStudioScript({
+      idea: "English Twitter is late to global alpha and trading creators post ideas for free",
+      companyId: "dapital",
+      companyName: "Dapital",
+      ctaText: "Comment ALPHA below.",
+    });
+
+    assert.equal(script.split("\n").length, 7);
+    assert.match(script, /English Twitter|Trading creators/i);
+    assert.match(script, /Dapital/i);
+    assert.match(script, /Comment (ALPHA|CREATOR)/i);
+    assert.doesNotMatch(script, /InterviewCoder|coding interviews|Cluely|levels\.fyi/i);
   });
 });

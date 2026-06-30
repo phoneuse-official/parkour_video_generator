@@ -10,7 +10,7 @@ import { REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 import type { CompanyId } from "@/config/brand";
-import type { GenerateResponse } from "@/lib/types";
+import type { GenerateResponse, ScriptMode } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import {
@@ -48,6 +48,7 @@ type StudioMediaPreflightResponse = {
 
 type UseStudioVariantsOptions = {
   fallbackScript: string;
+  scriptMode: ScriptMode;
   selectedCompanyId: CompanyId;
   visualSlots: StudioVisualSlot[];
   onBrollPreflightFailed?: (issues: StudioBrollPreflightIssue[]) => void;
@@ -67,6 +68,7 @@ async function assertRenderedVideoReady(companyId: CompanyId, variantId: string)
 
 export function useStudioVariants({
   fallbackScript,
+  scriptMode,
   onBrollPreflightFailed,
   selectedCompanyId,
   visualSlots,
@@ -193,6 +195,7 @@ export function useStudioVariants({
             sourceUrl: variant.sourceUrl ?? "manual://parkourforge-studio",
             postText: variant.postText ?? variant.script,
             creativeMode: "standard",
+            scriptMode,
             selectedBrolls,
           }),
         }).finally(() => window.clearTimeout(timeout));
@@ -241,7 +244,7 @@ export function useStudioVariants({
         setActivePreviewVariantId(null);
       }
     },
-    [activePreviewVariantId, onBrollPreflightFailed, selectedCompanyId, variantCards, visualSlots],
+    [activePreviewVariantId, onBrollPreflightFailed, scriptMode, selectedCompanyId, variantCards, visualSlots],
   );
 
   const startPreviewGeneration = useCallback(

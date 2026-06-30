@@ -10,6 +10,7 @@ import {
   type DriveUploadOutcome,
 } from "@/lib/googleDrive";
 import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
+import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
@@ -624,6 +625,7 @@ function variantsToRender(
 
 function qualityBrollGate(payload: GenerateResponse): string[] {
   const visualBeats = payload.qualityReport?.visualBeats;
+  const assetQa = payload.qualityReport?.brollAssetQa;
   if (!visualBeats) {
     return ["Missing B-roll quality report."];
   }
@@ -652,6 +654,12 @@ function qualityBrollGate(payload: GenerateResponse): string[] {
       : "",
     (visualBeats.maxVisualGapSeconds ?? 0) > 10
       ? `B-roll max visual gap too large: ${visualBeats.maxVisualGapSeconds}s.`
+      : "",
+    assetQa?.status === "fail"
+      ? `Attached B-roll asset QA failed: ${assetQa.issues.slice(0, 2).map((issue) => issue.message).join(" ")}`
+      : "",
+    assetQa && assetQa.score < 75
+      ? `Attached B-roll asset QA score too low: ${assetQa.score}.`
       : "",
   ].filter(Boolean) as string[];
 }
@@ -1282,6 +1290,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             source: "discovery",
             mode: "full",
             intensity: "aggressive",
+            scriptMode: "soft_ad_short",
             allowWeakBridge: productionMode === "fast",
           }),
         },
@@ -1851,6 +1860,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       const generateQuality = (lastGeneratePayload as GenerateResponse | undefined)?.qualityReport;
       const visualStyle = (lastGeneratePayload as GenerateResponse | undefined)?.visualStyle;
       const visualBeats = generateQuality?.visualBeats;
+      const brollAssetQa = generateQuality?.brollAssetQa;
       const captionCoverage = generateQuality?.captionCoverage;
       const duplicateRisk = visualStyle?.duplicateRisk ?? generateQuality?.creativeDiversity?.duplicateRisk;
       const brollStyleWarnings = (visualBeats?.brollStyleWarnings ?? []).filter(isBlockingBrollStyleWarning);
@@ -1880,6 +1890,9 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           : "",
         productionMode === "quality" && visualBeats && (visualBeats.visualDiversityScore ?? 100) < 50
           ? `Visual diversity warning: score ${visualBeats.visualDiversityScore}${visualBeats.visualDiversityWarnings?.length ? ` (${visualBeats.visualDiversityWarnings.slice(0, 2).join(" ")})` : ""}`
+          : "",
+        productionMode === "quality" && brollAssetQa && brollAssetQa.status !== "pass"
+          ? `Attached B-roll asset QA: ${brollAssetQa.status}, score ${brollAssetQa.score}${brollAssetQa.issues.length ? ` (${brollAssetQa.issues.slice(0, 2).map((issue) => issue.message).join(" ")})` : ""}`
           : "",
         isBlockingRenderFrameQa(lastRenderPayload.renderFrameQa)
           ? `Render frame QA warning: score ${lastRenderPayload.renderFrameQa?.qaScore ?? "unknown"}${lastRenderPayload.renderFrameQa?.issues.length ? ` (${lastRenderPayload.renderFrameQa.issues.slice(0, 2).join(" ")})` : ""}`
@@ -1913,10 +1926,12 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         });
         continue;
       }
+      const sopNotes = formatSopComplianceNotes(generateQuality?.sopCompliance);
       const publishNotes = [
         ...publishability.publishNotes,
         ...renderWarnings.map((warning) => warning.message),
         ...qualityNotes,
+        ...sopNotes,
       ];
       const readyToPost =
         !isSmokeRender &&
@@ -1952,6 +1967,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             viralCandidate: variant.viralCandidate,
             visualBeats,
             captionCoverage,
+            sopCompliance: generateQuality?.sopCompliance,
             profileSlot: visualStyle?.profileSlot,
             backgroundId: visualStyle?.backgroundId,
             creativeFingerprint: visualStyle?.creativeFingerprint,

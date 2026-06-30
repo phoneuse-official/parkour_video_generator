@@ -4,6 +4,7 @@ import { getCompanyConfig } from "@/config/brand";
 import { planStudioVisualSlotsDirected, searchStudioBrollCandidates } from "@/lib/studioBroll";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import type { StudioCandidateMode } from "@/components/studio/types";
+import { isScriptMode } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ function primarySearchMode(slot: StudioVisualSlot): StudioCandidateMode {
 }
 
 export async function POST(req: Request) {
-  let body: { script?: unknown; includeCandidates?: unknown; sourceUrl?: unknown; companyId?: unknown } = {};
+  let body: { script?: unknown; includeCandidates?: unknown; sourceUrl?: unknown; companyId?: unknown; scriptMode?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -34,7 +35,8 @@ export async function POST(req: Request) {
   }
 
   try {
-    const plan = await planStudioVisualSlotsDirected(body.script);
+    const scriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
+    const plan = await planStudioVisualSlotsDirected(body.script, { scriptMode });
     const slots = plan.slots;
     if (body.includeCandidates !== true) {
       return NextResponse.json({ slots, planSource: plan.source });

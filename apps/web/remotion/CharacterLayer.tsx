@@ -11,6 +11,12 @@ import { getCharacter } from "@/config/characters";
 import type { CharacterPresetId, StewieAssetVariantId } from "@/lib/types";
 
 const ASSET_EXTENSIONS = ["png", "webp", "jpg", "jpeg"] as const;
+const COMPANY_CHARACTER_OVERRIDE_FOLDERS = new Set([
+  "interviewcoder",
+  "luel",
+  "codewisp",
+  "cluely",
+]);
 
 function companyCharacterAssetCandidates(
   speaker: string,
@@ -23,6 +29,9 @@ function companyCharacterAssetCandidates(
   );
   const globalCandidate = `assets/${globalImageFile}`;
   if (speaker !== "stewie") {
+    if (!COMPANY_CHARACTER_OVERRIDE_FOLDERS.has(companyAssetFolder)) {
+      return [globalCandidate];
+    }
     return Array.from(new Set([...companyCandidates, globalCandidate]));
   }
 
@@ -54,12 +63,14 @@ export const CharacterLayer: React.FC<{
   characterPreset?: CharacterPresetId;
   stewieAssetVariant?: StewieAssetVariantId;
   stewieAssetFile?: string;
+  assetBaseUrl?: string;
 }> = ({
   speaker,
   companyAssetFolder,
   characterPreset = "peter-left-stewie-right",
   stewieAssetVariant = "stewie_clean",
   stewieAssetFile,
+  assetBaseUrl,
 }) => {
   const frame = useCurrentFrame();
   const [assetCandidateState, setAssetCandidateState] = useState({ key: "", index: 0 });
@@ -82,7 +93,7 @@ export const CharacterLayer: React.FC<{
   }
 
   const isPeter = speaker === "peter";
-  const baseScale = isPeter ? 0.98 : 0.84;
+  const baseScale = isPeter ? 0.82 : 0.68;
   const preset = characterPreset;
   const reactionCorner = preset === "reaction-corner";
   const activeSideLarge = preset === "active-side-large";
@@ -93,13 +104,13 @@ export const CharacterLayer: React.FC<{
   const mirrorTowardCenter = isPeter && onRight;
   const characterScale =
     baseScale *
-    (reactionCorner ? 0.98 : activeSideLarge ? 1.08 : 1.02);
+    (reactionCorner ? 0.94 : activeSideLarge ? 1.02 : 0.96);
   const sideOffsetPx = reactionCorner
     ? 18
     : onRight
-      ? isPeter ? 118 : 126
-      : isPeter ? -4 : -18;
-  const verticalOffsetPx = reactionCorner ? 540 : activeSideLarge ? 650 : 640;
+      ? isPeter ? 74 : 82
+      : isPeter ? -22 : -8;
+  const verticalOffsetPx = reactionCorner ? 138 : activeSideLarge ? 102 : 92;
 
   // Keep character motion subtle. Large per-line springs read as stutter
   // because this layer lives inside each dialogue <Sequence>.
@@ -121,15 +132,19 @@ export const CharacterLayer: React.FC<{
     extrapolateRight: "clamp",
   });
   const imagePath = assetCandidates[Math.min(assetCandidateIndex, assetCandidates.length - 1)];
+  const imageSrc = assetBaseUrl
+    ? new URL(`/${imagePath}`, assetBaseUrl).toString()
+    : staticFile(imagePath);
 
   return (
     <AbsoluteFill
       style={{
         pointerEvents: "none",
+        zIndex: 30,
       }}
-    >
+      >
       <Img
-        src={staticFile(imagePath)}
+        src={imageSrc}
         onError={
           assetCandidateIndex >= assetCandidates.length - 1
             ? undefined
@@ -145,11 +160,11 @@ export const CharacterLayer: React.FC<{
           ...(onRight ? { right: sideOffsetPx } : { left: sideOffsetPx }),
           bottom: verticalOffsetPx,
           maxHeight: reactionCorner
-            ? isPeter ? "31%" : "33%"
-            : isPeter ? "35%" : "36%",
+            ? isPeter ? "24%" : "25%"
+            : isPeter ? "28%" : "27%",
           maxWidth: reactionCorner
-            ? isPeter ? "40%" : "42%"
-            : isPeter ? "54%" : "46%",
+            ? isPeter ? "31%" : "32%"
+            : isPeter ? "42%" : "36%",
           objectFit: "contain",
           transform: `translate(${floatX}px, ${translateY + floatY}px) scaleX(${mirrorTowardCenter ? -1 : 1}) scale(${characterScale})`,
           transformOrigin: mirrorTowardCenter ? "bottom center" : onRight ? "bottom right" : "bottom left",

@@ -18,6 +18,7 @@ import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import { searchSerpApiImages } from "./serpapi";
+import { resolveDapitalLibraryBroll } from "./dapitalBrollLibrary";
 import type {
   CreativeVisualStyle,
   PlannedBroll,
@@ -28,6 +29,7 @@ import type {
 
 const ASSETS_DIR = path.join(process.cwd(), "public", "assets");
 const PRODUCT_IMAGES_DIR = path.join(ASSETS_DIR, "product-images");
+const BRAND_REFERENCE_DIR = path.join(ASSETS_DIR, "brand-reference");
 const REACTION_MANIFEST_PATH = path.join(ASSETS_DIR, "reactions", "manifest.json");
 const USER_BROLL_DIR = path.join(ASSETS_DIR, "user-broll");
 const USER_BROLL_MANIFEST_PATH = path.join(USER_BROLL_DIR, "manifest.json");
@@ -130,7 +132,7 @@ type GeneratedBrollTextReview = {
 };
 
 type CardBrollPayload = {
-  kind: "data_card" | "source_receipt" | "playbook_card" | "reaction_card";
+  kind: "data_card" | "source_receipt" | "playbook_card" | "reaction_card" | "cta_card";
   eyebrow: string;
   title: string;
   lines: string[];
@@ -573,6 +575,53 @@ async function resolveBrandBroll(
 
   return {
     url: `/assets/${company.assetFolder}/${winner.assetName}`,
+    source: "manual",
+    title: winner.assetName,
+    query: segment.brollPlan?.searchQuery ?? segment.text,
+  };
+}
+
+async function listBrandReferenceAssets(company: CompanyConfig): Promise<string[]> {
+  try {
+    const dir = path.join(BRAND_REFERENCE_DIR, company.id);
+    const entries = await readdir(dir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .filter((name) => /\.(png|jpg|jpeg|webp)$/i.test(name));
+  } catch {
+    return [];
+  }
+}
+
+async function resolveBrandReferenceBroll(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+  usedBrollUrls?: Set<string>,
+): Promise<{
+  url: string;
+  source: "manual";
+  title?: string;
+  query?: string;
+} | null> {
+  const assets = await listBrandReferenceAssets(company);
+  if (assets.length === 0) {
+    return null;
+  }
+  const toUrl = (assetName: string) => `/assets/brand-reference/${company.id}/${assetName}`;
+  const winner = assets
+    .filter((assetName) => !usedBrollUrls?.has(toUrl(assetName)))
+    .map((assetName) => ({ assetName, score: scoreBrandAsset(assetName, segment) }))
+    .sort((left, right) => right.score - left.score || left.assetName.localeCompare(right.assetName))[0] ??
+    assets.map((assetName) => ({ assetName, score: scoreBrandAsset(assetName, segment) }))
+      .sort((left, right) => right.score - left.score || left.assetName.localeCompare(right.assetName))[0];
+
+  if (!winner) {
+    return null;
+  }
+
+  return {
+    url: toUrl(winner.assetName),
     source: "manual",
     title: winner.assetName,
     query: segment.brollPlan?.searchQuery ?? segment.text,
@@ -1223,6 +1272,33 @@ function resolveCardBroll(segment: PlannedSegment, company: CompanyConfig): {
   };
 }
 
+function resolveCtaCardBroll(segment: PlannedSegment, company: CompanyConfig): {
+  url: string;
+  source: "generated";
+  mediaType: "image";
+  title: string;
+  query?: string;
+} {
+  const source = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""}`.trim();
+  const commentKeyword = /\bcomment\s+([A-Z0-9]{2,16})\b/i.exec(source)?.[1]?.toUpperCase();
+  const codeKeyword = /\b(?:use|code)\s+([A-Z0-9][A-Z0-9_-]{2,24})\b/i.exec(source)?.[1]?.toUpperCase();
+  const keyword = commentKeyword ?? codeKeyword ?? "INFO";
+  const title = commentKeyword ? `COMMENT ${keyword}` : codeKeyword ? `USE CODE ${keyword}` : "COMMENT FOR THE LIST";
+  const promise = cleanCardLine(source) ?? "I will send the checklist";
+  return {
+    url: encodeCardBroll({
+      kind: "cta_card",
+      eyebrow: company.followHandle.toUpperCase(),
+      title,
+      lines: [promise].filter(Boolean).slice(0, 2),
+    }),
+    source: "generated",
+    mediaType: "image",
+    title,
+    query: segment.brollPlan?.searchQuery || segment.text,
+  };
+}
+
 function unsafeGeneratedOrSearchVisual(
   resolved: {
     url: string;
@@ -1264,6 +1340,58 @@ function unsafeGeneratedOrSearchVisual(
     return "product UI or pricing visuals must use a real manual screenshot, not generated/search B-roll";
   }
   return null;
+}
+
+function unsafeDapitalResolvedBroll(
+  resolved: {
+    url: string;
+    source: "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
+    title?: string;
+    query?: string;
+  },
+  segment: PlannedSegment,
+  sopSlotType: PlannedBroll["sopSlotType"] | undefined,
+): string | null {
+  const text = [
+    resolved.url,
+    resolved.title ?? "",
+    resolved.query ?? "",
+    segment.brollPlan?.sopSlotType ?? "",
+    segment.brollPlan?.visualType ?? "",
+  ].join(" ");
+  const approvedLibrary = /\bdapital-approved-library\b/i.test(text);
+  const hasSlotMarker = (slot: string) => new RegExp(`\\b${slot}\\b`, "i").test(text);
+
+  if (
+    resolved.url.startsWith("card://") ||
+    /\b(generated:\/\/|parkourforge_generated|clean_market_context|vgs|self[-_ ]?made|generic_explainer_card|vgs_self_made_card)\b/i.test(text)
+  ) {
+    return "Dapital strict B-roll forbids VGS cards or self-made B-roll";
+  }
+  if (sopSlotType === "hook_graphic") {
+    return approvedLibrary && hasSlotMarker("hook_graphic") && hasSlotMarker("hook_eligible")
+      ? null
+      : "Dapital hook slots must use the approved hook library";
+  }
+  if (sopSlotType === "reaction_meme") {
+    return approvedLibrary && hasSlotMarker("reaction_meme")
+      ? null
+      : "Dapital reaction meme slots must use the approved user-provided meme pool";
+  }
+  if (sopSlotType === "product_bridge" || sopSlotType === "cta_card" || sopSlotType === "proof_source") {
+    return approvedLibrary && hasSlotMarker(sopSlotType)
+      ? null
+      : "Dapital protected slots must use approved Dapital library assets";
+  }
+  if (resolved.source === "generated") {
+    return /\bhorizontal\b|\b16:9\b|\bwidescreen\b/i.test(text) && !resolved.url.startsWith("card://")
+      ? null
+      : "Dapital AI generated mid-roll B-roll must be horizontal 16:9 imagery";
+  }
+  if (resolved.source === "manual" && approvedLibrary) {
+    return null;
+  }
+  return "Dapital mid-roll B-roll must not fall back to generic search, Klipy, Giphy, or VGS cards";
 }
 
 function shouldPreferCuratedProofAsset(segment: PlannedSegment): boolean {
@@ -1898,6 +2026,96 @@ function isProductBridgeText(text: string): boolean {
   return /\b(interviewcoder|interview coder|discount|interviewpeter20|coupon|promo code|use code|dm you|comment below)\b/i.test(text);
 }
 
+function hasCompanyMention(text: string, company: CompanyConfig): boolean {
+  const aliases = [company.name, ...company.mentionAliases, company.id]
+    .filter(Boolean)
+    .map((value) => escapeRegExp(value));
+  return new RegExp(`\\b(?:${aliases.join("|")})\\b`, "i").test(text);
+}
+
+function isCtaText(text: string): boolean {
+  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
+    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
+}
+
+function inferProtectedSlotTypeForResolver(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+): PlannedBroll["sopSlotType"] | undefined {
+  const plan = segment.brollPlan;
+  if (isCtaText(segment.text)) {
+    return "cta_card";
+  }
+  if (hasCompanyMention(segment.text, company)) {
+    return "product_bridge";
+  }
+  if (!plan) {
+    return undefined;
+  }
+  if (plan.sopSlotType) {
+    return plan.sopSlotType;
+  }
+  const source = `${segment.text} ${plan.searchQuery ?? ""} ${plan.visualReason ?? ""}`;
+  if (
+    plan.visualType === "screenshot" ||
+    plan.visualType === "source_receipt" ||
+    plan.visualType === "proof" ||
+    plan.visualType === "chart" ||
+    plan.visualType === "data_card" ||
+    plan.visualType === "proof_card" ||
+    /\b(github|repo|source|article|news|salary|compensation|data|report|official|website|site|linkedin|levels\.? ?fyi)\b/i.test(source)
+  ) {
+    return "proof_source";
+  }
+  return undefined;
+}
+
+function protectedTextBrollPlan(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+  slotType: PlannedBroll["sopSlotType"],
+): PlannedBroll | null {
+  if (slotType === "product_bridge") {
+    return {
+      decisionSource: "inferred",
+      sopSlotType: "product_bridge",
+      visualType: "company_visual",
+      searchQuery: `${company.name} product homepage app UI`,
+      reactionQuery: "",
+      generationPrompt: "",
+      anchorPhrase: segment.text,
+      confidence: 0.82,
+      visualReason: "Resolver inferred product bridge from a direct brand mention without a planner B-roll slot.",
+      targetStartSec: 0,
+      targetDurationSec: 2.4,
+    };
+  }
+  if (slotType === "cta_card") {
+    return {
+      decisionSource: "inferred",
+      sopSlotType: "cta_card",
+      visualType: "playbook_card",
+      searchQuery: "",
+      reactionQuery: "",
+      generationPrompt: "",
+      anchorPhrase: segment.text,
+      confidence: 0.8,
+      visualReason: "Resolver inferred CTA card from comment, DM, checklist, template, download, link, or discount-code wording.",
+      targetStartSec: 0,
+      targetDurationSec: 2.4,
+    };
+  }
+  return null;
+}
+
+function shouldUseBrandReferenceForProof(company: CompanyConfig, segment: PlannedSegment): boolean {
+  const text = `${segment.text} ${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""}`;
+  if (company.mentionAliases.some((alias) => new RegExp(`\\b${escapeRegExp(alias)}\\b`, "i").test(text))) {
+    return true;
+  }
+  return company.id === "levelsfyi" && /\b(salary|compensation|offer|pay|level|equity|tc|total comp)\b/i.test(text);
+}
+
 function hasConcreteCompanyText(text: string): boolean {
   return /\b(google|openai|microsoft|amazon|meta|apple|nvidia|anthropic|claude|gemini|xai|tesla|linkedin|reddit|github|leetcode|hacker ?rank|coderpad|atlassian|databricks|salesforce|oracle|bloomberg|netflix|stripe|coinbase|uber|airbnb)\b/i.test(text);
 }
@@ -2122,11 +2340,17 @@ async function resolveGeneratedBroll(
 	    const basePrompt = [
 	      syntheticPrompt,
       kledVisualInstruction,
-	      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep the composition visually clear, grounded, and fully framed with safe margins. Main subjects must be complete and centered enough for vertical short-form display: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies, and no cut-off key objects. Visuals may show generic unbranded blank phones, camera rolls without text, creators recording, microphones, blank laptops with abstract unreadable blocks, abstract reward moments without currency, everyday life footage, or Peter and Stewie reacting. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, cash, currency, banknotes, keyboards with lettered keys, documents with writing, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, fake branded app screens, speech bubbles, captions, labels, letters, or numbers.",
+      company.id === "dapital"
+        ? "For Dapital mid-video concept B-roll, generate a horizontal 16:9 widescreen image for the top B-roll panel. Use picture-only physical metaphors for market speed and language arbitrage: glowing signal beams crossing a world map, runners carrying colored signal batons between city skylines, a trader surrounded by unlabeled colored alert lights, or clean abstract signal/noise contrast with no screens. Avoid phones, laptops, monitors, chat bubbles, documents, sticky notes, charts, graph lines, UI panels, broker screens, trade tickets, PnL, leverage results, fake account balances, fake product UI, readable financial advice, logos, letters, numbers, labels, and any pseudo-text."
+        : "",
+      "Use balanced colors: realistic office neutrals with tasteful blues, greens, yellows, or pink accents. Keep the composition visually clear, grounded, and fully framed with safe margins. Main subjects must be complete and centered enough for vertical short-form display: no cropped faces, no cut-off heads, no cut-off hands, no cut-off bodies, and no cut-off key objects. Visuals may show generic unbranded blank phones, camera rolls without text, creators recording, microphones, blank laptops with abstract unreadable blocks, abstract reward moments without currency, everyday life footage, or Peter and Stewie reacting. Avoid text cards, source receipt boards, charts, graphs, icon boards, infographics, cash, currency, banknotes, keyboards with lettered keys, documents with writing, psychedelic backgrounds, hallucination visuals, poison gas vibes, toxic smoke, giant emoji characters, huge smiley faces, doom, horror, hell, gore, demonic imagery, nightmare expressions, and red/orange dominant palettes. Do not include real logos, brand offer graphics, product pricing tables, branded website screenshots, fake branded app screens, speech bubbles, captions, labels, letters, or numbers.",
       NO_TEXT_GENERATED_BROLL_INSTRUCTIONS,
     ].join(" ");
 
-    for (let attempt = 1; attempt <= GENERATED_BROLL_MAX_ATTEMPTS; attempt++) {
+    const maxAttempts = company.id === "dapital"
+      ? Math.max(2, GENERATED_BROLL_MAX_ATTEMPTS)
+      : GENERATED_BROLL_MAX_ATTEMPTS;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const safePrompt =
         attempt === 1
           ? basePrompt
@@ -2168,12 +2392,14 @@ async function resolveGeneratedBroll(
         url,
         source: "generated",
         mediaType: "image",
-        query: generatedBrollQuery(segment),
+        query: company.id === "dapital"
+          ? `horizontal 16:9 Dapital concept visual | ${generatedBrollQuery(segment)}`
+          : generatedBrollQuery(segment),
         title: generatedBrollTitle(plan),
       };
     }
 
-    console.warn(`[broll] Generated-image fallback rejected after ${GENERATED_BROLL_MAX_ATTEMPTS} no-text attempts.`);
+    console.warn(`[broll] Generated-image fallback rejected after ${maxAttempts} no-text attempts.`);
     return null;
   } catch (error) {
     console.warn(
@@ -2210,8 +2436,13 @@ async function resolveAutoBroll(
 
   const normalizedVisualType = normalizeVisualType(plan.visualType);
   const isReactionVisual = normalizedVisualType === "reaction_card";
+  const inferredSlotType = inferProtectedSlotTypeForResolver(activeSegment, company);
+  const protectedSourceSlot =
+    inferredSlotType === "proof_source" ||
+    inferredSlotType === "product_bridge" ||
+    inferredSlotType === "cta_card";
 
-  if (!isReactionVisual) {
+  if (!isReactionVisual && !protectedSourceSlot) {
     const generated = await resolveGeneratedBroll(company, activeSegment, visualStyle);
     if (generated) {
       return generated;
@@ -2317,12 +2548,18 @@ export async function resolveBrollForSegment(params: {
   forceOpening?: boolean;
 }): Promise<RenderedBroll | null> {
   const { company, segment, words, durationSec, usedBrollUrls, usedReactionCategories, visualStyle, forceOpening = false } = params;
+  const sopSlotType = inferProtectedSlotTypeForResolver(segment, company);
+  const protectedSlot =
+    sopSlotType === "proof_source" ||
+    sopSlotType === "product_bridge" ||
+    sopSlotType === "cta_card";
 
   let resolved:
     | {
         url: string;
         source: "manual" | "google" | "brave" | "generated" | "klipy" | "giphy";
         mediaType: "image" | "gif" | "video";
+        sourceDurationSec?: number;
         title?: string;
         attributionUrl?: string;
         attributionSource?: string;
@@ -2342,21 +2579,108 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved && segment.brollPlan && explicitlyWantsProductScreenshot(segment, company)) {
+  if (!resolved && company.id === "dapital" && sopSlotType === "hook_graphic" && segment.brollPlan) {
+    resolved = await resolveDapitalLibraryBroll({
+      slot: "hook_graphic",
+      segment,
+      usedBrollUrls,
+    });
+  }
+
+  if (!resolved && sopSlotType === "product_bridge" && segment.brollPlan) {
+    if (company.id === "dapital") {
+      resolved = await resolveDapitalLibraryBroll({
+        slot: "product_bridge",
+        segment,
+        usedBrollUrls,
+      });
+    }
+    const screenshot = !resolved
+      ? await resolveProductScreenshotBroll(company.id, segment, usedBrollUrls)
+      : null;
+    if (screenshot) {
+      resolved = screenshot;
+    }
+    if (!resolved && company.id !== "dapital") {
+      const reference = await resolveBrandReferenceBroll(segment, company, usedBrollUrls);
+      if (reference) {
+        resolved = { ...reference, mediaType: "image" };
+      }
+    }
+    if (!resolved && company.id !== "dapital") {
+      const candidate = await resolveBrandBroll(segment, company, usedBrollUrls);
+      if (candidate) {
+        resolved = { ...candidate, mediaType: "image" };
+      }
+    }
+  }
+
+  if (!resolved && sopSlotType === "cta_card" && segment.brollPlan) {
+    if (company.id === "dapital") {
+      resolved = await resolveDapitalLibraryBroll({
+        slot: "cta_card",
+        segment,
+      });
+    } else {
+      resolved = resolveCtaCardBroll(segment, company);
+    }
+  }
+
+  if (!resolved && sopSlotType === "proof_source" && segment.brollPlan) {
+    if (company.id === "dapital") {
+      resolved = await resolveDapitalLibraryBroll({
+        slot: "proof_source",
+        segment,
+        usedBrollUrls,
+      });
+    }
+    const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
+    if (!resolved && userAsset) {
+      resolved = userAsset;
+    }
+    if (!resolved && company.id !== "dapital" && shouldUseBrandReferenceForProof(company, segment)) {
+      const reference = await resolveBrandReferenceBroll(segment, company, usedBrollUrls);
+      if (reference && !usedBrollUrls?.has(reference.url)) {
+        resolved = { ...reference, mediaType: "image" };
+      }
+    }
+    if (!resolved && company.id !== "dapital") {
+      resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
+    }
+    if (
+      resolved &&
+      (resolved.source === "generated" ||
+        resolved.source === "klipy" ||
+        resolved.source === "giphy" ||
+        resolved.url.startsWith("card://"))
+    ) {
+      resolved = null;
+    }
+  }
+
+  if (!resolved && !protectedSlot && segment.brollPlan && explicitlyWantsProductScreenshot(segment, company)) {
     const screenshot = await resolveProductScreenshotBroll(company.id, segment, usedBrollUrls);
     if (screenshot) {
       resolved = screenshot;
     }
   }
 
-  if (!resolved && segment.brollPlan && shouldPreferCuratedProofAsset(segment)) {
+  if (!resolved && !protectedSlot && company.id === "dapital" && sopSlotType === "reaction_meme" && segment.brollPlan) {
+    resolved = await resolveDapitalLibraryBroll({
+      slot: "reaction_meme",
+      segment,
+      usedBrollUrls,
+    });
+  }
+
+  if (!resolved && !protectedSlot && segment.brollPlan && shouldPreferCuratedProofAsset(segment)) {
     const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
     if (userAsset) {
       resolved = userAsset;
     }
   }
 
-  if (!resolved && segment.brollPlan && isProductBridgeText(segment.text)) {
+  if (!resolved && !protectedSlot && segment.brollPlan && isProductBridgeText(segment.text)) {
     const reactionClip = await resolveReactionClipBroll(
       {
         ...segment,
@@ -2377,7 +2701,7 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved && segment.brollPlan && shouldPreferReactionBroll(segment)) {
+  if (!resolved && !protectedSlot && segment.brollPlan && shouldPreferReactionBroll(segment)) {
     const reactionClip = await resolveReactionClipBroll(
       {
         ...segment,
@@ -2398,32 +2722,49 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved && segment.brollPlan) {
+  if (!resolved && !protectedSlot && company.id === "dapital" && sopSlotType === "concept_visual" && segment.brollPlan) {
+    resolved = await resolveDapitalLibraryBroll({
+      slot: "concept_visual",
+      segment,
+      usedBrollUrls,
+    });
+  }
+
+  if (!resolved && !protectedSlot && segment.brollPlan) {
     resolved = await resolveAutoBroll(company, segment, usedBrollUrls, visualStyle);
   }
 
-  if (!resolved && segment.brollPlan) {
+  if (!resolved && !protectedSlot && company.id === "dapital" && sopSlotType === "concept_visual" && segment.brollPlan) {
+    resolved = await resolveDapitalLibraryBroll({
+      slot: "reaction_meme",
+      segment,
+      usedBrollUrls,
+    });
+  }
+
+  if (!resolved && !protectedSlot && segment.brollPlan) {
     const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
     if (userAsset) {
       resolved = userAsset;
     }
   }
 
-  if (!resolved) {
-    const candidate = await resolveBrandBroll(segment, company, usedBrollUrls);
+  if (!resolved && !protectedSlot && company.id !== "dapital") {
+    const reference = await resolveBrandReferenceBroll(segment, company, usedBrollUrls);
+    const candidate = reference ?? await resolveBrandBroll(segment, company, usedBrollUrls);
     if (candidate && !usedBrollUrls?.has(candidate.url)) {
       resolved = { ...candidate, mediaType: "image" };
     }
   }
 
-  if (!resolved && segment.brollPlan && shouldUseReactionClipFallback(segment)) {
+  if (!resolved && !protectedSlot && segment.brollPlan && shouldUseReactionClipFallback(segment)) {
     const reactionClip = await resolveReactionClipBroll(segment, usedBrollUrls, usedReactionCategories);
     if (reactionClip) {
       resolved = reactionClip;
     }
   }
 
-  if (!resolved && segment.brollPlan && ENABLE_TEXT_CARD_BROLL) {
+  if (!resolved && !protectedSlot && company.id !== "dapital" && segment.brollPlan && ENABLE_TEXT_CARD_BROLL) {
     resolved = resolveCardBroll(segment, company);
   }
 
@@ -2435,6 +2776,13 @@ export async function resolveBrollForSegment(params: {
   if (unsafeReason) {
     console.warn(`[broll] ${unsafeReason}; skipping B-roll for line ${segment.lineNumber}.`);
     return null;
+  }
+  if (company.id === "dapital") {
+    const dapitalUnsafeReason = unsafeDapitalResolvedBroll(resolved, segment, sopSlotType);
+    if (dapitalUnsafeReason) {
+      console.warn(`[broll] ${dapitalUnsafeReason}; skipping B-roll for line ${segment.lineNumber}.`);
+      return null;
+    }
   }
 
   const inferredAnchorPhrase =
@@ -2466,6 +2814,7 @@ export async function resolveBrollForSegment(params: {
     end: window.end,
     source: resolved.source,
     mediaType: resolved.mediaType,
+    sourceDurationSec: resolved.sourceDurationSec,
     query: resolved.query,
     title: resolved.title,
     anchorPhrase: inferredAnchorPhrase,
@@ -2523,14 +2872,23 @@ function inferResolvedBrollAnchorPhrase(
 function trimOverlappingBrolls(
   brolls: RenderedBroll[],
   durationSec: number,
+  options: { denseCoverage?: boolean } = {},
 ): RenderedBroll[] {
   const sorted = [...brolls].sort((left, right) => left.start - right.start);
   const trimmed: RenderedBroll[] = [];
   let cursor = 0;
+  const maxDenseGapSec = 0.2;
 
   for (const broll of sorted) {
-    const start = clamp(Math.max(broll.start, cursor), 0, durationSec);
-    const end = clamp(broll.end, start, durationSec);
+    const rawStart = Math.max(broll.start, cursor);
+    const denseStart = trimmed.length === 0
+      ? broll.start <= 0.4 ? 0 : Math.max(0, broll.start - 0.45)
+      : Math.max(cursor, Math.min(rawStart, cursor + maxDenseGapSec));
+    const start = clamp(options.denseCoverage ? denseStart : rawStart, 0, durationSec);
+    const denseEnd = options.denseCoverage
+      ? Math.max(broll.end, start + Math.min(6.8, Math.max(3.8, durationSec * 0.66)))
+      : broll.end;
+    const end = clamp(denseEnd, start, durationSec);
     if (end - start < 0.75) {
       continue;
     }
@@ -2542,7 +2900,22 @@ function trimOverlappingBrolls(
     cursor = end;
   }
 
-  return trimmed.slice(0, 4);
+  const capped = trimmed.slice(0, 4);
+  if (options.denseCoverage && capped.length > 0) {
+    const lastIndex = capped.length - 1;
+    const last = capped[lastIndex];
+    const targetEnd = durationSec <= 2.2
+      ? durationSec
+      : Math.min(durationSec, Math.max(durationSec * 0.92, durationSec - 0.28));
+    if (targetEnd - last.end > 0.25) {
+      capped[lastIndex] = {
+        ...last,
+        end: Math.round(targetEnd * 100) / 100,
+      };
+    }
+  }
+
+  return capped;
 }
 
 function rescueGeneratedBrollPlan(segment: PlannedSegment, failedPlan?: PlannedBroll): PlannedBroll {
@@ -2589,6 +2962,20 @@ function rescueGeneratedBrollPlan(segment: PlannedSegment, failedPlan?: PlannedB
   };
 }
 
+function shouldRescueFailedPlan(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+  plan: PlannedBroll | null | undefined,
+): boolean {
+  if (company.id === "dapital") {
+    return false;
+  }
+  const slotType = inferProtectedSlotTypeForResolver({ ...segment, brollPlan: plan ?? null }, company);
+  return slotType !== "proof_source" &&
+    slotType !== "product_bridge" &&
+    slotType !== "cta_card";
+}
+
 export async function resolveBrollsForSegment(params: {
   company: CompanyConfig;
   segment: PlannedSegment;
@@ -2598,16 +2985,35 @@ export async function resolveBrollsForSegment(params: {
   usedReactionCategories?: Set<string>;
   visualStyle?: CreativeVisualStyle;
 }): Promise<RenderedBroll[]> {
-  const plans = params.segment.brollPlans?.length
+  const plannedSlots = params.segment.brollPlans?.length
     ? params.segment.brollPlans
     : params.segment.brollPlan
       ? [params.segment.brollPlan]
+      : [];
+  const inferredProtectedSlot = plannedSlots.length === 0
+    ? inferProtectedSlotTypeForResolver(params.segment, params.company)
+    : undefined;
+  const inferredPlan = inferredProtectedSlot
+    ? protectedTextBrollPlan(params.segment, params.company, inferredProtectedSlot)
+    : null;
+  const plans = plannedSlots.length > 0
+    ? plannedSlots
+    : inferredPlan
+      ? [inferredPlan]
       : [];
 
   const usedForSegment = new Set(params.usedBrollUrls ?? []);
   const resolved: RenderedBroll[] = [];
 
   for (const [planIndex, plan] of plans.slice(0, MAX_RESOLVED_BROLLS_PER_SEGMENT).entries()) {
+    const planSlotType = inferProtectedSlotTypeForResolver(
+      {
+        ...params.segment,
+        brollPlan: plan,
+      },
+      params.company,
+    );
+    const allowPlannedReuse = planSlotType === "product_bridge" || planSlotType === "cta_card";
     let broll = await resolveBrollForSegment({
       ...params,
       segment: {
@@ -2618,7 +3024,7 @@ export async function resolveBrollsForSegment(params: {
       forceOpening: params.segment.lineNumber === 1 && planIndex === 0 && resolved.length === 0,
     });
 
-    if (!broll || usedForSegment.has(broll.url)) {
+    if ((!broll || usedForSegment.has(broll.url)) && shouldRescueFailedPlan(params.segment, params.company, plan)) {
       const rescuePlan = rescueGeneratedBrollPlan(params.segment, plan);
       broll = await resolveBrollForSegment({
         ...params,
@@ -2631,14 +3037,14 @@ export async function resolveBrollsForSegment(params: {
       });
     }
 
-    if (!broll || usedForSegment.has(broll.url)) {
+    if (!broll || (usedForSegment.has(broll.url) && !allowPlannedReuse)) {
       continue;
     }
     usedForSegment.add(broll.url);
     resolved.push(broll);
   }
 
-  if (resolved.length === 0) {
+  if (resolved.length === 0 && shouldRescueFailedPlan(params.segment, params.company, params.segment.brollPlan)) {
     const rescuePlan = rescueGeneratedBrollPlan(params.segment);
     const rescueBroll = await resolveBrollForSegment({
       ...params,
@@ -2655,5 +3061,41 @@ export async function resolveBrollsForSegment(params: {
     }
   }
 
-  return trimOverlappingBrolls(resolved, params.durationSec).slice(0, MAX_RESOLVED_BROLLS_PER_SEGMENT);
+  if (
+    resolved.length === 0 &&
+    params.company.id === "dapital" &&
+    plans.some((plan) => plan.sopSlotType === "concept_visual")
+  ) {
+    const firstPlan = plans[0] ?? params.segment.brollPlan;
+    const reactionPlan: PlannedBroll = {
+      ...(firstPlan ?? rescueGeneratedBrollPlan(params.segment)),
+      sopSlotType: "reaction_meme",
+      visualType: "reaction_meme",
+      searchQuery: "",
+      reactionQuery: firstPlan?.reactionQuery || "trading confusion panic facepalm",
+      generationPrompt: "",
+      anchorPhrase: firstPlan?.anchorPhrase ?? null,
+      targetStartSec: 0,
+      targetDurationSec: Math.min(5.8, Math.max(3.8, params.durationSec - 0.1)),
+      visualReason:
+        "Dapital concept fallback: generated image/search failed strict no-text review, so use an approved reaction meme instead of leaving the line without B-roll.",
+    };
+    const reactionBroll = await resolveBrollForSegment({
+      ...params,
+      segment: {
+        ...params.segment,
+        brollPlan: reactionPlan,
+      },
+      usedBrollUrls: usedForSegment,
+      forceOpening: params.segment.lineNumber === 1,
+    });
+    if (reactionBroll && !usedForSegment.has(reactionBroll.url)) {
+      usedForSegment.add(reactionBroll.url);
+      resolved.push(reactionBroll);
+    }
+  }
+
+  return trimOverlappingBrolls(resolved, params.durationSec, {
+    denseCoverage: params.company.id === "dapital",
+  }).slice(0, MAX_RESOLVED_BROLLS_PER_SEGMENT);
 }

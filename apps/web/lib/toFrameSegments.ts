@@ -306,8 +306,8 @@ function groupWords(
     const sideAlign = preset === "lower-left" ? "left" : preset === "lower-right" ? "right" : "center";
     const centeredBrollCaption = {
       xPercent: 50,
-      yPercent: 48,
-      maxWidth: 1040,
+      yPercent: 72,
+      maxWidth: 940,
       textAlign: "center" as const,
       anchor: "center" as const,
     };
@@ -506,20 +506,36 @@ export function toFrameSegments(
 ): MainCompositionInputProps {
   const fps = resp.fps;
 
+  const audioPlaybackRateForSegment = (speaker: string): number => {
+    if (resp.companyId !== "dapital") {
+      return 1;
+    }
+    const normalized = speaker.trim().toLowerCase();
+    if (normalized === "peter") {
+      return 1.08;
+    }
+    if (normalized === "stewie") {
+      return 1.16;
+    }
+    return 1;
+  };
+
   // Accumulate time in seconds before converting so per-segment rounding
   // errors don't stack across the timeline.
   let accSec = 0;
   const segments: FrameSegment[] = resp.segments.map((seg) => {
+    const audioPlaybackRate = audioPlaybackRateForSegment(seg.speaker);
+    const effectiveDurationSec = seg.durationSec / audioPlaybackRate;
     const startFrame = Math.round(accSec * fps);
-    accSec += seg.durationSec;
+    accSec += effectiveDurationSec;
     const endFrame = Math.round(accSec * fps);
     const durationInFrames = Math.max(1, endFrame - startFrame);
     const brolls = (seg.brolls?.length ? seg.brolls : seg.broll ? [seg.broll] : [])
       .map((item) => {
-        const startFrame = Math.max(0, Math.round(item.start * fps));
+        const startFrame = Math.max(0, Math.round((item.start / audioPlaybackRate) * fps));
         const endFrame = Math.min(
           durationInFrames,
-          Math.max(startFrame + 1, Math.round(item.end * fps)),
+          Math.max(startFrame + 1, Math.round((item.end / audioPlaybackRate) * fps)),
         );
         return {
           ...item,
@@ -530,12 +546,12 @@ export function toFrameSegments(
       .filter((item) => item.endFrame > item.startFrame);
     const broll = brolls[0] ?? null;
     const rawWords = seg.words.map((w) => {
-      const rawStartFrame = Math.round(w.start * fps);
+      const rawStartFrame = Math.round((w.start / audioPlaybackRate) * fps);
       const startFrame = Math.max(
         0,
         Math.min(Math.max(0, durationInFrames - 1), rawStartFrame),
       );
-      const rawEndFrame = Math.round(w.end * fps);
+      const rawEndFrame = Math.round((w.end / audioPlaybackRate) * fps);
       const endFrame = Math.max(
         startFrame + 1,
         Math.min(durationInFrames, rawEndFrame),
@@ -559,8 +575,10 @@ export function toFrameSegments(
       id: seg.id,
       lineNumber: seg.lineNumber,
       text: seg.text,
+      scriptMode: seg.scriptMode ?? resp.scriptMode,
       speaker: seg.speaker,
       audioUrl: seg.audioUrl,
+      audioPlaybackRate,
       durationInFrames,
       broll,
       brolls,
@@ -572,8 +590,10 @@ export function toFrameSegments(
     fps: 30,
     companyId: resp.companyId,
     companyAssetFolder: resp.companyAssetFolder,
+    scriptMode: resp.scriptMode,
     background: resp.background ?? null,
     visualStyle: resp.visualStyle,
+    qualityReport: resp.qualityReport,
     segments,
   };
 }

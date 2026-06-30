@@ -17,6 +17,7 @@ import {
 } from "@/lib/studioHandoff";
 import type {
   LinkedinExtractResponse,
+  ScriptMode,
   SocialSourcePost,
   ViralRewriteResponse,
 } from "@/lib/types";
@@ -133,6 +134,7 @@ function createIdeaFallbackMessage(error: unknown): string {
 export default function StudioPage() {
   const [selectedCompanyId, setSelectedCompanyId] =
     useState<CompanyId>(DEFAULT_COMPANY_ID);
+  const [scriptMode, setScriptMode] = useState<ScriptMode>("soft_ad_short");
   const [script, setScript] = useState(SAMPLE_SCRIPT);
   const [alternateScript, setAlternateScript] = useState(ALT_SCRIPT);
   const [sourceUrl, setSourceUrl] = useState("");
@@ -180,6 +182,7 @@ export default function StudioPage() {
     setCandidateQuery,
   } = useStudioBroll({
     script,
+    scriptMode,
     sourceUrl,
     companyId: selectedCompanyId,
     onSelectionChanged: handleBrollSelectionChanged,
@@ -204,6 +207,7 @@ export default function StudioPage() {
     startPreviewGeneration,
   } = useStudioVariants({
     fallbackScript: SAMPLE_SCRIPT,
+    scriptMode,
     onBrollPreflightFailed: markCandidatesPreflightFailed,
     selectedCompanyId,
     visualSlots,
@@ -278,6 +282,7 @@ export default function StudioPage() {
           source,
           mode: "full",
           intensity: "aggressive",
+          scriptMode,
           force: true,
           allowWeakBridge: true,
         }),
@@ -322,7 +327,7 @@ export default function StudioPage() {
         script: recommendedScript,
       };
     },
-    [resetBrollWorkbench, selectedCompanyId, setVariantCards],
+    [resetBrollWorkbench, scriptMode, selectedCompanyId, setVariantCards],
   );
 
   const generateVariantsFromUrl = useCallback(
@@ -389,6 +394,9 @@ export default function StudioPage() {
     if (handoff.url) {
       setSourceUrl(handoff.url);
     }
+    if (handoff.scriptMode) {
+      setScriptMode(handoff.scriptMode);
+    }
 
     if (handoff.sourceKind === "manual_script") {
       setScript(baseText);
@@ -453,6 +461,7 @@ export default function StudioPage() {
       companyId: activeCompany.id,
       companyName: activeCompany.name,
       ctaText: activeCompany.discountCtaText,
+      scriptMode,
     });
     const sourcePost = createHandoffSourcePost(handoff, baseText);
     setScript(fallbackScript);
@@ -487,6 +496,7 @@ export default function StudioPage() {
     createVariantCards,
     generateVariantsFromUrl,
     resetBrollWorkbench,
+    scriptMode,
     setVariantCards,
     transformPostIntoVariants,
   ]);
@@ -520,6 +530,7 @@ export default function StudioPage() {
         companyId: activeCompany.id,
         companyName: activeCompany.name,
         ctaText: activeCompany.discountCtaText,
+        scriptMode,
       });
       setScript(fallbackScript);
       setAlternateScript(fallbackScript);
@@ -558,6 +569,7 @@ export default function StudioPage() {
     createVariantCards,
     planBrollSlots,
     resetBrollWorkbench,
+    scriptMode,
     script,
     setVariantCards,
     sourceUrl,
@@ -648,12 +660,14 @@ export default function StudioPage() {
             handoffStatus={handoffStatus}
             readyCount={readyCount}
             script={script}
+            scriptMode={scriptMode}
             sourceUrl={sourceUrl}
             sourceUrlStatus={sourceUrlStatus}
             onGenerateFromUrl={() => void handleGenerateFromUrl()}
             onResetSample={handleResetSample}
             onScriptChange={handleSourceScriptChange}
             onSelectCompany={setSelectedCompanyId}
+            onScriptModeChange={setScriptMode}
             onSetSourceUrl={setSourceUrl}
             onSetSourceUrlStatus={setSourceUrlStatus}
             onSetStep={setStudioStep}
@@ -671,6 +685,7 @@ export default function StudioPage() {
             brollPlanStale={brollPlanStale}
             handoffStatus={handoffStatus}
             script={script}
+            scriptMode={scriptMode}
             visualSlots={visualSlots}
             onAutoPickBestCandidates={autoPickBestCandidates}
             onBuildVariantCards={buildVariantCards}
@@ -681,6 +696,7 @@ export default function StudioPage() {
             onRewriteTextAndAutoBroll={() => void rewriteTextAndAutoBroll()}
             onResetSample={handleResetSample}
             onScriptChange={handleScriptChange}
+            onScriptModeChange={setScriptMode}
             onAlternateScriptChange={setAlternateScript}
             onCandidatePreviewError={markCandidatePreviewFailed}
             onDetachCandidate={detachCandidate}

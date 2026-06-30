@@ -28,6 +28,7 @@ import {
 } from "@/lib/generatedPaths";
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import { canReuseExistingRender } from "@/lib/renderReuse";
+import { buildDapitalRenderQa } from "@/lib/dapitalRenderQa";
 import {
   preflightRenderMedia,
   type RenderMediaPreflightIssue,
@@ -174,6 +175,88 @@ async function normalizeGifBrollForRender(
   return { ...inputProps, segments };
 }
 
+async function noAudioGeneratedVideoUrl(url: string): Promise<string> {
+  const source = generatedAssetPathFromUrl(url);
+  if (!source || !/\.(?:mp4|mov)$/i.test(source)) {
+    return url;
+  }
+  try {
+    const sourceStats = await stat(source);
+    const ext = path.extname(source).toLowerCase() || ".mp4";
+    const hash = createHash("sha1")
+      .update(source)
+      .update(String(sourceStats.mtimeMs))
+      .update(String(sourceStats.size))
+      .digest("hex")
+      .slice(0, 14);
+    const outputName = `render-safe-nosound-${hash}${ext}`;
+    const output = path.join(GENERATED_BROLL_DIR, outputName);
+    const existing = await stat(output).catch(() => null);
+    if (!existing || existing.size <= 0) {
+      await mkdir(GENERATED_BROLL_DIR, { recursive: true });
+      const tmp = path.join(GENERATED_BROLL_DIR, `.tmp-${outputName}`);
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-i",
+        source,
+        "-map",
+        "0:v:0",
+        "-an",
+        "-c:v",
+        "copy",
+        "-movflags",
+        "+faststart",
+        tmp,
+      ], { timeout: 60_000 });
+      await stat(tmp);
+      await copyFileWithStreamFallback(tmp, output);
+    }
+    return generatedAssetUrl("broll", outputName);
+  } catch (error) {
+    console.warn(
+      `[render] Failed to strip audio from visual video asset ${url}; keeping original URL:`,
+      error,
+    );
+    return url;
+  }
+}
+
+async function prepareNoAudioVideoAssetsForRender(
+  inputProps: MainCompositionInputProps,
+): Promise<MainCompositionInputProps> {
+  const segments = await Promise.all(inputProps.segments.map(async (segment) => {
+    const mapBroll = async (broll: FrameBroll): Promise<FrameBroll> => {
+      if (broll.mediaType !== "video") {
+        return broll;
+      }
+      return {
+        ...broll,
+        url: await noAudioGeneratedVideoUrl(broll.url),
+      };
+    };
+    return {
+      ...segment,
+      broll: segment.broll ? await mapBroll(segment.broll) : segment.broll,
+      brolls: segment.brolls ? await Promise.all(segment.brolls.map((item) => mapBroll(item))) : segment.brolls,
+    };
+  }));
+
+  const background = inputProps.background
+    ? {
+        ...inputProps.background,
+        path: await noAudioGeneratedVideoUrl(inputProps.background.path),
+        clips: inputProps.background.clips
+          ? await Promise.all(inputProps.background.clips.map(async (clip) => ({
+              ...clip,
+              path: await noAudioGeneratedVideoUrl(clip.path),
+            })))
+          : inputProps.background.clips,
+      }
+    : inputProps.background;
+
+  return { ...inputProps, background, segments };
+}
+
 function dropFailedBrollRefs(
   inputProps: MainCompositionInputProps,
   issues: RenderMediaPreflightIssue[],
@@ -227,11 +310,41 @@ type G = typeof globalThis & {
 
 const g = globalThis as G;
 
+function applyDapitalRenderGate(
+  frameQa: { qa: RenderFrameQa; posterUrl?: string },
+  inputProps: MainCompositionInputProps,
+): { qa: RenderFrameQa; posterUrl?: string } {
+  const report = buildDapitalRenderQa(inputProps);
+  if (!report.applicable) {
+    return frameQa;
+  }
+  const gateIssues = report.issues.map(
+    (issue) => `[render-gate:${issue.severity}] line ${issue.lineNumber}: ${issue.message}`,
+  );
+  const existingScore = frameQa.qa.sampledFrames.length > 0 ? frameQa.qa.qaScore : 100;
+  const notes = frameQa.qa.notes
+    ? `${frameQa.qa.notes} ${report.notes}`
+    : report.notes;
+  return {
+    ...frameQa,
+    qa: {
+      ...frameQa.qa,
+      qaScore: Math.min(existingScore, report.score),
+      issues: [...frameQa.qa.issues, ...gateIssues].slice(0, 10),
+      notes,
+    },
+  };
+}
+
 type RenderRequestBody = {
   companyId?: unknown;
   variantId?: unknown;
   quality?: "draft" | "final";
   analysisMode?: "fast" | "full";
+  renderConcurrency?: unknown;
+  disableAudio?: unknown;
+  disableSfx?: unknown;
+  forceManualAudioMux?: unknown;
   reuseExistingRender?: unknown;
   smoke?: unknown;
   scope?: unknown;
@@ -752,6 +865,178 @@ function collectReferencedGeneratedAssets(
   });
 }
 
+function absoluteGeneratedUrl(url: string, origin: string): string {
+  if (!url.startsWith("/generated/")) {
+    return url;
+  }
+  return new URL(url, origin).toString();
+}
+
+function absolutizeGeneratedAssetUrls(
+  props: MainCompositionInputProps,
+  origin: string,
+): MainCompositionInputProps {
+  const mapBroll = (broll: MainCompositionInputProps["segments"][number]["broll"]) =>
+    broll ? { ...broll, url: absoluteGeneratedUrl(broll.url, origin) } : broll;
+  const background = props.background
+    ? {
+        ...props.background,
+        path: absoluteGeneratedUrl(props.background.path, origin),
+        clips: props.background.clips?.map((clip) => ({
+          ...clip,
+          path: absoluteGeneratedUrl(clip.path, origin),
+        })),
+      }
+    : props.background;
+
+  return {
+    ...props,
+    assetBaseUrl: origin,
+    background,
+    segments: props.segments.map((segment) => ({
+      ...segment,
+      audioUrl: absoluteGeneratedUrl(segment.audioUrl, origin),
+      broll: mapBroll(segment.broll),
+      brolls: segment.brolls?.map((broll) => mapBroll(broll)!),
+    })),
+  };
+}
+
+function generatedAssetPathFromUrl(url: string | undefined | null): string | null {
+  const parts = generatedUrlToParts(url);
+  if (!parts) {
+    return null;
+  }
+  return resolveGeneratedPath(parts);
+}
+
+function atempoFilter(rate: number | undefined): string {
+  const safeRate = typeof rate === "number" && Number.isFinite(rate) && rate > 0
+    ? rate
+    : 1;
+  if (Math.abs(safeRate - 1) < 0.001) {
+    return "";
+  }
+  const filters: string[] = [];
+  let remaining = safeRate;
+  while (remaining > 2) {
+    filters.push("atempo=2");
+    remaining /= 2;
+  }
+  while (remaining < 0.5) {
+    filters.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+  filters.push(`atempo=${remaining.toFixed(4)}`);
+  return `,${filters.join(",")}`;
+}
+
+function isRemotionAudioTempFailure(message: string): boolean {
+  if (!/\bNo such file or directory\b/i.test(message)) {
+    return false;
+  }
+  if (/\bremotion-audio-(?:mixing|preprocessing)\b/i.test(message)) {
+    return true;
+  }
+  return /\bremotion-v[\w.-]+-[^\s]*\/remotion-assets-dir\/[^\s]+\.(?:mp3|wav|m4a|aac|mp4|mov)\b/i.test(message) ||
+    /\b-select_streams\s+a:0\b/i.test(message);
+}
+
+async function buildManualNarrationAudio(params: {
+  inputProps: MainCompositionInputProps;
+  outputPath: string;
+}): Promise<void> {
+  const fps = params.inputProps.fps ?? 30;
+  const inputs: string[] = [];
+  const filterParts: string[] = [];
+  const labels: string[] = [];
+  let totalDurationSec = 0;
+
+  for (const [segmentIndex, segment] of params.inputProps.segments.entries()) {
+    const audioPath = generatedAssetPathFromUrl(segment.audioUrl);
+    const segmentDurationSec = Math.max(0.05, segment.durationInFrames / fps);
+    const label = `s${segmentIndex}`;
+    labels.push(`[${label}]`);
+    if (!audioPath) {
+      filterParts.push(
+        `anullsrc=r=48000:cl=mono,atrim=0:${segmentDurationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
+      );
+      totalDurationSec += segmentDurationSec;
+      continue;
+    }
+    const inputIndex = inputs.length;
+    inputs.push(audioPath);
+    filterParts.push(
+      `[${inputIndex}:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono${atempoFilter(segment.audioPlaybackRate)},apad,atrim=0:${segmentDurationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
+    );
+    totalDurationSec += segmentDurationSec;
+  }
+
+  totalDurationSec = Math.max(0.1, totalDurationSec);
+  await mkdir(path.dirname(params.outputPath), { recursive: true });
+
+  if (labels.length === 0) {
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=48000:cl=stereo",
+      "-t",
+      totalDurationSec.toFixed(3),
+      "-c:a",
+      "pcm_s16le",
+      "-ar",
+      "48000",
+      params.outputPath,
+    ], { timeout: 120_000 });
+    return;
+  }
+
+  filterParts.push(`${labels.join("")}concat=n=${labels.length}:v=0:a=1,atrim=0:${totalDurationSec.toFixed(3)}[outa]`);
+  const args = [
+    "-y",
+    ...inputs.flatMap((input) => ["-i", input]),
+    "-filter_complex",
+    filterParts.join(";"),
+    "-map",
+    "[outa]",
+    "-c:a",
+    "pcm_s16le",
+    "-ar",
+    "48000",
+    params.outputPath,
+  ];
+  await execFileAsync("ffmpeg", args, { timeout: 180_000 });
+}
+
+async function muxManualAudio(params: {
+  videoPath: string;
+  audioPath: string;
+  outputPath: string;
+  audioBitrate: string;
+}): Promise<void> {
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-i",
+    params.videoPath,
+    "-i",
+    params.audioPath,
+    "-map",
+    "0:v:0",
+    "-map",
+    "1:a:0",
+    "-c:v",
+    "copy",
+    "-c:a",
+    "aac",
+    "-b:a",
+    params.audioBitrate,
+    "-shortest",
+    params.outputPath,
+  ], { timeout: 180_000 });
+}
+
 function assetUrlToParts(url: string | undefined | null): string[] | null {
   if (!url) {
     return null;
@@ -787,7 +1072,12 @@ function isOptionalCharacterAssetParts(parts: string[]): boolean {
 }
 
 function collectReferencedPublicAssets(props: MainCompositionInputProps): string[][] {
-  const assets: string[][] = [["stewie.png"], [...OPENING_FRAME_ASSET_PARTS]];
+  const assets: string[][] = [
+    ["sfx", "transition-pop.mp3"],
+    ["peter.png"],
+    ["stewie.png"],
+    [...OPENING_FRAME_ASSET_PARTS],
+  ];
   for (const filename of CHARACTER_ASSET_CANDIDATES) {
     assets.push([filename], [props.companyAssetFolder, filename]);
   }
@@ -861,19 +1151,30 @@ async function syncReferencedPublicAssets(
   const dstAssetsDir = path.join(bundleUrl, "public", "assets");
   await mkdir(dstAssetsDir, { recursive: true });
 
-  for (const parts of collectReferencedPublicAssets(props)) {
+  const copyPublicAsset = async (parts: string[]): Promise<void> => {
     const source = path.join(srcAssetsDir, ...parts);
     const destination = path.join(dstAssetsDir, ...parts);
+    await stat(source);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await copyFileWithStreamFallback(source, destination);
+  };
+
+  await Promise.all([
+    ["peter.png"],
+    ["stewie.png"],
+    ["sfx", "transition-pop.mp3"],
+    [...OPENING_FRAME_ASSET_PARTS],
+  ].map((parts) => copyPublicAsset(parts)));
+
+  for (const parts of collectReferencedPublicAssets(props)) {
     try {
-      await stat(source);
+      await copyPublicAsset(parts);
     } catch (error) {
       if (isOptionalCharacterAssetParts(parts)) {
         continue;
       }
       throw error;
     }
-    await mkdir(path.dirname(destination), { recursive: true });
-    await copyFile(source, destination);
   }
 }
 
@@ -902,10 +1203,19 @@ export async function POST(req: Request) {
 
   const quality = body.quality === "draft" ? "draft" : "final";
   const analysisMode = body.analysisMode === "fast" ? "fast" : "full";
+  const requestedRenderConcurrency =
+    typeof body.renderConcurrency === "number" && Number.isFinite(body.renderConcurrency)
+      ? Math.max(1, Math.min(CPU_COUNT, Math.floor(body.renderConcurrency)))
+      : null;
+  const effectiveRenderConcurrency = requestedRenderConcurrency ?? RENDER_CONCURRENCY;
   const reuseExistingRender = body.reuseExistingRender === true;
   const renderScope = parseRenderScope(body);
   const inputPropsPath = getGeneratedPropsPath(company.id, variantId);
   const outputPath = getGeneratedRenderPath(company.id, variantId, renderScope);
+  const renderAssetOrigin = (
+    process.env.RENDER_ASSET_BASE_URL?.trim() ||
+    new URL(req.url).origin
+  ).replace(/\/+$/, "");
 
   let inputPropsStats;
   try {
@@ -982,6 +1292,13 @@ export async function POST(req: Request) {
         let inputProps = normalizeBrollCaptionLayout(
           repairFrameCaptionTimelines(backgroundSafeProps),
         );
+        if (body.disableAudio === true || body.disableSfx === true) {
+          inputProps = {
+            ...inputProps,
+            disableAudio: body.disableAudio === true ? true : inputProps.disableAudio,
+            disableSfx: body.disableSfx === true ? true : inputProps.disableSfx,
+          };
+        }
         const renderWarnings: Array<{ code: string; message: string }> = [];
         inputProps = await normalizeGifBrollForRender(inputProps);
         if (canReuseExistingRender({
@@ -1050,6 +1367,8 @@ export async function POST(req: Request) {
             .join(" ");
           throw new Error(`Render media preflight failed: ${detail}`);
         }
+        const manualAudioInputProps = inputProps;
+        inputProps = absolutizeGeneratedAssetUrls(inputProps, renderAssetOrigin);
 
         const bundleKey = await getRemotionBundleKey();
         if (
@@ -1083,7 +1402,7 @@ export async function POST(req: Request) {
         await syncReferencedGeneratedAssets(inputProps, g.__remotionBundleUrl!);
 
         send("progress", { progress: 0.02, stage: "selecting" });
-        const composition = await selectComposition({
+        let composition = await selectComposition({
           serveUrl: g.__remotionBundleUrl,
           id: COMPOSITION_ID,
           inputProps,
@@ -1093,42 +1412,138 @@ export async function POST(req: Request) {
         let lastRenderProgressBucket = -1;
         let lastRenderProgressStage = "";
         await mkdir(path.dirname(outputPath), { recursive: true });
-        await renderMedia({
-          composition,
-          serveUrl: g.__remotionBundleUrl,
-          codec: "h264",
-          pixelFormat: "yuv420p",
-          imageFormat: "jpeg",
-          outputLocation: outputPath,
-          inputProps,
-          overwrite: true,
-          jpegQuality: quality === "draft" ? 60 : 90,
-          scale: quality === "draft" ? DRAFT_RENDER_SCALE : 1,
-          x264Preset: quality === "draft" ? "ultrafast" : "veryfast",
-          crf: quality === "draft" ? DRAFT_RENDER_CRF : FINAL_RENDER_CRF,
-          audioBitrate: quality === "draft" ? "128k" : "192k",
-          everyNthFrame: 1,
-          concurrency: RENDER_CONCURRENCY,
-          timeoutInMilliseconds: 180_000,
-          onProgress: ({ progress, stitchStage }) => {
-            const normalizedProgress = 0.05 + progress * 0.95;
-            const stage = stitchStage === "muxing" ? "muxing" : "rendering";
-            const progressBucket = Math.floor(normalizedProgress * 100);
-            if (
-              stage === lastRenderProgressStage &&
-              progressBucket < 100 &&
-              progressBucket < lastRenderProgressBucket + 3
-            ) {
-              return;
-            }
-            lastRenderProgressBucket = progressBucket;
-            lastRenderProgressStage = stage;
-            send("progress", {
-              progress: normalizedProgress,
-              stage,
+        const audioBitrate = quality === "draft" ? "128k" : "192k";
+        const renderOnce = async (params: {
+          renderProps: MainCompositionInputProps;
+          outputLocation: string;
+          muted: boolean;
+        }): Promise<void> => {
+          await renderMedia({
+            composition,
+            serveUrl: g.__remotionBundleUrl!,
+            codec: "h264",
+            pixelFormat: "yuv420p",
+            imageFormat: "jpeg",
+            outputLocation: params.outputLocation,
+            inputProps: params.renderProps,
+            overwrite: true,
+            jpegQuality: quality === "draft" ? 60 : 90,
+            scale: quality === "draft" ? DRAFT_RENDER_SCALE : 1,
+            x264Preset: quality === "draft" ? "ultrafast" : "veryfast",
+            crf: quality === "draft" ? DRAFT_RENDER_CRF : FINAL_RENDER_CRF,
+            audioBitrate,
+            muted: params.muted,
+            everyNthFrame: 1,
+            concurrency: effectiveRenderConcurrency,
+            timeoutInMilliseconds: 180_000,
+            onProgress: ({ progress, stitchStage }) => {
+              const normalizedProgress = 0.05 + progress * 0.95;
+              const stage = stitchStage === "muxing" ? "muxing" : "rendering";
+              const progressBucket = Math.floor(normalizedProgress * 100);
+              if (
+                stage === lastRenderProgressStage &&
+                progressBucket < 100 &&
+                progressBucket < lastRenderProgressBucket + 3
+              ) {
+                return;
+              }
+              lastRenderProgressBucket = progressBucket;
+              lastRenderProgressStage = stage;
+              send("progress", {
+                progress: normalizedProgress,
+                stage,
+              });
+            },
+          });
+        };
+
+        const renderWithManualAudioMux = async (warningCode: string, warningMessage: string): Promise<void> => {
+          const baseName = path.basename(outputPath, path.extname(outputPath));
+          const mutedOutputPath = path.join(path.dirname(outputPath), `.${baseName}.muted-video.mp4`);
+          const manualAudioPath = path.join(path.dirname(outputPath), `.${baseName}.manual-audio.wav`);
+          const mutedRenderProps = absolutizeGeneratedAssetUrls(
+            await prepareNoAudioVideoAssetsForRender({
+              ...manualAudioInputProps,
+              disableAudio: true,
+              disableSfx: true,
+            }),
+            renderAssetOrigin,
+          );
+          if (!(await remotionBundleExists(g.__remotionBundleUrl))) {
+            g.__remotionBundleUrl = undefined;
+            g.__remotionBundleKey = undefined;
+            send("progress", { progress: 0, stage: "rebundling fallback" });
+            g.__remotionBundleUrl = await bundle({
+              entryPoint: ENTRY_POINT,
+              webpackOverride: (current) => ({
+                ...current,
+                resolve: {
+                  ...current.resolve,
+                  alias: {
+                    ...(current.resolve?.alias ?? {}),
+                    "@": process.cwd(),
+                  },
+                },
+              }),
             });
-          },
-        });
+            g.__remotionBundleKey = bundleKey;
+          }
+          await syncReferencedPublicAssets(mutedRenderProps, g.__remotionBundleUrl!);
+          await syncReferencedGeneratedAssets(mutedRenderProps, g.__remotionBundleUrl!);
+          composition = await selectComposition({
+            serveUrl: g.__remotionBundleUrl!,
+            id: COMPOSITION_ID,
+            inputProps: mutedRenderProps,
+          });
+          send("progress", { progress: 0.05, stage: "rendering muted fallback" });
+          lastRenderProgressBucket = -1;
+          lastRenderProgressStage = "";
+          await renderOnce({
+            renderProps: mutedRenderProps,
+            outputLocation: mutedOutputPath,
+            muted: true,
+          });
+          send("progress", { progress: 0.965, stage: "manual audio mix" });
+          await buildManualNarrationAudio({
+            inputProps: manualAudioInputProps,
+            outputPath: manualAudioPath,
+          });
+          send("progress", { progress: 0.975, stage: "manual audio mux" });
+          await muxManualAudio({
+            videoPath: mutedOutputPath,
+            audioPath: manualAudioPath,
+            outputPath,
+            audioBitrate,
+          });
+          renderWarnings.push({
+            code: warningCode,
+            message: warningMessage,
+          });
+        };
+
+        if (body.forceManualAudioMux === true) {
+          await renderWithManualAudioMux(
+            "manual_audio_mux_forced",
+            "Render request used muted video plus deterministic ffmpeg narration mux.",
+          );
+        } else {
+          try {
+            await renderOnce({
+              renderProps: inputProps,
+              outputLocation: outputPath,
+              muted: body.disableAudio === true,
+            });
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (body.disableAudio === true || !isRemotionAudioTempFailure(message)) {
+              throw error;
+            }
+            await renderWithManualAudioMux(
+              "manual_audio_mux",
+              "Remotion audio temp rendering failed, so the render used muted video plus deterministic ffmpeg narration mux.",
+            );
+          }
+        }
 
         const { size } = await stat(outputPath);
         const fps = await probeVideoFps(outputPath);
@@ -1153,6 +1568,7 @@ export async function POST(req: Request) {
             },
           };
         }
+        frameQa = applyDapitalRenderGate(frameQa, inputProps);
         const warnings: Array<{ code: string; message: string }> = [...renderWarnings];
         if (typeof fps === "number" && fps < MIN_ACCEPTABLE_RENDER_FPS) {
           warnings.push({
@@ -1160,7 +1576,10 @@ export async function POST(req: Request) {
             message: `Rendered at ${fps.toFixed(2)}fps; expected 30fps.`,
           });
         }
-        if (analysisMode === "full" && frameQa.qa.qaScore < 70) {
+        if (
+          (analysisMode === "full" && frameQa.qa.qaScore < 70) ||
+          (company.id === "dapital" && frameQa.qa.issues.some((issue) => issue.startsWith("[render-gate:error]")))
+        ) {
           warnings.push({
             code: "render_frame_qa_warning",
             message: `Render frame QA score ${frameQa.qa.qaScore}: ${frameQa.qa.issues.slice(0, 2).join(" ") || frameQa.qa.notes}`,

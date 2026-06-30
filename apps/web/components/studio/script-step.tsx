@@ -2,9 +2,16 @@
 
 import { Check, Sparkles, WandSparkles } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
+import type { ScriptMode } from "@/lib/types";
 import { BrollWorkbench } from "./broll-workbench";
 import { canBuildStudioQualityPreviews, studioBrollReadiness } from "./studio-utils";
-import { studioStatusClass, type BrollWorkbenchStatus, type HandoffStatus, type StudioCandidateMode } from "./types";
+import {
+  STUDIO_SCRIPT_MODE_OPTIONS,
+  studioStatusClass,
+  type BrollWorkbenchStatus,
+  type HandoffStatus,
+  type StudioCandidateMode,
+} from "./types";
 
 type ScriptStepProps = {
   activeSlot: StudioVisualSlot | null;
@@ -16,6 +23,7 @@ type ScriptStepProps = {
   brollPlanStale: boolean;
   handoffStatus: HandoffStatus;
   script: string;
+  scriptMode: ScriptMode;
   visualSlots: StudioVisualSlot[];
   onAutoPickBestCandidates: () => void;
   onBuildVariantCards: () => void;
@@ -26,6 +34,7 @@ type ScriptStepProps = {
   onRewriteTextAndAutoBroll: () => void;
   onResetSample: () => void;
   onScriptChange: (script: string) => void;
+  onScriptModeChange: (mode: ScriptMode) => void;
   onAlternateScriptChange: (script: string) => void;
   onCandidatePreviewError: (slotId: string, candidateId: string) => void;
   onDetachCandidate: (slotId: string) => void;
@@ -44,6 +53,7 @@ export function StudioScriptStep({
   brollPlanStale,
   handoffStatus,
   script,
+  scriptMode,
   visualSlots,
   onAutoPickBestCandidates,
   onBuildVariantCards,
@@ -54,6 +64,7 @@ export function StudioScriptStep({
   onRewriteTextAndAutoBroll,
   onResetSample,
   onScriptChange,
+  onScriptModeChange,
   onAlternateScriptChange,
   onCandidatePreviewError,
   onDetachCandidate,
@@ -90,6 +101,29 @@ export function StudioScriptStep({
           )}
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
             <div>
+              <div className="mb-3 rounded-lg border border-border bg-background p-3">
+                <label
+                  htmlFor="studio-script-mode-script-step"
+                  className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+                >
+                  Script mode
+                </label>
+                <select
+                  id="studio-script-mode-script-step"
+                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  value={scriptMode}
+                  onChange={(event) => onScriptModeChange(event.target.value as ScriptMode)}
+                >
+                  {STUDIO_SCRIPT_MODE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail}
+                </p>
+              </div>
               <div className="mb-2 flex items-center justify-between gap-3">
                 <label
                   htmlFor="studio-script"

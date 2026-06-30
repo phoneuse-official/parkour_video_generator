@@ -47,6 +47,26 @@ function isNeuralViralityReport(value: unknown): value is NeuralViralityReport {
   );
 }
 
+function isSopComplianceReport(value: unknown): boolean {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const report = value as {
+    status?: unknown;
+    issues?: unknown;
+    script?: unknown;
+    broll?: unknown;
+  };
+  return (
+    (report.status === "pass" || report.status === "needs_review" || report.status === "fail") &&
+    Array.isArray(report.issues) &&
+    typeof report.script === "object" &&
+    report.script !== null &&
+    typeof report.broll === "object" &&
+    report.broll !== null
+  );
+}
+
 export async function PATCH(req: Request) {
   let body: {
     candidateId?: unknown;
@@ -81,6 +101,7 @@ export async function PATCH(req: Request) {
     viralCandidate?: unknown;
     visualBeats?: unknown;
     captionCoverage?: unknown;
+    sopCompliance?: unknown;
     publishingQueuedStatus?: unknown;
     profileSlot?: unknown;
     backgroundId?: unknown;
@@ -362,6 +383,10 @@ export async function PATCH(req: Request) {
                         gapFrames: (body.captionCoverage as { gapFrames: number }).gapFrames,
                         emptyCaptionSegments: (body.captionCoverage as { emptyCaptionSegments: number }).emptyCaptionSegments,
                       }
+                    : undefined,
+                sopCompliance:
+                  isSopComplianceReport(body.sopCompliance)
+                    ? body.sopCompliance
                     : undefined,
                 publishingQueuedStatus:
                   body.publishingQueuedStatus === "requested" ||

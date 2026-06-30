@@ -1,5 +1,5 @@
 import type { SourceVideo } from "@/types";
-import type { ViralRewriteAcceptedResponse, SocialSourcePost } from "@/lib/types";
+import type { ViralRewriteAcceptedResponse, SocialSourcePost, ScriptMode } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { VariantCard } from "@/app/_components/VariantCardGrid";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
@@ -184,12 +184,21 @@ function normalizeScriptSnapshot(value: string): string {
 export function isBrollPlanStale(params: {
   currentScript: string;
   plannedScript: string | null;
+  currentScriptMode?: ScriptMode;
+  plannedScriptMode?: ScriptMode | null;
   visualSlotCount: number;
 }): boolean {
   if (params.visualSlotCount === 0) {
     return false;
   }
   if (!params.plannedScript) {
+    return true;
+  }
+  if (
+    params.currentScriptMode &&
+    params.plannedScriptMode &&
+    params.currentScriptMode !== params.plannedScriptMode
+  ) {
     return true;
   }
   return normalizeScriptSnapshot(params.currentScript) !== normalizeScriptSnapshot(params.plannedScript);

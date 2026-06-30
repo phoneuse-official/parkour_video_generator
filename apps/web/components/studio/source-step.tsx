@@ -2,7 +2,14 @@
 
 import { Check, Sparkles } from "lucide-react";
 import type { CompanyConfig, CompanyId } from "@/config/brand";
-import { studioStatusClass, type HandoffStatus, type SourceUrlStatus, type StudioStep } from "./types";
+import type { ScriptMode } from "@/lib/types";
+import {
+  STUDIO_SCRIPT_MODE_OPTIONS,
+  studioStatusClass,
+  type HandoffStatus,
+  type SourceUrlStatus,
+  type StudioStep,
+} from "./types";
 
 type SourceStepProps = {
   activeCompany: CompanyConfig;
@@ -10,12 +17,14 @@ type SourceStepProps = {
   handoffStatus: HandoffStatus;
   readyCount: number;
   script: string;
+  scriptMode: ScriptMode;
   sourceUrl: string;
   sourceUrlStatus: SourceUrlStatus;
   onGenerateFromUrl: () => void;
   onResetSample: () => void;
   onScriptChange: (value: string) => void;
   onSelectCompany: (companyId: CompanyId) => void;
+  onScriptModeChange: (mode: ScriptMode) => void;
   onSetSourceUrl: (value: string) => void;
   onSetSourceUrlStatus: (status: SourceUrlStatus) => void;
   onSetStep: (step: StudioStep) => void;
@@ -34,12 +43,14 @@ export function StudioSourceStep({
   handoffStatus,
   readyCount,
   script,
+  scriptMode,
   sourceUrl,
   sourceUrlStatus,
   onGenerateFromUrl,
   onResetSample,
   onScriptChange,
   onSelectCompany,
+  onScriptModeChange,
   onSetSourceUrl,
   onSetSourceUrlStatus,
   onSetStep,
@@ -89,10 +100,32 @@ export function StudioSourceStep({
           ))}
         </select>
 
+        <label
+          htmlFor="studio-script-mode"
+          className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+        >
+          Script mode
+        </label>
+        <select
+          id="studio-script-mode"
+          className="mb-4 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+          value={scriptMode}
+          onChange={(event) => onScriptModeChange(event.target.value as ScriptMode)}
+        >
+          {STUDIO_SCRIPT_MODE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+
         <div className="rounded-lg border border-border bg-background p-3 text-xs text-muted-foreground">
           <div className="font-medium text-foreground">{activeCompany.name}</div>
           <div>Assets: /assets/{activeCompany.assetFolder}</div>
           <div>CTA: {activeCompany.discountCode}</div>
+          <div>
+            Mode: {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.label ?? scriptMode}
+          </div>
           <div>Ready previews: {readyCount}/2</div>
         </div>
 
@@ -161,6 +194,7 @@ export function StudioSourceStep({
           <div className="rounded-lg border border-border bg-background p-3 text-xs text-muted-foreground">
             <div>Source URL: {sourceUrl.trim() || "manual / not provided"}</div>
             <div>Selected brand: {activeCompany.name}</div>
+            <div>Script mode: {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.label ?? scriptMode}</div>
             <div>Output plan: clean cut + directed B-roll cut</div>
           </div>
         </div>

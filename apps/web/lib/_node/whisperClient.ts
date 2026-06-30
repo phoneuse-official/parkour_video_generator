@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
 
 import type { Word } from "@/lib/types";
+import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
-
-const URL = `${resolveOpenAIBaseUrl()}/audio/transcriptions`;
 
 type RawWord = { word: string; start: number; end: number };
 
@@ -52,9 +51,9 @@ async function fetchWithRetry(
 }
 
 function getOpenAIApiKey(): string {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.OPENAI_API_KEY ?? process.env.VECTORENGINE_API_KEY;
   if (!apiKey) {
-    throw new Error("Missing OPENAI_API_KEY in environment.");
+    throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
   }
 
   return apiKey;
@@ -81,6 +80,7 @@ async function transcribeMp3Buffer(params: {
   mp3: Buffer;
   filename: string;
 }): Promise<{ text: string; words: Word[] }> {
+  await loadEnvFiles();
   const form = new FormData();
   const blob = new Blob([new Uint8Array(params.mp3)], { type: "audio/mpeg" });
   form.append("file", blob, params.filename);
@@ -89,7 +89,7 @@ async function transcribeMp3Buffer(params: {
   form.append("timestamp_granularities[]", "word");
   form.append("timestamp_granularities[]", "segment");
 
-  const response = await fetchWithRetry(URL, {
+  const response = await fetchWithRetry(`${resolveOpenAIBaseUrl()}/audio/transcriptions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${getOpenAIApiKey()}`,
