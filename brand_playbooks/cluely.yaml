@@ -1,0 +1,255 @@
+version: "0.1"
+source_markdown: "docs/brand-playbooks/cluely.md"
+brand_id: "cluely"
+brand_name: "Cluely"
+aliases:
+  - "Cluely"
+asset_folder: "public/assets/cluely"
+default_discount_code: "cluelypeter20"
+
+positioning:
+  one_line: "Real-time AI overlay for calls, interviews, meetings, negotiations, and screen-based work that helps users understand context and respond better while the moment is happening."
+  core_user: "People who face high-pressure live conversations."
+  core_pain: "The user has context before the call, but the live moment creates pressure and causes blanking, rambling, or weak answers."
+  desired_outcome: "Stay composed, understand what is being asked, and respond with relevant, structured answers in real time."
+  must_not_be_described_as:
+    - "guaranteed job, sale, raise, or negotiation win"
+    - "spyware"
+    - "hack"
+    - "surveillance tool"
+    - "coding-interview-only tool"
+    - "salary-data product"
+
+claims:
+  official_facts:
+    - "Cluely can be framed as real-time help for calls, interviews, meetings, and screen-based work."
+    - "Cluely helps users understand context and respond with better prompts or answers during live moments."
+  authorized_claims:
+    - "Helps users answer under live call pressure."
+    - "Helps keep context visible during calls and interviews."
+    - "Helps when the user's brain freezes while others are waiting."
+  banned_claims:
+    - "Guarantees a sale, job, offer, or raise."
+    - "Claims to secretly record, spy, hack, bypass, or break platform rules."
+    - "Claims exact performance outcomes without source."
+  source_required_for:
+    - "job-market claims"
+    - "salary claims"
+    - "sales statistics"
+    - "named company policies"
+    - "specific resources, templates, scripts, or tool lists"
+
+target_users:
+  - id: "job_candidate"
+    likely_hooks: ["interview_questions", "recruiter_call_panic", "behavioral_story_frameworks"]
+  - id: "sales_rep"
+    likely_hooks: ["sales_objections", "client_call_pressure", "pricing_negotiation"]
+  - id: "meeting_worker"
+    likely_hooks: ["meeting_panic", "performance_review", "founder_pitch"]
+
+hook_territories:
+  - { id: "live_call_brain_freeze", hook_types: ["pain", "scenario"], bridge_fit: "real-time context and response support" }
+  - { id: "recruiter_call_panic", hook_types: ["pain", "scenario"], bridge_fit: "live interview answer prompts" }
+  - { id: "behavioral_interview_answers", hook_types: ["resource", "misconception", "scenario"], bridge_fit: "answer structure visible live" }
+  - { id: "salary_negotiation_call", hook_types: ["pain", "scenario"], bridge_fit: "response support, not salary-data proof" }
+  - { id: "sales_objection_handling", hook_types: ["scenario", "pain"], bridge_fit: "live response prompts" }
+  - { id: "client_call_context_loss", hook_types: ["pain", "scenario"], bridge_fit: "real-time context support" }
+  - { id: "performance_review_questions", hook_types: ["scenario", "pain"], bridge_fit: "structured live answers" }
+  - { id: "founder_pitch_qna", hook_types: ["scenario", "pain"], bridge_fit: "answer context visible" }
+  - { id: "meeting_notes_are_not_enough", hook_types: ["misconception"], bridge_fit: "real-time overlay support" }
+  - { id: "remote_work_miscommunication", hook_types: ["pain", "scenario"], bridge_fit: "live context and response clarity" }
+  - { id: "difficult_customer_question", hook_types: ["scenario", "pain"], bridge_fit: "context-aware response support" }
+  - { id: "interview_question_lists", hook_types: ["resource", "tool_list"], bridge_fit: "prep resource to live answer support" }
+  - { id: "meeting_ai_news", hook_types: ["news"], bridge_fit: "trend to real-time call support" }
+  - { id: "negotiation_script_templates", hook_types: ["resource", "scenario"], bridge_fit: "adapting responses live" }
+  - { id: "answering_under_pressure", hook_types: ["pain", "misconception"], bridge_fit: "response structure in live moments" }
+  - { id: "sales_discovery_questions", hook_types: ["resource", "scenario"], bridge_fit: "live prompt support" }
+  - { id: "job_offer_call", hook_types: ["scenario", "pain"], bridge_fit: "live negotiation prompts" }
+  - { id: "presentation_qna", hook_types: ["scenario", "pain"], bridge_fit: "real-time response support" }
+  - { id: "customer_demo_call", hook_types: ["scenario", "pain"], bridge_fit: "context-aware prompts" }
+  - { id: "awkward_pause", hook_types: ["pain", "scenario"], bridge_fit: "keeping next answer visible" }
+
+product_bridge_patterns:
+  - "prep_to_live_call"
+  - "blanking_to_answer"
+  - "negotiation_support"
+  - "meeting_context"
+
+broll_slot_rules:
+  hook_graphic:
+    preferred_asset_intents: ["source_screenshot", "source_video", "screen_recording", "generated_image", "search_image"]
+    banned_asset_intents: ["brand_asset_first", "fake_hq", "spyware_visual"]
+    hook_graphic_mode: "source_enhanced_ai_allowed"
+  proof_source:
+    preferred_asset_intents: ["source_screenshot", "source_video", "screen_recording", "official_page", "workflow_screenshot"]
+    banned_asset_intents: ["gif", "unsourced_generated_image"]
+    readable_text_allowed: true
+  concept_visual:
+    preferred_asset_intents: ["generated_image", "search_image", "source_video"]
+    banned_asset_intents: ["spyware_visual", "fake_ui"]
+  reaction_meme:
+    preferred_asset_intents: ["gif", "social_video", "local_asset", "generated_image"]
+    max_slots_default: 3
+  product_bridge:
+    preferred_asset_intents: ["brand_asset", "product_ui", "homepage_screenshot", "screen_recording"]
+    banned_asset_intents: ["generated_product_ui", "fake_pricing"]
+  cta_card:
+    preferred_asset_intents: ["brand_asset", "local_asset", "generated_image"]
+    banned_asset_intents: ["wrong_brand_code"]
+
+script_rules:
+  default_line_count: [8, 10]
+  script_modes:
+    soft_ad_short: { semantic_beats: [8, 10], rendered_lines: [8, 12], product_placement_pct: { min: 65, max: 80 } }
+    fix_tutorial: { semantic_beats: [7, 9], rendered_lines: [12, 18], product_placement_pct: { min: 70, max: 85 } }
+    technical_explainer: { semantic_beats: [8, 12], rendered_lines: [20, 33], product_placement_pct: { min: 75, max: 90 } }
+    tool_or_resource: { semantic_beats: [8, 10], rendered_lines: [10, 18], product_placement_pct: { min: 65, max: 80 } }
+  required_labels: ["hook", "tension", "product_bridge", "cta"]
+  product_placement_pct: { min: 65, max: 80 }
+  direct_ad_can_override_product_placement: true
+  wrong_brand_checks: ["InterviewCoder", "levels.fyi", "Dapital", "Luel", "Kled"]
+
+broll_defaults:
+  density: "strong_anchor_first"
+  default_structure: "front_strong_middle_proof_tension_late_product_cta"
+  hook_window_sec: [0, 3]
+  proof_readable_text_allowed: true
+  generated_text_allowed: false
+  generated_fake_ui_allowed: false
+  generated_fake_logo_allowed: false
+  generated_fake_chart_allowed: false
+  product_generated_ui_allowed: false
+  source_enhanced_ai_hook_graphic: true
+
+acquisition_rules:
+  discovery_scope: "all_web"
+  default_auto_use: true
+  priority:
+    - "approved_brand_assets"
+    - "local_curated_source_assets"
+    - "official_page_screenshot_or_screen_recording"
+    - "public_web_screenshot_or_video"
+    - "public_social_video"
+    - "search_image"
+    - "gif_reaction_library"
+    - "source_enhanced_ai_hook_graphic"
+    - "generated_concept_visual"
+    - "none"
+  proof_slots_require_real_source: true
+  product_slots_require_approved_brand_asset: true
+
+video_broll_rules:
+  preferred_types: ["website_screen_recording", "app_screen_recording", "workflow_recording", "public_web_video", "public_social_video", "local_approved_video"]
+  use_when: ["live_call", "meeting", "sales_call", "interview_call", "calendar", "template", "product_ui", "proof_moment"]
+  banned: ["spyware_visual", "surveillance_implication", "irrelevant_viral_clip_as_proof", "false_endorsement", "fake_ui"]
+
+source_policy:
+  real_screenshot_text_allowed: true
+  real_video_text_allowed: true
+  generated_visual_text_allowed: false
+  generated_visual_can_satisfy_proof: false
+
+publish_safety_metadata:
+  required_fields: ["source_url", "source_origin", "rights_status", "publish_risk", "brand_safety", "decode_status", "preflight_status"]
+  blocking_failures: ["decode_fail", "preflight_fail", "wrong_brand", "fake_product_ui", "generated_proof", "obvious_brand_safety_fail"]
+
+visual_quality_rules:
+  recommended_slot_distribution:
+    hook_graphic: { min_pct: 10, max_pct: 20 }
+    proof_source: { min_pct: 10, max_pct: 25 }
+    concept_visual: { min_pct: 20, max_pct: 30 }
+    reaction_meme: { min_pct: 10, max_pct: 20 }
+    product_bridge: { min_pct: 8, max_pct: 16 }
+    cta_card: { min_pct: 8, max_pct: 16 }
+  mode_slot_distribution:
+    soft_ad_short:
+      hook_graphic: { min_pct: 10, max_pct: 15 }
+      proof_source: { min_pct: 10, max_pct: 25 }
+      screen_recording_ui: { min_pct: 10, max_pct: 25 }
+      concept_diagram: { min_pct: 20, max_pct: 30 }
+      reaction_meme: { min_pct: 10, max_pct: 20 }
+      product_cta: { min_pct: 10, max_pct: 30 }
+    fix_tutorial:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 15, max_pct: 30 }
+      screen_recording_ui: { min_pct: 30, max_pct: 50 }
+      concept_diagram: { min_pct: 5, max_pct: 15 }
+      reaction_meme: { min_pct: 0, max_pct: 10 }
+      product_cta: { min_pct: 5, max_pct: 15 }
+    technical_explainer:
+      hook_graphic: { min_pct: 8, max_pct: 15 }
+      proof_source: { min_pct: 5, max_pct: 15 }
+      screen_recording_ui: { min_pct: 5, max_pct: 15 }
+      concept_diagram: { min_pct: 35, max_pct: 55 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 0, max_pct: 10 }
+    tool_or_resource:
+      hook_graphic: { min_pct: 10, max_pct: 20 }
+      proof_source: { min_pct: 20, max_pct: 35 }
+      screen_recording_ui: { min_pct: 20, max_pct: 35 }
+      concept_diagram: { min_pct: 10, max_pct: 20 }
+      reaction_meme: { min_pct: 5, max_pct: 15 }
+      product_cta: { min_pct: 10, max_pct: 30 }
+  broll_reuse_rules:
+    require_reuse_reason: true
+    allowed_reasons: ["same_mechanism_new_step", "before_after_comparison", "source_reinforcement"]
+    fail_if_reused_without_reason: true
+  meme_rules:
+    max_slots_default: 3
+    require_reaction_context: true
+    allowed_contexts: ["awkward_silence", "meeting_panic", "confusion", "blanking", "punchline", "disbelief"]
+    banned_families: ["animal", "anime", "streamer", "podcast_guest", "random_reaction_clip", "proof_meme"]
+  generated_visual_rules:
+    generated_text_allowed: false
+    fake_ui_allowed: false
+    fake_chart_allowed: false
+    use_when: ["meeting_pressure", "blank_call_moment", "context_loss", "concept_visual"]
+  proof_visual_rules:
+    generated_proof_allowed: false
+    require_readable_real_source: true
+    preferred_sources: ["meeting_ui", "calendar", "transcript", "call_screen", "official_page", "product_ui"]
+  product_bridge_rules:
+    generated_product_ui_allowed: false
+    required_asset_types: ["homepage_screenshot", "product_ui", "brand_asset", "screen_recording"]
+  cta_visual_rules:
+    prefer_branded_card: true
+    allowed_asset_types: ["brand_asset", "branded_cta_card", "generated_comment_visual"]
+
+sop_gate_policy:
+  mode: "observe_only"
+  blocking_enabled: false
+  status_actions:
+    pass: "pass"
+    needs_review: "warn"
+    fail: "would_block"
+  hard_block_candidates:
+    - "product_first_hook"
+    - "product_before_tension"
+    - "generated_proof"
+    - "generated_product_ui"
+    - "wrong_brand_cta"
+    - "broll_visual_quality"
+  notes: "Current rollout is non-blocking; would_block means the output should be reviewed before hard gates are enabled."
+
+cta_library:
+  comment_keywords:
+    - { keyword: "CALL", use_when: "general live-call, meeting, sales, or blanking hook", promise: "live-call checklist" }
+    - { keyword: "INTERVIEW", use_when: "recruiter, behavioral, or job-interview call hook", promise: "interview answer checklist" }
+    - { keyword: "MEETING", use_when: "meeting, performance review, presentation, or client-call hook", promise: "meeting response checklist" }
+    - { keyword: "NEGOTIATE", use_when: "salary, offer, pricing, or sales negotiation hook", promise: "negotiation response template" }
+  discount_codes:
+    - { code: "cluelypeter20", offer: "Cluely discount", use_when: "direct try-product CTA after live-call pressure" }
+  banned_ctas:
+    - "Comment DSA unless specifically an interview-coding bridge."
+    - "Any CTA promising guaranteed job, sale, raise, or promotion."
+
+qa_rules:
+  fail_if:
+    - "Hook opens with a direct Cluely pitch without direct-ad brief."
+    - "Product appears before live-call tension."
+    - "Script uses spyware, hack, leak, or surveillance framing."
+    - "CTA uses another brand's code or promise."
+  pass_if:
+    - "Hook is about a live pressure moment, resource, or communication problem."
+    - "Cluely appears late as the real-time answer/context layer."
+    - "CTA matches the call scenario."

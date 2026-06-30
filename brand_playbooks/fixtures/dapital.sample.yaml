@@ -1,0 +1,40 @@
+video_plan:
+  brand_id: "dapital"
+  target_user: "global_alpha_trader"
+  hook_type: "misconception"
+  script_mode: "soft_ad_short"
+  content_territory: "english_twitter_late"
+  script:
+    - { id: "l1", speaker: "Stewie", label: "hook", text: "English Twitter is usually late to the trade.", source_required: false }
+    - { id: "l2", speaker: "Peter", label: "reaction", text: "Wait, so I am buying the top because I only speak timeline?", source_required: false }
+    - { id: "l3", speaker: "Stewie", label: "proof", text: "The move can start in Seoul, Tokyo, or a token feed before your group chat wakes up.", source_required: false }
+    - { id: "l4", speaker: "Peter", label: "tension", text: "Bro, my strategy is reading a screenshot four hours late.", source_required: false }
+    - { id: "l5", speaker: "Stewie", label: "product_bridge", text: "Dapital is building a social-first trading feed where performance can rank the signal, not just the loudest account.", source_required: false }
+    - { id: "l6", speaker: "Peter", label: "cta", text: "Comment ALPHA and I will send the global-alpha watchlist.", source_required: false }
+    - { id: "l7", speaker: "Stewie", label: "guardrail", text: "And use your brain. This is not permission to ape into leverage.", source_required: false }
+  product_placement:
+    first_product_line_index: 5
+    total_lines: 7
+    first_product_timeline_pct: 71
+  broll_plan:
+    density: "strong_anchor_first"
+    slots:
+      - { line_id: "l1", slot_type: "hook_graphic", asset_intent: "generated_image", source_required: false, readable_text_allowed: false, generated_text_allowed: false, anchor_phrase: "English Twitter is late", reuse_reason: "none" }
+      - { line_id: "l3", slot_type: "proof_source", asset_intent: "source_screenshot", source_required: true, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Seoul, Tokyo, or a token feed", reuse_reason: "none" }
+      - { line_id: "l4", slot_type: "reaction_meme", asset_intent: "gif", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "four hours late", reuse_reason: "none" }
+      - { line_id: "l5", slot_type: "product_bridge", asset_intent: "homepage_screenshot", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Dapital", reuse_reason: "none" }
+      - { line_id: "l6", slot_type: "cta_card", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Comment ALPHA", reuse_reason: "none" }
+  acquisition_plan:
+    discovery_scope: "all_web"
+    default_auto_use: true
+    candidates:
+      - { slot_line_id: "l1", source_origin: "generated", rights_status: "generated", publish_risk: "low", brand_safety: "pass", required_metadata: ["decode_status", "preflight_status"] }
+      - { slot_line_id: "l3", source_origin: "public_web", rights_status: "public_candidate", publish_risk: "medium", brand_safety: "needs_review", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l5", source_origin: "official_site", rights_status: "approved_or_reviewed", publish_risk: "medium", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+  cta:
+    keyword: "ALPHA"
+    promise: "global-alpha watchlist"
+    offer_code: ""
+  qa:
+    status: "pass"
+    issues: []

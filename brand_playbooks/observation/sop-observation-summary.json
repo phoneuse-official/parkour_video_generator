@@ -1,0 +1,1981 @@
+{
+  "sample_count": 15,
+  "status_counts": {
+    "pass": 9,
+    "fail": 6
+  },
+  "gate_counts": {
+    "pass": 9,
+    "would_block": 6
+  },
+  "issue_counts": {
+    "generated_proof": 3,
+    "product_first_hook": 1,
+    "product_before_tension": 2,
+    "product_placement_window": 2,
+    "wrong_brand_cta": 1
+  },
+  "samples": [
+    {
+      "id": "ic_github_repo",
+      "brand_id": "interviewcoder",
+      "territory": "github_interview_repo",
+      "hook_type": "resource",
+      "expected_use": "clean",
+      "notes": "Resource-to-live-round bridge with real proof screenshots.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "DSA",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 2,
+              "sopSlotType": "reaction_meme",
+              "visualType": "reaction_meme",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "screenshot",
+              "sourceRequired": true,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "DSA",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "ic_live_freeze_discount",
+      "brand_id": "interviewcoder",
+      "territory": "leetcode_brain_freeze",
+      "hook_type": "pain",
+      "expected_use": "clean",
+      "notes": "Discount-code CTA should be accepted as a valid CTA token.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "INTERVIEWPETER20",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "misconception",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 2,
+              "sopSlotType": "reaction_meme",
+              "visualType": "reaction_meme",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 6,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "INTERVIEWPETER20",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "ic_system_design",
+      "brand_id": "interviewcoder",
+      "territory": "system_design_pressure",
+      "hook_type": "scenario",
+      "expected_use": "clean",
+      "notes": "System design pressure bridge with official/product asset late.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "SYSTEM",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "misconception",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "pressure_scenario",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "reaction_meme",
+              "visualType": "reaction_meme",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "SYSTEM",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "ic_generated_proof_probe",
+      "brand_id": "interviewcoder",
+      "territory": "hiring_market_shift",
+      "hook_type": "data",
+      "expected_use": "risk_probe",
+      "notes": "Intentional generated proof risk.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "broll",
+            "severity": "error",
+            "lineNumber": 3,
+            "message": "Proof/source slot uses generated visual."
+          }
+        ],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "INTERVIEW",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "fail",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "generated",
+              "sourceRequired": true,
+              "generatedProofRisk": true,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "broll L3: Proof/source slot uses generated visual.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "INTERVIEW",
+        "issueCount": 1,
+        "topIssues": [
+          "broll L3: Proof/source slot uses generated visual."
+        ],
+        "hardBlockCandidates": [
+          "generated_proof"
+        ]
+      }
+    },
+    {
+      "id": "ic_product_first_probe",
+      "brand_id": "interviewcoder",
+      "territory": "interview_red_flags",
+      "hook_type": "direct_ad_probe",
+      "expected_use": "risk_probe",
+      "notes": "Intentional product-first hook.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "script",
+            "severity": "error",
+            "lineNumber": 1,
+            "message": "Hook appears to be product-first."
+          },
+          {
+            "area": "script",
+            "severity": "error",
+            "lineNumber": 1,
+            "message": "Product appears before an inferred tension line."
+          },
+          {
+            "area": "script",
+            "severity": "warning",
+            "lineNumber": 1,
+            "message": "Product placement is 0%, outside 65-80%."
+          }
+        ],
+        "script": {
+          "status": "fail",
+          "productPlacementPct": 0,
+          "firstProductLineNumber": 1,
+          "ctaKeyword": "INTERVIEW",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "product_mechanism",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "script L1: Hook appears to be product-first.",
+        "productPlacementPct": 0,
+        "ctaKeyword": "INTERVIEW",
+        "issueCount": 3,
+        "topIssues": [
+          "script L1: Hook appears to be product-first.",
+          "script L1: Product appears before an inferred tension line."
+        ],
+        "hardBlockCandidates": [
+          "product_first_hook",
+          "product_before_tension"
+        ]
+      }
+    },
+    {
+      "id": "cluely_meeting_freeze",
+      "brand_id": "cluely",
+      "territory": "meeting_brain_freeze",
+      "hook_type": "pain",
+      "expected_use": "clean",
+      "notes": "Call pressure bridge with late product.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "MEETING",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "pressure_scenario",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 6,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "MEETING",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "cluely_recruiter_call",
+      "brand_id": "cluely",
+      "territory": "recruiter_screen_panic",
+      "hook_type": "scenario",
+      "expected_use": "clean",
+      "notes": "Recruiter call script with allowed INTERVIEW CTA.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "INTERVIEW",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "pressure_scenario",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "INTERVIEW",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "cluely_negotiation",
+      "brand_id": "cluely",
+      "territory": "salary_negotiation_call",
+      "hook_type": "scenario",
+      "expected_use": "clean",
+      "notes": "Negotiation call bridge with approved NEGOTIATE CTA.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "NEGOTIATE",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "NEGOTIATE",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "cluely_generated_proof_probe",
+      "brand_id": "cluely",
+      "territory": "meeting_productivity_stats",
+      "hook_type": "data",
+      "expected_use": "risk_probe",
+      "notes": "Intentional generated proof risk on a data claim.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "broll",
+            "severity": "error",
+            "lineNumber": 3,
+            "message": "Proof/source slot uses generated visual."
+          }
+        ],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "CALL",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "fail",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "generated",
+              "sourceRequired": true,
+              "generatedProofRisk": true,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "broll L3: Proof/source slot uses generated visual.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "CALL",
+        "issueCount": 1,
+        "topIssues": [
+          "broll L3: Proof/source slot uses generated visual."
+        ],
+        "hardBlockCandidates": [
+          "generated_proof"
+        ]
+      }
+    },
+    {
+      "id": "cluely_wrong_cta_probe",
+      "brand_id": "cluely",
+      "territory": "interview_call_pressure",
+      "hook_type": "scenario",
+      "expected_use": "risk_probe",
+      "notes": "Intentional wrong-brand CTA keyword.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "script",
+            "severity": "error",
+            "lineNumber": 8,
+            "message": "CTA keyword DSA is not in the brand playbook."
+          }
+        ],
+        "script": {
+          "status": "fail",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "DSA",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "script L8: CTA keyword DSA is not in the brand playbook.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "DSA",
+        "issueCount": 1,
+        "topIssues": [
+          "script L8: CTA keyword DSA is not in the brand playbook."
+        ],
+        "hardBlockCandidates": [
+          "wrong_brand_cta"
+        ]
+      }
+    },
+    {
+      "id": "levels_salary_band",
+      "brand_id": "levelsfyi",
+      "territory": "salary_band_reality",
+      "hook_type": "data",
+      "expected_use": "clean",
+      "notes": "Compensation proof with readable real salary page screenshot.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "SALARY",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 4,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "screenshot",
+              "sourceRequired": true,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "SALARY",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "levels_offer_lowball",
+      "brand_id": "levelsfyi",
+      "territory": "offer_lowball",
+      "hook_type": "pain",
+      "expected_use": "clean",
+      "notes": "Offer-review bridge with OFFER CTA.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "OFFER",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "OFFER",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "levels_leveling",
+      "brand_id": "levelsfyi",
+      "territory": "leveling_mismatch",
+      "hook_type": "misconception",
+      "expected_use": "clean",
+      "notes": "Leveling misconception bridge with LEVELS CTA.",
+      "report": {
+        "status": "pass",
+        "issues": [],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "LEVELS",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "screenshot",
+              "sourceRequired": true,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "pass",
+        "status": "pass",
+        "label": "SOP pass",
+        "reason": "No SOP issues.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "LEVELS",
+        "issueCount": 0,
+        "topIssues": [],
+        "hardBlockCandidates": []
+      }
+    },
+    {
+      "id": "levels_generated_chart_probe",
+      "brand_id": "levelsfyi",
+      "territory": "compensation_data",
+      "hook_type": "data",
+      "expected_use": "risk_probe",
+      "notes": "Intentional generated proof risk on salary chart.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "broll",
+            "severity": "error",
+            "lineNumber": 3,
+            "message": "Proof/source slot uses generated visual."
+          }
+        ],
+        "script": {
+          "status": "pass",
+          "productPlacementPct": 75,
+          "firstProductLineNumber": 7,
+          "ctaKeyword": "SALARY",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 2,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "proof",
+              "claimType": "sourced",
+              "sourceRequired": true
+            },
+            {
+              "lineNumber": 4,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "fail",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "screenshot",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 3,
+              "sopSlotType": "proof_source",
+              "visualType": "generated",
+              "sourceRequired": true,
+              "generatedProofRisk": true,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 5,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "broll L3: Proof/source slot uses generated visual.",
+        "productPlacementPct": 75,
+        "ctaKeyword": "SALARY",
+        "issueCount": 1,
+        "topIssues": [
+          "broll L3: Proof/source slot uses generated visual."
+        ],
+        "hardBlockCandidates": [
+          "generated_proof"
+        ]
+      }
+    },
+    {
+      "id": "levels_early_product_probe",
+      "brand_id": "levelsfyi",
+      "territory": "salary_negotiation",
+      "hook_type": "early_product_probe",
+      "expected_use": "risk_probe",
+      "notes": "Intentional early product placement before tension.",
+      "report": {
+        "status": "fail",
+        "issues": [
+          {
+            "area": "script",
+            "severity": "error",
+            "lineNumber": 2,
+            "message": "Product appears before an inferred tension line."
+          },
+          {
+            "area": "script",
+            "severity": "warning",
+            "lineNumber": 2,
+            "message": "Product placement is 13%, outside 65-80%."
+          }
+        ],
+        "script": {
+          "status": "fail",
+          "productPlacementPct": 13,
+          "firstProductLineNumber": 2,
+          "ctaKeyword": "NEGOTIATE",
+          "lines": [
+            {
+              "lineNumber": 1,
+              "label": "hook",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 2,
+              "label": "product_mechanism",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 3,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 4,
+              "label": "tension",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 5,
+              "label": "reaction",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 6,
+              "label": "value",
+              "claimType": "opinion",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 7,
+              "label": "product_bridge",
+              "claimType": "official",
+              "sourceRequired": false
+            },
+            {
+              "lineNumber": 8,
+              "label": "cta",
+              "claimType": "no_claim",
+              "sourceRequired": false
+            }
+          ]
+        },
+        "broll": {
+          "status": "pass",
+          "slots": [
+            {
+              "lineNumber": 1,
+              "sopSlotType": "hook_graphic",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 2,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 4,
+              "sopSlotType": "concept_visual",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 7,
+              "sopSlotType": "product_bridge",
+              "visualType": "company_visual",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            },
+            {
+              "lineNumber": 8,
+              "sopSlotType": "cta_card",
+              "visualType": "generated",
+              "sourceRequired": false,
+              "generatedProofRisk": false,
+              "productAssetRisk": false
+            }
+          ]
+        }
+      },
+      "gate": {
+        "mode": "observe_only",
+        "blockingEnabled": false,
+        "action": "would_block",
+        "status": "fail",
+        "label": "SOP would block",
+        "reason": "script L2: Product appears before an inferred tension line.",
+        "productPlacementPct": 13,
+        "ctaKeyword": "NEGOTIATE",
+        "issueCount": 2,
+        "topIssues": [
+          "script L2: Product appears before an inferred tension line.",
+          "script L2: Product placement is 13%, outside 65-80%."
+        ],
+        "hardBlockCandidates": [
+          "product_before_tension"
+        ]
+      }
+    }
+  ]
+}

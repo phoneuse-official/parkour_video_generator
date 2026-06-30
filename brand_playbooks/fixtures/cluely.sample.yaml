@@ -1,0 +1,39 @@
+video_plan:
+  brand_id: "cluely"
+  target_user: "job_candidate"
+  hook_type: "scenario"
+  script_mode: "soft_ad_short"
+  content_territory: "recruiter_call_panic"
+  script:
+    - { id: "l1", speaker: "Peter", label: "hook", text: "The recruiter call sounds easy until they ask why you left your last role.", source_required: false }
+    - { id: "l2", speaker: "Stewie", label: "reaction", text: "That is when your brain opens airplane mode.", source_required: false }
+    - { id: "l3", speaker: "Peter", label: "value", text: "I had the answer before the call. It vanished when they waited.", source_required: false }
+    - { id: "l4", speaker: "Stewie", label: "tension", text: "Preparation helps, but live pressure is where people start rambling.", source_required: false }
+    - { id: "l5", speaker: "Peter", label: "product_bridge", text: "So Cluely keeps context and response prompts visible while the call is happening?", source_required: false }
+    - { id: "l6", speaker: "Stewie", label: "cta", text: "Comment INTERVIEW and I will send the recruiter-call answer checklist.", source_required: false }
+  product_placement:
+    first_product_line_index: 5
+    total_lines: 6
+    first_product_timeline_pct: 67
+  broll_plan:
+    density: "strong_anchor_first"
+    slots:
+      - { line_id: "l1", slot_type: "hook_graphic", asset_intent: "source_video", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "recruiter call", reuse_reason: "none" }
+      - { line_id: "l2", slot_type: "reaction_meme", asset_intent: "gif", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "airplane mode", reuse_reason: "none" }
+      - { line_id: "l4", slot_type: "concept_visual", asset_intent: "generated_image", source_required: false, readable_text_allowed: false, generated_text_allowed: false, anchor_phrase: "live pressure", reuse_reason: "none" }
+      - { line_id: "l5", slot_type: "product_bridge", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Cluely", reuse_reason: "none" }
+      - { line_id: "l6", slot_type: "cta_card", asset_intent: "brand_asset", source_required: false, readable_text_allowed: true, generated_text_allowed: false, anchor_phrase: "Comment INTERVIEW", reuse_reason: "none" }
+  acquisition_plan:
+    discovery_scope: "all_web"
+    default_auto_use: true
+    candidates:
+      - { slot_line_id: "l1", source_origin: "social", rights_status: "public_candidate", publish_risk: "medium", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l2", source_origin: "public_web", rights_status: "public_candidate", publish_risk: "medium", brand_safety: "pass", required_metadata: ["source_url", "decode_status", "preflight_status"] }
+      - { slot_line_id: "l5", source_origin: "local", rights_status: "approved", publish_risk: "low", brand_safety: "pass", required_metadata: ["decode_status", "preflight_status"] }
+  cta:
+    keyword: "INTERVIEW"
+    promise: "recruiter-call answer checklist"
+    offer_code: ""
+  qa:
+    status: "pass"
+    issues: []

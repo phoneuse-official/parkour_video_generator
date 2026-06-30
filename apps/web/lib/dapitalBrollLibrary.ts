@@ -1,0 +1,549 @@
+import "server-only";
+
+import { access, copyFile, mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
+import type { BrollMediaType, PlannedSegment } from "@/lib/types";
+
+export type DapitalLibrarySlot =
+  | "hook_graphic"
+  | "proof_source"
+  | "concept_visual"
+  | "reaction_meme"
+  | "product_bridge"
+  | "cta_card";
+
+type DapitalLibraryClip = {
+  clipId: string;
+  localPath: string;
+  absolutePath: string;
+  sourceUrl?: string;
+  creatorHandle?: string;
+  summary?: string;
+  group?: string;
+  slotTypes: DapitalLibrarySlot[];
+  semanticTags: string[];
+  assetIntents: string[];
+  memeCategories: string[];
+  hookUseCases: string[];
+  notFor: string[];
+  hookEligible: boolean;
+  selectionPriority?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  sourceManifest: string;
+};
+
+export type DapitalLibraryCandidateSummary = {
+  clipId: string;
+  slot: DapitalLibrarySlot;
+  mediaType: BrollMediaType;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  score: number;
+  group?: string;
+  summary?: string;
+  semanticTags: string[];
+  assetIntents: string[];
+  memeCategories: string[];
+  hookUseCases: string[];
+  selectionPriority?: string;
+};
+
+type ResolvedDapitalBroll = {
+  url: string;
+  source: "manual";
+  mediaType: BrollMediaType;
+  sourceDurationSec?: number;
+  title: string;
+  query: string;
+  attributionUrl?: string;
+  attributionSource?: string;
+};
+
+const DAPITAL_BROLL_ROOT =
+  process.env.DAPITAL_BROLL_LIBRARY_ROOT?.trim() ||
+  "/Volumes/Mac SSD/ParkourForge/broll";
+
+const BLOCKED_DAPITAL_CLIP_IDS = new Set([
+  // Elon/trillionaire X clip is a research reference with celebrity/IP blockers;
+  // it is not Dapital-context production B-roll.
+  "dapital_clip_02e11a9a91b0",
+]);
+
+const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
+  hook_graphic: [
+    "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+    "manifests/dapital-user-provided-memes-v01.yaml",
+    "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+    "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+    "manifests/dapital-clean-hook-review-v04.yaml",
+  ],
+  proof_source: [
+    "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+    "manifests/dapital-real-market-context-v01.yaml",
+    "manifests/clips.yaml",
+  ],
+  concept_visual: [
+    "manifests/dapital-real-market-context-v01.yaml",
+    "manifests/dapital-user-provided-memes-v01.yaml",
+    "manifests/clips.yaml",
+  ],
+  reaction_meme: [
+    "manifests/dapital-user-provided-memes-v01.yaml",
+    "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+  ],
+  product_bridge: [
+    "manifests/dapital-official-drive-assets-v01.yaml",
+    "manifests/clips.yaml",
+  ],
+  cta_card: [
+    "manifests/dapital-official-drive-assets-v01.yaml",
+    "manifests/clips.yaml",
+  ],
+};
+
+let libraryCache: DapitalLibraryClip[] | null = null;
+
+function hashValue(input: string): string {
+  return createHash("sha1").update(input).digest("hex");
+}
+
+function cleanScalar(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim().replace(/^['"]|['"]$/g, "");
+  return trimmed || undefined;
+}
+
+function scalar(block: string, key: string): string | undefined {
+  return cleanScalar(new RegExp(`^\\s{2}${key}:\\s*(.+?)\\s*$`, "m").exec(block)?.[1]);
+}
+
+function numberScalar(block: string, key: string): number | undefined {
+  const raw = scalar(block, key);
+  const value = raw ? Number(raw) : NaN;
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function sequence(block: string, key: string): string[] {
+  const lines = block.split("\n");
+  const startIndex = lines.findIndex((line) => new RegExp(`^\\s{2}${key}:\\s*$`).test(line));
+  if (startIndex < 0) return [];
+  const values: string[] = [];
+  for (const line of lines.slice(startIndex + 1)) {
+    if (/^\s{2}[a-zA-Z0-9_]+:/.test(line) || /^-\s+clip_id:/.test(line)) {
+      break;
+    }
+    const value = cleanScalar(/^\s{2,}-\s*(.+?)\s*$/.exec(line)?.[1]);
+    if (value) {
+      values.push(value);
+    }
+  }
+  return values;
+}
+
+function splitClipBlocks(raw: string): string[] {
+  return raw
+    .split(/\n(?=-\s+clip_id:)/g)
+    .filter((block) => /^- clip_id:/m.test(block));
+}
+
+function mediaTypeFromPath(filePath: string): BrollMediaType {
+  if (/\.(mp4|mov|webm|m4v)$/i.test(filePath)) return "video";
+  if (/\.gif$/i.test(filePath)) return "gif";
+  return "image";
+}
+
+function hasProductionBlocker(block: string): boolean {
+  return /\bproduction_blockers\s*:/i.test(block) ||
+    /\bunknown_high_risk\b/i.test(block) ||
+    /\bcopyright_ip\b/i.test(block) ||
+    /\bunapproved_logo\b/i.test(block);
+}
+
+function isDapitalStrictSelfMadeClip(clip: Pick<
+  DapitalLibraryClip,
+  "clipId" | "localPath" | "sourceUrl" | "creatorHandle" | "summary" | "group" | "semanticTags" | "assetIntents" | "sourceManifest"
+>): boolean {
+  const descriptor = [
+    clip.clipId,
+    clip.localPath,
+    clip.sourceUrl ?? "",
+    clip.creatorHandle ?? "",
+    clip.summary ?? "",
+    clip.group ?? "",
+    clip.semanticTags.join(" "),
+    clip.assetIntents.join(" "),
+    clip.sourceManifest,
+  ].join(" ").toLowerCase();
+
+  return /\b(vgs|self[-_ ]?made|generic_explainer_card|vgs_self_made_card|parkourforge_generated|clean_market_context)\b/.test(descriptor) ||
+    /\bgenerated:\/\//.test(descriptor);
+}
+
+async function parseManifest(relativeManifestPath: string): Promise<DapitalLibraryClip[]> {
+  const manifestPath = path.join(DAPITAL_BROLL_ROOT, relativeManifestPath);
+  let raw: string;
+  try {
+    raw = await readFile(manifestPath, "utf8");
+  } catch {
+    return [];
+  }
+
+  const clips: DapitalLibraryClip[] = [];
+  for (const block of splitClipBlocks(raw)) {
+    const clipId = cleanScalar(/^- clip_id:\s*(.+?)\s*$/m.exec(block)?.[1]);
+    const localPath = scalar(block, "local_path");
+    const creatorHandle = scalar(block, "creator_handle");
+    const slotTypes = sequence(block, "slot_types").filter((slot): slot is DapitalLibrarySlot =>
+      slot === "hook_graphic" ||
+      slot === "proof_source" ||
+      slot === "concept_visual" ||
+      slot === "reaction_meme" ||
+      slot === "product_bridge" ||
+      slot === "cta_card",
+    );
+    const officialDapitalProduct =
+      creatorHandle?.toLowerCase() === "trydapital" &&
+      slotTypes.some((slot) => slot === "product_bridge" || slot === "cta_card");
+    if (
+      !clipId ||
+      BLOCKED_DAPITAL_CLIP_IDS.has(clipId) ||
+      (!officialDapitalProduct && hasProductionBlocker(block)) ||
+      !localPath ||
+      localPath.includes("..") ||
+      path.isAbsolute(localPath)
+    ) {
+      continue;
+    }
+    const absolutePath = path.join(DAPITAL_BROLL_ROOT, localPath);
+    if (path.basename(absolutePath).startsWith("._")) {
+      continue;
+    }
+    try {
+      await access(absolutePath);
+    } catch {
+      continue;
+    }
+
+    const clip = {
+      clipId,
+      localPath,
+      absolutePath,
+      sourceUrl: scalar(block, "source_url"),
+      creatorHandle,
+      summary: scalar(block, "summary"),
+      group: scalar(block, "group"),
+      slotTypes,
+      semanticTags: sequence(block, "semantic_tags"),
+      assetIntents: sequence(block, "asset_intents"),
+      memeCategories: sequence(block, "meme_categories"),
+      hookUseCases: sequence(block, "hook_use_cases"),
+      notFor: sequence(block, "not_for"),
+      hookEligible: /^  hook_eligible:\s*true\s*$/m.test(block),
+      selectionPriority: scalar(block, "selection_priority"),
+      width: numberScalar(block, "width"),
+      height: numberScalar(block, "height"),
+      durationSec: numberScalar(block, "duration_sec"),
+      sourceManifest: relativeManifestPath,
+    };
+    if (isDapitalStrictSelfMadeClip(clip)) {
+      continue;
+    }
+    clips.push(clip);
+  }
+  return clips;
+}
+
+async function loadLibrary(): Promise<DapitalLibraryClip[]> {
+  if (libraryCache) {
+    return libraryCache;
+  }
+  const allManifestPaths = Array.from(new Set(Object.values(MANIFESTS_BY_SLOT).flat()));
+  const manifests = await Promise.all(allManifestPaths.map(parseManifest));
+  libraryCache = manifests.flat();
+  return libraryCache;
+}
+
+function sourceText(segment: PlannedSegment): string {
+  return [
+    segment.text,
+    segment.brollPlan?.searchQuery ?? "",
+    segment.brollPlan?.reactionQuery ?? "",
+    segment.brollPlan?.visualReason ?? "",
+    segment.brollPlan?.generationPrompt ?? "",
+  ].join(" ").toLowerCase();
+}
+
+function desiredMemeCategories(segment: PlannedSegment): Set<string> {
+  const text = sourceText(segment);
+  const categories = new Set<string>();
+  const hasLanguageConfusion =
+    /\b(korean|chinese|vietnamese|telegram|language|translated|translate|speak|foreign)\b/i.test(text) ||
+    /\b(english.+translated|translated.+english|don't speak|do not speak)\b/i.test(text);
+  const hasRiskWarning = /\b(guaranteed|stops?|leverage|risk|lose|loss|warning|not financial advice|liquidat)\b/i.test(text);
+  const hasWinCue = /\b(bet|first|bump|bumps|from last to first|\bw\b|win|winning|print)\b/i.test(text);
+
+  if (/\b(cooked|dead|late|last|already|5x|timeline|exit liquidity|buying the top|missed|move done)\b/i.test(text) || (!hasLanguageConfusion && /\bover for me\b/i.test(text))) {
+    categories.add("panic_cooked");
+    categories.add("missed_move");
+  }
+  if (hasLanguageConfusion) {
+    categories.add("language_confusion");
+  }
+  if (/\b(tweet|people tweet|why|how|what|huh|make it make sense|explain|same signal)\b/i.test(text)) {
+    categories.add("confusion_disbelief");
+    categories.add("skeptical_question");
+  }
+  if (/\b(no cap|clean the sheets|nuts on|fun|showing up|ridiculous|absurd|bro what|ain't no way)\b/i.test(text)) {
+    categories.add("absurd_punchline");
+  }
+  if (hasWinCue) {
+    categories.add("confidence");
+    categories.add("bet_response");
+    categories.add("celebration");
+  }
+  if (hasRiskWarning) {
+    categories.add("risk_warning");
+  }
+  if (/\b(coin|buy|market|trade|trading|price|pump|signal|chart|alpha)\b/i.test(text)) {
+    categories.add("market_move");
+    categories.add("fomo");
+  }
+
+  if (categories.size === 0) {
+    categories.add("confusion_disbelief");
+  }
+  return categories;
+}
+
+function clipMemeCategories(clip: DapitalLibraryClip): Set<string> {
+  const categories = new Set(clip.memeCategories);
+  const searchable = [
+    clip.clipId,
+    clip.localPath,
+    clip.summary ?? "",
+    clip.group ?? "",
+    clip.semanticTags.join(" "),
+    clip.memeCategories.join(" "),
+    clip.hookUseCases.join(" "),
+  ].join(" ").toLowerCase();
+
+  if (/\b(cat-dance|dancing|happy|win|celebrat|confident|bet)\b/i.test(searchable)) {
+    categories.add("celebration");
+  }
+  if (/\b(broken|cooked|bad_news|phatearl|dead|panic|missed)\b/i.test(searchable)) {
+    categories.add("panic_cooked");
+  }
+  if (/\b(stewie|language|speak|korean|translated|skeptical|question)\b/i.test(searchable)) {
+    categories.add("language_confusion");
+  }
+  if (/\b(confus|disbelief|awkward|realization|peter-griffin|bh187)\b/i.test(searchable)) {
+    categories.add("confusion_disbelief");
+  }
+  if (/\b(twirl|chaos|punchline|guitar|absurd)\b/i.test(searchable)) {
+    categories.add("absurd_punchline");
+  }
+  if (/\b(risk|warning|leverage|stops?)\b/i.test(searchable)) {
+    categories.add("risk_warning");
+  }
+  if (/\b(stonk|stock|finance|coin|market|trading|fomo|price)\b/i.test(searchable)) {
+    categories.add("market_move");
+  }
+
+  return categories;
+}
+
+function memeCategoryScore(clip: DapitalLibraryClip, segment: PlannedSegment): number {
+  const desired = desiredMemeCategories(segment);
+  const actual = clipMemeCategories(clip);
+  const matches = Array.from(desired).filter((category) => actual.has(category));
+  const hasExplicitCategory = clip.memeCategories.length > 0 || clip.hookUseCases.length > 0;
+  let score = matches.length * 22;
+
+  if (hasExplicitCategory && matches.length === 0) {
+    score -= 28;
+  }
+  if (desired.has("language_confusion") && !actual.has("language_confusion")) {
+    score -= 14;
+  }
+  if (desired.has("risk_warning") && !actual.has("risk_warning")) {
+    score -= 16;
+  }
+  if (actual.has("celebration") && (desired.has("panic_cooked") || desired.has("language_confusion")) && !desired.has("celebration")) {
+    score -= 18;
+  }
+  if (actual.has("celebration") && desired.has("risk_warning") && !actual.has("risk_warning")) {
+    score -= 24;
+  }
+  if (actual.has("panic_cooked") && desired.has("celebration")) {
+    score -= 14;
+  }
+  if (actual.has("language_confusion") && desired.has("risk_warning")) {
+    score -= 12;
+  }
+
+  return score;
+}
+
+function scoreClip(clip: DapitalLibraryClip, slot: DapitalLibrarySlot, segment: PlannedSegment): number {
+  const text = sourceText(segment);
+  let score = 50;
+  if (new RegExp(`\\bdapital_clip_id:${clip.clipId}\\b`, "i").test(text)) score += 220;
+  if (new RegExp(`\\b${clip.clipId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)) score += 90;
+  if (clip.slotTypes.includes(slot)) score += 24;
+  if (slot === "hook_graphic" && clip.hookEligible) score += 24;
+  if (slot === "reaction_meme" && clip.hookEligible) score += 6;
+  if (slot === "hook_graphic" && clip.selectionPriority === "secondary_hook") score -= 10;
+  if ((slot === "product_bridge" || slot === "cta_card") && clip.creatorHandle?.toLowerCase() === "trydapital") score += 24;
+  if (slot === "cta_card" && clip.group === "official_drive_brand") score += 42;
+  if (slot === "cta_card" && clip.assetIntents.some((intent) => /cta_visual|brand_video|product_ui|app_screenshot/i.test(intent))) score += 28;
+  if (slot === "cta_card" && clip.semanticTags.some((tag) => /brand_loop|logo_overlay|trade_button|dapital_official|cta|product_ui/i.test(tag))) score += 24;
+  if (slot === "cta_card" && /\.(mp4|mov|webm)$/i.test(clip.localPath)) score += 16;
+  if (slot === "cta_card" && clip.width && clip.height && clip.width > clip.height) score += 14;
+  if (slot === "product_bridge" && /\.(mp4|mov|webm)$/i.test(clip.localPath)) score += 34;
+  if (slot === "product_bridge" && clip.group === "official_drive_product_workflow") score += 30;
+  if (slot === "product_bridge" && clip.assetIntents.some((intent) => /screen_recording|trading_dashboard|portfolio_view/i.test(intent))) score += 28;
+  if (slot === "product_bridge" && clip.semanticTags.some((tag) => /product_workflow|app_ui|main_account|holdings|perpetuals|watchlist/i.test(tag))) score += 16;
+  if (slot === "product_bridge" && clip.assetIntents.some((intent) => /app_screenshot/i.test(intent))) score -= 22;
+  if (slot === "product_bridge" && clip.semanticTags.some((tag) => /social_feed|market_discussion|trading_thesis/i.test(tag))) score -= 16;
+  if ((slot === "product_bridge" || slot === "cta_card") && clip.assetIntents.some((intent) => /product_ui|screen_recording/i.test(intent))) score += 18;
+  if (slot === "proof_source" && clip.semanticTags.some((tag) => /authority_speaker|official_source|x_source/i.test(tag))) score += 16;
+  if ((slot === "proof_source" || slot === "concept_visual") && clip.semanticTags.some((tag) => /stock_chart|stock_exchange|trading_screen|trading_chart|market_context|real_market_context|candlestick_chart/i.test(tag))) score += 16;
+  if (slot === "proof_source" && clip.semanticTags.some((tag) => /stock_chart|market_context|market_heatmap|order_flow|trading_monitor/i.test(tag))) score += 14;
+  if (clip.width && clip.height && clip.width > clip.height) score += slot === "product_bridge" ? 4 : 10;
+  if (slot === "reaction_meme" || slot === "hook_graphic") {
+    score += memeCategoryScore(clip, segment);
+  }
+
+  const searchable = [
+    clip.clipId,
+    clip.localPath,
+    clip.summary ?? "",
+    clip.group ?? "",
+    clip.creatorHandle ?? "",
+    clip.semanticTags.join(" "),
+    clip.assetIntents.join(" "),
+    clip.memeCategories.join(" "),
+    clip.hookUseCases.join(" "),
+  ].join(" ").toLowerCase();
+  const keywords = text
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 4 && !["dapital", "trade", "trading", "market"].includes(word));
+  score += Array.from(new Set(keywords)).filter((word) => searchable.includes(word)).length * 6;
+  if (/\b(feed|copy|watchlist|creator|revenue|rank|performance|private)\b/i.test(`${text} ${searchable}`)) {
+    score += 8;
+  }
+  return score;
+}
+
+export async function listDapitalLibraryCandidatesForSlot(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+  limit?: number;
+}): Promise<DapitalLibraryCandidateSummary[]> {
+  const library = await loadLibrary();
+  const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
+  return library
+    .filter((clip) => manifestPaths.includes(clip.sourceManifest))
+    .filter((clip) => isEligibleForSlot(clip, params.slot))
+    .map((clip) => ({
+      clip,
+      score: scoreClip(clip, params.slot, params.segment),
+    }))
+    .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId))
+    .slice(0, Math.max(1, Math.min(20, params.limit ?? 8)))
+    .map(({ clip, score }) => ({
+      clipId: clip.clipId,
+      slot: params.slot,
+      mediaType: mediaTypeFromPath(clip.localPath),
+      width: clip.width,
+      height: clip.height,
+      durationSec: clip.durationSec,
+      score,
+      group: clip.group,
+      summary: clip.summary,
+      semanticTags: clip.semanticTags,
+      assetIntents: clip.assetIntents,
+      memeCategories: clip.memeCategories,
+      hookUseCases: clip.hookUseCases,
+      selectionPriority: clip.selectionPriority,
+    }));
+}
+
+function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): boolean {
+  if (isDapitalStrictSelfMadeClip(clip)) {
+    return false;
+  }
+  if (!clip.slotTypes.includes(slot)) {
+    return false;
+  }
+  if (clip.notFor.includes(slot)) {
+    return false;
+  }
+  if (slot === "hook_graphic") {
+    return clip.hookEligible;
+  }
+  if (slot === "product_bridge" || slot === "cta_card") {
+    return clip.creatorHandle?.toLowerCase() === "trydapital" ||
+      clip.assetIntents.some((intent) => /product_ui|screen_recording/i.test(intent));
+  }
+  return true;
+}
+
+async function cacheClip(clip: DapitalLibraryClip): Promise<{ url: string; mediaType: BrollMediaType }> {
+  const extension = path.extname(clip.absolutePath).toLowerCase() || ".mp4";
+  const filename = `dapital-${clip.clipId}-${hashValue(clip.absolutePath).slice(0, 10)}${extension}`;
+  const targetPath = path.join(GENERATED_BROLL_DIR, filename);
+  await mkdir(GENERATED_BROLL_DIR, { recursive: true });
+  try {
+    await access(targetPath);
+  } catch {
+    await copyFile(clip.absolutePath, targetPath);
+  }
+  return {
+    url: generatedAssetUrl("broll", filename),
+    mediaType: mediaTypeFromPath(filename),
+  };
+}
+
+export async function resolveDapitalLibraryBroll(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+  usedBrollUrls?: Set<string>;
+}): Promise<ResolvedDapitalBroll | null> {
+  const library = await loadLibrary();
+  const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
+  const candidates = library
+    .filter((clip) => manifestPaths.includes(clip.sourceManifest))
+    .filter((clip) => isEligibleForSlot(clip, params.slot))
+    .map((clip) => ({ clip, score: scoreClip(clip, params.slot, params.segment) }))
+    .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId));
+
+  for (const { clip } of candidates) {
+    const cached = await cacheClip(clip);
+    if (params.usedBrollUrls?.has(cached.url)) {
+      continue;
+    }
+    return {
+      ...cached,
+      source: "manual",
+      sourceDurationSec: clip.durationSec,
+      title: `${clip.clipId} (${params.slot})`,
+      query: [
+        "dapital-approved-library",
+        params.slot,
+        clip.hookEligible ? "hook_eligible" : "",
+        clip.selectionPriority ?? "",
+        clip.summary ?? "",
+      ].filter(Boolean).join(" | "),
+      attributionUrl: clip.sourceUrl,
+      attributionSource: clip.creatorHandle,
+    };
+  }
+  return null;
+}

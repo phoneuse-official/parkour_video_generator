@@ -19,17 +19,19 @@ Each brand playbook defines what those rules mean for one product.
 | File | Status | Purpose |
 | --- | --- | --- |
 | `_template.md` | Created | Canonical structure for every brand playbook. |
-| `interviewcoder.md` | Planned | Coding interview, DSA, system design, live interview pressure, interview-resource hooks. |
-| `cluely.md` | Planned | Live calls, meetings, interviews, negotiation, blanking under pressure. |
-| `levelsfyi.md` | Planned | Salary transparency, compensation comparison, leveling, offer negotiation, pay data hooks. |
+| `interviewcoder.md` | Created | Coding interview, DSA, system design, live interview pressure, interview-resource hooks. |
+| `cluely.md` | Created | Live calls, meetings, interviews, negotiation, blanking under pressure. |
+| `levelsfyi.md` | Created | Salary transparency, compensation comparison, leveling, offer negotiation, pay data hooks. |
+| `dapital.md` | Created | Language arbitrage, global alpha, social trading feed, creator monetization, private-market curiosity. |
 
 ## First-Pass Authoring Order
 
 1. InterviewCoder
 2. Cluely
 3. Levels.fyi
+4. Dapital
 
-This order follows the current code maturity in `apps/web/config/brand.ts` and the research findings from InterviewPeter.
+This order follows the current code maturity in `apps/web/config/brand.ts`, the research findings from InterviewPeter, and the current client-brand expansion queue.
 
 ## Required Depth Per Brand
 
@@ -45,20 +47,22 @@ Each brand playbook should include:
 
 ## Future Machine Files
 
-After the markdown playbooks are reviewed, convert them to one of:
+Initial YAML drafts now exist at:
 
 ```text
 brand_playbooks/interviewcoder.yaml
 brand_playbooks/cluely.yaml
 brand_playbooks/levelsfyi.yaml
+brand_playbooks/dapital.yaml
 ```
 
-or:
+JSON can be added later if the pipeline prefers it:
 
 ```text
 brand_playbooks/interviewcoder.json
 brand_playbooks/cluely.json
 brand_playbooks/levelsfyi.json
+brand_playbooks/dapital.json
 ```
 
 The machine format should preserve the same field names used in the markdown template:
@@ -72,6 +76,12 @@ The machine format should preserve the same field names used in the markdown tem
 - `visual_references`
 - `cta_library`
 - `qa_rules`
+
+Validate the machine playbooks and fixtures with:
+
+```bash
+pnpm validate:playbooks
+```
 
 ## Pipeline Integration Plan
 

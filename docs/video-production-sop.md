@@ -2,6 +2,23 @@
 
 Version: `0.1`
 
+Role: creative strategy source of truth.
+
+This document defines the cross-brand creative rules for product-soft-ad short videos: content first, proof/context, tension, late product bridge, and topic-matched CTA. It is not the full pipeline execution manual.
+
+Execution-level SOPs live in:
+
+- `docs/sops/script-writing-sop.md`
+- `docs/sops/broll-planning-and-acquisition-sop.md`
+- `docs/sops/pipeline-execution-sop.md`
+
+Brand-specific machine rules live in:
+
+- `brand_playbooks/interviewcoder.yaml`
+- `brand_playbooks/cluely.yaml`
+- `brand_playbooks/levelsfyi.yaml`
+- `brand_playbooks/dapital.yaml`
+
 Source study:
 
 - `/Volumes/Mac SSD/ParkourForge/research/interviewpeter-instagram/analysis/interviewpeter-10k-soft-ad-sop-extraction.md`
@@ -58,12 +75,20 @@ video_plan:
   broll_slots:
     - line_id: string
       slot_type: hook_graphic | proof_source | concept_visual | reaction_meme | product_bridge | cta_card | none
-      asset_intent: source_screenshot | brand_asset | generated_image | search_image | gif | local_asset | none
+      asset_intent: source_screenshot | source_video | screen_recording | social_video | brand_asset | product_ui | generated_image | search_image | gif | local_asset | none
       source_required: boolean
+      readable_text_allowed: boolean
+      generated_text_allowed: false
       anchor_phrase: string
       search_query: string
+      source_url: string
       generation_prompt: string
       visual_reason: string
+      risk_metadata:
+        source_origin: official | public_web | social | generated | local | unknown
+        publish_risk: low | medium | high | unknown
+        rights_status: approved | public_candidate | generated | unknown
+        brand_safety: pass | needs_review | fail
   cta:
     keyword: string
     promise: string
@@ -113,7 +138,7 @@ Preferred proof assets, in order:
 1. Real source screenshot.
 2. Official website, app page, repo, article, public report, job post, or salary data screenshot.
 3. User workflow screenshot or UI reference.
-4. High-quality proof-style generated graphic when no real screenshot exists.
+4. Source-enhanced AI hook graphic for hook slots when grounded in a real source.
 5. Concept visual only when the line is not making a factual claim.
 
 Proof requirements:
@@ -335,7 +360,7 @@ Proof priority:
 1. Real screenshot or source image.
 2. Official website, repo, article, report, job post, or public data screenshot.
 3. Product page or workflow screenshot when the line mentions a tool.
-4. High-quality AI proof-style graphic with no fake readable text.
+4. Source-enhanced AI hook graphic only for hook/concept slots, not as factual proof.
 5. Concept image only when no factual proof is needed.
 
 Proof visuals cannot be used to imply facts not in the script or source.
@@ -373,11 +398,13 @@ Product B-roll must come from approved brand references:
 Hard bans:
 
 - Invented product UI.
+- Generated product concept visual on a product bridge line.
 - Fake pricing page.
 - Fake login page.
 - Fake checkout screen.
 - Fake sponsor scandal.
 - Hacker hoodie visual unless explicitly approved by brand.
+- Keeping a generated product fallback next to an approved brand/homepage/product visual.
 - Company HQ image unless sourced and contextually relevant.
 
 ### 5.7 AI Graphic Generation
@@ -508,7 +535,7 @@ Fail if:
 
 - B-roll slot types are missing for planned visual lines.
 - Factual claim uses meme/generated image as proof.
-- Product slot uses fake UI/logo/pricing/page.
+- Product slot uses fake UI/logo/pricing/page or retains a generated product visual after a safe product bridge has been injected.
 - Meme slots dominate the video.
 - Asset cannot decode or fails render preflight.
 - Directed B-roll cut cannot render.

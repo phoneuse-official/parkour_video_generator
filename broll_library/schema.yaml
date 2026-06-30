@@ -1,0 +1,211 @@
+version: "0.1"
+
+library:
+  required_top_level_fields:
+    - version
+    - library_id
+    - root_path
+    - directories
+    - platforms
+    - slot_types
+    - asset_intents
+    - default_policy
+    - manifests
+  required_directories:
+    - source_videos
+    - clips
+    - manifests
+    - indexes
+    - contact_sheets
+    - transcripts
+    - reports
+    - quarantine
+    - tmp
+  required_manifests:
+    - sources
+    - clips
+    - extraction_runs
+    - timeline_analyses
+
+platforms:
+  - youtube
+  - instagram
+  - tiktok
+  - x
+  - web
+  - local
+
+slot_types:
+  - hook_graphic
+  - proof_source
+  - concept_visual
+  - reaction_meme
+  - product_bridge
+  - cta_card
+
+asset_intents:
+  - gameplay
+  - source_screenshot
+  - source_video
+  - screen_recording
+  - social_video
+  - reaction_clip
+  - meme_clip
+  - app_ui
+  - product_ui
+  - product_homepage
+  - social_feed
+  - comment_section
+  - creator_reaction
+  - money_pnl
+  - trading_dashboard
+  - chart
+  - generated_image
+
+source_video:
+  required_fields:
+    - source_id
+    - platform
+    - source_url
+    - creator_handle
+    - local_path
+    - downloaded_at
+    - metadata
+    - rights
+    - qa
+  required_metadata_fields:
+    - title
+    - duration_sec
+    - width
+    - height
+    - fps
+    - view_count
+  required_rights_fields:
+    - rights_status
+    - publish_risk
+    - allowed_use
+  required_qa_fields:
+    - decode_ok
+    - vertical_safe
+    - has_platform_watermark
+    - brand_safety
+
+clip:
+  required_fields:
+    - clip_id
+    - source_id
+    - source_platform
+    - source_url
+    - creator_handle
+    - local_path
+    - start_sec
+    - end_sec
+    - duration_sec
+    - slot_types
+    - asset_intents
+    - semantic_tags
+    - quality
+    - rights
+    - qa
+  required_quality_fields:
+    - decode_ok
+    - width
+    - height
+    - fps
+    - motion_score
+    - text_readability
+    - crop_safe_vertical
+    - watermark_detected
+  required_rights_fields:
+    - rights_status
+    - publish_risk
+    - allowed_use
+    - provenance
+  required_qa_fields:
+    - status
+    - issues
+
+timeline_analysis:
+  required_fields:
+    - analysis_id
+    - source_id
+    - source_video_path
+    - created_at
+    - provider
+    - model
+    - input_mode
+    - output_path
+    - segments
+    - qa
+  input_modes:
+    - contact_sheet
+    - frame_grid
+    - sampled_frames
+    - video_chunk
+  required_segment_fields:
+    - start_sec
+    - end_sec
+    - visual_summary
+    - slot_candidates
+    - asset_intents
+    - semantic_tags
+    - text_readability
+    - publish_risk
+    - slot_confidence
+    - timestamp_confidence
+    - candidate_quality
+    - usable_for_research
+    - usable_for_production_candidate
+    - production_blockers
+    - qa_flags
+    - reason
+  required_qa_fields:
+    - status
+    - issues
+    - parse_ok
+    - model_available
+  optional_segment_fields_v03:
+    - promotion_status
+    - promotion_reasons
+  promotion_statuses:
+    - research_reference
+    - production_candidate
+    - approved_production
+  required_promotion_fields_v03:
+    - production_candidate_segments
+    - approved_production_segments
+    - research_reference_segments
+    - gate_version
+    - gate
+  timing_stage_fields_v03:
+    - ffprobe
+    - frame_extraction
+    - contact_sheet_generation
+    - model_call
+    - json_parse
+    - output_write
+  retry_event_fields_v03:
+    - stage
+    - attempt
+    - action
+
+policy:
+  proof_source:
+    generated_allowed: false
+    readable_text_allowed: true
+    requires_real_source: true
+  product_bridge:
+    generated_allowed: false
+    requires_approved_brand_reference: true
+  cta_card:
+    generated_allowed: true
+    generated_text_allowed: true
+  reaction_meme:
+    requires_reaction_context: true
+  production_use:
+    max_publish_risk_for_auto_attach: medium
+    blocked_qa_statuses:
+      - fail
+    blocked_rights_statuses:
+      - forbidden
+      - unknown_high_risk

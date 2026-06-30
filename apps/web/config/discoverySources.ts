@@ -24,6 +24,16 @@ const DEFAULT_X_HANDLES: Record<CompanyId, string[]> = {
     "FAANGPath",
     "LayoffsTracker",
   ],
+  dapital: [
+    "trydapital",
+    "Dapital",
+    "YZiLabs",
+    "binance",
+    "solana",
+    "base",
+    "RobinhoodApp",
+    "public",
+  ],
   luel: [
     "luel_ai",
     "LuelAI",
@@ -71,6 +81,9 @@ const DEFAULT_LINKEDIN_TARGET_URLS: Record<CompanyId, string[]> = {
     "https://www.linkedin.com/company/levels-fyi",
     "https://www.linkedin.com/company/teamblind",
     "https://www.linkedin.com/company/leetcode",
+  ],
+  dapital: [
+    "https://www.linkedin.com/company/meatspace-industries",
   ],
   luel: [
     "https://www.linkedin.com/company/luel-ai",
@@ -153,6 +166,17 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "jobs",
         "careerguidance",
       ],
+      dapital: [
+        "CryptoCurrency",
+        "solana",
+        "ethfinance",
+        "stocks",
+        "wallstreetbets",
+        "trading",
+        "algotrading",
+        "defi",
+        "binance",
+      ],
       luel: [
         "artificial",
         "MachineLearning",
@@ -198,6 +222,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       levelsfyi: mergeTargets(
         DEFAULT_X_HANDLES.levelsfyi,
         process.env.DISCOVERY_X_HANDLES_LEVELSFYI,
+      ),
+      dapital: mergeTargets(
+        DEFAULT_X_HANDLES.dapital,
+        process.env.DISCOVERY_X_HANDLES_DAPITAL,
       ),
       luel: mergeTargets(
         DEFAULT_X_HANDLES.luel,
@@ -253,6 +281,18 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "FAANG compensation",
         "underleveled offer",
       ],
+      dapital: [
+        "Dapital",
+        "trydapital",
+        "social-first neobrokerage",
+        "copy trading feed",
+        "crypto social trading",
+        "language arbitrage trading",
+        "global alpha crypto",
+        "performance ranked traders",
+        "creator trading fees",
+        "private market access SpaceX Neuralink Anduril",
+      ],
       luel: [
         "AI training data marketplace",
         "rights cleared AI training data",
@@ -292,6 +332,10 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
       levelsfyi: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.levelsfyi,
         process.env.DISCOVERY_LINKEDIN_HANDLES_LEVELSFYI,
+      ),
+      dapital: mergeTargets(
+        DEFAULT_LINKEDIN_TARGET_URLS.dapital,
+        process.env.DISCOVERY_LINKEDIN_HANDLES_DAPITAL,
       ),
       luel: mergeTargets(
         DEFAULT_LINKEDIN_TARGET_URLS.luel,
@@ -342,6 +386,17 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "tech offer negotiation salary equity bonus levels",
         "underleveled software engineer offer compensation",
       ],
+      dapital: [
+        "Dapital dapital.xyz social-first neobrokerage",
+        "Dapital trydapital invite beta trading app",
+        "Dapital YZi Labs EASY Residency",
+        "crypto social trading app performance ranked traders",
+        "copy trading feed crypto stocks app",
+        "language arbitrage trading global alpha",
+        "creator trading fee revenue social trading",
+        "private market access SpaceX Neuralink Anduril trading app",
+        "Solana native social trading feed",
+      ],
       luel: [
         "AI training data marketplace 2026 report",
         "rights cleared AI training data licensing 2026",
@@ -386,6 +441,12 @@ export const DISCOVERY_CONFIG: DiscoveryConfig = {
         "parkour gameplay",
       ],
       levelsfyi: [
+        "minecraft parkour",
+        "minecraft parkour gameplay",
+        "viral minecraft parkour",
+        "parkour gameplay",
+      ],
+      dapital: [
         "minecraft parkour",
         "minecraft parkour gameplay",
         "viral minecraft parkour",
