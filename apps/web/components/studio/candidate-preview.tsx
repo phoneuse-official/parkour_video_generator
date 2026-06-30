@@ -101,6 +101,7 @@ export function CandidatePreview({
         data-preview-size={size}
         className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={previewUrl}
           alt=""

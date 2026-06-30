@@ -24,6 +24,14 @@ class FakeResponse(io.BytesIO):
 
 
 class WorkerBackgroundTests(unittest.TestCase):
+    @staticmethod
+    def _mock_mosaic_video_durations(pipeline, duration: float = 180.0):
+        return mock.patch.multiple(
+            pipeline,
+            _safe_video_duration=mock.Mock(return_value=duration),
+            _opencv_readable_video_duration=mock.Mock(return_value=duration),
+        )
+
     def test_supabase_catalog_matches_frontend_backgrounds(self) -> None:
         objects = backgrounds.static_supabase_background_objects()
 
@@ -236,7 +244,9 @@ class WorkerBackgroundTests(unittest.TestCase):
                 pipeline,
                 "ensure_minecraft_background_candidate",
                 side_effect=lambda candidate: Path(str(candidate["path"])),
-            ), mock.patch.object(pipeline, "run_process", side_effect=fake_run_process) as run_process:
+            ), mock.patch.object(
+                pipeline, "run_process", side_effect=fake_run_process
+            ) as run_process, self._mock_mosaic_video_durations(pipeline):
                 mosaic = pipeline._build_background_mosaic(
                     job_id="job_1",
                     work_dir=root / "work",
@@ -281,7 +291,9 @@ class WorkerBackgroundTests(unittest.TestCase):
                 pipeline,
                 "ensure_minecraft_background_candidate",
                 side_effect=lambda candidate: Path(str(candidate["path"])),
-            ), mock.patch.object(pipeline, "run_process", side_effect=fake_run_process):
+            ), mock.patch.object(
+                pipeline, "run_process", side_effect=fake_run_process
+            ), self._mock_mosaic_video_durations(pipeline):
                 for variant_index in (1, 2, 3):
                     job_id = f"job_v{variant_index}"
                     mosaic = pipeline._build_background_mosaic(
@@ -335,7 +347,9 @@ class WorkerBackgroundTests(unittest.TestCase):
                 pipeline,
                 "ensure_minecraft_background_candidate",
                 side_effect=lambda candidate: Path(str(candidate["path"])),
-            ), mock.patch.object(pipeline, "run_process", side_effect=fake_run_process):
+            ), mock.patch.object(
+                pipeline, "run_process", side_effect=fake_run_process
+            ), self._mock_mosaic_video_durations(pipeline):
                 for variant_index in (1, 2, 3):
                     job_id = f"job_v{variant_index}"
                     pipeline._build_background_mosaic(
@@ -390,7 +404,9 @@ class WorkerBackgroundTests(unittest.TestCase):
                 pipeline,
                 "ensure_minecraft_background_candidate",
                 side_effect=lambda candidate: Path(str(candidate["path"])),
-            ), mock.patch.object(pipeline, "run_process", side_effect=fake_run_process):
+            ), mock.patch.object(
+                pipeline, "run_process", side_effect=fake_run_process
+            ), self._mock_mosaic_video_durations(pipeline):
                 pipeline._build_background_mosaic(
                     job_id="job_v2",
                     work_dir=root / "work_2",
@@ -435,7 +451,9 @@ class WorkerBackgroundTests(unittest.TestCase):
                 pipeline,
                 "ensure_minecraft_background_candidate",
                 side_effect=lambda candidate: Path(str(candidate["path"])),
-            ), mock.patch.object(pipeline, "run_process", side_effect=fake_run_process) as run_process:
+            ), mock.patch.object(
+                pipeline, "run_process", side_effect=fake_run_process
+            ) as run_process, self._mock_mosaic_video_durations(pipeline):
                 mosaic = pipeline._build_background_mosaic(
                     job_id="job_1",
                     work_dir=work_dir,
