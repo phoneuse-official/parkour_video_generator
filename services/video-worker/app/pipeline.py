@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -2269,8 +2269,8 @@ def requeue_inactive_processing_jobs_without_processes(
     stale_after_sec: float = NO_ACTIVE_PROCESS_REQUEUE_AFTER_SEC,
 ) -> int:
     cutoff = (
-        datetime.utcnow() - timedelta(seconds=max(60.0, stale_after_sec))
-    ).isoformat(timespec="seconds") + "Z"
+        datetime.now(timezone.utc) - timedelta(seconds=max(60.0, stale_after_sec))
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
     with PROCESS_LOCK:
         local_active_job_ids = set(ACTIVE_JOBS)
 
@@ -3633,7 +3633,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
             "original": str(original_path),
             "segments": segments,
             "issues_found": len(all_audit_issues),
-            "timestamp": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         }
         with open(FIX_ANNOTATIONS_FILE, "a", encoding="utf-8") as f:
             f.write(json.dumps(annotation, ensure_ascii=False) + "\n")

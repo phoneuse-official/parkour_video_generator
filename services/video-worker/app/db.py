@@ -5,7 +5,7 @@ import os
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
@@ -26,7 +26,7 @@ def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> in
 
 
 def now_iso() -> str:
-    return datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def now_label() -> str:
@@ -370,7 +370,9 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
 
 
 def requeue_processing_jobs(stale_after_minutes: int = 60) -> int:
-    cutoff = (datetime.utcnow() - timedelta(minutes=max(1, stale_after_minutes))).isoformat(timespec="seconds") + "Z"
+    cutoff = (
+        datetime.now(timezone.utc) - timedelta(minutes=max(1, stale_after_minutes))
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
     with connect() as conn:
         result = conn.execute(
             """
