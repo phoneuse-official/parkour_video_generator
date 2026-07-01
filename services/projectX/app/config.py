@@ -139,6 +139,26 @@ CHARACTERS = [
         "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_kled_white_transparent.png"),
         "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
     },
+    {
+        "id": "peter_cluely",
+        "name": "Cluely Peter",
+        "slot": "right",
+        "voice_id": "b1d36a18f8d84bd59dead30474cbe3d7",
+        "role": "authority",
+        "description": "Peter in the blue Cluely shirt.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_cluely_blue.png"),
+        "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
+    },
+    {
+        "id": "peter_dapital",
+        "name": "Dapital Peter",
+        "slot": "right",
+        "voice_id": "b1d36a18f8d84bd59dead30474cbe3d7",
+        "role": "authority",
+        "description": "Peter in the black Dapital outfit.",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_dapital_black.png"),
+        "template_path": str(PIPELINE_ROOT / "character_refs" / "peter_ref_v3.png"),
+    },
 ]
 
 VOICE_PROFILES = [

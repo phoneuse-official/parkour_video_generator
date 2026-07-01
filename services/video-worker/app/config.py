@@ -178,6 +178,20 @@ CHARACTER_OPTIONS = [
         "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_kled_white_transparent.png"),
         "description": "White KLED shirt Peter for the right track.",
     },
+    {
+        "id": "peter_cluely",
+        "name": "Cluely Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_cluely_blue.png"),
+        "description": "Blue Cluely shirt Peter for the right track.",
+    },
+    {
+        "id": "peter_dapital",
+        "name": "Dapital Peter",
+        "slot": "right",
+        "asset_path": str(PIPELINE_ROOT / "character_assets" / "peter_dapital_black.png"),
+        "description": "Black Dapital outfit Peter for the right track.",
+    },
 ]
 
 SUBTITLE_TEMPLATES = [

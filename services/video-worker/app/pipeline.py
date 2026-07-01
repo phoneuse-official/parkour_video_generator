@@ -647,10 +647,42 @@ def _ensure_background_video(
 ) -> Path:
     candidate = Path(str(background_path))
     required_duration = max(3.0, float(background_start_sec or 0.0) + max(0.0, float(target_duration_sec or 0.0)) + 0.25)
-    if _safe_video_duration(candidate) >= required_duration:
+    candidate_duration = _safe_video_duration(candidate)
+    if candidate_duration >= required_duration:
         return candidate
 
     work_dir.mkdir(parents=True, exist_ok=True)
+    if candidate_duration > 0.25 and candidate.exists() and candidate.is_file():
+        stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", candidate.stem)[:80] or "background"
+        extended_path = work_dir / f"{stem}_extended_background.mp4"
+        if _safe_video_duration(extended_path) >= required_duration - 0.25:
+            return extended_path
+        run_process(
+            [
+                "ffmpeg",
+                "-y",
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(candidate),
+                "-t",
+                f"{required_duration:.3f}",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(extended_path),
+            ],
+            on_heartbeat=lambda: None,
+        )
+        if _safe_video_duration(extended_path) >= required_duration - 0.25:
+            return extended_path
+
     fallback_path = work_dir / "generated_fallback_background.mp4"
     required_duration = max(required_duration + 9.75, 3.0)
     if _safe_video_duration(fallback_path) >= required_duration - 0.25:
@@ -2418,7 +2450,7 @@ def _mosaic_chunk_duration(seed: int) -> float:
     return minimum + unit * (maximum - minimum)
 
 
-BACKGROUND_MOSAIC_SELECTION_STRATEGY = "parent-sequential-v4-fast-local"
+BACKGROUND_MOSAIC_SELECTION_STRATEGY = "parent-sequential-v5-duration-checked"
 
 
 def _mosaic_segment_duration(
@@ -2675,6 +2707,7 @@ def _build_background_mosaic(
         output_path.exists()
         and output_path.stat().st_size > 1024 * 1024
         and _background_mosaic_cache_matches(recipe_path, selection_seed)
+        and _safe_video_duration(output_path) >= float(target_duration_sec or 0.0) - 0.25
     ):
         return output_path, _background_seed(seed_key, "mosaic"), 0.0
 
@@ -2685,7 +2718,7 @@ def _build_background_mosaic(
             pass
 
     target = max(8.0, float(target_duration_sec) + 1.0)
-    max_segments = _env_int("BACKGROUND_MOSAIC_MAX_SEGMENTS", 14, minimum=1, maximum=40)
+    max_segments = _env_int("BACKGROUND_MOSAIC_MAX_SEGMENTS", 24, minimum=1, maximum=40)
     excluded_ids = {str(item) for item in (excluded_background_ids or set()) if str(item).strip()}
     pool_identities = {_background_identity(background) for background in backgrounds}
     excluded_ids &= pool_identities

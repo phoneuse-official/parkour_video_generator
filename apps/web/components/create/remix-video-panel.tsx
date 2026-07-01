@@ -46,7 +46,7 @@ type RemixPreflightResult = Awaited<ReturnType<typeof videoWorkerApi.preflightRe
 const JOB_STATUSES: JobStatus[] = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"];
 const PROJECT_MODES: ProjectMode[] = ["growth", "ad"];
 const SCRIPT_INPUT_MODES: ScriptInputMode[] = ["topic", "script", "reference", "remix"];
-const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|levels|kled/i;
+const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|levels|kled|cluely|dapital/i;
 
 function isRecord(value: unknown): value is ApiRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -131,12 +131,14 @@ function normalizeSourceVideo(raw: unknown): SourceVideo {
 function normalizeCharacters(raw: unknown[]): Character[] {
   return raw.map((item) => {
     const character = asRecord(item);
+    const id = stringValue(character.id);
+    const previewUrl = buildBrowserVideoWorkerMediaUrl(stringValue(field(character, "previewUrl", "preview_url")));
     return {
-      id: stringValue(character.id),
+      id,
       label: stringValue(character.label ?? character.name ?? character.id),
       slot: character.slot === "right" ? "right" : "left",
       assetPath: stringValue(field(character, "assetPath", "asset_path")),
-      previewUrl: buildBrowserVideoWorkerMediaUrl(stringValue(field(character, "previewUrl", "preview_url"))),
+      previewUrl: previewUrl ? `${previewUrl}${previewUrl.includes("?") ? "&" : "?"}character=${encodeURIComponent(id)}` : "",
       voiceId: stringValue(field(character, "voiceId", "voice_id")),
       description: stringValue(character.description),
       brandName: optionalString(field(character, "brandName", "brand_name")),
@@ -1099,7 +1101,7 @@ export function RemixVideoPanel() {
     [selectedJobs],
   );
   const selectedStartableJobIds = useMemo(
-    () => selectedJobs.filter((job) => job.status === "FAILED").map((job) => job.id),
+    () => selectedJobs.filter((job) => job.status === "FAILED" || job.status === "QUEUED").map((job) => job.id),
     [selectedJobs],
   );
   const selectedDeletableJobIds = useMemo(
@@ -1120,7 +1122,7 @@ export function RemixVideoPanel() {
     (selectedActiveJobIds.length === 0 ? "Select queued or processing Remix jobs before pausing." : null);
   const startSelectedDisabledReason =
     busyActionReason ??
-    (selectedStartableJobIds.length === 0 ? "Select failed Remix jobs before starting them again." : null);
+    (selectedStartableJobIds.length === 0 ? "Select failed or queued Remix jobs before starting them." : null);
   const deleteSelectedDisabledReason =
     busyActionReason ??
     (selectedDeleteCount === 0 ? "Select completed, failed, queued, or stopped Remix jobs before deleting." : null);
@@ -1467,7 +1469,8 @@ export function RemixVideoPanel() {
         toast.success(`Deleted ${deletedCount} job${deletedCount === 1 ? "" : "s"}.`);
       }
       if (skippedCount > 0) {
-        toast.error(`${skippedCount} processing job${skippedCount === 1 ? "" : "s"} skipped.`);
+        const reason = typeof result.skipped?.[0]?.reason === "string" ? `: ${result.skipped[0].reason}` : "";
+        toast.error(`${skippedCount} processing job${skippedCount === 1 ? "" : "s"} skipped${reason}.`);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -1503,7 +1506,8 @@ export function RemixVideoPanel() {
         );
       }
       if (skippedCount > 0) {
-        toast.error(`${skippedCount} selected job${skippedCount === 1 ? "" : "s"} skipped.`);
+        const reason = typeof result.skipped?.[0]?.reason === "string" ? `: ${result.skipped[0].reason}` : "";
+        toast.error(`${skippedCount} selected job${skippedCount === 1 ? "" : "s"} skipped${reason}.`);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));

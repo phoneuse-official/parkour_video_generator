@@ -148,7 +148,60 @@ def lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
+def clamp_norm(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def normalize_bbox(bbox: dict[str, object] | None) -> dict[str, float] | None:
+    if not isinstance(bbox, dict):
+        return None
+    try:
+        if {"x", "y", "w", "h"} <= set(bbox):
+            x = float(bbox["x"])
+            y = float(bbox["y"])
+            w = float(bbox["w"])
+            h = float(bbox["h"])
+        elif str(bbox.get("shape") or "").lower() == "circle" and {"cx", "cy", "r"} <= set(bbox):
+            cx = float(bbox["cx"])
+            cy = float(bbox["cy"])
+            r = max(0.0, float(bbox["r"]))
+            x = cx - r
+            y = cy - r
+            w = r * 2.0
+            h = r * 2.0
+        elif {"x1", "y1", "x2", "y2"} <= set(bbox):
+            x1 = float(bbox["x1"])
+            y1 = float(bbox["y1"])
+            x2 = float(bbox["x2"])
+            y2 = float(bbox["y2"])
+            x = min(x1, x2)
+            y = min(y1, y2)
+            w = abs(x2 - x1)
+            h = abs(y2 - y1)
+        elif {"left", "top", "right", "bottom"} <= set(bbox):
+            left = float(bbox["left"])
+            top = float(bbox["top"])
+            right = float(bbox["right"])
+            bottom = float(bbox["bottom"])
+            x = min(left, right)
+            y = min(top, bottom)
+            w = abs(right - left)
+            h = abs(bottom - top)
+        else:
+            return None
+    except (TypeError, ValueError):
+        return None
+
+    x = clamp_norm(x)
+    y = clamp_norm(y)
+    w = max(0.0, min(1.0 - x, w))
+    h = max(0.0, min(1.0 - y, h))
+    return {"x": x, "y": y, "w": w, "h": h}
+
+
 def interpolate_bbox(a: dict[str, float], b: dict[str, float], ratio: float) -> dict[str, float]:
+    a = normalize_bbox(a) or a
+    b = normalize_bbox(b) or b
     return {
         "x": lerp(a["x"], b["x"], ratio),
         "y": lerp(a["y"], b["y"], ratio),
@@ -158,10 +211,13 @@ def interpolate_bbox(a: dict[str, float], b: dict[str, float], ratio: float) -> 
 
 
 def bbox_area(bbox: dict[str, float]) -> float:
+    bbox = normalize_bbox(bbox) or bbox
     return max(0.0, float(bbox["w"])) * max(0.0, float(bbox["h"]))
 
 
 def bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
+    a = normalize_bbox(a) or a
+    b = normalize_bbox(b) or b
     ax1 = float(a["x"])
     ay1 = float(a["y"])
     ax2 = ax1 + float(a["w"])
@@ -184,6 +240,7 @@ def bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
 
 
 def bbox_is_release_blocking_fragment(bbox: dict[str, float] | None) -> bool:
+    bbox = normalize_bbox(bbox)
     if not bbox:
         return True
     w = max(0.0, float(bbox["w"]))
@@ -331,6 +388,8 @@ def _replace_background_edges(
 
 
 def should_interpolate_bbox(a: dict[str, float], b: dict[str, float]) -> bool:
+    a = normalize_bbox(a) or a
+    b = normalize_bbox(b) or b
     area_a = bbox_area(a)
     area_b = bbox_area(b)
     if area_a <= 0.0 or area_b <= 0.0:
@@ -346,6 +405,8 @@ def should_interpolate_bbox(a: dict[str, float], b: dict[str, float]) -> bool:
 
 
 def bbox_close_for_short_gap(a: dict[str, float] | None, b: dict[str, float] | None) -> bool:
+    a = normalize_bbox(a)
+    b = normalize_bbox(b)
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
     if should_interpolate_bbox(a, b):
@@ -372,6 +433,7 @@ def _debug_append_sample(debug_stats: dict[str, object] | None, key: str, sample
 
 
 def _bbox_debug_payload(bbox: dict[str, float] | None) -> dict[str, float] | None:
+    bbox = normalize_bbox(bbox)
     if not isinstance(bbox, dict):
         return None
     try:
@@ -381,17 +443,7 @@ def _bbox_debug_payload(bbox: dict[str, float] | None) -> dict[str, float] | Non
 
 
 def _region_bbox(region: dict[str, object] | None) -> dict[str, float] | None:
-    if not isinstance(region, dict):
-        return None
-    try:
-        return {
-            "x": float(region["x"]),
-            "y": float(region["y"]),
-            "w": float(region["w"]),
-            "h": float(region["h"]),
-        }
-    except (KeyError, TypeError, ValueError):
-        return None
+    return normalize_bbox(region)
 
 
 def _regions_bbox(regions: object) -> dict[str, float] | None:
@@ -421,6 +473,7 @@ def _segment_bbox(segment: dict[str, object], *, last: bool) -> dict[str, float]
 
 
 def _rect_region_from_bbox(bbox: dict[str, float]) -> dict[str, float | str]:
+    bbox = normalize_bbox(bbox) or bbox
     return {
         "shape": "rect",
         "x": float(bbox["x"]),
@@ -579,7 +632,7 @@ def resolve_override(
         end = float(row["end_sec"])
         if start <= t <= end:
             action = str(row["action"])
-            bbox = row.get("bbox_norm")
+            bbox = normalize_bbox(row.get("bbox_norm"))
             refine = action_uses_refiner(action)
             if is_keep_action(action):
                 action = "keep_bbox"
@@ -592,14 +645,14 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
         return "full_green", None
     if len(rows) == 1:
         row = rows[0]
-        return str(row["action"]), row.get("bbox_norm")
+        return str(row["action"]), normalize_bbox(row.get("bbox_norm"))
 
     if t <= float(rows[0]["time_sec"]):
         row = rows[0]
-        return str(row["action"]), row.get("bbox_norm")
+        return str(row["action"]), normalize_bbox(row.get("bbox_norm"))
     if t >= float(rows[-1]["time_sec"]):
         row = rows[-1]
-        return str(row["action"]), row.get("bbox_norm")
+        return str(row["action"]), normalize_bbox(row.get("bbox_norm"))
 
     for idx in range(len(rows) - 1):
         left = rows[idx]
@@ -611,8 +664,8 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
         mid = (t0 + t1) / 2.0
         left_action = str(left["action"])
         right_action = str(right["action"])
-        left_bbox = left.get("bbox_norm")
-        right_bbox = right.get("bbox_norm")
+        left_bbox = normalize_bbox(left.get("bbox_norm"))
+        right_bbox = normalize_bbox(right.get("bbox_norm"))
 
         if is_keep_action(left_action) and is_keep_action(right_action) and left_bbox and right_bbox:
             if not should_interpolate_bbox(left_bbox, right_bbox):
@@ -641,7 +694,7 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
         return right_action, bbox_for_action(right_action, right_bbox)
 
     row = rows[-1]
-    return str(row["action"]), row.get("bbox_norm")
+    return str(row["action"]), normalize_bbox(row.get("bbox_norm"))
 
 
 def plan_rows_from_payload(
@@ -650,8 +703,16 @@ def plan_rows_from_payload(
 ) -> list[dict[str, object]]:
     frame_rows = plan_payload.get("frames")
     if isinstance(frame_rows, list) and frame_rows:
+        normalized_rows: list[dict[str, object]] = []
+        for row in frame_rows:
+            if not isinstance(row, dict):
+                continue
+            normalized = dict(row)
+            if isinstance(normalized.get("bbox_norm"), dict):
+                normalized["bbox_norm"] = normalize_bbox(normalized.get("bbox_norm"))
+            normalized_rows.append(normalized)
         return smooth_short_full_green_rows(
-            [row for row in frame_rows if isinstance(row, dict)],
+            normalized_rows,
             debug_stats,
         )
 
@@ -668,9 +729,7 @@ def plan_rows_from_payload(
                 if not isinstance(keyframe, dict):
                     continue
                 regions = [r for r in list(keyframe.get("regions_norm") or []) if isinstance(r, dict)]
-                bbox = dict(regions[0]) if regions else None
-                if bbox:
-                    bbox.pop("shape", None)
+                bbox = _regions_bbox(regions)
                 rows.append(
                     {
                         "time_sec": float(keyframe.get("t", segment.get("start") or 0)),
@@ -682,7 +741,7 @@ def plan_rows_from_payload(
 
         start = float(segment.get("start") or 0)
         end = float(segment.get("end") or start)
-        bbox = segment.get("bbox_norm")
+        bbox = normalize_bbox(segment.get("bbox_norm"))
         for t in (start, end):
             rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
 

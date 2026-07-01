@@ -1248,9 +1248,10 @@ def worker_job_fail(
 
 @app.get("/api/bootstrap")
 def bootstrap() -> dict[str, Any]:
-    for row in [get_job_row(item["id"]) for item in list_jobs()]:
-        if row is not None:
-            _sync_job_from_disk(row)
+    # Keep the initial UI load cheap. Disk/job recovery can touch large runtime
+    # folders on external volumes, so doing it for every historical job here can
+    # block /api/bootstrap and leave the Remix page with only fallback data.
+    jobs = list_jobs()
     characters = [
         {
             **item,
@@ -1260,7 +1261,7 @@ def bootstrap() -> dict[str, Any]:
     ]
     return {
         "user": get_user(),
-        "jobs": list_jobs(),
+        "jobs": jobs,
         "transactions": list_transactions(),
         "characters": characters,
         "subtitleTemplates": SUBTITLE_TEMPLATES,
@@ -2734,7 +2735,7 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
         return {"ok": True, "job": next((item for item in list_jobs() if item["id"] == job_id), None), "user": get_user()}
 
     if work_dir and work_dir.exists() and not _retry_should_preserve_work_dir(row, work_dir):
-        shutil.rmtree(work_dir)
+        shutil.rmtree(work_dir, ignore_errors=True)
 
     update_job(
         job_id,
@@ -2823,6 +2824,34 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
                     continue
                 _stop_job_from_row(row)
                 changed.append(job_id)
+                continue
+
+            if action == "start":
+                if status == "FAILED":
+                    _retry_job_from_row(row, trigger=False)
+                    changed.append(job_id)
+                    continue
+                if status == "QUEUED":
+                    changed.append(job_id)
+                    continue
+                if status == "PROCESSING":
+                    if _job_has_live_process(job_id):
+                        skipped.append({"id": job_id, "reason": "job is already processing"})
+                        continue
+                    update_job(
+                        job_id,
+                        {
+                            "status": "QUEUED",
+                            "phase": "Waiting for slot",
+                            "progress": 0,
+                            "error_message": None,
+                        },
+                    )
+                    changed.append(job_id)
+                    continue
+                if status == "COMPLETED":
+                    continue
+                skipped.append({"id": job_id, "reason": "job cannot be started"})
                 continue
 
             if status != "FAILED":
