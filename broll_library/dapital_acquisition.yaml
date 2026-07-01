@@ -213,6 +213,18 @@ search_queries:
       query: "stock market trading screen b roll"
       max_results: 8
       tags: ["stock_market", "trading_screen", "market_context"]
+    - group: "trading_screen_context"
+      query: "4K trading screens b roll stock market charts monitors"
+      max_results: 12
+      tags: ["trading_screen", "market_chart_from_source", "market_context", "no_fake_pnl_review_required"]
+    - group: "crypto_trading_context"
+      query: "crypto trading screen b roll candlestick chart exchange monitor"
+      max_results: 12
+      tags: ["crypto_market", "trading_screen", "market_context", "no_fake_pnl_review_required"]
+    - group: "retail_trader_context"
+      query: "day trader desk multiple monitors b roll stock crypto"
+      max_results: 12
+      tags: ["retail_trader", "desk_setup", "trading_screen", "market_context"]
     - group: "trading_meme"
       query: "stock market meme trading buying the top"
       max_results: 8
@@ -221,6 +233,14 @@ search_queries:
       query: "Asian stock market open trading floor b roll"
       max_results: 6
       tags: ["asian_market_open", "global_alpha", "market_context"]
+    - group: "global_market_context"
+      query: "Tokyo stock exchange trading floor market open b roll"
+      max_results: 8
+      tags: ["tokyo_signal", "asian_market_open", "global_alpha", "market_context"]
+    - group: "global_market_context"
+      query: "Korea stock exchange trading floor market b roll"
+      max_results: 8
+      tags: ["korea", "seoul_signal", "global_alpha", "market_context"]
     - group: "private_market_context"
       query: "SpaceX Neuralink Anduril private market news clip"
       max_results: 6
@@ -242,6 +262,10 @@ search_queries:
       query: "site:tenor.com stock market trading gif"
       max_results: 20
       tags: ["tenor", "stock_market_gif", "reaction_meme", "market_pump_dump"]
+    - group: "giphy_stock_market_gif"
+      query: "site:giphy.com stock market trading gif"
+      max_results: 20
+      tags: ["giphy", "stock_market_gif", "reaction_meme", "market_pump_dump"]
     - group: "buy_hold_sell_meme"
       query: "\"When you buy\" \"When you hold\" \"When you sell\" stock meme"
       max_results: 12
@@ -254,6 +278,46 @@ search_queries:
       query: "social trading app copy trading feed demo"
       max_results: 8
       tags: ["social_trading", "copy_trading", "trade_feed"]
+    - group: "google_video_trading_broll"
+      query: "trading broll stock market video"
+      max_results: 20
+      tags: ["broll_search", "stock_market", "trading_screen", "market_context"]
+    - group: "google_video_trading_broll"
+      query: "trading screen broll crypto video"
+      max_results: 20
+      tags: ["broll_search", "crypto_market", "trading_screen", "market_context"]
+    - group: "free_stock_trading_broll"
+      query: "site:pexels.com video stock market trading screen"
+      max_results: 20
+      tags: ["pexels", "stock_footage", "trading_screen", "rights_review_required"]
+    - group: "free_stock_trading_broll"
+      query: "site:pixabay.com/videos stock market trading screen"
+      max_results: 20
+      tags: ["pixabay", "stock_footage", "trading_screen", "rights_review_required"]
+    - group: "free_stock_trading_broll"
+      query: "site:mixkit.co/free-stock-video stock market trading screen"
+      max_results: 20
+      tags: ["mixkit", "stock_footage", "trading_screen", "rights_review_required"]
+    - group: "free_stock_trading_broll"
+      query: "site:coverr.co stock market trading video"
+      max_results: 20
+      tags: ["coverr", "stock_footage", "trading_screen", "rights_review_required"]
+    - group: "authority_official_video"
+      query: "site:federalreserve.gov Jerome Powell press conference video"
+      max_results: 10
+      tags: ["federal_reserve", "jerome_powell", "authority_speaker", "official_source", "no_subtitle_preferred"]
+    - group: "authority_official_video"
+      query: "site:youtube.com/federalreserve Jerome Powell press conference"
+      max_results: 10
+      tags: ["federal_reserve", "jerome_powell", "authority_speaker", "official_source", "no_subtitle_preferred"]
+    - group: "dapital_official_context"
+      query: "trydapital Dapital social trading feed copy trades"
+      max_results: 12
+      tags: ["dapital_official", "product_bridge", "official_source"]
+    - group: "dapital_official_context"
+      query: "site:x.com/trydapital Dapital trading feed"
+      max_results: 12
+      tags: ["dapital_official", "product_bridge", "official_source"]
     - group: "multilingual_market_context"
       query: "Korean crypto trading market news"
       max_results: 6

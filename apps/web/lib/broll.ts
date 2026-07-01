@@ -2347,9 +2347,7 @@ async function resolveGeneratedBroll(
       NO_TEXT_GENERATED_BROLL_INSTRUCTIONS,
     ].join(" ");
 
-    const maxAttempts = company.id === "dapital"
-      ? Math.max(2, GENERATED_BROLL_MAX_ATTEMPTS)
-      : GENERATED_BROLL_MAX_ATTEMPTS;
+    const maxAttempts = GENERATED_BROLL_MAX_ATTEMPTS;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const safePrompt =
         attempt === 1
@@ -2365,13 +2363,15 @@ async function resolveGeneratedBroll(
       }
 
       const textReview = await reviewGeneratedBrollForText(bytes, safePrompt);
-      if (
-        !textReview.usable ||
-        textReview.hasVisibleText ||
-        textReview.hasSpeechBubble ||
-        textReview.hasReadableLettersOrNumbers ||
-        textReview.hasLogoOrWatermarkText
-      ) {
+      const rejectForText = company.id === "dapital"
+        ? textReview.hasSpeechBubble ||
+          textReview.hasLogoOrWatermarkText
+        : !textReview.usable ||
+          textReview.hasVisibleText ||
+          textReview.hasSpeechBubble ||
+          textReview.hasReadableLettersOrNumbers ||
+          textReview.hasLogoOrWatermarkText;
+      if (rejectForText) {
         console.warn(
           `[broll] Generated image rejected for visible text on attempt ${attempt}: ${textReview.notes}`,
         );
@@ -2722,7 +2722,14 @@ export async function resolveBrollForSegment(params: {
     }
   }
 
-  if (!resolved && !protectedSlot && company.id === "dapital" && sopSlotType === "concept_visual" && segment.brollPlan) {
+  if (
+    !resolved &&
+    !protectedSlot &&
+    company.id === "dapital" &&
+    sopSlotType === "concept_visual" &&
+    segment.brollPlan &&
+    normalizeVisualType(segment.brollPlan.visualType) !== "generated"
+  ) {
     resolved = await resolveDapitalLibraryBroll({
       slot: "concept_visual",
       segment,

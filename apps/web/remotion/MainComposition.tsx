@@ -12,6 +12,7 @@ import { CharacterLayer } from "./CharacterLayer";
 import { BRollLayer } from "./BRollLayer";
 import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
+import { MusicBedLayer } from "./MusicBedLayer";
 
 const DapitalBrandLayer: React.FC = () => {
   const frame = useCurrentFrame();
@@ -78,8 +79,8 @@ const DapitalBrandLayer: React.FC = () => {
           right: 30,
           display: "flex",
           alignItems: "center",
-          gap: 10,
-          padding: "14px 22px",
+          justifyContent: "center",
+          padding: "12px 20px",
           borderRadius: 999,
           background: "rgba(2, 6, 23, 0.74)",
           border: "2px solid rgba(52, 211, 153, 0.78)",
@@ -89,27 +90,14 @@ const DapitalBrandLayer: React.FC = () => {
           transformOrigin: "top right",
         }}
       >
-        <span
+        <Img
+          src={staticFile("assets/dapital/Logo_Light.png")}
           style={{
-            width: 20,
-            height: 20,
-            borderRadius: 999,
-            background: "linear-gradient(135deg, #34D399, #FACC15)",
-            boxShadow: "0 0 18px rgba(52, 211, 153, 0.62)",
+            width: 210,
+            height: "auto",
+            display: "block",
           }}
         />
-        <span
-          style={{
-            color: "white",
-            fontFamily: '"Arial Black", "Helvetica Neue", sans-serif',
-            fontSize: 34,
-            lineHeight: 1,
-            letterSpacing: 0,
-            textShadow: "0 2px 8px rgba(0, 0, 0, 0.5)",
-          }}
-        >
-          Dapital
-        </span>
       </div>
     </AbsoluteFill>
   );
@@ -123,6 +111,8 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   companyId,
   companyAssetFolder,
   visualStyle,
+  musicBed,
+  sfxEvents,
   segments,
 }) => {
   const placedSegments = segments.map((seg, index) => ({
@@ -143,8 +133,15 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
     <AbsoluteFill style={{ backgroundColor: "black" }}>
       {/* Full-composition background (plays once across the whole video). */}
       <BackgroundLayer background={background ?? null} visualStyle={visualStyle} />
-      {/* Speaker-transition SFX — one pop per character switch, composition-scoped. */}
-      {disableAudio || disableSfx ? null : <SfxLayer transitionFrames={transitionFrames} assetBaseUrl={assetBaseUrl} />}
+      {disableAudio ? null : <MusicBedLayer musicBed={musicBed} assetBaseUrl={assetBaseUrl} />}
+      {/* Event SFX are preferred; speaker-transition pops remain a fallback for legacy props. */}
+      {disableAudio || disableSfx ? null : (
+        <SfxLayer
+          events={sfxEvents}
+          transitionFrames={transitionFrames}
+          assetBaseUrl={assetBaseUrl}
+        />
+      )}
       {companyId === "dapital" ? <DapitalBrandLayer /> : null}
 
       {/* Per-segment layers wrapped in <Sequence>. */}

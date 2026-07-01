@@ -30,5 +30,5 @@ export const AudioLayer: React.FC<{
     },
   );
 
-  return <Audio src={audioSrc} playbackRate={playbackRate} volume={Math.min(fadeIn, fadeOut)} />;
+  return <Audio src={audioSrc} playbackRate={playbackRate} volume={Math.min(1.16, Math.min(fadeIn, fadeOut) * 1.16)} />;
 };

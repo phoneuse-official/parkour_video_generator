@@ -192,7 +192,9 @@ export function createCreativeProfile(params: {
   return {
     profileSlot,
     captionPreset: stablePick(CAPTION_PRESETS, `${captionSeed}:preset`, 1),
-    characterPreset: stablePick(CHARACTER_PRESETS, stableProfileSeed, 2),
+    characterPreset: params.companyId === "dapital"
+      ? "peter-left-stewie-right"
+      : stablePick(CHARACTER_PRESETS, stableProfileSeed, 2),
     stewieAssetVariant,
     stewieAssetFile: stewieAssetFileForVariantId(stewieAssetVariant),
     captionPalette: stablePick(CAPTION_PALETTES, `${captionSeed}:palette`, 3),

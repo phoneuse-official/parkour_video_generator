@@ -7,6 +7,7 @@ import type {
   CreativeVisualStyle,
 } from "./types";
 import { alignCaptionWordsToTimings } from "./ttsText";
+import { exclusiveBeatAudioPlaybackRate, isExclusiveBeatCompany } from "./beatTimeline";
 
 function wordVisualWidth(text: string): number {
   const cleanText = text.replace(/[.,!?;:]+$/g, "");
@@ -507,17 +508,10 @@ export function toFrameSegments(
   const fps = resp.fps;
 
   const audioPlaybackRateForSegment = (speaker: string): number => {
-    if (resp.companyId !== "dapital") {
+    if (!isExclusiveBeatCompany(resp.companyId)) {
       return 1;
     }
-    const normalized = speaker.trim().toLowerCase();
-    if (normalized === "peter") {
-      return 1.08;
-    }
-    if (normalized === "stewie") {
-      return 1.16;
-    }
-    return 1;
+    return exclusiveBeatAudioPlaybackRate(speaker);
   };
 
   // Accumulate time in seconds before converting so per-segment rounding

@@ -8,7 +8,7 @@ import { validateLocalImageFile } from "@/lib/localImageDecode";
 import type { BrollMediaType, MainCompositionInputProps } from "@/lib/types";
 
 export type RenderMediaPreflightIssue = {
-  kind: "audio" | "broll" | "background";
+  kind: "audio" | "broll" | "background" | "music" | "sfx";
   url: string;
   lineNumber?: number;
   title?: string;
@@ -38,7 +38,7 @@ type RenderMediaPreflightOptions = {
 };
 
 const PUBLIC_DIR = path.join(process.cwd(), "public");
-const SAFE_PUBLIC_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9._-]*$/;
+const SAFE_PUBLIC_SEGMENT = /^[a-zA-Z0-9_][a-zA-Z0-9._\-[\]()]*$/;
 const execFileAsync = promisify(execFile);
 
 function generatedPathFromUrl(url: string): string | null {
@@ -217,6 +217,15 @@ function collectRefs(props: MainCompositionInputProps): LocalMediaRef[] {
         lineNumber: segment.lineNumber,
         title: broll.title,
       });
+    }
+  }
+
+  if (props.musicBed?.enabled && props.musicBed.assetPath) {
+    refs.push({ kind: "music", mediaKind: "audio", url: props.musicBed.assetPath });
+  }
+  for (const event of props.sfxEvents ?? []) {
+    if (event.assetPath) {
+      refs.push({ kind: "sfx", mediaKind: "audio", url: event.assetPath, title: event.reason });
     }
   }
 

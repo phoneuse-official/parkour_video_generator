@@ -123,6 +123,7 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
 
   const fps = inputProps.fps ?? 30;
   const issues: DapitalRenderQaIssue[] = [];
+  const usesBeatTimeline = Boolean(inputProps.beatTimeline?.beats?.length);
   const slotByLine = new Map(
     inputProps.qualityReport?.sopCompliance?.broll.slots
       .filter((slot) => slot.sopSlotType !== "none")
@@ -140,7 +141,7 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
     const brolls = segmentBrolls(segment);
     const slotType = slotByLine.get(segment.lineNumber);
 
-    if (slotType && brolls.length === 0) {
+    if (slotType && brolls.length === 0 && !usesBeatTimeline) {
       addIssue(
         issues,
         slotType === "reaction_meme" ? "warning" : "error",
@@ -180,7 +181,7 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
       }
     }
 
-    if (slotType) {
+    if (slotType && !usesBeatTimeline) {
       const gap = maxUncoveredGapSec(segment, brolls, fps);
       if (segment.durationInFrames / fps >= 3.5 && gap > 2.4) {
         addIssue(issues, "error", segment.lineNumber, `B-roll coverage leaves a ${gap.toFixed(1)}s blank gap in a planned ${slotType} line.`);
@@ -189,12 +190,22 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
       }
     }
 
-    if (slotType === "hook_graphic" && segment.durationInFrames / fps >= 4.2 && brolls.length < 2) {
+    if (!usesBeatTimeline && slotType === "hook_graphic" && segment.durationInFrames / fps >= 4.2 && brolls.length < 2) {
       addIssue(issues, "warning", segment.lineNumber, "Long Dapital hook line has only one hook visual; use denser approved hook coverage.");
     }
 
-    if (slotType === "product_bridge" && segment.durationInFrames / fps >= 5 && brolls.filter(isOfficialDapitalProduct).length < 2) {
+    if (!usesBeatTimeline && slotType === "product_bridge" && segment.durationInFrames / fps >= 5 && brolls.filter(isOfficialDapitalProduct).length < 2) {
       addIssue(issues, "warning", segment.lineNumber, "Long Dapital product bridge has fewer than two official product beats.");
+    }
+  }
+
+  if (usesBeatTimeline) {
+    const brollCount = inputProps.segments.reduce((sum, segment) => sum + segmentBrolls(segment).length, 0);
+    if (brollCount < 6) {
+      addIssue(issues, "warning", 0, `Beat timeline Dapital render has only ${brollCount} gallery B-roll beats.`);
+    }
+    if (brollCount > 10) {
+      addIssue(issues, "warning", 0, `Beat timeline Dapital render has ${brollCount} B-roll beats; review for visual clutter.`);
     }
   }
 

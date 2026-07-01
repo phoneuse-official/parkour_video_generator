@@ -16,6 +16,7 @@ const COMPANY_CHARACTER_OVERRIDE_FOLDERS = new Set([
   "luel",
   "codewisp",
   "cluely",
+  "dapital",
 ]);
 
 function companyCharacterAssetCandidates(
@@ -102,9 +103,11 @@ export const CharacterLayer: React.FC<{
   const stewieOnRight = !peterOnRight;
   const onRight = isPeter ? peterOnRight : stewieOnRight;
   const mirrorTowardCenter = isPeter && onRight;
+  const dapitalScaleBoost = companyAssetFolder === "dapital" ? 1.35 : 1;
   const characterScale =
     baseScale *
-    (reactionCorner ? 0.94 : activeSideLarge ? 1.02 : 0.96);
+    (reactionCorner ? 0.94 : activeSideLarge ? 1.02 : 0.96) *
+    dapitalScaleBoost;
   const sideOffsetPx = reactionCorner
     ? 18
     : onRight
@@ -160,11 +163,15 @@ export const CharacterLayer: React.FC<{
           ...(onRight ? { right: sideOffsetPx } : { left: sideOffsetPx }),
           bottom: verticalOffsetPx,
           maxHeight: reactionCorner
-            ? isPeter ? "24%" : "25%"
-            : isPeter ? "28%" : "27%",
+            ? companyAssetFolder === "dapital"
+              ? isPeter ? "34%" : "33%"
+              : isPeter ? "27%" : "28%"
+            : companyAssetFolder === "dapital" ? isPeter ? "42%" : "36%" : isPeter ? "28%" : "27%",
           maxWidth: reactionCorner
-            ? isPeter ? "31%" : "32%"
-            : isPeter ? "42%" : "36%",
+            ? companyAssetFolder === "dapital"
+              ? isPeter ? "44%" : "42%"
+              : isPeter ? "34%" : "35%"
+            : companyAssetFolder === "dapital" ? isPeter ? "56%" : "45%" : isPeter ? "42%" : "36%",
           objectFit: "contain",
           transform: `translate(${floatX}px, ${translateY + floatY}px) scaleX(${mirrorTowardCenter ? -1 : 1}) scale(${characterScale})`,
           transformOrigin: mirrorTowardCenter ? "bottom center" : onRight ? "bottom right" : "bottom left",

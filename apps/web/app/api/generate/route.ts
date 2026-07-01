@@ -21,6 +21,7 @@ import {
 } from "@/lib/brollDirector";
 import { buildSopComplianceReport, inferScriptMode } from "@/lib/sopCompliance";
 import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
+import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import {
@@ -1064,7 +1065,8 @@ export async function POST(req: Request) {
                 : resolveSegmentDurationSec(words);
 
               const selectedBroll = selectedBrolls.get(segment.lineNumber);
-              const brolls = body.enableBroll === false
+              const skipLegacyExclusiveBroll = company.id === "dapital" || company.id === "cluely";
+              const brolls = body.enableBroll === false || skipLegacyExclusiveBroll
                 ? []
                 : selectedBroll
                   ? [{
@@ -1139,6 +1141,8 @@ export async function POST(req: Request) {
               if (
                 uniqueBrolls.length === 0 &&
                 body.enableBroll !== false &&
+                company.id !== "dapital" &&
+                company.id !== "cluely" &&
                 (planned[item.index]?.brollPlans?.length || planned[item.index]?.brollPlan)
               ) {
                 const retryBrolls = await resolveBrollsForSegment({
@@ -1338,11 +1342,17 @@ export async function POST(req: Request) {
             voiceVariation: response.visualStyle.voiceVariation,
           };
         }
-        const renderProps: MainCompositionInputProps = {
+        let renderProps: MainCompositionInputProps = {
           ...frameProps,
           background: response.background,
           visualStyle: response.visualStyle,
         };
+        renderProps = await applyExclusiveBeatPipeline({
+          companyId: company.id,
+          enableBroll: body.enableBroll !== false,
+          segments: planned,
+          props: renderProps,
+        });
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
         await writeGeneratedJsonAtomically(variantPath, renderProps);

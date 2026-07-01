@@ -1091,6 +1091,12 @@ function collectReferencedPublicAssets(props: MainCompositionInputProps): string
       if (brollParts) assets.push(brollParts);
     }
   }
+  const musicParts = assetUrlToParts(props.musicBed?.assetPath);
+  if (musicParts) assets.push(musicParts);
+  for (const event of props.sfxEvents ?? []) {
+    const sfxParts = assetUrlToParts(event.assetPath);
+    if (sfxParts) assets.push(sfxParts);
+  }
 
   const seen = new Set<string>();
   return assets.filter((parts) => {

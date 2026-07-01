@@ -12,6 +12,7 @@ import {
 import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
+import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
@@ -457,12 +458,30 @@ async function repairGeneratedPropsFromPayload(params: {
   companyId: CompanyId;
   variantId: string;
   payload: unknown;
+  enableBroll: boolean;
+  onlyIfMissing?: boolean;
 }): Promise<boolean> {
   if (!isGenerateResponsePayload(params.payload)) {
     return false;
   }
   const propsPath = getGeneratedPropsPath(params.companyId, params.variantId);
-  await writeGeneratedJsonAtomically(propsPath, toFrameSegments(params.payload));
+  if (params.onlyIfMissing) {
+    // The generate route already persisted beat-pipeline props to this exact
+    // path; rewriting them from the payload would strip musicBed/sfxEvents/
+    // keyword captions, so only backfill when the file is genuinely missing.
+    try {
+      await stat(propsPath);
+      return true;
+    } catch {
+    }
+  }
+  const props = await applyExclusiveBeatPipeline({
+    companyId: params.companyId,
+    enableBroll: params.enableBroll,
+    segments: params.payload.segments,
+    props: toFrameSegments(params.payload),
+  });
+  await writeGeneratedJsonAtomically(propsPath, props);
   return true;
 }
 
@@ -1630,6 +1649,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           companyId: options.companyId,
           variantId,
           payload: generatePayload,
+          enableBroll,
+          onlyIfMissing: true,
         });
         if (repairedProps) {
           await emit({
@@ -1704,6 +1725,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             companyId: options.companyId,
             variantId,
             payload: generatePayload,
+            enableBroll,
           });
           if (!repaired) {
             throw renderError;

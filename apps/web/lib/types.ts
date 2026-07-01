@@ -458,6 +458,122 @@ export type FrameBroll = Omit<RenderedBroll, "start" | "end"> & {
   endFrame: number;
 };
 
+export type BeatFunction =
+  | "hook"
+  | "claim"
+  | "proof"
+  | "contrast"
+  | "limitation"
+  | "verdict"
+  | "cta";
+
+export type EvidenceCardType =
+  | "conflict_card"
+  | "price_card"
+  | "spec_card"
+  | "benchmark_card"
+  | "source_card"
+  | "comparison_card"
+  | "limitation_card"
+  | "verdict_card"
+  | "cta_card"
+  | "none";
+
+export type BeatSfxTrigger =
+  | "broll_in"
+  | "number_hit"
+  | "contrast_turn"
+  | "verdict_hit"
+  | "cta_hit"
+  | "none";
+
+export type BeatTimelineBeat = {
+  id: string;
+  lineNumber: number;
+  speaker: string;
+  function: BeatFunction;
+  spokenText: string;
+  captionKeywords: string[];
+  emphasisWords: string[];
+  microEdit?: string;
+  startSec: number;
+  durationSec: number;
+  evidenceCard: {
+    type: EvidenceCardType;
+    title: string;
+    lines: string[];
+    sourceRequired: boolean;
+    assetUrl?: string;
+  };
+  sfx: {
+    trigger: BeatSfxTrigger;
+    type: SfxEvent["type"];
+    reason: string;
+  };
+  audio: {
+    targetWpm: number;
+    emotion: "panic" | "skeptical" | "matter_of_fact" | "confident" | "warning" | "cta";
+    maxPauseMs: number;
+    playbackRate: number;
+  };
+};
+
+export type BeatTimeline = {
+  version: "1.0";
+  source: "script_compiler" | "manual";
+  target: {
+    wpmMin: number;
+    wpmMax: number;
+    beatDurationSecMin: number;
+    beatDurationSecMax: number;
+    maxSilentGapSec: number;
+    targetEvidenceCards: [number, number];
+    targetSfxEvents: [number, number];
+  };
+  beats: BeatTimelineBeat[];
+};
+
+export type SfxEvent = {
+  frame: number;
+  type: "card_pop" | "hit" | "whoosh" | "impact" | "cta_pop" | "transition_pop";
+  volume: number;
+  assetPath?: string;
+  reason: string;
+};
+
+export type MusicBed = {
+  enabled: boolean;
+  assetPath?: string;
+  volume: number;
+  ducking?: {
+    enabled: boolean;
+    voiceActiveVolume: number;
+    noVoiceVolume: number;
+  };
+};
+
+export type ViralQaReport = {
+  status: "pass" | "needs_review" | "fail";
+  score: number;
+  metrics: {
+    totalDurationSec: number;
+    wordCount: number;
+    estimatedWpm: number;
+    beatCount: number;
+    evidenceCardCount: number;
+    sfxEventCount: number;
+    maxBeatDurationSec: number;
+    maxBrollGapSec: number;
+    maxCaptionWords: number;
+    ctaPresent: boolean;
+  };
+  issues: Array<{
+    severity: "warning" | "error";
+    message: string;
+    beatId?: string;
+  }>;
+};
+
 /**
  * A frame-space segment used by Remotion.
  */
@@ -484,9 +600,14 @@ export type MainCompositionInputProps = {
   disableAudio?: boolean;
   disableSfx?: boolean;
   scriptMode?: ScriptMode;
+  beatTimeline?: BeatTimeline;
+  musicBed?: MusicBed;
+  sfxEvents?: SfxEvent[];
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
-  qualityReport?: GenerateResponse["qualityReport"];
+  qualityReport?: GenerateResponse["qualityReport"] & {
+    viralQa?: ViralQaReport;
+  };
   segments: FrameSegment[];
 };
 

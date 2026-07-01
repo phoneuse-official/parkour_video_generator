@@ -1,0 +1,816 @@
+import type {
+  BeatFunction,
+  BeatSfxTrigger,
+  BeatTimeline,
+  BeatTimelineBeat,
+  EvidenceCardType,
+  FrameBroll,
+  FrameCaptionGroup,
+  FrameSegment,
+  MainCompositionInputProps,
+  MusicBed,
+  SfxEvent,
+  ViralQaReport,
+} from "./types";
+
+const DEFAULT_FPS = 30;
+const TARGET_WPM = 198;
+
+/**
+ * Companies whose renders run the beat pipeline. toFrameSegments must
+ * pre-scale segment/word/broll timings by the same playback rate that
+ * applyBeatTimelineToFrameProps later writes onto each segment, so both
+ * sides read these shared helpers instead of hardcoding rates.
+ */
+export function isExclusiveBeatCompany(companyId: string | undefined): boolean {
+  return companyId === "dapital" || companyId === "cluely";
+}
+
+export function exclusiveBeatAudioPlaybackRate(speaker: string): number {
+  return speaker.trim().toLowerCase() === "stewie" ? 1.3 : 1.22;
+}
+
+const MAX_BEAT_SEC = 4.0;
+const MIN_BEAT_SEC = 1.35;
+const DEFAULT_MUSIC_BED = "assets/music/selected-tracks/03-BOUNTYHUNTER-WOOPS-TECHNO-[yIZw-Tg5cFg].mp3";
+const SFX_ASSETS: Record<SfxEvent["type"], string> = {
+  card_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/01_tiny_accent_orig043.mp3",
+  hit: "assets/sfx/kxKCRaAEwAY/01_impacts_landings/08_impact_landing_orig055.mp3",
+  whoosh: "assets/sfx/kxKCRaAEwAY/02_whoosh_speed_transitions/03_whoosh_sweep_orig028.mp3",
+  impact: "assets/sfx/kxKCRaAEwAY/06_cinematic_booms/02_cinematic_boom_orig033.mp3",
+  cta_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/03_tiny_accent_orig059.mp3",
+  transition_pop: "assets/sfx/transition-pop.mp3",
+};
+const STOP_WORDS = new Set([
+  "a",
+  "about",
+  "actually",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "being",
+  "by",
+  "for",
+  "from",
+  "got",
+  "had",
+  "has",
+  "have",
+  "i",
+  "in",
+  "is",
+  "it",
+  "its",
+  "me",
+  "my",
+  "not",
+  "of",
+  "on",
+  "or",
+  "so",
+  "that",
+  "the",
+  "then",
+  "there",
+  "this",
+  "to",
+  "was",
+  "what",
+  "when",
+  "who",
+  "why",
+  "with",
+  "you",
+  "your",
+]);
+
+export const DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT = [
+  "Stewie: Ay yo, I spot a coin, I'm about to buy, and it already 5x'd. Every. Single. Time. Why am I this cooked?",
+  "Peter: You're not cooked, you're just dead last in the info chain. You know how a coin actually blows up?",
+  "Stewie: ...people tweet about it?",
+  "Peter: Nah fr. It cooks first in Korean group chats, Chinese rooms, Vietnamese Telegrams. Those guys trade it, eat, THEN it gets translated to English.",
+  "Stewie: So by the time it hits my timeline...",
+  "Peter: The move's basically done, no cap. That lag is sometimes hours. The whole market's already had its fun and you're showing up to clean the sheets.",
+  "Stewie: Bro I don't speak Korean. It's so over for me.",
+  "Peter: That's literally what Dapital does. Pulls trading signals in every language, ranked by who's actually printing - not who's got clout. The fastest people behind the language wall? Now they're in your feed.",
+  "Stewie: So it bumps me from last to first? Bet.",
+  "Peter: Low-key yeah. Seeing it ain't a guaranteed W though - set your stops on leverage. But you're done being the exit liquidity everybody nuts on.",
+].join(" ");
+
+type SpeakerChunk = {
+  speaker: string;
+  text: string;
+};
+
+type CompileOptions = {
+  appendCta?: boolean;
+  ctaText?: string;
+  startLineNumber?: number;
+};
+
+type BeatSegmentInput = {
+  lineNumber: number;
+  speaker: string;
+  text: string;
+};
+
+function words(text: string): string[] {
+  return text
+    .replace(/[—–]/g, " ")
+    .split(/\s+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+}
+
+function wordCount(text: string): number {
+  return words(text).length;
+}
+
+function splitSpeakerScript(script: string): SpeakerChunk[] {
+  const matches = [...script.matchAll(/\b(Peter|Stewie)\s*:\s*/gi)];
+  if (matches.length === 0) {
+    return [{ speaker: "Peter", text: script.trim() }].filter((chunk) => chunk.text);
+  }
+
+  return matches
+    .map((match, index) => {
+      const next = matches[index + 1];
+      return {
+        speaker: match[1],
+        text: script.slice(match.index! + match[0].length, next?.index ?? script.length).trim(),
+      };
+    })
+    .filter((chunk) => chunk.text.length > 0);
+}
+
+function splitChunkIntoBeats(chunk: SpeakerChunk): string[] {
+  const rawPieces = chunk.text
+    .split(/(?<=[.!?])\s+|(?<=\.\.\.)\s+|(?<=—)\s+|(?<=-)\s+/)
+    .map((piece) => piece.trim())
+    .filter(Boolean);
+  const pieces = rawPieces.length > 0 ? rawPieces : [chunk.text];
+  const beats: string[] = [];
+  let current = "";
+
+  for (const piece of pieces) {
+    const merged = current ? `${current} ${piece}` : piece;
+    if (wordCount(merged) <= 15) {
+      current = merged;
+      continue;
+    }
+    if (current) {
+      beats.push(current);
+    }
+    if (wordCount(piece) > 18) {
+      const tokens = words(piece);
+      for (let index = 0; index < tokens.length; index += 11) {
+        beats.push(tokens.slice(index, index + 11).join(" "));
+      }
+      current = "";
+    } else {
+      current = piece;
+    }
+  }
+  if (current) beats.push(current);
+
+  return beats
+    .map((beat) => beat.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function classifyBeat(text: string, index: number, total: number): BeatFunction {
+  const lower = text.toLowerCase();
+  if (index === 0) return "hook";
+  if (/\bcomment\b|\balpha\b|\blink\b|\bwaitlist\b/.test(lower)) return "cta";
+  if (index >= total - 2 || /\bexit liquidity|done being|verdict|low-key yeah\b/.test(lower)) {
+    return "verdict";
+  }
+  if (/\bguaranteed|stops|leverage|risk|ain't\b/.test(lower)) return "limitation";
+  if (/\bdapital|signals|ranked|feed|language wall\b/.test(lower)) return "proof";
+  if (/\bnah|but|then|translated|timeline|done|lag|hours|last|first\b/.test(lower)) {
+    return "contrast";
+  }
+  return /\b5x|korean|chinese|vietnamese|telegrams|market\b/.test(lower) ? "claim" : "claim";
+}
+
+function evidenceTypeFor(functionType: BeatFunction, text: string): EvidenceCardType {
+  const lower = text.toLowerCase();
+  if (functionType === "hook") return "conflict_card";
+  if (functionType === "cta") return "cta_card";
+  if (functionType === "verdict") return "verdict_card";
+  if (functionType === "limitation") return "limitation_card";
+  if (/\b5x|hours|last|first\b/.test(lower)) return "comparison_card";
+  if (/\bkorean|chinese|vietnamese|telegrams|language\b/.test(lower)) return "source_card";
+  if (/\bdapital|feed|signals|ranked|printing\b/.test(lower)) return "source_card";
+  return functionType === "claim" || functionType === "proof" || functionType === "contrast"
+    ? "source_card"
+    : "none";
+}
+
+function sfxTriggerFor(functionType: BeatFunction, cardType: EvidenceCardType, text: string): BeatSfxTrigger {
+  if (functionType === "cta") return "cta_hit";
+  if (functionType === "verdict") return "verdict_hit";
+  if (functionType === "contrast" || /\bbut|nah|then|done|last|first\b/i.test(text)) {
+    return "contrast_turn";
+  }
+  if (/\b\d+x|\d+%|\$|\bhours?\b/i.test(text)) return "number_hit";
+  return cardType === "none" ? "none" : "broll_in";
+}
+
+function sfxTypeFor(trigger: BeatSfxTrigger): SfxEvent["type"] {
+  if (trigger === "number_hit") return "hit";
+  if (trigger === "contrast_turn") return "whoosh";
+  if (trigger === "verdict_hit") return "impact";
+  if (trigger === "cta_hit") return "cta_pop";
+  return trigger === "none" ? "transition_pop" : "card_pop";
+}
+
+function emotionFor(functionType: BeatFunction, speaker: string, text: string): BeatTimelineBeat["audio"]["emotion"] {
+  const lower = text.toLowerCase();
+  if (functionType === "cta") return "cta";
+  if (functionType === "limitation") return "warning";
+  if (functionType === "verdict" || functionType === "proof") return "confident";
+  if (speaker.toLowerCase() === "stewie" || /\bcooked|over|bro|bet\b/.test(lower)) return "panic";
+  if (/\bnah|no cap|basically\b/.test(lower)) return "skeptical";
+  return "matter_of_fact";
+}
+
+function emphasizeWords(text: string): string[] {
+  return words(text)
+    .map((token) => token.replace(/^[^\w$]+|[^\w$]+$/g, ""))
+    .filter(Boolean)
+    .filter((token) => (
+      /\d/.test(token) ||
+      /^[A-Z]{2,}$/.test(token) ||
+      /\b(Dapital|Korean|Chinese|Vietnamese|Telegrams|English|LAST|FIRST|guaranteed|leverage|exit|liquidity|signals|printing|clout)\b/i.test(token)
+    ))
+    .slice(0, 5);
+}
+
+function captionKeywords(text: string, functionType: BeatFunction): string[] {
+  const emph = emphasizeWords(text);
+  const candidates = words(text)
+    .map((token) => token.replace(/^[^\w$]+|[^\w$]+$/g, ""))
+    .filter((token) => token.length > 0)
+    .filter((token) => !STOP_WORDS.has(token.toLowerCase()))
+    .filter((token) => token.length > 2 || /\d/.test(token));
+  const merged = [...emph, ...candidates]
+    .map((token) => token.toUpperCase())
+    .filter((token, index, all) => all.indexOf(token) === index);
+
+  if (functionType === "hook" && /\b5x/i.test(text)) {
+    return ["ALREADY", "5X'D", "EVERY TIME"];
+  }
+  if (/\bDapital\b/i.test(text)) {
+    return ["DAPITAL", "PULLS SIGNALS"];
+  }
+  if (/\bguaranteed\b/i.test(text)) {
+    return ["NOT GUARANTEED", "SET STOPS"];
+  }
+  if (/\bexit liquidity\b/i.test(text)) {
+    return ["DONE BEING", "EXIT LIQUIDITY"];
+  }
+  return merged.slice(0, Math.max(2, Math.min(4, merged.length || 2)));
+}
+
+function assetForBeat(cardType: EvidenceCardType, text: string): string | undefined {
+  const lower = text.toLowerCase();
+  if (cardType === "cta_card") return "/assets/brand-reference/dapital/alpha-cta-card-clean.png";
+  if (/\bdapital|feed|ranked|signals\b/.test(lower)) {
+    return "/assets/brand-reference/dapital/homepage-feed-focus-tight.png";
+  }
+  if (/\bkorean|chinese|vietnamese|language|translated\b/.test(lower)) {
+    return "/assets/brand-reference/dapital/global-signal-map-clean.png";
+  }
+  if (/\b5x|timeline|late|last\b/.test(lower)) {
+    return "/assets/brand-reference/dapital/late-screenshot-concept-clean.png";
+  }
+  if (cardType === "conflict_card") return "/assets/brand-reference/dapital/buying-the-top-concept-clean.png";
+  if (cardType === "verdict_card" || cardType === "limitation_card") {
+    return "/assets/brand-reference/dapital/pre-english-signal-clean.png";
+  }
+  return "/assets/brand-reference/dapital/language-arbitrage-hook-clean.png";
+}
+
+function cardTitle(cardType: EvidenceCardType, text: string): string {
+  if (cardType === "conflict_card") return "LAST TO THE COIN";
+  if (cardType === "comparison_card") return /\b5x/i.test(text) ? "ALREADY 5X'D" : "LAG COSTS HOURS";
+  if (cardType === "source_card") {
+    return /\bdapital/i.test(text) ? "SIGNALS IN YOUR FEED" : "PRE-ENGLISH SIGNALS";
+  }
+  if (cardType === "limitation_card") return "RISK CHECK";
+  if (cardType === "verdict_card") return "STOP BEING EXIT LIQUIDITY";
+  if (cardType === "cta_card") return "COMMENT ALPHA";
+  return "DAPITAL";
+}
+
+function cardLines(text: string, functionType: BeatFunction): string[] {
+  if (functionType === "cta") return ["Get the invite context", "No profit promises"];
+  const keys = captionKeywords(text, functionType);
+  return keys.length > 0 ? keys.slice(0, 3) : [text.slice(0, 42)];
+}
+
+function encodeCardUrl(beat: BeatTimelineBeat): string {
+  const payload = {
+    kind: beat.function === "cta" || beat.evidenceCard.type === "verdict_card" ? "playbook_card" : "source_receipt",
+    eyebrow: "DAPITAL",
+    title: beat.evidenceCard.title,
+    lines: beat.evidenceCard.lines,
+  };
+  const raw = Buffer.from(JSON.stringify(payload), "utf8")
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+  return `card://${raw}`;
+}
+
+function beatDurationSec(text: string): number {
+  const estimated = (wordCount(text) / TARGET_WPM) * 60;
+  return Math.max(MIN_BEAT_SEC, Math.min(MAX_BEAT_SEC, estimated + 0.18));
+}
+
+export function compileBeatTimelineFromScript(script: string, options: CompileOptions = {}): BeatTimeline {
+  const cta = options.ctaText ?? "Peter: Comment ALPHA if you want the Dapital invite context.";
+  const sourceChunks = splitSpeakerScript(script);
+  const chunks = options.appendCta === false ? sourceChunks : [...sourceChunks, ...splitSpeakerScript(cta)];
+  const beatInputs = chunks.flatMap((chunk) =>
+    splitChunkIntoBeats(chunk).map((text) => ({
+      speaker: chunk.speaker,
+      text,
+    })),
+  );
+
+  let cursorSec = 0;
+  const total = beatInputs.length;
+  const beats = beatInputs.map((input, index): BeatTimelineBeat => {
+    const functionType = classifyBeat(input.text, index, total);
+    const cardType = evidenceTypeFor(functionType, input.text);
+    const sfxTrigger = sfxTriggerFor(functionType, cardType, input.text);
+    const durationSec = beatDurationSec(input.text);
+    const beat: BeatTimelineBeat = {
+      id: `beat-${String(index + 1).padStart(2, "0")}`,
+      lineNumber: (options.startLineNumber ?? 1) + index,
+      speaker: input.speaker,
+      function: functionType,
+      spokenText: input.text,
+      captionKeywords: captionKeywords(input.text, functionType),
+      emphasisWords: emphasizeWords(input.text),
+      startSec: Number(cursorSec.toFixed(3)),
+      durationSec: Number(durationSec.toFixed(3)),
+      evidenceCard: {
+        type: cardType,
+        title: cardTitle(cardType, input.text),
+        lines: cardLines(input.text, functionType),
+        sourceRequired: cardType !== "none" && cardType !== "cta_card" && cardType !== "verdict_card",
+        assetUrl: assetForBeat(cardType, input.text),
+      },
+      sfx: {
+        trigger: sfxTrigger,
+        type: sfxTypeFor(sfxTrigger),
+        reason: sfxTrigger === "none" ? "no strong sync moment" : `${cardType}_in`,
+      },
+      audio: {
+        targetWpm: TARGET_WPM,
+        emotion: emotionFor(functionType, input.speaker, input.text),
+        maxPauseMs: 350,
+        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker),
+      },
+    };
+    cursorSec += durationSec;
+    return beat;
+  });
+
+  return {
+    version: "1.0",
+    source: "script_compiler",
+    target: {
+      wpmMin: 190,
+      wpmMax: 205,
+      beatDurationSecMin: 2,
+      beatDurationSecMax: 4,
+      maxSilentGapSec: 1,
+      targetEvidenceCards: [8, 12],
+      targetSfxEvents: [10, 14],
+    },
+    beats,
+  };
+}
+
+export function compileBeatTimelineFromSegments(
+  segments: BeatSegmentInput[],
+  options: Omit<CompileOptions, "startLineNumber"> = {},
+): BeatTimeline {
+  const cta = options.ctaText ?? "Comment ALPHA if you want the Dapital invite context.";
+  const hasCta = segments.some((segment) => /\bcomment\b|\balpha\b|\blink\b|\bwaitlist\b/i.test(segment.text));
+  const sourceSegments = options.appendCta === false || hasCta
+    ? segments
+    : [
+        ...segments,
+        {
+          lineNumber: Math.max(0, ...segments.map((segment) => segment.lineNumber)) + 1,
+          speaker: "Peter",
+          text: cta,
+        },
+      ];
+  const beatInputs = sourceSegments.flatMap((segment) =>
+    splitChunkIntoBeats({ speaker: segment.speaker, text: segment.text }).map((text) => ({
+      lineNumber: segment.lineNumber,
+      speaker: segment.speaker,
+      text,
+    })),
+  );
+
+  let cursorSec = 0;
+  const total = beatInputs.length;
+  const beats = beatInputs.map((input, index): BeatTimelineBeat => {
+    const functionType = classifyBeat(input.text, index, total);
+    const cardType = evidenceTypeFor(functionType, input.text);
+    const sfxTrigger = sfxTriggerFor(functionType, cardType, input.text);
+    const durationSec = beatDurationSec(input.text);
+    const beat: BeatTimelineBeat = {
+      id: `beat-${String(index + 1).padStart(2, "0")}`,
+      lineNumber: input.lineNumber,
+      speaker: input.speaker,
+      function: functionType,
+      spokenText: input.text,
+      captionKeywords: captionKeywords(input.text, functionType),
+      emphasisWords: emphasizeWords(input.text),
+      startSec: Number(cursorSec.toFixed(3)),
+      durationSec: Number(durationSec.toFixed(3)),
+      evidenceCard: {
+        type: cardType,
+        title: cardTitle(cardType, input.text),
+        lines: cardLines(input.text, functionType),
+        sourceRequired: cardType !== "none" && cardType !== "cta_card" && cardType !== "verdict_card",
+        assetUrl: assetForBeat(cardType, input.text),
+      },
+      sfx: {
+        trigger: sfxTrigger,
+        type: sfxTypeFor(sfxTrigger),
+        reason: sfxTrigger === "none" ? "no strong sync moment" : `${cardType}_in`,
+      },
+      audio: {
+        targetWpm: TARGET_WPM,
+        emotion: emotionFor(functionType, input.speaker, input.text),
+        maxPauseMs: 350,
+        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker),
+      },
+    };
+    cursorSec += durationSec;
+    return beat;
+  });
+
+  return {
+    version: "1.0",
+    source: "script_compiler",
+    target: {
+      wpmMin: 190,
+      wpmMax: 205,
+      beatDurationSecMin: 2,
+      beatDurationSecMax: 4,
+      maxSilentGapSec: 1,
+      targetEvidenceCards: [8, 12],
+      targetSfxEvents: [10, 14],
+    },
+    beats,
+  };
+}
+
+function absoluteSegmentStarts(segments: FrameSegment[]): Map<number, number> {
+  const starts = new Map<number, number>();
+  let cursor = 0;
+  for (const segment of segments) {
+    starts.set(segment.lineNumber, cursor);
+    cursor += segment.durationInFrames;
+  }
+  return starts;
+}
+
+function keywordCaptionGroupsForBeat(
+  beat: BeatTimelineBeat,
+  localStartFrame: number,
+  durationFrames: number,
+  segmentWords: FrameSegment["words"] = [],
+): FrameCaptionGroup[] {
+  const startFrame = Math.max(0, localStartFrame);
+  const timedWords = segmentWords
+    .filter((word) => word.endFrame > startFrame && word.startFrame < startFrame + durationFrames)
+    .sort((left, right) => left.startFrame - right.startFrame);
+  if (timedWords.length > 0) {
+    const groups: FrameCaptionGroup[] = [];
+    for (let index = 0; index < timedWords.length; index += 3) {
+      const chunk = timedWords.slice(index, index + 3);
+      const text = chunk.map((word) => word.text.toUpperCase()).join(" ");
+      const highlighted = /\d|DAPITAL|ALPHA|LAST|FIRST|GUARANTEED|EXIT|SIGNALS|KOREAN|CHINESE|VIETNAMESE|TELEGRAM|HOURS/i.test(text);
+      groups.push({
+        text,
+        startFrame: chunk[0].startFrame,
+        endFrame: Math.max(chunk[0].startFrame + 10, chunk[chunk.length - 1].endFrame),
+        words: chunk.map((word) => ({
+          text: word.text.toUpperCase(),
+          startFrame: word.startFrame,
+          endFrame: word.endFrame,
+          highlighted: highlighted || /\d|dapital|alpha|last|first|guaranteed|exit|signals|korean|chinese|vietnamese|telegram|hours/i.test(word.text),
+          highlightColor: /\d|guaranteed|hours/i.test(word.text) ? "#FACC15" : "#34D399",
+        })),
+        layout: {
+          fontSize: text.length > 20 ? 72 : 86,
+          lines: [text],
+          yPercent: 72,
+          xPercent: 50,
+          maxWidth: 860,
+          textAlign: "center",
+          anchor: "center",
+          themeId: "mint-white",
+          animationId: "pop",
+        },
+      });
+    }
+    return groups;
+  }
+  const timedStartFrame = timedWords[0]?.startFrame ?? startFrame;
+  const timedEndFrame = timedWords[timedWords.length - 1]?.endFrame ?? startFrame + durationFrames;
+  const safeDurationFrames = Math.max(18, timedEndFrame - timedStartFrame);
+  const keywords = beat.captionKeywords.length > 0 ? beat.captionKeywords : words(beat.spokenText).slice(0, 3);
+  const perGroup = keywords.length > 3 ? 2 : Math.max(2, Math.min(3, keywords.length));
+  const groups: FrameCaptionGroup[] = [];
+
+  for (let index = 0; index < keywords.length; index += perGroup) {
+    const chunk = keywords.slice(index, index + perGroup);
+    const chunkStart = timedStartFrame + Math.round((safeDurationFrames * index) / Math.max(1, keywords.length));
+    const chunkEnd = index + perGroup >= keywords.length
+      ? timedStartFrame + safeDurationFrames
+      : timedStartFrame + Math.round((safeDurationFrames * (index + perGroup)) / Math.max(1, keywords.length));
+    const chunkWords = chunk.map((token, wordIndex) => ({
+      text: token,
+      startFrame: chunkStart + wordIndex * Math.max(4, Math.floor((chunkEnd - chunkStart) / Math.max(1, chunk.length))),
+      endFrame: wordIndex === chunk.length - 1
+        ? chunkEnd
+        : chunkStart + (wordIndex + 1) * Math.max(4, Math.floor((chunkEnd - chunkStart) / Math.max(1, chunk.length))),
+      highlighted: /\d|DAPITAL|ALPHA|LAST|FIRST|GUARANTEED|EXIT|SIGNALS/.test(token),
+      highlightColor: /\d|ALPHA|GUARANTEED/.test(token) ? "#FACC15" : "#34D399",
+    }));
+    groups.push({
+      text: chunk.join(" "),
+      startFrame: chunkStart,
+      endFrame: Math.max(chunkStart + 12, chunkEnd),
+      words: chunkWords,
+      layout: {
+        fontSize: chunk.join(" ").length > 20 ? 74 : 88,
+        lines: [chunk.join(" ")],
+        yPercent: 72,
+        xPercent: 50,
+        maxWidth: 860,
+        textAlign: "center",
+        anchor: "center",
+        themeId: "mint-white",
+        animationId: "pop",
+      },
+    });
+  }
+
+  return groups;
+}
+
+function normalizeCaptionGroupTiming(groups: FrameCaptionGroup[], segmentFrames: number): FrameCaptionGroup[] {
+  const sorted = [...groups].sort((left, right) => left.startFrame - right.startFrame || left.endFrame - right.endFrame);
+  let cursor = 0;
+  return sorted
+    .map((group) => {
+      const originalStart = group.startFrame;
+      const originalEnd = Math.max(group.endFrame, originalStart + 12);
+      const startFrame = Math.max(cursor, originalStart);
+      const endFrame = Math.min(segmentFrames, Math.max(startFrame + 10, originalEnd));
+      const shift = startFrame - originalStart;
+      cursor = endFrame;
+      return {
+        ...group,
+        startFrame,
+        endFrame,
+        words: group.words.map((word) => ({
+          ...word,
+          startFrame: Math.max(startFrame, Math.min(endFrame - 1, word.startFrame + shift)),
+          endFrame: Math.max(startFrame + 1, Math.min(endFrame, word.endFrame + shift)),
+        })),
+      };
+    })
+    .filter((group) => group.endFrame > group.startFrame && group.startFrame < segmentFrames);
+}
+
+function brollForBeat(
+  beat: BeatTimelineBeat,
+  localStartFrame: number,
+  durationFrames: number,
+): FrameBroll | null {
+  if (beat.evidenceCard.type === "none") return null;
+  const localStart = Math.max(0, localStartFrame);
+  const displayFrames = Math.max(26, durationFrames);
+  const url = beat.evidenceCard.assetUrl ?? encodeCardUrl(beat);
+  return {
+    url,
+    startFrame: localStart,
+    endFrame: localStart + displayFrames,
+    sourceDurationSec: beat.durationSec,
+    source: url.startsWith("card://") ? "generated" : "manual",
+    mediaType: "image",
+    query: beat.evidenceCard.type,
+    title: beat.evidenceCard.title,
+    anchorPhrase: beat.captionKeywords.join(" "),
+    attributionSource: "beat_timeline",
+  };
+}
+
+export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEFAULT_FPS): SfxEvent[] {
+  const raw = timeline.beats
+    .filter((beat) => beat.sfx.trigger !== "none")
+    .map((beat) => ({
+      frame: Math.round(beat.startSec * fps),
+      type: beat.sfx.type,
+      volume:
+        beat.sfx.type === "impact" ? 0.42 :
+        beat.sfx.type === "hit" ? 0.36 :
+        beat.sfx.type === "whoosh" ? 0.34 :
+        beat.sfx.type === "cta_pop" ? 0.32 :
+        0.3,
+      assetPath: SFX_ASSETS[beat.sfx.type],
+      reason: `${beat.id}:${beat.sfx.reason}`,
+    } satisfies SfxEvent));
+
+  const events: SfxEvent[] = [];
+  for (const event of raw) {
+    const previous = events[events.length - 1];
+    if (previous && event.frame - previous.frame < Math.round(fps * 1.2)) {
+      if (event.volume > previous.volume) {
+        events[events.length - 1] = event;
+      }
+      continue;
+    }
+    events.push(event);
+  }
+  return events.slice(0, 14);
+}
+
+export function defaultMusicBed(assetPath?: string): MusicBed {
+  return {
+    enabled: true,
+    assetPath: assetPath ?? DEFAULT_MUSIC_BED,
+    volume: 0.145,
+    ducking: {
+      enabled: true,
+      voiceActiveVolume: 0.118,
+      noVoiceVolume: 0.17,
+    },
+  };
+}
+
+function maxBrollGapSec(beats: BeatTimelineBeat[]): number {
+  const starts = beats
+    .filter((beat) => beat.evidenceCard.type !== "none")
+    .map((beat) => beat.startSec)
+    .sort((left, right) => left - right);
+  if (starts.length < 2) return starts.length === 0 ? 999 : 0;
+  let maxGap = starts[0];
+  for (let index = 1; index < starts.length; index++) {
+    maxGap = Math.max(maxGap, starts[index] - starts[index - 1]);
+  }
+  return Number(maxGap.toFixed(2));
+}
+
+export function buildViralQaReport(timeline: BeatTimeline, sfxEvents = buildSfxEventsFromBeatTimeline(timeline)): ViralQaReport {
+  const totalDurationSec = timeline.beats.reduce((max, beat) => Math.max(max, beat.startSec + beat.durationSec), 0);
+  const totalWords = timeline.beats.reduce((sum, beat) => sum + wordCount(beat.spokenText), 0);
+  const estimatedWpm = totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : 0;
+  const evidenceCardCount = timeline.beats.filter((beat) => beat.evidenceCard.type !== "none").length;
+  const maxCaptionWords = Math.max(0, ...timeline.beats.map((beat) => Math.max(...beat.captionKeywords.map((item) => words(item).length), 0)));
+  const maxBeatDurationSec = Math.max(0, ...timeline.beats.map((beat) => beat.durationSec));
+  const issues: ViralQaReport["issues"] = [];
+
+  if (estimatedWpm < timeline.target.wpmMin) {
+    issues.push({ severity: "warning", message: `Estimated WPM is slow: ${estimatedWpm}` });
+  }
+  if (estimatedWpm > timeline.target.wpmMax + 20) {
+    issues.push({ severity: "warning", message: `Estimated WPM may be too fast: ${estimatedWpm}` });
+  }
+  if (evidenceCardCount < timeline.target.targetEvidenceCards[0]) {
+    issues.push({ severity: "error", message: `Evidence card count is low: ${evidenceCardCount}` });
+  }
+  if (sfxEvents.length < timeline.target.targetSfxEvents[0]) {
+    issues.push({ severity: "warning", message: `SFX event count is light: ${sfxEvents.length}` });
+  }
+  if (maxBrollGapSec(timeline.beats) > 5) {
+    issues.push({ severity: "warning", message: `B-roll gap is long: ${maxBrollGapSec(timeline.beats)}s` });
+  }
+  if (!timeline.beats.some((beat) => beat.function === "cta")) {
+    issues.push({ severity: "error", message: "CTA beat is missing" });
+  }
+  for (const beat of timeline.beats) {
+    if (beat.durationSec > timeline.target.beatDurationSecMax + 0.25) {
+      issues.push({ severity: "warning", message: `Beat is long: ${beat.durationSec}s`, beatId: beat.id });
+    }
+    if (beat.captionKeywords.some((keyword) => words(keyword).length > 5)) {
+      issues.push({ severity: "warning", message: "Caption keyword group is too long", beatId: beat.id });
+    }
+  }
+
+  const score = Math.max(0, 100 - issues.reduce((sum, issue) => sum + (issue.severity === "error" ? 18 : 7), 0));
+  return {
+    status: issues.some((issue) => issue.severity === "error")
+      ? "fail"
+      : issues.length > 0
+        ? "needs_review"
+        : "pass",
+    score,
+    metrics: {
+      totalDurationSec: Number(totalDurationSec.toFixed(2)),
+      wordCount: totalWords,
+      estimatedWpm,
+      beatCount: timeline.beats.length,
+      evidenceCardCount,
+      sfxEventCount: sfxEvents.length,
+      maxBeatDurationSec: Number(maxBeatDurationSec.toFixed(2)),
+      maxBrollGapSec: maxBrollGapSec(timeline.beats),
+      maxCaptionWords,
+      ctaPresent: timeline.beats.some((beat) => beat.function === "cta"),
+    },
+    issues,
+  };
+}
+
+export function applyBeatTimelineToFrameProps(
+  props: MainCompositionInputProps,
+  timeline: BeatTimeline,
+  options: {
+    musicAssetPath?: string;
+  } = {},
+): MainCompositionInputProps {
+  const fps = props.fps ?? DEFAULT_FPS;
+  const beatsByLine = new Map<number, BeatTimelineBeat[]>();
+  for (const beat of timeline.beats) {
+    const list = beatsByLine.get(beat.lineNumber) ?? [];
+    list.push(beat);
+    beatsByLine.set(beat.lineNumber, list);
+  }
+
+  const segments = props.segments.map((segment) => {
+    const beats = beatsByLine.get(segment.lineNumber)?.sort((left, right) => left.startSec - right.startSec);
+    if (!beats?.length) return segment;
+    const totalBeatSec = beats.reduce((sum, beat) => sum + beat.durationSec, 0) || beats.length;
+    let cursorFrame = 0;
+    const laidOut = beats.map((beat, index) => {
+      const remainingFrames = segment.durationInFrames - cursorFrame;
+      const proportionalFrames = Math.round((segment.durationInFrames * beat.durationSec) / totalBeatSec);
+      const durationFrames = index === beats.length - 1
+        ? Math.max(18, remainingFrames)
+        : Math.max(18, Math.min(remainingFrames, proportionalFrames));
+      const layout = {
+        beat,
+        startFrame: cursorFrame,
+        durationFrames,
+      };
+      cursorFrame = Math.min(segment.durationInFrames, cursorFrame + durationFrames);
+      return layout;
+    });
+    const captionGroups = normalizeCaptionGroupTiming(laidOut.flatMap(({ beat, startFrame, durationFrames }) =>
+      keywordCaptionGroupsForBeat(beat, startFrame, durationFrames, segment.words)
+    ), segment.durationInFrames);
+    const brolls = beats
+      .map((beat, index) => {
+        const layout = laidOut[index];
+        return brollForBeat(beat, layout.startFrame, layout.durationFrames);
+      })
+      .filter((item): item is FrameBroll => item !== null)
+      .map((item) => ({
+        ...item,
+        endFrame: Math.min(segment.durationInFrames, item.endFrame),
+      }))
+      .filter((item) => item.endFrame > item.startFrame);
+    const firstBeat = beats[0];
+    return {
+      ...segment,
+      audioPlaybackRate: firstBeat?.audio.playbackRate ?? segment.audioPlaybackRate,
+      captionGroups,
+      broll: brolls[0] ?? null,
+      brolls,
+    };
+  });
+
+  const sfxEvents = buildSfxEventsFromBeatTimeline(timeline, fps);
+  const viralQa = buildViralQaReport(timeline, sfxEvents);
+  return {
+    ...props,
+    beatTimeline: timeline,
+    musicBed: props.musicBed ?? defaultMusicBed(options.musicAssetPath),
+    sfxEvents,
+    qualityReport: {
+      brollSkipped: [],
+      ttsNormalizations: [],
+      captionWarnings: [],
+      ...props.qualityReport,
+      viralQa,
+    },
+    segments,
+  };
+}

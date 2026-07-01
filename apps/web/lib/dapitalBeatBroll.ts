@@ -1,0 +1,1095 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { getCompanyConfig } from "@/config/brand";
+import { cacheToDisk } from "@/lib/_node/mediaDownload";
+import { resolveBrollsForSegment } from "@/lib/broll";
+import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
+import { validateLocalImageFile } from "@/lib/localImageDecode";
+import { generateImageWithOpenAI } from "@/lib/openai";
+import type {
+  BeatTimelineBeat,
+  FrameCaptionGroup,
+  FrameBroll,
+  FrameSegment,
+  MainCompositionInputProps,
+  PlannedBroll,
+  PlannedSegment,
+  SfxEvent,
+} from "@/lib/types";
+
+function hashValue(input: string): string {
+  return createHash("sha1").update(input).digest("hex");
+}
+
+const DAPITAL_BROLL_SFX_ASSETS: Record<SfxEvent["type"], string> = {
+  card_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/01_tiny_accent_orig043.mp3",
+  hit: "assets/sfx/kxKCRaAEwAY/01_impacts_landings/08_impact_landing_orig055.mp3",
+  whoosh: "assets/sfx/kxKCRaAEwAY/02_whoosh_speed_transitions/01_whoosh_sweep_orig012.mp3",
+  impact: "assets/sfx/kxKCRaAEwAY/06_cinematic_booms/02_cinematic_boom_orig033.mp3",
+  cta_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/04_tiny_accent_orig015.mp3",
+  transition_pop: "assets/sfx/transition-pop.mp3",
+};
+
+const DAPITAL_STORYBOARD_ASSETS = {
+  marketMeme: "/generated/broll/dapital-dapital_user_meme_a4186206c041-9208d01b5b.mp4",
+  authorityNyse: "/generated/broll/dapital-dapital_authority_bill_ackman_nyse_crop_01-c00aec02ce.mp4",
+  officialBetaAd: "/generated/broll/dapital-dapital_clip_63975bb3af49-8467a3738b.mp4",
+  officialAdIntro: "/generated/broll/dapital-dapital_clip_9cd211d842be-c7b70e3738.mp4",
+  productHoldings: "/generated/broll/dapital-dapital_drive_app_holdings_perps_210358-a53c1709bb.mp4",
+  productMain: "/generated/broll/dapital-dapital_drive_app_main_perps_cash_210358-d8bc67a9e0.mp4",
+  productStaticAccount: "/generated/broll/dapital-dapital_drive_app_static_account_holdings_000020-2f8a26f63d.mp4",
+  brandLoop: "/generated/broll/dapital-dapital_drive_brand_office_loop-2830197c9c.mp4",
+  stewieReaction: "/generated/broll/dapital-dapital_family_guy_stewie_stewie-93a20c351b.mp4",
+  aiDeadLastInfoChain: "/generated/broll/dapital-ai-dead-last-info-chain-v01.png",
+  aiPrivateChatSignal: "/generated/broll/dapital-ai-private-chat-signal-v01.png",
+  aiTimelineTooLate: "/generated/broll/dapital-ai-timeline-too-late-v01.png",
+  aiCleanTheSheets: "/generated/broll/dapital-ai-clean-the-sheets-v01.png",
+  aiStewieKoreanStruggle: "/generated/broll/dapital-ai-stewie-korean-struggle-v01.png",
+  aiRealPrivateSignalDesk: "/generated/broll/dapital-ai-real-private-signal-desk-v01.png",
+  aiRealTimelineTooLate: "/generated/broll/dapital-ai-real-timeline-too-late-v01.png",
+  aiRealRiskControls: "/generated/broll/dapital-ai-real-risk-controls-v01.png",
+  aiReadableRiskControls: "/generated/broll/dapital-ai-readable-risk-controls-v01.png",
+} as const;
+
+type StoryboardBroll = {
+  url: string;
+  source: FrameBroll["source"];
+  mediaType: FrameBroll["mediaType"];
+  title: string;
+  query: string;
+  anchor: RegExp;
+  durationFrames: number;
+};
+
+type AiStoryboardSpec = {
+  title: string;
+  query: string;
+  anchor: RegExp;
+  durationFrames: number;
+  assetUrl?: string;
+  prompt: string;
+  dynamic?: boolean;
+};
+
+function slotForBeat(beat: BeatTimelineBeat): DapitalLibrarySlot {
+  const text = beat.spokenText.toLowerCase();
+  if (beat.function === "hook") return "hook_graphic";
+  if (beat.function === "cta") return "cta_card";
+  if (/\bdapital\b|\bfeed\b|\branked\b|\bsignals\b|\bapp\b/.test(text)) {
+    return "product_bridge";
+  }
+  if (beat.function === "verdict" || beat.function === "limitation") {
+    return "concept_visual";
+  }
+  if (beat.speaker.toLowerCase() === "stewie" && /\bcooked|over|bro|bet|tweet\b/.test(text)) {
+    return "reaction_meme";
+  }
+  if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|market|5x|hours?\b/.test(text)) {
+    return "proof_source";
+  }
+  return "concept_visual";
+}
+
+function visualTypeForSlot(slot: DapitalLibrarySlot): PlannedBroll["visualType"] {
+  if (slot === "reaction_meme") return "reaction_meme";
+  if (slot === "product_bridge") return "company_visual";
+  if (slot === "cta_card") return "playbook_visual";
+  if (slot === "proof_source") return "proof";
+  if (slot === "hook_graphic") return "source_receipt";
+  return "data_visual";
+}
+
+function firstMatchingBeat(
+  beats: BeatTimelineBeat[],
+  selected: Set<string>,
+  predicate: (beat: BeatTimelineBeat) => boolean,
+): BeatTimelineBeat | undefined {
+  return beats.find((beat) => !selected.has(beat.id) && predicate(beat));
+}
+
+function selectKeyBrollBeats(beats: BeatTimelineBeat[]): Set<string> {
+  return new Set([...beats]
+    .filter((beat) => beat.evidenceCard.type !== "none")
+    .sort((left, right) => left.startSec - right.startSec)
+    .map((beat) => beat.id));
+}
+
+function displayFramesForSlot(slot: DapitalLibrarySlot, segmentFrames: number, startFrame: number): number {
+  const targetFrames =
+    slot === "product_bridge" ? 132 :
+    slot === "proof_source" ? 118 :
+    slot === "hook_graphic" ? 92 :
+    slot === "cta_card" ? 150 :
+    96;
+  return Math.max(42, Math.min(targetFrames, segmentFrames - startFrame));
+}
+
+function maxBrollsForSegment(segment: FrameSegment): number {
+  if (/\bcomment trade|hop on|comment alpha|cta\b/i.test(segment.text)) return 1;
+  if (/\bdapital\b|\branked\b|\bfeed\b|\bsignals\b|\blanguage wall\b/i.test(segment.text)) return 3;
+  if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) return 2;
+  if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) return 2;
+  return 1;
+}
+
+function wordFrameForAnchor(segment: FrameSegment, anchor: RegExp): number {
+  const word = segment.words.find((item) => anchor.test(item.text));
+  return word?.startFrame ?? 0;
+}
+
+function variantSeedFromInputProps(inputProps: MainCompositionInputProps): string {
+  const audioSeed = inputProps.segments
+    .map((segment) => segment.audioUrl)
+    .filter(Boolean)
+    .join("|");
+  return hashValue(audioSeed || inputProps.segments.map((segment) => segment.text).join("|")).slice(0, 10);
+}
+
+const DAPITAL_CTA_CLIP_IDS = [
+  "dapital_drive_brand_office_loop",
+  "dapital_drive_banner_2",
+  "dapital_drive_bull_1",
+  "dapital_drive_bull_2",
+] as const;
+
+function isDapitalFirstRevealSegment(segment: FrameSegment): boolean {
+  return /\bdapital does|pulls trading signals|that's literally what dapital does\b/i.test(segment.text);
+}
+
+function isDapitalCtaSegment(segment: FrameSegment): boolean {
+  return /\bcomment trade|hop on|comment alpha|best way\b/i.test(segment.text);
+}
+
+function ctaClipIdForSeed(seed: string): string {
+  const value = Number.parseInt(hashValue(seed).slice(0, 8), 16);
+  return DAPITAL_CTA_CLIP_IDS[value % DAPITAL_CTA_CLIP_IDS.length];
+}
+
+function scriptContextForSegment(inputProps: MainCompositionInputProps, segment: FrameSegment): string {
+  const index = inputProps.segments.findIndex((item) => item.id === segment.id);
+  const start = Math.max(0, index - 2);
+  const end = Math.min(inputProps.segments.length, index + 3);
+  return inputProps.segments
+    .slice(start, end)
+    .map((item) => `${item.speaker}: ${item.text}`)
+    .join("\n")
+    .slice(0, 1200);
+}
+
+function isTestRuntime(): boolean {
+  return process.env.NODE_ENV === "test" ||
+    process.env.npm_lifecycle_event === "test" ||
+    process.env.NODE_TEST_CONTEXT === "child-v8";
+}
+
+function localBeatFramesForSegment(segment: FrameSegment, beats: BeatTimelineBeat[], beat: BeatTimelineBeat): {
+  startFrame: number;
+  durationFrames: number;
+} {
+  const sorted = [...beats].sort((left, right) => left.startSec - right.startSec);
+  const totalBeatSec = sorted.reduce((sum, item) => sum + item.durationSec, 0) || sorted.length || 1;
+  let cursorFrame = 0;
+  for (let index = 0; index < sorted.length; index++) {
+    const current = sorted[index];
+    const remainingFrames = Math.max(18, segment.durationInFrames - cursorFrame);
+    const proportionalFrames = Math.round((segment.durationInFrames * current.durationSec) / totalBeatSec);
+    const durationFrames = index === sorted.length - 1
+      ? remainingFrames
+      : Math.max(18, Math.min(remainingFrames, proportionalFrames));
+    if (current.id === beat.id) {
+      return {
+        startFrame: cursorFrame,
+        durationFrames,
+      };
+    }
+    cursorFrame = Math.min(segment.durationInFrames, cursorFrame + durationFrames);
+  }
+  return {
+    startFrame: 0,
+    durationFrames: Math.max(18, segment.durationInFrames),
+  };
+}
+
+function placeholderBrollForBeat(
+  segment: FrameSegment,
+  beats: BeatTimelineBeat[],
+  beat: BeatTimelineBeat,
+  slot: DapitalLibrarySlot,
+): FrameBroll {
+  const layout = localBeatFramesForSegment(segment, beats, beat);
+  const startFrame = Math.max(0, Math.min(segment.durationInFrames - 1, layout.startFrame));
+  return {
+    url: `card://dapital-placeholder/${beat.id}`,
+    startFrame,
+    endFrame: Math.min(
+      segment.durationInFrames,
+      startFrame + displayFramesForSlot(slot, segment.durationInFrames, startFrame),
+    ),
+    sourceDurationSec: beat.durationSec,
+    source: "generated",
+    mediaType: "image",
+    query: beat.evidenceCard.type,
+    title: beat.evidenceCard.title,
+    anchorPhrase: beat.captionKeywords.join(" "),
+    attributionSource: "beat_timeline_placeholder",
+  };
+}
+
+function dynamicDapitalPrompt(params: {
+  segment: FrameSegment;
+  scriptContext: string;
+  slot: DapitalLibrarySlot;
+}): string {
+  const { segment, scriptContext, slot } = params;
+  const text = segment.text.replace(/\s+/g, " ").trim();
+
+  return [
+    "Create a realistic horizontal 16:9 B-roll image for a TikTok-style Dapital video.",
+    `B-roll role: ${slot}.`,
+    `Current script line: "${text}"`,
+    "Surrounding script context:",
+    scriptContext,
+    "Make the image visually explain this exact script moment. Use realistic or screenshot-like trading/social-finance imagery when it helps.",
+    "Readable screen/UI text is allowed if it directly supports the line.",
+    "Avoid fake guaranteed-profit claims, fake exact balances, unrelated logos, unrelated news screenshots, QR codes, subtitles, speech bubbles, watermarks, and generic abstract fintech art.",
+  ].join(" ");
+}
+
+async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: string): Promise<string | null> {
+  // Guard before the disk-cache check so test runs behave the same on every
+  // machine and can never reach the paid OpenAI image endpoint.
+  if (isTestRuntime()) {
+    return null;
+  }
+  const prompt = `${spec.prompt}\nUnique render seed: ${seed}`;
+  const filename = `dapital-ai-${hashValue(`${seed}:${spec.query}:${spec.prompt}`).slice(0, 16)}.png`;
+  const filePath = path.join(GENERATED_BROLL_DIR, filename);
+  try {
+    const existingOk = await validateLocalImageFile(filePath);
+    if (existingOk !== false) {
+      return generatedAssetUrl("broll", filename);
+    }
+  } catch {
+  }
+
+  try {
+    const bytes = await generateImageWithOpenAI(prompt, { size: "1536x1024" });
+    await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename });
+    const decodeOk = await validateLocalImageFile(filePath);
+    if (decodeOk === false) {
+      return null;
+    }
+    return generatedAssetUrl("broll", filename);
+  } catch (error) {
+    console.warn(
+      "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+}
+
+function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
+  const text = segment.text.toLowerCase();
+  const specs: StoryboardBroll[] =
+    /\bdead last|info chain|blows up\b/.test(text)
+      ? [
+          {
+            url: DAPITAL_STORYBOARD_ASSETS.aiDeadLastInfoChain,
+            source: "generated",
+            mediaType: "image",
+            title: "AI storyboard: dead last in the info chain",
+            query: "ai-storyboard | dead last info chain",
+            anchor: /\bdead|last|chain/i,
+            durationFrames: 96,
+          },
+        ]
+      : /\bdon't speak korean|over for me\b/.test(text)
+        ? [
+            {
+              url: DAPITAL_STORYBOARD_ASSETS.aiStewieKoreanStruggle,
+              source: "generated",
+              mediaType: "image",
+              title: "AI storyboard: Stewie struggle speaking Korean",
+              query: "ai-storyboard | Stewie struggle speaking Korean",
+              anchor: /\bkorean|over/i,
+              durationFrames: 96,
+            },
+          ]
+        : /\balready 5x|5x'd|why am i this cooked\b/.test(text)
+      ? [
+          {
+            url: DAPITAL_STORYBOARD_ASSETS.marketMeme,
+            source: "manual",
+            mediaType: "video",
+            title: "storyboard: market already moved",
+            query: "storyboard | already 5x | real market meme",
+            anchor: /\b5x/i,
+            durationFrames: 104,
+          },
+          {
+            url: DAPITAL_STORYBOARD_ASSETS.stewieReaction,
+            source: "manual",
+            mediaType: "video",
+            title: "storyboard: cooked reaction",
+            query: "storyboard | cooked panic reaction",
+            anchor: /\bcooked/i,
+            durationFrames: 58,
+          },
+        ]
+        : /\bpeople tweet\b/.test(text)
+          ? []
+          : /\bkorean|chinese|vietnamese|telegrams|translated\b/.test(text)
+            ? []
+            : /\btimeline\b/.test(text)
+              ? [
+                  {
+                    url: DAPITAL_STORYBOARD_ASSETS.aiRealTimelineTooLate,
+                    source: "generated",
+                    mediaType: "image",
+                    title: "AI storyboard: realistic timeline gets the move too late",
+                    query: "ai-storyboard | realistic timeline too late",
+                    anchor: /\btimeline|hits/i,
+                    durationFrames: 86,
+                  },
+                ]
+              : /\blag|hours|market's already|move's basically done\b/.test(text)
+                ? [
+                    {
+                      url: DAPITAL_STORYBOARD_ASSETS.aiCleanTheSheets,
+                      source: "generated",
+                      mediaType: "image",
+                      title: "AI storyboard: market already had its fun",
+                      query: "ai-storyboard | market already had its fun clean sheets",
+                      anchor: /\blag|hours|market/i,
+                      durationFrames: 104,
+                    },
+                  ]
+                : /\bdapital does|pulls trading signals|ranked|language wall|feed\b/.test(text)
+                    ? [
+                        {
+                          url: DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
+                          source: "manual",
+                          mediaType: "video",
+                          title: "storyboard: official Dapital app ad",
+                          query: "storyboard | official Dapital ad | product reveal",
+                          anchor: /\bdapital|pulls/i,
+                          durationFrames: 118,
+                        },
+                        {
+                          url: DAPITAL_STORYBOARD_ASSETS.productStaticAccount,
+                          source: "manual",
+                          mediaType: "video",
+                          title: "storyboard: clear Dapital account UI",
+                          query: "storyboard | official Dapital app UI | account holdings",
+                          anchor: /\branked|printing|feed/i,
+                          durationFrames: 118,
+                        },
+                      ]
+                    : /\blast to first|bumps me|bet\b/.test(text)
+                      ? [
+                          {
+                            url: DAPITAL_STORYBOARD_ASSETS.productMain,
+                            source: "manual",
+                            mediaType: "video",
+                            title: "storyboard: from last to first product payoff",
+                            query: "storyboard | Dapital main app UI | last to first payoff",
+                            anchor: /\blast|first|bet/i,
+                            durationFrames: 74,
+                          },
+                        ]
+                      : /\bguaranteed|stops?|leverage|exit liquidity\b/.test(text)
+                        ? [
+                            {
+                              url: DAPITAL_STORYBOARD_ASSETS.aiReadableRiskControls,
+                              source: "generated",
+                              mediaType: "image",
+                              title: "AI storyboard: readable risk controls",
+                              query: "ai-storyboard | readable risk controls stop loss",
+                              anchor: /\bstops|leverage|guaranteed/i,
+                              durationFrames: 82,
+                            },
+                            {
+                              url: DAPITAL_STORYBOARD_ASSETS.aiRealRiskControls,
+                              source: "generated",
+                              mediaType: "image",
+                              title: "AI storyboard: avoid exit liquidity",
+                              query: "ai-storyboard | realistic avoid exit liquidity",
+                              anchor: /\bexit|liquidity/i,
+                              durationFrames: 68,
+                            },
+                          ]
+                        : /\bcomment trade|hop on\b/.test(text)
+                          ? [
+                              {
+                                url: DAPITAL_STORYBOARD_ASSETS.brandLoop,
+                                source: "manual",
+                                mediaType: "video",
+                                title: "storyboard: Dapital CTA",
+                                query: "storyboard | Dapital brand CTA",
+                                anchor: /\bcomment|trade|hop/i,
+                                durationFrames: 64,
+                              },
+                            ]
+                          : [];
+
+  const brolls: FrameBroll[] = [];
+  for (const spec of specs) {
+    const startFrame = Math.max(0, Math.min(segment.durationInFrames - 1, wordFrameForAnchor(segment, spec.anchor)));
+    const endFrame = Math.min(segment.durationInFrames, startFrame + spec.durationFrames);
+    if (endFrame - startFrame < 10) continue;
+    brolls.push({
+      url: spec.url,
+      startFrame,
+      endFrame,
+      sourceDurationSec: undefined,
+      source: spec.source,
+      mediaType: spec.mediaType,
+      query: spec.query,
+      title: spec.title,
+      attributionSource: spec.source === "generated" ? "cached_ai_broll" : "dapital_storyboard",
+    });
+  }
+  return normalizeSegmentBrolls(segment, brolls);
+}
+
+function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: string): AiStoryboardSpec[] {
+  const text = segment.text.toLowerCase();
+  if (/\bdead last|info chain|blows up\b/.test(text)) {
+    return [];
+  }
+  if (/\bpeople tweet\b/.test(text)) {
+    return [];
+  }
+  if (/\bkorean|chinese|vietnamese|telegrams|translated\b/.test(text)) {
+      return [{
+      title: "AI storyboard: realistic private chats cook first",
+      query: "ai-storyboard | realistic private chat signal desk",
+      anchor: /\bkorean/i,
+      durationFrames: 104,
+      assetUrl: DAPITAL_STORYBOARD_ASSETS.aiRealPrivateSignalDesk,
+      prompt:
+        "Horizontal 16:9 cinematic B-roll image: several private groups of traders in different rooms connected by colored light beams, a valuable signal moving across rooms before reaching a separate late trader. Use only abstract lights and people. Do not show flags, language characters, chat bubbles, phones, screens, coins, crypto symbols, logos, charts, text, letters, numbers, UI, documents, or signs.",
+    }];
+  }
+  if (/\btimeline\b/.test(text)) {
+    return [];
+  }
+  if (/\bdon't speak korean|over for me\b/.test(text)) {
+    return [{
+      title: "AI storyboard: stuck behind the language wall",
+      query: "ai-storyboard | Stewie struggle speaking Korean",
+      anchor: /\bkorean|over/i,
+      durationFrames: 96,
+      assetUrl: DAPITAL_STORYBOARD_ASSETS.aiStewieKoreanStruggle,
+      prompt:
+        "Horizontal 16:9 cinematic B-roll image: a frustrated trader blocked by a translucent wall of abstract glowing patterns, a valuable light signal visible on the other side. The wall must contain no symbols or writing. Do not show text, letters, numbers, language characters, phones, chat bubbles, coins, logos, charts, screens, UI, documents, or signs.",
+    }];
+  }
+  if (/\blast to first|bumps me|bet\b/.test(text)) {
+    return [];
+  }
+  if (/\bguaranteed|stops?|leverage|risk\b/.test(text)) {
+    return [];
+  }
+  if (
+    !/\bdapital does|pulls trading signals|ranked|language wall|feed|comment trade|hop on\b/.test(text) &&
+    !/\balready 5x|5x'd|why am i this cooked\b/.test(text)
+  ) {
+    return [{
+      title: "AI storyboard: fresh realistic Dapital claim visual",
+      query: `ai-storyboard | fresh realistic | ${segment.text.slice(0, 90)}`,
+      anchor: /\b[a-z0-9]+\b/i,
+      durationFrames: 96,
+      prompt: dynamicDapitalPrompt({
+        segment,
+        scriptContext,
+        slot: "concept_visual",
+      }),
+      dynamic: true,
+    }];
+  }
+  return [];
+}
+
+async function resolveAiStoryboardBrollsForSegment(params: {
+  segment: FrameSegment;
+  usedBrollUrls: Set<string>;
+  fps: number;
+  seed: string;
+  scriptContext: string;
+}): Promise<FrameBroll[]> {
+  const resolved: FrameBroll[] = [];
+  for (const spec of aiStoryboardSpecsForSegment(params.segment, params.scriptContext)) {
+    const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, wordFrameForAnchor(params.segment, spec.anchor)));
+    const endFrame = Math.min(params.segment.durationInFrames, startFrame + spec.durationFrames);
+    if (endFrame - startFrame < 10) continue;
+    const assetUrl = spec.dynamic
+      ? await generateDynamicDapitalAiBroll(spec, params.seed)
+      : spec.assetUrl;
+    if (!assetUrl) continue;
+    if (params.usedBrollUrls.has(assetUrl)) continue;
+    params.usedBrollUrls.add(assetUrl);
+    resolved.push({
+      url: assetUrl,
+      startFrame,
+      endFrame,
+      sourceDurationSec: undefined,
+      source: "generated",
+      mediaType: "image",
+      query: spec.query,
+      title: spec.title,
+      attributionSource: "cached_ai_broll",
+    });
+  }
+  return resolved;
+}
+
+function normalizeSegmentBrolls(segment: FrameSegment, brolls: FrameBroll[]): FrameBroll[] {
+  const maxCount = maxBrollsForSegment(segment);
+  const sorted = [...brolls].sort((left, right) => left.startFrame - right.startFrame);
+  const normalized: FrameBroll[] = [];
+  let cursor = 0;
+  const minGapFrames = 8;
+
+  for (const broll of sorted) {
+    if (normalized.length >= maxCount) break;
+    const originalDuration = Math.max(42, broll.endFrame - broll.startFrame);
+    const startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
+    const endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
+    if (endFrame - startFrame < 10) {
+      continue;
+    }
+    normalized.push({
+      ...broll,
+      startFrame,
+      endFrame,
+    });
+    cursor = endFrame;
+  }
+
+  return normalized;
+}
+
+function sfxTypeForBroll(segment: FrameSegment, broll: FrameBroll): SfxEvent["type"] {
+  const descriptor = `${segment.text} ${broll.title ?? ""} ${broll.query ?? ""}`.toLowerCase();
+  if (/\bcta_card|comment trade|comment alpha\b/.test(descriptor)) return "cta_pop";
+  if (/\bhook_graphic|5x|cooked\b/.test(descriptor)) return "hit";
+  if (/\bexit liquidity|guaranteed|stops?|leverage|risk controls\b/.test(descriptor)) return "card_pop";
+  if (/\bofficial|product|ui|dapital|app|holdings|feed|watchlist\b/.test(descriptor)) return "card_pop";
+  if (/\bai storyboard|language|korean|timeline|lag|market already\b/.test(descriptor)) return "whoosh";
+  return "card_pop";
+}
+
+function sfxVolumeForType(type: SfxEvent["type"]): number {
+  if (type === "impact") return 0.24;
+  if (type === "hit") return 0.33;
+  if (type === "whoosh") return 0.2;
+  if (type === "card_pop") return 0.18;
+  if (type === "cta_pop") return 0.2;
+  return 0.16;
+}
+
+function buildDapitalBrollSfxEvents(segments: FrameSegment[], fps: number): SfxEvent[] {
+  const events: SfxEvent[] = [];
+  let cursor = 0;
+  let lastEventFrame = -Infinity;
+  const minGapFrames = Math.round(fps * 0.42);
+  for (const segment of segments) {
+    const brolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
+    for (const broll of brolls) {
+      const type = sfxTypeForBroll(segment, broll);
+      const frame = cursor + broll.startFrame;
+      if (frame - lastEventFrame < minGapFrames) continue;
+      events.push({
+        frame,
+        type,
+        volume: sfxVolumeForType(type),
+        assetPath: DAPITAL_BROLL_SFX_ASSETS[type],
+        reason: `dapital_broll_in:${segment.lineNumber}:${broll.title ?? broll.query ?? "gallery"}`,
+      });
+      lastEventFrame = frame;
+    }
+    cursor += segment.durationInFrames;
+  }
+  return events;
+}
+
+function isOfficialDapitalProductBroll(broll: FrameBroll): boolean {
+  const descriptor = `${broll.url} ${broll.title ?? ""} ${broll.query ?? ""}`.toLowerCase();
+  return (
+    /dapital-dapital_clip_9cd211d842be/.test(descriptor) ||
+    /dapital_drive_app_/.test(descriptor) ||
+    /official dapital app ad|clear dapital account ui|product payoff/.test(descriptor)
+  );
+}
+
+function overlapsCaption(group: FrameCaptionGroup, broll: FrameBroll): boolean {
+  return group.startFrame < broll.endFrame && group.endFrame > broll.startFrame;
+}
+
+function repairProductUiCaptions(segment: FrameSegment): FrameSegment {
+  const brolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
+  const productBrolls = brolls.filter(isOfficialDapitalProductBroll);
+  if (productBrolls.length === 0) {
+    return segment;
+  }
+
+  let changed = false;
+  const captionGroups = segment.captionGroups.map((group) => {
+    if (!productBrolls.some((broll) => overlapsCaption(group, broll))) {
+      return group;
+    }
+    changed = true;
+    return {
+      ...group,
+      layout: {
+        ...group.layout,
+        fontSize: Math.min(group.layout.fontSize, 76),
+        yPercent: 82,
+        xPercent: 50,
+        maxWidth: Math.min(group.layout.maxWidth ?? 900, 880),
+        textAlign: "center" as const,
+        anchor: "center" as const,
+      },
+    };
+  });
+
+  return changed ? { ...segment, captionGroups } : segment;
+}
+
+function needsAiLanguageConcept(beat: BeatTimelineBeat): boolean {
+  return /\bkorean|chinese|vietnamese|telegram|translated|english|language\b/i.test(beat.spokenText) &&
+    !/\bdapital|feed|ranked|signals\b/i.test(beat.spokenText);
+}
+
+function needsScriptSpecificAiConcept(beat: BeatTimelineBeat): boolean {
+  return needsAiLanguageConcept(beat) ||
+    /\btimeline|lag|hours|clean the sheets|don't speak korean|over for me\b/i.test(beat.spokenText);
+}
+
+function selectScriptSpecificAiBeatIds(beats: BeatTimelineBeat[]): Set<string> {
+  const sorted = [...beats]
+    .filter((beat) => beat.evidenceCard.type !== "none")
+    .sort((left, right) => left.startSec - right.startSec);
+  const selected = new Set<string>();
+  const add = (predicate: (beat: BeatTimelineBeat) => boolean) => {
+    if (selected.size >= 4) return;
+    const beat = sorted.find((item) =>
+      !selected.has(item.id) &&
+      !/\bdapital|feed|ranked|signals|stops?|leverage|exit liquidity\b/i.test(item.spokenText) &&
+      predicate(item)
+    );
+    if (beat) selected.add(beat.id);
+  };
+
+  add((beat) => /\bkorean|chinese|vietnamese|telegram|translated|english\b/i.test(beat.spokenText));
+  add((beat) => /\bdon't speak korean|over for me\b/i.test(beat.spokenText));
+  add((beat) => /\btimeline|lag|hours|clean the sheets\b/i.test(beat.spokenText));
+  add((beat) => /\bdead last|info chain|blows up|people tweet|cooked\b/i.test(beat.spokenText));
+  add((beat) => /\bmarket|move|already had its fun|showing up\b/i.test(beat.spokenText));
+
+  return selected;
+}
+
+function cachedAiConceptForBeat(beat: BeatTimelineBeat): { url: string; title: string; query: string } | null {
+  return null;
+}
+
+function cachedAiBrollForBeat(beat: BeatTimelineBeat, existing: FrameBroll): FrameBroll | null {
+  const concept = cachedAiConceptForBeat(beat);
+  if (!concept) return null;
+  return {
+    ...existing,
+    url: concept.url,
+    source: "generated",
+    mediaType: "image",
+    sourceDurationSec: undefined,
+    query: concept.query,
+    title: concept.title,
+    attributionUrl: undefined,
+    attributionSource: "cached_ai_broll",
+  };
+}
+
+async function resolveAiLanguageConceptBroll(params: {
+  segment: FrameSegment;
+  beat: BeatTimelineBeat;
+  existing: FrameBroll;
+  usedBrollUrls: Set<string>;
+  fps: number;
+}): Promise<FrameBroll | null> {
+  const company = getCompanyConfig("dapital");
+  if (!company) return null;
+  const planned = plannedSegmentForBeat(params.segment, params.beat, "concept_visual");
+  const plan = planned.brollPlan;
+  const generated = await resolveBrollsForSegment({
+    company,
+    segment: {
+      ...planned,
+      brollPlan: plan
+        ? {
+            ...plan,
+            sopSlotType: "concept_visual",
+            visualType: "generated",
+            searchQuery: "",
+            reactionQuery: "",
+            generationPrompt:
+              "Horizontal 16:9 cinematic concept image: multilingual crypto trading signals spreading through Korean, Chinese, and Vietnamese private chat communities before reaching English-language traders. Picture-only, no words, no letters, no numbers, no chat bubbles, no app UI, no logos, no readable screens.",
+            visualReason:
+              "The language-group-chat claim has no precise Dapital gallery proof clip, so use a no-text AI concept visual instead of unrelated market footage.",
+          }
+        : null,
+    },
+    words: params.segment.words.map((word) => ({
+      text: word.text,
+      start: word.startFrame / params.fps,
+      end: word.endFrame / params.fps,
+      highlighted: word.highlighted,
+      highlightColor: word.highlightColor,
+    })),
+    durationSec: params.segment.durationInFrames / params.fps,
+    usedBrollUrls: params.usedBrollUrls,
+  });
+  const first = generated.find((broll) => broll.source === "generated") ?? generated[0];
+  if (!first) return null;
+  params.usedBrollUrls.add(first.url);
+  return {
+    ...params.existing,
+    url: first.url,
+    source: first.source,
+    mediaType: first.mediaType,
+    sourceDurationSec: first.sourceDurationSec,
+    query: first.query,
+    title: first.title ?? "AI language-arbitrage concept",
+    attributionUrl: first.attributionUrl,
+    attributionSource: first.attributionSource,
+  };
+}
+
+async function resolveDapitalAiFallbackForBeat(params: {
+  segment: FrameSegment;
+  beat: BeatTimelineBeat;
+  existing: FrameBroll;
+  slot: DapitalLibrarySlot;
+  usedBrollUrls: Set<string>;
+  seed: string;
+  scriptContext: string;
+}): Promise<FrameBroll | null> {
+  if (isTestRuntime()) {
+    return null;
+  }
+  const spec: AiStoryboardSpec = {
+    title: "AI fallback: script-specific Dapital B-roll",
+    query: `dapital-approved-library | ai-fallback | ${params.beat.spokenText.slice(0, 90)}`,
+    anchor: /\b[a-z0-9]+\b/i,
+    durationFrames: displayFramesForSlot("concept_visual", params.segment.durationInFrames, Math.max(0, params.existing.startFrame)),
+    prompt: dynamicDapitalPrompt({
+      segment: params.segment,
+      scriptContext: params.scriptContext,
+      slot: params.slot,
+    }),
+    dynamic: true,
+  };
+  const assetUrl = await generateDynamicDapitalAiBroll(spec, params.seed);
+  if (!assetUrl || params.usedBrollUrls.has(assetUrl)) {
+    return null;
+  }
+  params.usedBrollUrls.add(assetUrl);
+  const startFrame = Math.max(0, params.existing.startFrame);
+  const endFrame = Math.min(
+    params.segment.durationInFrames,
+    startFrame + displayFramesForSlot("concept_visual", params.segment.durationInFrames, startFrame),
+  );
+  return {
+    ...params.existing,
+    startFrame,
+    endFrame,
+    url: assetUrl,
+    source: "generated",
+    mediaType: "image",
+    sourceDurationSec: undefined,
+    query: spec.query,
+    title: spec.title,
+    attributionUrl: undefined,
+    attributionSource: "openai_script_context_fallback",
+  };
+}
+
+async function resolveDapitalCtaBrollForSegment(params: {
+  segment: FrameSegment;
+  usedBrollUrls: Set<string>;
+  seed: string;
+}): Promise<FrameBroll | null> {
+  const clipId = ctaClipIdForSeed(params.seed);
+  const planned: PlannedSegment = {
+    id: `${params.segment.id}-cta`,
+    lineNumber: params.segment.lineNumber,
+    rawLine: `${params.segment.speaker}: ${params.segment.text}`,
+    text: params.segment.text,
+    scriptMode: params.segment.scriptMode,
+    speaker: params.segment.speaker,
+    speakerSource: "inferred",
+    manualBroll: null,
+    highlightPhrases: ["Dapital"],
+    highlightSource: "inferred",
+    brollPlan: {
+      decisionSource: "director",
+      sopSlotType: "cta_card",
+      visualType: "playbook_visual",
+      searchQuery: `dapital_clip_id:${clipId} official Dapital CTA brand close`,
+      reactionQuery: "",
+      generationPrompt: "",
+      anchorPhrase: "Dapital",
+      confidence: 1,
+      visualReason: "Use approved Dapital brand-close CTA asset.",
+      reuseReason: "none",
+    },
+  };
+  const resolved = await resolveDapitalLibraryBroll({
+    slot: "cta_card",
+    segment: planned,
+    usedBrollUrls: params.usedBrollUrls,
+  });
+  if (!resolved) return null;
+  params.usedBrollUrls.add(resolved.url);
+  const startFrame = Math.max(0, wordFrameForAnchor(params.segment, /\bcomment|trade|hop|best|dapital/i));
+  return {
+    url: resolved.url,
+    startFrame,
+    endFrame: Math.min(params.segment.durationInFrames, startFrame + displayFramesForSlot("cta_card", params.segment.durationInFrames, startFrame)),
+    sourceDurationSec: resolved.sourceDurationSec,
+    source: resolved.source,
+    mediaType: resolved.mediaType,
+    query: resolved.query,
+    title: resolved.title,
+    attributionUrl: resolved.attributionUrl,
+    attributionSource: resolved.attributionSource,
+  };
+}
+
+function plannedSegmentForBeat(segment: FrameSegment, beat: BeatTimelineBeat, slot: DapitalLibrarySlot): PlannedSegment {
+  return {
+    id: `${segment.id}-${beat.id}`,
+    lineNumber: segment.lineNumber,
+    rawLine: `${segment.speaker}: ${beat.spokenText}`,
+    text: beat.spokenText,
+    scriptMode: segment.scriptMode,
+    speaker: beat.speaker,
+    speakerSource: "inferred",
+    manualBroll: null,
+    highlightPhrases: beat.emphasisWords,
+    highlightSource: beat.emphasisWords.length > 0 ? "inferred" : "none",
+    brollPlan: {
+      decisionSource: "director",
+      sopSlotType: slot,
+      visualType: visualTypeForSlot(slot),
+      searchQuery: [
+        beat.spokenText,
+        beat.captionKeywords.join(" "),
+        beat.evidenceCard.title,
+        "dapital approved library",
+      ].filter(Boolean).join(" "),
+      reactionQuery: slot === "reaction_meme" ? beat.spokenText : "",
+      generationPrompt: "",
+      anchorPhrase: beat.captionKeywords.join(" ") || null,
+      confidence: 1,
+      visualReason: `Beat timeline ${beat.function} uses Dapital approved gallery slot ${slot}.`,
+      reuseReason: "none",
+    },
+  };
+}
+
+function beatsByLine(inputProps: MainCompositionInputProps): Map<number, BeatTimelineBeat[]> {
+  const map = new Map<number, BeatTimelineBeat[]>();
+  for (const beat of inputProps.beatTimeline?.beats ?? []) {
+    if (beat.evidenceCard.type === "none") continue;
+    const beats = map.get(beat.lineNumber) ?? [];
+    beats.push(beat);
+    map.set(beat.lineNumber, beats);
+  }
+  for (const beats of map.values()) {
+    beats.sort((left, right) => left.startSec - right.startSec);
+  }
+  return map;
+}
+
+export async function applyDapitalGalleryBrollToFrameProps(
+  inputProps: MainCompositionInputProps,
+): Promise<MainCompositionInputProps> {
+  if (inputProps.companyId !== "dapital" || !inputProps.beatTimeline) {
+    return inputProps;
+  }
+
+  const beatMap = beatsByLine(inputProps);
+  const selectedBeatIds = selectKeyBrollBeats(inputProps.beatTimeline.beats);
+  const scriptSpecificAiBeatIds = selectScriptSpecificAiBeatIds(inputProps.beatTimeline.beats);
+  const usedBrollUrls = new Set<string>();
+  const variantSeed = variantSeedFromInputProps(inputProps);
+  const segments: FrameSegment[] = [];
+  let hasUsedDapitalRevealAd = false;
+  for (const segment of inputProps.segments) {
+    const scriptContext = scriptContextForSegment(inputProps, segment);
+    const beats = beatMap.get(segment.lineNumber);
+    const existingBrolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
+    const resolvedBrolls: FrameBroll[] = [];
+
+    if (isDapitalCtaSegment(segment)) {
+      const ctaBroll = await resolveDapitalCtaBrollForSegment({
+        segment,
+        usedBrollUrls,
+        seed: `${variantSeed}:${segment.id}:cta`,
+      });
+      const normalizedBrolls = normalizeSegmentBrolls(segment, ctaBroll ? [ctaBroll] : []);
+      segments.push(repairProductUiCaptions({
+        ...segment,
+        broll: normalizedBrolls[0] ?? null,
+        brolls: normalizedBrolls,
+      }));
+      continue;
+    }
+
+    if (!hasUsedDapitalRevealAd && isDapitalFirstRevealSegment(segment)) {
+      const startFrame = Math.max(0, wordFrameForAnchor(segment, /\bdapital|pulls/i));
+      const revealBroll: FrameBroll = {
+        url: DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
+        startFrame,
+        endFrame: Math.min(segment.durationInFrames, startFrame + displayFramesForSlot("product_bridge", segment.durationInFrames, startFrame)),
+        sourceDurationSec: undefined,
+        source: "manual",
+        mediaType: "video",
+        query: "storyboard | official Dapital ad | first product reveal",
+        title: "storyboard: first Dapital reveal official ad",
+        attributionSource: "dapital_storyboard",
+      };
+      usedBrollUrls.add(revealBroll.url);
+      hasUsedDapitalRevealAd = true;
+      const normalizedBrolls = normalizeSegmentBrolls(segment, [revealBroll]);
+      segments.push(repairProductUiCaptions({
+        ...segment,
+        broll: normalizedBrolls[0] ?? null,
+        brolls: normalizedBrolls,
+      }));
+      continue;
+    }
+
+    for (const broll of storyboardBrollsForSegment(segment)) {
+      if (usedBrollUrls.has(broll.url)) continue;
+      usedBrollUrls.add(broll.url);
+      resolvedBrolls.push(broll);
+    }
+
+    for (const broll of await resolveAiStoryboardBrollsForSegment({
+      segment,
+      usedBrollUrls,
+      fps: inputProps.fps,
+      seed: `${variantSeed}:${segment.id}:ai-storyboard`,
+      scriptContext,
+    })) {
+      resolvedBrolls.push(broll);
+    }
+
+    if (!beats?.length) {
+      const normalizedBrolls = normalizeSegmentBrolls(segment, resolvedBrolls);
+      segments.push(repairProductUiCaptions({
+        ...segment,
+        broll: normalizedBrolls[0] ?? null,
+        brolls: normalizedBrolls,
+      }));
+      continue;
+    }
+
+    const selectedBeats = beats.filter((beat) => selectedBeatIds.has(beat.id));
+    for (let index = 0; index < selectedBeats.length; index++) {
+      const beat = selectedBeats[index];
+      if (!selectedBeatIds.has(beat.id)) {
+        continue;
+      }
+      const slot = slotForBeat(beat);
+      const existing = existingBrolls[index] ?? placeholderBrollForBeat(segment, beats, beat, slot);
+      if (scriptSpecificAiBeatIds.has(beat.id) && needsScriptSpecificAiConcept(beat)) {
+        const aiFallback = await resolveDapitalAiFallbackForBeat({
+          segment,
+          beat,
+          existing,
+          slot,
+          usedBrollUrls,
+          seed: `${variantSeed}:${segment.id}:${beat.id}:script-specific`,
+          scriptContext,
+        });
+        if (aiFallback) {
+          resolvedBrolls.push(aiFallback);
+          continue;
+        }
+      }
+      const resolved = await resolveDapitalLibraryBroll({
+        slot,
+        segment: plannedSegmentForBeat(segment, beat, slot),
+        usedBrollUrls,
+      });
+      if (resolved) {
+        usedBrollUrls.add(resolved.url);
+        const startFrame = Math.max(0, existing.startFrame);
+        const endFrame = Math.min(
+          segment.durationInFrames,
+          startFrame + displayFramesForSlot(slot, segment.durationInFrames, startFrame),
+        );
+        resolvedBrolls.push({
+          ...existing,
+          startFrame,
+          endFrame,
+          url: resolved.url,
+          source: resolved.source,
+          mediaType: resolved.mediaType,
+          sourceDurationSec: resolved.sourceDurationSec,
+          query: resolved.query,
+          title: resolved.title,
+          attributionUrl: resolved.attributionUrl,
+          attributionSource: resolved.attributionSource,
+        });
+        continue;
+      }
+
+      if (scriptSpecificAiBeatIds.has(beat.id)) {
+        const aiFallback = await resolveDapitalAiFallbackForBeat({
+          segment,
+          beat,
+          existing,
+          slot,
+          usedBrollUrls,
+          seed: `${variantSeed}:${segment.id}:${beat.id}`,
+          scriptContext,
+        });
+        if (aiFallback) {
+          resolvedBrolls.push(aiFallback);
+        }
+      }
+    }
+
+    const normalizedBrolls = normalizeSegmentBrolls(segment, resolvedBrolls);
+    segments.push(repairProductUiCaptions({
+      ...segment,
+      broll: normalizedBrolls[0] ?? null,
+      brolls: normalizedBrolls,
+    }));
+  }
+
+  return {
+    ...inputProps,
+    musicBed: {
+      enabled: true,
+      assetPath: inputProps.musicBed?.assetPath ?? "assets/music/selected-tracks/03-BOUNTYHUNTER-WOOPS-TECHNO-[yIZw-Tg5cFg].mp3",
+      volume: 0.145,
+      ducking: {
+        enabled: true,
+        voiceActiveVolume: 0.118,
+        noVoiceVolume: 0.17,
+      },
+    },
+    segments,
+    sfxEvents: buildDapitalBrollSfxEvents(segments, inputProps.fps ?? 30),
+  };
+}

@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  applyBeatTimelineToFrameProps,
+  buildSfxEventsFromBeatTimeline,
+  buildViralQaReport,
+  compileBeatTimelineFromScript,
+  DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT,
+} from "../lib/beatTimeline";
+import { applyDapitalGalleryBrollToFrameProps } from "../lib/dapitalBeatBroll";
+import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
+
+function frameSegment(params: {
+  lineNumber: number;
+  speaker: string;
+  text: string;
+  durationInFrames: number;
+}): FrameSegment {
+  const tokens = params.text.split(/\s+/).filter(Boolean);
+  const wordFrames = Math.max(2, Math.floor(params.durationInFrames / Math.max(1, tokens.length)));
+  return {
+    id: `seg-${params.lineNumber}`,
+    lineNumber: params.lineNumber,
+    text: params.text,
+    speaker: params.speaker,
+    audioUrl: "/generated/audio/test.mp3",
+    durationInFrames: params.durationInFrames,
+    broll: null,
+    brolls: [],
+    words: tokens.map((text, index) => ({
+      text,
+      startFrame: index * wordFrames,
+      endFrame: Math.min(params.durationInFrames, Math.max(index * wordFrames + 1, (index + 1) * wordFrames)),
+    })),
+    captionGroups: [],
+  };
+}
+
+function propsFromTimeline(): MainCompositionInputProps {
+  const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
+  return {
+    fps: 30,
+    companyId: "dapital",
+    companyAssetFolder: "public/assets/dapital",
+    background: null,
+    segments: timeline.beats.map((beat) =>
+      frameSegment({
+        lineNumber: beat.lineNumber,
+        speaker: beat.speaker,
+        text: beat.spokenText,
+        durationInFrames: Math.round(beat.durationSec * 30),
+      }),
+    ),
+  };
+}
+
+test("compiles the Dapital language-arbitrage script into dense claim beats", () => {
+  const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
+  const sfxEvents = buildSfxEventsFromBeatTimeline(timeline);
+  const qa = buildViralQaReport(timeline, sfxEvents);
+
+  assert.ok(timeline.beats.length >= 14);
+  assert.equal(timeline.beats[0].function, "hook");
+  assert.ok(timeline.beats.some((beat) => beat.function === "cta"));
+  assert.ok(timeline.beats.filter((beat) => beat.evidenceCard.type !== "none").length >= 8);
+  assert.ok(sfxEvents.length >= 10);
+  assert.notEqual(qa.status, "fail", qa.issues.map((issue) => issue.message).join("; "));
+  assert.ok(qa.metrics.estimatedWpm >= 190);
+});
+
+test("applies beat timeline to render props with keyword captions, evidence broll, sfx, and QA", () => {
+  const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
+  const props = applyBeatTimelineToFrameProps(propsFromTimeline(), timeline, {
+    musicAssetPath: "assets/music/dapital-bed.mp3",
+  });
+
+  assert.equal(props.beatTimeline?.beats.length, timeline.beats.length);
+  assert.equal(props.musicBed?.enabled, true);
+  assert.ok((props.sfxEvents?.length ?? 0) >= 10);
+  assert.equal(props.qualityReport?.viralQa?.status, "pass");
+  assert.ok(props.segments.some((segment) => (segment.brolls?.length ?? 0) > 0));
+  assert.ok(props.segments.every((segment) => segment.captionGroups.length > 0));
+  assert.ok(
+    props.segments.flatMap((segment) => segment.captionGroups).every((group) =>
+      group.text.split(/\s+/).length <= 5
+    ),
+  );
+});
+
+test("replaces Dapital beat fallback visuals with approved gallery B-roll", async () => {
+  const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
+  const beatProps = applyBeatTimelineToFrameProps(propsFromTimeline(), timeline);
+  const galleryProps = await applyDapitalGalleryBrollToFrameProps(beatProps);
+  const brolls = galleryProps.segments.flatMap((segment) => segment.brolls ?? []);
+
+  assert.ok(brolls.length >= 8);
+  assert.equal(brolls.filter((broll) => broll.url.startsWith("card://")).length, 0);
+  assert.equal(
+    brolls.filter((broll) => broll.url.includes("/assets/brand-reference/dapital/")).length,
+    0,
+  );
+  assert.ok(brolls.some((broll) => broll.mediaType === "video"));
+  assert.ok(brolls.every((broll) =>
+    broll.query?.includes("dapital-approved-library") ||
+    broll.query?.includes("storyboard")
+  ));
+});

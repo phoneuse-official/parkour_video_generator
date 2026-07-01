@@ -22,6 +22,7 @@ import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { inferScriptMode } from "@/lib/sopCompliance";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
+import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
 import {
@@ -296,7 +297,13 @@ export async function PATCH(req: Request) {
     visualStyle: existingVisualStyle,
     segments: rendered,
   };
-  await writeGeneratedJsonAtomically(propsPath, toFrameSegments(response));
+  const patchedProps = await applyExclusiveBeatPipeline({
+    companyId: company.id,
+    enableBroll: true,
+    segments: rendered,
+    props: toFrameSegments(response),
+  });
+  await writeGeneratedJsonAtomically(propsPath, patchedProps);
   await updateHistorySelection({
     companyId: company.id,
     sourceUrl: body.sourceUrl ?? null,

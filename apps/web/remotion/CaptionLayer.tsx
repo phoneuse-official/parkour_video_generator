@@ -206,21 +206,23 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
 
   // Highlighted: multi-color emphasis with the same thick black stroke.
   // Normal: bright yellow with the same stroke.
-  const fontSize = Math.min(152, Math.round((activeGroup.layout?.fontSize ?? 108) * 1.02));
+  const rawText = activeGroup.text || activeGroup.words.map((word) => word.text).join(" ");
+  const textLengthScale = rawText.length > 26 ? 0.82 : rawText.length > 20 ? 0.9 : 0.96;
+  const fontSize = Math.min(118, Math.round((activeGroup.layout?.fontSize ?? 92) * textLengthScale));
   const rows = wordsByRows(activeGroup);
   const theme = CAPTION_THEMES[activeGroup.layout?.themeId ?? "classic-yellow"];
   const xPercent = activeGroup.layout?.xPercent ?? 50;
   const rawYPercent = activeGroup.layout?.yPercent ?? 50;
   const yPercent =
-    rawYPercent > 78
-      ? 76
+    rawYPercent > 84
+      ? 84
       : rawYPercent < 30
         ? 36
-        : Math.max(36, Math.min(76, rawYPercent));
+        : Math.max(36, Math.min(84, rawYPercent));
   const anchor = activeGroup.layout?.anchor ?? "center";
   const translateX =
     anchor === "left" ? "0%" : anchor === "right" ? "-100%" : "-50%";
-  const maxWidth = Math.min(1040, activeGroup.layout?.maxWidth ?? 1040);
+  const maxWidth = Math.min(900, activeGroup.layout?.maxWidth ?? 900);
   const textAlign = activeGroup.layout?.textAlign ?? "center";
   const captionHeight = Math.ceil(fontSize * (rows.length > 1 ? 2.12 : 1.34));
   const groupLocalFrame = Math.max(0, frame - activeGroup.startFrame);
@@ -249,11 +251,11 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           fontSize,
           fontWeight: 900,
           color: theme.base,
-          WebkitTextStroke: `${Math.max(6, Math.round(fontSize * 0.08))}px black`,
+          WebkitTextStroke: `${Math.max(5, Math.round(fontSize * 0.075))}px black`,
           textShadow: theme.shadow,
           textTransform: "uppercase",
           letterSpacing: 0,
-          padding: `${Math.max(10, Math.round(fontSize * 0.08))}px 20px`,
+          padding: `${Math.max(8, Math.round(fontSize * 0.07))}px 14px`,
           textAlign,
           width: maxWidth,
           maxWidth,
@@ -284,7 +286,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
                     ? "flex-end"
                     : "center",
               alignItems: "center",
-              columnGap: Math.max(14, fontSize * 0.14),
+              columnGap: Math.max(10, fontSize * 0.1),
               minWidth: 0,
               width: "100%",
               overflow: "hidden",
@@ -310,6 +312,8 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
                     transition: "color 80ms linear",
                     whiteSpace: "nowrap",
                     maxWidth: "100%",
+                    minWidth: 0,
+                    flexShrink: 1,
                   }}
                 >
                   {word.text.trim()}

@@ -136,7 +136,7 @@ function isHorizontalGeneratedConcept(asset: RenderedBroll): boolean {
 }
 
 function isBlockedDapitalContextAsset(asset: RenderedBroll): boolean {
-  return /\b(02e11a9a91b0|elon musk|trillionaire|spacex|net worth|neicywoo20)\b/i.test(assetText(asset));
+  return /\b(02e11a9a91b0|elon musk|trillionaire|spacex|net worth|neicywoo20|dapital_market_chart|dapital_market_order_flow|dapital_market_global_signal_lag|pump_dump_v01|order_flow_v01|global_signal_lag_v01)\b/i.test(assetText(asset));
 }
 
 function slotTextMatch(asset: RenderedBroll, slotType: string): boolean {
@@ -288,7 +288,7 @@ export function buildBrollAssetQaReport(params: {
         severity: "error",
         lineNumber: slot.lineNumber,
         slotType: slot.sopSlotType,
-        message: "Dapital B-roll used an off-topic/high-risk Elon/SpaceX/trillionaire reference asset. Remove it from production selection.",
+        message: "Dapital B-roll used a blocked off-topic/high-risk or self-made explainer asset. Use official product/ad clips, approved real market clips, or AI storyboard images instead.",
         asset,
       });
     }
