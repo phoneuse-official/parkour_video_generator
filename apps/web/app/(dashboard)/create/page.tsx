@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clapperboard, FileText, Upload } from "lucide-react";
+import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
+import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
 import {
   isScriptSeedType,
@@ -9,7 +10,7 @@ import {
   type ScriptSeedType,
 } from "@/components/create/script-intake-panel";
 
-type CreateTab = "script" | "remix";
+type CreateTab = "script" | "remix" | "exclusive";
 
 export default function CreatePage() {
   const [activeTab, setActiveTab] = useState<CreateTab>("script");
@@ -19,8 +20,11 @@ export default function CreatePage() {
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
     const mode = params.get("mode");
-    if (mode === "script" || mode === "remix") {
+    if (mode === "script" || mode === "remix" || mode === "exclusive") {
       setActiveTab(mode);
+    }
+    if (mode === "dapital") {
+      setActiveTab("exclusive");
     }
     let hasScriptSeed = false;
     const seed = params.get("seed");
@@ -57,7 +61,7 @@ export default function CreatePage() {
             <div
               role="tablist"
               aria-label="Video generation mode"
-              className="grid w-full grid-cols-2 rounded-lg border border-border bg-muted/20 p-1 sm:w-[420px]"
+              className="grid w-full grid-cols-3 rounded-lg border border-border bg-muted/20 p-1 sm:w-[560px]"
             >
               <button
                 type="button"
@@ -87,6 +91,20 @@ export default function CreatePage() {
                 <FileText className="h-4 w-4" />
                 Script or URL
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "exclusive"}
+                onClick={() => setActiveTab("exclusive")}
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
+                  activeTab === "exclusive"
+                    ? "bg-emerald-600 text-white shadow-sm"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                <MonitorPlay className="h-4 w-4" />
+                Exclusive
+              </button>
             </div>
           </div>
         </header>
@@ -96,7 +114,7 @@ export default function CreatePage() {
             initialSeedType={initialSeedType}
             initialSeedValue={initialSeedValue}
           />
-        ) : (
+        ) : activeTab === "remix" ? (
           <section
             role="tabpanel"
             aria-label="Source-video remix"
@@ -104,6 +122,8 @@ export default function CreatePage() {
           >
             <RemixVideoPanel />
           </section>
+        ) : (
+          <ExclusiveClientPanel />
         )}
       </div>
     </main>
