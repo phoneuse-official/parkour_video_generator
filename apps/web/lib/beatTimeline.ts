@@ -14,11 +14,12 @@ import type {
 } from "./types";
 
 const DEFAULT_FPS = 30;
-// Calibrated against the 12 top reference reels (1.7M-6.3M views): every
-// winner narrates at 140-165 WPM (median 157) — perceived speed comes from
-// visual change rate, not speech rate. See
+// Calibrated against the 12 top reference reels (1.7M-6.3M views): winners
+// narrate at 140-165 WPM (median 157) — perceived speed comes from visual
+// change rate, not speech rate. Operator feedback found the bottom of that
+// band draggy, so we target the top of it. See
 // research/tech-peter-instagram-30k/analysis/twelvelabs/av-recipe-findings.md.
-const TARGET_WPM = 160;
+const TARGET_WPM = 170;
 
 /**
  * Companies whose renders run the beat pipeline. toFrameSegments must
@@ -31,8 +32,9 @@ export function isExclusiveBeatCompany(companyId: string | undefined): boolean {
 }
 
 export function exclusiveBeatAudioPlaybackRate(speaker: string): number {
-  // Mild speedup only: reference winners never exceed ~165 WPM narration.
-  return speaker.trim().toLowerCase() === "stewie" ? 1.1 : 1.05;
+  // Upper half of the reference band (~165-170 WPM): 1.05/1.1 tested as
+  // draggy, the old 1.22/1.3 overshot every reference winner.
+  return speaker.trim().toLowerCase() === "stewie" ? 1.18 : 1.12;
 }
 
 const MAX_BEAT_SEC = 4.0;

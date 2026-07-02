@@ -64,12 +64,13 @@ test("compiles the Dapital language-arbitrage script into dense claim beats", ()
   assert.equal(timeline.beats[0].function, "hook");
   assert.ok(timeline.beats.some((beat) => beat.function === "cta"));
   assert.ok(timeline.beats.filter((beat) => beat.evidenceCard.type !== "none").length >= 8);
-  // Calibrated against the 12 reference winners: 3-6 purposeful SFX and
-  // 140-170 WPM narration (see av-recipe-findings.md in the research dir).
+  // Calibrated against the 12 reference winners (140-165 WPM), tuned to the
+  // top of the band after operator feedback that ~155 felt draggy; 3-6
+  // purposeful SFX (see av-recipe-findings.md in the research dir).
   assert.ok(sfxEvents.length >= 3 && sfxEvents.length <= 6, `sfx count ${sfxEvents.length}`);
   assert.notEqual(qa.status, "fail", qa.issues.map((issue) => issue.message).join("; "));
   assert.ok(
-    qa.metrics.estimatedWpm >= 140 && qa.metrics.estimatedWpm <= 175,
+    qa.metrics.estimatedWpm >= 150 && qa.metrics.estimatedWpm <= 180,
     `wpm ${qa.metrics.estimatedWpm}`,
   );
 });

@@ -75,6 +75,38 @@ type AiStoryboardSpec = {
   dynamic?: boolean;
 };
 
+/**
+ * Product/brand visuals must not appear before the narrative introduces
+ * Dapital (SOP: tension before product; operator-reported bug: watchlist UI
+ * showed on the pre-reveal "language wall" line). Pre-reveal segments get
+ * their product-ish slots downgraded and product assets filtered out.
+ */
+const PRE_REVEAL_BLOCKED_STORYBOARD_URLS = new Set<string>([
+  DAPITAL_STORYBOARD_ASSETS.officialBetaAd,
+  DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
+  DAPITAL_STORYBOARD_ASSETS.productHoldings,
+  DAPITAL_STORYBOARD_ASSETS.productMain,
+  DAPITAL_STORYBOARD_ASSETS.productStaticAccount,
+  DAPITAL_STORYBOARD_ASSETS.brandLoop,
+]);
+
+function firstDapitalRevealLine(segments: FrameSegment[]): number {
+  for (const segment of segments) {
+    if (/\bdapital\b/i.test(segment.text)) {
+      return segment.lineNumber;
+    }
+  }
+  return -1;
+}
+
+function filterPreRevealBrolls(brolls: FrameBroll[]): FrameBroll[] {
+  return brolls.filter(
+    (broll) =>
+      !PRE_REVEAL_BLOCKED_STORYBOARD_URLS.has(broll.url) &&
+      !isOfficialDapitalProductBroll(broll),
+  );
+}
+
 function slotForBeat(beat: BeatTimelineBeat): DapitalLibrarySlot {
   const text = beat.spokenText.toLowerCase();
   if (beat.function === "hook") return "hook_graphic";
@@ -931,8 +963,10 @@ export async function applyDapitalGalleryBrollToFrameProps(
   const usedBrollUrls = new Set<string>();
   const variantSeed = variantSeedFromInputProps(inputProps);
   const segments: FrameSegment[] = [];
+  const revealLine = firstDapitalRevealLine(inputProps.segments);
   let hasUsedDapitalRevealAd = false;
   for (const segment of inputProps.segments) {
+    const isPreReveal = revealLine >= 0 && segment.lineNumber < revealLine;
     const scriptContext = scriptContextForSegment(inputProps, segment);
     const beats = beatMap.get(segment.lineNumber);
     const existingBrolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
@@ -994,7 +1028,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
     }
 
     if (!beats?.length) {
-      const normalizedBrolls = normalizeSegmentBrolls(segment, resolvedBrolls);
+      const normalizedBrolls = normalizeSegmentBrolls(segment, isPreReveal ? filterPreRevealBrolls(resolvedBrolls) : resolvedBrolls);
       segments.push(repairProductUiCaptions({
         ...segment,
         broll: normalizedBrolls[0] ?? null,
@@ -1009,7 +1043,11 @@ export async function applyDapitalGalleryBrollToFrameProps(
       if (!selectedBeatIds.has(beat.id)) {
         continue;
       }
-      const slot = slotForBeat(beat);
+      const beatSlot = slotForBeat(beat);
+      const slot: DapitalLibrarySlot =
+        isPreReveal && (beatSlot === "product_bridge" || beatSlot === "cta_card")
+          ? "concept_visual"
+          : beatSlot;
       const existing = existingBrolls[index] ?? placeholderBrollForBeat(segment, beats, beat, slot);
       if (scriptSpecificAiBeatIds.has(beat.id) && needsScriptSpecificAiConcept(beat)) {
         const aiFallback = await resolveDapitalAiFallbackForBeat({
@@ -1070,7 +1108,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
       }
     }
 
-    const normalizedBrolls = normalizeSegmentBrolls(segment, resolvedBrolls);
+    const normalizedBrolls = normalizeSegmentBrolls(segment, isPreReveal ? filterPreRevealBrolls(resolvedBrolls) : resolvedBrolls);
     segments.push(repairProductUiCaptions({
       ...segment,
       broll: normalizedBrolls[0] ?? null,

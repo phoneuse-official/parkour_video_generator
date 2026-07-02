@@ -69,6 +69,107 @@ const DAPITAL_BROLL_ROOT =
   process.env.DAPITAL_BROLL_LIBRARY_ROOT?.trim() ||
   "/Volumes/Mac SSD/ParkourForge/broll";
 
+export function dapitalBrollLibraryRoot(): string {
+  return DAPITAL_BROLL_ROOT;
+}
+
+/**
+ * Per-clip semantic intelligence produced by scripts/analyze-broll-gallery.ts
+ * (Twelve Labs Pegasus watches every curated clip once). Selection uses it
+ * deterministically — no per-render API calls; absence of the file leaves
+ * scoring unchanged.
+ */
+export type DapitalClipIntel = {
+  description: string;
+  primarySubject: string;
+  onScreenText: string;
+  emotion: string;
+  energy: "low" | "medium" | "high";
+  bestRoles: string[];
+  claimsItCouldSupport: string[];
+  proofBelievability: "high" | "medium" | "low";
+  hookStrength: number;
+  distractionRisk: "low" | "medium" | "high";
+};
+
+export function dapitalClipIntelPath(): string {
+  return path.join(DAPITAL_BROLL_ROOT, "indexes", "twelvelabs-clip-intel.json");
+}
+
+let clipIntelCache: Map<string, DapitalClipIntel> | null = null;
+
+async function loadClipIntel(): Promise<Map<string, DapitalClipIntel>> {
+  if (clipIntelCache) {
+    return clipIntelCache;
+  }
+  try {
+    const raw = JSON.parse(await readFile(dapitalClipIntelPath(), "utf8")) as {
+      clips?: Record<string, DapitalClipIntel>;
+    };
+    clipIntelCache = new Map(Object.entries(raw.clips ?? {}));
+  } catch {
+    clipIntelCache = new Map();
+  }
+  return clipIntelCache;
+}
+
+const INTEL_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "your", "you", "are",
+  "was", "have", "has", "its", "who", "what", "when", "how", "why", "into",
+  "over", "about", "just", "like", "gets", "then", "them", "they",
+]);
+
+function intelTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((token) => token.length > 3 && !INTEL_STOP_WORDS.has(token)),
+  );
+}
+
+const INTEL_ROLE_BY_SLOT: Record<DapitalLibrarySlot, string> = {
+  hook_graphic: "hook_attention",
+  proof_source: "claim_evidence",
+  concept_visual: "claim_evidence",
+  reaction_meme: "contrast_reaction",
+  product_bridge: "product_demo",
+  cta_card: "cta_moment",
+};
+
+/** Additive score boost from clip intel; 0 when no intel exists for a clip. */
+export function scoreClipIntelBoost(
+  intel: DapitalClipIntel | undefined,
+  slot: DapitalLibrarySlot,
+  segmentText: string,
+): number {
+  if (!intel) {
+    return 0;
+  }
+  let boost = 0;
+  if (intel.bestRoles.includes(INTEL_ROLE_BY_SLOT[slot])) {
+    boost += 20;
+  }
+  const wanted = intelTokens(segmentText);
+  const offered = intelTokens(
+    `${intel.description} ${intel.claimsItCouldSupport.join(" ")} ${intel.onScreenText}`,
+  );
+  let overlap = 0;
+  for (const token of wanted) {
+    if (offered.has(token)) overlap += 1;
+  }
+  boost += Math.min(30, overlap * 6);
+  if (slot === "hook_graphic") {
+    boost += Math.round(Math.max(0, Math.min(100, intel.hookStrength)) * 0.3);
+  }
+  if (slot === "proof_source" || slot === "product_bridge") {
+    if (intel.proofBelievability === "high") boost += 18;
+    if (intel.proofBelievability === "low") boost -= 20;
+    if (intel.distractionRisk === "high") boost -= 12;
+  }
+  return boost;
+}
+
 const BLOCKED_DAPITAL_CLIP_IDS = new Set([
   // Elon/trillionaire X clip is a research reference with celebrity/IP blockers;
   // it is not Dapital-context production B-roll.
@@ -487,13 +588,16 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
   limit?: number;
 }): Promise<DapitalLibraryCandidateSummary[]> {
   const library = await loadLibrary();
+  const intel = await loadClipIntel();
   const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
   return library
     .filter((clip) => manifestPaths.includes(clip.sourceManifest))
     .filter((clip) => isEligibleForSlot(clip, params.slot))
     .map((clip) => ({
       clip,
-      score: scoreClip(clip, params.slot, params.segment),
+      score:
+        scoreClip(clip, params.slot, params.segment) +
+        scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
     }))
     .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId))
     .slice(0, Math.max(1, Math.min(20, params.limit ?? 8)))
@@ -557,11 +661,17 @@ export async function resolveDapitalLibraryBroll(params: {
   usedBrollUrls?: Set<string>;
 }): Promise<ResolvedDapitalBroll | null> {
   const library = await loadLibrary();
+  const intel = await loadClipIntel();
   const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
   const candidates = library
     .filter((clip) => manifestPaths.includes(clip.sourceManifest))
     .filter((clip) => isEligibleForSlot(clip, params.slot))
-    .map((clip) => ({ clip, score: scoreClip(clip, params.slot, params.segment) }))
+    .map((clip) => ({
+      clip,
+      score:
+        scoreClip(clip, params.slot, params.segment) +
+        scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
+    }))
     .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId));
 
   for (const { clip } of candidates) {
