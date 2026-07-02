@@ -7,6 +7,9 @@ const DEFAULT_OPENING_FRAME_FILE = "peter-stewie-living-room.png";
  */
 const OPENING_FRAME_FILE_BY_COMPANY: Record<string, string> = {
   dapital: "dapital-peter-stewie-bull.png",
+  // AI-generated candidate matching the dapital cover style; swap the file
+  // to replace the Cluely cover without touching code.
+  cluely: "cluely-peter-stewie-blue.png",
 };
 
 export function openingFrameAssetParts(companyId?: string): [string, string] {

@@ -7,7 +7,7 @@ import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
-import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import { cacheDapitalLibraryClipUrl, resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -342,6 +342,8 @@ export async function applyCluelyExclusiveBrollToFrameProps(
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
   const usedBrollUrls = new Set<string>();
+  const revealLine = inputProps.segments.find((segment) => /\bcluely\b/i.test(segment.text))?.lineNumber ?? -1;
+  let hasUsedRevealAd = false;
   const segments: FrameSegment[] = [];
   for (let index = 0; index < inputProps.segments.length; index += 1) {
     const segment = inputProps.segments[index];
@@ -353,6 +355,31 @@ export async function applyCluelyExclusiveBrollToFrameProps(
         brolls: [],
       });
       continue;
+    }
+    // The first Cluely mention plays the official launch ad — the brand's
+    // first appearance must be the polished promo (same rule as dapital).
+    if (!hasUsedRevealAd && revealLine >= 0 && segment.lineNumber === revealLine) {
+      const ad = await cacheDapitalLibraryClipUrl("cluely_official_launch_ad").catch(() => null);
+      if (ad && !usedBrollUrls.has(ad.url)) {
+        hasUsedRevealAd = true;
+        usedBrollUrls.add(ad.url);
+        const startFrame = Math.max(0, wordFrameForAnchor(segment, /\bcluely\b/i));
+        const endFrame = Math.min(segment.durationInFrames, startFrame + durationFramesForSlot("product_bridge", segment, startFrame));
+        const revealBroll: FrameBroll = {
+          url: ad.url,
+          startFrame,
+          endFrame,
+          sourceDurationSec: ad.durationSec,
+          source: "manual",
+          mediaType: ad.mediaType,
+          query: "cluely-official-library | first product reveal ad",
+          title: "official Cluely launch ad (first reveal)",
+          anchorPhrase: null,
+          attributionSource: "cluely_official",
+        };
+        segments.push({ ...segment, broll: revealBroll, brolls: [revealBroll] });
+        continue;
+      }
     }
     const beat = beats.find((item) => item.evidenceCard.type !== "none") ?? beats[0];
     const broll = await brollForSegment({
