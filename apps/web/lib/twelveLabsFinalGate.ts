@@ -1,0 +1,597 @@
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdtemp, readFile, rename, rm, stat, writeFile, mkdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+import { loadEnvFiles } from "@/lib/_node/loadEnv";
+import { analyzeVideoWithTwelveLabs } from "@/lib/_node/twelveLabsClient";
+import {
+  isTwelveLabsConfigured,
+  resolveTwelveLabsGateConfig,
+  type TwelveLabsGateConfig,
+} from "@/lib/_node/twelveLabsConfig";
+import type { CompanyId } from "@/config/brand";
+import { getGeneratedPropsPath, getGeneratedRenderPath } from "@/lib/generatedPaths";
+import type {
+  MainCompositionInputProps,
+  TwelveLabsGateChecks,
+  TwelveLabsGateIssue,
+  TwelveLabsGateIssueType,
+  TwelveLabsGateReport,
+  TwelveLabsGateSuggestedAction,
+} from "@/lib/types";
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_FPS = 30;
+/**
+ * The analyze endpoint caps inline base64 payloads at 30MB, so the QA proxy
+ * targets well below that; base64 inflates bytes by ~4/3.
+ */
+const MAX_PROXY_BYTES = 20 * 1024 * 1024;
+const PROXY_PASSES: Array<{ height: number; crf: number }> = [
+  { height: 960, crf: 32 },
+  { height: 640, crf: 38 },
+];
+
+const ISSUE_TYPES = new Set<TwelveLabsGateIssueType>([
+  "broll_mismatch",
+  "generic_visual",
+  "caption_unreadable",
+  "caption_blocking",
+  "hook_weak",
+  "cta_missing",
+  "cta_unclear",
+  "audio_desync",
+  "background_distracting",
+  "brand_mismatch",
+  "other",
+]);
+const SUGGESTED_ACTIONS = new Set<TwelveLabsGateSuggestedAction>([
+  "replace_broll",
+  "rewrite_line",
+  "adjust_captions",
+  "adjust_music",
+  "manual_review",
+  "none",
+]);
+
+/** JSON Schema (Draft 2020-12) Pegasus must conform to. Field names stay
+ * snake_case on the wire and are coerced to the camelCase report type here.
+ * The v1.3 analyze json_schema support rejects `additionalProperties` with a
+ * 422 and only supports minimum/maximum on `integer` fields, so this schema
+ * must stay inside that documented subset; out-of-range values are clamped
+ * by coerceGateReport instead. */
+const GATE_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  required: ["publish_score", "decision", "summary", "issues", "checks"],
+  properties: {
+    publish_score: { type: "integer", minimum: 0, maximum: 100 },
+    decision: { type: "string", enum: ["pass", "repair", "fail"] },
+    summary: { type: "string" },
+    issues: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["start_sec", "end_sec", "type", "severity", "evidence", "suggested_action"],
+        properties: {
+          start_sec: { type: "number" },
+          end_sec: { type: "number" },
+          type: {
+            type: "string",
+            enum: [
+              "broll_mismatch",
+              "generic_visual",
+              "caption_unreadable",
+              "caption_blocking",
+              "hook_weak",
+              "cta_missing",
+              "cta_unclear",
+              "audio_desync",
+              "background_distracting",
+              "brand_mismatch",
+              "other",
+            ],
+          },
+          severity: { type: "string", enum: ["low", "medium", "high"] },
+          evidence: { type: "string" },
+          suggested_action: {
+            type: "string",
+            enum: ["replace_broll", "rewrite_line", "adjust_captions", "adjust_music", "manual_review", "none"],
+          },
+        },
+      },
+    },
+    checks: {
+      type: "object",
+      required: [
+        "hook_clear_in_2s",
+        "script_matches_visuals",
+        "captions_readable",
+        "cta_visible",
+        "brand_safe",
+        "music_not_overpowering",
+        "background_not_distracting",
+        "looks_publish_ready",
+      ],
+      properties: {
+        hook_clear_in_2s: { type: "boolean" },
+        script_matches_visuals: { type: "boolean" },
+        captions_readable: { type: "boolean" },
+        cta_visible: { type: "boolean" },
+        brand_safe: { type: "boolean" },
+        music_not_overpowering: { type: "boolean" },
+        background_not_distracting: { type: "boolean" },
+        looks_publish_ready: { type: "boolean" },
+      },
+    },
+  },
+};
+
+function isTestRuntime(): boolean {
+  return process.env.NODE_ENV === "test" ||
+    process.env.npm_lifecycle_event === "test" ||
+    process.env.NODE_TEST_CONTEXT === "child-v8";
+}
+
+export function twelveLabsGateSidecarPath(videoPath: string): string {
+  return videoPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(filePath);
+    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("end", () => resolve());
+    stream.on("error", reject);
+  });
+  return hash.digest("hex");
+}
+
+type SegmentWindow = { lineNumber: number; startSec: number; endSec: number };
+
+function segmentWindows(props: MainCompositionInputProps): SegmentWindow[] {
+  const fps = props.fps ?? DEFAULT_FPS;
+  const windows: SegmentWindow[] = [];
+  let cursorFrames = 0;
+  for (const segment of props.segments) {
+    windows.push({
+      lineNumber: segment.lineNumber,
+      startSec: cursorFrames / fps,
+      endSec: (cursorFrames + segment.durationInFrames) / fps,
+    });
+    cursorFrames += segment.durationInFrames;
+  }
+  return windows;
+}
+
+function lineNumberForTime(windows: SegmentWindow[], sec: number): number | undefined {
+  for (const window of windows) {
+    if (sec >= window.startSec && sec < window.endSec) {
+      return window.lineNumber;
+    }
+  }
+  return windows.length > 0 && sec >= windows[windows.length - 1].endSec
+    ? windows[windows.length - 1].lineNumber
+    : undefined;
+}
+
+export function buildGatePrompt(params: {
+  companyId: string;
+  props: MainCompositionInputProps;
+}): string {
+  const { props } = params;
+  const fps = props.fps ?? DEFAULT_FPS;
+  const totalSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
+  const windows = segmentWindows(props);
+  const scriptLines = props.segments
+    .slice(0, 60)
+    .map((segment, index) => {
+      const window = windows[index];
+      return `L${segment.lineNumber} [${window.startSec.toFixed(1)}-${window.endSec.toFixed(1)}s] ${segment.speaker}: ${segment.text}`;
+    })
+    .join("\n");
+  const beatLines = (props.beatTimeline?.beats ?? [])
+    .slice(0, 80)
+    .map((beat) =>
+      `[${beat.startSec.toFixed(1)}-${(beat.startSec + beat.durationSec).toFixed(1)}s] ${beat.function}` +
+      (beat.evidenceCard.type !== "none" ? ` evidence:${beat.evidenceCard.type}` : "") +
+      ` "${beat.spokenText.slice(0, 80)}"`,
+    )
+    .join("\n");
+
+  return [
+    `You are a strict short-form video QA reviewer for the brand "${params.companyId}".`,
+    `You are watching the final rendered vertical video (~${Math.round(totalSec)}s) that is about to be published.`,
+    "",
+    "The narration script with per-line time windows:",
+    scriptLines,
+    ...(beatLines
+      ? [
+          "",
+          "The planned beat timeline (function tags and evidence expectations per window):",
+          beatLines,
+        ]
+      : []),
+    "",
+    "Judge whether this video is genuinely ready to publish. Check each item strictly:",
+    "1. Is the hook clear within the first 2 seconds (a person skimming must instantly get the tension)?",
+    "2. Does every visual/B-roll actually match what the narration says at that moment? Flag windows where the visual is generic, unrelated, or contradicts the claim. Windows tagged proof/claim in the beat timeline MUST show believable evidence, not decoration.",
+    "3. Are captions readable (size, contrast, duration) and never blocking the key visual?",
+    "4. Is the call to action visible and clear near the end?",
+    "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)?",
+    "6. Is background music present but under the voice, never overpowering it?",
+    "7. Is the gameplay background engaging without distracting from the message?",
+    "8. Overall: does it look like a finished, publishable short video rather than an assembled draft?",
+    "",
+    "Report every concrete problem as an issue with precise start_sec/end_sec, severity (high = must fix before publishing), evidence describing exactly what is seen versus what was expected, and the most useful suggested_action.",
+    "Score publish readiness 0-100 (85+ means you would publish it as-is). decision: pass = publish as-is, repair = fixable issues, fail = fundamentally broken.",
+    "Respond with JSON only, matching the provided schema.",
+  ].join("\n");
+}
+
+async function transcodeQaProxy(inputPath: string, outputPath: string, pass: { height: number; crf: number }): Promise<void> {
+  await execFileAsync(
+    "ffmpeg",
+    [
+      "-y",
+      "-i", inputPath,
+      "-vf", `scale=-2:${pass.height}`,
+      "-r", "24",
+      "-c:v", "libx264",
+      "-preset", "veryfast",
+      "-crf", String(pass.crf),
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac",
+      "-b:a", "64k",
+      "-ac", "1",
+      "-movflags", "+faststart",
+      outputPath,
+    ],
+    { timeout: 180_000 },
+  );
+}
+
+async function buildQaProxyBase64(videoPath: string): Promise<{ base64: string; proxyBytes: number }> {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "twelvelabs-qa-"));
+  try {
+    for (const pass of PROXY_PASSES) {
+      const proxyPath = path.join(tempDir, `proxy-${pass.height}.mp4`);
+      await transcodeQaProxy(videoPath, proxyPath, pass);
+      const proxyStats = await stat(proxyPath);
+      if (proxyStats.size <= MAX_PROXY_BYTES) {
+        const bytes = await readFile(proxyPath);
+        return { base64: bytes.toString("base64"), proxyBytes: proxyStats.size };
+      }
+    }
+    throw new Error(
+      `QA proxy exceeds ${Math.round(MAX_PROXY_BYTES / (1024 * 1024))}MB even at the smallest transcode pass.`,
+    );
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+type UsageRecord = { date: string; count: number };
+
+function usageFilePath(): string {
+  // Overridable so tests never touch the real budget counter.
+  return process.env.TWELVELABS_USAGE_FILE?.trim() ||
+    path.join(process.cwd(), ".local", "twelvelabs-usage.json");
+}
+
+function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function readUsage(): Promise<UsageRecord> {
+  try {
+    const raw = await readFile(usageFilePath(), "utf8");
+    const parsed = JSON.parse(raw) as UsageRecord;
+    if (parsed.date === todayUtc() && Number.isFinite(parsed.count)) {
+      return parsed;
+    }
+  } catch {
+  }
+  return { date: todayUtc(), count: 0 };
+}
+
+/**
+ * Atomically reserves one analyze call BEFORE the paid request goes out, so
+ * failed/timed-out attempts still consume budget (a consistently failing
+ * video cannot re-pay forever) and the check-then-act window disappears
+ * within this process. Cross-process overshoot is bounded by worker count.
+ */
+async function reserveUsage(budget: number): Promise<boolean> {
+  return withUsageLock(async () => {
+    const usage = await readUsage();
+    if (usage.count >= budget) {
+      return false;
+    }
+    usage.count += 1;
+    const filePath = usageFilePath();
+    await mkdir(path.dirname(filePath), { recursive: true }).catch(() => {});
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    await writeFile(tempPath, JSON.stringify(usage), "utf8");
+    await rename(tempPath, filePath);
+    return true;
+  });
+}
+
+function clampScore(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number.parseFloat(String(value));
+  if (!Number.isFinite(parsed)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round(parsed)));
+}
+
+/**
+ * Coerces the raw Pegasus JSON into a typed report; unknown enum values fall
+ * back to conservative defaults instead of throwing so a slightly-off model
+ * response degrades to manual review rather than a crashed gate.
+ */
+export function coerceGateReport(
+  raw: Record<string, unknown>,
+  windows: SegmentWindow[],
+): Pick<TwelveLabsGateReport, "publishScore" | "decision" | "summary" | "issues" | "checks"> {
+  const decisionRaw = String(raw.decision ?? "");
+  const decision = decisionRaw === "pass" || decisionRaw === "repair" || decisionRaw === "fail"
+    ? decisionRaw
+    : "repair";
+  const issuesRaw = Array.isArray(raw.issues) ? raw.issues : [];
+  const issues: TwelveLabsGateIssue[] = issuesRaw
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    .map((item) => {
+      const startSec = Math.max(0, Number.parseFloat(String(item.start_sec ?? 0)) || 0);
+      const endSec = Math.max(startSec, Number.parseFloat(String(item.end_sec ?? startSec)) || startSec);
+      const type = ISSUE_TYPES.has(item.type as TwelveLabsGateIssueType)
+        ? (item.type as TwelveLabsGateIssueType)
+        : "other";
+      const severityRaw = String(item.severity ?? "");
+      const severity = severityRaw === "low" || severityRaw === "medium" || severityRaw === "high"
+        ? severityRaw
+        : "medium";
+      const suggestedAction = SUGGESTED_ACTIONS.has(item.suggested_action as TwelveLabsGateSuggestedAction)
+        ? (item.suggested_action as TwelveLabsGateSuggestedAction)
+        : "manual_review";
+      return {
+        startSec,
+        endSec,
+        type,
+        severity,
+        lineNumber: lineNumberForTime(windows, startSec),
+        evidence: String(item.evidence ?? ""),
+        suggestedAction,
+      };
+    });
+  const checksRaw = (raw.checks ?? {}) as Record<string, unknown>;
+  const checks: TwelveLabsGateChecks = {
+    hookClearIn2s: checksRaw.hook_clear_in_2s === true,
+    scriptMatchesVisuals: checksRaw.script_matches_visuals === true,
+    captionsReadable: checksRaw.captions_readable === true,
+    ctaVisible: checksRaw.cta_visible === true,
+    brandSafe: checksRaw.brand_safe === true,
+    musicNotOverpowering: checksRaw.music_not_overpowering === true,
+    backgroundNotDistracting: checksRaw.background_not_distracting === true,
+    looksPublishReady: checksRaw.looks_publish_ready === true,
+  };
+  return {
+    publishScore: clampScore(raw.publish_score),
+    decision,
+    summary: typeof raw.summary === "string" ? raw.summary : "",
+    issues,
+    checks,
+  };
+}
+
+export type RunTwelveLabsGateParams = {
+  companyId: CompanyId;
+  variantId: string;
+  scope?: "production" | "smoke";
+  /** Overrides for callers that already hold these in memory. */
+  videoPath?: string;
+  inputProps?: MainCompositionInputProps;
+  force?: boolean;
+  deps?: {
+    analyze?: typeof analyzeVideoWithTwelveLabs;
+    buildProxy?: typeof buildQaProxyBase64;
+  };
+};
+
+// Hoisted onto globalThis (matching the render route's render lock) because
+// `next dev` gives each recompiled route bundle a fresh module instance — a
+// plain module-scoped Map would let the render route and autoProduce run two
+// concurrent paid analyses of the same video.
+type GateGlobals = typeof globalThis & {
+  __twelveLabsGateInFlight?: Map<string, Promise<TwelveLabsGateReport>>;
+  __twelveLabsUsageQueue?: Promise<unknown>;
+};
+const gateGlobals = globalThis as GateGlobals;
+const inFlight: Map<string, Promise<TwelveLabsGateReport>> =
+  gateGlobals.__twelveLabsGateInFlight ?? new Map();
+gateGlobals.__twelveLabsGateInFlight = inFlight;
+
+/** Serializes usage-file read-modify-writes within this process. */
+function withUsageLock<T>(task: () => Promise<T>): Promise<T> {
+  const previous = gateGlobals.__twelveLabsUsageQueue ?? Promise.resolve();
+  const run = previous.then(task, task);
+  gateGlobals.__twelveLabsUsageQueue = run.catch(() => {});
+  return run;
+}
+
+function notRun(reason: string): TwelveLabsGateReport {
+  return { status: "not_run", reason, issues: [] };
+}
+
+/**
+ * Runs the Twelve Labs semantic final gate on a rendered MP4 and persists the
+ * report as `<render>.twelvelabs-qa.json`. Safe by construction: returns a
+ * `not_run` report (never throws) when the key is missing, the daily budget
+ * is exhausted, or the API fails — consumers must treat only
+ * `status === "completed"` as an actual verdict.
+ */
+export async function runTwelveLabsFinalGate(
+  params: RunTwelveLabsGateParams,
+): Promise<TwelveLabsGateReport> {
+  const videoPath =
+    params.videoPath ?? getGeneratedRenderPath(params.companyId, params.variantId, params.scope ?? "production");
+  const existing = inFlight.get(videoPath);
+  if (existing && !params.force) {
+    return existing;
+  }
+  const run = runGateInner({ ...params, videoPath }).finally(() => {
+    // A force run may have replaced this entry; only remove our own promise
+    // so later callers still join the newest in-flight analysis.
+    if (inFlight.get(videoPath) === run) {
+      inFlight.delete(videoPath);
+    }
+  });
+  inFlight.set(videoPath, run);
+  return run;
+}
+
+async function runGateInner(
+  params: RunTwelveLabsGateParams & { videoPath: string },
+): Promise<TwelveLabsGateReport> {
+  const analyze = params.deps?.analyze;
+  if (!analyze && isTestRuntime()) {
+    return notRun("test_runtime");
+  }
+  // Populate TWELVELABS_* from .env/.env.local before the configured check;
+  // the client's own loadEnvFiles call runs too late to help here.
+  await loadEnvFiles();
+  if (!analyze && !isTwelveLabsConfigured()) {
+    return notRun("not_configured");
+  }
+
+  const videoStats = await stat(params.videoPath).catch(() => null);
+  if (!videoStats || videoStats.size < 1024) {
+    return notRun("video_missing");
+  }
+
+  const config = resolveTwelveLabsGateConfig();
+  const sidecarPath = twelveLabsGateSidecarPath(params.videoPath);
+  const videoSha256 = await sha256File(params.videoPath);
+
+  if (!params.force) {
+    try {
+      const cached = JSON.parse(await readFile(sidecarPath, "utf8")) as TwelveLabsGateReport;
+      if (cached.status === "completed" && cached.meta?.videoSha256 === videoSha256) {
+        return cached;
+      }
+    } catch {
+    }
+  }
+
+  let props = params.inputProps;
+  if (!props) {
+    try {
+      const propsRaw = await readFile(getGeneratedPropsPath(params.companyId, params.variantId), "utf8");
+      props = JSON.parse(propsRaw) as MainCompositionInputProps;
+    } catch {
+      return notRun("props_missing");
+    }
+  }
+
+  if (!(await reserveUsage(config.dailyAnalyzeBudget))) {
+    return notRun("daily_budget_exhausted");
+  }
+
+  try {
+    const buildProxy = params.deps?.buildProxy ?? buildQaProxyBase64;
+    const proxy = await buildProxy(params.videoPath);
+    const prompt = buildGatePrompt({ companyId: params.companyId, props });
+    const analyzeImpl = analyze ?? analyzeVideoWithTwelveLabs;
+    const result = await analyzeImpl({
+      videoBase64: proxy.base64,
+      prompt,
+      model: config.model,
+      responseSchema: GATE_RESPONSE_SCHEMA,
+    });
+    const windows = segmentWindows(props);
+    const fps = props.fps ?? DEFAULT_FPS;
+    const durationSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
+    const report: TwelveLabsGateReport = {
+      status: "completed",
+      ...coerceGateReport(result.data, windows),
+      meta: {
+        model: config.model,
+        videoSha256,
+        videoSizeBytes: videoStats.size,
+        analyzedAt: new Date().toISOString(),
+        proxyBytes: proxy.proxyBytes,
+        videoDurationSec: Math.round(durationSec * 10) / 10,
+      },
+    };
+    await writeFile(sidecarPath, JSON.stringify(report, null, 2), "utf8");
+    return report;
+  } catch (error) {
+    const report: TwelveLabsGateReport = {
+      status: "error",
+      reason: error instanceof Error ? error.message : String(error),
+      issues: [],
+    };
+    // Persist errors for the UI but never as a cache hit: runGateInner only
+    // reuses sidecars whose status is "completed".
+    await writeFile(sidecarPath, JSON.stringify(report, null, 2), "utf8").catch(() => {});
+    return report;
+  }
+}
+
+export async function readTwelveLabsGateSidecar(
+  companyId: CompanyId,
+  variantId: string,
+  scope: "production" | "smoke" = "production",
+): Promise<TwelveLabsGateReport | null> {
+  const videoPath = getGeneratedRenderPath(companyId, variantId, scope);
+  const sidecarPath = twelveLabsGateSidecarPath(videoPath);
+  try {
+    const report = JSON.parse(await readFile(sidecarPath, "utf8")) as TwelveLabsGateReport;
+    // A re-render overwrites the MP4 at the same deterministic path; a cheap
+    // size compare catches almost all supersessions without re-hashing 50MB+
+    // on every UI poll (the run path still validates the full sha256).
+    if (report.status === "completed" && report.meta?.videoSizeBytes !== undefined) {
+      const videoStats = await stat(videoPath).catch(() => null);
+      if (videoStats && videoStats.size !== report.meta.videoSizeBytes) {
+        return notRun("stale_render");
+      }
+    }
+    return report;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Publish-decision helper. In observe mode the gate never vetoes — it only
+ * annotates. In enforce mode a completed report vetoes on a fail decision,
+ * a sub-threshold score, or any high-severity issue; non-completed reports
+ * never veto (an outage must not block the production line).
+ */
+export function evaluateTwelveLabsGate(
+  report: TwelveLabsGateReport | null | undefined,
+  config: TwelveLabsGateConfig = resolveTwelveLabsGateConfig(),
+): { veto: boolean; notes: string[] } {
+  if (!report || report.status !== "completed") {
+    const reason = report?.reason ?? "missing";
+    return { veto: false, notes: reason === "not_configured" ? [] : [`Twelve Labs gate not run (${reason})`] };
+  }
+  const highIssues = report.issues.filter((issue) => issue.severity === "high");
+  const notes = [
+    `Twelve Labs gate: ${report.decision} (score ${report.publishScore}, ${report.issues.length} issue${report.issues.length === 1 ? "" : "s"})`,
+    ...highIssues.slice(0, 3).map(
+      (issue) =>
+        `Twelve Labs high issue at ${issue.startSec.toFixed(1)}s${issue.lineNumber !== undefined ? ` (line ${issue.lineNumber})` : ""}: ${issue.evidence.slice(0, 160)}`,
+    ),
+  ];
+  const failsThreshold =
+    report.decision === "fail" ||
+    (report.publishScore ?? 0) < config.minScore ||
+    highIssues.length > 0;
+  return { veto: config.mode === "enforce" && failsThreshold, notes };
+}

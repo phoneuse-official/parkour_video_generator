@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+
+import {
+  isTwelveLabsConfigured,
+  resolveTwelveLabsAnalyzeUrl,
+  resolveTwelveLabsApiVersion,
+  resolveTwelveLabsBaseUrl,
+  resolveTwelveLabsGateConfig,
+} from "../lib/_node/twelveLabsConfig";
+import { parseAnalyzeJson, TwelveLabsError } from "../lib/_node/twelveLabsClient";
+import {
+  buildGatePrompt,
+  coerceGateReport,
+  evaluateTwelveLabsGate,
+  runTwelveLabsFinalGate,
+  twelveLabsGateSidecarPath,
+} from "../lib/twelveLabsFinalGate";
+import type { MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
+
+function sampleProps(): MainCompositionInputProps {
+  return {
+    fps: 30,
+    companyId: "dapital",
+    companyAssetFolder: "dapital",
+    background: null,
+    segments: [
+      {
+        id: "seg-1",
+        lineNumber: 0,
+        text: "English Twitter is always late to the move.",
+        speaker: "Peter",
+        audioUrl: "/generated/audio/a.mp3",
+        durationInFrames: 90,
+        broll: null,
+        words: [],
+        captionGroups: [],
+      },
+      {
+        id: "seg-2",
+        lineNumber: 1,
+        text: "Dapital ranks traders by real performance.",
+        speaker: "Stewie",
+        audioUrl: "/generated/audio/b.mp3",
+        durationInFrames: 150,
+        broll: null,
+        words: [],
+        captionGroups: [],
+      },
+    ],
+  };
+}
+
+describe("twelve labs config", () => {
+  it("defaults and trims the base url and version", () => {
+    assert.equal(resolveTwelveLabsBaseUrl({}), "https://api.twelvelabs.io");
+    assert.equal(
+      resolveTwelveLabsBaseUrl({ TWELVELABS_API_BASE: "https://gw.example.com/" }),
+      "https://gw.example.com",
+    );
+    assert.equal(resolveTwelveLabsApiVersion({}), "v1.3");
+    assert.equal(resolveTwelveLabsApiVersion({ TWELVELABS_API_VERSION: "/v1.4/" }), "v1.4");
+    assert.equal(
+      resolveTwelveLabsAnalyzeUrl({ TWELVELABS_API_BASE: "https://gw.example.com/" }),
+      "https://gw.example.com/v1.3/analyze",
+    );
+  });
+
+  it("reports configuration only when an api key is present", () => {
+    assert.equal(isTwelveLabsConfigured({}), false);
+    assert.equal(isTwelveLabsConfigured({ TWELVELABS_API_KEY: "  " }), false);
+    assert.equal(isTwelveLabsConfigured({ TWELVELABS_API_KEY: "tlk_x" }), true);
+  });
+
+  it("resolves gate config with defaults, overrides, and clamping", () => {
+    const defaults = resolveTwelveLabsGateConfig({});
+    assert.equal(defaults.model, "pegasus1.5");
+    assert.equal(defaults.mode, "observe");
+    assert.equal(defaults.minScore, 85);
+    assert.equal(defaults.dailyAnalyzeBudget, 60);
+
+    const custom = resolveTwelveLabsGateConfig({
+      TWELVELABS_GATE_MODEL: "pegasus1.2",
+      TWELVELABS_GATE_MODE: "ENFORCE",
+      TWELVELABS_GATE_MIN_SCORE: "250",
+      TWELVELABS_DAILY_ANALYZE_BUDGET: "-5",
+    });
+    assert.equal(custom.model, "pegasus1.2");
+    assert.equal(custom.mode, "enforce");
+    assert.equal(custom.minScore, 100);
+    assert.equal(custom.dailyAnalyzeBudget, 0);
+  });
+});
+
+describe("analyze json parsing", () => {
+  it("parses plain, fenced, and prose-wrapped json", () => {
+    assert.deepEqual(parseAnalyzeJson('{"a":1}'), { a: 1 });
+    assert.deepEqual(parseAnalyzeJson('```json\n{"a":1}\n```'), { a: 1 });
+    assert.deepEqual(parseAnalyzeJson('Here is the report: {"a":1}'), { a: 1 });
+    assert.deepEqual(parseAnalyzeJson('{"a":1} Hope this helps!'), { a: 1 });
+  });
+
+  it("throws a typed parse error on non-json output", () => {
+    assert.throws(() => parseAnalyzeJson("the video looks fine"), (error: unknown) => {
+      return error instanceof TwelveLabsError && error.kind === "parse";
+    });
+  });
+});
+
+describe("gate prompt", () => {
+  it("includes per-line time windows and the brand", () => {
+    const prompt = buildGatePrompt({ companyId: "dapital", props: sampleProps() });
+    assert.match(prompt, /"dapital"/);
+    assert.match(prompt, /L0 \[0\.0-3\.0s\] Peter/);
+    assert.match(prompt, /L1 \[3\.0-8\.0s\] Stewie/);
+    assert.match(prompt, /JSON only/);
+  });
+});
+
+describe("gate report coercion", () => {
+  const windows = [
+    { lineNumber: 0, startSec: 0, endSec: 3 },
+    { lineNumber: 1, startSec: 3, endSec: 8 },
+  ];
+
+  it("coerces a well-formed response and maps line numbers", () => {
+    const report = coerceGateReport(
+      {
+        publish_score: 78,
+        decision: "repair",
+        summary: "Mostly good.",
+        issues: [
+          {
+            start_sec: 4.2,
+            end_sec: 6.8,
+            type: "broll_mismatch",
+            severity: "high",
+            evidence: "Narration mentions rankings, visual shows a generic chart.",
+            suggested_action: "replace_broll",
+          },
+        ],
+        checks: {
+          hook_clear_in_2s: true,
+          script_matches_visuals: false,
+          captions_readable: true,
+          cta_visible: true,
+          brand_safe: true,
+          music_not_overpowering: true,
+          background_not_distracting: true,
+          looks_publish_ready: false,
+        },
+      },
+      windows,
+    );
+    assert.equal(report.publishScore, 78);
+    assert.equal(report.decision, "repair");
+    assert.equal(report.issues[0].lineNumber, 1);
+    assert.equal(report.checks?.scriptMatchesVisuals, false);
+  });
+
+  it("degrades unknown enums and bad numbers conservatively", () => {
+    const report = coerceGateReport(
+      {
+        publish_score: "not-a-number",
+        decision: "maybe",
+        issues: [
+          {
+            start_sec: -2,
+            end_sec: "x",
+            type: "weird_new_type",
+            severity: "catastrophic",
+            evidence: 42,
+            suggested_action: "panic",
+          },
+        ],
+      },
+      windows,
+    );
+    assert.equal(report.publishScore, 0);
+    assert.equal(report.decision, "repair");
+    assert.equal(report.issues[0].type, "other");
+    assert.equal(report.issues[0].severity, "medium");
+    assert.equal(report.issues[0].suggestedAction, "manual_review");
+    assert.equal(report.issues[0].startSec, 0);
+  });
+});
+
+describe("gate evaluation", () => {
+  const completed = (overrides: Partial<TwelveLabsGateReport>): TwelveLabsGateReport => ({
+    status: "completed",
+    publishScore: 90,
+    decision: "pass",
+    issues: [],
+    ...overrides,
+  });
+  const observe = { model: "pegasus1.5", mode: "observe" as const, minScore: 85, dailyAnalyzeBudget: 60 };
+  const enforce = { ...observe, mode: "enforce" as const };
+
+  it("never vetoes in observe mode", () => {
+    const result = evaluateTwelveLabsGate(completed({ decision: "fail", publishScore: 10 }), observe);
+    assert.equal(result.veto, false);
+    assert.ok(result.notes.some((note) => note.includes("fail")));
+  });
+
+  it("vetoes in enforce mode on fail, low score, or high issues", () => {
+    assert.equal(evaluateTwelveLabsGate(completed({}), enforce).veto, false);
+    assert.equal(evaluateTwelveLabsGate(completed({ decision: "fail" }), enforce).veto, true);
+    assert.equal(evaluateTwelveLabsGate(completed({ publishScore: 70 }), enforce).veto, true);
+    assert.equal(
+      evaluateTwelveLabsGate(
+        completed({
+          issues: [
+            {
+              startSec: 1,
+              endSec: 2,
+              type: "broll_mismatch",
+              severity: "high",
+              evidence: "x",
+              suggestedAction: "replace_broll",
+            },
+          ],
+        }),
+        enforce,
+      ).veto,
+      true,
+    );
+  });
+
+  it("never vetoes and annotates when the gate did not run", () => {
+    const result = evaluateTwelveLabsGate({ status: "not_run", reason: "daily_budget_exhausted", issues: [] }, enforce);
+    assert.equal(result.veto, false);
+    assert.ok(result.notes[0].includes("daily_budget_exhausted"));
+    assert.deepEqual(
+      evaluateTwelveLabsGate({ status: "not_run", reason: "not_configured", issues: [] }, enforce).notes,
+      [],
+    );
+  });
+});
+
+describe("gate runner", () => {
+  const budgetKey = "TWELVELABS_DAILY_ANALYZE_BUDGET";
+  const usageFileKey = "TWELVELABS_USAGE_FILE";
+  afterEach(() => {
+    delete process.env[budgetKey];
+    delete process.env[usageFileKey];
+  });
+
+  async function isolatedUsageFile(): Promise<void> {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-usage-"));
+    process.env[usageFileKey] = path.join(dir, "usage.json");
+  }
+
+  it("returns not_run without deps in a test runtime", async () => {
+    const report = await runTwelveLabsFinalGate({ companyId: "dapital", variantId: "tl-test-none" });
+    assert.equal(report.status, "not_run");
+  });
+
+  it("analyzes via injected deps, persists a sidecar, and caches by hash", async () => {
+    process.env[budgetKey] = "10000";
+    await isolatedUsageFile();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-gate-test-"));
+    const videoPath = path.join(dir, "video.mp4");
+    await writeFile(videoPath, Buffer.alloc(4096, 7));
+
+    let analyzeCalls = 0;
+    const deps = {
+      buildProxy: async () => ({ base64: "AAAA", proxyBytes: 3 }),
+      analyze: async () => {
+        analyzeCalls += 1;
+        return {
+          data: {
+            publish_score: 91,
+            decision: "pass",
+            summary: "Ready.",
+            issues: [],
+            checks: {
+              hook_clear_in_2s: true,
+              script_matches_visuals: true,
+              captions_readable: true,
+              cta_visible: true,
+              brand_safe: true,
+              music_not_overpowering: true,
+              background_not_distracting: true,
+              looks_publish_ready: true,
+            },
+          },
+          rawText: "{}",
+        };
+      },
+    };
+
+    const first = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-cache",
+      videoPath,
+      inputProps: sampleProps(),
+      deps,
+    });
+    assert.equal(first.status, "completed");
+    assert.equal(first.publishScore, 91);
+    assert.equal(first.meta?.videoDurationSec, 8);
+    assert.equal(analyzeCalls, 1);
+
+    const sidecar = JSON.parse(
+      await readFile(twelveLabsGateSidecarPath(videoPath), "utf8"),
+    ) as TwelveLabsGateReport;
+    assert.equal(sidecar.status, "completed");
+
+    const second = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-cache",
+      videoPath,
+      inputProps: sampleProps(),
+      deps,
+    });
+    assert.equal(second.status, "completed");
+    assert.equal(analyzeCalls, 1, "cached sidecar must prevent a second paid analyze call");
+  });
+
+  it("skips analysis when the daily budget is exhausted", async () => {
+    process.env[budgetKey] = "0";
+    await isolatedUsageFile();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-gate-budget-"));
+    const videoPath = path.join(dir, "video.mp4");
+    await writeFile(videoPath, Buffer.alloc(4096, 7));
+    const report = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-budget",
+      videoPath,
+      inputProps: sampleProps(),
+      deps: {
+        buildProxy: async () => ({ base64: "AAAA", proxyBytes: 3 }),
+        analyze: async () => {
+          throw new Error("must not be called");
+        },
+      },
+    });
+    assert.equal(report.status, "not_run");
+    assert.equal(report.reason, "daily_budget_exhausted");
+  });
+
+  it("records api failures as error reports without caching them", async () => {
+    process.env[budgetKey] = "10000";
+    await isolatedUsageFile();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-gate-error-"));
+    const videoPath = path.join(dir, "video.mp4");
+    await writeFile(videoPath, Buffer.alloc(4096, 7));
+    let analyzeCalls = 0;
+    const deps = {
+      buildProxy: async () => ({ base64: "AAAA", proxyBytes: 3 }),
+      analyze: async () => {
+        analyzeCalls += 1;
+        throw new TwelveLabsError("http", "boom", 500);
+      },
+    };
+    const first = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-error",
+      videoPath,
+      inputProps: sampleProps(),
+      deps,
+    });
+    assert.equal(first.status, "error");
+    assert.match(first.reason ?? "", /boom/);
+
+    const second = await runTwelveLabsFinalGate({
+      companyId: "dapital",
+      variantId: "tl-test-error",
+      videoPath,
+      inputProps: sampleProps(),
+      deps,
+    });
+    assert.equal(second.status, "error");
+    assert.equal(analyzeCalls, 2, "error sidecars must not be treated as cache hits");
+  });
+});

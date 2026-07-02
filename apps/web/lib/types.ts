@@ -574,6 +574,72 @@ export type ViralQaReport = {
   }>;
 };
 
+export type TwelveLabsGateIssueType =
+  | "broll_mismatch"
+  | "generic_visual"
+  | "caption_unreadable"
+  | "caption_blocking"
+  | "hook_weak"
+  | "cta_missing"
+  | "cta_unclear"
+  | "audio_desync"
+  | "background_distracting"
+  | "brand_mismatch"
+  | "other";
+
+export type TwelveLabsGateSuggestedAction =
+  | "replace_broll"
+  | "rewrite_line"
+  | "adjust_captions"
+  | "adjust_music"
+  | "manual_review"
+  | "none";
+
+export type TwelveLabsGateIssue = {
+  startSec: number;
+  endSec: number;
+  type: TwelveLabsGateIssueType;
+  severity: "low" | "medium" | "high";
+  lineNumber?: number;
+  evidence: string;
+  suggestedAction: TwelveLabsGateSuggestedAction;
+};
+
+export type TwelveLabsGateChecks = {
+  hookClearIn2s: boolean;
+  scriptMatchesVisuals: boolean;
+  captionsReadable: boolean;
+  ctaVisible: boolean;
+  brandSafe: boolean;
+  musicNotOverpowering: boolean;
+  backgroundNotDistracting: boolean;
+  looksPublishReady: boolean;
+};
+
+/**
+ * Post-render semantic QA verdict from the Twelve Labs Pegasus final gate.
+ * Persisted as a sidecar JSON next to the rendered MP4; `status` other than
+ * "completed" means the video was NOT analyzed (missing key, budget, error)
+ * and must never be treated as a pass or a fail by consumers.
+ */
+export type TwelveLabsGateReport = {
+  status: "completed" | "not_run" | "error";
+  reason?: string;
+  publishScore?: number;
+  decision?: "pass" | "repair" | "fail";
+  summary?: string;
+  issues: TwelveLabsGateIssue[];
+  checks?: TwelveLabsGateChecks;
+  meta?: {
+    model: string;
+    videoSha256: string;
+    videoSizeBytes?: number;
+    analyzedAt: string;
+    proxyBytes?: number;
+    videoDurationSec?: number;
+  };
+};
+
 /**
  * A frame-space segment used by Remotion.
  */
