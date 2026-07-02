@@ -180,16 +180,26 @@ export type BrandLibraryCompanyId = "dapital" | "cluely";
 
 const CLUELY_MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
   hook_graphic: ["manifests/cluely-stock-intake-v01.yaml"],
-  proof_source: ["manifests/cluely-official-assets-v01.yaml"],
+  proof_source: [
+    "manifests/cluely-official-assets-v01.yaml",
+    "manifests/cluely-official-assets-v02.yaml",
+  ],
   concept_visual: [
     "manifests/cluely-stock-intake-v01.yaml",
     "manifests/cluely-official-assets-v01.yaml",
+    "manifests/cluely-official-assets-v02.yaml",
   ],
   // Generic Family Guy reactions (no trading content) are brand-neutral and
   // shared from the dapital-curated manifest.
   reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
-  product_bridge: ["manifests/cluely-official-assets-v01.yaml"],
-  cta_card: ["manifests/cluely-official-assets-v01.yaml"],
+  product_bridge: [
+    "manifests/cluely-official-assets-v01.yaml",
+    "manifests/cluely-official-assets-v02.yaml",
+  ],
+  cta_card: [
+    "manifests/cluely-official-assets-v01.yaml",
+    "manifests/cluely-official-assets-v02.yaml",
+  ],
 };
 
 const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
