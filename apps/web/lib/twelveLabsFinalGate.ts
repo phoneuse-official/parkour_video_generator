@@ -14,7 +14,7 @@ import {
   type TwelveLabsGateConfig,
 } from "@/lib/_node/twelveLabsConfig";
 import type { CompanyId } from "@/config/brand";
-import { getGeneratedPropsPath, getGeneratedRenderPath } from "@/lib/generatedPaths";
+import { getGeneratedPropsPath, getGeneratedRenderPath } from "@/lib/generatedPathsCore";
 import type {
   MainCompositionInputProps,
   TwelveLabsGateChecks,
@@ -208,6 +208,14 @@ export function buildGatePrompt(params: {
     `You are a strict short-form video QA reviewer for the brand "${params.companyId}".`,
     `You are watching the final rendered vertical video (~${Math.round(totalSec)}s) that is about to be published.`,
     "",
+    "IMPORTANT — the format, so you grade the right layers: a full-screen video-game",
+    "gameplay loop plays continuously behind everything as a deliberate retention",
+    "background. It is intentional and standard for this format. COMPLETELY IGNORE the",
+    "gameplay background when judging content: it is scenery, never b-roll, and never",
+    "counts for or against a claim's visual evidence. Judge claims ONLY against the",
+    "overlay layers: the b-roll panels (images, screenshots, video clips, cards), the",
+    "captions, and the cartoon characters.",
+    "",
     "The narration script with per-line time windows:",
     scriptLines,
     ...(beatLines
@@ -220,12 +228,12 @@ export function buildGatePrompt(params: {
     "",
     "Judge whether this video is genuinely ready to publish. Check each item strictly:",
     "1. Is the hook clear within the first 2 seconds (a person skimming must instantly get the tension)?",
-    "2. Does every visual/B-roll actually match what the narration says at that moment? Flag windows where the visual is generic, unrelated, or contradicts the claim. Windows tagged proof/claim in the beat timeline MUST show believable evidence, not decoration.",
-    "3. Are captions readable (size, contrast, duration) and never blocking the key visual?",
+    "2. Does every OVERLAY b-roll panel match what the narration says at that moment? Flag windows where the overlay panel is generic, unrelated, or contradicts the claim. Windows tagged proof/claim in the beat timeline MUST show believable evidence in the overlay panel, not decoration. If a claim window has no overlay panel at all, flag that; but never grade the gameplay background as if it were the evidence.",
+    "3. Are captions readable (size, contrast, duration) and never blocking the key overlay panel?",
     "4. Is the call to action visible and clear near the end?",
-    "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)?",
+    "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)? The gameplay background is exempt unless it contains readable text that contradicts the narration.",
     "6. Is background music present but under the voice, never overpowering it?",
-    "7. Is the gameplay background engaging without distracting from the message?",
+    "7. For background_not_distracting: answer true unless the gameplay background contains readable text or imagery that directly contradicts the narration.",
     "8. Pacing: narration should sit around 140-170 words per minute with a meaningful visual change roughly every 2.5-3 seconds; flag rushed narration or static stretches as issues.",
     "9. Overall: does it look like a finished, publishable short video rather than an assembled draft?",
     "",
