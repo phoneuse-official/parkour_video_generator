@@ -14,7 +14,11 @@ import type {
 } from "./types";
 
 const DEFAULT_FPS = 30;
-const TARGET_WPM = 198;
+// Calibrated against the 12 top reference reels (1.7M-6.3M views): every
+// winner narrates at 140-165 WPM (median 157) — perceived speed comes from
+// visual change rate, not speech rate. See
+// research/tech-peter-instagram-30k/analysis/twelvelabs/av-recipe-findings.md.
+const TARGET_WPM = 160;
 
 /**
  * Companies whose renders run the beat pipeline. toFrameSegments must
@@ -27,7 +31,8 @@ export function isExclusiveBeatCompany(companyId: string | undefined): boolean {
 }
 
 export function exclusiveBeatAudioPlaybackRate(speaker: string): number {
-  return speaker.trim().toLowerCase() === "stewie" ? 1.3 : 1.22;
+  // Mild speedup only: reference winners never exceed ~165 WPM narration.
+  return speaker.trim().toLowerCase() === "stewie" ? 1.1 : 1.05;
 }
 
 const MAX_BEAT_SEC = 4.0;
@@ -387,13 +392,13 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
     version: "1.0",
     source: "script_compiler",
     target: {
-      wpmMin: 190,
-      wpmMax: 205,
+      wpmMin: 140,
+      wpmMax: 170,
       beatDurationSecMin: 2,
       beatDurationSecMax: 4,
       maxSilentGapSec: 1,
       targetEvidenceCards: [8, 12],
-      targetSfxEvents: [10, 14],
+      targetSfxEvents: [3, 6],
     },
     beats,
   };
@@ -467,13 +472,13 @@ export function compileBeatTimelineFromSegments(
     version: "1.0",
     source: "script_compiler",
     target: {
-      wpmMin: 190,
-      wpmMax: 205,
+      wpmMin: 140,
+      wpmMax: 170,
       beatDurationSecMin: 2,
       beatDurationSecMax: 4,
       maxSilentGapSec: 1,
       targetEvidenceCards: [8, 12],
-      targetSfxEvents: [10, 14],
+      targetSfxEvents: [3, 6],
     },
     beats,
   };
@@ -623,9 +628,21 @@ function brollForBeat(
   };
 }
 
+// Reference winners use 0-4 purposeful SFX per video, landing only on visual
+// entrances and key numbers — contrast turns fire on nearly every beat and
+// would flood the mix, so they are excluded from event generation.
+const AUDIBLE_SFX_TRIGGERS = new Set<BeatSfxTrigger>([
+  "broll_in",
+  "number_hit",
+  "verdict_hit",
+  "cta_hit",
+]);
+const MIN_SFX_SPACING_SEC = 8;
+const MAX_SFX_EVENTS = 6;
+
 export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEFAULT_FPS): SfxEvent[] {
   const raw = timeline.beats
-    .filter((beat) => beat.sfx.trigger !== "none")
+    .filter((beat) => AUDIBLE_SFX_TRIGGERS.has(beat.sfx.trigger))
     .map((beat) => ({
       frame: Math.round(beat.startSec * fps),
       type: beat.sfx.type,
@@ -642,7 +659,7 @@ export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEF
   const events: SfxEvent[] = [];
   for (const event of raw) {
     const previous = events[events.length - 1];
-    if (previous && event.frame - previous.frame < Math.round(fps * 1.2)) {
+    if (previous && event.frame - previous.frame < Math.round(fps * MIN_SFX_SPACING_SEC)) {
       if (event.volume > previous.volume) {
         events[events.length - 1] = event;
       }
@@ -650,7 +667,7 @@ export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEF
     }
     events.push(event);
   }
-  return events.slice(0, 14);
+  return events.slice(0, MAX_SFX_EVENTS);
 }
 
 export function defaultMusicBed(assetPath?: string): MusicBed {

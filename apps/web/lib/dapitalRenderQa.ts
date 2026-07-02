@@ -11,6 +11,11 @@ export type DapitalRenderQaReport = {
   score: number;
   issues: DapitalRenderQaIssue[];
   notes: string;
+  metrics?: {
+    brollBeats: number;
+    visualChangesPerMinute: number;
+    brollCoveragePercent: number;
+  };
 };
 
 type BrollSlotKind = "product" | "cta" | "proof" | "hook" | "generic";
@@ -199,13 +204,42 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
     }
   }
 
+  let metrics: DapitalRenderQaReport["metrics"];
   if (usesBeatTimeline) {
+    // Bands calibrated against the 12 top reference reels: b-roll on screen
+    // 45-100% of runtime (median 75%) and ~24 meaningful visual changes per
+    // minute. See research/tech-peter-instagram-30k/analysis/twelvelabs/.
     const brollCount = inputProps.segments.reduce((sum, segment) => sum + segmentBrolls(segment).length, 0);
+    const totalFrames = inputProps.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0);
+    const totalMinutes = totalFrames / fps / 60;
+    const coveredFrames = inputProps.segments.reduce(
+      (sum, segment) => sum + segmentCoveredFrames(segment),
+      0,
+    );
+    const visualChangesPerMinute = totalMinutes > 0 ? Math.round(brollCount / totalMinutes) : 0;
+    const brollCoveragePercent = totalFrames > 0 ? Math.round((coveredFrames / totalFrames) * 100) : 0;
+    metrics = { brollBeats: brollCount, visualChangesPerMinute, brollCoveragePercent };
     if (brollCount < 6) {
       addIssue(issues, "warning", 0, `Beat timeline Dapital render has only ${brollCount} gallery B-roll beats.`);
     }
-    if (brollCount > 10) {
+    if (brollCount > 14) {
       addIssue(issues, "warning", 0, `Beat timeline Dapital render has ${brollCount} B-roll beats; review for visual clutter.`);
+    }
+    if (visualChangesPerMinute < 20) {
+      addIssue(
+        issues,
+        "warning",
+        0,
+        `Only ${visualChangesPerMinute} visual changes/min; reference winners average ~24 (one every 2.5s).`,
+      );
+    }
+    if (brollCoveragePercent < 65) {
+      addIssue(
+        issues,
+        "warning",
+        0,
+        `B-roll covers ${brollCoveragePercent}% of runtime; reference winners run 65-85%+.`,
+      );
     }
   }
 
@@ -213,8 +247,30 @@ export function buildDapitalRenderQa(inputProps: MainCompositionInputProps): Dap
     applicable: true,
     score: scoreFromIssues(issues),
     issues,
+    metrics,
     notes: issues.length === 0
       ? "Dapital deterministic render gate passed: no blocked cards/context, planned slots have B-roll, and renderer slot classification is consistent."
       : "Dapital deterministic render gate found planned-slot or renderer-classification issues.",
   };
+}
+
+/** Frames of a segment covered by at least one b-roll (merged intervals). */
+function segmentCoveredFrames(segment: FrameSegment): number {
+  const intervals = segmentBrolls(segment)
+    .map((broll) => ({
+      start: Math.max(0, broll.startFrame),
+      end: Math.min(segment.durationInFrames, broll.endFrame),
+    }))
+    .filter((interval) => interval.end > interval.start)
+    .sort((left, right) => left.start - right.start);
+  let covered = 0;
+  let cursor = 0;
+  for (const interval of intervals) {
+    const start = Math.max(cursor, interval.start);
+    if (interval.end > start) {
+      covered += interval.end - start;
+      cursor = interval.end;
+    }
+  }
+  return covered;
 }

@@ -64,9 +64,14 @@ test("compiles the Dapital language-arbitrage script into dense claim beats", ()
   assert.equal(timeline.beats[0].function, "hook");
   assert.ok(timeline.beats.some((beat) => beat.function === "cta"));
   assert.ok(timeline.beats.filter((beat) => beat.evidenceCard.type !== "none").length >= 8);
-  assert.ok(sfxEvents.length >= 10);
+  // Calibrated against the 12 reference winners: 3-6 purposeful SFX and
+  // 140-170 WPM narration (see av-recipe-findings.md in the research dir).
+  assert.ok(sfxEvents.length >= 3 && sfxEvents.length <= 6, `sfx count ${sfxEvents.length}`);
   assert.notEqual(qa.status, "fail", qa.issues.map((issue) => issue.message).join("; "));
-  assert.ok(qa.metrics.estimatedWpm >= 190);
+  assert.ok(
+    qa.metrics.estimatedWpm >= 140 && qa.metrics.estimatedWpm <= 175,
+    `wpm ${qa.metrics.estimatedWpm}`,
+  );
 });
 
 test("applies beat timeline to render props with keyword captions, evidence broll, sfx, and QA", () => {
@@ -77,7 +82,7 @@ test("applies beat timeline to render props with keyword captions, evidence brol
 
   assert.equal(props.beatTimeline?.beats.length, timeline.beats.length);
   assert.equal(props.musicBed?.enabled, true);
-  assert.ok((props.sfxEvents?.length ?? 0) >= 10);
+  assert.ok((props.sfxEvents?.length ?? 0) >= 3 && (props.sfxEvents?.length ?? 0) <= 6);
   assert.equal(props.qualityReport?.viralQa?.status, "pass");
   assert.ok(props.segments.some((segment) => (segment.brolls?.length ?? 0) > 0));
   assert.ok(props.segments.every((segment) => segment.captionGroups.length > 0));
