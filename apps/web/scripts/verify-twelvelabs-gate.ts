@@ -1,8 +1,9 @@
 /**
  * Runs the Twelve Labs final semantic gate on a rendered MP4 from the CLI.
  *
- * Usage:
- *   pnpm --filter @parkourforge/web exec tsx scripts/verify-twelvelabs-gate.ts \
+ * Usage (react-server condition required — lib/generatedPaths imports server-only):
+ *   pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx \
+ *     scripts/verify-twelvelabs-gate.ts \
  *     --company dapital --variant xlsx-022-... [--scope production|smoke] [--force]
  *   # or with explicit files (bypasses GENERATED_DIR resolution):
  *   ... --company dapital --variant my-check --video /path/to/final.mp4 --props /path/to/props.json
