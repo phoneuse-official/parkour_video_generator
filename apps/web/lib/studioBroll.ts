@@ -1369,14 +1369,14 @@ async function searchLibrarySemanticCandidates(params: {
   query: string;
   companyId?: CompanyId;
 }): Promise<StudioBrollCandidate[]> {
-  if (params.companyId !== "dapital") {
+  if (params.companyId !== "dapital" && params.companyId !== "cluely") {
     return [];
   }
   const slot = LIBRARY_SLOT_BY_SEARCH_MODE[params.mode];
   if (!slot) {
     return [];
   }
-  const hits = (await searchBrollLibrary({ query: params.query, limit: 8 }))
+  const hits = (await searchBrollLibrary({ query: params.query, limit: 8, brand: params.companyId }))
     .filter((hit) => hit.slotTypes.includes(slot))
     .slice(0, 4);
   const candidates: StudioBrollCandidate[] = [];

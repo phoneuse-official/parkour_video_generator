@@ -13,9 +13,12 @@ import { isTwelveLabsConfigured } from "@/lib/_node/twelveLabsConfig";
  * Written incrementally by scripts/sync-twelvelabs-broll-index.ts; lives in
  * the gitignored .local dir because it references machine-local paths.
  */
+export type BrollLibraryBrand = "dapital" | "cluely";
+
 export type BrollIndexMapEntry = {
   videoId: string;
   clipId: string;
+  brand?: BrollLibraryBrand;
   absolutePath: string;
   sizeBytes: number;
   durationSec?: number;
@@ -25,9 +28,24 @@ export type BrollIndexMapEntry = {
 };
 
 export type BrollIndexMap = {
-  indexId: string;
+  /** Legacy single-index field; superseded by `indexes` (per brand — the
+   * Twelve Labs plan caps each index at ~100 videos). */
+  indexId?: string;
+  indexes?: Partial<Record<BrollLibraryBrand, string>>;
   videos: BrollIndexMapEntry[];
 };
+
+export function brandForClipId(clipId: string): BrollLibraryBrand {
+  return clipId.startsWith("cluely") ? "cluely" : "dapital";
+}
+
+export function indexIdForBrand(map: BrollIndexMap, brand: BrollLibraryBrand): string | null {
+  if (map.indexes?.[brand]) {
+    return map.indexes[brand] ?? null;
+  }
+  // Legacy maps predate per-brand indexes and were dapital-only.
+  return brand === "dapital" ? map.indexId ?? null : null;
+}
 
 export function brollIndexMapPath(): string {
   return process.env.TWELVELABS_BROLL_MAP_FILE?.trim() ||
@@ -37,7 +55,7 @@ export function brollIndexMapPath(): string {
 export async function readBrollIndexMap(): Promise<BrollIndexMap | null> {
   try {
     const parsed = JSON.parse(await readFile(brollIndexMapPath(), "utf8")) as BrollIndexMap;
-    if (typeof parsed.indexId === "string" && Array.isArray(parsed.videos)) {
+    if (Array.isArray(parsed.videos) && (typeof parsed.indexId === "string" || parsed.indexes)) {
       return parsed;
     }
   } catch {
@@ -122,6 +140,7 @@ export function joinHitsToLibrary(
 export async function searchBrollLibrary(params: {
   query: string;
   limit?: number;
+  brand?: BrollLibraryBrand;
   deps?: { search?: typeof searchTwelveLabsIndex };
 }): Promise<LibrarySearchHit[]> {
   const query = params.query.trim();
@@ -140,7 +159,13 @@ export async function searchBrollLibrary(params: {
   if (!map || map.videos.length === 0) {
     return [];
   }
-  const indexId = process.env.TWELVELABS_BROLL_INDEX_ID?.trim() || map.indexId;
+  const brand = params.brand ?? "dapital";
+  const indexId = brand === "dapital"
+    ? process.env.TWELVELABS_BROLL_INDEX_ID?.trim() || indexIdForBrand(map, brand)
+    : indexIdForBrand(map, brand);
+  if (!indexId) {
+    return [];
+  }
   try {
     const searchImpl = search ?? searchTwelveLabsIndex;
     const hits = await searchImpl({
@@ -148,7 +173,9 @@ export async function searchBrollLibrary(params: {
       queryText: query,
       pageLimit: Math.max(1, Math.min(50, (params.limit ?? 8) * 2)),
     });
-    return joinHitsToLibrary(hits, map).slice(0, params.limit ?? 8);
+    return joinHitsToLibrary(hits, map)
+      .filter((hit) => brandForClipId(hit.clipId) === brand)
+      .slice(0, params.limit ?? 8);
   } catch (error) {
     console.warn(
       "[twelveLabsBrollSearch] search failed, falling back to keyword selection:",

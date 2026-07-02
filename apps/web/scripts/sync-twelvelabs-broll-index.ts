@@ -29,10 +29,12 @@ import {
 import { isTwelveLabsConfigured } from "@/lib/_node/twelveLabsConfig";
 import { listAllDapitalLibraryClips } from "@/lib/dapitalBrollLibrary";
 import {
+  brandForClipId,
   brollIndexMapPath,
   readBrollIndexMap,
   writeBrollIndexMap,
   type BrollIndexMap,
+  type BrollLibraryBrand,
 } from "@/lib/twelveLabsBrollSearch";
 
 const execFileAsync = promisify(execFile);
@@ -93,24 +95,32 @@ async function main(): Promise<number> {
   const limit = Math.max(1, Number.parseInt(argValue("--limit") ?? "25", 10) || 25);
 
   const existingMap = await readBrollIndexMap();
-  let indexId = process.env.TWELVELABS_BROLL_INDEX_ID?.trim() || existingMap?.indexId || "";
-  if (!indexId) {
-    if (process.argv.includes("--create-index")) {
-      indexId = await createTwelveLabsIndex({ indexName: "parkourforge-broll-library" });
-      console.log(`Created Marengo index: ${indexId}`);
-      console.log(`Add this to .env.local: TWELVELABS_BROLL_INDEX_ID=${indexId}`);
-    } else if (apply) {
-      console.error(
-        "No index configured. Set TWELVELABS_BROLL_INDEX_ID in .env.local or run with --create-index to create one.",
-      );
-      return 1;
-    } else {
-      console.log("No index configured yet (dry run continues; --apply will need --create-index or TWELVELABS_BROLL_INDEX_ID).");
-    }
+  const dapitalIndexId = process.env.TWELVELABS_BROLL_INDEX_ID?.trim() ||
+    existingMap?.indexes?.dapital ||
+    existingMap?.indexId ||
+    "";
+  const map: BrollIndexMap = existingMap ?? { videos: [] };
+  // Each Twelve Labs index caps at ~100 videos on the current plan, so every
+  // brand gets its own index; the legacy single indexId becomes dapital's.
+  map.indexes = { dapital: dapitalIndexId || undefined, ...(map.indexes ?? {}) };
+  if (dapitalIndexId) {
+    map.indexes.dapital = dapitalIndexId;
   }
 
-  const map: BrollIndexMap = existingMap ?? { indexId, videos: [] };
-  map.indexId = indexId;
+  async function indexFor(brand: BrollLibraryBrand): Promise<string | null> {
+    const existing = map.indexes?.[brand];
+    if (existing) {
+      return existing;
+    }
+    if (!apply) {
+      return null; // Dry runs never create indexes.
+    }
+    const created = await createTwelveLabsIndex({ indexName: `parkourforge-broll-${brand}` });
+    console.log(`Created Marengo index for ${brand}: ${created}`);
+    map.indexes = { ...(map.indexes ?? {}), [brand]: created };
+    await writeBrollIndexMap(map);
+    return created;
+  }
   const indexedPaths = new Map(map.videos.map((entry) => [entry.absolutePath, entry]));
 
   const clips = await listAllDapitalLibraryClips();
@@ -174,8 +184,15 @@ async function main(): Promise<number> {
   for (const item of batch) {
     try {
       console.log(`Uploading ${item.clip.clipId} (${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB)...`);
+      const brand = brandForClipId(item.clip.clipId);
+      const brandIndexId = await indexFor(brand);
+      if (!brandIndexId) {
+        failed += 1;
+        console.error(`  ${item.clip.clipId}: no index for brand ${brand}`);
+        continue;
+      }
       const task = await createVideoIndexingTask({
-        indexId,
+        indexId: brandIndexId,
         filePath: item.clip.absolutePath,
         userMetadata: {
           clipId: item.clip.clipId,
@@ -203,6 +220,7 @@ async function main(): Promise<number> {
       map.videos.push({
         videoId,
         clipId: item.clip.clipId,
+        brand: brandForClipId(item.clip.clipId),
         absolutePath: item.clip.absolutePath,
         sizeBytes: item.sizeBytes,
         durationSec: item.durationSec,
