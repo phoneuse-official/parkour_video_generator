@@ -9,8 +9,12 @@ describe("Supabase background configuration", () => {
     process.env.SUPABASE_BACKGROUND_BUCKET = "minecraft_parkour_backgrounds";
 
     const { BACKGROUND_VIDEOS } = await import("../config/backgroundVideos");
+    const { LOCAL_BACKGROUND_VIDEOS } = await import("../config/backgroundVideos.local");
 
-    assert.equal(BACKGROUND_VIDEOS.length, 758);
+    // The local pool is the source of truth for the count so growing the
+    // registry (e.g. importing new segment batches) never breaks this test.
+    assert.equal(BACKGROUND_VIDEOS.length, LOCAL_BACKGROUND_VIDEOS.length);
+    assert.ok(BACKGROUND_VIDEOS.length >= 758, `pool shrank to ${BACKGROUND_VIDEOS.length}`);
     assert.equal(BACKGROUND_VIDEOS[0]?.id, "background-201-001");
     assert.equal(BACKGROUND_VIDEOS[0]?.path, "/generated/backgrounds/background-201-001.mp4");
   });
