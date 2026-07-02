@@ -33,7 +33,7 @@ import {
   preflightRenderMedia,
   type RenderMediaPreflightIssue,
 } from "@/lib/renderMediaPreflight";
-import { OPENING_FRAME_ASSET_PARTS } from "@/lib/openingFrame";
+import { openingFrameAssetParts } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
   type FrameBroll,
@@ -1164,7 +1164,7 @@ function collectReferencedPublicAssets(props: MainCompositionInputProps): string
     ["sfx", "transition-pop.mp3"],
     ["peter.png"],
     ["stewie.png"],
-    [...OPENING_FRAME_ASSET_PARTS],
+    openingFrameAssetParts(props.companyId),
   ];
   if (props.companyId === "dapital") {
     // DapitalBrandLayer references this via staticFile in component code, so
@@ -1262,7 +1262,7 @@ async function syncReferencedPublicAssets(
     ["peter.png"],
     ["stewie.png"],
     ["sfx", "transition-pop.mp3"],
-    [...OPENING_FRAME_ASSET_PARTS],
+    openingFrameAssetParts(props.companyId),
   ].map((parts) => copyPublicAsset(parts)));
 
   for (const parts of collectReferencedPublicAssets(props)) {

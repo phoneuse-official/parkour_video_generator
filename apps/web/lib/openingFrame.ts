@@ -1,8 +1,23 @@
-export const OPENING_FRAME_ASSET_PARTS = [
-  "opening-frame",
-  "peter-stewie-living-room.png",
-] as const;
+const DEFAULT_OPENING_FRAME_FILE = "peter-stewie-living-room.png";
 
-export const OPENING_FRAME_ASSET_PATH = `assets/${OPENING_FRAME_ASSET_PARTS.join("/")}`;
+/**
+ * Per-company cover frames: the composition shows this image for exactly one
+ * frame at t=0, which feed platforms pick up as the video thumbnail. Brands
+ * with their own art get it here; everything else uses the shared frame.
+ */
+const OPENING_FRAME_FILE_BY_COMPANY: Record<string, string> = {
+  dapital: "dapital-peter-stewie-bull.png",
+};
+
+export function openingFrameAssetParts(companyId?: string): [string, string] {
+  return [
+    "opening-frame",
+    OPENING_FRAME_FILE_BY_COMPANY[companyId ?? ""] ?? DEFAULT_OPENING_FRAME_FILE,
+  ];
+}
+
+export function openingFrameAssetPath(companyId?: string): string {
+  return `assets/${openingFrameAssetParts(companyId).join("/")}`;
+}
 
 export const OPENING_FRAME_DURATION_FRAMES = 1;

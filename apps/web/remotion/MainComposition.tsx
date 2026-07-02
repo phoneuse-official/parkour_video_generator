@@ -3,7 +3,7 @@ import { AbsoluteFill, interpolate, Sequence, staticFile, useCurrentFrame } from
 import type { MainCompositionInputProps } from "@/lib/types";
 import { SEGMENT_OVERLAP_FRAMES } from "@/lib/audioTiming";
 import {
-  OPENING_FRAME_ASSET_PATH,
+  openingFrameAssetPath,
   OPENING_FRAME_DURATION_FRAMES,
 } from "@/lib/openingFrame";
 import { BackgroundLayer } from "./BackgroundLayer";
@@ -190,7 +190,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
       >
         <AbsoluteFill style={{ zIndex: 1000, backgroundColor: "black", overflow: "hidden" }}>
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${OPENING_FRAME_ASSET_PATH}`, assetBaseUrl).toString() : staticFile(OPENING_FRAME_ASSET_PATH)}
+            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId))}
             style={{
               position: "absolute",
               inset: 0,
@@ -202,7 +202,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             }}
           />
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${OPENING_FRAME_ASSET_PATH}`, assetBaseUrl).toString() : staticFile(OPENING_FRAME_ASSET_PATH)}
+            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId))}
             style={{
               position: "absolute",
               left: 0,
