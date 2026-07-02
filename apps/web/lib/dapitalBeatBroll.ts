@@ -603,6 +603,25 @@ function normalizeSegmentBrolls(segment: FrameSegment, brolls: FrameBroll[]): Fr
     cursor = endFrame;
   }
 
+  // Long claim lines were leaving 3-4s uncovered tails where the gameplay
+  // background became the de-facto "evidence" (the final gate read it as an
+  // unrelated racing-game shot). Extend the last visual toward the segment
+  // end, bounded by BRollLayer's per-media display caps so the planner
+  // window and the renderer stay in agreement.
+  const last = normalized[normalized.length - 1];
+  if (last) {
+    const tailFrames = segment.durationInFrames - last.endFrame;
+    if (tailFrames > 36) {
+      const layerCapFrames = Math.round(
+        30 * (last.mediaType === "video" || last.mediaType === "gif" ? 5.6 : 5.8),
+      );
+      last.endFrame = Math.min(
+        segment.durationInFrames,
+        Math.max(last.endFrame, last.startFrame + layerCapFrames),
+      );
+    }
+  }
+
   return normalized;
 }
 
