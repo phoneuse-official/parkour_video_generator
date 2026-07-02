@@ -183,6 +183,9 @@ const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
     "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
     "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
     "manifests/dapital-clean-hook-review-v04.yaml",
+    // Rights-safe stock intake; only capability-card-promoted clips carry
+    // hook_graphic slot types (see scripts/source-stock-broll.ts --promote).
+    "manifests/dapital-stock-intake-v01.yaml",
   ],
   proof_source: [
     "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
@@ -193,6 +196,7 @@ const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
     "manifests/dapital-real-market-context-v01.yaml",
     "manifests/dapital-user-provided-memes-v01.yaml",
     "manifests/clips.yaml",
+    "manifests/dapital-stock-intake-v01.yaml",
   ],
   reaction_meme: [
     "manifests/dapital-user-provided-memes-v01.yaml",
