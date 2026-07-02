@@ -119,6 +119,11 @@ async function generateCluelyAiBroll(params: {
   const prompt = promptForSlot(params);
   const filename = `cluely-ai-${hashValue(`${params.seed}:${params.slot}:${params.spokenText}:${prompt}`).slice(0, 16)}.png`;
   const outputPath = path.join(GENERATED_BROLL_DIR, filename);
+  // Same seed+slot+text hashes to the same file — reuse it instead of
+  // burning daily image budget on re-renders of the same script.
+  if (await validateLocalImageFile(outputPath).then((ok) => ok !== false).catch(() => false)) {
+    return generatedAssetUrl("broll", filename);
+  }
   try {
     const bytes = await generateImageWithOpenAI(prompt, { size: "1536x1024" });
     await writeFile(outputPath, bytes);

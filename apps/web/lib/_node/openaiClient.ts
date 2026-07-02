@@ -218,14 +218,17 @@ async function claimUsageBudget(kind: UsageCounterKind, model: string): Promise<
 
   await mkdir(OPENAI_USAGE_DIR, { recursive: true });
   const state = await readUsageGuardState();
-  const next = { ...state, [kind]: state[kind] + 1 };
-  await writeFile(OPENAI_USAGE_GUARD_PATH, JSON.stringify(next, null, 2));
-  if (next[kind] > limit) {
+  // Refuse WITHOUT incrementing: a blocked claim makes no API call, and
+  // counting it would permanently inflate the day's tally (each subsequent
+  // render attempt pushed the counter further past the limit).
+  if (state[kind] >= limit) {
     throw new Error(
-      `OpenAI daily ${kind} limit reached (${next[kind]}/${limit}) before calling ${model}. ` +
+      `OpenAI daily ${kind} limit reached (${state[kind]}/${limit}) before calling ${model}. ` +
         `Raise ${envName} only after checking spend.`,
     );
   }
+  const next = { ...state, [kind]: state[kind] + 1 };
+  await writeFile(OPENAI_USAGE_GUARD_PATH, JSON.stringify(next, null, 2));
 }
 
 async function recordOpenAIUsage(entry: {
