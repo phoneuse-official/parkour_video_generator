@@ -176,6 +176,20 @@ const BLOCKED_DAPITAL_CLIP_IDS = new Set([
   "dapital_clip_02e11a9a91b0",
 ]);
 
+export type BrandLibraryCompanyId = "dapital" | "cluely";
+
+const CLUELY_MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
+  hook_graphic: ["manifests/cluely-stock-intake-v01.yaml"],
+  proof_source: ["manifests/cluely-official-assets-v01.yaml"],
+  concept_visual: [
+    "manifests/cluely-stock-intake-v01.yaml",
+    "manifests/cluely-official-assets-v01.yaml",
+  ],
+  reaction_meme: [],
+  product_bridge: ["manifests/cluely-official-assets-v01.yaml"],
+  cta_card: ["manifests/cluely-official-assets-v01.yaml"],
+};
+
 const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
   hook_graphic: [
     "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
@@ -212,7 +226,11 @@ const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
   ],
 };
 
-let libraryCache: DapitalLibraryClip[] | null = null;
+function manifestsBySlotFor(companyId: BrandLibraryCompanyId): Record<DapitalLibrarySlot, string[]> {
+  return companyId === "cluely" ? CLUELY_MANIFESTS_BY_SLOT : MANIFESTS_BY_SLOT;
+}
+
+const libraryCacheByCompany = new Map<BrandLibraryCompanyId, DapitalLibraryClip[]>();
 
 function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
@@ -364,14 +382,16 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
   return clips;
 }
 
-async function loadLibrary(): Promise<DapitalLibraryClip[]> {
-  if (libraryCache) {
-    return libraryCache;
+async function loadLibrary(companyId: BrandLibraryCompanyId = "dapital"): Promise<DapitalLibraryClip[]> {
+  const cached = libraryCacheByCompany.get(companyId);
+  if (cached) {
+    return cached;
   }
-  const allManifestPaths = Array.from(new Set(Object.values(MANIFESTS_BY_SLOT).flat()));
+  const allManifestPaths = Array.from(new Set(Object.values(manifestsBySlotFor(companyId)).flat()));
   const manifests = await Promise.all(allManifestPaths.map(parseManifest));
-  libraryCache = manifests.flat();
-  return libraryCache;
+  const clips = manifests.flat();
+  libraryCacheByCompany.set(companyId, clips);
+  return clips;
 }
 
 function sourceText(segment: PlannedSegment): string {
@@ -559,8 +579,12 @@ export type DapitalLibraryClipSummary = {
 
 /** Full curated library across all manifests — used by the Twelve Labs
  * B-roll index sync so only approved clips are ever uploaded. */
-export async function listAllDapitalLibraryClips(): Promise<DapitalLibraryClipSummary[]> {
-  const library = await loadLibrary();
+export async function listAllDapitalLibraryClips(
+  companyId?: BrandLibraryCompanyId,
+): Promise<DapitalLibraryClipSummary[]> {
+  const library = companyId
+    ? await loadLibrary(companyId)
+    : [...(await loadLibrary("dapital")), ...(await loadLibrary("cluely"))];
   return library.map((clip) => ({
     clipId: clip.clipId,
     absolutePath: clip.absolutePath,
@@ -577,7 +601,7 @@ export async function listAllDapitalLibraryClips(): Promise<DapitalLibraryClipSu
 export async function cacheDapitalLibraryClipUrl(
   clipId: string,
 ): Promise<{ url: string; mediaType: BrollMediaType; durationSec?: number } | null> {
-  const library = await loadLibrary();
+  const library = [...(await loadLibrary("dapital")), ...(await loadLibrary("cluely"))];
   const clip = library.find((item) => item.clipId === clipId);
   if (!clip) {
     return null;
@@ -590,10 +614,11 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;
   limit?: number;
+  companyId?: BrandLibraryCompanyId;
 }): Promise<DapitalLibraryCandidateSummary[]> {
-  const library = await loadLibrary();
+  const library = await loadLibrary(params.companyId ?? "dapital");
   const intel = await loadClipIntel();
-  const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
+  const manifestPaths = manifestsBySlotFor(params.companyId ?? "dapital")[params.slot];
   return library
     .filter((clip) => manifestPaths.includes(clip.sourceManifest))
     .filter((clip) => isEligibleForSlot(clip, params.slot))
@@ -663,10 +688,12 @@ export async function resolveDapitalLibraryBroll(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;
   usedBrollUrls?: Set<string>;
+  companyId?: BrandLibraryCompanyId;
 }): Promise<ResolvedDapitalBroll | null> {
-  const library = await loadLibrary();
+  const companyId = params.companyId ?? "dapital";
+  const library = await loadLibrary(companyId);
   const intel = await loadClipIntel();
-  const manifestPaths = MANIFESTS_BY_SLOT[params.slot];
+  const manifestPaths = manifestsBySlotFor(companyId)[params.slot];
   const candidates = library
     .filter((clip) => manifestPaths.includes(clip.sourceManifest))
     .filter((clip) => isEligibleForSlot(clip, params.slot))

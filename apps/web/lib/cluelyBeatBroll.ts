@@ -7,6 +7,7 @@ import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
+import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -180,12 +181,68 @@ function brandReferenceBroll(segment: FrameSegment, slot: CluelySlot): FrameBrol
   };
 }
 
+const LIBRARY_SLOT_BY_CLUELY_SLOT: Record<CluelySlot, DapitalLibrarySlot> = {
+  hook_pressure: "hook_graphic",
+  sales_call: "concept_visual",
+  interview_call: "concept_visual",
+  meeting_call: "concept_visual",
+  invisible_overlay: "proof_source",
+  product_bridge: "product_bridge",
+  cta: "cta_card",
+};
+
+/** Gallery-first: curated cluely library clips beat AI generation when a
+ * scored match exists; returns null so callers fall through to AI. */
+async function galleryBrollForSegment(params: {
+  segment: FrameSegment;
+  slot: CluelySlot;
+  text: string;
+  usedBrollUrls: Set<string>;
+}): Promise<FrameBroll | null> {
+  const librarySlot = LIBRARY_SLOT_BY_CLUELY_SLOT[params.slot];
+  const resolved = await resolveDapitalLibraryBroll({
+    companyId: "cluely",
+    slot: librarySlot,
+    usedBrollUrls: params.usedBrollUrls,
+    segment: {
+      id: params.segment.id,
+      lineNumber: params.segment.lineNumber,
+      rawLine: params.text,
+      text: params.text,
+      speaker: params.segment.speaker,
+      speakerSource: "inferred",
+      highlightPhrases: [],
+      highlightSource: "inferred",
+      brollPlan: undefined,
+    } as unknown as Parameters<typeof resolveDapitalLibraryBroll>[0]["segment"],
+  });
+  if (!resolved) {
+    return null;
+  }
+  params.usedBrollUrls.add(resolved.url);
+  const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, params.slot)));
+  const durationFrames = durationFramesForSlot(params.slot, params.segment, startFrame);
+  return {
+    url: resolved.url,
+    startFrame,
+    endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
+    source: resolved.source,
+    mediaType: resolved.mediaType,
+    sourceDurationSec: resolved.sourceDurationSec,
+    query: resolved.query,
+    title: resolved.title,
+    anchorPhrase: null,
+    attributionSource: resolved.attributionSource ?? "cluely_library",
+  };
+}
+
 async function brollForSegment(params: {
   inputProps: MainCompositionInputProps;
   segment: FrameSegment;
   beat?: BeatTimelineBeat;
   usedGeneratedCount: number;
   seed: string;
+  usedBrollUrls: Set<string>;
 }): Promise<FrameBroll | null> {
   const text = params.beat?.spokenText || params.segment.text;
   const slot = slotForText(text, params.beat?.function);
@@ -193,6 +250,16 @@ async function brollForSegment(params: {
   const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
   if (durationFrames < 10) {
     return null;
+  }
+
+  const gallery = await galleryBrollForSegment({
+    segment: params.segment,
+    slot,
+    text,
+    usedBrollUrls: params.usedBrollUrls,
+  });
+  if (gallery) {
+    return gallery;
   }
 
   if (isProductSlot(slot)) {
@@ -274,6 +341,7 @@ export async function applyCluelyExclusiveBrollToFrameProps(
 
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
+  const usedBrollUrls = new Set<string>();
   const segments: FrameSegment[] = [];
   for (let index = 0; index < inputProps.segments.length; index += 1) {
     const segment = inputProps.segments[index];
@@ -293,6 +361,7 @@ export async function applyCluelyExclusiveBrollToFrameProps(
       beat,
       usedGeneratedCount: generatedCount,
       seed,
+      usedBrollUrls,
     });
     if (broll?.source === "generated") {
       generatedCount += 1;
