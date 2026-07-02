@@ -40,6 +40,7 @@ import {
   type MainCompositionInputProps,
 } from "@/lib/types";
 import { recordCreativeUsage } from "@/lib/creativeUsageStore";
+import { runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
 import { isSafeVariantId } from "@/lib/variant";
 
 export const dynamic = "force-dynamic";
@@ -451,6 +452,35 @@ function renderPublicUrl(filePath: string): string | undefined {
     return undefined;
   }
   return `/generated/${relative.split(path.sep).map((part) => encodeURIComponent(part)).join("/")}`;
+}
+
+/**
+ * Fires the Twelve Labs semantic gate after a production render without
+ * blocking the SSE response; the report lands in the render's sidecar JSON
+ * and is served by /api/quality/twelvelabs. The gate itself never throws.
+ */
+function scheduleTwelveLabsGate(params: {
+  companyId: MainCompositionInputProps["companyId"];
+  variantId: string;
+  renderScope: "production" | "smoke";
+  videoPath: string;
+  inputProps: MainCompositionInputProps;
+}): void {
+  if (params.renderScope !== "production") {
+    return;
+  }
+  void runTwelveLabsFinalGate({
+    companyId: params.companyId,
+    variantId: params.variantId,
+    scope: "production",
+    videoPath: params.videoPath,
+    inputProps: params.inputProps,
+  }).catch((error) => {
+    console.warn(
+      "[render] Twelve Labs final gate failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+  });
 }
 
 async function extractStillFrame(params: {
@@ -1328,6 +1358,13 @@ export async function POST(req: Request) {
             renderedAt,
           });
           const fps = await probeVideoFps(outputPath);
+          scheduleTwelveLabsGate({
+            companyId: company.id,
+            variantId,
+            renderScope,
+            videoPath: outputPath,
+            inputProps,
+          });
           const scopeQuery = renderScope === "smoke" ? "&scope=smoke" : "";
           send("done", {
             sizeBytes: reusableOutputStats.size,
@@ -1644,6 +1681,13 @@ export async function POST(req: Request) {
           dmTemplate: typeof body.dmTemplate === "string" ? body.dmTemplate : undefined,
           sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
           renderedAt,
+        });
+        scheduleTwelveLabsGate({
+          companyId: company.id,
+          variantId,
+          renderScope,
+          videoPath: outputPath,
+          inputProps,
         });
         const scopeQuery = renderScope === "smoke" ? "&scope=smoke" : "";
         send("done", {

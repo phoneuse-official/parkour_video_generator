@@ -20,7 +20,9 @@ import {
 import type { CompanyId } from "@/config/brand";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
-import type { GenerateResponse } from "@/lib/types";
+import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
+import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
+import type { GenerateResponse, TwelveLabsGateReport } from "@/lib/types";
 
 type QueueEntryDto = {
   candidate: {
@@ -1037,12 +1039,35 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
   const renderQuality = job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft");
   const gateNotes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
   const sopNotes = formatSopComplianceNotes(generatePayload.qualityReport?.sopCompliance);
-  const publishNotes = [...gateNotes, ...sopNotes];
+  // Same semantics as autoProduceClient: observe mode annotates and waits at
+  // most 90s, enforce mode waits for the verdict and can veto readyToPost.
+  const twelveLabsGateConfig = resolveTwelveLabsGateConfig();
+  let twelveLabsGate: TwelveLabsGateReport | null = null;
+  if (renderQuality === "final") {
+    const gatePromise = runTwelveLabsFinalGate({
+      companyId: job.companyId,
+      variantId,
+      scope: "production",
+    }).catch(() => null);
+    twelveLabsGate =
+      twelveLabsGateConfig.mode === "enforce"
+        ? await gatePromise
+        : await Promise.race([
+            gatePromise,
+            new Promise<null>((resolve) => {
+              const timer = setTimeout(() => resolve(null), 90_000);
+              timer.unref?.();
+            }),
+          ]);
+  }
+  const twelveLabsEval = evaluateTwelveLabsGate(twelveLabsGate, twelveLabsGateConfig);
+  const publishNotes = [...gateNotes, ...sopNotes, ...twelveLabsEval.notes];
   const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
   const readyToPost =
     renderQuality === "final" &&
     gateNotes.length === 0 &&
-    variant.viralCandidate === true;
+    variant.viralCandidate === true &&
+    !twelveLabsEval.veto;
   const shouldCountProduced = renderQuality === "draft" || readyToPost;
   const publishScore = readyToPost
     ? 90

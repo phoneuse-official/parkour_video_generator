@@ -13,7 +13,10 @@ import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
+import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
+import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
 import { toFrameSegments } from "@/lib/toFrameSegments";
+import type { TwelveLabsGateReport } from "@/lib/types";
 import type { GenerateResponse } from "@/lib/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import type { CompanyId } from "@/config/brand";
@@ -1949,18 +1952,46 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         continue;
       }
       const sopNotes = formatSopComplianceNotes(generateQuality?.sopCompliance);
+      // The render route already scheduled the gate asynchronously; this call
+      // joins that in-flight run (or the sidecar cache) rather than paying for
+      // a second analysis. In observe mode the verdict is informational, so
+      // the batch loop waits at most 90s and moves on — the analysis keeps
+      // running and lands in the sidecar for the UI. Enforce mode must have
+      // the verdict before deciding readyToPost, so it waits in full.
+      const twelveLabsGateConfig = resolveTwelveLabsGateConfig();
+      let twelveLabsGate: TwelveLabsGateReport | null = null;
+      if (!isSmokeRender) {
+        const gatePromise = runTwelveLabsFinalGate({
+          companyId: options.companyId,
+          variantId: renderedVariantId,
+          scope: renderScope,
+        }).catch(() => null);
+        twelveLabsGate =
+          twelveLabsGateConfig.mode === "enforce"
+            ? await gatePromise
+            : await Promise.race([
+                gatePromise,
+                new Promise<null>((resolve) => {
+                  const timer = setTimeout(() => resolve(null), 90_000);
+                  timer.unref?.();
+                }),
+              ]);
+      }
+      const twelveLabsEval = evaluateTwelveLabsGate(twelveLabsGate, twelveLabsGateConfig);
       const publishNotes = [
         ...publishability.publishNotes,
         ...renderWarnings.map((warning) => warning.message),
         ...qualityNotes,
         ...sopNotes,
+        ...twelveLabsEval.notes,
       ];
       const readyToPost =
         !isSmokeRender &&
         publishability.readyToPost &&
         renderWarnings.length === 0 &&
         qualityNotes.length === 0 &&
-        variant.viralCandidate === true;
+        variant.viralCandidate === true &&
+        !twelveLabsEval.veto;
       if (!isSmokeRender) {
         await jsonFetch(options.baseUrl, "/api/discovery/decision", {
           method: "PATCH",
