@@ -1,5 +1,5 @@
 // remotion/MainComposition.tsx
-import { AbsoluteFill, Img, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
 import type { MainCompositionInputProps } from "@/lib/types";
 import { SEGMENT_OVERLAP_FRAMES } from "@/lib/audioTiming";
 import {
@@ -7,6 +7,7 @@ import {
   OPENING_FRAME_DURATION_FRAMES,
 } from "@/lib/openingFrame";
 import { BackgroundLayer } from "./BackgroundLayer";
+import { ResilientImg } from "./ResilientImg";
 import { AudioLayer } from "./AudioLayer";
 import { CharacterLayer } from "./CharacterLayer";
 import { BRollLayer } from "./BRollLayer";
@@ -90,7 +91,7 @@ const DapitalBrandLayer: React.FC = () => {
           transformOrigin: "top right",
         }}
       >
-        <Img
+        <ResilientImg
           src={staticFile("assets/dapital/Logo_Light.png")}
           style={{
             width: 210,
@@ -184,7 +185,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
         name="opening-frame"
       >
         <AbsoluteFill style={{ zIndex: 1000, backgroundColor: "black", overflow: "hidden" }}>
-          <Img
+          <ResilientImg
             src={assetBaseUrl ? new URL(`/${OPENING_FRAME_ASSET_PATH}`, assetBaseUrl).toString() : staticFile(OPENING_FRAME_ASSET_PATH)}
             style={{
               position: "absolute",
@@ -196,7 +197,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
               transform: "scale(1.08)",
             }}
           />
-          <Img
+          <ResilientImg
             src={assetBaseUrl ? new URL(`/${OPENING_FRAME_ASSET_PATH}`, assetBaseUrl).toString() : staticFile(OPENING_FRAME_ASSET_PATH)}
             style={{
               position: "absolute",

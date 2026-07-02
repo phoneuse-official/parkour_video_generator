@@ -3,7 +3,7 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { bundle } from "@remotion/bundler";
@@ -362,7 +362,10 @@ function isBundlerServiceFailure(message: string): boolean {
   return (
     /esbuild/i.test(message) ||
     /module build failed/i.test(message) ||
-    /service (was stopped|is no longer running)/i.test(message)
+    /service (was stopped|is no longer running)/i.test(message) ||
+    // macOS periodically purges /var/folders temp dirs under a long-running
+    // dev server; a half-deleted bundle must trigger a rebundle, not a wedge.
+    /remotion-webpack-bundle/i.test(message)
   );
 }
 
@@ -371,8 +374,14 @@ async function remotionBundleExists(bundleUrl: string | undefined): Promise<bool
     return false;
   }
   try {
-    const info = await stat(path.join(bundleUrl, "index.html"));
-    return info.isFile() && info.size > 0;
+    // Check both entry files: temp cleanup can remove bundle.js while
+    // index.html survives, which previously passed this guard and wedged
+    // every subsequent render on the stale bundle.
+    const [indexInfo, bundleInfo] = await Promise.all([
+      stat(path.join(bundleUrl, "index.html")),
+      stat(path.join(bundleUrl, "bundle.js")),
+    ]);
+    return indexInfo.isFile() && indexInfo.size > 0 && bundleInfo.isFile() && bundleInfo.size > 0;
   } catch {
     return false;
   }
@@ -1023,10 +1032,59 @@ async function buildManualNarrationAudio(params: {
     return;
   }
 
-  filterParts.push(`${labels.join("")}concat=n=${labels.length}:v=0:a=1,atrim=0:${totalDurationSec.toFixed(3)}[outa]`);
+  // The manual mux replaces Remotion's full audio render, so it must carry
+  // the music bed and typed SFX events too — narration-only output here
+  // silently strips the beat pipeline's audio layers from the final MP4.
+  const publicAssetPath = (relPath: string): string | null => {
+    const resolved = path.join(process.cwd(), "public", relPath);
+    return existsSync(resolved) ? resolved : null;
+  };
+  const extraInputArgs: string[] = [];
+  const mixLabels: string[] = [];
+  let extraIndex = inputs.length;
+
+  const musicBed = params.inputProps.musicBed;
+  if (musicBed?.enabled && params.inputProps.disableAudio !== true && musicBed.assetPath) {
+    const musicPath = publicAssetPath(musicBed.assetPath);
+    if (musicPath) {
+      const musicVolume = musicBed.ducking?.enabled
+        ? musicBed.ducking.voiceActiveVolume
+        : musicBed.volume;
+      extraInputArgs.push("-stream_loop", "-1", "-i", musicPath);
+      filterParts.push(
+        `[${extraIndex}:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono,volume=${musicVolume.toFixed(3)},atrim=0:${totalDurationSec.toFixed(3)}[mus]`,
+      );
+      mixLabels.push("[mus]");
+      extraIndex += 1;
+    }
+  }
+  if (params.inputProps.disableSfx !== true) {
+    for (const [eventIndex, event] of (params.inputProps.sfxEvents ?? []).entries()) {
+      if (!event.assetPath) continue;
+      const sfxPath = publicAssetPath(event.assetPath);
+      if (!sfxPath) continue;
+      const delayMs = Math.max(0, Math.round((event.frame / fps) * 1000));
+      extraInputArgs.push("-i", sfxPath);
+      filterParts.push(
+        `[${extraIndex}:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono,volume=${(event.volume ?? 0.3).toFixed(3)},adelay=${delayMs}[sfx${eventIndex}]`,
+      );
+      mixLabels.push(`[sfx${eventIndex}]`);
+      extraIndex += 1;
+    }
+  }
+
+  if (mixLabels.length === 0) {
+    filterParts.push(`${labels.join("")}concat=n=${labels.length}:v=0:a=1,atrim=0:${totalDurationSec.toFixed(3)}[outa]`);
+  } else {
+    filterParts.push(`${labels.join("")}concat=n=${labels.length}:v=0:a=1,atrim=0:${totalDurationSec.toFixed(3)}[narr]`);
+    filterParts.push(
+      `[narr]${mixLabels.join("")}amix=inputs=${mixLabels.length + 1}:duration=first:dropout_transition=0:normalize=0[outa]`,
+    );
+  }
   const args = [
     "-y",
     ...inputs.flatMap((input) => ["-i", input]),
+    ...extraInputArgs,
     "-filter_complex",
     filterParts.join(";"),
     "-map",
@@ -1108,6 +1166,11 @@ function collectReferencedPublicAssets(props: MainCompositionInputProps): string
     ["stewie.png"],
     [...OPENING_FRAME_ASSET_PARTS],
   ];
+  if (props.companyId === "dapital") {
+    // DapitalBrandLayer references this via staticFile in component code, so
+    // it never appears in props and must be synced into the bundle manually.
+    assets.push(["dapital", "Logo_Light.png"]);
+  }
   for (const filename of CHARACTER_ASSET_CANDIDATES) {
     assets.push([filename], [props.companyAssetFolder, filename]);
   }

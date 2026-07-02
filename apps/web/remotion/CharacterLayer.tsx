@@ -75,6 +75,10 @@ export const CharacterLayer: React.FC<{
 }) => {
   const frame = useCurrentFrame();
   const [assetCandidateState, setAssetCandidateState] = useState({ key: "", index: 0 });
+  // Transient blob/fetch races on a busy server must retry the same asset
+  // instead of falling through to Remotion's cancelRender (which kills the
+  // whole render); remounting the Img via the key forces a refetch.
+  const [imgRetryNonce, setImgRetryNonce] = useState(0);
 
   const character = getCharacter(speaker);
   const assetCandidates = useMemo(
@@ -147,10 +151,11 @@ export const CharacterLayer: React.FC<{
       }}
       >
       <Img
+        key={`${imageSrc}:${imgRetryNonce}`}
         src={imageSrc}
         onError={
           assetCandidateIndex >= assetCandidates.length - 1
-            ? undefined
+            ? () => setImgRetryNonce((nonce) => (nonce < 6 ? nonce + 1 : nonce))
             : () => setAssetCandidateState({
                 key: assetKey,
                 index: Math.min(assetCandidateIndex + 1, assetCandidates.length - 1),
