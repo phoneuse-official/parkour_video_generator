@@ -660,6 +660,10 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
     }));
 }
 
+// Product/CTA slots demand real brand footage (official account uploads or
+// product-UI captures) — stock can never represent the product itself.
+const OFFICIAL_BRAND_HANDLES = new Set(["trydapital", "trycluely", "cluely"]);
+
 function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): boolean {
   if (isDapitalStrictSelfMadeClip(clip)) {
     return false;
@@ -674,7 +678,7 @@ function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): 
     return clip.hookEligible;
   }
   if (slot === "product_bridge" || slot === "cta_card") {
-    return clip.creatorHandle?.toLowerCase() === "trydapital" ||
+    return OFFICIAL_BRAND_HANDLES.has(clip.creatorHandle?.toLowerCase() ?? "") ||
       clip.assetIntents.some((intent) => /product_ui|screen_recording/i.test(intent));
   }
   return true;

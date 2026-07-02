@@ -224,11 +224,11 @@ const LIBRARY_SLOT_BY_CLUELY_SLOT: Record<CluelySlot, DapitalLibrarySlot> = {
   cta: "cta_card",
 };
 
-/** Gallery with a quality bar: for product/cta slots the official library
- * always wins (post-reveal); for everything else a library clip must score
- * clearly above a bare slot-match, otherwise AI generation takes the beat
- * (operator feedback: weak stock matches were crowding out AI images). */
-const CLUELY_GALLERY_MIN_SCORE = 80;
+/** Gallery with a quality bar. Official brand clips (post-reveal) and curated
+ * reaction memes always qualify; STOCK clips must score well above the generic
+ * slot-match band (~120-130 observed) to beat AI generation — weak stock
+ * matches were crowding out AI images (operator feedback). */
+const CLUELY_STOCK_MIN_SCORE = 140;
 
 async function galleryBrollForSegment(params: {
   segment: FrameSegment;
@@ -271,12 +271,13 @@ async function galleryBrollForSegment(params: {
     limit: 4,
     segment: planned,
   });
-  const isProductSlotHit = librarySlot === "product_bridge" || librarySlot === "cta_card";
   for (const candidate of candidates) {
-    if (params.isPreReveal && candidate.group === "official_v01") {
+    const isOfficial = /^official_v\d+$/.test(candidate.group ?? "");
+    if (params.isPreReveal && isOfficial) {
       continue; // No brand content before the reveal, in any slot.
     }
-    if (!isProductSlotHit && candidate.score < CLUELY_GALLERY_MIN_SCORE) {
+    const exemptFromScoreBar = isOfficial || librarySlot === "reaction_meme";
+    if (!exemptFromScoreBar && candidate.score < CLUELY_STOCK_MIN_SCORE) {
       continue;
     }
     const cached = await cacheDapitalLibraryClipUrl(candidate.clipId).catch(() => null);

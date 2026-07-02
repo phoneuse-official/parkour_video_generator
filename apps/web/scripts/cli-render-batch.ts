@@ -200,8 +200,7 @@ export function buildAudioMixGraph(
     const inputIndex = inputCount;
     inputCount += 1;
     inputArgs.push("-stream_loop", "-1", "-i", sources.musicPath);
-    const musicBed = props.musicBed ?? {};
-    const volume = musicBed.ducking?.voiceActiveVolume ?? musicBed.volume ?? 0.12;
+    const volume = props.musicBed?.ducking?.voiceActiveVolume ?? props.musicBed?.volume ?? 0.12;
     filters.push(
       `[${inputIndex}:a]${MONO_48K},volume=${volume.toFixed(3)},atrim=0:${totalSec.toFixed(3)}[mus]`,
     );
