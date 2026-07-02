@@ -256,7 +256,7 @@ async function transcodeQaProxy(inputPath: string, outputPath: string, pass: { h
   );
 }
 
-async function buildQaProxyBase64(videoPath: string): Promise<{ base64: string; proxyBytes: number }> {
+export async function buildQaProxyBase64(videoPath: string): Promise<{ base64: string; proxyBytes: number }> {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "twelvelabs-qa-"));
   try {
     for (const pass of PROXY_PASSES) {
