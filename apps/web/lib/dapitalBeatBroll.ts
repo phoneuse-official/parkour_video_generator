@@ -188,10 +188,6 @@ const DAPITAL_CTA_CLIP_IDS = [
   "dapital_drive_bull_2",
 ] as const;
 
-function isDapitalFirstRevealSegment(segment: FrameSegment): boolean {
-  return /\bdapital does|pulls trading signals|that's literally what dapital does\b/i.test(segment.text);
-}
-
 function isDapitalCtaSegment(segment: FrameSegment): boolean {
   return /\bcomment trade|hop on|comment alpha|best way\b/i.test(segment.text);
 }
@@ -271,24 +267,27 @@ function placeholderBrollForBeat(
   };
 }
 
+// Kept intentionally simple (operator rule): give the model the line plus
+// nearby context and let it decide the visual — a pile of fixed constraints
+// produced worse, samey images than a plain creative brief.
 function dynamicDapitalPrompt(params: {
   segment: FrameSegment;
   scriptContext: string;
   slot: DapitalLibrarySlot;
 }): string {
-  const { segment, scriptContext, slot } = params;
-  const text = segment.text.replace(/\s+/g, " ").trim();
-
+  const text = params.segment.text.replace(/\s+/g, " ").trim();
   return [
-    "Create a realistic horizontal 16:9 B-roll image for a TikTok-style Dapital video.",
-    `B-roll role: ${slot}.`,
-    `Current script line: "${text}"`,
-    "Surrounding script context:",
-    scriptContext,
-    "Make the image visually explain this exact script moment. Use realistic or screenshot-like trading/social-finance imagery when it helps.",
-    "Readable screen/UI text is allowed if it directly supports the line.",
-    "Avoid fake guaranteed-profit claims, fake exact balances, unrelated logos, unrelated news screenshots, QR codes, subtitles, speech bubbles, watermarks, and generic abstract fintech art.",
-  ].join(" ");
+    "Create a realistic 16:9 B-roll image for this TikTok script moment.",
+    "",
+    "Script line:",
+    `"${text}"`,
+    "",
+    "Surrounding lines:",
+    params.scriptContext,
+    "",
+    "Context:",
+    "This is for a Dapital social trading video. Make the image visually explain what this line is saying. If it needs UI/screen text, keep it relevant and readable. Do not use fake guaranteed profit claims or unrelated logos.",
+  ].join("\n");
 }
 
 async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: string): Promise<string | null> {
@@ -987,7 +986,10 @@ export async function applyDapitalGalleryBrollToFrameProps(
       continue;
     }
 
-    if (!hasUsedDapitalRevealAd && isDapitalFirstRevealSegment(segment)) {
+    // The first Dapital mention always plays the official ad intro — the
+    // brand's first appearance must be the polished promo, never a raw UI
+    // screen recording (operator rule).
+    if (!hasUsedDapitalRevealAd && revealLine >= 0 && segment.lineNumber === revealLine && !isDapitalCtaSegment(segment)) {
       const startFrame = Math.max(0, wordFrameForAnchor(segment, /\bdapital|pulls/i));
       const revealBroll: FrameBroll = {
         url: DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
@@ -1092,19 +1094,20 @@ export async function applyDapitalGalleryBrollToFrameProps(
         continue;
       }
 
-      if (scriptSpecificAiBeatIds.has(beat.id)) {
-        const aiFallback = await resolveDapitalAiFallbackForBeat({
-          segment,
-          beat,
-          existing,
-          slot,
-          usedBrollUrls,
-          seed: `${variantSeed}:${segment.id}:${beat.id}`,
-          scriptContext,
-        });
-        if (aiFallback) {
-          resolvedBrolls.push(aiFallback);
-        }
+      // Library came up empty for this beat: generate the best-fitting
+      // visual instead of leaving the claim uncovered (operator rule — a
+      // relevant AI image beats a mismatched or missing one).
+      const aiFallback = await resolveDapitalAiFallbackForBeat({
+        segment,
+        beat,
+        existing,
+        slot,
+        usedBrollUrls,
+        seed: `${variantSeed}:${segment.id}:${beat.id}`,
+        scriptContext,
+      });
+      if (aiFallback) {
+        resolvedBrolls.push(aiFallback);
       }
     }
 

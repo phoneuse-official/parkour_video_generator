@@ -15,7 +15,7 @@ import { CaptionLayer } from "./CaptionLayer";
 import { SfxLayer } from "./SfxLayer";
 import { MusicBedLayer } from "./MusicBedLayer";
 
-const DapitalBrandLayer: React.FC = () => {
+const DapitalBrandLayer: React.FC<{ assetBaseUrl?: string }> = ({ assetBaseUrl }) => {
   const frame = useCurrentFrame();
   const intro = interpolate(frame, [0, 8, 24], [0, 1, 1], {
     extrapolateLeft: "clamp",
@@ -92,7 +92,11 @@ const DapitalBrandLayer: React.FC = () => {
         }}
       >
         <ResilientImg
-          src={staticFile("assets/dapital/Logo_Light.png")}
+          src={
+            assetBaseUrl
+              ? new URL("/assets/dapital/Logo_Light.png", assetBaseUrl).toString()
+              : staticFile("assets/dapital/Logo_Light.png")
+          }
           style={{
             width: 210,
             height: "auto",
@@ -143,7 +147,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
           assetBaseUrl={assetBaseUrl}
         />
       )}
-      {companyId === "dapital" ? <DapitalBrandLayer /> : null}
+      {companyId === "dapital" ? <DapitalBrandLayer assetBaseUrl={assetBaseUrl} /> : null}
 
       {/* Per-segment layers wrapped in <Sequence>. */}
       {placedSegments.map((seg, i) => (
