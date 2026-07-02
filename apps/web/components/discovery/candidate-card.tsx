@@ -1,6 +1,7 @@
 import type { CompanyId } from "@/config/brand";
 import type { QueueEntryDto, SopGateAction } from "@/lib/discovery/types";
 import { CandidateActions } from "./candidate-actions";
+import { TwelveLabsGateChip } from "./twelvelabs-gate-chip";
 
 type CandidateCardProps = {
   entry: QueueEntryDto;
@@ -98,6 +99,7 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
                   <span className={`rounded border px-2 py-0.5 ${sopToneClass(video.sopGate?.action)}`}>
                     {video.sopGate?.label ?? "SOP missing"}
                   </span>
+                  <TwelveLabsGateChip companyId={companyId} variantId={video.variantId} />
                 </div>
                 <div className="mt-2 text-xs leading-5 text-muted-foreground">
                   {formatSopMeta(video)}
