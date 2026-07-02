@@ -27,6 +27,7 @@
     "inspect:sop": "node scripts/inspect-sop-report.mjs",
     "observe:sop": "pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx scripts/sop-observation-batch.ts",
     "generate:sop-batch": "pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx scripts/sop-real-batch.ts",
+    "render:cli-batch": "pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx scripts/cli-render-batch.ts",
     "test:web": "pnpm --filter @parkourforge/web test",
     "test:e2e": "playwright test",
     "test:python": ".venv/bin/python -m unittest discover -s services/video-worker/tests && PYTHONPATH=services/projectX .venv/bin/python -m unittest discover -s services/projectX/tests",
