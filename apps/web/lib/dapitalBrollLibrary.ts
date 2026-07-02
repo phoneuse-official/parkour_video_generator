@@ -185,7 +185,9 @@ const CLUELY_MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
     "manifests/cluely-stock-intake-v01.yaml",
     "manifests/cluely-official-assets-v01.yaml",
   ],
-  reaction_meme: [],
+  // Generic Family Guy reactions (no trading content) are brand-neutral and
+  // shared from the dapital-curated manifest.
+  reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
   product_bridge: ["manifests/cluely-official-assets-v01.yaml"],
   cta_card: ["manifests/cluely-official-assets-v01.yaml"],
 };

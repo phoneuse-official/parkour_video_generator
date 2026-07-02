@@ -17,6 +17,7 @@ import type {
 } from "@/lib/types";
 
 type CluelySlot =
+  | "reaction_meme"
   | "hook_pressure"
   | "sales_call"
   | "interview_call"
@@ -35,8 +36,17 @@ function isTestRuntime(): boolean {
     process.env.NODE_TEST_CONTEXT === "child-v8";
 }
 
-function slotForText(text: string, beatFunction?: BeatTimelineBeat["function"]): CluelySlot {
+function slotForText(text: string, beatFunction?: BeatTimelineBeat["function"], speaker?: string): CluelySlot {
   const lower = text.toLowerCase();
+  // Stewie's panic/reaction lines are meme punctuation moments.
+  if (
+    speaker?.toLowerCase() === "stewie" &&
+    beatFunction !== "cta" &&
+    /\b(cooked|panic|freeze|frozen|sweat|silence|bro|nah|over for me|word-vomit|blank|blue-screen)\b/.test(lower) &&
+    !/\bcluely\b/.test(lower)
+  ) {
+    return "reaction_meme";
+  }
   if (beatFunction === "cta" || /\b(comment|drop|send|checklist|cluelypeter20|closer|clutch|invisible)\b/.test(lower)) {
     return "cta";
   }
@@ -76,6 +86,8 @@ function promptForSlot(params: {
     `Nearby context: ${params.context}`,
   ];
   const slotPrompt: Record<CluelySlot, string> = {
+    reaction_meme:
+      "Show an exaggerated comedic reaction moment: a person frozen mid-panic on a video call, overly dramatic office lighting, meme-energy composition.",
     hook_pressure:
       "Show a stressed professional on a live video call at a laptop, frozen before answering, with subtle blue assistant glow and tense call-room lighting.",
     sales_call:
@@ -146,6 +158,7 @@ function durationFramesForSlot(slot: CluelySlot, segment: FrameSegment, startFra
     slot === "product_bridge" ? 126 :
     slot === "cta" ? 144 :
     slot === "hook_pressure" ? 96 :
+    slot === "reaction_meme" ? 84 :
     108;
   return Math.max(42, Math.min(target, segment.durationInFrames - startFrame));
 }
@@ -182,6 +195,7 @@ function brandReferenceBroll(segment: FrameSegment, slot: CluelySlot): FrameBrol
 }
 
 const LIBRARY_SLOT_BY_CLUELY_SLOT: Record<CluelySlot, DapitalLibrarySlot> = {
+  reaction_meme: "reaction_meme",
   hook_pressure: "hook_graphic",
   sales_call: "concept_visual",
   interview_call: "concept_visual",
@@ -245,7 +259,7 @@ async function brollForSegment(params: {
   usedBrollUrls: Set<string>;
 }): Promise<FrameBroll | null> {
   const text = params.beat?.spokenText || params.segment.text;
-  const slot = slotForText(text, params.beat?.function);
+  const slot = slotForText(text, params.beat?.function, params.segment.speaker);
   const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
   const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
   if (durationFrames < 10) {
