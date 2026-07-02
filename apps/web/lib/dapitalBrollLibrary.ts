@@ -441,6 +441,46 @@ function scoreClip(clip: DapitalLibraryClip, slot: DapitalLibrarySlot, segment: 
   return score;
 }
 
+export type DapitalLibraryClipSummary = {
+  clipId: string;
+  absolutePath: string;
+  slotTypes: DapitalLibrarySlot[];
+  semanticTags: string[];
+  summary?: string;
+  durationSec?: number;
+  hookEligible: boolean;
+  sourceManifest: string;
+};
+
+/** Full curated library across all manifests — used by the Twelve Labs
+ * B-roll index sync so only approved clips are ever uploaded. */
+export async function listAllDapitalLibraryClips(): Promise<DapitalLibraryClipSummary[]> {
+  const library = await loadLibrary();
+  return library.map((clip) => ({
+    clipId: clip.clipId,
+    absolutePath: clip.absolutePath,
+    slotTypes: clip.slotTypes,
+    semanticTags: clip.semanticTags,
+    summary: clip.summary,
+    durationSec: clip.durationSec,
+    hookEligible: clip.hookEligible,
+    sourceManifest: clip.sourceManifest,
+  }));
+}
+
+/** Resolves a library clip to a served /generated URL (copies on demand). */
+export async function cacheDapitalLibraryClipUrl(
+  clipId: string,
+): Promise<{ url: string; mediaType: BrollMediaType; durationSec?: number } | null> {
+  const library = await loadLibrary();
+  const clip = library.find((item) => item.clipId === clipId);
+  if (!clip) {
+    return null;
+  }
+  const cached = await cacheClip(clip);
+  return { ...cached, durationSec: clip.durationSec };
+}
+
 export async function listDapitalLibraryCandidatesForSlot(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;

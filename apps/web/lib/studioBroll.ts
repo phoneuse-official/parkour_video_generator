@@ -23,6 +23,8 @@ import { searchGiphyGifs } from "@/lib/giphy";
 import { searchKlipyGifs } from "@/lib/klipy";
 import { parseScript } from "@/lib/parseScript";
 import { searchSerpApiImages } from "@/lib/serpapi";
+import { cacheDapitalLibraryClipUrl } from "@/lib/dapitalBrollLibrary";
+import { searchBrollLibrary } from "@/lib/twelveLabsBrollSearch";
 import type { CompanyId } from "@/config/brand";
 import type { BrollMediaType, ScriptMode } from "@/lib/types";
 import type {
@@ -1351,6 +1353,55 @@ async function searchAiVideoCandidates(query: string): Promise<StudioBrollCandid
   }];
 }
 
+const LIBRARY_SLOT_BY_SEARCH_MODE: Partial<Record<CandidateSearchMode, string>> = {
+  proof: "proof_source",
+  meme: "reaction_meme",
+  hook_graphic: "hook_graphic",
+};
+
+/**
+ * Semantic hits from the Twelve Labs-indexed curated library, mapped into
+ * studio candidates. Inert (returns []) when the index is not configured or
+ * the search fails, so keyword search always remains the baseline.
+ */
+async function searchLibrarySemanticCandidates(params: {
+  mode: CandidateSearchMode;
+  query: string;
+  companyId?: CompanyId;
+}): Promise<StudioBrollCandidate[]> {
+  if (params.companyId !== "dapital") {
+    return [];
+  }
+  const slot = LIBRARY_SLOT_BY_SEARCH_MODE[params.mode];
+  if (!slot) {
+    return [];
+  }
+  const hits = (await searchBrollLibrary({ query: params.query, limit: 8 }))
+    .filter((hit) => hit.slotTypes.includes(slot))
+    .slice(0, 4);
+  const candidates: StudioBrollCandidate[] = [];
+  for (const hit of hits) {
+    const cached = await cacheDapitalLibraryClipUrl(hit.clipId).catch(() => null);
+    if (!cached) {
+      continue;
+    }
+    candidates.push({
+      id: `tl-library-${hit.clipId}`,
+      type: params.mode === "meme" ? "meme" : params.mode === "hook_graphic" ? "hook_graphic" : "proof",
+      title: `Library match: ${hit.clipId}`,
+      url: cached.url,
+      relevanceScore: Math.round(hit.relevance * 100),
+      aiGenerated: false,
+      provider: "manual",
+      mediaType: cached.mediaType,
+      attributionSource: "twelvelabs_library_search",
+      status: "ready",
+      note: `Semantic match ${hit.startSec.toFixed(1)}-${hit.endSec.toFixed(1)}s`,
+    });
+  }
+  return candidates;
+}
+
 export async function searchStudioBrollCandidates(params: {
   mode: CandidateSearchMode;
   query: string;
@@ -1360,19 +1411,29 @@ export async function searchStudioBrollCandidates(params: {
 }): Promise<StudioBrollCandidate[]> {
   const query = params.query.trim();
   if (!query) return [];
+  const semanticPromise = searchLibrarySemanticCandidates({
+    mode: params.mode,
+    query,
+    companyId: params.companyId,
+  }).catch(() => [] as StudioBrollCandidate[]);
+  let keyword: StudioBrollCandidate[];
   if (params.mode === "proof") {
-    return searchProofCandidates(query, params.sourceUrl, { fastPrefill: params.fastPrefill });
+    keyword = await searchProofCandidates(query, params.sourceUrl, { fastPrefill: params.fastPrefill });
+  } else if (params.mode === "meme") {
+    keyword = await searchMemeCandidates(query, { fastPrefill: params.fastPrefill });
+  } else if (params.mode === "hook_graphic") {
+    keyword = await searchHookGraphicCandidates(query, { fastPrefill: params.fastPrefill, companyId: params.companyId });
+  } else if (params.mode === "ai_image") {
+    keyword = await searchAiImageCandidates(query);
+  } else {
+    keyword = await searchAiVideoCandidates(query);
   }
-  if (params.mode === "meme") {
-    return searchMemeCandidates(query, { fastPrefill: params.fastPrefill });
+  const semantic = await semanticPromise;
+  if (semantic.length === 0) {
+    return keyword;
   }
-  if (params.mode === "hook_graphic") {
-    return searchHookGraphicCandidates(query, { fastPrefill: params.fastPrefill, companyId: params.companyId });
-  }
-  if (params.mode === "ai_image") {
-    return searchAiImageCandidates(query);
-  }
-  return searchAiVideoCandidates(query);
+  const semanticUrls = new Set(semantic.map((candidate) => candidate.url));
+  return [...semantic, ...keyword.filter((candidate) => !semanticUrls.has(candidate.url))];
 }
 
 export async function listLocalReactionFiles(): Promise<string[]> {
