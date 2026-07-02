@@ -640,6 +640,28 @@ const AUDIBLE_SFX_TRIGGERS = new Set<BeatSfxTrigger>([
 const MIN_SFX_SPACING_SEC = 8;
 const MAX_SFX_EVENTS = 6;
 
+/**
+ * Enforces the calibrated SFX density on ANY event list. Every producer of
+ * sfxEvents (beat compiler, dapital/cluely gallery appliers) must run its
+ * final list through this, otherwise downstream merges silently reflood the
+ * mix past the 3-6 event reference band.
+ */
+export function capSfxEventDensity(events: SfxEvent[], fps = DEFAULT_FPS): SfxEvent[] {
+  const sorted = [...events].sort((left, right) => left.frame - right.frame);
+  const capped: SfxEvent[] = [];
+  for (const event of sorted) {
+    const previous = capped[capped.length - 1];
+    if (previous && event.frame - previous.frame < Math.round(fps * MIN_SFX_SPACING_SEC)) {
+      if ((event.volume ?? 0) > (previous.volume ?? 0)) {
+        capped[capped.length - 1] = event;
+      }
+      continue;
+    }
+    capped.push(event);
+  }
+  return capped.slice(0, MAX_SFX_EVENTS);
+}
+
 export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEFAULT_FPS): SfxEvent[] {
   const raw = timeline.beats
     .filter((beat) => AUDIBLE_SFX_TRIGGERS.has(beat.sfx.trigger))
@@ -656,18 +678,7 @@ export function buildSfxEventsFromBeatTimeline(timeline: BeatTimeline, fps = DEF
       reason: `${beat.id}:${beat.sfx.reason}`,
     } satisfies SfxEvent));
 
-  const events: SfxEvent[] = [];
-  for (const event of raw) {
-    const previous = events[events.length - 1];
-    if (previous && event.frame - previous.frame < Math.round(fps * MIN_SFX_SPACING_SEC)) {
-      if (event.volume > previous.volume) {
-        events[events.length - 1] = event;
-      }
-      continue;
-    }
-    events.push(event);
-  }
-  return events.slice(0, MAX_SFX_EVENTS);
+  return capSfxEventDensity(raw, fps);
 }
 
 export function defaultMusicBed(assetPath?: string): MusicBed {

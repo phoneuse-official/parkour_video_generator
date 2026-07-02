@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { getCompanyConfig } from "@/config/brand";
+import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { cacheToDisk } from "@/lib/_node/mediaDownload";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
@@ -1090,6 +1091,9 @@ export async function applyDapitalGalleryBrollToFrameProps(
       },
     },
     segments,
-    sfxEvents: buildDapitalBrollSfxEvents(segments, inputProps.fps ?? 30),
+    sfxEvents: capSfxEventDensity(
+      buildDapitalBrollSfxEvents(segments, inputProps.fps ?? 30),
+      inputProps.fps ?? 30,
+    ),
   };
 }

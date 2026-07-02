@@ -3,6 +3,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
+import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
@@ -307,9 +308,9 @@ export async function applyCluelyExclusiveBrollToFrameProps(
   return {
     ...inputProps,
     segments,
-    sfxEvents: [
-      ...(inputProps.sfxEvents ?? []),
-      ...brollSfx,
-    ].sort((left, right) => left.frame - right.frame),
+    sfxEvents: capSfxEventDensity(
+      [...(inputProps.sfxEvents ?? []), ...brollSfx],
+      inputProps.fps ?? 30,
+    ),
   };
 }
