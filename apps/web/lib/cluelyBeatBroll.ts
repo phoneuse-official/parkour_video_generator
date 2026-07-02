@@ -313,6 +313,14 @@ function shouldUseBroll(segment: FrameSegment, index: number): boolean {
     segment.durationInFrames >= 84;
 }
 
+// Events must carry explicit assetPaths: SfxLayer can resolve by type, but
+// the ffmpeg mux paths (manual-mux fallback + CLI pipeline) drop events
+// without one, silencing these pops in muxed renders.
+const CLUELY_SFX_ASSETS: Partial<Record<SfxEvent["type"], string>> = {
+  card_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/01_tiny_accent_orig043.mp3",
+  cta_pop: "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/03_tiny_accent_orig059.mp3",
+};
+
 function buildCluelyBrollSfxEvents(segments: FrameSegment[], fps: number): SfxEvent[] {
   const events: SfxEvent[] = [];
   let cursor = 0;
@@ -326,10 +334,12 @@ function buildCluelyBrollSfxEvents(segments: FrameSegment[], fps: number): SfxEv
       }
       const descriptor = `${broll.title ?? ""} ${broll.query ?? ""}`.toLowerCase();
       const isCta = /\bcta|comment|brand reference\b/.test(descriptor);
+      const type = isCta ? ("cta_pop" as const) : ("card_pop" as const);
       events.push({
         frame,
-        type: isCta ? "cta_pop" : "card_pop",
+        type,
         volume: isCta ? 0.22 : 0.18,
+        assetPath: CLUELY_SFX_ASSETS[type],
         reason: `cluely_broll_in:${segment.lineNumber}:${broll.title ?? broll.query ?? "broll"}`,
       });
       lastFrame = frame;
