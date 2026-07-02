@@ -7,12 +7,13 @@ import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
-import { cacheDapitalLibraryClipUrl, resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import { cacheDapitalLibraryClipUrl, listDapitalLibraryCandidatesForSlot, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import type {
   BeatTimelineBeat,
   FrameBroll,
   FrameSegment,
   MainCompositionInputProps,
+  PlannedSegment,
   SfxEvent,
 } from "@/lib/types";
 
@@ -153,14 +154,32 @@ function startFrameForSlot(segment: FrameSegment, slot: CluelySlot): number {
   return 0;
 }
 
+// Longer holds (operator feedback: video b-roll was cutting too choppy).
 function durationFramesForSlot(slot: CluelySlot, segment: FrameSegment, startFrame: number): number {
   const target =
-    slot === "product_bridge" ? 126 :
-    slot === "cta" ? 144 :
-    slot === "hook_pressure" ? 96 :
-    slot === "reaction_meme" ? 84 :
-    108;
+    slot === "product_bridge" ? 200 :
+    slot === "cta" ? 180 :
+    slot === "hook_pressure" ? 120 :
+    slot === "reaction_meme" ? 96 :
+    150;
   return Math.max(42, Math.min(target, segment.durationInFrames - startFrame));
+}
+
+/** Stretches a chosen b-roll toward the segment end (bounded by BRollLayer's
+ * per-media display caps) so long lines are not left with bare tails. */
+function extendBrollToSegment(broll: FrameBroll, segment: FrameSegment): FrameBroll {
+  const tail = segment.durationInFrames - broll.endFrame;
+  if (tail <= 36) {
+    return broll;
+  }
+  const isProductish = /product|cta|proof/i.test(`${broll.query ?? ""} ${broll.title ?? ""}`);
+  const capFrames = broll.mediaType === "video" || broll.mediaType === "gif"
+    ? (isProductish ? 216 : 168)
+    : 174;
+  return {
+    ...broll,
+    endFrame: Math.min(segment.durationInFrames, Math.max(broll.endFrame, broll.startFrame + capFrames)),
+  };
 }
 
 function contextForSegment(inputProps: MainCompositionInputProps, segment: FrameSegment): string {
@@ -205,49 +224,82 @@ const LIBRARY_SLOT_BY_CLUELY_SLOT: Record<CluelySlot, DapitalLibrarySlot> = {
   cta: "cta_card",
 };
 
-/** Gallery-first: curated cluely library clips beat AI generation when a
- * scored match exists; returns null so callers fall through to AI. */
+/** Gallery with a quality bar: for product/cta slots the official library
+ * always wins (post-reveal); for everything else a library clip must score
+ * clearly above a bare slot-match, otherwise AI generation takes the beat
+ * (operator feedback: weak stock matches were crowding out AI images). */
+const CLUELY_GALLERY_MIN_SCORE = 80;
+
 async function galleryBrollForSegment(params: {
   segment: FrameSegment;
   slot: CluelySlot;
   text: string;
   usedBrollUrls: Set<string>;
+  isPreReveal: boolean;
 }): Promise<FrameBroll | null> {
   const librarySlot = LIBRARY_SLOT_BY_CLUELY_SLOT[params.slot];
-  const resolved = await resolveDapitalLibraryBroll({
-    companyId: "cluely",
-    slot: librarySlot,
-    usedBrollUrls: params.usedBrollUrls,
-    segment: {
-      id: params.segment.id,
-      lineNumber: params.segment.lineNumber,
-      rawLine: params.text,
-      text: params.text,
-      speaker: params.segment.speaker,
-      speakerSource: "inferred",
-      highlightPhrases: [],
-      highlightSource: "inferred",
-      brollPlan: undefined,
-    } as unknown as Parameters<typeof resolveDapitalLibraryBroll>[0]["segment"],
-  });
-  if (!resolved) {
+  if (params.isPreReveal && (librarySlot === "product_bridge" || librarySlot === "cta_card")) {
     return null;
   }
-  params.usedBrollUrls.add(resolved.url);
-  const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, params.slot)));
-  const durationFrames = durationFramesForSlot(params.slot, params.segment, startFrame);
-  return {
-    url: resolved.url,
-    startFrame,
-    endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
-    source: resolved.source,
-    mediaType: resolved.mediaType,
-    sourceDurationSec: resolved.sourceDurationSec,
-    query: resolved.query,
-    title: resolved.title,
-    anchorPhrase: null,
-    attributionSource: resolved.attributionSource ?? "cluely_library",
+  const planned: PlannedSegment = {
+    id: `${params.segment.id}-${params.slot}`,
+    lineNumber: params.segment.lineNumber,
+    rawLine: `${params.segment.speaker}: ${params.text}`,
+    text: params.text,
+    scriptMode: params.segment.scriptMode,
+    speaker: params.segment.speaker,
+    speakerSource: "inferred",
+    manualBroll: null,
+    highlightPhrases: [],
+    highlightSource: "none",
+    brollPlan: {
+      decisionSource: "director",
+      sopSlotType: librarySlot,
+      visualType: librarySlot === "reaction_meme" ? "reaction_meme" : "playbook_visual",
+      searchQuery: `${params.text} cluely approved library`,
+      reactionQuery: librarySlot === "reaction_meme" ? params.text : "",
+      generationPrompt: "",
+      anchorPhrase: null,
+      confidence: 1,
+      visualReason: `Cluely slot ${params.slot} mapped to library slot ${librarySlot}.`,
+      reuseReason: "none",
+    },
   };
+  const candidates = await listDapitalLibraryCandidatesForSlot({
+    companyId: "cluely",
+    slot: librarySlot,
+    limit: 4,
+    segment: planned,
+  });
+  const isProductSlotHit = librarySlot === "product_bridge" || librarySlot === "cta_card";
+  for (const candidate of candidates) {
+    if (params.isPreReveal && candidate.group === "official_v01") {
+      continue; // No brand content before the reveal, in any slot.
+    }
+    if (!isProductSlotHit && candidate.score < CLUELY_GALLERY_MIN_SCORE) {
+      continue;
+    }
+    const cached = await cacheDapitalLibraryClipUrl(candidate.clipId).catch(() => null);
+    if (!cached || params.usedBrollUrls.has(cached.url)) {
+      continue;
+    }
+    params.usedBrollUrls.add(cached.url);
+    const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, params.slot)));
+    const durationFrames = durationFramesForSlot(params.slot, params.segment, startFrame);
+    return {
+      url: cached.url,
+      startFrame,
+      endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
+      source: "manual",
+      mediaType: cached.mediaType,
+      sourceDurationSec: cached.durationSec,
+      query: `cluely-library | ${librarySlot} | score:${candidate.score}`,
+      title: `library: ${candidate.clipId}`,
+      anchorPhrase: null,
+      attributionSource: candidate.group === "official_v01" ? "cluely_official" : "cluely_library",
+    };
+  }
+  return null;
 }
 
 async function brollForSegment(params: {
@@ -257,9 +309,15 @@ async function brollForSegment(params: {
   usedGeneratedCount: number;
   seed: string;
   usedBrollUrls: Set<string>;
+  isPreReveal: boolean;
 }): Promise<FrameBroll | null> {
   const text = params.beat?.spokenText || params.segment.text;
-  const slot = slotForText(text, params.beat?.function, params.segment.speaker);
+  let slot = slotForText(text, params.beat?.function, params.segment.speaker);
+  if (params.isPreReveal && isProductSlot(slot)) {
+    // No brand visuals before the first Cluely reveal — cover the line with
+    // situational footage instead.
+    slot = slot === "cta" ? "hook_pressure" : "meeting_call";
+  }
   const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
   const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
   if (durationFrames < 10) {
@@ -271,6 +329,7 @@ async function brollForSegment(params: {
     slot,
     text,
     usedBrollUrls: params.usedBrollUrls,
+    isPreReveal: params.isPreReveal,
   });
   if (gallery) {
     return gallery;
@@ -280,7 +339,7 @@ async function brollForSegment(params: {
     return brandReferenceBroll(params.segment, slot);
   }
 
-  const shouldGenerate = params.usedGeneratedCount < 5;
+  const shouldGenerate = params.usedGeneratedCount < 8;
   const generatedUrl = shouldGenerate
     ? await generateCluelyAiBroll({
         slot,
@@ -290,7 +349,7 @@ async function brollForSegment(params: {
       })
     : null;
   if (!generatedUrl) {
-    return brandReferenceBroll(params.segment, slot);
+    return params.isPreReveal ? null : brandReferenceBroll(params.segment, slot);
   }
   return {
     url: generatedUrl,
@@ -366,7 +425,13 @@ export async function applyCluelyExclusiveBrollToFrameProps(
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
   const usedBrollUrls = new Set<string>();
-  const revealLine = inputProps.segments.find((segment) => /\bcluely\b/i.test(segment.text))?.lineNumber ?? -1;
+  // The reveal never lands on the opening segment: brand content in the
+  // first second reads as an ad and kills the hook (operator feedback).
+  const revealIndex = inputProps.segments.findIndex(
+    (segment, index) => index >= 1 && /\bcluely\b/i.test(segment.text),
+  );
+  const isPreReveal = (index: number): boolean =>
+    revealIndex >= 1 ? index < revealIndex : index === 0;
   let hasUsedRevealAd = false;
   const segments: FrameSegment[] = [];
   for (let index = 0; index < inputProps.segments.length; index += 1) {
@@ -382,7 +447,7 @@ export async function applyCluelyExclusiveBrollToFrameProps(
     }
     // The first Cluely mention plays the official launch ad — the brand's
     // first appearance must be the polished promo (same rule as dapital).
-    if (!hasUsedRevealAd && revealLine >= 0 && segment.lineNumber === revealLine) {
+    if (!hasUsedRevealAd && revealIndex >= 1 && index === revealIndex) {
       const ad = await cacheDapitalLibraryClipUrl("cluely_official_launch_ad").catch(() => null);
       if (ad && !usedBrollUrls.has(ad.url)) {
         hasUsedRevealAd = true;
@@ -401,22 +466,25 @@ export async function applyCluelyExclusiveBrollToFrameProps(
           anchorPhrase: null,
           attributionSource: "cluely_official",
         };
-        segments.push({ ...segment, broll: revealBroll, brolls: [revealBroll] });
+        const extended = extendBrollToSegment(revealBroll, segment);
+        segments.push({ ...segment, broll: extended, brolls: [extended] });
         continue;
       }
     }
     const beat = beats.find((item) => item.evidenceCard.type !== "none") ?? beats[0];
-    const broll = await brollForSegment({
+    const brollRaw = await brollForSegment({
       inputProps,
       segment,
       beat,
       usedGeneratedCount: generatedCount,
       seed,
       usedBrollUrls,
+      isPreReveal: isPreReveal(index),
     });
-    if (broll?.source === "generated") {
+    if (brollRaw?.source === "generated") {
       generatedCount += 1;
     }
+    const broll = brollRaw ? extendBrollToSegment(brollRaw, segment) : null;
     segments.push({
       ...segment,
       broll,
