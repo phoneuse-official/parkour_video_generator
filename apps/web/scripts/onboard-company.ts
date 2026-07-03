@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 import { validatePlaybook, type BrandPlaybook } from "@/lib/brandPlaybook";
@@ -153,7 +154,48 @@ async function main(): Promise<number> {
       ? `All ${checks.length} checks passed. ${playbook.displayName} is ready to onboard.`
       : `${missing} of ${checks.length} checks failed. Fix the items above before onboarding.`,
   );
-  return ok ? 0 : 1;
+  if (!ok) {
+    return 1;
+  }
+
+  // Optional follow-through steps so onboarding really is one command:
+  //   --intake       analyze new library clips (Pegasus cards) + Marengo index
+  //   --test-render  render script 1 from the workbook end-to-end (incl. gate)
+  const runStep = (label: string, script: string, extraArgs: string[]): boolean => {
+    console.log(`\n== ${label} ==`);
+    const result = spawnSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", script, ...extraArgs],
+      { stdio: "inherit", cwd: process.cwd() },
+    );
+    if (result.status !== 0) {
+      console.error(`${label} failed (exit ${result.status}).`);
+      return false;
+    }
+    return true;
+  };
+
+  if (process.argv.includes("--intake")) {
+    if (!runStep("Library intake: Pegasus capability cards", "scripts/analyze-broll-gallery.ts", ["--apply", "--limit", "60"])) return 1;
+    if (!runStep("Library intake: Marengo index sync", "scripts/sync-twelvelabs-broll-index.ts", ["--apply", "--limit", "60"])) return 1;
+  }
+
+  if (process.argv.includes("--test-render")) {
+    const xlsx = argValue("--xlsx") ??
+      process.env[`${playbook.companyId.toUpperCase().replace(/-/g, "_")}_SCRIPT_XLSX`];
+    if (!xlsx) {
+      console.error("--test-render needs --xlsx=<workbook> (or the <ID>_SCRIPT_XLSX env).");
+      return 1;
+    }
+    if (!runStep(
+      `Test render: ${playbook.displayName} script 1 (full pipeline incl. enforce gate)`,
+      "scripts/cli-render-batch.ts",
+      [`--company=${playbook.companyId}`, `--xlsx=${xlsx}`, "--start=1", "--limit=1", "--execute"],
+    )) return 1;
+    console.log("Test render passed — the company is production-ready.");
+  }
+
+  return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

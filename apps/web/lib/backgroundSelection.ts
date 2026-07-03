@@ -182,12 +182,35 @@ function toSelectedBackgroundVideo(clips: SelectedBackgroundClip[]): SelectedBac
   };
 }
 
+/** Background id prefixes by human series name (see backgroundVideos.local.ts
+ * section comments). Raw numeric prefixes are also accepted. */
+const SERIES_PREFIX_BY_NAME: Record<string, string[]> = {
+  fortnite: ["215"],
+  gta: ["216"],
+  minecraft: ["201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "217"],
+  roblox: ["218"],
+  steep: ["219"],
+  subway: ["220"],
+};
+
+function matchesPreferredSeries(backgroundId: string, preferred: string[]): boolean {
+  for (const name of preferred) {
+    const prefixes = SERIES_PREFIX_BY_NAME[name.toLowerCase()] ?? (/^\d{3}$/.test(name) ? [name] : []);
+    if (prefixes.some((prefix) => backgroundId.startsWith(`background-${prefix}-`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function selectRandomBackgroundVideo(params: {
   companyId: CompanyId;
   fps: number;
   segments: FrameSegment[];
   profileSlot?: number;
   recentUsage?: CreativeUsageRecord[];
+  /** Playbook backgroundSeries preference; soft filter (full pool when no match). */
+  preferredSeries?: string[];
 }): SelectedBackgroundVideo | null {
   const allBackgrounds = backgroundPool();
   if (allBackgrounds.length === 0) {
@@ -213,9 +236,17 @@ export function selectRandomBackgroundVideo(params: {
     return background.companies.includes(params.companyId);
   });
 
-  const eligibleBackgrounds = companyBackgrounds.filter((background) =>
+  let eligibleBackgrounds = companyBackgrounds.filter((background) =>
     isEligibleBackground(background),
   );
+  if (params.preferredSeries?.length) {
+    const preferred = eligibleBackgrounds.filter((background) =>
+      matchesPreferredSeries(background.id, params.preferredSeries!),
+    );
+    if (preferred.length > 0) {
+      eligibleBackgrounds = preferred;
+    }
+  }
   const recentlyUsedClipIds = recentClipIds({
     companyId: params.companyId,
     recentUsage: params.recentUsage,

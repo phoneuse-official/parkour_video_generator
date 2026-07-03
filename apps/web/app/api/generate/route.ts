@@ -1308,6 +1308,14 @@ export async function POST(req: Request) {
           visualDiversityScore: visualDiversity.visualDiversityScore,
           visualDiversityWarnings: visualDiversity.visualDiversityWarnings,
         };
+        const preferredSeries = (() => {
+          try {
+            const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
+            return loadBrandPlaybook(company.id)?.backgroundSeries;
+          } catch {
+            return undefined;
+          }
+        })();
         response.background = useCreativeDiversity && visualProfile
           ? selectRandomBackgroundVideo({
               companyId: company.id,
@@ -1315,6 +1323,7 @@ export async function POST(req: Request) {
               segments: frameProps.segments,
               profileSlot: visualProfile.profileSlot,
               recentUsage: recentCreativeUsage,
+              preferredSeries,
             })
           : selectStandardBackgroundVideo({
               companyId: company.id,

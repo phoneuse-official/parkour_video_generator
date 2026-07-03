@@ -924,9 +924,10 @@ async function main(): Promise<number> {
 
   const results: BatchResult[] = [];
   const workItems = scripts.flatMap((item) =>
-    fanoutIds(buildVariantId(item.number, item.angle)).map((variantId) => ({ ...item, variantId })),
+    fanoutIds(buildVariantId(item.number, item.angle)).map((variantId) => ({ ...item, variantId, vetoRetried: false })),
   );
-  for (const item of workItems) {
+  for (let itemIndex = 0; itemIndex < workItems.length; itemIndex += 1) {
+    const item = workItems[itemIndex];
     const variantId = item.variantId;
     const scopedId = getCompanyScopedVariantId(args.company, variantId);
     const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
@@ -1034,6 +1035,17 @@ async function main(): Promise<number> {
       results.push({ number: item.number, variantId, status: "done", gate: gateDecision });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (/vetoed/.test(message) && !item.vetoRetried) {
+        // One in-run retry with a fresh GENERATION (not just re-render): a
+        // deterministic re-render of the same props would fail the gate the
+        // same way; deleting the props forces new TTS/broll/背景 choices.
+        console.warn(`[${item.number}] gate vetoed ${variantId} — regenerating once with fresh seeds`);
+        const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
+        await unlink(propsPath).catch(() => {});
+        item.vetoRetried = true;
+        itemIndex -= 1;
+        continue;
+      }
       console.error(`[${item.number}] failed ${variantId}: ${message.slice(0, 400)}`);
       results.push({
         number: item.number,

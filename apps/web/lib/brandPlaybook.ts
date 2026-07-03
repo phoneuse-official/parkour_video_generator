@@ -52,6 +52,10 @@ export type BrandPlaybook = {
   bundleAssets?: Array<[string, string]>;
   /** Brand-reference fallback image (public path) for product slots post-reveal. */
   brandReferenceAsset?: string;
+  /** Preferred gameplay background series (e.g. ["minecraft","gta"]) — the
+   * "Minecraft parkour" format is game-agnostic; this narrows the random
+   * pool when set. Unknown names are ignored (pool stays full). */
+  backgroundSeries?: string[];
 
   /** Which engine renders b-roll: "playbook" (generic engine) or "legacy" (code applier). */
   brollEngine: "playbook" | "legacy";
