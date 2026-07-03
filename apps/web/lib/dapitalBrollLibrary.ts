@@ -705,8 +705,8 @@ async function cacheClip(clip: DapitalLibraryClip): Promise<{ url: string; media
  * (operator: cross-video重合度太高). Near-top rotation: candidates within
  * VARIETY_EPSILON of the leader are quality-equivalent — rotate the starting
  * pick among them using the per-video seed. */
-const VARIETY_EPSILON = 12;
-const VARIETY_POOL_MAX = 4;
+const VARIETY_EPSILON = 20;
+const VARIETY_POOL_MAX = 6;
 
 export function rotateNearTopCandidates<T>(
   candidates: T[],
@@ -720,16 +720,22 @@ export function rotateNearTopCandidates<T>(
   let poolSize = 1;
   while (
     poolSize < Math.min(VARIETY_POOL_MAX, candidates.length) &&
-    scoreOf(candidates[poolSize]) >= topScore - VARIETY_EPSILON
+    scoreOf(candidates[poolSize]) > topScore - VARIETY_EPSILON
   ) {
     poolSize += 1;
   }
   if (poolSize < 2) {
     return candidates;
   }
-  const start = parseInt(hashValue(varietySeed).slice(0, 8), 16) % poolSize;
+  // Seeded Fisher-Yates over the near-top pool: unlike a plain rotation,
+  // second/third choices also vary per video, so usedBrollUrls skips do not
+  // collapse different videos back onto the same runner-up.
   const pool = candidates.slice(0, poolSize);
-  return [...pool.slice(start), ...pool.slice(0, start), ...candidates.slice(poolSize)];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = parseInt(hashValue(`${varietySeed}:${i}`).slice(0, 8), 16) % (i + 1);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return [...pool, ...candidates.slice(poolSize)];
 }
 
 export async function resolveDapitalLibraryBroll(params: {
