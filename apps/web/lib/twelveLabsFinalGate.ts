@@ -192,14 +192,34 @@ export function buildGatePrompt(params: {
   const fps = props.fps ?? DEFAULT_FPS;
   const totalSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
   const windows = segmentWindows(props);
+  // Pegasus rejects prompts over 2000 tokens (HTTP 400) — long dapital
+  // scripts overflowed once the grading rules grew. Reserve ~1000 tokens for
+  // the fixed rules and split the remainder between script and beat lines,
+  // trimming line text (not line count) so every time window stays present.
+  const PROMPT_TOKEN_LIMIT = 1900;
+  const RULES_TOKEN_RESERVE = 1000;
+  const estimateTokens = (text: string): number => Math.ceil(text.length / 3.5);
+  const scriptBudgetTokens = Math.floor((PROMPT_TOKEN_LIMIT - RULES_TOKEN_RESERVE) * 0.7);
+  const lineCount = Math.min(props.segments.length, 60);
+  const perLineChars = Math.max(
+    40,
+    Math.floor((scriptBudgetTokens * 3.5) / Math.max(1, lineCount)) - 24,
+  );
   const scriptLines = props.segments
     .slice(0, 60)
     .map((segment, index) => {
       const window = windows[index];
-      return `L${segment.lineNumber} [${window.startSec.toFixed(1)}-${window.endSec.toFixed(1)}s] ${segment.speaker}: ${segment.text}`;
+      const text = segment.text.length > perLineChars
+        ? `${segment.text.slice(0, perLineChars - 1)}…`
+        : segment.text;
+      return `L${segment.lineNumber} [${window.startSec.toFixed(1)}-${window.endSec.toFixed(1)}s] ${segment.speaker}: ${text}`;
     })
     .join("\n");
-  const beatLines = (props.beatTimeline?.beats ?? [])
+  const allBeats = props.beatTimeline?.beats ?? [];
+  const beatSource = estimateTokens(scriptLines) > scriptBudgetTokens
+    ? allBeats.filter((beat) => beat.function === "proof" || beat.function === "claim")
+    : allBeats;
+  const beatLines = beatSource
     .slice(0, 80)
     .map((beat) =>
       `[${beat.startSec.toFixed(1)}-${(beat.startSec + beat.durationSec).toFixed(1)}s] ${beat.function}` +
@@ -540,9 +560,30 @@ async function runGateInner(
     const windows = segmentWindows(props);
     const fps = props.fps ?? DEFAULT_FPS;
     const durationSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
+    let coerced = coerceGateReport(result.data, windows);
+    // Single-run Pegasus verdicts are noisy at proxy quality (the same video
+    // scored 75/repair and 45/fail across runs, once claiming it had no
+    // captions). A veto-grade "fail" must survive an independent second
+    // analysis; when the rerun disagrees, the milder verdict wins.
+    if (coerced.decision === "fail" && await reserveUsage(config.dailyAnalyzeBudget)) {
+      try {
+        const confirm = await analyzeImpl({
+          videoBase64: proxy.base64,
+          prompt,
+          model: config.model,
+          responseSchema: GATE_RESPONSE_SCHEMA,
+        });
+        const second = coerceGateReport(confirm.data, windows);
+        coerced = second.decision === "fail"
+          ? { ...coerced, summary: `${coerced.summary} [fail confirmed by second run]` }
+          : { ...second, summary: `${second.summary} [first run said fail; rerun disagreed — kept milder verdict]` };
+      } catch {
+        // Confirmation attempt failing is not a reason to soften or harden.
+      }
+    }
     const report: TwelveLabsGateReport = {
       status: "completed",
-      ...coerceGateReport(result.data, windows),
+      ...coerced,
       meta: {
         model: config.model,
         videoSha256,
