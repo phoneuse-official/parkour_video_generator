@@ -159,7 +159,10 @@ describe("brand playbooks", () => {
     );
     process.env.BRAND_PLAYBOOKS_DIR = dir;
     clearPlaybookCacheForTests();
-    assert.throws(() => manifestsBySlotFor("badslots"), /unknown library slot "made_up_slot"/);
+    // Rejection moved to LOAD time (validatePlaybook) so a typo fails during
+    // onboarding, not mid-render; manifestsBySlotFor warns-and-ignores stale
+    // keys rather than crashing a render.
+    assert.throws(() => loadBrandPlaybook("badslots"), /unknown slot "made_up_slot"/);
   });
 
   it("unions official brand handles from playbooks and legacy literals", async () => {

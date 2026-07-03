@@ -579,20 +579,36 @@ async function runGateInner(
     // scored 75/repair and 45/fail across runs, once claiming it had no
     // captions). A veto-grade "fail" must survive an independent second
     // analysis; when the rerun disagrees, the milder verdict wins.
-    if (coerced.decision === "fail" && await reserveUsage(config.dailyAnalyzeBudget)) {
-      try {
-        const confirm = await analyzeImpl({
-          videoBase64: proxy.base64,
-          prompt,
-          model: config.model,
-          responseSchema: GATE_RESPONSE_SCHEMA,
-        });
-        const second = coerceGateReport(confirm.data, windows);
-        coerced = second.decision === "fail"
-          ? { ...coerced, summary: `${coerced.summary} [fail confirmed by second run]` }
-          : { ...second, summary: `${second.summary} [first run said fail; rerun disagreed — kept milder verdict]` };
-      } catch {
-        // Confirmation attempt failing is not a reason to soften or harden.
+    if (coerced.decision === "fail") {
+      let confirmed = false;
+      if (await reserveUsage(config.dailyAnalyzeBudget)) {
+        try {
+          const confirm = await analyzeImpl({
+            videoBase64: proxy.base64,
+            prompt,
+            model: config.model,
+            responseSchema: GATE_RESPONSE_SCHEMA,
+          });
+          const second = coerceGateReport(confirm.data, windows);
+          if (second.decision === "fail") {
+            confirmed = true;
+            coerced = { ...coerced, summary: `${coerced.summary} [fail confirmed by second run]` };
+          } else {
+            coerced = { ...second, summary: `${second.summary} [first run said fail; rerun disagreed — kept milder verdict]` };
+          }
+        } catch {
+          // Confirmation attempt failed (API error) — fall through unconfirmed.
+        }
+      }
+      if (!confirmed && coerced.decision === "fail") {
+        // A fail that never survived a second independent run must not carry
+        // veto power: enforce mode only blocks on CONFIRMED fails, and
+        // persisting the raw fail would veto via sidecar reads.
+        coerced = {
+          ...coerced,
+          decision: "repair",
+          summary: `${coerced.summary} [single-run fail downgraded: confirmation unavailable]`,
+        };
       }
     }
     const report: TwelveLabsGateReport = {

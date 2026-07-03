@@ -3807,7 +3807,9 @@ def _apply_variant_music_bed(
     ]
     try:
         run_process(args, on_heartbeat=on_heartbeat)
-    except Exception:
+    except Exception as error:
+        if "stopped by user" in str(error).lower():
+            raise
         return input_path, None
     if not output_path.exists() or output_path.stat().st_size < 1024:
         return input_path, None
@@ -3852,7 +3854,9 @@ def _apply_variant_outro_pad(
     args.extend(["-movflags", "+faststart", str(output_path)])
     try:
         run_process(args, on_heartbeat=on_heartbeat)
-    except Exception:
+    except Exception as error:
+        if "stopped by user" in str(error).lower():
+            raise
         return input_path
     return output_path if output_path.exists() and output_path.stat().st_size > 1024 else input_path
 

@@ -1,7 +1,9 @@
 import "server-only";
 
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
+
+import { registerPlaybookCompanyIds } from "@/lib/beatTimeline";
 
 /**
  * Brand playbooks: per-company production config so onboarding a new company
@@ -144,6 +146,25 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
       if (slot.keywords) new RegExp(`\\b(${slot.keywords})\\b`, "i");
       if (slot.startAnchor) new RegExp(`\\b(${slot.startAnchor})\\b`, "i");
     }
+    if (typeof beat.brollWorthyPattern !== "string" || !beat.brollWorthyPattern) {
+      throw new Error(`${source}: beatBroll.brollWorthyPattern is required`);
+    }
+    new RegExp(`\\b(${beat.brollWorthyPattern})\\b`, "i");
+    if (!beat.sfxAssets || typeof beat.sfxAssets !== "object" || Array.isArray(beat.sfxAssets)) {
+      throw new Error(`${source}: beatBroll.sfxAssets must be an object (may be empty)`);
+    }
+    for (const [numField, minimum] of [["stockMinScore", 0], ["maxGeneratedImages", 0], ["minSegmentFrames", 1]] as const) {
+      const value = beat[numField];
+      if (!Number.isFinite(value) || (value as number) < minimum) {
+        throw new Error(`${source}: beatBroll.${numField} must be a number >= ${minimum}`);
+      }
+    }
+  }
+  const KNOWN_LIBRARY_SLOTS = new Set(["hook_graphic", "proof_source", "concept_visual", "reaction_meme", "product_bridge", "cta_card"]);
+  for (const slotKey of Object.keys(playbook.library.manifestsBySlot ?? {})) {
+    if (!KNOWN_LIBRARY_SLOTS.has(slotKey)) {
+      throw new Error(`${source}: library.manifestsBySlot has unknown slot "${slotKey}"`);
+    }
   }
   new RegExp(`\\b(${playbook.brandMentionPattern})\\b`, "i");
   return playbook;
@@ -158,17 +179,38 @@ function playbookDirs(): string[] {
   return dirs.filter((dir) => existsSync(dir));
 }
 
-const cache = new Map<string, BrandPlaybook | null>();
+type CacheEntry = {
+  playbook: BrandPlaybook | null;
+  filePath: string | null;
+  mtimeMs: number;
+  checkedAt: number;
+};
 
-/** Loads a playbook by company id; runtime dir overrides the built-in one. */
+const cache = new Map<string, CacheEntry>();
+const NEGATIVE_CACHE_TTL_MS = 15_000;
+
+/** Loads a playbook by company id; runtime dir overrides the built-in one.
+ * Cache hits revalidate against the file's mtime so live edits and newly
+ * dropped playbooks (BRAND_PLAYBOOKS_DIR) apply without a process restart. */
 export function loadBrandPlaybook(companyId: string): BrandPlaybook | null {
-  if (process.env.NODE_ENV === "test" && process.env.BRAND_PLAYBOOKS_DIR === undefined) {
-    // Tests exercise built-ins unless they opt into a fixture dir.
-  }
-  if (cache.has(companyId)) {
-    return cache.get(companyId) ?? null;
+  const entry = cache.get(companyId);
+  if (entry) {
+    if (entry.filePath) {
+      try {
+        const { mtimeMs } = statSync(entry.filePath);
+        if (mtimeMs === entry.mtimeMs) {
+          return entry.playbook;
+        }
+      } catch {
+        // File vanished — fall through to a fresh scan.
+      }
+    } else if (Date.now() - entry.checkedAt < NEGATIVE_CACHE_TTL_MS) {
+      return null;
+    }
   }
   let found: BrandPlaybook | null = null;
+  let foundPath: string | null = null;
+  let foundMtime = 0;
   for (const dir of playbookDirs().reverse()) {
     const filePath = path.join(dir, `${companyId}.json`);
     if (!existsSync(filePath)) continue;
@@ -176,9 +218,14 @@ export function loadBrandPlaybook(companyId: string): BrandPlaybook | null {
     if (found.companyId !== companyId) {
       throw new Error(`${filePath}: companyId "${found.companyId}" does not match filename`);
     }
+    foundPath = filePath;
+    foundMtime = statSync(filePath).mtimeMs;
     break;
   }
-  cache.set(companyId, found);
+  cache.set(companyId, { playbook: found, filePath: foundPath, mtimeMs: foundMtime, checkedAt: Date.now() });
+  if (found) {
+    registerPlaybookCompanyIds([companyId]);
+  }
   return found;
 }
 
@@ -191,7 +238,9 @@ export function listPlaybookCompanyIds(): string[] {
       }
     }
   }
-  return [...ids].sort();
+  const sorted = [...ids].sort();
+  registerPlaybookCompanyIds(sorted);
+  return sorted;
 }
 
 /** True when this company runs the exclusive beat pipeline. */

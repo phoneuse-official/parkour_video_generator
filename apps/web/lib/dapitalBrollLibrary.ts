@@ -243,9 +243,10 @@ export function manifestsBySlotFor(companyId: BrandLibraryCompanyId): Record<Dap
   ) as Record<DapitalLibrarySlot, string[]>;
   for (const [slot, manifests] of Object.entries(playbook.library.manifestsBySlot)) {
     if (!isLibrarySlot(slot)) {
-      throw new Error(
-        `${companyId} playbook: unknown library slot "${slot}" in manifestsBySlot (expected one of ${DAPITAL_LIBRARY_SLOTS.join(", ")})`,
-      );
+      // validatePlaybook rejects unknown keys at load now; tolerate stale
+      // files here so one typo cannot crash a mid-render library lookup.
+      console.warn(`[brandLibrary] ${companyId} playbook: ignoring unknown library slot "${slot}"`);
+      continue;
     }
     bySlot[slot] = manifests;
   }
@@ -412,6 +413,14 @@ async function loadLibrary(companyId: BrandLibraryCompanyId = "dapital"): Promis
   const allManifestPaths = Array.from(new Set(Object.values(manifestsBySlotFor(companyId)).flat()));
   const manifests = await Promise.all(allManifestPaths.map(parseManifest));
   const clips = manifests.flat();
+  if (clips.length === 0 && allManifestPaths.length > 0) {
+    // Every manifest read failed — almost always the external library volume
+    // being unmounted. Caching [] would blank the gallery for the entire
+    // process lifetime even after the volume returns; stay uncached so the
+    // next call retries.
+    console.warn(`[brandLibrary] "${companyId}" library loaded 0 clips from ${allManifestPaths.length} manifests (volume offline?) — not caching`);
+    return clips;
+  }
   libraryCacheByCompany.set(companyId, clips);
   return clips;
 }
@@ -606,7 +615,15 @@ function allLibraryCompanyIds(): BrandLibraryCompanyId[] {
 }
 
 async function loadLibraries(companyIds: BrandLibraryCompanyId[]): Promise<DapitalLibraryClip[]> {
-  return (await Promise.all(companyIds.map((companyId) => loadLibrary(companyId)))).flat();
+  const results = await Promise.all(companyIds.map(async (companyId) => {
+    try {
+      return await loadLibrary(companyId);
+    } catch (error) {
+      console.warn(`[brandLibrary] failed to load "${companyId}" library:`, error instanceof Error ? error.message : error);
+      return [];
+    }
+  }));
+  return results.flat();
 }
 
 /** Full curated library across all manifests — used by the Twelve Labs
@@ -692,8 +709,14 @@ export function officialBrandHandles(): Set<string> {
   if (!officialHandlesCache) {
     const handles = new Set(LEGACY_OFFICIAL_BRAND_HANDLES);
     for (const companyId of listPlaybookCompanyIds()) {
-      for (const handle of loadBrandPlaybook(companyId)?.library.officialHandles ?? []) {
-        handles.add(handle.toLowerCase());
+      try {
+        for (const handle of loadBrandPlaybook(companyId)?.library.officialHandles ?? []) {
+          handles.add(handle.toLowerCase());
+        }
+      } catch (error) {
+        // One malformed playbook must not break every other company's
+        // library path — skip it loudly and keep going.
+        console.warn(`[brandLibrary] skipping malformed playbook "${companyId}":`, error instanceof Error ? error.message : error);
       }
     }
     officialHandlesCache = handles;

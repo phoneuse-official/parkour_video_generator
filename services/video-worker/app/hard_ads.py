@@ -357,6 +357,11 @@ def _hard_ad_stream_copy_compatible(main_meta: dict[str, Any], ad_meta: dict[str
         return False
     if int(main_meta.get("audioSampleRate") or 0) != int(ad_meta.get("audioSampleRate") or 0):
         return False
+    # concat -c copy with mismatched channel layouts (mono ad after a stereo
+    # main, or vice versa) yields broken/silent audio after the splice point
+    # in many players — force the re-encode path instead.
+    if str(main_meta.get("audioChannelLayout") or "") != str(ad_meta.get("audioChannelLayout") or ""):
+        return False
     main_fps = float(main_meta.get("fps") or 0.0)
     ad_fps = float(ad_meta.get("fps") or 0.0)
     return main_fps > 0.0 and ad_fps > 0.0 and abs(main_fps - ad_fps) < 0.02

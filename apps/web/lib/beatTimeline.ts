@@ -27,27 +27,46 @@ const TARGET_WPM = 170;
  * applyBeatTimelineToFrameProps later writes onto each segment, so both
  * sides read these shared helpers instead of hardcoding rates.
  */
+type PlaybookRegistryGlobal = typeof globalThis & {
+  __parkourforgePlaybookCompanyIds?: Set<string>;
+};
+
+/** Server-only brandPlaybook.ts registers loaded company ids here. This
+ * module must stay CLIENT-SAFE (it is bundled into the Studio page via
+ * toFrameSegments), so it can never require() the fs-backed loader — doing
+ * so shipped a 500 on /studio. Server paths that must be authoritative
+ * (beatRenderProps) additionally consult isPlaybookCompany directly. */
+export function registerPlaybookCompanyIds(ids: Iterable<string>): void {
+  const registry = (globalThis as PlaybookRegistryGlobal);
+  registry.__parkourforgePlaybookCompanyIds ??= new Set<string>();
+  for (const id of ids) {
+    registry.__parkourforgePlaybookCompanyIds.add(id);
+  }
+}
+
 export function isExclusiveBeatCompany(companyId: string | undefined): boolean {
   if (companyId === "dapital" || companyId === "cluely") {
     return true;
   }
-  // New companies enter the pipeline by dropping a playbook JSON — no code.
   if (!companyId) {
     return false;
   }
-  try {
-    // Lazy require keeps this module importable in test runners that stub fs.
-    const { isPlaybookCompany } = require("./brandPlaybook") as typeof import("./brandPlaybook");
-    return isPlaybookCompany(companyId);
-  } catch {
-    return false;
-  }
+  return (globalThis as PlaybookRegistryGlobal).__parkourforgePlaybookCompanyIds?.has(companyId) ?? false;
 }
 
-export function exclusiveBeatAudioPlaybackRate(speaker: string): number {
+export function exclusiveBeatAudioPlaybackRate(
+  speaker: string,
+  rates?: Record<string, number>,
+): number {
   // Upper half of the reference band (~165-170 WPM): 1.05/1.1 tested as
-  // draggy, the old 1.22/1.3 overshot every reference winner.
-  return speaker.trim().toLowerCase() === "stewie" ? 1.18 : 1.12;
+  // draggy, the old 1.22/1.3 overshot every reference winner. Playbook
+  // rates (server-resolved) override per company; the client preview keeps
+  // the defaults, which match both shipped playbooks.
+  const key = speaker.trim().toLowerCase();
+  if (rates) {
+    return rates[key] ?? rates.default ?? (key === "stewie" ? 1.18 : 1.12);
+  }
+  return key === "stewie" ? 1.18 : 1.12;
 }
 
 const MAX_BEAT_SEC = 4.0;
@@ -128,6 +147,8 @@ type CompileOptions = {
   appendCta?: boolean;
   ctaText?: string;
   startLineNumber?: number;
+  /** Per-company speech rates (playbook.playbackRates), resolved server-side. */
+  playbackRates?: Record<string, number>;
 };
 
 type BeatSegmentInput = {
@@ -396,7 +417,7 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
         targetWpm: TARGET_WPM,
         emotion: emotionFor(functionType, input.speaker, input.text),
         maxPauseMs: 350,
-        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker),
+        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker, options.playbackRates),
       },
     };
     cursorSec += durationSec;
@@ -476,7 +497,7 @@ export function compileBeatTimelineFromSegments(
         targetWpm: TARGET_WPM,
         emotion: emotionFor(functionType, input.speaker, input.text),
         maxPauseMs: 350,
-        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker),
+        playbackRate: exclusiveBeatAudioPlaybackRate(input.speaker, options.playbackRates),
       },
     };
     cursorSec += durationSec;

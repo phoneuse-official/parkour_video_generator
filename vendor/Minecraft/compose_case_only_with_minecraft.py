@@ -599,6 +599,13 @@ def smooth_short_full_green_rows(
         action = str(row.get("action") or "full_green")
         if action != "full_green":
             continue
+        # Deliberate repairs must survive smoothing: the plan-level
+        # background_leak splits are 0.16-0.6s full_green slices, exactly the
+        # size this pass was re-filling with the previous keep bbox — which
+        # silently resurrected the leaked background the repair removed.
+        row_note = f"{row.get('notes') or ''} {row.get('reason') or ''}".lower()
+        if "repair" in row_note or "dense audit" in row_note:
+            continue
         start = float(row["time_sec"])
         end = float(smoothed[index + 1]["time_sec"])
         duration = max(0.0, end - start)

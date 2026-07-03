@@ -31,7 +31,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -401,14 +401,18 @@ export function readXlsxScripts(
   );
   const rows = parseSheetRows(sheetXml.toString("utf8"), sharedStrings);
   const scripts: XlsxScriptRow[] = [];
+  let sheetRowIndex = 0;
   for (const row of rows.slice(1)) {
+    sheetRowIndex += 1;
     const script = (row[5] ?? "").trim();
     if (!script) {
       continue;
     }
     const angle = (row[1] ?? "").trim();
     const parsedNumber = Number.parseInt((row[0] ?? "").trim(), 10);
-    const number = Number.isFinite(parsedNumber) ? parsedNumber : scripts.length + 1;
+    // Sheet position, not scripts.length: the latter counts only rows kept
+    // after --start filtering, so blank-numbered rows collided on one id.
+    const number = Number.isFinite(parsedNumber) ? parsedNumber : sheetRowIndex;
     if (number < options.start) {
       continue;
     }
@@ -663,7 +667,7 @@ async function writeCompositionAudit(
       const title = String(broll.title ?? broll.query ?? "");
       const kind = broll.source === "generated"
         ? "ai"
-        : /official/.test(`${attribution} ${title}`)
+        : /official|^try[a-z0-9]+$|_official$/i.test(attribution) || /official/i.test(title)
           ? "official"
           : /family_guy|meme/i.test(title)
             ? "meme"
@@ -699,11 +703,30 @@ async function writeCompositionAudit(
   await writeFile(`${finalPath}.composition.json`, JSON.stringify(audit, null, 2), "utf8");
 }
 
+async function deliverOutputs(
+  deliverDir: string | undefined,
+  finalPath: string,
+  scopedId: string,
+): Promise<void> {
+  if (!deliverDir) {
+    return;
+  }
+  await mkdir(deliverDir, { recursive: true });
+  const base = path.basename(finalPath);
+  await copyFile(finalPath, path.join(deliverDir, base));
+  await copyFile(`${finalPath}.composition.json`, path.join(deliverDir, `${base}.composition.json`)).catch(() => {});
+  const cover = path.join(path.dirname(finalPath), `${scopedId}-cover.png`);
+  await copyFile(cover, path.join(deliverDir, `${scopedId}-cover.png`)).catch(() => {});
+}
+
 async function muxFinalVideo(
   mutedVideoPath: string,
   wavPath: string,
   finalPath: string,
 ): Promise<void> {
+  // Write to a temp name and rename: a crashed/interrupted mux must never
+  // leave a >5MB partial file that isCachedRender would treat as done.
+  const tempPath = `${finalPath}.muxing.mp4`;
   const result = await run("ffmpeg", [
     "-y",
     "-i",
@@ -721,11 +744,15 @@ async function muxFinalVideo(
     "-b:a",
     "192k",
     "-shortest",
-    finalPath,
+    "-f",
+    "mp4",
+    tempPath,
   ]);
   if (result.code !== 0) {
+    await unlink(tempPath).catch(() => {});
     throw new Error(`ffmpeg mux failed: ${result.stderr.slice(-400)}`);
   }
+  await rename(tempPath, finalPath);
 }
 
 async function resolveCoverSource(
@@ -905,6 +932,7 @@ async function main(): Promise<number> {
     const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
     if (isCachedRender(finalPath)) {
       console.log(`[${item.number}] ${variantId}: already rendered, skip`);
+      await deliverOutputs(args.deliverDir, finalPath, scopedId);
       results.push({ number: item.number, variantId, status: "cached" });
       continue;
     }
@@ -936,6 +964,16 @@ async function main(): Promise<number> {
 
       const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
       const props = JSON.parse(await readFile(propsPath, "utf8")) as CliRenderProps;
+      if (!(props as { openingFrameFile?: string }).openingFrameFile) {
+        try {
+          const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
+          const playbook = loadBrandPlaybook(args.company);
+          if (playbook?.openingFrameFile) {
+            (props as { openingFrameFile?: string }).openingFrameFile = playbook.openingFrameFile;
+          }
+        } catch {
+        }
+      }
       await writeFile(
         mutedPropsPath,
         JSON.stringify(rewriteGeneratedAssetUrls(props, args.baseUrl)),
@@ -978,6 +1016,10 @@ async function main(): Promise<number> {
             console.log(`[${item.number}] ${note}`);
           }
           if (verdict.veto) {
+            // Quarantine so re-runs re-render instead of treating the
+            // QA-failed file as a cached success.
+            await rename(finalPath, `${finalPath}.vetoed.mp4`).catch(() => {});
+            await rename(`${finalPath}.composition.json`, `${finalPath}.vetoed.composition.json`).catch(() => {});
             throw new Error(`Twelve Labs gate vetoed (confirmed fail): ${verdict.notes[0] ?? ""}`);
           }
         } catch (error) {
@@ -987,14 +1029,7 @@ async function main(): Promise<number> {
           console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
         }
       }
-      if (args.deliverDir) {
-        await mkdir(args.deliverDir, { recursive: true });
-        const base = path.basename(finalPath);
-        await copyFile(finalPath, path.join(args.deliverDir, base));
-        await copyFile(`${finalPath}.composition.json`, path.join(args.deliverDir, `${base}.composition.json`)).catch(() => {});
-        const cover = path.join(path.dirname(finalPath), `${scopedId}-cover.png`);
-        await copyFile(cover, path.join(args.deliverDir, `${scopedId}-cover.png`)).catch(() => {});
-      }
+      await deliverOutputs(args.deliverDir, finalPath, scopedId);
       console.log(`[${item.number}] done ${finalPath} (${statSync(finalPath).size} bytes)`);
       results.push({ number: item.number, variantId, status: "done", gate: gateDecision });
     } catch (error) {

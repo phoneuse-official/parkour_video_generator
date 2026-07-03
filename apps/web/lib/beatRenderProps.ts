@@ -4,6 +4,7 @@ import {
   compileBeatTimelineFromSegments,
   isExclusiveBeatCompany,
 } from "@/lib/beatTimeline";
+import { isPlaybookCompany, loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { applyDapitalGalleryBrollToFrameProps } from "@/lib/dapitalBeatBroll";
 import { applyPlaybookBrollToFrameProps } from "@/lib/playbookBeatBroll";
 
@@ -22,16 +23,17 @@ export async function applyExclusiveBeatPipeline(params: {
   segments: Array<{ lineNumber: number; speaker: string; text: string }>;
   props: MainCompositionInputProps;
 }): Promise<MainCompositionInputProps> {
-  if (!isExclusiveBeatCompany(params.companyId) || !params.enableBroll) {
+  if ((!isExclusiveBeatCompany(params.companyId) && !isPlaybookCompany(params.companyId)) || !params.enableBroll) {
     return params.props;
   }
+  const playbook = loadBrandPlaybook(params.companyId);
   const beatTimeline = compileBeatTimelineFromSegments(
     params.segments.map((segment) => ({
       lineNumber: segment.lineNumber,
       speaker: segment.speaker,
       text: segment.text,
     })),
-    { appendCta: false },
+    { appendCta: false, playbackRates: playbook?.playbackRates },
   );
   const withBeats = applyBeatTimelineToFrameProps(params.props, beatTimeline);
   // dapital keeps its proven storyboard applier; every other playbook
