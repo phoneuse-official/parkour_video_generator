@@ -789,6 +789,7 @@ type CliArgs = {
   execute: boolean;
   gate: boolean;
   deliverDir: string | undefined;
+  fanout: number;
 };
 
 function parseArgs(): CliArgs {
@@ -826,6 +827,11 @@ function parseArgs(): CliArgs {
     // the normal failure path); disable with --no-gate for smoke runs.
     gate: !hasFlag("no-gate"),
     deliverDir: argValue("deliver-dir") ? path.resolve(argValue("deliver-dir")!) : undefined,
+    // Master x variant fan-out: each extra copy renders under variantId-fN.
+    // Different variantIds change the TTS audio filenames, which reseed the
+    // broll rotation/AI picks, and the background selection is random per
+    // call — so fan-out copies differ without any server plumbing.
+    fanout: Math.max(1, Math.min(20, Number.parseInt(argValue("fanout") ?? "1", 10) || 1)),
   };
 }
 
@@ -863,12 +869,16 @@ async function main(): Promise<number> {
   console.log(`cover:     ${coverSource ?? "(none)"}`);
   console.log("");
 
+  const fanoutIds = (baseVariantId: string): string[] =>
+    Array.from({ length: args.fanout }, (_, i) => (i === 0 ? baseVariantId : `${baseVariantId}-f${i + 1}`));
+
   if (!args.execute) {
     for (const item of scripts) {
-      const variantId = buildVariantId(item.number, item.angle);
-      const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
-      const status = isCachedRender(finalPath) ? "cached" : "will render";
-      console.log(`[${item.number}] ${variantId} -> ${finalPath} (${status})`);
+      for (const variantId of fanoutIds(buildVariantId(item.number, item.angle))) {
+        const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
+        const status = isCachedRender(finalPath) ? "cached" : "will render";
+        console.log(`[${item.number}] ${variantId} -> ${finalPath} (${status})`);
+      }
     }
     console.log("\nDry run only: no server calls, renders, or file writes.");
     console.log("Re-run with --execute to run the pipeline.");
@@ -886,8 +896,11 @@ async function main(): Promise<number> {
   console.log(`workdir:   ${workDir} (intermediates are kept for failed items)\n`);
 
   const results: BatchResult[] = [];
-  for (const item of scripts) {
-    const variantId = buildVariantId(item.number, item.angle);
+  const workItems = scripts.flatMap((item) =>
+    fanoutIds(buildVariantId(item.number, item.angle)).map((variantId) => ({ ...item, variantId })),
+  );
+  for (const item of workItems) {
+    const variantId = item.variantId;
     const scopedId = getCompanyScopedVariantId(args.company, variantId);
     const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
     if (isCachedRender(finalPath)) {
