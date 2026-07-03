@@ -191,6 +191,91 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertGreater(int(held_frame[20, 20, 0]), 0)
         self.assertNotIn("rejected_keep_frames", debug_stats)
 
+    def test_read_frame_time_sec_prefers_pos_msec_with_non_monotonic_guard(self) -> None:
+        class FakeCap:
+            def __init__(self, values: list[float]) -> None:
+                self._values = iter(values)
+
+            def get(self, _prop: int) -> float:
+                return next(self._values)
+
+        fps = 30.0
+        cap = FakeCap([0.0, 33.4, 0.0, 100.2])
+
+        t0 = compose.read_frame_time_sec(cap, 0, fps, -1.0)
+        t1 = compose.read_frame_time_sec(cap, 1, fps, t0)
+        t2 = compose.read_frame_time_sec(cap, 2, fps, t1)
+        t3 = compose.read_frame_time_sec(cap, 3, fps, t2)
+
+        self.assertEqual(t0, 0.0)
+        self.assertAlmostEqual(t1, 0.0334)
+        self.assertAlmostEqual(t2, t1 + 1.0 / fps)
+        self.assertAlmostEqual(t3, 0.1002)
+
+    def test_composite_drops_raw_keep_rect_when_window_reads_as_background(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        rows = [
+            {"time_sec": 0.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 1.0, "action": "keep_regions", "bbox_norm": bbox},
+        ]
+        check_state: dict[str, object] = {}
+        debug_stats: dict[str, object] = {}
+
+        with mock.patch.object(compose, "is_false_positive_window", return_value=True) as check:
+            _frame, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.0,
+                raw_keep_check_state=check_state,
+                debug_stats=debug_stats,
+            )
+            _frame_again, accepted_again = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.1,
+                raw_keep_check_state=check_state,
+                debug_stats=debug_stats,
+            )
+
+        self.assertFalse(accepted)
+        self.assertFalse(accepted_again)
+        self.assertEqual(check.call_count, 1)
+        self.assertEqual(debug_stats["dropped_background_keep_rects"], 1)
+        self.assertEqual(debug_stats["rejected_keep_frames"], 2)
+        self.assertEqual(debug_stats["dropped_keep_frame_samples"][0]["reason"], "background_raw_rect")
+
+    def test_composite_never_drops_confident_text_panel_raw_keep(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        original[10:70, 10:70] = 255
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "bbox_norm": bbox,
+                "confidence": 100.0,
+                "reason": "subtitle text panel stays readable",
+            },
+        ]
+
+        with mock.patch.object(compose, "is_false_positive_window", return_value=True) as check:
+            _frame, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.0,
+                raw_keep_check_state={},
+                debug_stats={},
+            )
+
+        self.assertTrue(accepted)
+        check.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

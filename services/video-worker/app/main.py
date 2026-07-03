@@ -1475,13 +1475,18 @@ async def upload_character(
 
 @app.post("/api/intake")
 def intake(request: IntakeRequest) -> dict[str, Any]:
-    parsed = parse_instagram_input(request.value)
-    if not parsed["type"]:
-        raise HTTPException(status_code=400, detail="Paste an Instagram profile URL or a reel URL.")
-    if parsed["type"] == "profile":
-        source_videos = fetch_instagram_profile_videos(str(parsed["trimmed"]))
-    else:
-        source_videos = single_video_from_url(str(parsed["trimmed"]))
+    try:
+        parsed = parse_instagram_input(request.value)
+        if not parsed["type"]:
+            raise HTTPException(status_code=400, detail="Paste an Instagram profile URL or a reel URL.")
+        if parsed["type"] == "profile":
+            source_videos = fetch_instagram_profile_videos(str(parsed["trimmed"]))
+        else:
+            source_videos = single_video_from_url(str(parsed["trimmed"]))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
         "inputType": parsed["type"],
         "inputValue": parsed["trimmed"],
@@ -2138,7 +2143,7 @@ def _instagram_shortcode_from_row(row) -> str:
         text = str(value or "").strip()
         if not text:
             continue
-        match = re.search(r"/(?:reel|p)/([^/?#]+)/?", text)
+        match = re.search(r"/(?:reels?|p|tv)/([^/?#]+)/?", text)
         if match:
             return match.group(1)
         match = re.search(r"/api/instagram-preview/([^/?#]+)", text)

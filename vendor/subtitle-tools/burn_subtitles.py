@@ -359,6 +359,21 @@ def _draw_karaoke_frame(
     return _blend_overlay(frame, overlay)
 
 
+def frame_time_sec(cap: cv2.VideoCapture, frame_index: int, fps: float, last_time_sec: float) -> float:
+    """Timestamp (seconds) of the frame about to be read; call before cap.read().
+
+    Uses CAP_PROP_POS_MSEC so VFR sources keep their real timestamps, stepping
+    from the last good timestamp when OpenCV reports 0 mid-stream or a
+    non-monotonic value.
+    """
+    pos_msec = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0)
+    time_sec = pos_msec / 1000.0
+    if (pos_msec <= 0.0 and frame_index > 0) or time_sec <= last_time_sec:
+        step = 1.0 / fps if fps > 0.0 else 0.0
+        return last_time_sec + step if last_time_sec >= 0.0 else frame_index * step
+    return time_sec
+
+
 def render_karaoke_video(
     input_path: Path,
     track_path: Path,
@@ -408,12 +423,13 @@ def render_karaoke_video(
         return overlay_cache[key]
 
     frame_index = 0
+    last_time_sec = -1.0
     while True:
+        t = frame_time_sec(cap, frame_index, fps, last_time_sec)
         ok, frame = cap.read()
         if not ok or frame is None:
             break
-
-        t = frame_index / fps
+        last_time_sec = t
 
         active_word_idx: int = -1
         active_line_idx: int | None = None
@@ -744,12 +760,14 @@ def render_video(input_path: Path, track_path: Path, temp_video_path: Path, temp
 
     segment_index = 0
     frame_index = 0
+    last_time_sec = -1.0
     while True:
+        time_sec = frame_time_sec(cap, frame_index, fps, last_time_sec)
         ok, frame = cap.read()
         if not ok or frame is None:
             break
+        last_time_sec = time_sec
 
-        time_sec = frame_index / fps
         segment_index = active_segment_index(segments, time_sec, segment_index)
         if segment_index < len(segments):
             segment = segments[segment_index]

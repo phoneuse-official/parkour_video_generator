@@ -172,6 +172,7 @@ def _write_variant_uniqueness_report_safe(
     final_video: Path,
     variant_profile: dict[str, Any] | None,
     parent_final_video: Path | None = None,
+    parent_work_dir: Path | None = None,
     compose_debug_path: Path | None = None,
     subtitle_track_path: Path | None = None,
 ) -> Path | None:
@@ -183,6 +184,7 @@ def _write_variant_uniqueness_report_safe(
             final_video=final_video,
             variant_profile=variant_profile,
             parent_final_video=parent_final_video if parent_final_video and parent_final_video.exists() else None,
+            parent_work_dir=parent_work_dir if parent_work_dir and parent_work_dir.exists() else None,
             compose_debug_path=compose_debug_path if compose_debug_path and compose_debug_path.exists() else None,
             background_recipe_path=background_recipe_path if background_recipe_path.exists() else None,
             subtitle_track_path=subtitle_track_path if subtitle_track_path and subtitle_track_path.exists() else None,
@@ -546,6 +548,30 @@ def ffprobe_audio_sample_rate(path: Path | str) -> int:
     return sample_rate if sample_rate > 0 else 44100
 
 
+def _ffprobe_stream_duration(path: str, stream: str) -> float:
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            stream,
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return float(result.stdout.strip().splitlines()[0])
+    except (ValueError, IndexError):
+        return 0.0
+
+
 def validate_render_duration(input_path: Path, output_path: Path, label: str) -> None:
     if not output_path.exists():
         raise RuntimeError(f"{label} output missing: {output_path}")
@@ -553,15 +579,31 @@ def validate_render_duration(input_path: Path, output_path: Path, label: str) ->
         raise RuntimeError(f"{label} output is too small: {output_path.stat().st_size} bytes")
     input_duration = ffprobe_duration(str(input_path))
     output_duration = ffprobe_duration(str(output_path))
-    if input_duration >= 2.0 and output_duration < input_duration * 0.92:
+    # 0.92 let several-percent VFR-squash drift and background-starvation
+    # truncation ship silently; intentional variant tempo jitter stays within
+    # ~1.2%, so a 2% + 0.6s envelope still passes legitimate renders.
+    allowed_shortfall = max(0.6, input_duration * 0.02)
+    if input_duration >= 2.0 and output_duration < input_duration - allowed_shortfall:
         raise RuntimeError(
             f"{label} output is too short: {output_duration:.2f}s from {input_duration:.2f}s input"
+        )
+    video_duration = _ffprobe_stream_duration(str(output_path), "v:0")
+    audio_duration = _ffprobe_stream_duration(str(output_path), "a:0")
+    if video_duration > 2.0 and audio_duration > 2.0 and abs(video_duration - audio_duration) > 0.75:
+        raise RuntimeError(
+            f"{label} audio/video stream durations diverge: video {video_duration:.2f}s vs audio {audio_duration:.2f}s"
         )
 
 
 def _voice_variation_output_path(input_path: Path, work_dir: Path, variation_id: str) -> Path:
     safe_id = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(variation_id or "voice")).strip("-._") or "voice"
     return work_dir / f"{input_path.stem}_voice_{safe_id}.mp4"
+
+
+def _seeded_unit(seed: str, dimension: str) -> float:
+    """Deterministic float in [0, 1) derived from a variant seed and dimension."""
+    digest = hashlib.sha256(f"{seed}:{dimension}".encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) / float(0x1_0000_0000)
 
 
 def apply_voice_variation_for_profile(
@@ -573,19 +615,30 @@ def apply_voice_variation_for_profile(
 ) -> Path:
     variation = profile_voice_variation(variant_profile)
     variation_id = str(variation.get("id") or "natural")
-    try:
-        semitones = float(variation.get("semitones") or 0.0)
-    except Exception:
-        semitones = 0.0
-    if variation_id == "natural" or abs(semitones) < 0.001:
+    if variation_id == "natural":
         return input_path
     if not ffprobe_has_audio(input_path):
         return input_path
 
+    # Continuous seed-derived variation so sibling variants never share an
+    # audio fingerprint: pitch magnitude 0.25..0.85 semitones with a seeded
+    # sign, an independent tempo factor 0.988..1.012 (duration drifts slightly
+    # instead of being exactly compensated), and a mild +/-1.5dB tone shift.
+    seed = str((variant_profile or {}).get("seed") or "") or f"voice:{variation_id}"
+    magnitude = 0.25 + _seeded_unit(seed, "voice_semitones") * 0.60
+    semitones = magnitude if _seeded_unit(seed, "voice_direction") >= 0.5 else -magnitude
+    tempo_factor = 0.988 + _seeded_unit(seed, "voice_tempo") * 0.024
+    bass_gain = -1.5 + _seeded_unit(seed, "voice_bass") * 3.0
+    treble_gain = -1.5 + _seeded_unit(seed, "voice_treble") * 3.0
+
     factor = 2 ** (semitones / 12.0)
-    tempo = 1.0 / factor
+    tempo = tempo_factor / factor
     sample_rate = ffprobe_audio_sample_rate(input_path)
-    output_path = _voice_variation_output_path(input_path, work_dir, variation_id)
+    output_path = _voice_variation_output_path(input_path, work_dir, f"seeded-{'up' if semitones >= 0 else 'down'}")
+    audio_filter = (
+        f"asetrate={sample_rate}*{factor:.6f},aresample={sample_rate},atempo={tempo:.6f},"
+        f"bass=g={bass_gain:.2f},treble=g={treble_gain:.2f},apad"
+    )
     run_process(
         [
             "ffmpeg",
@@ -599,7 +652,7 @@ def apply_voice_variation_for_profile(
             "-c:v",
             "copy",
             "-filter:a",
-            f"asetrate={sample_rate}*{factor:.6f},aresample={sample_rate},atempo={tempo:.6f},apad",
+            audio_filter,
             "-c:a",
             "aac",
             "-b:a",
@@ -1418,6 +1471,45 @@ def heartbeat_proven_extract(job_id: str, run_dir: Path, stem: str) -> None:
     update_job(job_id, {"progress": next_progress, "phase": phase})
 
 
+def probe_video_timing(path: str) -> tuple[str, str, float]:
+    """Return (r_frame_rate, avg_frame_rate, start_time) for the first video stream."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate,avg_frame_rate,start_time",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    r_rate = lines[0] if len(lines) >= 1 else ""
+    avg_rate = lines[1] if len(lines) >= 2 else ""
+    try:
+        start_time = float(lines[2]) if len(lines) >= 3 else 0.0
+    except ValueError:
+        start_time = 0.0
+    return r_rate, avg_rate, start_time
+
+
+def _fps_fraction_to_float(value: str) -> float:
+    try:
+        if "/" in value:
+            num, den = value.split("/", 1)
+            return float(num) / float(den) if float(den) else 0.0
+        return float(value)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
 def probe_video_stream(path: str) -> tuple[str, str]:
     """Return (codec_name, pix_fmt) for the first video stream, or ("", "") on failure."""
     result = subprocess.run(
@@ -1453,8 +1545,18 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
     Already-compatible sources are returned unchanged to avoid a needless re-encode.
     """
     codec, pix_fmt = probe_video_stream(str(source))
-    if codec == "h264" and pix_fmt == "yuv420p":
+    r_rate, avg_rate, start_time = probe_video_timing(str(source))
+    r_fps = _fps_fraction_to_float(r_rate)
+    avg_fps = _fps_fraction_to_float(avg_rate)
+    # VFR sources (or nonzero stream start offsets) survive an h264 skip and
+    # then desync every OpenCV frame-index timeline downstream (subtitles,
+    # plan actions, character tracks) — force strict CFR with zeroed
+    # timestamps whenever the source is not already clean.
+    is_cfr = r_fps > 0 and avg_fps > 0 and abs(r_fps - avg_fps) <= max(0.002 * avg_fps, 0.01)
+    starts_at_zero = abs(start_time) < 0.01
+    if codec == "h264" and pix_fmt == "yuv420p" and is_cfr and starts_at_zero:
         return source
+    target_fps = avg_fps if 10.0 <= avg_fps <= 121.0 else 30.0
     work_dir.mkdir(parents=True, exist_ok=True)
     normalized = work_dir / f"{job_id}_original.mp4"
     output_path = normalized
@@ -1475,6 +1577,10 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
             "-y",
             "-i",
             str(source),
+            "-vf",
+            f"fps={target_fps:.6f}",
+            "-avoid_negative_ts",
+            "make_zero",
             "-c:v",
             "libx264",
             "-pix_fmt",
@@ -1560,22 +1666,331 @@ def ensure_local_original(
     download_dir = work_dir / "source_download"
     download_dir.mkdir(parents=True, exist_ok=True)
     update_job(job_id, {"phase": "Source Download", "progress": 4})
-    stdout = run_process(
-        [
-            sys.executable,
-            str(DOWNLOAD_INSTAGRAM_REEL),
-            "--url",
-            reel_url,
-            "--output-dir",
-            str(download_dir),
-        ],
-        on_heartbeat=on_heartbeat,
-        heartbeat_sec=4.0,
-    )
-    download_path = Path(stdout.strip()) if stdout.strip() else latest_matching_file(download_dir, "_original.mp4")
-    if download_path is None or not download_path.exists():
-        raise RuntimeError("Failed to download Instagram reel source video.")
+    download_path: Path | None = None
+    last_error = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(2.0 * attempt)
+        try:
+            stdout = run_process(
+                [
+                    sys.executable,
+                    str(DOWNLOAD_INSTAGRAM_REEL),
+                    "--url",
+                    reel_url,
+                    "--output-dir",
+                    str(download_dir),
+                ],
+                on_heartbeat=on_heartbeat,
+                heartbeat_sec=4.0,
+            )
+        except RuntimeError as exc:
+            if "Stopped by user" in str(exc):
+                raise
+            last_error = str(exc)
+            continue
+        candidate = Path(stdout.strip()) if stdout.strip() else latest_matching_file(download_dir, "_original.mp4")
+        if candidate is None or not candidate.exists():
+            last_error = "Downloader did not produce an output file."
+            continue
+        try:
+            duration = ffprobe_duration(str(candidate))
+        except Exception as exc:
+            duration = 0.0
+            last_error = f"ffprobe could not read the downloaded file: {exc}"
+        if duration > 0:
+            download_path = candidate
+            break
+        last_error = last_error or "Downloaded file has no decodable duration."
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if download_path is None:
+        stderr_tail = last_error.strip()[-600:]
+        raise RuntimeError(
+            f"Failed to download Instagram reel source video ({reel_url}). "
+            f"Downloader error tail: {stderr_tail or 'no output'}"
+        )
     return prepare_remix_source_video(job_id, row, download_path, work_dir)
+
+
+def _plan_keep_rows(plan: dict) -> list[dict[str, object]]:
+    """Normalize both plan schemas to rows {start, end, regions, ref}.
+
+    The case-video sidecar plan (what compose consumes) is {"frames": [
+    {time_sec, action, regions_norm, ...}]} sampled ~1/sec; the full-video
+    plan is {"segments": [{start, end, action, regions_keyframes, ...}]}.
+    `ref` points at the original mutable dict so repairs can write back.
+    """
+    rows: list[dict[str, object]] = []
+    frames = plan.get("frames")
+    if isinstance(frames, list) and frames:
+        ordered = sorted(
+            (f for f in frames if isinstance(f, dict)),
+            key=lambda f: float(f.get("time_sec") or 0.0),
+        )
+        for i, frame in enumerate(ordered):
+            start = float(frame.get("time_sec") or 0.0)
+            end = float(ordered[i + 1].get("time_sec")) if i + 1 < len(ordered) else start + 1.0
+            if "keep" not in str(frame.get("action") or ""):
+                continue
+            rows.append({
+                "start": start,
+                "end": end,
+                "regions": [r for r in (frame.get("regions_norm") or []) if isinstance(r, dict)],
+                "ref": frame,
+            })
+        return rows
+    for segment in plan.get("segments") or []:
+        if not isinstance(segment, dict) or "keep" not in str(segment.get("action") or ""):
+            continue
+        keyframes = segment.get("regions_keyframes") or []
+        regions = (keyframes[0].get("regions_norm") if keyframes and isinstance(keyframes[0], dict) else None) or segment.get("regions_norm") or []
+        try:
+            rows.append({
+                "start": float(segment.get("start") or 0.0),
+                "end": float(segment.get("end") or 0.0),
+                "regions": [r for r in regions if isinstance(r, dict)],
+                "ref": segment,
+            })
+        except (TypeError, ValueError):
+            continue
+    return rows
+
+
+def detect_background_residue_in_composite(
+    case_plan: Path,
+    original_video: Path,
+) -> tuple[bool, str, dict[str, object]]:
+    """Flag kept plan rects that look like the source's own gameplay
+    background (the misclassification that ships a floating parkour panel).
+
+    Signal per sampled keep rect: (a) temporal motion inside the rect is
+    comparable to the motion of the region OUTSIDE all keep rects (gameplay
+    background moves constantly; UI/case panels are mostly static), and
+    (b) the rect's hue/sat histogram correlates with the outside region
+    (parkour footage looks like parkour footage; screenshots/memes do not).
+    Both must hold on a large rect for it to count as residue.
+    """
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return True, f"residue check skipped: unreadable plan ({exc})", {}
+    keep_rows = _plan_keep_rows(plan)
+    if not keep_rows:
+        return True, "residue check: no keep segments", {"samples": []}
+    cap = cv2.VideoCapture(str(original_video))
+    if not cap.isOpened():
+        return True, "residue check skipped: source unreadable", {}
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if frame_w <= 0 or frame_h <= 0:
+        cap.release()
+        return True, "residue check skipped: no frame size", {}
+
+    def rect_px(region: dict) -> tuple[int, int, int, int] | None:
+        try:
+            x = int(float(region["x"]) * frame_w)
+            y = int(float(region["y"]) * frame_h)
+            w = int(float(region["w"]) * frame_w)
+            h = int(float(region["h"]) * frame_h)
+        except (KeyError, TypeError, ValueError):
+            return None
+        x = max(0, min(frame_w - 2, x)); y = max(0, min(frame_h - 2, y))
+        w = max(1, min(frame_w - x, w)); h = max(1, min(frame_h - y, h))
+        return x, y, w, h
+
+    def read_gray_at(t_sec: float):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, int(t_sec * fps)))
+        ok, frame = cap.read()
+        return (cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), frame) if ok else (None, None)
+
+    import numpy as _np
+
+    def measure_at(t_sec: float, regions: list) -> list[dict[str, object]]:
+        gray_a, color_a = read_gray_at(t_sec)
+        gray_b, _ = read_gray_at(t_sec + 0.33)
+        if gray_a is None or gray_b is None:
+            return []
+        keep_mask = _np.zeros(gray_a.shape, dtype=bool)
+        boxes = []
+        for region in regions:
+            box = rect_px(region) if isinstance(region, dict) else None
+            if box is None:
+                continue
+            x, y, w, h = box
+            keep_mask[y:y + h, x:x + w] = True
+            boxes.append(box)
+        if not boxes or keep_mask.all():
+            return []
+        diff = cv2.absdiff(gray_a, gray_b).astype("float32")
+        motion_out = float(diff[~keep_mask].mean())
+        hsv = cv2.cvtColor(color_a, cv2.COLOR_BGR2HSV)
+        outside_mask = (~keep_mask).astype("uint8")
+        hist_out = cv2.calcHist([hsv], [0, 1], outside_mask, [24, 16], [0, 180, 0, 256])
+        cv2.normalize(hist_out, hist_out)
+        def boundary_continuity(x: int, y: int, w: int, h: int) -> float | None:
+            """Fraction of the rect perimeter whose inside band matches the
+            outside band — un-removed background is continuous across the
+            rect edge, a real panel has a content discontinuity there."""
+            band, gap, tol = 5, 2, 14.0
+            gray = gray_a.astype("float32")
+            pieces = []
+            if y - gap - band >= 0:
+                pieces.append(_np.abs(gray[y + gap:y + gap + band, x:x + w].mean(axis=0) - gray[y - gap - band:y - gap, x:x + w].mean(axis=0)) < tol)
+            if y + h + gap + band < frame_h:
+                pieces.append(_np.abs(gray[y + h - gap - band:y + h - gap, x:x + w].mean(axis=0) - gray[y + h + gap:y + h + gap + band, x:x + w].mean(axis=0)) < tol)
+            if x - gap - band >= 0:
+                pieces.append(_np.abs(gray[y:y + h, x + gap:x + gap + band].mean(axis=1) - gray[y:y + h, x - gap - band:x - gap].mean(axis=1)) < tol)
+            if x + w + gap + band < frame_w:
+                pieces.append(_np.abs(gray[y:y + h, x + w - gap - band:x + w - gap].mean(axis=1) - gray[y:y + h, x + w + gap:x + w + gap + band].mean(axis=1)) < tol)
+            if not pieces:
+                return None
+            return float(_np.concatenate(pieces).mean())
+
+        readings = []
+        for x, y, w, h in boxes:
+            area_ratio = (w * h) / float(frame_w * frame_h)
+            if area_ratio < 0.05:
+                continue
+            motion_in = float(diff[y:y + h, x:x + w].mean())
+            hist_in = cv2.calcHist([hsv[y:y + h, x:x + w]], [0, 1], None, [24, 16], [0, 180, 0, 256])
+            cv2.normalize(hist_in, hist_in)
+            hist_corr = float(cv2.compareHist(hist_in, hist_out, cv2.HISTCMP_CORREL))
+            continuity = boundary_continuity(x, y, w, h)
+            background_like = (
+                motion_in >= max(3.0, 0.4 * motion_out) and
+                motion_out >= 2.0 and
+                hist_corr >= 0.5
+            )
+            readings.append({
+                "area_ratio": area_ratio,
+                "motion_in": motion_in,
+                "motion_out": motion_out,
+                "hist_corr": hist_corr,
+                "continuity": continuity,
+                "background_like": background_like,
+                # Repair-grade: three independent signals agree. Calibrated on
+                # three real jobs — confirmed residue reads continuity .77-.98
+                # with hist .58-.86; the trickiest legitimate panel (a dark
+                # table wider than its rect) read continuity .88 but hist .51.
+                "repair_grade": bool(
+                    background_like and hist_corr >= 0.6 and (continuity or 0.0) >= 0.6
+                ),
+            })
+        return readings
+
+    samples: list[dict[str, object]] = []
+    step = max(1, len(keep_rows) // 60)
+    for row in keep_rows[::step][:60]:
+        regions = row["regions"]
+        start = float(row["start"]); end = max(float(row["end"]), start + 0.2)
+        t_mid = start + 0.5 * (end - start)
+        for reading in measure_at(t_mid, regions):
+            samples.append({
+                "time_sec": round(t_mid, 2),
+                "row_start": round(start, 2),
+                "row_end": round(end, 2),
+                "area_ratio": round(float(reading["area_ratio"]), 3),
+                "motion_in": round(float(reading["motion_in"]), 2),
+                "motion_out": round(float(reading["motion_out"]), 2),
+                "hist_corr": round(float(reading["hist_corr"]), 3),
+                "continuity": round(float(reading["continuity"]), 3) if reading["continuity"] is not None else None,
+                "background_like": bool(reading["background_like"]),
+                "repair_grade": bool(reading["repair_grade"]),
+            })
+    cap.release()
+    flagged = [item for item in samples if item["background_like"]]
+    repairable = [item for item in samples if item["repair_grade"]]
+    payload = {
+        "samples": samples,
+        "flagged": len(flagged),
+        "repair_grade": len(repairable),
+        "sampled": len(samples),
+        "repair_spans": [[float(item["row_start"]), float(item["row_end"])] for item in repairable],
+    }
+    # Advisory by design: real residue and legitimate panels overlap at the
+    # heuristic margins (a rect inside a larger uniform panel is boundary-
+    # continuous too), so the hard gate is the LLM final QA — this signal
+    # repairs the unambiguous rows and surfaces the rest as a warning.
+    if flagged:
+        times = ", ".join(str(item["time_sec"]) for item in flagged[:8])
+        return True, (
+            f"residue warning: {len(flagged)}/{len(samples)} kept rects look like source "
+            f"gameplay background (t={times}s; {len(repairable)} repair-grade)"
+        ), payload
+    return True, f"residue check ok (0/{len(samples)} flagged)", payload
+
+
+def apply_dense_audit_repairs_to_plan(
+    case_plan: Path,
+    run_dir: Path,
+    extra_spans: list[tuple[float, float]] | None = None,
+) -> int:
+    """Apply the dense-keep audit's own high-confidence background_leak
+    verdicts to the plan the composite will consume.
+
+    The v4->v5 repair runs once; the audit of the REPAIRED output can still
+    flag background leaks (observed: 30/96 samples on a shipped job), and with
+    the final-QA LLM disabled nothing acted on them — the composite pasted
+    those rects straight from the original video. Rewriting the flagged spans
+    to full_green here is deterministic, uses only the audit's safe_to_apply
+    verdicts, and needs no case re-render because compose pastes raw rects
+    from the plan rows.
+    """
+    summaries = sorted(run_dir.glob("dense_keep_v5/*_dense_keep_issues_summary.json"))
+    issues: list = []
+    if summaries:
+        try:
+            issues = json.loads(summaries[-1].read_text(encoding="utf-8")).get("issues") or []
+        except (OSError, json.JSONDecodeError):
+            issues = []
+    spans: list[tuple[float, float]] = [
+        (float(start), float(end)) for start, end in (extra_spans or [])
+    ]
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        if str(issue.get("type")) != "background_leak":
+            continue
+        if str(issue.get("severity")) not in {"high", "critical"}:
+            continue
+        if issue.get("safe_to_apply") is not True or issue.get("material_present") is True:
+            continue
+        if str(issue.get("suggested_action") or "full_green") != "full_green":
+            continue
+        try:
+            spans.append((float(issue["start"]), float(issue["end"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not spans:
+        return 0
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    changed = 0
+    for row in _plan_keep_rows(plan):
+        seg_start = float(row["start"])
+        seg_end = float(row["end"])
+        if any(seg_start < span_end and seg_end > span_start for span_start, span_end in spans):
+            ref = row["ref"]
+            ref["action"] = "full_green"
+            ref.pop("regions_keyframes", None)
+            ref.pop("regions_norm", None)
+            ref.pop("bbox_norm", None)
+            note_key = "notes" if "notes" in ref else "reason"
+            ref[note_key] = f"dense audit background_leak repair (was: {str(ref.get(note_key) or '')[:120]})"
+            changed += 1
+    if changed:
+        backup = case_plan.with_suffix(".pre_audit_repair.json")
+        if not backup.exists():
+            backup.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+        plan["dense_audit_repaired_segments"] = changed
+        case_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    return changed
 
 
 def run_proven_extract(
@@ -1634,6 +2049,20 @@ def run_proven_extract(
     extract_ok, extract_note = validate_case_only_not_empty(case_plan, case_video)
     if not extract_ok:
         raise RuntimeError(extract_note)
+    residue_ok, residue_note, residue_payload = detect_background_residue_in_composite(case_plan, original_path)
+    residue_spans = [
+        (float(span[0]), float(span[1]))
+        for span in (residue_payload.get("repair_spans") or [])
+    ]
+    audit_repaired = apply_dense_audit_repairs_to_plan(
+        case_plan,
+        Path(str(report_payload.get("run_dir") or report_path.parent)),
+        extra_spans=residue_spans,
+    )
+    if audit_repaired:
+        print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue detector)", flush=True)
+    if "warning" in residue_note:
+        print(f"[proven-extract] {residue_note}", flush=True)
     final_qa_summary = report_payload.get("final_qa_summary") or report_payload.get("final_qa_v4_summary") or {}
     gate_result = report_payload.get("gate_result") or {
         "release_ready": bool(final_qa_summary.get("pass")),
@@ -2150,6 +2579,10 @@ def process_queued_job(job_id: str) -> None:
                 on_heartbeat=lambda: _advance_job_progress(job_id, 96, 4, "Background Composite"),
             )
             compose_ok, compose_note, validation_payload = validate_composite_preserves_material(case_plan, case_video, compose_output)
+            _, residue_note, residue_payload = detect_background_residue_in_composite(case_plan, Path(str(summary["original"])))
+            validation_payload = {**validation_payload, "background_residue": residue_payload}
+            if "warning" in residue_note:
+                compose_note = f"{compose_note} | {residue_note}".strip(" |")
             compose_validation_payload["attempts"].append(
                 {
                     "attempt": attempt,
@@ -2577,8 +3010,14 @@ def _can_fast_concat_local_mosaic_segment(
     source_path: Path,
     source_duration_sec: float,
     segment_duration_sec: float,
+    variant_index: int = 0,
 ) -> bool:
     if not _background_mosaic_fast_local_concat_enabled():
+        return False
+    if int(variant_index or 0) > 0:
+        # Variants must not emit raw shared library chunks: siblings reusing the
+        # same clip would carry byte-identical background pixels. Force the
+        # per-segment zoom/pan/eq filter path so background pixels differ.
         return False
     if str(candidate.get("source") or "") != "local-generated":
         return False
@@ -2587,7 +3026,7 @@ def _can_fast_concat_local_mosaic_segment(
     if source_duration_sec <= 0.0:
         return False
     # Local generated clips are already vertical h264/yuv420p. Use the whole clip
-    # as a mosaic segment so variants avoid re-encoding every background chunk.
+    # as a mosaic segment so parent jobs avoid re-encoding every background chunk.
     return segment_duration_sec >= max(1.0, source_duration_sec - 0.25)
 
 
@@ -2782,6 +3221,7 @@ def _build_background_mosaic(
             source_path=source_path,
             source_duration_sec=source_duration,
             segment_duration_sec=segment_duration,
+            variant_index=int(variant_index),
         )
         if fast_local_concat:
             chunk_path = source_path
@@ -3086,6 +3526,92 @@ def resolve_batch_case_artifacts(parent_work_dir: Path) -> tuple[Path | None, Pa
     return case_video, case_plan, negative_profile
 
 
+BRAND_CHARACTER_ASSET_PATTERN = re.compile(r"interviewcoder|levels|kled|cluely|dapital", re.IGNORECASE)
+
+
+def _mirrored_character_asset_for_variant(
+    asset_path: str,
+    work_dir: Path,
+    variant_profile: dict[str, Any] | None,
+    mirror_key: str,
+) -> str:
+    """Return a horizontally flipped copy of the character PNG for variants.
+
+    The compose script has no mirror flags, so mirrored variants get a flipped
+    copy written into the job work dir. Brand characters are never mirrored
+    because their logo/text would render reversed.
+    """
+    profile = dict(variant_profile or {})
+    if not profile.get("is_variant") or not bool(profile.get(mirror_key)):
+        return asset_path
+    source = Path(str(asset_path or ""))
+    if not source.exists():
+        return asset_path
+    if BRAND_CHARACTER_ASSET_PATTERN.search(source.stem):
+        return asset_path
+    mirrored = work_dir / f"{source.stem}_mirrored{source.suffix}"
+    try:
+        if not (mirrored.exists() and mirrored.stat().st_size > 0):
+            image = cv2.imread(str(source), cv2.IMREAD_UNCHANGED)
+            if image is None:
+                return asset_path
+            if not cv2.imwrite(str(mirrored), cv2.flip(image, 1)):
+                return asset_path
+    except Exception:
+        return asset_path
+    return str(mirrored)
+
+
+def _variant_outro_pad_sec(variant_profile: dict[str, Any] | None) -> float:
+    profile = dict(variant_profile or {})
+    if not profile.get("is_variant"):
+        return 0.0
+    seed = str(profile.get("seed") or "")
+    return round(0.2 + _seeded_unit(seed, "outro_pad") * 0.8, 3)
+
+
+def _apply_variant_outro_pad(
+    input_path: Path,
+    work_dir: Path,
+    variant_profile: dict[str, Any] | None,
+    *,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> Path:
+    """Append a seed-derived 0.2-1.0s outro pad (frozen last frame + silence).
+
+    Keeps sibling variants from sharing the exact duration, frame count, and
+    byte size. Best-effort: any failure falls back to the unpadded input.
+    """
+    pad_sec = _variant_outro_pad_sec(variant_profile)
+    if pad_sec <= 0.0:
+        return input_path
+    output_path = work_dir / f"{input_path.stem}_outro_pad.mp4"
+    args = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(input_path),
+        "-vf",
+        f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+    ]
+    if ffprobe_has_audio(input_path):
+        args.extend(["-af", f"apad=pad_dur={pad_sec:.3f}", "-c:a", "aac", "-b:a", "128k"])
+    args.extend(["-movflags", "+faststart", str(output_path)])
+    try:
+        run_process(args, on_heartbeat=on_heartbeat)
+    except Exception:
+        return input_path
+    return output_path if output_path.exists() and output_path.stat().st_size > 1024 else input_path
+
+
 def render_batch_variant_job(variant_job_id: str) -> None:
     """Render a single background-swap variant of a completed growth job.
 
@@ -3161,6 +3687,8 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     )
 
     stewie_asset, peter_asset = choose_character_assets(json.loads(row["selected_character_ids"]))
+    stewie_asset = _mirrored_character_asset_for_variant(stewie_asset, work_dir, variant_profile, "stewie_mirror")
+    peter_asset = _mirrored_character_asset_for_variant(peter_asset, work_dir, variant_profile, "peter_mirror")
     compose_output = work_dir / f"{variant_job_id}_final.mp4"
     background_output = work_dir / f"{variant_job_id}_minecraft_bg_segment.mp4"
     debug_json = work_dir / f"{variant_job_id}_compose_debug.json"
@@ -3280,6 +3808,12 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             validate_render_duration(voice_source, base_web_output, "Batch web transcode")
             final_output = base_web_output
 
+        final_output = _apply_variant_outro_pad(
+            final_output,
+            work_dir,
+            variant_profile,
+            on_heartbeat=lambda: _advance_job_progress(variant_job_id, 99, 1, "Packaging"),
+        )
         final_output = _append_hard_ad_if_configured(variant_job_id, row, final_output, work_dir, variant_profile)
         parent_final_path = Path(str(parent_row["final_path"] or "")) if str(parent_row["final_path"] or "").strip() else None
         _write_variant_uniqueness_report_safe(
@@ -3288,6 +3822,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             final_video=final_output,
             variant_profile=variant_profile,
             parent_final_video=parent_final_path,
+            parent_work_dir=parent_work_dir,
             compose_debug_path=debug_json,
             subtitle_track_path=subtitle_track_path_for_job(work_dir),
         )

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
+import random
 import re
+import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 
 from .config import PREVIEWS_DIR
@@ -12,7 +16,8 @@ from .config import PREVIEWS_DIR
 
 INSTAGRAM_APP_ID = "936619743392459"
 INSTAGRAM_USER_AGENT = "Mozilla/5.0"
-INSTAGRAM_VIDEO_PATH_RE = re.compile(r"/(?:reel|p|tv)/([^/?#]+)/?")
+INSTAGRAM_VIDEO_PATH_RE = re.compile(r"/(?:reels?|p|tv)/([^/?#]+)/?")
+INSTAGRAM_NON_PROFILE_SEGMENTS = {"reel", "reels", "p", "tv", "share", "stories", "explore"}
 
 
 def parse_instagram_input(value: str) -> dict[str, str | None]:
@@ -25,9 +30,34 @@ def parse_instagram_input(value: str) -> dict[str, str | None]:
         return {"type": None, "trimmed": trimmed}
     if "instagram.com" not in parsed.netloc:
         return {"type": None, "trimmed": trimmed}
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if path_parts and path_parts[0].lower() == "share":
+        return {"type": "video", "trimmed": resolve_instagram_share_url(trimmed)}
     if INSTAGRAM_VIDEO_PATH_RE.search(parsed.path):
         return {"type": "video", "trimmed": trimmed}
+    if path_parts and path_parts[0].lower() in INSTAGRAM_NON_PROFILE_SEGMENTS:
+        return {"type": None, "trimmed": trimmed}
     return {"type": "profile", "trimmed": trimmed}
+
+
+def resolve_instagram_share_url(url: str) -> str:
+    request = Request(url, headers=_instagram_request_headers(url))
+    try:
+        with urlopen(request, timeout=10) as response:
+            resolved = str(response.geturl() or "")
+    except Exception as exc:
+        raise RuntimeError(
+            "Unable to resolve Instagram share link. Open it in a browser and paste the direct reel URL instead."
+        ) from exc
+    parsed = urlparse(resolved)
+    if "instagram.com" in parsed.netloc and INSTAGRAM_VIDEO_PATH_RE.search(parsed.path):
+        return resolved
+    match = INSTAGRAM_VIDEO_PATH_RE.search(unquote(parsed.query or ""))
+    if match:
+        return f"https://www.instagram.com/reel/{match.group(1)}/"
+    raise RuntimeError(
+        "Instagram share link did not resolve to a reel URL. Open it in a browser and paste the direct reel URL instead."
+    )
 
 
 def shortcode_from_url(url: str) -> str:
@@ -133,18 +163,56 @@ def extract_video_url_from_embed(embed_html: str) -> str:
     return json.loads(f'"{raw}"').replace("\\/", "/")
 
 
+def _instagram_request_headers(url: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    headers = {"user-agent": INSTAGRAM_USER_AGENT}
+    if extra:
+        headers.update(extra)
+    session_id = str(os.getenv("IG_SESSIONID") or "").strip()
+    host = urlparse(url).netloc.lower()
+    if session_id and (host == "instagram.com" or host.endswith(".instagram.com")):
+        headers["cookie"] = f"sessionid={session_id}"
+    return headers
+
+
+def _instagram_failure_message(url: str, error: Exception | None) -> str:
+    status = getattr(error, "code", None)
+    if status in (401, 403):
+        return (
+            f"Instagram login wall blocked the request ({status}) — "
+            f"set IG_SESSIONID to a valid Instagram session cookie on the worker. URL: {url}"
+        )
+    if status == 429:
+        return f"Instagram rate limit hit (429) — wait a few minutes and retry. URL: {url}"
+    return f"Instagram request failed: {error}. URL: {url}"
+
+
+def fetch_instagram_bytes(url: str, extra_headers: dict[str, str] | None = None, timeout: float = 20.0) -> bytes:
+    request = Request(url, headers=_instagram_request_headers(url, extra_headers))
+    backoffs = (1.0, 3.0)
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except (HTTPError, URLError) as exc:
+            last_error = exc
+            if getattr(exc, "code", None) == 404:
+                break
+            if attempt < len(backoffs):
+                time.sleep(backoffs[attempt] + random.uniform(0.0, 0.5))
+    raise RuntimeError(_instagram_failure_message(url, last_error)) from last_error
+
+
 def resolve_instagram_preview_url(shortcode: str) -> str:
     last_error: Exception | None = None
     for media_type in ("reel", "p", "tv"):
         embed_url = f"https://www.instagram.com/{media_type}/{shortcode}/embed/captioned/"
-        request = Request(embed_url, headers={"user-agent": "Mozilla/5.0"})
         try:
-            with urlopen(request, timeout=20) as response:
-                html = response.read().decode("utf-8", errors="ignore")
+            html = fetch_instagram_bytes(embed_url, timeout=20).decode("utf-8", errors="ignore")
             return extract_video_url_from_embed(html)
         except Exception as exc:
             last_error = exc
-    raise RuntimeError("Unable to resolve Instagram preview video.") from last_error
+    raise RuntimeError(f"Unable to resolve Instagram preview video. {last_error}") from last_error
 
 
 def ensure_instagram_preview_file(shortcode: str) -> Path:
@@ -154,9 +222,9 @@ def ensure_instagram_preview_file(shortcode: str) -> Path:
         return target
 
     video_url = resolve_instagram_preview_url(shortcode)
-    request = Request(video_url, headers={"user-agent": "Mozilla/5.0"})
-    with urlopen(request, timeout=60) as response, target.open("wb") as output:
-        output.write(response.read())
+    payload = fetch_instagram_bytes(video_url, timeout=60)
+    with target.open("wb") as output:
+        output.write(payload)
     return target
 
 
@@ -164,15 +232,8 @@ def fetch_profile_feed_page(username: str, count: int, max_id: str | None = None
     url = f"https://www.instagram.com/api/v1/feed/user/{username}/username/?count={count}"
     if max_id:
         url += f"&max_id={max_id}"
-    request = Request(
-        url,
-        headers={
-            "x-ig-app-id": INSTAGRAM_APP_ID,
-            "user-agent": INSTAGRAM_USER_AGENT,
-        },
-    )
-    with urlopen(request, timeout=20) as response:
-        return json.load(response)
+    payload = fetch_instagram_bytes(url, extra_headers={"x-ig-app-id": INSTAGRAM_APP_ID}, timeout=20)
+    return json.loads(payload)
 
 
 def profile_feed_item_to_source_video(item: dict[str, object], username: str, index: int) -> dict[str, object] | None:

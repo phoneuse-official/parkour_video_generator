@@ -56,6 +56,27 @@ class SubtitleParsingTests(unittest.TestCase):
             "karaoke subtitle templates require Pillow/PIL in the worker environment",
         )
 
+    def test_frame_time_sec_prefers_pos_msec_with_non_monotonic_guard(self) -> None:
+        class FakeCap:
+            def __init__(self, values: list[float]) -> None:
+                self._values = iter(values)
+
+            def get(self, _prop: int) -> float:
+                return next(self._values)
+
+        fps = 25.0
+        cap = FakeCap([0.0, 40.0, 0.0, 120.0])
+
+        t0 = burn_subtitles.frame_time_sec(cap, 0, fps, -1.0)
+        t1 = burn_subtitles.frame_time_sec(cap, 1, fps, t0)
+        t2 = burn_subtitles.frame_time_sec(cap, 2, fps, t1)
+        t3 = burn_subtitles.frame_time_sec(cap, 3, fps, t2)
+
+        self.assertEqual(t0, 0.0)
+        self.assertAlmostEqual(t1, 0.04)
+        self.assertAlmostEqual(t2, t1 + 1.0 / fps)
+        self.assertAlmostEqual(t3, 0.12)
+
     def test_json_segments_are_normalized_and_collapsed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             track_path = Path(tmp_dir) / "track.json"
@@ -144,8 +165,8 @@ class SubtitleParsingTests(unittest.TestCase):
             subtitle_position="bottom",
         )
 
-        self.assertEqual(profile_subtitle_template("signal-yellow", profile), "studio-white")
-        self.assertEqual(profile_subtitle_position("bottom", profile), "safe")
+        self.assertEqual(profile_subtitle_template("signal-yellow", profile), "arc-blue-boxed")
+        self.assertEqual(profile_subtitle_position("bottom", profile), "center")
         self.assertLess(profile["character_scale"], 0.88)
         self.assertLess(profile["peter_scale"], 1.0)
 
@@ -331,7 +352,7 @@ class SubtitleParsingTests(unittest.TestCase):
             command = run_process.call_args.args[0]
             preserved = json.loads(track_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(command[command.index("--position") + 1], "safe")
+        self.assertEqual(command[command.index("--position") + 1], "center")
         self.assertEqual(command[command.index("--template") + 1], "studio-white")
         self.assertNotIn("script_variant", preserved)
         self.assertEqual([item["text"] for item in preserved["segments"]], ["COMMENT", "TRADE", "NOW"])

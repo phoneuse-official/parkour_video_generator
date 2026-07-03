@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,13 @@ WORKER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKER_ROOT))
 
 from app.variant_visual_profile import (  # noqa: E402
+    BACKGROUND_GRADE_CYCLE,
+    CHARACTER_MOTION_CYCLE,
+    CHARACTER_OFFSET_CYCLE,
+    CHARACTER_SCALE_CYCLE,
+    PETER_SCALE_CYCLE,
+    SOURCE_TRANSFORM_CYCLE,
+    STEWIE_SCALE_CYCLE,
     build_variant_visual_profile,
     profile_compose_args,
     profile_hard_ad_mode,
@@ -17,6 +25,10 @@ from app.variant_visual_profile import (  # noqa: E402
     profile_voice_variation,
     write_variant_visual_profile,
 )
+
+
+def _expected_cycle_index(seed: str, dimension: str, cycle_length: int) -> int:
+    return int(hashlib.sha256(f"{seed}:{dimension}".encode()).hexdigest()[:8], 16) % cycle_length
 
 
 class VariantVisualProfileTests(unittest.TestCase):
@@ -47,10 +59,89 @@ class VariantVisualProfileTests(unittest.TestCase):
             for index in range(1, 4)
         ]
 
-        self.assertEqual([item["character_layout"] for item in profiles], ["normal", "swapped", "normal"])
+        expected_layouts = [
+            "swapped" if _expected_cycle_index(f"job_demo:{index}", "layout", 2) else "normal"
+            for index in range(1, 4)
+        ]
+        self.assertEqual([item["character_layout"] for item in profiles], expected_layouts)
         self.assertEqual([item["hard_ad_mode"] for item in profiles], ["original", "inset_blur", "color_pop"])
         self.assertGreater(len({item["subtitle_template_id"] for item in profiles}), 1)
         self.assertGreater(len({item["character_scale"] for item in profiles}), 1)
+
+    def test_per_dimension_hash_selection_is_seed_derived(self) -> None:
+        seed = "job_demo:7"
+        profile = build_variant_visual_profile(
+            job_id="job_demo_v7",
+            parent_job_id="job_demo",
+            variant_index=7,
+            subtitle_template_id="signal-yellow",
+        )
+
+        self.assertEqual(profile["seed"], seed)
+        self.assertEqual(
+            profile["source_transform"],
+            SOURCE_TRANSFORM_CYCLE[_expected_cycle_index(seed, "source_transform", len(SOURCE_TRANSFORM_CYCLE))],
+        )
+        self.assertEqual(
+            profile["background_grade"],
+            BACKGROUND_GRADE_CYCLE[_expected_cycle_index(seed, "background_grade", len(BACKGROUND_GRADE_CYCLE))],
+        )
+        self.assertEqual(
+            profile["character_offset"],
+            CHARACTER_OFFSET_CYCLE[_expected_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))],
+        )
+        self.assertEqual(
+            profile["character_motion"],
+            CHARACTER_MOTION_CYCLE[_expected_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))],
+        )
+        self.assertEqual(
+            profile["character_scale"],
+            CHARACTER_SCALE_CYCLE[_expected_cycle_index(seed, "character_scale", len(CHARACTER_SCALE_CYCLE))],
+        )
+        self.assertEqual(
+            profile["stewie_scale"],
+            STEWIE_SCALE_CYCLE[_expected_cycle_index(seed, "stewie_scale", len(STEWIE_SCALE_CYCLE))],
+        )
+        self.assertEqual(
+            profile["peter_scale"],
+            PETER_SCALE_CYCLE[_expected_cycle_index(seed, "peter_scale", len(PETER_SCALE_CYCLE))],
+        )
+        self.assertEqual(profile["peter_mirror"], bool(_expected_cycle_index(seed, "peter_mirror", 2)))
+        self.assertEqual(profile["stewie_mirror"], bool(_expected_cycle_index(seed, "stewie_mirror", 2)))
+
+    def test_variant_dimensions_reach_all_cycle_entries(self) -> None:
+        # The old shared cycle index (variant_index - 1) % 5 left the sixth
+        # entry of every 6-entry cycle dead; the hash selection revives it.
+        reached: dict[str, set[int]] = {"source_transform": set(), "background_grade": set(), "character_offset": set(), "character_motion": set()}
+        for index in range(1, 41):
+            profile = build_variant_visual_profile(
+                job_id=f"job_demo_v{index}",
+                parent_job_id="job_demo",
+                variant_index=index,
+            )
+            reached["source_transform"].add(SOURCE_TRANSFORM_CYCLE.index(profile["source_transform"]))
+            reached["background_grade"].add(BACKGROUND_GRADE_CYCLE.index(profile["background_grade"]))
+            reached["character_offset"].add(CHARACTER_OFFSET_CYCLE.index(profile["character_offset"]))
+            reached["character_motion"].add(CHARACTER_MOTION_CYCLE.index(profile["character_motion"]))
+
+        for dimension, indexes in reached.items():
+            self.assertEqual(indexes, set(range(6)), f"{dimension} did not reach all cycle entries")
+
+    def test_no_full_profile_period_five_repeats(self) -> None:
+        keys = ("source_transform", "background_grade", "character_offset", "character_motion", "character_layout", "character_scale")
+        for index in range(1, 11):
+            first = build_variant_visual_profile(job_id=f"a_v{index}", parent_job_id="job_demo", variant_index=index)
+            second = build_variant_visual_profile(job_id=f"b_v{index + 5}", parent_job_id="job_demo", variant_index=index + 5)
+            self.assertFalse(
+                all(first[key] == second[key] for key in keys),
+                f"variant {index} and {index + 5} share a full visual profile",
+            )
+
+    def test_mirror_flags_default_false_for_parent(self) -> None:
+        parent = build_variant_visual_profile(job_id="job_demo", variant_index=None)
+
+        self.assertFalse(parent["peter_mirror"])
+        self.assertFalse(parent["stewie_mirror"])
 
     def test_compose_args_include_layout_and_scale(self) -> None:
         profile = build_variant_visual_profile(
@@ -62,17 +153,21 @@ class VariantVisualProfileTests(unittest.TestCase):
 
         args = profile_compose_args(profile)
 
+        seed = "job_demo:2"
+        source_transform = SOURCE_TRANSFORM_CYCLE[_expected_cycle_index(seed, "source_transform", len(SOURCE_TRANSFORM_CYCLE))]
+        character_offset = CHARACTER_OFFSET_CYCLE[_expected_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))]
+        character_motion = CHARACTER_MOTION_CYCLE[_expected_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))]
         self.assertEqual(args[args.index("--character-layout") + 1], "swapped")
-        self.assertEqual(args[args.index("--character-scale") + 1], "0.750")
-        self.assertEqual(args[args.index("--stewie-scale") + 1], "0.820")
-        self.assertEqual(args[args.index("--peter-scale") + 1], "0.840")
-        self.assertEqual(args[args.index("--source-scale") + 1], "0.965")
-        self.assertEqual(args[args.index("--source-x-offset-px") + 1], "24")
-        self.assertEqual(args[args.index("--source-border-style") + 1], "soft_shadow")
-        self.assertEqual(args[args.index("--peter-x-offset-px") + 1], "-18")
-        self.assertEqual(args[args.index("--peter-drift-x-px") + 1], "-11")
-        self.assertEqual(args[args.index("--stewie-drift-y-px") + 1], "-6")
-        self.assertEqual(args[args.index("--character-drift-period-sec") + 1], "5.600")
+        self.assertEqual(args[args.index("--character-scale") + 1], "0.760")
+        self.assertEqual(args[args.index("--stewie-scale") + 1], "0.860")
+        self.assertEqual(args[args.index("--peter-scale") + 1], "0.820")
+        self.assertEqual(args[args.index("--source-scale") + 1], f"{source_transform['scale']:.3f}")
+        self.assertEqual(args[args.index("--source-x-offset-px") + 1], str(source_transform["x"]))
+        self.assertEqual(args[args.index("--source-border-style") + 1], source_transform["border"])
+        self.assertEqual(args[args.index("--peter-x-offset-px") + 1], str(character_offset["peter_x"]))
+        self.assertEqual(args[args.index("--peter-drift-x-px") + 1], str(character_motion["peter_dx"]))
+        self.assertEqual(args[args.index("--stewie-drift-y-px") + 1], str(character_motion["stewie_dy"]))
+        self.assertEqual(args[args.index("--character-drift-period-sec") + 1], f"{character_motion['period_sec']:.3f}")
 
     def test_row_selected_subtitle_template_is_not_rotated_again(self) -> None:
         profile = build_variant_visual_profile(

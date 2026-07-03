@@ -99,7 +99,7 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertEqual(
             [item["subtitle_position"] for item in payloads],
-            ["bottom", "bottom", "center", "safe"],
+            ["bottom", "center", "center", "safe"],
         )
         self.assertEqual(
             [item["video_style_id"] for item in payloads],
@@ -166,7 +166,7 @@ class JobCreationTests(unittest.TestCase):
 
         self.assertIn("visual mix 2", second["output_label"])
         self.assertEqual(json.loads(second["selected_character_ids"])[0], "stewie_nano")
-        self.assertEqual(second["subtitle_position"], "safe")
+        self.assertEqual(second["subtitle_position"], "center")
         self.assertEqual(second["video_style_id"], "educational")
 
     def test_batch_variants_prefer_request_characters_when_valid(self) -> None:

@@ -37,6 +37,28 @@ export function summarizeRemixJobError(errorMessage: string | null | undefined):
   }
 
   if (
+    /instagram/i.test(raw) &&
+    hasAny(raw, [/login[_\s-]?required/i, /login wall/i, /sessionid/i, /ig_sessionid/i])
+  ) {
+    return {
+      title: "Instagram login required",
+      message:
+        "Instagram put this source behind a login wall. Configure the worker's Instagram session cookie (IG_SESSIONID), then retry this job.",
+      tone: "warning",
+      canShowDetails: true,
+    };
+  }
+
+  if (/instagram/i.test(raw) && hasAny(raw, [/rate limit/i, /too many requests/i, /\b429\b/])) {
+    return {
+      title: "Instagram rate limited",
+      message: "Instagram is rate-limiting the worker. Wait a few minutes, then retry this job.",
+      tone: "warning",
+      canShowDetails: true,
+    };
+  }
+
+  if (
     hasAny(raw, [
       /insufficient[_\s-]?quota/i,
       /quota exceeded/i,
@@ -110,8 +132,8 @@ export function summarizeRemixJobError(errorMessage: string | null | undefined):
 
   return {
     title: "Render failed",
-    message: squashWhitespace(raw).slice(0, 220) || "The worker failed. Retry the job or inspect artifacts for details.",
+    message: squashWhitespace(raw).slice(0, 600) || "The worker failed. Retry the job or inspect artifacts for details.",
     tone: "danger",
-    canShowDetails: raw.length > 220 || /traceback|runtimeerror|stderr/i.test(raw),
+    canShowDetails: raw.length > 600 || /traceback|runtimeerror|stderr/i.test(raw),
   };
 }

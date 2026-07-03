@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -104,7 +105,19 @@ def _variant_index(value: int | None) -> int:
         return 0
 
 
-def select_variant_subtitle_template(base_template_id: str, variant_index: int | None, _seed: str = "") -> str:
+def _seed_cycle_index(seed: str, dimension: str, cycle_length: int) -> int:
+    """Deterministic per-dimension cycle index derived from the variant seed.
+
+    Each dimension gets an independent hash so variants do not repeat the same
+    full profile with the cycle period, and every cycle entry stays reachable.
+    """
+    if cycle_length <= 1:
+        return 0
+    digest = hashlib.sha256(f"{seed}:{dimension}".encode("utf-8")).hexdigest()
+    return int(digest[:8], 16) % cycle_length
+
+
+def select_variant_subtitle_template(base_template_id: str, variant_index: int | None, seed: str = "") -> str:
     base = str(base_template_id or "signal-yellow").strip() or "signal-yellow"
     index = _variant_index(variant_index)
     if index <= 0:
@@ -114,10 +127,10 @@ def select_variant_subtitle_template(base_template_id: str, variant_index: int |
     else:
         choices = [base if base in NON_KARAOKE_VARIANT_TEMPLATES else "signal-yellow"]
         choices.extend(item for item in NON_KARAOKE_VARIANT_TEMPLATES if item not in choices)
-    return choices[(index - 1) % len(choices)]
+    return choices[_seed_cycle_index(seed or f"variant:{index}", "subtitle_template", len(choices))]
 
 
-def select_variant_subtitle_position(base_position: str, variant_index: int | None, _seed: str = "") -> str:
+def select_variant_subtitle_position(base_position: str, variant_index: int | None, seed: str = "") -> str:
     base = str(base_position or "bottom").strip().lower() or "bottom"
     if base == "none":
         return "none"
@@ -128,7 +141,7 @@ def select_variant_subtitle_position(base_position: str, variant_index: int | No
         return base
     choices = [base]
     choices.extend(item for item in SUBTITLE_POSITION_CYCLE if item not in choices)
-    return choices[(index - 1) % len(choices)]
+    return choices[_seed_cycle_index(seed or f"variant:{index}", "subtitle_position", len(choices))]
 
 
 def build_variant_visual_profile(
@@ -143,7 +156,6 @@ def build_variant_visual_profile(
     index = _variant_index(variant_index)
     seed = f"{parent_job_id or job_id}:{index}"
     is_variant = index > 0
-    cycle = (index - 1) % len(CHARACTER_SCALE_CYCLE) if is_variant else 0
     if is_variant and subtitle_variant_already_selected:
         selected_subtitle_template_id = str(subtitle_template_id or "signal-yellow")
         selected_subtitle_position = str(subtitle_position or "bottom")
@@ -160,27 +172,28 @@ def build_variant_visual_profile(
         )
 
     return {
-        "version": 2,
+        "version": 3,
         "job_id": str(job_id),
         "parent_job_id": str(parent_job_id or ""),
         "variant_index": index if is_variant else None,
         "is_variant": is_variant,
         "seed": seed,
-        "cycle": cycle,
-        "character_layout": "swapped" if is_variant and cycle % 2 else "normal",
-        "character_scale": CHARACTER_SCALE_CYCLE[cycle] if is_variant else 0.78,
-        "stewie_scale": STEWIE_SCALE_CYCLE[cycle] if is_variant else 0.86,
-        "peter_scale": PETER_SCALE_CYCLE[cycle] if is_variant else 0.88,
+        "character_layout": "swapped" if is_variant and _seed_cycle_index(seed, "layout", 2) else "normal",
+        "character_scale": CHARACTER_SCALE_CYCLE[_seed_cycle_index(seed, "character_scale", len(CHARACTER_SCALE_CYCLE))] if is_variant else 0.78,
+        "stewie_scale": STEWIE_SCALE_CYCLE[_seed_cycle_index(seed, "stewie_scale", len(STEWIE_SCALE_CYCLE))] if is_variant else 0.86,
+        "peter_scale": PETER_SCALE_CYCLE[_seed_cycle_index(seed, "peter_scale", len(PETER_SCALE_CYCLE))] if is_variant else 0.88,
+        "peter_mirror": bool(_seed_cycle_index(seed, "peter_mirror", 2)) if is_variant else False,
+        "stewie_mirror": bool(_seed_cycle_index(seed, "stewie_mirror", 2)) if is_variant else False,
         "base_subtitle_template_id": str(subtitle_template_id or "signal-yellow"),
         "base_subtitle_position": str(subtitle_position or "bottom"),
         "subtitle_template_id": selected_subtitle_template_id,
         "subtitle_position": selected_subtitle_position,
         "hard_ad_mode": HARD_AD_VARIANT_MODES[(index - 1) % len(HARD_AD_VARIANT_MODES)] if is_variant else "original",
         "voice_variation": VOICE_VARIATION_CYCLE[(index - 1) % len(VOICE_VARIATION_CYCLE)] if is_variant else {"id": "natural", "semitones": 0.0},
-        "source_transform": SOURCE_TRANSFORM_CYCLE[cycle] if is_variant else SOURCE_TRANSFORM_CYCLE[0],
-        "background_grade": BACKGROUND_GRADE_CYCLE[cycle] if is_variant else BACKGROUND_GRADE_CYCLE[0],
-        "character_offset": CHARACTER_OFFSET_CYCLE[cycle] if is_variant else CHARACTER_OFFSET_CYCLE[0],
-        "character_motion": CHARACTER_MOTION_CYCLE[cycle] if is_variant else CHARACTER_MOTION_DEFAULT,
+        "source_transform": SOURCE_TRANSFORM_CYCLE[_seed_cycle_index(seed, "source_transform", len(SOURCE_TRANSFORM_CYCLE))] if is_variant else SOURCE_TRANSFORM_CYCLE[0],
+        "background_grade": BACKGROUND_GRADE_CYCLE[_seed_cycle_index(seed, "background_grade", len(BACKGROUND_GRADE_CYCLE))] if is_variant else BACKGROUND_GRADE_CYCLE[0],
+        "character_offset": CHARACTER_OFFSET_CYCLE[_seed_cycle_index(seed, "character_offset", len(CHARACTER_OFFSET_CYCLE))] if is_variant else CHARACTER_OFFSET_CYCLE[0],
+        "character_motion": CHARACTER_MOTION_CYCLE[_seed_cycle_index(seed, "character_motion", len(CHARACTER_MOTION_CYCLE))] if is_variant else CHARACTER_MOTION_DEFAULT,
     }
 
 

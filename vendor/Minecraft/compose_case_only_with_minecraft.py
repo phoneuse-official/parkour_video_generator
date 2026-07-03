@@ -17,13 +17,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from material_window_refiner import bbox_to_pixels, resolve_material_window
+from material_window_refiner import bbox_to_pixels, is_false_positive_window, resolve_material_window
 from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_action, merged_keep_action
 
 CHARACTER_SAFE_BOTTOM_RATIO = 0.68
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
 SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
 DEBUG_SAMPLE_LIMIT = 12
+RAW_KEEP_BACKGROUND_CHECK_INTERVAL_SEC = 0.5
+RAW_KEEP_BACKGROUND_CHECK_QUANT_PX = 32
+RAW_KEEP_PROTECTED_REASON_TAGS = ("text", "subtitle", "caption")
+BACKGROUND_CLIP_PAD_SEC = 0.25
 
 
 @dataclass
@@ -142,6 +146,21 @@ def ffprobe_json(path: str) -> dict:
         check=True,
     )
     return json.loads(result.stdout)
+
+
+def read_frame_time_sec(cap: cv2.VideoCapture, frame_index: int, fps: float, last_time_sec: float) -> float:
+    """Timestamp (seconds) of the frame about to be read; call before cap.read().
+
+    Uses CAP_PROP_POS_MSEC so VFR sources keep their real timestamps, stepping
+    from the last good timestamp when OpenCV reports 0 mid-stream or a
+    non-monotonic value.
+    """
+    pos_msec = float(cap.get(cv2.CAP_PROP_POS_MSEC) or 0.0)
+    time_sec = pos_msec / 1000.0
+    if (pos_msec <= 0.0 and frame_index > 0) or time_sec <= last_time_sec:
+        step = 1.0 / fps if fps > 0.0 else 0.0
+        return last_time_sec + step if last_time_sec >= 0.0 else frame_index * step
+    return time_sec
 
 
 def lerp(a: float, b: float, t: float) -> float:
@@ -762,6 +781,9 @@ def prepare_background_clip(source: str, duration: float, start: float, width: i
     fd, out_path = tempfile.mkstemp(suffix="_bg.mp4")
     os.close(fd)
     vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},fps={fps:.5f}"
+    # Pad past the requested duration so fps-filter rounding cannot starve the
+    # compose loop of background frames before the source video ends.
+    padded_duration = duration + (1.0 / fps if fps > 0.0 else 0.0) + BACKGROUND_CLIP_PAD_SEC
     subprocess.run(
         [
             "ffmpeg",
@@ -771,7 +793,7 @@ def prepare_background_clip(source: str, duration: float, start: float, width: i
             "-i",
             source,
             "-t",
-            f"{duration:.3f}",
+            f"{padded_duration:.3f}",
             "-vf",
             vf,
             "-an",
@@ -1960,6 +1982,76 @@ def composite_case_only(background: np.ndarray, case_frame: np.ndarray) -> np.nd
     return np.clip(blended, 0.0, 255.0).astype(np.uint8)
 
 
+def _plan_row_for_time(rows: list[dict[str, object]], t: float) -> dict[str, object] | None:
+    best_row: dict[str, object] | None = None
+    best_delta = float("inf")
+    for row in rows:
+        try:
+            delta = abs(float(row["time_sec"]) - t)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if delta < best_delta:
+            best_row = row
+            best_delta = delta
+    return best_row
+
+
+def _protected_text_panel_row(row: dict[str, object] | None) -> bool:
+    if not isinstance(row, dict):
+        return False
+    reason_text = " ".join(str(row.get(key) or "") for key in ("reason", "notes")).lower()
+    if not any(tag in reason_text for tag in RAW_KEEP_PROTECTED_REASON_TAGS):
+        return False
+    try:
+        confidence = float(row.get("confidence"))
+    except (TypeError, ValueError):
+        return False
+    # Plans carry confidence on either a 0-100 or 0-1 scale; both full-confidence
+    # forms protect text/subtitle/caption panels from the background drop guard.
+    return confidence >= 100.0 or 0.999 <= confidence <= 1.0
+
+
+def _raw_keep_rect_is_background(
+    original_frame: np.ndarray,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    rows: list[dict[str, object]],
+    t: float,
+    check_state: dict[str, object] | None,
+    debug_stats: dict[str, object] | None,
+) -> bool:
+    if _protected_text_panel_row(_plan_row_for_time(rows, t)):
+        return False
+    quant = RAW_KEEP_BACKGROUND_CHECK_QUANT_PX
+    rect_key = (x // quant, y // quant, w // quant, h // quant)
+    if check_state is not None:
+        checked_at = check_state.get("checked_at")
+        if (
+            check_state.get("rect_key") == rect_key
+            and isinstance(checked_at, float)
+            and 0.0 <= t - checked_at < RAW_KEEP_BACKGROUND_CHECK_INTERVAL_SEC
+        ):
+            return bool(check_state.get("is_background"))
+    is_background = bool(is_false_positive_window(original_frame, x, y, w, h))
+    if check_state is not None:
+        check_state["rect_key"] = rect_key
+        check_state["checked_at"] = float(t)
+        check_state["is_background"] = is_background
+    if is_background:
+        _debug_increment(debug_stats, "dropped_background_keep_rects")
+        _debug_append_sample(
+            debug_stats,
+            "dropped_background_keep_rect_samples",
+            {
+                "time_sec": round(float(t), 3),
+                "rect": {"x": int(x), "y": int(y), "w": int(w), "h": int(h)},
+            },
+        )
+    return is_background
+
+
 def composite_from_plan(
     background: np.ndarray,
     original_frame: np.ndarray,
@@ -1970,6 +2062,7 @@ def composite_from_plan(
     variation: VisualVariation | None = None,
     hold_state: dict[str, object] | None = None,
     max_hold_frames: int = 0,
+    raw_keep_check_state: dict[str, object] | None = None,
     debug_stats: dict[str, object] | None = None,
 ) -> tuple[np.ndarray, bool]:
     out = background.copy()
@@ -2002,6 +2095,10 @@ def composite_from_plan(
             x, y, w, h = bbox_to_pixels(bbox, original_frame.shape[1], original_frame.shape[0])
             if rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
                 rejection_reason = "blocking_raw_rect"
+            elif override is None and _raw_keep_rect_is_background(
+                original_frame, x, y, w, h, rows, t, raw_keep_check_state, debug_stats
+            ):
+                rejection_reason = "background_raw_rect"
             else:
                 accepted_rect = (x, y, w, h)
 
@@ -2070,10 +2167,17 @@ def main() -> int:
     case_stream = case_meta["streams"][0]
     width = int(case_stream["width"])
     height = int(case_stream["height"])
-    fps_text = case_stream["r_frame_rate"]
+    # Plan mode reads frames from the ORIGINAL video, so the timeline (fps and
+    # duration) must follow the original stream instead of the case-only file.
+    timeline_meta = original_meta if args.plan else case_meta
+    timeline_stream = next(
+        (stream for stream in timeline_meta["streams"] if stream.get("width") and stream.get("height")),
+        timeline_meta["streams"][0],
+    )
+    fps_text = timeline_stream["r_frame_rate"]
     fps_num, fps_den = fps_text.split("/")
-    fps = float(fps_num) / float(fps_den)
-    duration = float(case_meta["format"]["duration"])
+    fps = float(fps_num) / (float(fps_den) or 1.0)
+    duration = float(timeline_meta["format"]["duration"])
     bg_duration = float(bg_meta["format"]["duration"])
 
     if args.background_start_sec is not None:
@@ -2189,20 +2293,34 @@ def main() -> int:
     frame_index = 0
     accepted_plan_frames = 0
     hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
+    raw_keep_check_state: dict[str, object] = {}
     max_hold_frames = min(3, max(1, int(round(fps * 0.1))))
+    last_time_sec = -1.0
+    last_bg_frame: np.ndarray | None = None
     while True:
+        t = read_frame_time_sec(source_cap, frame_index, fps, last_time_sec)
         ok_source, source_frame = source_cap.read()
+        if not ok_source or source_frame is None:
+            break
+        last_time_sec = t
+
         ok_bg, bg_frame = bg_cap.read()
-        if not ok_source or source_frame is None or not ok_bg or bg_frame is None:
+        if ok_bg and bg_frame is not None:
+            bg_frame = grade_bgr(
+                bg_frame,
+                brightness=visual_variation.background_brightness,
+                contrast=visual_variation.background_contrast,
+                saturation=visual_variation.background_saturation,
+            )
+            last_bg_frame = bg_frame
+        elif last_bg_frame is not None:
+            # Hold the last background frame instead of truncating the output
+            # when the background clip runs out before the source does.
+            bg_frame = last_bg_frame
+            _debug_increment(compose_debug_stats, "held_background_frames")
+        else:
             break
 
-        bg_frame = grade_bgr(
-            bg_frame,
-            brightness=visual_variation.background_brightness,
-            contrast=visual_variation.background_contrast,
-            saturation=visual_variation.background_saturation,
-        )
-        t = frame_index / fps
         if plan_rows is not None:
             frame, accepted = composite_from_plan(
                 bg_frame,
@@ -2214,6 +2332,7 @@ def main() -> int:
                 variation=visual_variation,
                 hold_state=hold_state,
                 max_hold_frames=max_hold_frames,
+                raw_keep_check_state=raw_keep_check_state,
                 debug_stats=compose_debug_stats,
             )
             if accepted:
@@ -2278,6 +2397,9 @@ def main() -> int:
             "held_source_frame_samples": compose_debug_stats.get("held_source_frame_samples", []),
             "rejected_keep_frames": int(compose_debug_stats.get("rejected_keep_frames", 0) or 0),
             "dropped_keep_frame_samples": compose_debug_stats.get("dropped_keep_frame_samples", []),
+            "dropped_background_keep_rects": int(compose_debug_stats.get("dropped_background_keep_rects", 0) or 0),
+            "dropped_background_keep_rect_samples": compose_debug_stats.get("dropped_background_keep_rect_samples", []),
+            "held_background_frames": int(compose_debug_stats.get("held_background_frames", 0) or 0),
             "background_clip": bg_clip_saved_path,
             "negative_profile": args.negative_profile,
             "character_layout": character_layout,
