@@ -132,12 +132,22 @@ async function main(): Promise<number> {
   ]);
 
   console.log(`[${label}] analyzing original (${(originalProxy.proxyBytes / 1e6).toFixed(1)}MB proxy)...`);
-  const originalResult = await analyzeVideoWithTwelveLabs({
+  let originalResult = await analyzeVideoWithTwelveLabs({
     model: MODEL,
     videoBase64: originalProxy.base64,
     prompt: ORIGINAL_PROMPT,
     responseSchema: PANEL_SCHEMA,
   });
+  if (coercePanels(originalResult.data.panels).length === 0) {
+    console.log(`[${label}] original inventory came back empty — retrying once...`);
+    originalResult = await analyzeVideoWithTwelveLabs({
+      model: MODEL,
+      videoBase64: originalProxy.base64,
+      prompt: ORIGINAL_PROMPT,
+      responseSchema: PANEL_SCHEMA,
+      temperature: 0.5,
+    });
+  }
   console.log(`[${label}] analyzing remix (${(remixProxy.proxyBytes / 1e6).toFixed(1)}MB proxy)...`);
   let remixResult = await analyzeVideoWithTwelveLabs({
     model: MODEL,
@@ -164,6 +174,9 @@ async function main(): Promise<number> {
     });
     remixPanels = coercePanels(remixResult.data.panels);
     degenerate = remixPanels.length === 0;
+  }
+  if (originalPanels.length === 0) {
+    degenerate = true; // both-sides guard: no baseline, no MISSING verdicts
   }
   const defects = Array.isArray(remixResult.data.defects)
     ? (remixResult.data.defects as Record<string, unknown>[])
