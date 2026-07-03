@@ -1,6 +1,7 @@
 import "server-only";
 
-import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { planBridge } from "@/lib/bridgePlanner";
 import {
   DiscoveryLockError,
@@ -55,7 +56,7 @@ export function validateSocialTransformRequest(value: unknown): SocialTransformR
   if (body.intensity && body.intensity !== "normal" && body.intensity !== "aggressive") {
     throw new Error('`intensity` must be "normal" or "aggressive".');
   }
-  const company = getCompanyConfig(body.companyId);
+  const company = resolveCompanyConfig(body.companyId);
   if (!company) {
     throw new Error(companyIdErrorMessage());
   }
@@ -178,7 +179,7 @@ function fastCreateIdeaRewrite(request: SocialTransformRequest): ViralRewriteAcc
   if (request.source !== "discovery" || !isCreateIdeaPost(request.post)) {
     return null;
   }
-  const company = getCompanyConfig(request.companyId);
+  const company = resolveCompanyConfig(request.companyId);
   if (!company) {
     throw new Error(companyIdErrorMessage());
   }
@@ -289,7 +290,7 @@ export async function transformSocialPost(
   request: SocialTransformRequest,
   options: { appendHistoryOnAccepted?: boolean } = {},
 ): Promise<ViralRewriteResponse> {
-  const company = getCompanyConfig(request.companyId);
+  const company = resolveCompanyConfig(request.companyId);
   if (!company) {
     throw new Error(companyIdErrorMessage());
   }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { searchStudioBrollCandidates } from "@/lib/studioBroll";
 
 export const runtime = "nodejs";
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   const candidates = await searchStudioBrollCandidates({
     mode: body.mode as "proof" | "meme" | "hook_graphic" | "ai_image" | "ai_video",
     query: body.query,
-    companyId: getCompanyConfig(body.companyId)?.id,
+    companyId: resolveCompanyConfig(body.companyId)?.id,
     sourceUrl: typeof body.sourceUrl === "string" ? body.sourceUrl : undefined,
   });
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCompanyConfig } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { planStudioVisualSlotsDirected, searchStudioBrollCandidates } from "@/lib/studioBroll";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import type { StudioCandidateMode } from "@/components/studio/types";
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     }
 
     const sourceUrl = typeof body.sourceUrl === "string" ? body.sourceUrl : undefined;
-    const company = getCompanyConfig(body.companyId);
+    const company = resolveCompanyConfig(body.companyId);
     const hydrated = await Promise.all(
       slots.map(async (slot) => {
         const candidates = await searchStudioBrollCandidates({
