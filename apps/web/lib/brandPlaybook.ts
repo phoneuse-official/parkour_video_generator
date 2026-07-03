@@ -80,6 +80,19 @@ export type BrandPlaybook = {
     /** Regex body: segments with these words (or >= minSegmentFrames) get broll. */
     brollWorthyPattern: string;
     minSegmentFrames: number;
+    /** AI text-to-video b-roll (kling via the relay today; veo when a
+     * channel/key exists). Clips are cached by prompt hash, so fanout
+     * variants reuse them — cost scales per SCRIPT, not per variant. */
+    aiVideo?: {
+      enabled: boolean;
+      /** Max generated clips per video (each ≈2min generation, cached). */
+      maxPerVideo: number;
+      /** Slot names eligible for video; omit = all non-hook AI slots. */
+      slots?: string[];
+      durationSec?: 5 | 10;
+      provider?: "kling-relay" | "gemini-veo";
+      model?: string;
+    };
   };
 
   library: {
@@ -161,6 +174,20 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
       const value = beat[numField];
       if (!Number.isFinite(value) || (value as number) < minimum) {
         throw new Error(`${source}: beatBroll.${numField} must be a number >= ${minimum}`);
+      }
+    }
+    if (beat.aiVideo) {
+      if (typeof beat.aiVideo.enabled !== "boolean" || !Number.isFinite(beat.aiVideo.maxPerVideo) || beat.aiVideo.maxPerVideo < 0) {
+        throw new Error(`${source}: beatBroll.aiVideo needs enabled (boolean) and maxPerVideo (number >= 0)`);
+      }
+      const names = new Set(beat.slots.map((slot) => slot.name));
+      for (const slotName of beat.aiVideo.slots ?? []) {
+        if (!names.has(slotName)) {
+          throw new Error(`${source}: aiVideo.slots references unknown slot "${slotName}"`);
+        }
+      }
+      if (beat.aiVideo.durationSec !== undefined && beat.aiVideo.durationSec !== 5 && beat.aiVideo.durationSec !== 10) {
+        throw new Error(`${source}: aiVideo.durationSec must be 5 or 10`);
       }
     }
   }

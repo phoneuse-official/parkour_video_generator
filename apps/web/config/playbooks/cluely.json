@@ -79,7 +79,19 @@
         "librarySlot": "hook_graphic",
         "aiBrief": "Show a stressed professional on a live video call at a laptop, frozen before answering, with subtle blue assistant glow and tense call-room lighting."
       }
-    ]
+    ],
+    "aiVideo": {
+      "enabled": true,
+      "maxPerVideo": 3,
+      "durationSec": 5,
+      "slots": [
+        "sales_call",
+        "interview_call",
+        "meeting_call"
+      ],
+      "provider": "kling-relay",
+      "model": "kling-v2-master"
+    }
   },
   "library": {
     "manifestsBySlot": {

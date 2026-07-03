@@ -14,6 +14,7 @@ import {
   rotateNearTopCandidates,
 } from "@/lib/dapitalBrollLibrary";
 import { hookGraphicPrompt } from "@/lib/studioBroll";
+import { generateBrollVideo } from "@/lib/_node/videoGenClient";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -92,6 +93,58 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
     `Nearby context: ${context}`,
     slot.aiBrief ?? "Show a concrete, relevant scene for this line with premium lighting.",
   ].join("\n");
+}
+
+function videoPromptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: string): string {
+  return [
+    `Cinematic 16:9 b-roll video clip for a fast ${playbook.displayName} TikTok-style video. 5 seconds.`,
+    slot.aiBrief ?? "A concrete, relevant scene for this line with premium lighting.",
+    `The moment being illustrated: ${spokenText.slice(0, 200)}`,
+    "Smooth subtle camera movement, realistic motion, premium color grade.",
+    "No text, no captions, no logos, no watermarks, no readable UI, no cartoon characters.",
+  ].join(" ");
+}
+
+/** Cache key deliberately EXCLUDES the per-video seed: fanout variants of the
+ * same script reuse the clip, so generation cost scales per script. */
+async function generateAiVideoBroll(params: {
+  playbook: BrandPlaybook;
+  slot: PlaybookSlot;
+  spokenText: string;
+}): Promise<{ url: string; durationSec: number } | null> {
+  if (isTestRuntime()) {
+    return null;
+  }
+  const config = params.playbook.beatBroll?.aiVideo;
+  if (!config?.enabled) {
+    return null;
+  }
+  const prompt = videoPromptForSlot(params.playbook, params.slot, params.spokenText);
+  const durationSec = config.durationSec ?? 5;
+  const filename = `${params.playbook.companyId}-aivid-${hashValue(`${params.slot.name}:${prompt}`).slice(0, 16)}.mp4`;
+  const outputPath = path.join(GENERATED_BROLL_DIR, filename);
+  if (await validateLocalImageFile(outputPath).then((ok) => ok === true).catch(() => false)) {
+    return { url: generatedAssetUrl("broll", filename), durationSec };
+  }
+  try {
+    const bytes = await generateBrollVideo({
+      prompt,
+      durationSec,
+      provider: config.provider,
+      model: config.model,
+    });
+    if (bytes.length < 100_000) {
+      throw new Error(`suspiciously small video (${bytes.length}B)`);
+    }
+    await writeFile(outputPath, bytes);
+    if ((await validateLocalImageFile(outputPath)) !== true) {
+      return null;
+    }
+    return { url: generatedAssetUrl("broll", filename), durationSec };
+  } catch (error) {
+    console.warn(`[playbookBeatBroll:${params.playbook.companyId}] AI video generation failed:`, error instanceof Error ? error.message : error);
+    return null;
+  }
 }
 
 async function generateAiBroll(params: {
@@ -283,6 +336,7 @@ async function brollForSegment(params: {
   segment: FrameSegment;
   beat?: BeatTimelineBeat;
   usedGeneratedCount: number;
+  usedVideoCount: number;
   seed: string;
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
@@ -324,6 +378,34 @@ async function brollForSegment(params: {
 
   if (isProductSlot(slot)) {
     return brandReferenceBroll(playbook, params.segment, slot);
+  }
+
+  // AI VIDEO first for eligible scene slots — moving b-roll holds attention
+  // in ways a static image can't (operator: image quality was the cluely
+  // weak point). Hook slots keep the thumbnail-typography IMAGE format.
+  const videoConfig = beatConfig.aiVideo;
+  const videoEligible =
+    videoConfig?.enabled &&
+    params.usedVideoCount < videoConfig.maxPerVideo &&
+    slot.librarySlot !== "hook_graphic" &&
+    (videoConfig.slots ? videoConfig.slots.includes(slot.name) : true);
+  if (videoEligible) {
+    const video = await generateAiVideoBroll({ playbook, slot, spokenText: text });
+    if (video && !params.usedBrollUrls.has(video.url)) {
+      params.usedBrollUrls.add(video.url);
+      return {
+        url: video.url,
+        startFrame,
+        endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
+        source: "generated",
+        mediaType: "video",
+        sourceDurationSec: video.durationSec,
+        query: `${playbook.companyId}-aivideo | ${slot.name} | ${text.slice(0, 90)}`,
+        title: `AI video B-roll: ${playbook.displayName} ${slot.name.replace(/_/g, " ")}`,
+        anchorPhrase: null,
+        attributionSource: `aivideo_${playbook.companyId}`,
+      };
+    }
   }
 
   const shouldGenerate = params.usedGeneratedCount < beatConfig.maxGeneratedImages;
@@ -414,6 +496,7 @@ export async function applyPlaybookBrollToFrameProps(
 
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
+  let videoCount = 0;
   const usedBrollUrls = new Set<string>();
   // The reveal never lands on the opening segment: brand content in the
   // first second reads as an ad and kills the hook (operator feedback).
@@ -466,12 +549,17 @@ export async function applyPlaybookBrollToFrameProps(
       segment,
       beat,
       usedGeneratedCount: generatedCount,
+      usedVideoCount: videoCount,
       seed,
       usedBrollUrls,
       isPreReveal: isPreReveal(index),
     });
     if (brollRaw?.source === "generated") {
-      generatedCount += 1;
+      if (brollRaw.mediaType === "video") {
+        videoCount += 1;
+      } else {
+        generatedCount += 1;
+      }
     }
     const broll = brollRaw ? extendBrollToSegment(brollRaw, segment) : null;
     segments.push({ ...segment, broll, brolls: broll ? [broll] : [] });
