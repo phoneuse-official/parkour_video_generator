@@ -144,6 +144,28 @@ describe("gate prompt", () => {
     assert.match(prompt, /gameplay background is exempt/i);
     assert.match(prompt, /flag them as generic_visual or broll_mismatch for being memes/i);
   });
+
+  it("names every overlay panel so gameplay can't be misattributed to it", () => {
+    const props = sampleProps();
+    props.segments[1] = {
+      ...props.segments[1],
+      broll: {
+        url: "/generated/broll/x.mp4",
+        startFrame: 30,
+        endFrame: 120,
+        source: "manual",
+        mediaType: "video",
+        title: "official Cluely reveal ad (first mention)",
+        query: "q",
+        anchorPhrase: null,
+      } as never,
+    };
+    const prompt = buildGatePrompt({ companyId: "cluely", props });
+    assert.match(prompt, /OVERLAY PANEL SCHEDULE/);
+    assert.match(prompt, /\[4\.0-7\.0s\] official Cluely reveal ad/);
+    assert.match(prompt, /NEVER describe gameplay as 'the/);
+    assert.match(prompt, /operator-approved brand evidence/);
+  });
 });
 
 describe("gate report coercion", () => {
@@ -185,6 +207,24 @@ describe("gate report coercion", () => {
     assert.equal(report.decision, "repair");
     assert.equal(report.issues[0].lineNumber, 1);
     assert.equal(report.checks?.scriptMatchesVisuals, false);
+  });
+
+  it("drops issues whose evidence describes gameplay content (background misattribution)", () => {
+    const report = coerceGateReport(
+      {
+        publish_score: 45,
+        decision: "fail",
+        issues: [
+          { start_sec: 25, end_sec: 28, type: "broll_mismatch", severity: "high", evidence: "the overlay shows a yellow car drifting, unrelated to the claim" },
+          { start_sec: 30, end_sec: 33, type: "broll_mismatch", severity: "high", evidence: "overlay shows a snowboarder falling with no coaching visual" },
+          { start_sec: 39, end_sec: 42, type: "broll_mismatch", severity: "high", evidence: "overlay shows a tennis ball rolling" },
+          { start_sec: 4, end_sec: 6, type: "broll_mismatch", severity: "high", evidence: "Narration mentions rankings, visual shows a generic chart." },
+        ],
+      },
+      windows,
+    );
+    assert.equal(report.issues.length, 1);
+    assert.match(report.issues[0].evidence, /generic chart/);
   });
 
   it("degrades unknown enums and bad numbers conservatively", () => {

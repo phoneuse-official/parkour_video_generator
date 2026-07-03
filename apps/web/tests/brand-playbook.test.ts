@@ -126,12 +126,14 @@ describe("brand playbooks", () => {
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml",
         "manifests/cluely-official-assets-v03.yaml",
+        "manifests/cluely-official-assets-v04.yaml",
       ],
       reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
       product_bridge: [
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml",
         "manifests/cluely-official-assets-v03.yaml",
+        "manifests/cluely-official-assets-v04.yaml",
       ],
       cta_card: [
         "manifests/cluely-official-assets-v01.yaml",

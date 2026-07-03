@@ -212,6 +212,26 @@ export function buildGatePrompt(params: {
       })
       .join("\n");
   let scriptLines = buildScriptLines(96, 60);
+  // The overlay-panel schedule: what each panel ACTUALLY is, so the model
+  // never attributes the gameplay background (cars, snow sports, balls,
+  // parkour) to "the overlay". Four rounds of prompt-only exemptions failed
+  // because Pegasus described background content as panels — naming the true
+  // panel content is the only reliable anchor.
+  const buildPanelLines = (perTitleChars: number): string => {
+    const fpsLocal = props.fps ?? DEFAULT_FPS;
+    const lines: string[] = [];
+    let cursorFrames = 0;
+    for (const segment of props.segments) {
+      for (const broll of segment.brolls ?? (segment.broll ? [segment.broll] : [])) {
+        const startSec = (cursorFrames + broll.startFrame) / fpsLocal;
+        const endSec = (cursorFrames + broll.endFrame) / fpsLocal;
+        const title = (broll.title ?? broll.query ?? "panel").slice(0, perTitleChars);
+        lines.push(`[${startSec.toFixed(1)}-${endSec.toFixed(1)}s] ${title}`);
+      }
+      cursorFrames += segment.durationInFrames;
+    }
+    return lines.slice(0, 24).join("\n");
+  };
   const allBeats = props.beatTimeline?.beats ?? [];
   const beatLines = allBeats
     .filter((beat) => beat.function === "proof" || beat.function === "claim")
@@ -223,7 +243,7 @@ export function buildGatePrompt(params: {
     )
     .join("\n");
 
-  const assemble = (script: string, beats: string): string => [
+  const assemble = (script: string, beats: string, panels: string): string => [
     `You are a strict short-form video QA reviewer for the brand "${params.companyId}".`,
     `You are watching the final rendered vertical video (~${Math.round(totalSec)}s) that is about to be published.`,
     "",
@@ -242,6 +262,24 @@ export function buildGatePrompt(params: {
           "",
           "The planned beat timeline (function tags and evidence expectations per window):",
           beats,
+        ]
+      : []),
+    ...(panels
+      ? [
+          "",
+          "OVERLAY PANEL SCHEDULE — the complete list of b-roll panels in this video and",
+          "their TRUE content. Panels are smaller rectangles composited over the gameplay:",
+          panels,
+          "At any moment not covered above — and everywhere outside the panel rectangle at",
+          "all times — what you see is the exempt gameplay background (video-game footage:",
+          "driving, snow sports, balls, parkour courses). NEVER describe gameplay as 'the",
+          "overlay' or 'the panel'. If what dominates the frame doesn't match the listed",
+          "panel, you are looking at the background; judge only the listed panel content.",
+          "Panels titled 'official ...' or 'library: <brand>_official_*' are the brand's",
+          "own campaign clips — operator-approved brand evidence. The brand's ad style is",
+          "scenario comedy (dates, meetings, skits = 'works in any scenario'), so an",
+          "official clip on a claim window counts as valid support; only flag it when it",
+          "directly contradicts the narration or shows a different product.",
         ]
       : []),
     "",
@@ -268,21 +306,26 @@ export function buildGatePrompt(params: {
   ].join("\n");
 
   // Guaranteed fit: measure the assembled prompt and shrink in stages until
-  // it is safely under Pegasus's 2000-token hard limit.
+  // it is safely under Pegasus's 2000-token hard limit. The panel schedule
+  // survives until the last stages — it is the anchor that stops background
+  // misattribution, worth more than beat tags under pressure.
   let beats = beatLines;
-  let prompt = assemble(scriptLines, beats);
+  let panels = buildPanelLines(56);
+  let prompt = assemble(scriptLines, beats, panels);
   const shrinkStages: Array<() => void> = [
     () => { scriptLines = buildScriptLines(64, 60); },
     () => { beats = ""; },
     () => { scriptLines = buildScriptLines(40, 60); },
+    () => { panels = buildPanelLines(32); },
     () => { scriptLines = buildScriptLines(28, 48); },
     () => { scriptLines = buildScriptLines(20, 36); },
+    () => { panels = ""; },
     () => { scriptLines = buildScriptLines(14, 24); },
   ];
   for (const shrink of shrinkStages) {
     if (estimateTokens(prompt) <= PROMPT_TOKEN_LIMIT) break;
     shrink();
-    prompt = assemble(scriptLines, beats);
+    prompt = assemble(scriptLines, beats, panels);
   }
   return prompt;
 }
@@ -388,6 +431,15 @@ function clampScore(value: unknown): number {
  * back to conservative defaults instead of throwing so a slightly-off model
  * response degrades to manual review rather than a crashed gate.
  */
+/** Unmistakable descriptions of the gameplay retention background (the
+ * b-roll library contains no game footage, so these can only be the exempt
+ * background). Pegasus keeps attributing background content to "the overlay"
+ * in words that dodge the /background/i type filter — e.g. "overlay shows a
+ * snowboarder falling" over a Steep background, "yellow car drifting" over
+ * GTA, "tennis ball rolling" over Rocket League. */
+const GAMEPLAY_EVIDENCE_PATTERN =
+  /\b(gameplay|video ?game|in-game|game (character|environment|footage|ball)|minecraft|parkour|obstacle course|fortnite|roblox|subway surf|snowboard\w*|skii?(er|ing)|bik(er|e|ing) (in|through|on) (the )?snow|(car|vehicle) (drift|crash|stunt|jump)\w*|(drifting|crashing) (car|vehicle)|ball rolling|rolling ball)\b/i;
+
 export function coerceGateReport(
   raw: Record<string, unknown>,
   windows: SegmentWindow[],
@@ -401,8 +453,20 @@ export function coerceGateReport(
     .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
     // Operator hard rule: the gameplay retention background is never a
     // defect. Drop any background-typed issue no matter how it arrives
-    // (old sidecars, schema drift, model improvisation via "other").
+    // (old sidecars, schema drift, model improvisation via "other"), and
+    // any issue whose evidence unmistakably describes gameplay content —
+    // the panels never contain game footage, so that is the background
+    // being misattributed to "the overlay" (4th recurrence of this leak).
     .filter((item) => !/background/i.test(String(item.type ?? "")))
+    .filter((item) => {
+      if (!GAMEPLAY_EVIDENCE_PATTERN.test(String(item.evidence ?? ""))) {
+        return true;
+      }
+      console.warn(
+        `[twelveLabsFinalGate] dropped background-misattribution issue: ${String(item.evidence ?? "").slice(0, 120)}`,
+      );
+      return false;
+    })
     .map((item) => {
       const startSec = Math.max(0, Number.parseFloat(String(item.start_sec ?? 0)) || 0);
       const endSec = Math.max(startSec, Number.parseFloat(String(item.end_sec ?? startSec)) || startSec);
