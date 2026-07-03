@@ -108,6 +108,10 @@ async function main(): Promise<number> {
   }
 
   async function indexFor(brand: BrollLibraryBrand): Promise<string | null> {
+    const overflow = map.overflowIndexes?.[brand] ?? [];
+    if (overflow.length > 0) {
+      return overflow[overflow.length - 1]; // Uploads target the newest index.
+    }
     const existing = map.indexes?.[brand];
     if (existing) {
       return existing;
@@ -120,6 +124,22 @@ async function main(): Promise<number> {
     map.indexes = { ...(map.indexes ?? {}), [brand]: created };
     await writeBrollIndexMap(map);
     return created;
+  }
+
+  /** The plan caps each index at ~100 videos; when the newest brand index is
+   * full, spill over into parkourforge-broll-<brand>-<n>. */
+  async function createOverflowIndex(brand: BrollLibraryBrand): Promise<string> {
+    const overflow = map.overflowIndexes?.[brand] ?? [];
+    const suffix = overflow.length + 2;
+    const created = await createTwelveLabsIndex({ indexName: `parkourforge-broll-${brand}-${suffix}` });
+    console.log(`Created overflow Marengo index for ${brand}: ${created} (#${suffix})`);
+    map.overflowIndexes = { ...(map.overflowIndexes ?? {}), [brand]: [...overflow, created] };
+    await writeBrollIndexMap(map);
+    return created;
+  }
+
+  function isCapacityError(error: unknown): boolean {
+    return /index_capacity_exceeded/i.test(error instanceof Error ? error.message : String(error));
   }
   const indexedPaths = new Map(map.videos.map((entry) => [entry.absolutePath, entry]));
 
@@ -191,14 +211,28 @@ async function main(): Promise<number> {
         console.error(`  ${item.clip.clipId}: no index for brand ${brand}`);
         continue;
       }
-      const task = await createVideoIndexingTask({
-        indexId: brandIndexId,
-        filePath: item.clip.absolutePath,
-        userMetadata: {
-          clipId: item.clip.clipId,
-          slotTypes: item.clip.slotTypes.join(","),
-        },
-      });
+      const metadata = {
+        clipId: item.clip.clipId,
+        slotTypes: item.clip.slotTypes.join(","),
+      };
+      let task;
+      try {
+        task = await createVideoIndexingTask({
+          indexId: brandIndexId,
+          filePath: item.clip.absolutePath,
+          userMetadata: metadata,
+        });
+      } catch (error) {
+        if (!isCapacityError(error)) {
+          throw error;
+        }
+        const overflowIndexId = await createOverflowIndex(brand);
+        task = await createVideoIndexingTask({
+          indexId: overflowIndexId,
+          filePath: item.clip.absolutePath,
+          userMetadata: metadata,
+        });
+      }
       const startedAt = Date.now();
       let videoId = task.videoId;
       let status = "pending";

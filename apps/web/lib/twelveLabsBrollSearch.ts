@@ -32,6 +32,10 @@ export type BrollIndexMap = {
    * Twelve Labs plan caps each index at ~100 videos). */
   indexId?: string;
   indexes?: Partial<Record<BrollLibraryBrand, string>>;
+  /** Spillover indexes created when a brand's primary index hits the
+   * ~100-video plan cap. Uploads target the last one; search fans out
+   * across primary + overflow. */
+  overflowIndexes?: Partial<Record<BrollLibraryBrand, string[]>>;
   videos: BrollIndexMapEntry[];
 };
 
@@ -45,6 +49,13 @@ export function indexIdForBrand(map: BrollIndexMap, brand: BrollLibraryBrand): s
   }
   // Legacy maps predate per-brand indexes and were dapital-only.
   return brand === "dapital" ? map.indexId ?? null : null;
+}
+
+/** Primary + overflow index ids for a brand, in creation order. */
+export function indexIdsForBrand(map: BrollIndexMap, brand: BrollLibraryBrand): string[] {
+  const primary = indexIdForBrand(map, brand);
+  const overflow = map.overflowIndexes?.[brand] ?? [];
+  return [...(primary ? [primary] : []), ...overflow];
 }
 
 export function brollIndexMapPath(): string {
@@ -160,20 +171,34 @@ export async function searchBrollLibrary(params: {
     return [];
   }
   const brand = params.brand ?? "dapital";
-  const indexId = brand === "dapital"
-    ? process.env.TWELVELABS_BROLL_INDEX_ID?.trim() || indexIdForBrand(map, brand)
-    : indexIdForBrand(map, brand);
-  if (!indexId) {
+  const envOverride = brand === "dapital" ? process.env.TWELVELABS_BROLL_INDEX_ID?.trim() : undefined;
+  const indexIds = indexIdsForBrand(map, brand);
+  if (envOverride && !indexIds.includes(envOverride)) {
+    indexIds.unshift(envOverride);
+  }
+  if (indexIds.length === 0) {
     return [];
   }
   try {
     const searchImpl = search ?? searchTwelveLabsIndex;
-    const hits = await searchImpl({
-      indexId,
-      queryText: query,
-      pageLimit: Math.max(1, Math.min(50, (params.limit ?? 8) * 2)),
-    });
-    return joinHitsToLibrary(hits, map)
+    const pageLimit = Math.max(1, Math.min(50, (params.limit ?? 8) * 2));
+    const perIndex = await Promise.all(
+      indexIds.map((indexId) =>
+        searchImpl({ indexId, queryText: query, pageLimit }).catch(() => [] as TwelveLabsSearchHit[]),
+      ),
+    );
+    // Interleave by per-index rank so a rank-0 hit from an overflow index is
+    // not buried behind every hit of the primary index.
+    const merged: TwelveLabsSearchHit[] = [];
+    const longest = Math.max(...perIndex.map((hits) => hits.length));
+    for (let rank = 0; rank < longest; rank += 1) {
+      for (const hits of perIndex) {
+        if (hits[rank]) {
+          merged.push(hits[rank]);
+        }
+      }
+    }
+    return joinHitsToLibrary(merged, map)
       .filter((hit) => brandForClipId(hit.clipId) === brand)
       .slice(0, params.limit ?? 8);
   } catch (error) {
