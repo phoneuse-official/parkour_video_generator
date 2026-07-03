@@ -2013,10 +2013,50 @@ def apply_dense_audit_repairs_to_plan(
             return rect
         return {**rect, "x": round(x0, 4), "y": round(y0, 4), "w": round(x1 - x0, 4), "h": round(y1 - y0, 4)}
 
+    def rect_iou(a: dict, b: dict) -> float:
+        try:
+            ax0, ay0 = float(a["x"]), float(a["y"])
+            ax1, ay1 = ax0 + float(a["w"]), ay0 + float(a["h"])
+            bx0, by0 = float(b["x"]), float(b["y"])
+            bx1, by1 = bx0 + float(b["w"]), by0 + float(b["h"])
+        except (KeyError, TypeError, ValueError):
+            return 0.0
+        ix = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+        iy = max(0.0, min(ay1, by1) - max(ay0, by0))
+        inter = ix * iy
+        union = (ax1 - ax0) * (ay1 - ay0) + (bx1 - bx0) * (by1 - by0) - inter
+        return inter / union if union > 0 else 0.0
+
+    def expansion_allowed(current: dict, suggested: dict) -> bool:
+        """A suggested rect refines THE SAME panel only when it mostly
+        overlaps the current rect and moves each edge modestly. Audit spans
+        overlap adjacent rows in time, so a wide video-panel suggestion was
+        smearing onto a neighboring tight logo-card row — union of two
+        different panels exploded the card to near-full width (shipped)."""
+        if rect_iou(current, suggested) < 0.5:
+            return False
+        try:
+            cx0, cy0 = float(current["x"]), float(current["y"])
+            cx1, cy1 = cx0 + float(current["w"]), cy0 + float(current["h"])
+            sx0, sy0 = float(suggested["x"]), float(suggested["y"])
+            sx1, sy1 = sx0 + float(suggested["w"]), sy0 + float(suggested["h"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        max_edge_growth = max(cx0 - sx0, cy0 - sy0, sx1 - cx1, sy1 - cy1)
+        return max_edge_growth <= 0.10
+
     def apply_expansions(row_start: float, row_end: float, frame: dict) -> bool:
         expanded = False
         for span_start, span_end, rect in expand_repairs:
             if not overlaps(row_start, row_end, span_start, span_end):
+                continue
+            current = None
+            regions = frame.get("regions_norm")
+            if isinstance(regions, list) and regions and isinstance(regions[0], dict):
+                current = regions[0]
+            elif isinstance(frame.get("bbox_norm"), dict):
+                current = frame["bbox_norm"]
+            if current is None or not expansion_allowed(current, rect):
                 continue
             regions = frame.get("regions_norm")
             if isinstance(regions, list) and regions and isinstance(regions[0], dict):

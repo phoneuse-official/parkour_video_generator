@@ -122,3 +122,40 @@ class PlanAuditRepairTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpansionGuardTests(PlanAuditRepairTests):
+    def test_cross_panel_suggestion_rejected(self):
+        # Tight logo card must not union with a full-width video-panel rect.
+        rect = {"shape": "rect", "x": 0.208, "y": 0.05, "w": 0.584, "h": 0.33}
+        plan = frames_plan([keep_row(3.0, rect=rect), keep_row(4.0)])
+        issues = [{
+            "type": "overtrimmed",
+            "safe_to_apply": True,
+            "material_present": True,
+            "start": 3.5,
+            "end": 3.9,
+            "suggested_regions_keyframes": [
+                {"t": 3.5, "regions_norm": [{"x": 0.05, "y": 0.10, "w": 0.90, "h": 0.27}]},
+            ],
+        }]
+        changed, updated = self.run_repair(plan, issues)
+        first = (updated if changed else plan)["frames"][0]
+        self.assertAlmostEqual(first["regions_norm"][0]["w"], 0.584)
+
+    def test_modest_same_panel_refinement_accepted(self):
+        rect = {"shape": "rect", "x": 0.30, "y": 0.10, "w": 0.40, "h": 0.30}
+        plan = frames_plan([keep_row(4.0, rect=rect), keep_row(5.0)])
+        issues = [{
+            "type": "overtrimmed",
+            "safe_to_apply": True,
+            "material_present": True,
+            "start": 4.2,
+            "end": 4.4,
+            "suggested_regions_keyframes": [
+                {"t": 4.2, "regions_norm": [{"x": 0.26, "y": 0.08, "w": 0.47, "h": 0.34}]},
+            ],
+        }]
+        changed, updated = self.run_repair(plan, issues)
+        self.assertEqual(changed, 1)
+        self.assertAlmostEqual(updated["frames"][0]["regions_norm"][0]["x"], 0.26)
