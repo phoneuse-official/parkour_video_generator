@@ -135,14 +135,20 @@ export function Sidebar() {
       {/* User */}
       {user && (
         <div className={cn("hidden px-2 pb-3 md:block", sidebarCollapsed && "px-1.5")}>
-          <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-muted/50 transition-colors cursor-pointer">
-            <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-500 to-sky-500 flex items-center justify-center flex-shrink-0 text-[10px] font-bold text-white">
+          <div
+            className={cn(
+              "flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50 cursor-pointer",
+              sidebarCollapsed && "justify-center px-0",
+            )}
+            title={sidebarCollapsed ? `${user.name} · ${user.tier}` : undefined}
+          >
+            <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-sky-500 flex items-center justify-center text-[10px] font-bold text-white">
               {user.name?.[0] || "U"}
             </div>
             {!sidebarCollapsed && (
-              <div className="hidden flex-1 min-w-0 md:block">
-                <div className="text-[12px] font-medium truncate">{user.name}</div>
-                <div className="text-[10px] text-muted-foreground truncate">{user.tier}</div>
+              <div className="hidden min-w-0 flex-1 overflow-hidden md:block">
+                <div className="truncate text-[12px] font-medium leading-tight">{user.name}</div>
+                <div className="truncate text-[10px] leading-tight text-muted-foreground">{user.tier}</div>
               </div>
             )}
           </div>

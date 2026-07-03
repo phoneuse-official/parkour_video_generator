@@ -643,6 +643,42 @@ function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
   );
 }
 
+type CharacterPreviewImageProps = {
+  character: Character;
+};
+
+function CharacterPreviewImage({ character }: CharacterPreviewImageProps) {
+  const [settled, setSettled] = useState(false);
+  const showSkeleton = Boolean(character.previewUrl) && !settled;
+
+  return (
+    <div
+      className={cn(
+        "relative flex h-28 w-full items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/60",
+        showSkeleton && "animate-pulse bg-muted",
+      )}
+    >
+      {character.previewUrl ? (
+        <Image
+          src={character.previewUrl}
+          alt=""
+          aria-hidden="true"
+          fill
+          sizes="(min-width: 640px) 12rem, 50vw"
+          unoptimized
+          onLoad={() => setSettled(true)}
+          onError={() => setSettled(true)}
+          className={cn(
+            "object-contain transition-opacity duration-300",
+            settled ? "opacity-100" : "opacity-0",
+          )}
+          style={characterPreviewStyle(character)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 type CharacterChoiceGroupProps = {
   title: string;
   characters: Character[];
@@ -688,20 +724,7 @@ function CharacterChoiceGroup({ title, characters, selectedId, onSelect }: Chara
               >
                 <Check className="h-3 w-3" />
               </span>
-              <div className="relative flex h-28 w-full items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/60">
-                {character.previewUrl ? (
-                  <Image
-                    src={character.previewUrl}
-                    alt=""
-                    aria-hidden="true"
-                    fill
-                    sizes="(min-width: 640px) 12rem, 50vw"
-                    unoptimized
-                    className="object-contain"
-                    style={characterPreviewStyle(character)}
-                  />
-                ) : null}
-              </div>
+              <CharacterPreviewImage character={character} />
               <div className="mt-2 min-w-0">
                 <div className="truncate font-medium leading-5">{character.label}</div>
                 <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">
@@ -1924,41 +1947,43 @@ export function RemixVideoPanel() {
             </div>
 
             <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-              <h2 className="text-base font-semibold">{t("3. Output settings")}</h2>
+              <h2 className="text-base font-semibold">{t("2. Output settings")}</h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-                <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {t("Subtitle template")}
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={subtitleTemplateId}
-                    onChange={(event) => setSubtitleTemplateId(event.target.value)}
-                  >
-                    {subtitleTemplates.map((template) => (
-                      <option key={template.id} value={template.id}>
-                        {template.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <div className="grid gap-4 sm:col-span-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:col-span-1 xl:grid-cols-1 2xl:col-span-2 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                  <div className="min-w-0">
+                    <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("Subtitle template")}
+                    </label>
+                    <select
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                      value={subtitleTemplateId}
+                      onChange={(event) => setSubtitleTemplateId(event.target.value)}
+                    >
+                      {subtitleTemplates.map((template) => (
+                        <option key={template.id} value={template.id}>
+                          {template.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {t("Subtitle placement")}
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={subtitlePosition}
-                    onChange={(event) =>
-                      setSubtitlePosition(event.target.value as Job["subtitlePosition"])
-                    }
-                  >
-                    <option value="safe">{t("Character-safe middle subtitles")}</option>
-                    <option value="bottom">{t("Character-safe bottom subtitles")}</option>
-                    <option value="center">{t("Upper center subtitles")}</option>
-                    <option value="none">{t("No subtitles")}</option>
-                  </select>
+                  <div className="min-w-0">
+                    <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                      {t("Subtitle placement")}
+                    </label>
+                    <select
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                      value={subtitlePosition}
+                      onChange={(event) =>
+                        setSubtitlePosition(event.target.value as Job["subtitlePosition"])
+                      }
+                    >
+                      <option value="safe">{t("Character-safe middle subtitles")}</option>
+                      <option value="bottom">{t("Character-safe bottom subtitles")}</option>
+                      <option value="center">{t("Upper center subtitles")}</option>
+                      <option value="none">{t("No subtitles")}</option>
+                    </select>
+                  </div>
                 </div>
 
                 <div>
@@ -2057,22 +2082,22 @@ export function RemixVideoPanel() {
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                     {t("Variant mix")}
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 items-stretch gap-2">
                     {[
                       ["balanced", "Balanced"],
-                      ["same-settings", "Same source settings"],
+                      ["same-settings", "Same settings"],
                     ].map(([id, label]) => (
                       <button
                         key={id}
                         type="button"
                         onClick={() => setVariationStrategy(id as "balanced" | "same-settings")}
-                        className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                        className={`inline-flex min-h-[2.5rem] items-center justify-center rounded-lg border px-3 py-2 text-center text-sm font-semibold leading-tight ${
                           variationStrategy === id
                             ? "border-blue-500 bg-blue-600 text-white"
                             : "border-border hover:bg-muted"
                         }`}
                       >
-                        {t(label)}
+                        <span className="line-clamp-2">{t(label)}</span>
                       </button>
                     ))}
                   </div>
@@ -2096,24 +2121,31 @@ export function RemixVideoPanel() {
                       <span className="block text-sm font-semibold">{t("No Ad")}</span>
                       <span className="mt-1 block text-xs text-muted-foreground">{t("Keep the remix variant only")}</span>
                     </button>
-                    {enabledHardAds.map((ad) => (
-                      <button
-                        key={ad.id}
-                        type="button"
-                        onClick={() => setHardAdId(ad.id)}
-                        className={cn(
-                          "rounded-lg border px-3 py-3 text-left transition",
-                          hardAdId === ad.id
-                            ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                            : "border-border hover:bg-muted",
-                        )}
-                      >
-                        <span className="block truncate text-sm font-semibold">{ad.label}</span>
-                        <span className="mt-1 block truncate text-xs text-muted-foreground">
-                          {[ad.brand, ad.variant, `${(ad.durationSec || 0).toFixed(1)}s`].filter(Boolean).join(" · ")}
-                        </span>
-                      </button>
-                    ))}
+                    {enabledHardAds.map((ad) => {
+                      const adDetail = [ad.brand, ad.variant, `${(ad.durationSec || 0).toFixed(1)}s`]
+                        .filter(Boolean)
+                        .join(" · ");
+                      return (
+                        <button
+                          key={ad.id}
+                          type="button"
+                          onClick={() => setHardAdId(ad.id)}
+                          className={cn(
+                            "rounded-lg border px-3 py-3 text-left transition",
+                            hardAdId === ad.id
+                              ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                              : "border-border hover:bg-muted",
+                          )}
+                        >
+                          <span className="block truncate text-sm font-semibold" title={ad.label}>
+                            {ad.label}
+                          </span>
+                          <span className="mt-1 line-clamp-2 text-xs text-muted-foreground" title={adDetail}>
+                            {adDetail}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                   {enabledHardAds.length === 0 && (
                     <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
@@ -2223,7 +2255,7 @@ export function RemixVideoPanel() {
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="text-base font-semibold">{t("2. Choose characters")}</h2>
+                <h2 className="text-base font-semibold">{t("3. Choose characters")}</h2>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">
                   {t("Select one left track and one Peter appearance for this remix batch.")}
                 </p>

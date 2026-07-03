@@ -4,6 +4,10 @@ const basePath = process.env.NEXT_BASE_PATH || "";
 
 const nextConfig: NextConfig = {
   basePath: basePath || undefined,
+  // Keep the dev-tools indicator off the sidebar footer (avatar + Creator label).
+  devIndicators: {
+    position: "bottom-right",
+  },
   outputFileTracingRoot: __dirname,
   serverExternalPackages: [
     "@remotion/bundler",

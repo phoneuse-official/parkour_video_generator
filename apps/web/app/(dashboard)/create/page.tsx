@@ -56,7 +56,11 @@ export default function CreatePage() {
               <div className="max-w-3xl">
                 <h1 className="text-xl font-semibold">{t("Create")}</h1>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {t("Collect the source first. Studio handles script variants, previews, and MP4 export.")}
+                  {activeTab === "remix"
+                    ? t("Turn source videos into remixed variants with new backgrounds, characters, and subtitles.")
+                    : activeTab === "exclusive"
+                      ? t("Batch production lanes for exclusive clients, driven by brand playbooks.")
+                      : t("Collect the source first. Studio handles script variants, previews, and MP4 export.")}
                 </p>
               </div>
             </div>

@@ -31,6 +31,10 @@ export const ZH_DICT: Record<string, string> = {
   // --- Create page header and tabs ---
   "Collect the source first. Studio handles script variants, previews, and MP4 export.":
     "先收集源素材。Studio 会处理脚本变体、预览和 MP4 导出。",
+  "Turn source videos into remixed variants with new backgrounds, characters, and subtitles.":
+    "把源视频变成带全新背景、角色和字幕的 remix 变体。",
+  "Batch production lanes for exclusive clients, driven by brand playbooks.":
+    "由品牌 playbook 驱动的专属客户批量生产通道。",
   "Video generation mode": "视频生成模式",
   Remix: "Remix",
   "Script or URL": "脚本或 URL",
@@ -78,8 +82,8 @@ export const ZH_DICT: Record<string, string> = {
   "Uploading...": "上传中...",
   "Add a URL or upload a short MP4.": "添加 URL 或上传一段短 MP4。",
 
-  // --- Remix panel: section 2 (characters) ---
-  "2. Choose characters": "2. 选择角色",
+  // --- Remix panel: section 3 (characters) ---
+  "3. Choose characters": "3. 选择角色",
   "Select one left track and one Peter appearance for this remix batch.":
     "为本批 remix 选择一个左侧角色和一个 Peter 形象。",
   "1 source selected": "已选 1 个源视频",
@@ -89,8 +93,8 @@ export const ZH_DICT: Record<string, string> = {
   "1 option": "1 个选项",
   "{n} options": "{n} 个选项",
 
-  // --- Remix panel: section 3 (output settings) ---
-  "3. Output settings": "3. 输出设置",
+  // --- Remix panel: section 2 (output settings) ---
+  "2. Output settings": "2. 输出设置",
   "Subtitle template": "字幕模板",
   "Subtitle placement": "字幕位置",
   "Character-safe middle subtitles": "避开角色的中部字幕",
@@ -113,7 +117,7 @@ export const ZH_DICT: Record<string, string> = {
   "Product name plus a summary or URL are required.": "需要产品名称，外加摘要或 URL。",
   "Variant mix": "变体组合",
   Balanced: "均衡",
-  "Same source settings": "沿用源视频设置",
+  "Same settings": "沿用相同设置",
   "Tail Hard Ad": "片尾 Hard Ad",
   "No Ad": "无广告",
   "Keep the remix variant only": "仅保留 remix 变体",
