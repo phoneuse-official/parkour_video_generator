@@ -224,7 +224,15 @@ def prune_template_regions(regions: list[dict[str, object]]) -> list[dict[str, o
         y = float(region["y"])
         w = float(region["w"])
         h = float(region["h"])
-        if y >= 0.52 and w <= 0.46 and h <= 0.32:
+        x = float(region.get("x") or 0.0)
+        # Template overlays live bottom-center/right (character PNG, subtitle
+        # chips) or hug the bottom band. A blanket lower-half prune deleted
+        # legit small source panels (confirmed: a bottom-LEFT logo card the
+        # planner correctly boxed) — restrict to the template zones.
+        center_x = x + w / 2.0
+        touches_bottom_band = y + h >= 0.85
+        in_template_zone = center_x >= 0.45 or touches_bottom_band
+        if y >= 0.52 and w <= 0.46 and h <= 0.32 and in_template_zone:
             continue
         kept_rects.append(region)
     circles = [region for region in regions if region.get("shape") == "circle"]
@@ -1165,7 +1173,9 @@ def build_plan_prompt(
         "Do NOT include the bottom-right cartoon character overlay. "
         "Do NOT include standalone subtitle chips outside the real panel. "
         "A region spanning almost the full frame width is usually wrong unless the source panel truly touches both side edges. "
-        "The material is usually in the upper part, may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
+        "The material is often in the upper part, but check the FULL frame including edges and corners; it may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
+        "Content panels can be ANY size and appear ANYWHERE in the frame: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
+        "Box EACH separate content panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. "
         "The material may contain internal UI, screenshots, cards, and text; keep all of that if it belongs to the material itself. "
         "However, if the source panel contains a large burned-in subtitle, caption strip, or promo text band near its bottom edge, you may crop that bottom strip away when the main source content remains fully intact above it. "
         "When such a bottom subtitle band is clearly separate from the main source UI/content, prefer trimming from the subtitle's top edge rather than keeping it. "
@@ -1245,7 +1255,9 @@ def build_image_only_plan_prompt(
         "We only want to preserve the true case-study material content from the template. "
         f"{must_cut_policy} "
         f"{preserve_policy} "
-        "The material is usually in the upper part, may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
+        "The material is often in the upper part, but check the FULL frame including edges and corners; it may change size, may be split-screen, a grid, a multi-panel collage, a phone/app UI, or another source-content panel, and may disappear. "
+        "Content panels can be ANY size and appear ANYWHERE in the frame: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
+        "Box EACH separate content panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. "
         "The material may contain internal UI, screenshots, cards, and text; keep all of that if it belongs to the material itself. "
         "However, if the source panel contains a large burned-in subtitle, caption strip, or promo text band near its bottom edge, you may crop that bottom strip away when the main source content remains fully intact above it. "
         "When such a bottom subtitle band is clearly separate from the main source UI/content, prefer trimming from the subtitle's top edge rather than keeping it. "

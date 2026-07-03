@@ -17,5 +17,8 @@ def must_cut_policy_block() -> str:
 def preserve_policy_block() -> str:
     return (
         "Preservation rule: once the must-cut layers are excluded, everything else is source material that must stay. "
+        "Source material panels can be ANY size and can sit ANYWHERE in the frame, including edges and corners: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
+        "Do not classify a panel as a template sticker or template overlay merely because it is small, floating, or peripheral; it is a must-cut overlay only when it clearly belongs to the template layer rather than the source content. "
+        "Box EACH separate source panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. "
         "When uncertain, preserve the possible source material and mark the boundary as lower confidence rather than shaving it away."
     )
