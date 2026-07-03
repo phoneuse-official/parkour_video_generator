@@ -700,26 +700,63 @@ async function cacheClip(clip: DapitalLibraryClip): Promise<{ url: string; media
   };
 }
 
+/** Deterministic scoring makes every video pick the same top clip for the
+ * same kind of line, so a 60-video batch reuses a handful of clips
+ * (operator: cross-video重合度太高). Near-top rotation: candidates within
+ * VARIETY_EPSILON of the leader are quality-equivalent — rotate the starting
+ * pick among them using the per-video seed. */
+const VARIETY_EPSILON = 12;
+const VARIETY_POOL_MAX = 4;
+
+export function rotateNearTopCandidates<T>(
+  candidates: T[],
+  scoreOf: (candidate: T) => number,
+  varietySeed: string | undefined,
+): T[] {
+  if (!varietySeed || candidates.length < 2) {
+    return candidates;
+  }
+  const topScore = scoreOf(candidates[0]);
+  let poolSize = 1;
+  while (
+    poolSize < Math.min(VARIETY_POOL_MAX, candidates.length) &&
+    scoreOf(candidates[poolSize]) >= topScore - VARIETY_EPSILON
+  ) {
+    poolSize += 1;
+  }
+  if (poolSize < 2) {
+    return candidates;
+  }
+  const start = parseInt(hashValue(varietySeed).slice(0, 8), 16) % poolSize;
+  const pool = candidates.slice(0, poolSize);
+  return [...pool.slice(start), ...pool.slice(0, start), ...candidates.slice(poolSize)];
+}
+
 export async function resolveDapitalLibraryBroll(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;
   usedBrollUrls?: Set<string>;
   companyId?: BrandLibraryCompanyId;
+  varietySeed?: string;
 }): Promise<ResolvedDapitalBroll | null> {
   const companyId = params.companyId ?? "dapital";
   const library = await loadLibrary(companyId);
   const intel = await loadClipIntel();
   const manifestPaths = manifestsBySlotFor(companyId)[params.slot];
-  const candidates = library
-    .filter((clip) => manifestPaths.includes(clip.sourceManifest))
-    .filter((clip) => isEligibleForSlot(clip, params.slot))
-    .map((clip) => ({
-      clip,
-      score:
-        scoreClip(clip, params.slot, params.segment) +
-        scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
-    }))
-    .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId));
+  const candidates = rotateNearTopCandidates(
+    library
+      .filter((clip) => manifestPaths.includes(clip.sourceManifest))
+      .filter((clip) => isEligibleForSlot(clip, params.slot))
+      .map((clip) => ({
+        clip,
+        score:
+          scoreClip(clip, params.slot, params.segment) +
+          scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
+      }))
+      .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId)),
+    (candidate) => candidate.score,
+    params.varietySeed ? `${params.varietySeed}:${params.slot}:${params.segment.lineNumber}` : undefined,
+  );
 
   for (const { clip } of candidates) {
     const cached = await cacheClip(clip);

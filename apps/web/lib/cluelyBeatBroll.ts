@@ -7,7 +7,7 @@ import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
-import { cacheDapitalLibraryClipUrl, listDapitalLibraryCandidatesForSlot, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import { cacheDapitalLibraryClipUrl, listDapitalLibraryCandidatesForSlot, rotateNearTopCandidates, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -241,6 +241,7 @@ async function galleryBrollForSegment(params: {
   text: string;
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
+  seed: string;
 }): Promise<FrameBroll | null> {
   const librarySlot = LIBRARY_SLOT_BY_CLUELY_SLOT[params.slot];
   if (params.isPreReveal && (librarySlot === "product_bridge" || librarySlot === "cta_card")) {
@@ -270,12 +271,16 @@ async function galleryBrollForSegment(params: {
       reuseReason: "none",
     },
   };
-  const candidates = await listDapitalLibraryCandidatesForSlot({
-    companyId: "cluely",
-    slot: librarySlot,
-    limit: 4,
-    segment: planned,
-  });
+  const candidates = rotateNearTopCandidates(
+    await listDapitalLibraryCandidatesForSlot({
+      companyId: "cluely",
+      slot: librarySlot,
+      limit: 4,
+      segment: planned,
+    }),
+    (candidate) => candidate.score,
+    `${params.seed}:${librarySlot}:${params.segment.lineNumber}`,
+  );
   for (const candidate of candidates) {
     const isOfficial = /^official_v\d+$/.test(candidate.group ?? "");
     if (params.isPreReveal && isOfficial) {
@@ -336,6 +341,7 @@ async function brollForSegment(params: {
     text,
     usedBrollUrls: params.usedBrollUrls,
     isPreReveal: params.isPreReveal,
+    seed: params.seed,
   });
   if (gallery) {
     return gallery;

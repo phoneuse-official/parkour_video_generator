@@ -1089,6 +1089,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
         slot,
         segment: plannedSegmentForBeat(segment, beat, slot),
         usedBrollUrls,
+        varietySeed: variantSeed,
       });
       if (resolved) {
         usedBrollUrls.add(resolved.url);
