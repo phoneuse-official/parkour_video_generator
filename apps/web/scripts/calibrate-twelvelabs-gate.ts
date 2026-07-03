@@ -31,6 +31,7 @@ async function main(): Promise<number> {
   const companyFilter = parseArg("company");
 
   const entries = (await readdir(rendersDir))
+    .filter((name) => !name.startsWith(".")) // macOS AppleDouble (._*) etc.
     .filter((name) => name.endsWith(".mp4") && !/\.(v\d+|old)\.mp4$/.test(name))
     .filter((name) => (companyFilter ? name.startsWith(companyFilter) : true))
     .sort()

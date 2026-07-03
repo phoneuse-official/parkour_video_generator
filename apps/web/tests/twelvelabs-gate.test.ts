@@ -124,6 +124,18 @@ describe("gate prompt", () => {
   // one of these exemption clauses survives in the prompt — if a prompt
   // edit drops one, this test must fail before any video gets blocked
   // for its background.
+  it("stays under the Pegasus token limit even for very long scripts", () => {
+    const props = sampleProps();
+    const longSegments = Array.from({ length: 60 }, (_, i) => ({
+      ...props.segments[i % props.segments.length],
+      lineNumber: i,
+      text: `This is a deliberately verbose narration line number ${i} packed with numbers like 12,345 dollars and 67.8 percent and long trailing clauses that keep going. `.repeat(3),
+    }));
+    const prompt = buildGatePrompt({ companyId: "dapital", props: { ...props, segments: longSegments as never } });
+    assert.ok(prompt.length / 3.0 <= 1850, `estimated tokens ${Math.ceil(prompt.length / 3.0)} exceed limit`);
+    assert.match(prompt, /COMPLETELY IGNORE the/);
+  });
+
   it("always carries the gameplay-background exemption clauses", () => {
     const prompt = buildGatePrompt({ companyId: "dapital", props: sampleProps() });
     assert.match(prompt, /COMPLETELY IGNORE the/);

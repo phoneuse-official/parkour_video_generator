@@ -196,30 +196,25 @@ export function buildGatePrompt(params: {
   // scripts overflowed once the grading rules grew. Reserve ~1000 tokens for
   // the fixed rules and split the remainder between script and beat lines,
   // trimming line text (not line count) so every time window stays present.
-  const PROMPT_TOKEN_LIMIT = 1900;
-  const RULES_TOKEN_RESERVE = 1000;
-  const estimateTokens = (text: string): number => Math.ceil(text.length / 3.5);
-  const scriptBudgetTokens = Math.floor((PROMPT_TOKEN_LIMIT - RULES_TOKEN_RESERVE) * 0.7);
-  const lineCount = Math.min(props.segments.length, 60);
-  const perLineChars = Math.max(
-    40,
-    Math.floor((scriptBudgetTokens * 3.5) / Math.max(1, lineCount)) - 24,
-  );
-  const scriptLines = props.segments
-    .slice(0, 60)
-    .map((segment, index) => {
-      const window = windows[index];
-      const text = segment.text.length > perLineChars
-        ? `${segment.text.slice(0, perLineChars - 1)}…`
-        : segment.text;
-      return `L${segment.lineNumber} [${window.startSec.toFixed(1)}-${window.endSec.toFixed(1)}s] ${segment.speaker}: ${text}`;
-    })
-    .join("\n");
+  const PROMPT_TOKEN_LIMIT = 1850;
+  // Conservative divisor: timestamps/numbers tokenize denser than prose —
+  // a /3.5 estimate shipped a 2077-token prompt that Pegasus rejected.
+  const estimateTokens = (text: string): number => Math.ceil(text.length / 3.0);
+  const buildScriptLines = (perLineChars: number, maxLines: number): string =>
+    props.segments
+      .slice(0, maxLines)
+      .map((segment, index) => {
+        const window = windows[index];
+        const text = segment.text.length > perLineChars
+          ? `${segment.text.slice(0, perLineChars - 1)}…`
+          : segment.text;
+        return `L${segment.lineNumber} [${window.startSec.toFixed(1)}-${window.endSec.toFixed(1)}s] ${segment.speaker}: ${text}`;
+      })
+      .join("\n");
+  let scriptLines = buildScriptLines(96, 60);
   const allBeats = props.beatTimeline?.beats ?? [];
-  const beatSource = estimateTokens(scriptLines) > scriptBudgetTokens
-    ? allBeats.filter((beat) => beat.function === "proof" || beat.function === "claim")
-    : allBeats;
-  const beatLines = beatSource
+  const beatLines = allBeats
+    .filter((beat) => beat.function === "proof" || beat.function === "claim")
     .slice(0, 80)
     .map((beat) =>
       `[${beat.startSec.toFixed(1)}-${(beat.startSec + beat.durationSec).toFixed(1)}s] ${beat.function}` +
@@ -228,7 +223,7 @@ export function buildGatePrompt(params: {
     )
     .join("\n");
 
-  return [
+  const assemble = (script: string, beats: string): string => [
     `You are a strict short-form video QA reviewer for the brand "${params.companyId}".`,
     `You are watching the final rendered vertical video (~${Math.round(totalSec)}s) that is about to be published.`,
     "",
@@ -241,12 +236,12 @@ export function buildGatePrompt(params: {
     "captions, and the cartoon characters.",
     "",
     "The narration script with per-line time windows:",
-    scriptLines,
-    ...(beatLines
+    script,
+    ...(beats
       ? [
           "",
           "The planned beat timeline (function tags and evidence expectations per window):",
-          beatLines,
+          beats,
         ]
       : []),
     "",
@@ -271,6 +266,25 @@ export function buildGatePrompt(params: {
     "Score publish readiness 0-100 (85+ means you would publish it as-is). decision: pass = publish as-is, repair = fixable issues, fail = fundamentally broken.",
     "Respond with JSON only, matching the provided schema.",
   ].join("\n");
+
+  // Guaranteed fit: measure the assembled prompt and shrink in stages until
+  // it is safely under Pegasus's 2000-token hard limit.
+  let beats = beatLines;
+  let prompt = assemble(scriptLines, beats);
+  const shrinkStages: Array<() => void> = [
+    () => { scriptLines = buildScriptLines(64, 60); },
+    () => { beats = ""; },
+    () => { scriptLines = buildScriptLines(40, 60); },
+    () => { scriptLines = buildScriptLines(28, 48); },
+    () => { scriptLines = buildScriptLines(20, 36); },
+    () => { scriptLines = buildScriptLines(14, 24); },
+  ];
+  for (const shrink of shrinkStages) {
+    if (estimateTokens(prompt) <= PROMPT_TOKEN_LIMIT) break;
+    shrink();
+    prompt = assemble(scriptLines, beats);
+  }
+  return prompt;
 }
 
 async function transcodeQaProxy(inputPath: string, outputPath: string, pass: { height: number; crf: number }): Promise<void> {
