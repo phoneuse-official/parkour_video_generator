@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   CircleDollarSign,
@@ -11,7 +11,7 @@ import {
 import { DapitalClientPanel } from "@/components/create/dapital-client-panel";
 import { useT } from "@/lib/i18n";
 
-type ExclusiveClientId = "dapital" | "cluely";
+type ExclusiveClientId = string;
 
 type ExclusiveClient = {
   id: ExclusiveClientId;
@@ -21,7 +21,22 @@ type ExclusiveClient = {
   pipeline: string[];
 };
 
-const clients: ExclusiveClient[] = [
+function genericClient(id: string, name: string): ExclusiveClient {
+  return {
+    id,
+    name,
+    status: "production",
+    summary: `Production batch flow driven by the ${name} playbook.`,
+    pipeline: [
+      "Script workbook in order",
+      `${name} playbook slots + gallery`,
+      "AI B-roll fallback + keyword captions",
+      "Official reveal and CTA brand close",
+    ],
+  };
+}
+
+const BUILTIN_CLIENTS: ExclusiveClient[] = [
   {
     id: "dapital",
     name: "Dapital",
@@ -136,6 +151,29 @@ function CluelySetupPanel() {
 export function ExclusiveClientPanel() {
   const t = useT();
   const [selectedClient, setSelectedClient] = useState<ExclusiveClientId>("dapital");
+  const [clients, setClients] = useState<ExclusiveClient[]>(BUILTIN_CLIENTS);
+
+  // Newly onboarded playbook companies get a lane automatically; the two
+  // built-in cards render immediately and are enriched once the list loads.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/clients", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((payload: { ok?: boolean; clients?: Array<{ id: string; name: string }> }) => {
+        if (cancelled || !payload.ok || !payload.clients?.length) return;
+        setClients(
+          payload.clients.map(({ id, name }) =>
+            BUILTIN_CLIENTS.find((client) => client.id === id) ?? genericClient(id, name),
+          ),
+        );
+      })
+      .catch(() => {
+        // Keep the built-in cards on failure.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <section role="tabpanel" aria-label={t("Exclusive client videos")} className="min-w-0">

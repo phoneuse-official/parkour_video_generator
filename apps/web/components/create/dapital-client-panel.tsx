@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircle2, CircleDollarSign, FolderOpen, Loader2, Play, RefreshCw, Sparkles, XCircle } from "lucide-react";
 
-type ExclusiveClientId = "dapital" | "cluely";
+type ExclusiveClientId = string;
 
 type DapitalBatchParams = {
   clientId: ExclusiveClientId;
@@ -53,7 +53,7 @@ function outputSummary(run: DapitalBatchRun | null) {
   return `${ready}/${run.outputs.length} videos ready`;
 }
 
-const clientCopy: Record<ExclusiveClientId, {
+const clientCopy: Record<string, {
   name: string;
   icon: "money" | "sparkles";
   description: string;
@@ -76,8 +76,19 @@ const clientCopy: Record<ExclusiveClientId, {
   },
 };
 
+function genericCopy(clientId: string) {
+  const name = clientId.charAt(0).toUpperCase() + clientId.slice(1);
+  return {
+    name,
+    icon: "sparkles" as const,
+    description: `Runs the ${name} exclusive flow from its script workbook using the ${name} brand playbook: playbook slots + gallery, AI B-roll fallback, keyword captions, music/SFX mix, and CTA brand close.`,
+    startLabel: `Start ${name} batch`,
+    emptyRuns: `No ${name} batches yet.`,
+  };
+}
+
 export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: ExclusiveClientId }) {
-  const copy = clientCopy[clientId];
+  const copy = clientCopy[clientId] ?? genericCopy(clientId);
   const [defaults, setDefaults] = useState<DapitalBatchParams | null>(null);
   const [form, setForm] = useState<DapitalBatchParams | null>(null);
   const [runs, setRuns] = useState<DapitalBatchRun[]>([]);
@@ -178,10 +189,29 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   if (loading || !form || !defaults) {
     return (
       <section role="tabpanel" aria-label={`${copy.name} client videos`} className="rounded-lg border border-border bg-card p-5">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading {copy.name} client controls
-        </div>
+        {error ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-red-400">{error}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setLoading(true);
+                fetchOverview()
+                  .catch((fetchError) => setError(fetchError instanceof Error ? fetchError.message : `Failed to load ${copy.name} panel.`))
+                  .finally(() => setLoading(false));
+              }}
+              className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading {copy.name} client controls
+          </div>
+        )}
       </section>
     );
   }

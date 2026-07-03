@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-export type ExclusiveBatchClientId = "dapital" | "cluely";
+/** Widened to string: any playbook company gets an exclusive batch lane.
+ * Legacy literals remain for the two hand-configured clients. */
+export type ExclusiveBatchClientId = string;
 
 export type DapitalBatchParams = {
   clientId: ExclusiveBatchClientId;
@@ -39,7 +41,7 @@ export type DapitalBatchRun = {
   }>;
 };
 
-const CLIENT_DEFAULTS: Record<ExclusiveBatchClientId, {
+const CLIENT_DEFAULTS: Record<string, {
   xlsxPath: string;
   coverImagePath: string;
   outputDir: string;
@@ -64,11 +66,34 @@ const CLIENT_DEFAULTS: Record<ExclusiveBatchClientId, {
 const DEFAULT_BASE_URL = process.env.EXCLUSIVE_BATCH_BASE_URL ?? "http://127.0.0.1:3000";
 
 export function isExclusiveBatchClientId(value: string): value is ExclusiveBatchClientId {
-  return value === "dapital" || value === "cluely";
+  if (value === "dapital" || value === "cluely") {
+    return true;
+  }
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(value)) {
+    return false; // Path-segment safety: ids feed directory names.
+  }
+  try {
+    const { isPlaybookCompany } = require("./brandPlaybook") as typeof import("./brandPlaybook");
+    return isPlaybookCompany(value);
+  } catch {
+    return false;
+  }
+}
+
+/** Env-driven defaults for playbook companies without a hand-written entry:
+ * <ID>_SCRIPT_XLSX / <ID>_COVER_IMAGE / <ID>_RENDER_DIR. */
+function envDefaultsFor(clientId: string): { xlsxPath: string; coverImagePath: string; outputDir: string } {
+  const prefix = clientId.toUpperCase().replace(/-/g, "_");
+  return {
+    xlsxPath: process.env[`${prefix}_SCRIPT_XLSX`] ?? "",
+    coverImagePath: process.env[`${prefix}_COVER_IMAGE`] ?? "",
+    outputDir: process.env[`${prefix}_RENDER_DIR`] ??
+      "/Volumes/Mac SSD/minicraft_parkour/generated/InterviewPeterTool/renders",
+  };
 }
 
 export function defaultClientBatchParams(clientId: ExclusiveBatchClientId): DapitalBatchParams {
-  const defaults = CLIENT_DEFAULTS[clientId];
+  const defaults = CLIENT_DEFAULTS[clientId] ?? envDefaultsFor(clientId);
   return {
     clientId,
     start: 1,
