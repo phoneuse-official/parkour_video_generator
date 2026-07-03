@@ -59,6 +59,10 @@ export type BrandPlaybook = {
   /** Brand-specific script-generation guardrails, appended to the generic
    * set (e.g. "at most one line may describe on-screen UI behavior"). */
   scriptGuardrails?: string[];
+  /** DETERMINISTIC caps on claim density — prompt guardrails are soft, these
+   * reject at validation. Each entry: lines matching the (case-insensitive,
+   * word-bounded) pattern may appear at most `max` times per script. */
+  scriptClaimCaps?: Array<{ pattern: string; max: number; label?: string }>;
 
   /** Which engine renders b-roll: "playbook" (generic engine) or "legacy" (code applier). */
   brollEngine: "playbook" | "legacy";
@@ -198,6 +202,12 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
         throw new Error(`${source}: aiVideo.provider "${beat.aiVideo.provider}" is not a known provider`);
       }
     }
+  }
+  for (const cap of playbook.scriptClaimCaps ?? []) {
+    if (typeof cap.pattern !== "string" || !cap.pattern || !Number.isFinite(cap.max) || cap.max < 0) {
+      throw new Error(`${source}: scriptClaimCaps entries need a pattern (string) and max (number >= 0)`);
+    }
+    new RegExp(`\\b(${cap.pattern})\\b`, "i");
   }
   const KNOWN_LIBRARY_SLOTS = new Set(["hook_graphic", "proof_source", "concept_visual", "reaction_meme", "product_bridge", "cta_card"]);
   for (const slotKey of Object.keys(playbook.library.manifestsBySlot ?? {})) {

@@ -232,5 +232,12 @@
   "scriptGuardrails": [
     "Cluely's help must be framed as outcomes (you know what to say next, you stay composed) — at most ONE line per script may describe on-screen behavior like overlays or cues appearing, because we have no UI screen-recording footage to show.",
     "Never stack multiple consecutive lines that each make a distinct product-mechanism claim; alternate claims with reactions or scenarios."
+  ],
+  "scriptClaimCaps": [
+    {
+      "pattern": "overlays?|on-?screen|watch(es|ing)?|feeds? (you|me)|suggest(s|ing|ions)?|prompts?|cues?|real[- ]?time|teleprompter|breaks? down",
+      "max": 2,
+      "label": "UI-behavior claims (no screen-recording footage exists to evidence them)"
+    }
   ]
 }

@@ -58,6 +58,39 @@ describe("script generation screening", () => {
     assert.ok(issues.some((i) => /guardrail/.test(i)), issues.join("; "));
   });
 
+  it("rejects scripts that exceed a claim-density cap", () => {
+    const cap = {
+      pattern: /\b(overlays?|feeds? (you|me)|prompts?|real[- ]?time)\b/i,
+      max: 2,
+      label: "UI-behavior claims",
+    };
+    // GOOD_SCRIPT has exactly two matching lines ("feeds you the next line
+    // live" does not match; "hands you the anchor" does not match) — build a
+    // variant with three explicit UI lines to trip the cap.
+    const dense = GOOD_SCRIPT.replace(
+      "Peter: That's why closers run Cluely on the call.",
+      "Peter: Cluely overlays prompts on your screen and feeds you real-time cues.",
+    ).replace(
+      "Peter: It reads the moment and hands you the anchor before you ramble.",
+      "Peter: It watches the call and feeds you prompts in real time.",
+    ).replace(
+      "Peter: Exactly. The prospect fills it, you close it.",
+      "Peter: The overlay suggests prompts before you even ask.",
+    );
+    const issues = validateGeneratedScript(dense, {
+      brandPattern: /\bcluely\b/i,
+      forbiddenPatterns: [],
+      claimCaps: [cap],
+    });
+    assert.ok(issues.some((i) => /claim density/.test(i)), issues.join("; "));
+    const clean = validateGeneratedScript(GOOD_SCRIPT, {
+      brandPattern: /\bcluely\b/i,
+      forbiddenPatterns: [],
+      claimCaps: [cap],
+    });
+    assert.ok(!clean.some((i) => /claim density/.test(i)), clean.join("; "));
+  });
+
   it("similarity is high for near-duplicates and low for distinct scripts", () => {
     const a = shingles(GOOD_SCRIPT);
     const nearDupe = shingles(GOOD_SCRIPT.replace("Monday's call", "Tuesday's call"));

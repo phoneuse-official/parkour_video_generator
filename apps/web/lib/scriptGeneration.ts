@@ -90,10 +90,12 @@ async function writeLedger(entries: LedgerEntry[]): Promise<void> {
 
 export type ScriptValidationIssue = string;
 
+export type ScriptClaimCap = { pattern: RegExp; max: number; label?: string };
+
 /** Deterministic screening — structure, brand timing, guardrails. */
 export function validateGeneratedScript(
   script: string,
-  params: { brandPattern: RegExp; forbiddenPatterns: RegExp[] },
+  params: { brandPattern: RegExp; forbiddenPatterns: RegExp[]; claimCaps?: ScriptClaimCap[] },
 ): ScriptValidationIssue[] {
   const issues: ScriptValidationIssue[] = [];
   const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -117,6 +119,14 @@ export function validateGeneratedScript(
     const hit = lines.find((line) => pattern.test(line));
     if (hit) {
       issues.push(`guardrail violation ${pattern}: "${hit.slice(0, 60)}"`);
+    }
+  }
+  for (const cap of params.claimCaps ?? []) {
+    const matching = lines.filter((line) => cap.pattern.test(line));
+    if (matching.length > cap.max) {
+      issues.push(
+        `claim density: ${matching.length} lines match ${cap.label ?? cap.pattern} (max ${cap.max})`,
+      );
     }
   }
   return issues;
@@ -163,6 +173,11 @@ export async function generateCompanyScripts(params: {
   const playbook = loadBrandPlaybook(params.companyId);
   const brandPattern = new RegExp(`\\b(${playbook?.brandMentionPattern ?? params.companyId})\\b`, "i");
   const forbiddenPatterns = [...BASE_FORBIDDEN];
+  const claimCaps = (playbook?.scriptClaimCaps ?? []).map((cap) => ({
+    pattern: new RegExp(`\\b(${cap.pattern})\\b`, "i"),
+    max: cap.max,
+    label: cap.label,
+  }));
 
   const ledger = await readLedger();
   const accepted: GeneratedScript[] = [];
@@ -203,7 +218,7 @@ export async function generateCompanyScripts(params: {
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
-      const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns });
+      const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns, claimCaps });
       const shingles = normalizeForShingles(candidate.script);
       const tooSimilar = [...ledger, ...accepted.map((s) => ({
         companyId: params.companyId,
