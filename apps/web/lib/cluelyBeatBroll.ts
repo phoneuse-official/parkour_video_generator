@@ -8,6 +8,7 @@ import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
 import { cacheDapitalLibraryClipUrl, listDapitalLibraryCandidatesForSlot, rotateNearTopCandidates, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import { hookGraphicPrompt } from "@/lib/studioBroll";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -78,6 +79,13 @@ function promptForSlot(params: {
   spokenText: string;
   context: string;
 }): string {
+  if (params.slot === "hook_pressure") {
+    // Hooks need thumbnail-grade stopping power: big claim typography, a
+    // giant number, dramatic composite — the studio hook template (the
+    // format the operator's reference images come from), not a muted
+    // no-text scene like the other slots.
+    return hookGraphicPrompt(`${params.spokenText} ${params.context}`.slice(0, 400), "cluely");
+  }
   const base = [
     "Create a realistic horizontal 16:9 B-roll image for a fast TikTok-style Cluely Peter/Stewie video.",
     "The image should be concrete, cinematic, and easy to understand at a glance.",
@@ -286,7 +294,8 @@ async function galleryBrollForSegment(params: {
     if (params.isPreReveal && isOfficial) {
       continue; // No brand content before the reveal, in any slot.
     }
-    const exemptFromScoreBar = isOfficial || librarySlot === "reaction_meme";
+    const isCuratedMeme = /meme/i.test(candidate.group ?? "");
+    const exemptFromScoreBar = isOfficial || isCuratedMeme || librarySlot === "reaction_meme";
     if (!exemptFromScoreBar && candidate.score < CLUELY_STOCK_MIN_SCORE) {
       continue;
     }

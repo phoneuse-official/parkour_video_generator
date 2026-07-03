@@ -179,7 +179,13 @@ const BLOCKED_DAPITAL_CLIP_IDS = new Set([
 export type BrandLibraryCompanyId = "dapital" | "cluely";
 
 const CLUELY_MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
-  hook_graphic: ["manifests/cluely-stock-intake-v01.yaml"],
+  // Brand-neutral strong-impact meme hooks are shared from the dapital-curated
+  // sets (operator: cluely hooks were too weak — AI stills lack stopping power).
+  hook_graphic: [
+    "manifests/cluely-stock-intake-v01.yaml",
+    "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+    "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+  ],
   proof_source: [
     "manifests/cluely-official-assets-v01.yaml",
     "manifests/cluely-official-assets-v02.yaml",
