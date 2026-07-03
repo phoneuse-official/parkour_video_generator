@@ -87,6 +87,7 @@ type BatchResult = {
   number: number;
   variantId: string;
   status: "done" | "cached" | "failed";
+  gate?: string;
   error?: string;
 };
 
@@ -777,6 +778,8 @@ type CliArgs = {
   cover: string | undefined;
   concurrency: number;
   execute: boolean;
+  gate: boolean;
+  deliverDir: string | undefined;
 };
 
 function parseArgs(): CliArgs {
@@ -810,6 +813,10 @@ function parseArgs(): CliArgs {
     cover: argValue("cover"),
     concurrency,
     execute: hasFlag("execute"),
+    // Post-render Twelve Labs gate (enforce vetoes retry the item once via
+    // the normal failure path); disable with --no-gate for smoke runs.
+    gate: !hasFlag("no-gate"),
+    deliverDir: argValue("deliver-dir") ? path.resolve(argValue("deliver-dir")!) : undefined,
   };
 }
 
@@ -932,8 +939,42 @@ async function main(): Promise<number> {
       await writeCompositionAudit(finalPath, props, args.company, variantId).catch((error) => {
         console.warn(`[${item.number}] composition audit failed: ${error instanceof Error ? error.message : error}`);
       });
+      let gateDecision: string | undefined;
+      if (args.gate) {
+        try {
+          const { runTwelveLabsFinalGate, evaluateTwelveLabsGate } = await import("@/lib/twelveLabsFinalGate");
+          const report = await runTwelveLabsFinalGate({
+            companyId: args.company as never,
+            variantId,
+            scope: "production",
+            videoPath: finalPath,
+            inputProps: props as never,
+          });
+          gateDecision = (report as { decision?: string; status?: string }).decision ?? (report as { status?: string }).status;
+          const verdict = evaluateTwelveLabsGate(report);
+          for (const note of verdict.notes.slice(0, 2)) {
+            console.log(`[${item.number}] ${note}`);
+          }
+          if (verdict.veto) {
+            throw new Error(`Twelve Labs gate vetoed (confirmed fail): ${verdict.notes[0] ?? ""}`);
+          }
+        } catch (error) {
+          if (error instanceof Error && /vetoed/.test(error.message)) {
+            throw error;
+          }
+          console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
+        }
+      }
+      if (args.deliverDir) {
+        await mkdir(args.deliverDir, { recursive: true });
+        const base = path.basename(finalPath);
+        await copyFile(finalPath, path.join(args.deliverDir, base));
+        await copyFile(`${finalPath}.composition.json`, path.join(args.deliverDir, `${base}.composition.json`)).catch(() => {});
+        const cover = path.join(path.dirname(finalPath), `${scopedId}-cover.png`);
+        await copyFile(cover, path.join(args.deliverDir, `${scopedId}-cover.png`)).catch(() => {});
+      }
       console.log(`[${item.number}] done ${finalPath} (${statSync(finalPath).size} bytes)`);
-      results.push({ number: item.number, variantId, status: "done" });
+      results.push({ number: item.number, variantId, status: "done", gate: gateDecision });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`[${item.number}] failed ${variantId}: ${message.slice(0, 400)}`);
@@ -947,6 +988,12 @@ async function main(): Promise<number> {
   }
 
   console.log(`\n${JSON.stringify(results, null, 2)}`);
+  const reportPath = path.join(
+    args.deliverDir ?? path.dirname(generatedPaths.getGeneratedRenderPath(args.company, "batch")),
+    `batch-report-${args.company}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`,
+  );
+  await writeFile(reportPath, JSON.stringify({ company: args.company, xlsx: args.xlsxPath, results }, null, 2), "utf8").catch(() => {});
+  console.log(`report: ${reportPath}`);
   const succeeded = results.filter((result) => result.status !== "failed").length;
   console.log(`SUMMARY: ${succeeded} succeeded, ${results.length - succeeded} failed out of ${results.length}`);
   // The exclusive-client batch UI maps exit code 0 -> "completed" and nonzero
