@@ -9,7 +9,8 @@ import { pipeline } from "node:stream/promises";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
-import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage, type CompanyConfig } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import {
   scoreRenderedVideoNeuralVirality,
   type NeuralViralityReport,
@@ -33,6 +34,7 @@ import {
   preflightRenderMedia,
   type RenderMediaPreflightIssue,
 } from "@/lib/renderMediaPreflight";
+import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { openingFrameAssetParts } from "@/lib/openingFrame";
 import {
   isSelectedBackgroundVideo,
@@ -683,7 +685,7 @@ async function loadInputProps(filePath: string): Promise<MainCompositionInputPro
 
 function normalizeInputPropsForCompany(
   props: MainCompositionInputProps,
-  company: ReturnType<typeof getCompanyConfig>,
+  company: CompanyConfig | null,
 ): MainCompositionInputProps {
   if (!company) {
     return props;
@@ -692,7 +694,18 @@ function normalizeInputPropsForCompany(
     ...props,
     companyId: company.id,
     companyAssetFolder: company.assetFolder,
+    // Resolved here because the composition bundle cannot read playbooks.
+    openingFrameFile:
+      loadBrandPlaybook(company.id)?.openingFrameFile ?? props.openingFrameFile,
   };
+}
+
+/** Opening cover frame with the playbook file winning over the legacy map. */
+function openingFramePartsForProps(props: MainCompositionInputProps): [string, string] {
+  return openingFrameAssetParts(
+    props.companyId,
+    props.openingFrameFile ?? loadBrandPlaybook(props.companyId)?.openingFrameFile,
+  );
 }
 
 function stableIndex(seed: string, length: number): number {
@@ -1164,12 +1177,15 @@ function collectReferencedPublicAssets(props: MainCompositionInputProps): string
     ["sfx", "transition-pop.mp3"],
     ["peter.png"],
     ["stewie.png"],
-    openingFrameAssetParts(props.companyId),
+    openingFramePartsForProps(props),
   ];
-  if (props.companyId === "dapital") {
-    // DapitalBrandLayer references this via staticFile in component code, so
-    // it never appears in props and must be synced into the bundle manually.
-    assets.push(["dapital", "Logo_Light.png"]);
+  // Brand assets referenced via staticFile in component code (e.g.
+  // DapitalBrandLayer's logo) never appear in props and must be synced into
+  // the bundle manually; playbooks list them as [dir, file] pairs.
+  const bundleAssets = loadBrandPlaybook(props.companyId)?.bundleAssets ??
+    (props.companyId === "dapital" ? [["dapital", "Logo_Light.png"] as [string, string]] : []);
+  for (const [dir, file] of bundleAssets) {
+    assets.push([dir, file]);
   }
   for (const filename of CHARACTER_ASSET_CANDIDATES) {
     assets.push([filename], [props.companyAssetFolder, filename]);
@@ -1262,7 +1278,7 @@ async function syncReferencedPublicAssets(
     ["peter.png"],
     ["stewie.png"],
     ["sfx", "transition-pop.mp3"],
-    openingFrameAssetParts(props.companyId),
+    openingFramePartsForProps(props),
   ].map((parts) => copyPublicAsset(parts)));
 
   for (const parts of collectReferencedPublicAssets(props)) {
@@ -1284,7 +1300,7 @@ export async function POST(req: Request) {
   } catch {
   }
 
-  const company = getCompanyConfig(body.companyId);
+  const company = resolveCompanyConfig(body.companyId);
   if (!company) {
     return Response.json(
       { error: companyIdErrorMessage() },

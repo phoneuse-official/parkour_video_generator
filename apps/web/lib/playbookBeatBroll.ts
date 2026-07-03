@@ -81,7 +81,7 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
     // Hooks get the thumbnail-grade studio template (big claim typography,
     // giant number, evidence collage) — playbook brief/rules feed it via
     // studioBroll's playbook-aware brand branches.
-    return hookGraphicPrompt(`${spokenText} ${context}`.slice(0, 400), playbook.companyId as never);
+    return hookGraphicPrompt(`${spokenText} ${context}`.slice(0, 400), playbook.companyId);
   }
   return [
     `Create a realistic horizontal 16:9 B-roll image for a fast TikTok-style ${playbook.displayName} Peter/Stewie video.`,

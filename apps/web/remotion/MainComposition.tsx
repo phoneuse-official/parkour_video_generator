@@ -115,6 +115,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   disableSfx,
   companyId,
   companyAssetFolder,
+  openingFrameFile,
   visualStyle,
   musicBed,
   sfxEvents,
@@ -190,7 +191,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
       >
         <AbsoluteFill style={{ zIndex: 1000, backgroundColor: "black", overflow: "hidden" }}>
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId))}
+            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId, openingFrameFile)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId, openingFrameFile))}
             style={{
               position: "absolute",
               inset: 0,
@@ -202,7 +203,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
             }}
           />
           <ResilientImg
-            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId))}
+            src={assetBaseUrl ? new URL(`/${openingFrameAssetPath(companyId, openingFrameFile)}`, assetBaseUrl).toString() : staticFile(openingFrameAssetPath(companyId, openingFrameFile))}
             style={{
               position: "absolute",
               left: 0,

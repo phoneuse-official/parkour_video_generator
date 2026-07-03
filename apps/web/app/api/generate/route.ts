@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { BACKGROUND_VIDEOS } from "@/config/backgroundVideos";
 import { selectRandomBackgroundVideo, selectStandardBackgroundVideo } from "@/lib/backgroundSelection";
 import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScript";
@@ -838,7 +839,7 @@ export async function POST(req: Request) {
   }
   const script = body.script;
 
-  const company = getCompanyConfig(body.companyId);
+  const company = resolveCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
       { error: companyIdErrorMessage() },

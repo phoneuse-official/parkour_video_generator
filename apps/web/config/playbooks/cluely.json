@@ -2,7 +2,10 @@
   "companyId": "cluely",
   "displayName": "Cluely",
   "brandMentionPattern": "cluely",
-  "playbackRates": { "stewie": 1.18, "default": 1.12 },
+  "playbackRates": {
+    "stewie": 1.18,
+    "default": 1.12
+  },
   "openingFrameFile": "cluely-peter-stewie-blue.png",
   "brandReferenceAsset": "/assets/brand-reference/cluely/homepage.png",
   "brollEngine": "playbook",
@@ -94,7 +97,9 @@
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml"
       ],
-      "reaction_meme": ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
+      "reaction_meme": [
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
+      ],
       "product_bridge": [
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml"
@@ -104,7 +109,10 @@
         "manifests/cluely-official-assets-v02.yaml"
       ]
     },
-    "officialHandles": ["trycluely", "cluely"],
+    "officialHandles": [
+      "trycluely",
+      "cluely"
+    ],
     "clipIdPrefix": "cluely"
   },
   "hooks": {
@@ -113,12 +121,98 @@
   },
   "stockIntake": {
     "queries": [
-      { "query": "job interview video call nervous", "tags": ["interview", "pressure"] },
-      { "query": "sales call headset office", "tags": ["sales_call", "pressure"] },
-      { "query": "video conference meeting laptop", "tags": ["meeting", "call"] },
-      { "query": "stressed man laptop night", "tags": ["pressure", "late_night"] },
-      { "query": "negotiation business meeting", "tags": ["negotiation", "meeting"] },
-      { "query": "person thinking pause question", "tags": ["freeze", "pressure"] }
+      {
+        "query": "nervous job interview video call laptop",
+        "tags": [
+          "interview",
+          "pressure",
+          "video_call"
+        ]
+      },
+      {
+        "query": "video conference meeting screen laptop",
+        "tags": [
+          "meeting",
+          "video_call",
+          "screen"
+        ]
+      },
+      {
+        "query": "man stressed at laptop headphones",
+        "tags": [
+          "pressure",
+          "call",
+          "stress"
+        ]
+      },
+      {
+        "query": "sales call headset office talking",
+        "tags": [
+          "sales_call",
+          "headset"
+        ]
+      },
+      {
+        "query": "typing laptop late night focused",
+        "tags": [
+          "late_night",
+          "focus",
+          "laptop"
+        ]
+      },
+      {
+        "query": "job interview handshake office",
+        "tags": [
+          "interview",
+          "office"
+        ]
+      },
+      {
+        "query": "resume review documents desk",
+        "tags": [
+          "resume",
+          "career"
+        ]
+      },
+      {
+        "query": "email offer letter laptop screen",
+        "tags": [
+          "offer",
+          "email",
+          "career"
+        ]
+      },
+      {
+        "query": "confident presentation screen share meeting",
+        "tags": [
+          "screen_share",
+          "confidence",
+          "meeting"
+        ]
+      },
+      {
+        "query": "relieved happy man laptop celebration",
+        "tags": [
+          "relief",
+          "win",
+          "reaction"
+        ]
+      },
+      {
+        "query": "sweating nervous man closeup",
+        "tags": [
+          "pressure",
+          "stress",
+          "reaction"
+        ]
+      },
+      {
+        "query": "coding programmer screen closeup",
+        "tags": [
+          "coding",
+          "technical_interview"
+        ]
+      }
     ]
   }
 }

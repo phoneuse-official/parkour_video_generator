@@ -662,6 +662,9 @@ export type MainCompositionInputProps = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  /** Playbook cover frame filename (under assets/opening-frame/), resolved
+   * server-side because the composition bundle cannot read playbooks. */
+  openingFrameFile?: string;
   assetBaseUrl?: string;
   disableAudio?: boolean;
   disableSfx?: boolean;

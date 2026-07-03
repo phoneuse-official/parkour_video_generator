@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
+import { companyIdErrorMessage } from "@/config/brand";
+import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { getCharacter } from "@/config/characters";
 import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
@@ -148,7 +149,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "`script`, `lineNumber`, and `replacementText` are required." }, { status: 400 });
   }
 
-  const company = getCompanyConfig(body.companyId);
+  const company = resolveCompanyConfig(body.companyId);
   if (!company) {
     return NextResponse.json(
       { error: companyIdErrorMessage() },

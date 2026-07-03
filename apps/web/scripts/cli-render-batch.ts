@@ -38,6 +38,15 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
 import { isCompanyId, type CompanyId } from "../config/brand";
+
+function isPlaybookCompanySync(companyId: string): boolean {
+  try {
+    const { isPlaybookCompany } = require("../lib/brandPlaybook") as typeof import("../lib/brandPlaybook");
+    return isPlaybookCompany(companyId);
+  } catch {
+    return false;
+  }
+}
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import type { MainCompositionInputProps } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
@@ -720,7 +729,7 @@ async function muxFinalVideo(
 }
 
 async function resolveCoverSource(
-  companyId: CompanyId,
+  companyId: string,
   explicitPath: string | undefined,
 ): Promise<string | null> {
   if (explicitPath) {
@@ -769,7 +778,7 @@ function usage(): string {
 }
 
 type CliArgs = {
-  company: CompanyId;
+  company: string;
   xlsxPath: string;
   start: number;
   limit: number;
@@ -784,8 +793,8 @@ type CliArgs = {
 
 function parseArgs(): CliArgs {
   const company = argValue("company") ?? "dapital";
-  if (!isCompanyId(company)) {
-    throw new Error(`Unknown --company=${company}; see config/brand.ts for valid ids.`);
+  if (!isCompanyId(company) && !isPlaybookCompanySync(company)) {
+    throw new Error(`Unknown --company=${company}; add a playbook JSON (config/playbooks/) or see config/brand.ts.`);
   }
   const xlsxPath = argValue("xlsx");
   if (!xlsxPath) {

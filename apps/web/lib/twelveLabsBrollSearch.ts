@@ -7,13 +7,17 @@ import {
   type TwelveLabsSearchHit,
 } from "@/lib/_node/twelveLabsClient";
 import { isTwelveLabsConfigured } from "@/lib/_node/twelveLabsConfig";
+import { listPlaybookCompanyIds, loadBrandPlaybook } from "@/lib/brandPlaybook";
 
 /**
  * Local join table between Twelve Labs video ids and curated library clips.
  * Written incrementally by scripts/sync-twelvelabs-broll-index.ts; lives in
  * the gitignored .local dir because it references machine-local paths.
  */
-export type BrollLibraryBrand = "dapital" | "cluely";
+
+/** Widened to plain strings so playbook-onboarded brands flow through
+ * without code changes; kept as an exported alias for compatibility. */
+export type BrollLibraryBrand = string;
 
 export type BrollIndexMapEntry = {
   videoId: string;
@@ -40,6 +44,19 @@ export type BrollIndexMap = {
 };
 
 export function brandForClipId(clipId: string): BrollLibraryBrand {
+  // Playbooks route clips to their brand by clip-id prefix (longest prefix
+  // wins so e.g. "cluelypro" could coexist with "cluely"); the legacy
+  // cluely/dapital rule stays as the fallback for unprefixed clips.
+  let best: { brand: string; prefix: string } | null = null;
+  for (const companyId of listPlaybookCompanyIds()) {
+    const prefix = loadBrandPlaybook(companyId)?.library.clipIdPrefix;
+    if (prefix && clipId.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) {
+      best = { brand: companyId, prefix };
+    }
+  }
+  if (best) {
+    return best.brand;
+  }
   return clipId.startsWith("cluely") ? "cluely" : "dapital";
 }
 

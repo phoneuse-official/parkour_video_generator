@@ -25,6 +25,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
+import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import {
   dapitalBrollLibraryRoot,
   dapitalClipIntelPath,
@@ -37,10 +38,28 @@ const INTAKE_GROUP = "stock_intake_v01";
 const MIN_SEC = 4.2;
 const MAX_SEC = 40;
 
-type IntakeCompany = "dapital" | "cluely";
+/** Widened to plain strings so playbook-onboarded company ids flow through
+ * without code changes. */
+type IntakeCompany = string;
 
 function intakeCompany(): IntakeCompany {
-  return argValue("--company") === "cluely" ? "cluely" : "dapital";
+  const raw = argValue("--company")?.trim();
+  if (!raw) {
+    return "dapital";
+  }
+  // Any playbook company is a valid intake target; "cluely" stays valid even
+  // without a playbook for backwards compatibility.
+  return raw === "cluely" || raw === "dapital" || loadBrandPlaybook(raw) ? raw : "dapital";
+}
+
+/** Playbook stock-intake queries win; the built-in lists below remain the
+ * fallback for companies without a playbook stockIntake section. */
+function intakeQueriesFor(company: IntakeCompany): Array<{ query: string; tags: string[] }> {
+  const playbookQueries = loadBrandPlaybook(company)?.stockIntake?.queries;
+  if (playbookQueries?.length) {
+    return playbookQueries;
+  }
+  return company === "cluely" ? CLUELY_QUERIES : QUERIES;
 }
 
 function manifestRelFor(company: IntakeCompany): string {
@@ -223,7 +242,7 @@ async function main(): Promise<number> {
   let skipped = 0;
   const manifestAdditions: string[] = [];
 
-  for (const topic of company === "cluely" ? CLUELY_QUERIES : QUERIES) {
+  for (const topic of intakeQueriesFor(company)) {
     if (planned >= limit) break;
     let videos: PexelsVideo[];
     try {

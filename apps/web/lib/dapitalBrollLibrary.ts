@@ -4,6 +4,7 @@ import { access, copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 
+import { listPlaybookCompanyIds, loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import type { BrollMediaType, PlannedSegment } from "@/lib/types";
 
@@ -176,37 +177,22 @@ const BLOCKED_DAPITAL_CLIP_IDS = new Set([
   "dapital_clip_02e11a9a91b0",
 ]);
 
-export type BrandLibraryCompanyId = "dapital" | "cluely";
+/** Widened to plain strings so playbook-onboarded company ids flow through
+ * without code changes; kept as an exported alias for compatibility. */
+export type BrandLibraryCompanyId = string;
 
-const CLUELY_MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
-  // Brand-neutral strong-impact meme hooks are shared from the dapital-curated
-  // sets (operator: cluely hooks were too weak — AI stills lack stopping power).
-  hook_graphic: [
-    "manifests/cluely-stock-intake-v01.yaml",
-    "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
-    "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
-  ],
-  proof_source: [
-    "manifests/cluely-official-assets-v01.yaml",
-    "manifests/cluely-official-assets-v02.yaml",
-  ],
-  concept_visual: [
-    "manifests/cluely-stock-intake-v01.yaml",
-    "manifests/cluely-official-assets-v01.yaml",
-    "manifests/cluely-official-assets-v02.yaml",
-  ],
-  // Generic Family Guy reactions (no trading content) are brand-neutral and
-  // shared from the dapital-curated manifest.
-  reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
-  product_bridge: [
-    "manifests/cluely-official-assets-v01.yaml",
-    "manifests/cluely-official-assets-v02.yaml",
-  ],
-  cta_card: [
-    "manifests/cluely-official-assets-v01.yaml",
-    "manifests/cluely-official-assets-v02.yaml",
-  ],
-};
+export const DAPITAL_LIBRARY_SLOTS: readonly DapitalLibrarySlot[] = [
+  "hook_graphic",
+  "proof_source",
+  "concept_visual",
+  "reaction_meme",
+  "product_bridge",
+  "cta_card",
+];
+
+function isLibrarySlot(value: string): value is DapitalLibrarySlot {
+  return (DAPITAL_LIBRARY_SLOTS as readonly string[]).includes(value);
+}
 
 const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
   hook_graphic: [
@@ -244,8 +230,26 @@ const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
   ],
 };
 
-function manifestsBySlotFor(companyId: BrandLibraryCompanyId): Record<DapitalLibrarySlot, string[]> {
-  return companyId === "cluely" ? CLUELY_MANIFESTS_BY_SLOT : MANIFESTS_BY_SLOT;
+/** Playbook manifests win (cluely's map now lives in its playbook, verified
+ * equal before the hardcoded copy was deleted); legacy companies without a
+ * playbook keep the code-defined dapital maps. */
+export function manifestsBySlotFor(companyId: BrandLibraryCompanyId): Record<DapitalLibrarySlot, string[]> {
+  const playbook = loadBrandPlaybook(companyId);
+  if (!playbook) {
+    return MANIFESTS_BY_SLOT;
+  }
+  const bySlot = Object.fromEntries(
+    DAPITAL_LIBRARY_SLOTS.map((slot) => [slot, [] as string[]]),
+  ) as Record<DapitalLibrarySlot, string[]>;
+  for (const [slot, manifests] of Object.entries(playbook.library.manifestsBySlot)) {
+    if (!isLibrarySlot(slot)) {
+      throw new Error(
+        `${companyId} playbook: unknown library slot "${slot}" in manifestsBySlot (expected one of ${DAPITAL_LIBRARY_SLOTS.join(", ")})`,
+      );
+    }
+    bySlot[slot] = manifests;
+  }
+  return bySlot;
 }
 
 const libraryCacheByCompany = new Map<BrandLibraryCompanyId, DapitalLibraryClip[]>();
@@ -595,6 +599,16 @@ export type DapitalLibraryClipSummary = {
   sourceManifest: string;
 };
 
+/** Every company with a curated library: playbook companies plus the legacy
+ * dapital fallback (which has no dedicated playbook requirement). */
+function allLibraryCompanyIds(): BrandLibraryCompanyId[] {
+  return Array.from(new Set(["dapital", ...listPlaybookCompanyIds()]));
+}
+
+async function loadLibraries(companyIds: BrandLibraryCompanyId[]): Promise<DapitalLibraryClip[]> {
+  return (await Promise.all(companyIds.map((companyId) => loadLibrary(companyId)))).flat();
+}
+
 /** Full curated library across all manifests — used by the Twelve Labs
  * B-roll index sync so only approved clips are ever uploaded. */
 export async function listAllDapitalLibraryClips(
@@ -602,7 +616,7 @@ export async function listAllDapitalLibraryClips(
 ): Promise<DapitalLibraryClipSummary[]> {
   const library = companyId
     ? await loadLibrary(companyId)
-    : [...(await loadLibrary("dapital")), ...(await loadLibrary("cluely"))];
+    : await loadLibraries(allLibraryCompanyIds());
   return library.map((clip) => ({
     clipId: clip.clipId,
     absolutePath: clip.absolutePath,
@@ -619,7 +633,7 @@ export async function listAllDapitalLibraryClips(
 export async function cacheDapitalLibraryClipUrl(
   clipId: string,
 ): Promise<{ url: string; mediaType: BrollMediaType; durationSec?: number } | null> {
-  const library = [...(await loadLibrary("dapital")), ...(await loadLibrary("cluely"))];
+  const library = await loadLibraries(allLibraryCompanyIds());
   const clip = library.find((item) => item.clipId === clipId);
   if (!clip) {
     return null;
@@ -668,7 +682,29 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
 
 // Product/CTA slots demand real brand footage (official account uploads or
 // product-UI captures) — stock can never represent the product itself.
-const OFFICIAL_BRAND_HANDLES = new Set(["trydapital", "trycluely", "cluely"]);
+// Legacy literals cover the pre-playbook era; every playbook contributes its
+// own library.officialHandles on top.
+const LEGACY_OFFICIAL_BRAND_HANDLES = ["trydapital", "trycluely", "cluely"];
+
+let officialHandlesCache: Set<string> | null = null;
+
+export function officialBrandHandles(): Set<string> {
+  if (!officialHandlesCache) {
+    const handles = new Set(LEGACY_OFFICIAL_BRAND_HANDLES);
+    for (const companyId of listPlaybookCompanyIds()) {
+      for (const handle of loadBrandPlaybook(companyId)?.library.officialHandles ?? []) {
+        handles.add(handle.toLowerCase());
+      }
+    }
+    officialHandlesCache = handles;
+  }
+  return officialHandlesCache;
+}
+
+export function clearBrandLibraryCachesForTests(): void {
+  officialHandlesCache = null;
+  libraryCacheByCompany.clear();
+}
 
 function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): boolean {
   if (isDapitalStrictSelfMadeClip(clip)) {
@@ -684,7 +720,7 @@ function isEligibleForSlot(clip: DapitalLibraryClip, slot: DapitalLibrarySlot): 
     return clip.hookEligible;
   }
   if (slot === "product_bridge" || slot === "cta_card") {
-    return OFFICIAL_BRAND_HANDLES.has(clip.creatorHandle?.toLowerCase() ?? "") ||
+    return officialBrandHandles().has(clip.creatorHandle?.toLowerCase() ?? "") ||
       clip.assetIntents.some((intent) => /product_ui|screen_recording/i.test(intent));
   }
   return true;

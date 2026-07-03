@@ -18,21 +18,21 @@ export function isSafeVariantId(value: unknown): value is string {
 }
 
 export function getCompanyScopedVariantId(
-  companyId: CompanyId,
+  companyId: string,
   variantId: string,
 ): string {
   return `${companyId}-${variantId}`;
 }
 
 export function getVariantPropsPath(
-  companyId: CompanyId,
+  companyId: string,
   variantId: string,
 ): string {
   return `${getCompanyScopedVariantId(companyId, variantId)}.json`;
 }
 
 export function getVariantOutputPath(
-  companyId: CompanyId,
+  companyId: string,
   variantId: string,
 ): string {
   return `renders/${getCompanyScopedVariantId(companyId, variantId)}.mp4`;

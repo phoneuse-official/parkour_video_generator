@@ -20,6 +20,7 @@
     "discovery:scan": "pnpm --filter @parkourforge/web exec tsx scripts/discovery-scan.ts",
     "discovery:performance": "pnpm --filter @parkourforge/web exec tsx scripts/analyze-performance.ts",
     "scripts:build-company-plans": "pnpm --filter @parkourforge/web exec tsx scripts/build-company-script-plans.ts",
+    "onboard:company": "pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx scripts/onboard-company.ts",
     "validate:playbooks": "ruby scripts/validate-playbooks.rb",
     "validate:broll-library": "ruby scripts/validate-broll-library.rb",
     "broll:extract": "ruby scripts/broll-extract.rb",

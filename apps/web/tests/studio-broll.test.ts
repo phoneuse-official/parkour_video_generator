@@ -1048,6 +1048,26 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
+  it("sources hook brief and visual rules from the playbook when the companyId has one", async () => {
+    const { hookGraphicPrompt } = await import("../lib/studioBroll");
+    const { loadBrandPlaybook } = await import("../lib/brandPlaybook");
+
+    const cluely = loadBrandPlaybook("cluely");
+    assert.ok(cluely);
+    const query = "Cluely saves you when the call gets serious.";
+    const playbookPrompt = hookGraphicPrompt(query, "cluely");
+    assert.ok(playbookPrompt.includes(cluely.hooks.visualRules), "visual rules must come from the playbook");
+    assert.match(playbookPrompt, /Upper-funnel Cluely hook, not a direct product ad/);
+    // The playbook was transcribed from the hardcoded branch, so the
+    // companyId path and the legacy keyword-sniffing path must agree.
+    assert.equal(playbookPrompt, hookGraphicPrompt(query));
+
+    // Legacy companies without playbooks keep the hardcoded branches.
+    const levelsPrompt = hookGraphicPrompt("Your offer might be fake good.", "levelsfyi");
+    assert.match(levelsPrompt, /Brand visual system: levels\.fyi/i);
+    assert.match(levelsPrompt, /compensation transparency/i);
+  });
+
   it("auto-attaches hook graphics and marked speed memes for opening slots, not ordinary reactions", async () => {
     const { bestReadyCandidate } = await import("../components/studio/studio-broll-selection");
     const slot: StudioVisualSlot = {

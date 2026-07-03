@@ -23,6 +23,7 @@ import { searchGiphyGifs } from "@/lib/giphy";
 import { searchKlipyGifs } from "@/lib/klipy";
 import { parseScript } from "@/lib/parseScript";
 import { searchSerpApiImages } from "@/lib/serpapi";
+import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { cacheDapitalLibraryClipUrl } from "@/lib/dapitalBrollLibrary";
 import { searchBrollLibrary } from "@/lib/twelveLabsBrollSearch";
 import type { CompanyId } from "@/config/brand";
@@ -1001,7 +1002,7 @@ async function hookBrandReferenceImages(query: string, companyId?: CompanyId): P
     : null;
 }
 
-export function hookGraphicPrompt(query: string, companyId?: CompanyId): string {
+export function hookGraphicPrompt(query: string, companyId?: string): string {
   const brandRules = hookBrandVisualRules(query, companyId);
   const visualBrief = hookGraphicVisualBrief(query, companyId);
   return [
@@ -1022,7 +1023,17 @@ export function hookGraphicPrompt(query: string, companyId?: CompanyId): string 
   ].join(" ");
 }
 
-function hookGraphicVisualBrief(query: string, companyId?: CompanyId): string {
+function hookGraphicVisualBrief(query: string, companyId?: string): string {
+  // Playbook companies carry their visual brief as data; the hardcoded
+  // branches below stay as the fallback for legacy companies and the
+  // keyword-sniffing paths where companyId is undefined.
+  const playbook = companyId ? loadBrandPlaybook(companyId) : null;
+  if (playbook) {
+    return [
+      playbook.hooks.visualBrief,
+      `Original hook context, not visible text: ${compact(query, 120)}`,
+    ].join(" ");
+  }
   if (companyId === "interviewcoder" || /\b(interview\s*coder|interviewcoder)\b/i.test(query)) {
     return [
       "Upper-funnel InterviewCoder hook, not a direct product ad.",
@@ -1065,7 +1076,13 @@ function hookGraphicVisualBrief(query: string, companyId?: CompanyId): string {
   return query;
 }
 
-function hookBrandVisualRules(query: string, companyId?: CompanyId): string {
+function hookBrandVisualRules(query: string, companyId?: string): string {
+  // Playbook companies carry their visual rules as data; hardcoded branches
+  // remain the fallback for legacy companies and keyword-sniffed queries.
+  const playbook = companyId ? loadBrandPlaybook(companyId) : null;
+  if (playbook) {
+    return playbook.hooks.visualRules;
+  }
   if (companyId === "interviewcoder" || /\b(interview\s*coder|interviewcoder)\b/i.test(query)) {
     return [
       "Brand visual system: InterviewCoder.",

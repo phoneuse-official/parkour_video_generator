@@ -2,6 +2,9 @@ export type CompanyId = "interviewcoder" | "cluely" | "levelsfyi" | "dapital" | 
 
 export type CompanyConfig = {
   id: CompanyId;
+  /** True when the config was synthesized from a brand playbook (see
+   * lib/playbookCompanyConfig.ts) rather than hand-written below. */
+  playbookDerived?: boolean;
   name: string;
   mentionAliases: string[];
   defaultAuthor: string;
