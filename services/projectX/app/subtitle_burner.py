@@ -7,15 +7,42 @@ import json
 import re
 import subprocess
 import tempfile
+import os
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-# Karaoke TTF font path (Impact or fallback)
-_IMPACT_FONT = Path("/System/Library/Fonts/Supplemental/Impact.ttf")
-_ARIAL_BLACK_FONT = Path("/System/Library/Fonts/Supplemental/Arial Black.ttf")
-KARAOKE_FONT_PATH = str(_IMPACT_FONT if _IMPACT_FONT.exists() else _ARIAL_BLACK_FONT)
+def _resolve_karaoke_font() -> str:
+    """Cross-platform font resolution for the karaoke subtitle face.
+
+    Order: SUBTITLE_KARAOKE_FONT env override -> repo-bundled fonts ->
+    macOS system Impact/Arial Black -> common Linux bold condensed faces.
+    Raises at import only if literally nothing is found.
+    """
+    candidates = []
+    env_font = os.getenv("SUBTITLE_KARAOKE_FONT", "").strip()
+    if env_font:
+        candidates.append(Path(env_font))
+    repo_fonts = Path(__file__).resolve().parents[2] / "vendor" / "fonts"
+    candidates += sorted(repo_fonts.glob("*.ttf")) if repo_fonts.exists() else []
+    candidates += [
+        Path("/System/Library/Fonts/Supplemental/Impact.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Black.ttf"),
+        Path("/usr/share/fonts/truetype/msttcorefonts/Impact.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    raise FileNotFoundError(
+        "No karaoke subtitle font found. Set SUBTITLE_KARAOKE_FONT or install "
+        "Impact/Liberation fonts (apt install fonts-liberation)."
+    )
+
+
+KARAOKE_FONT_PATH = _resolve_karaoke_font()
 
 # Karaoke template IDs (rendered with PIL, word-by-word highlight)
 # mode: "group" = show whole line with active word highlighted
