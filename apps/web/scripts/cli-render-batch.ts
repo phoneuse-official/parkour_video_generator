@@ -619,6 +619,76 @@ async function buildAudioWav(
   }
 }
 
+type CompositionBrollRow = {
+  atSec: number;
+  holdSec: number;
+  kind: string;
+  source: string;
+  title: string;
+};
+
+/** Writes <final>.composition.json — the per-video composition audit that the
+ * performance data loop joins against (videoId <-> what the video was made
+ * of: broll kinds/timing, first brand appearance, AI/official/meme counts). */
+async function writeCompositionAudit(
+  finalPath: string,
+  props: CliRenderProps,
+  companyId: string,
+  variantId: string,
+): Promise<void> {
+  const fps = (props as { fps?: number }).fps ?? 30;
+  const segments = (props as { segments?: Array<Record<string, unknown>> }).segments ?? [];
+  const rows: CompositionBrollRow[] = [];
+  const counts: Record<string, number> = {};
+  let firstBrandSec: number | null = null;
+  let cursor = 0;
+  for (const segment of segments) {
+    const brolls = (segment.brolls as Array<Record<string, unknown>> | undefined)?.length
+      ? (segment.brolls as Array<Record<string, unknown>>)
+      : segment.broll
+        ? [segment.broll as Record<string, unknown>]
+        : [];
+    for (const broll of brolls) {
+      const attribution = String(broll.attributionSource ?? "");
+      const title = String(broll.title ?? broll.query ?? "");
+      const kind = broll.source === "generated"
+        ? "ai"
+        : /official/.test(`${attribution} ${title}`)
+          ? "official"
+          : /family_guy|meme/i.test(title)
+            ? "meme"
+            : /brand_reference/.test(attribution)
+              ? "brand_reference"
+              : "stock";
+      const atSec = (cursor + Number(broll.startFrame ?? 0)) / fps;
+      rows.push({
+        atSec: Math.round(atSec * 10) / 10,
+        holdSec: Math.round(((Number(broll.endFrame ?? 0) - Number(broll.startFrame ?? 0)) / fps) * 10) / 10,
+        kind,
+        source: attribution || String(broll.source ?? ""),
+        title: title.slice(0, 80),
+      });
+      counts[kind] = (counts[kind] ?? 0) + 1;
+      if (firstBrandSec === null && (kind === "official" || kind === "brand_reference")) {
+        firstBrandSec = Math.round(atSec * 10) / 10;
+      }
+    }
+    cursor += Number(segment.durationInFrames ?? 0);
+  }
+  const audit = {
+    videoId: `${companyId}-${variantId}`,
+    companyId,
+    variantId,
+    renderedAt: new Date().toISOString(),
+    fileBytes: statSync(finalPath).size,
+    durationSec: Math.round((cursor / fps) * 10) / 10,
+    firstBrandSec,
+    brollCounts: counts,
+    brolls: rows,
+  };
+  await writeFile(`${finalPath}.composition.json`, JSON.stringify(audit, null, 2), "utf8");
+}
+
 async function muxFinalVideo(
   mutedVideoPath: string,
   wavPath: string,
@@ -859,6 +929,9 @@ async function main(): Promise<number> {
       for (const tempPath of [mutedPropsPath, mutedVideoPath, wavPath]) {
         await unlink(tempPath).catch(() => {});
       }
+      await writeCompositionAudit(finalPath, props, args.company, variantId).catch((error) => {
+        console.warn(`[${item.number}] composition audit failed: ${error instanceof Error ? error.message : error}`);
+      });
       console.log(`[${item.number}] done ${finalPath} (${statSync(finalPath).size} bytes)`);
       results.push({ number: item.number, variantId, status: "done" });
     } catch (error) {
