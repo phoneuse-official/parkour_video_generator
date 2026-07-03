@@ -9,11 +9,15 @@ type ExecFileLike = (
   options: { timeout: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
-export function parseSipsDimensions(stdout: string): { width: number; height: number } | null {
-  const width = Number(/pixelWidth:\s*(\d+)/.exec(stdout)?.[1] ?? 0);
-  const height = Number(/pixelHeight:\s*(\d+)/.exec(stdout)?.[1] ?? 0);
+export function parseProbeDimensions(stdout: string): { width: number; height: number } | null {
+  const [widthRaw, heightRaw] = stdout.trim().split(/[,\n]/);
+  const width = Number(widthRaw ?? 0);
+  const height = Number(heightRaw ?? 0);
   return width > 0 && height > 0 ? { width, height } : null;
 }
+
+/** @deprecated macOS-era name kept for callers/tests; sips is gone. */
+export const parseSipsDimensions = parseProbeDimensions;
 
 export function isRasterImageMimeType(mimeType: string): boolean {
   const normalized = mimeType.split(";")[0]?.trim().toLowerCase();
@@ -30,10 +34,20 @@ export async function validateLocalImageFile(
 ): Promise<boolean | null> {
   const run = options.execFile ?? execFileAsync;
   try {
-    const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", filePath], {
-      timeout: 5000,
-    });
-    return parseSipsDimensions(stdout) !== null;
+    // ffprobe decodes png/jpeg/webp/gif/avif headers and is the one binary
+    // every deployment target already has (sips was macOS-only).
+    const { stdout } = await run(
+      "ffprobe",
+      [
+        "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "stream=width,height",
+        "-of", "csv=p=0",
+        filePath,
+      ],
+      { timeout: 5000 },
+    );
+    return parseProbeDimensions(stdout) !== null;
   } catch (error) {
     const nodeError = error as NodeJS.ErrnoException;
     return nodeError.code === "ENOENT" ? null : false;

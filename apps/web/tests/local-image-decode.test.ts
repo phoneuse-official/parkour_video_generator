@@ -3,17 +3,17 @@ import test from "node:test";
 
 import {
   isRasterImageMimeType,
-  parseSipsDimensions,
+  parseProbeDimensions,
   validateLocalImageFile,
 } from "../lib/localImageDecode";
 
-test("local image decode helpers parse sips dimensions", () => {
-  assert.deepEqual(parseSipsDimensions("pixelWidth: 1080\npixelHeight: 1920\n"), {
+test("local image decode helpers parse probe dimensions", () => {
+  assert.deepEqual(parseProbeDimensions("1080,1920\n"), {
     width: 1080,
     height: 1920,
   });
-  assert.equal(parseSipsDimensions("pixelWidth: 0\npixelHeight: 1920\n"), null);
-  assert.equal(parseSipsDimensions("not image metadata"), null);
+  assert.equal(parseProbeDimensions("0,1920\n"), null);
+  assert.equal(parseProbeDimensions("not image metadata"), null);
 });
 
 test("local image decode helpers identify raster image mime types", () => {
@@ -25,10 +25,10 @@ test("local image decode helpers identify raster image mime types", () => {
   assert.equal(isRasterImageMimeType("video/mp4"), false);
 });
 
-test("local image decode helpers map sips failures to cache decisions", async () => {
+test("local image decode helpers map probe failures to cache decisions", async () => {
   const ok = await validateLocalImageFile("/tmp/ok.png", {
     execFile: async () => ({
-      stdout: "pixelWidth: 640\npixelHeight: 360\n",
+      stdout: "640,360\n",
       stderr: "",
     }),
   });
@@ -36,7 +36,7 @@ test("local image decode helpers map sips failures to cache decisions", async ()
 
   const bad = await validateLocalImageFile("/tmp/bad.png", {
     execFile: async () => ({
-      stdout: "pixelWidth: 0\npixelHeight: 360\n",
+      stdout: "0,360\n",
       stderr: "",
     }),
   });
@@ -44,7 +44,7 @@ test("local image decode helpers map sips failures to cache decisions", async ()
 
   const missingTool = await validateLocalImageFile("/tmp/ok.png", {
     execFile: async () => {
-      const error = new Error("missing sips") as NodeJS.ErrnoException;
+      const error = new Error("missing ffprobe") as NodeJS.ErrnoException;
       error.code = "ENOENT";
       throw error;
     },
