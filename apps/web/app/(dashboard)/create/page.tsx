@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
 import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
+import { useT } from "@/lib/i18n";
 import {
   isScriptSeedType,
   ScriptIntakePanel,
@@ -13,6 +14,7 @@ import {
 type CreateTab = "script" | "remix" | "exclusive";
 
 export default function CreatePage() {
+  const t = useT();
   const [activeTab, setActiveTab] = useState<CreateTab>("script");
   const [initialSeedType, setInitialSeedType] = useState<ScriptSeedType>("url");
   const [initialSeedValue, setInitialSeedValue] = useState("");
@@ -52,15 +54,15 @@ export default function CreatePage() {
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
-                <h1 className="text-xl font-semibold">Create</h1>
+                <h1 className="text-xl font-semibold">{t("Create")}</h1>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Collect the source first. Studio handles script variants, previews, and MP4 export.
+                  {t("Collect the source first. Studio handles script variants, previews, and MP4 export.")}
                 </p>
               </div>
             </div>
             <div
               role="tablist"
-              aria-label="Video generation mode"
+              aria-label={t("Video generation mode")}
               className="grid w-full grid-cols-3 rounded-lg border border-border bg-muted/20 p-1 sm:w-[560px]"
             >
               <button
@@ -75,7 +77,7 @@ export default function CreatePage() {
                 }`}
               >
                 <Upload className="h-4 w-4" />
-                Remix
+                {t("Remix")}
               </button>
               <button
                 type="button"
@@ -89,7 +91,7 @@ export default function CreatePage() {
                 }`}
               >
                 <FileText className="h-4 w-4" />
-                Script or URL
+                {t("Script or URL")}
               </button>
               <button
                 type="button"
@@ -103,7 +105,7 @@ export default function CreatePage() {
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />
-                Exclusive
+                {t("Exclusive")}
               </button>
             </div>
           </div>
@@ -117,7 +119,7 @@ export default function CreatePage() {
         ) : activeTab === "remix" ? (
           <section
             role="tabpanel"
-            aria-label="Source-video remix"
+            aria-label={t("Source-video remix")}
             className="min-w-0"
           >
             <RemixVideoPanel />

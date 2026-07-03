@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useT, type Translator } from "@/lib/i18n";
 import { parseRemixHandoff, REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { cn } from "@/lib/utils";
@@ -506,24 +507,24 @@ function isVariantJob(job: Job): boolean {
   return Boolean(job.parentJobId || job.variantIndex);
 }
 
-function jobKindLabel(job: Job): string {
+function jobKindLabel(job: Job, t: Translator): string {
   if (isVariantJob(job)) {
-    return `Variant ${job.variantIndex ?? ""}`.trim();
+    return t("Variant {n}", { n: job.variantIndex ?? "" }).trim();
   }
-  return "Main remix";
+  return t("Main remix");
 }
 
-function jobStatusLabel(job: Job): string {
+function jobStatusLabel(job: Job, t: Translator): string {
   if (job.status === "COMPLETED") {
-    return "Done";
+    return t("Done");
   }
   if (job.status === "FAILED") {
-    return "Failed";
+    return t("Failed");
   }
   if (job.status === "PROCESSING") {
-    return `Running ${Math.max(0, Math.min(100, job.progress))}%`;
+    return t("Running {p}%", { p: Math.max(0, Math.min(100, job.progress)) });
   }
-  return "Queued";
+  return t("Queued");
 }
 
 function jobSecondaryLabel(job: Job): string {
@@ -650,6 +651,7 @@ type CharacterChoiceGroupProps = {
 };
 
 function CharacterChoiceGroup({ title, characters, selectedId, onSelect }: CharacterChoiceGroupProps) {
+  const t = useT();
   return (
     <div className="min-w-0">
       <div className="mb-3 flex items-center justify-between gap-3 border-b border-border/70 pb-2">
@@ -657,7 +659,7 @@ function CharacterChoiceGroup({ title, characters, selectedId, onSelect }: Chara
           {title}
         </div>
         <div className="text-xs font-medium text-muted-foreground">
-          {characters.length} option{characters.length === 1 ? "" : "s"}
+          {characters.length === 1 ? t("1 option") : t("{n} options", { n: characters.length })}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -733,6 +735,7 @@ function variantStatusCellClass(status: JobStatus): string {
 }
 
 function RemixVariantStatusGrid({ group, className }: RemixVariantStatusGridProps) {
+  const t = useT();
   const variantJobs = group.jobs.filter(isVariantJob).sort(compareRemixJobs);
 
   if (variantJobs.length === 0) {
@@ -748,7 +751,7 @@ function RemixVariantStatusGrid({ group, className }: RemixVariantStatusGridProp
 
   return (
     <div
-      aria-label={`${group.title} variant status map`}
+      aria-label={t("{title} variant status map", { title: group.title })}
       className={cn(
         "min-w-0 rounded-md border border-border/70 bg-background/35 px-3 py-2",
         className,
@@ -758,7 +761,7 @@ function RemixVariantStatusGrid({ group, className }: RemixVariantStatusGridProp
         {legendItems.map((item) => (
           <span key={item.label} className="inline-flex items-center gap-1.5">
             <span className={cn("h-1.5 w-1.5 rounded-full", item.className)} />
-            {item.label}
+            {t(item.label)}
           </span>
         ))}
       </div>
@@ -768,8 +771,8 @@ function RemixVariantStatusGrid({ group, className }: RemixVariantStatusGridProp
           return (
             <span
               key={job.id}
-              title={`Variant ${variantNumber}: ${jobStatusLabel(job)}`}
-              aria-label={`Variant ${variantNumber}: ${jobStatusLabel(job)}`}
+              title={t("Variant {n}: {status}", { n: variantNumber, status: jobStatusLabel(job, t) })}
+              aria-label={t("Variant {n}: {status}", { n: variantNumber, status: jobStatusLabel(job, t) })}
               className={cn(
                 "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border text-[10px] font-semibold tabular-nums",
                 variantStatusCellClass(job.status),
@@ -813,6 +816,7 @@ function CompactRemixJobRow({
   onDelete,
   onToggleError,
 }: CompactRemixJobRowProps) {
+  const t = useT();
   const errorSummary = job.errorMessage ? summarizeRemixJobError(job.errorMessage) : null;
   const secondaryLabel = jobSecondaryLabel(job);
   const progress = Math.max(0, Math.min(100, job.progress));
@@ -841,15 +845,15 @@ function CompactRemixJobRow({
               checked={selected}
               disabled={disabled}
               onChange={onSelect}
-              aria-label={`Select ${job.title}`}
+              aria-label={t("Select {title}", { title: job.title })}
               className="h-3.5 w-3.5"
             />
           </label>
           <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-semibold text-muted-foreground">
-            {jobKindLabel(job)}
+            {jobKindLabel(job, t)}
           </span>
           <span className={cn("inline-flex shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold", statusToneClass(job.status))}>
-            {jobStatusLabel(job)}
+            {jobStatusLabel(job, t)}
           </span>
           {secondaryLabel && (
             <span className="min-w-0 truncate text-xs text-muted-foreground">
@@ -875,14 +879,14 @@ function CompactRemixJobRow({
                 title={disabledReason ?? undefined}
                 className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Preview
+                {t("Preview")}
               </button>
               <a
                 href={videoWorkerApi.downloadJob(job.id)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-green-500/70 px-2.5 py-1.5 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5" />
-                Download
+                {t("Download")}
               </a>
               {showPrimaryCreateVariants && (
                 <button
@@ -892,7 +896,7 @@ function CompactRemixJobRow({
                   title={disabledReason ?? undefined}
                   className="rounded-md border border-blue-500/60 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Create variants
+                  {t("Create variants")}
                 </button>
               )}
             </>
@@ -900,8 +904,8 @@ function CompactRemixJobRow({
           <details className="relative">
             <summary
               className="inline-flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden"
-              aria-label={`More actions for ${job.title}`}
-              title="More actions"
+              aria-label={t("More actions for {title}", { title: job.title })}
+              title={t("More actions")}
             >
               <MoreHorizontal className="h-4 w-4" />
             </summary>
@@ -915,7 +919,7 @@ function CompactRemixJobRow({
                   className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
-                  Stop
+                  {t("Stop")}
                 </button>
               ) : (
                 <button
@@ -926,7 +930,7 @@ function CompactRemixJobRow({
                   className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Retry
+                  {t("Retry")}
                 </button>
               )}
               {job.status === "COMPLETED" && variantJob && (
@@ -937,7 +941,7 @@ function CompactRemixJobRow({
                   title={disabledReason ?? undefined}
                   className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Create variants
+                  {t("Create variants")}
                 </button>
               )}
               {job.status === "COMPLETED" && job.projectMode === "growth" && !job.parentJobId && (
@@ -947,7 +951,7 @@ function CompactRemixJobRow({
                   rel="noreferrer"
                   className="inline-flex h-8 items-center rounded-md px-2 text-xs font-semibold hover:bg-muted"
                 >
-                  Fix segments
+                  {t("Fix segments")}
                 </a>
               )}
               <button
@@ -958,7 +962,7 @@ function CompactRemixJobRow({
                 className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete
+                {t("Delete")}
               </button>
             </div>
           </details>
@@ -981,7 +985,7 @@ function CompactRemixJobRow({
               onClick={onToggleError}
               className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
             >
-              {errorExpanded ? "Hide details" : "Show details"}
+              {errorExpanded ? t("Hide details") : t("Show details")}
             </button>
           )}
           {errorExpanded && (
@@ -1016,6 +1020,7 @@ export function RemixVideoPanel() {
     setAdBrief,
     hardAds,
   } = useAppStore();
+  const t = useT();
   const [sourceUrl, setSourceUrl] = useState("");
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
   const [variantCount, setVariantCount] = useState(1);
@@ -1062,12 +1067,12 @@ export function RemixVideoPanel() {
   const selectedPeterCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? "";
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
-  const remixBusyDisabledReason = busy !== null ? "Wait for the current Remix action to finish." : null;
+  const remixBusyDisabledReason = busy !== null ? t("Wait for the current Remix action to finish.") : null;
   const loadUrlDisabledReason =
     remixBusyDisabledReason
       ? remixBusyDisabledReason
       : !sourceUrl.trim()
-        ? "Paste a source video URL before loading."
+        ? t("Paste a source video URL before loading.")
         : null;
   const softAdBriefReady =
     projectMode !== "ad" ||
@@ -1076,11 +1081,11 @@ export function RemixVideoPanel() {
     remixBusyDisabledReason
       ? remixBusyDisabledReason
       : selectedSourceCount === 0
-        ? "Load or upload at least one source video before generating remix videos."
+        ? t("Load or upload at least one source video before generating remix videos.")
         : !selectedLeftCharacterId || !selectedPeterCharacterId
-          ? "Choose both character tracks before generating remix videos."
+          ? t("Choose both character tracks before generating remix videos.")
           : !softAdBriefReady
-            ? "Complete the ad brief before generating remix videos."
+            ? t("Complete the ad brief before generating remix videos.")
             : null;
   const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
@@ -1116,16 +1121,16 @@ export function RemixVideoPanel() {
   const busyActionReason = remixBusyDisabledReason;
   const selectAllDisabledReason =
     busyActionReason ??
-    (allSelectableJobIds.length === 0 ? "No Remix jobs are available to select yet." : null);
+    (allSelectableJobIds.length === 0 ? t("No Remix jobs are available to select yet.") : null);
   const pauseSelectedDisabledReason =
     busyActionReason ??
-    (selectedActiveJobIds.length === 0 ? "Select queued or processing Remix jobs before pausing." : null);
+    (selectedActiveJobIds.length === 0 ? t("Select queued or processing Remix jobs before pausing.") : null);
   const startSelectedDisabledReason =
     busyActionReason ??
-    (selectedStartableJobIds.length === 0 ? "Select failed or queued Remix jobs before starting them." : null);
+    (selectedStartableJobIds.length === 0 ? t("Select failed or queued Remix jobs before starting them.") : null);
   const deleteSelectedDisabledReason =
     busyActionReason ??
-    (selectedDeleteCount === 0 ? "Select completed, failed, queued, or stopped Remix jobs before deleting." : null);
+    (selectedDeleteCount === 0 ? t("Select completed, failed, queued, or stopped Remix jobs before deleting.") : null);
 
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
@@ -1169,10 +1174,13 @@ export function RemixVideoPanel() {
     setSelectedVideoIds(new Set(handoff.selectedVideoIds));
     setSourceStatus({
       tone: "success",
-      message: `Loaded ${normalizedVideos.length} rendered video${normalizedVideos.length === 1 ? "" : "s"} from Studio.`,
+      message:
+        normalizedVideos.length === 1
+          ? t("Loaded 1 rendered video from Studio.")
+          : t("Loaded {n} rendered videos from Studio.", { n: normalizedVideos.length }),
     });
-    toast.success("Studio render loaded for Remix variants.");
-  }, [setSourceVideos]);
+    toast.success(t("Studio render loaded for Remix variants."));
+  }, [setSourceVideos, t]);
 
   useEffect(() => {
     if (characters.length === 0) {
@@ -1248,25 +1256,32 @@ export function RemixVideoPanel() {
     if (!trimmedUrl) {
       setSourceStatus({
         tone: "error",
-        message: "Paste a source video URL before loading.",
+        message: t("Paste a source video URL before loading."),
       });
       return;
     }
     setBusy("parse");
-    setSourceStatus({ tone: "info", message: "Loading source video..." });
+    setSourceStatus({ tone: "info", message: t("Loading source video...") });
     try {
       const payload = asRecord(await videoWorkerApi.parseInstagram(trimmedUrl));
       const videos = arrayValue(payload.videos ?? payload.sourceVideos).map(normalizeSourceVideo);
       if (videos.length === 0) {
-        throw new Error("No source videos were found for that URL.");
+        throw new Error(t("No source videos were found for that URL."));
       }
       setSourceVideos(videos);
       setSelectedVideoIds(new Set(videos.map((video) => video.id)));
       setSourceStatus({
         tone: "success",
-        message: `Loaded ${videos.length} source video${videos.length === 1 ? "" : "s"}.`,
+        message:
+          videos.length === 1
+            ? t("Loaded 1 source video.")
+            : t("Loaded {n} source videos.", { n: videos.length }),
       });
-      toast.success(`Found ${videos.length} source video${videos.length === 1 ? "" : "s"}`);
+      toast.success(
+        videos.length === 1
+          ? t("Found 1 source video")
+          : t("Found {n} source videos", { n: videos.length }),
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setSourceStatus({ tone: "error", message });
@@ -1283,20 +1298,23 @@ export function RemixVideoPanel() {
     }
     setBusy("upload");
     setSourceStatus(null);
-    setUploadStatus({ tone: "info", message: `Uploading ${file.name}...` });
+    setUploadStatus({ tone: "info", message: t("Uploading {name}...", { name: file.name }) });
     try {
       const payload = asRecord(await videoWorkerApi.uploadVideo(file));
       const videos = arrayValue(payload.sourceVideos ?? payload.videos).map(normalizeSourceVideo);
       if (videos.length === 0) {
-        throw new Error("Upload finished, but no source video was returned.");
+        throw new Error(t("Upload finished, but no source video was returned."));
       }
       setSourceVideos([...sourceVideos, ...videos]);
       setSelectedVideoIds((current) => new Set([...current, ...videos.map((video) => video.id)]));
       setUploadStatus({
         tone: "success",
-        message: `Uploaded ${videos.length} local video${videos.length === 1 ? "" : "s"} from ${file.name}.`,
+        message:
+          videos.length === 1
+            ? t("Uploaded 1 local video from {name}.", { name: file.name })
+            : t("Uploaded {n} local videos from {name}.", { n: videos.length, name: file.name }),
       });
-      toast.success(`Uploaded ${file.name}`);
+      toast.success(t("Uploaded {name}", { name: file.name }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setUploadStatus({ tone: "error", message });
@@ -1321,7 +1339,7 @@ export function RemixVideoPanel() {
 
   const createJobs = async () => {
     if (selectedVideoIds.size === 0 || !selectedLeftCharacterId || !selectedPeterCharacterId) {
-      toast.error("Select at least one source video and one Peter appearance.");
+      toast.error(t("Select at least one source video and one Peter appearance."));
       return;
     }
     setBusy("queue");
@@ -1353,13 +1371,15 @@ export function RemixVideoPanel() {
       const preflight = await videoWorkerApi.preflightRemix(requestPayload);
       setPreflightResult(preflight);
       if (!preflight.ok) {
-        toast.error(preflight.blockingIssues[0] || "Remix setup needs attention before queueing.");
+        toast.error(preflight.blockingIssues[0] || t("Remix setup needs attention before queueing."));
         return;
       }
       const payload = await videoWorkerApi.createJobs(requestPayload);
       setJobs(arrayValue(payload.jobs).map(normalizeJob));
       toast.success(
-        `Queued ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}.`,
+        queuedVariantTotal === 1
+          ? t("Queued 1 remix video.")
+          : t("Queued {n} remix videos.", { n: queuedVariantTotal }),
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -1382,7 +1402,9 @@ export function RemixVideoPanel() {
 
   const deleteJobWithConfirmation = (job: Job) => {
     const confirmed = window.confirm(
-      `Delete "${job.title}"?\n\nThis removes the worker job record and cannot be undone.`,
+      t('Delete "{title}"?\n\nThis removes the worker job record and cannot be undone.', {
+        title: job.title,
+      }),
     );
     if (!confirmed) {
       return;
@@ -1392,7 +1414,9 @@ export function RemixVideoPanel() {
 
   const stopJobWithConfirmation = (job: Job) => {
     const confirmed = window.confirm(
-      `Stop "${job.title}"?\n\nThis pauses the active Remix worker job and may leave partial working files in place.`,
+      t('Stop "{title}"?\n\nThis pauses the active Remix worker job and may leave partial working files in place.', {
+        title: job.title,
+      }),
     );
     if (!confirmed) {
       return;
@@ -1450,7 +1474,11 @@ export function RemixVideoPanel() {
     if (jobIds.length === 0) {
       return;
     }
-    const confirmed = window.confirm(`Delete ${jobIds.length} selected job${jobIds.length === 1 ? "" : "s"}?`);
+    const confirmed = window.confirm(
+      jobIds.length === 1
+        ? t("Delete 1 selected job?")
+        : t("Delete {n} selected jobs?", { n: jobIds.length }),
+    );
     if (!confirmed) {
       return;
     }
@@ -1466,11 +1494,17 @@ export function RemixVideoPanel() {
       const skippedCount = Array.isArray(result.skipped) ? result.skipped.length : 0;
       const deletedCount = Array.isArray(result.deleted) ? result.deleted.length : 0;
       if (deletedCount > 0) {
-        toast.success(`Deleted ${deletedCount} job${deletedCount === 1 ? "" : "s"}.`);
+        toast.success(
+          deletedCount === 1 ? t("Deleted 1 job.") : t("Deleted {n} jobs.", { n: deletedCount }),
+        );
       }
       if (skippedCount > 0) {
         const reason = typeof result.skipped?.[0]?.reason === "string" ? `: ${result.skipped[0].reason}` : "";
-        toast.error(`${skippedCount} processing job${skippedCount === 1 ? "" : "s"} skipped${reason}.`);
+        toast.error(
+          skippedCount === 1
+            ? t("1 processing job skipped{reason}.", { reason })
+            : t("{n} processing jobs skipped{reason}.", { n: skippedCount, reason }),
+        );
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -1485,7 +1519,11 @@ export function RemixVideoPanel() {
       return;
     }
     if (action === "pause") {
-      const confirmed = window.confirm(`Pause ${jobIds.length} selected active job${jobIds.length === 1 ? "" : "s"}?`);
+      const confirmed = window.confirm(
+        jobIds.length === 1
+          ? t("Pause 1 selected active job?")
+          : t("Pause {n} selected active jobs?", { n: jobIds.length }),
+      );
       if (!confirmed) {
         return;
       }
@@ -1502,12 +1540,22 @@ export function RemixVideoPanel() {
       const skippedCount = Array.isArray(result.skipped) ? result.skipped.length : 0;
       if (changedCount > 0) {
         toast.success(
-          `${action === "pause" ? "Paused" : "Started"} ${changedCount} job${changedCount === 1 ? "" : "s"}.`,
+          action === "pause"
+            ? changedCount === 1
+              ? t("Paused 1 job.")
+              : t("Paused {n} jobs.", { n: changedCount })
+            : changedCount === 1
+              ? t("Started 1 job.")
+              : t("Started {n} jobs.", { n: changedCount }),
         );
       }
       if (skippedCount > 0) {
         const reason = typeof result.skipped?.[0]?.reason === "string" ? `: ${result.skipped[0].reason}` : "";
-        toast.error(`${skippedCount} selected job${skippedCount === 1 ? "" : "s"} skipped${reason}.`);
+        toast.error(
+          skippedCount === 1
+            ? t("1 selected job skipped{reason}.", { reason })
+            : t("{n} selected jobs skipped{reason}.", { n: skippedCount, reason }),
+        );
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -1529,7 +1577,7 @@ export function RemixVideoPanel() {
   const renameGroup = async (group: RemixJobGroup) => {
     const title = renameDraft.replace(/\s+/g, " ").trim();
     if (!title) {
-      toast.error("Parent name cannot be empty.");
+      toast.error(t("Parent name cannot be empty."));
       return;
     }
     if (title === group.title) {
@@ -1552,7 +1600,11 @@ export function RemixVideoPanel() {
       setRenamingGroupId(null);
       setRenameDraft("");
       const changedCount = Array.isArray(result.changed) ? result.changed.length : group.jobs.length;
-      toast.success(`Renamed parent for ${changedCount} job${changedCount === 1 ? "" : "s"}.`);
+      toast.success(
+        changedCount === 1
+          ? t("Renamed parent for 1 job.")
+          : t("Renamed parent for {n} jobs.", { n: changedCount }),
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1586,7 +1638,7 @@ export function RemixVideoPanel() {
     }
     const draft = batchVariantDraft;
     if (!draft.leftCharacterId || !draft.peterCharacterId) {
-      toast.error("Pick one left track and one Peter appearance.");
+      toast.error(t("Pick one left track and one Peter appearance."));
       return;
     }
     const count = Math.max(1, Math.min(100, Number(draft.count || 1)));
@@ -1601,7 +1653,7 @@ export function RemixVideoPanel() {
       });
       setBatchVariantDraft(null);
       await refreshBootstrap();
-      toast.success(`Queued ${count} variant${count === 1 ? "" : "s"}.`);
+      toast.success(count === 1 ? t("Queued 1 variant.") : t("Queued {n} variants.", { n: count }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1624,7 +1676,7 @@ export function RemixVideoPanel() {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    toast(`Preparing download: ${filename}`);
+    toast(t("Preparing download: {filename}", { filename }));
     window.setTimeout(() => {
       setBusy(null);
     }, 1200);
@@ -1635,7 +1687,10 @@ export function RemixVideoPanel() {
       return;
     }
     const confirmed = window.confirm(
-      `Clean intermediate/cache files for "${label}"?\n\nDownloadable MP4 files will be kept. Main remixes keep the minimum files needed for creating variants.`,
+      t(
+        'Clean intermediate/cache files for "{label}"?\n\nDownloadable MP4 files will be kept. Main remixes keep the minimum files needed for creating variants.',
+        { label },
+      ),
     );
     if (!confirmed) {
       return;
@@ -1662,15 +1717,27 @@ export function RemixVideoPanel() {
       }
       await refreshBootstrap();
       if (cleanedCount > 0) {
-        toast.success(`Cleaned ${cleanedCount} job${cleanedCount === 1 ? "" : "s"}: ${formatBytes(bytesRemoved)} removed.`);
+        toast.success(
+          cleanedCount === 1
+            ? t("Cleaned 1 job: {bytes} removed.", { bytes: formatBytes(bytesRemoved) })
+            : t("Cleaned {n} jobs: {bytes} removed.", { n: cleanedCount, bytes: formatBytes(bytesRemoved) }),
+        );
       } else {
-        toast(`No cache files needed cleanup for ${label}.`);
+        toast(t("No cache files needed cleanup for {label}.", { label }));
       }
       if (filesRemoved > 0 && bytesRemoved === 0) {
-        toast(`${filesRemoved} small cache file${filesRemoved === 1 ? "" : "s"} removed.`);
+        toast(
+          filesRemoved === 1
+            ? t("1 small cache file removed.")
+            : t("{n} small cache files removed.", { n: filesRemoved }),
+        );
       }
       if (failures.length > 0) {
-        toast.error(`Cleanup skipped ${failures.length} job${failures.length === 1 ? "" : "s"}: ${failures[0]}`);
+        toast.error(
+          failures.length === 1
+            ? t("Cleanup skipped 1 job: {error}", { error: failures[0] })
+            : t("Cleanup skipped {n} jobs: {error}", { n: failures.length, error: failures[0] }),
+        );
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -1728,9 +1795,9 @@ export function RemixVideoPanel() {
         <section className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.22fr)]">
           <div className="grid min-w-0 gap-4">
             <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-              <h2 className="text-base font-semibold">1. Add source video</h2>
+              <h2 className="text-base font-semibold">{t("1. Add source video")}</h2>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                Paste a source video URL or upload an MP4. Selected sources will become remix projects.
+                {t("Paste a source video URL or upload an MP4. Selected sources will become remix projects.")}
               </p>
               <div className="mt-4 flex min-w-0 flex-col gap-2 sm:flex-row xl:flex-col 2xl:flex-row">
                 <input
@@ -1742,7 +1809,7 @@ export function RemixVideoPanel() {
                       setSourceStatus(null);
                     }
                   }}
-                  placeholder="Instagram reel, profile, or direct video URL"
+                  placeholder={t("Instagram reel, profile, or direct video URL")}
                   disabled={busy !== null}
                 />
                 <button
@@ -1753,7 +1820,7 @@ export function RemixVideoPanel() {
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
                   <Link2 className="h-4 w-4" />
-                  {busy === "parse" ? "Loading..." : "Load URL"}
+                  {busy === "parse" ? t("Loading...") : t("Load URL")}
                 </button>
               </div>
               {sourceStatus && (
@@ -1777,7 +1844,7 @@ export function RemixVideoPanel() {
                   accept="video/*"
                   onChange={uploadVideo}
                   disabled={busy !== null}
-                  aria-label="Upload MP4"
+                  aria-label={t("Upload MP4")}
                   className="hidden"
                 />
                 <button
@@ -1788,7 +1855,7 @@ export function RemixVideoPanel() {
                   className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Upload className="h-4 w-4" />
-                  {busy === "upload" ? "Uploading..." : "Upload MP4"}
+                  {busy === "upload" ? t("Uploading...") : t("Upload MP4")}
                 </button>
                 {uploadStatus && (
                   <div
@@ -1850,18 +1917,18 @@ export function RemixVideoPanel() {
                 })}
                 {sourceVideos.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-                    Add a URL or upload a short MP4.
+                    {t("Add a URL or upload a short MP4.")}
                   </div>
                 )}
               </div>
             </div>
 
             <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-              <h2 className="text-base font-semibold">3. Output settings</h2>
+              <h2 className="text-base font-semibold">{t("3. Output settings")}</h2>
               <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Subtitle template
+                    {t("Subtitle template")}
                   </label>
                   <select
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
@@ -1878,7 +1945,7 @@ export function RemixVideoPanel() {
 
                 <div>
                   <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Subtitle placement
+                    {t("Subtitle placement")}
                   </label>
                   <select
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
@@ -1887,16 +1954,16 @@ export function RemixVideoPanel() {
                       setSubtitlePosition(event.target.value as Job["subtitlePosition"])
                     }
                   >
-                    <option value="safe">Character-safe middle subtitles</option>
-                    <option value="bottom">Character-safe bottom subtitles</option>
-                    <option value="center">Upper center subtitles</option>
-                    <option value="none">No subtitles</option>
+                    <option value="safe">{t("Character-safe middle subtitles")}</option>
+                    <option value="bottom">{t("Character-safe bottom subtitles")}</option>
+                    <option value="center">{t("Upper center subtitles")}</option>
+                    <option value="none">{t("No subtitles")}</option>
                   </select>
                 </div>
 
                 <div>
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Output mode
+                    {t("Output mode")}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {(["growth", "ad"] as const).map((mode) => (
@@ -1910,7 +1977,7 @@ export function RemixVideoPanel() {
                             : "border-border hover:bg-muted"
                         }`}
                       >
-                        {mode === "growth" ? "Growth" : "Soft Ad"}
+                        {mode === "growth" ? t("Growth") : t("Soft Ad")}
                       </button>
                     ))}
                   </div>
@@ -1919,12 +1986,12 @@ export function RemixVideoPanel() {
                 {projectMode === "ad" && (
                   <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
                     <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                      Product brief
+                      {t("Product brief")}
                     </div>
                     <div className="grid gap-3 rounded-lg border border-border bg-background p-3 sm:grid-cols-2">
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                          Product name
+                          {t("Product name")}
                         </span>
                         <input
                           value={adBrief.productName}
@@ -1935,7 +2002,7 @@ export function RemixVideoPanel() {
                       </label>
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                          Product URL
+                          {t("Product URL")}
                         </span>
                         <input
                           value={adBrief.productUrl}
@@ -1946,41 +2013,41 @@ export function RemixVideoPanel() {
                       </label>
                       <label className="block text-sm sm:col-span-2">
                         <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                          Product summary
+                          {t("Product summary")}
                         </span>
                         <textarea
                           value={adBrief.productSummary}
                           onChange={(event) => setAdBrief({ productSummary: event.target.value })}
                           className="min-h-20 w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                          placeholder="What the product helps with, in one practical sentence."
+                          placeholder={t("What the product helps with, in one practical sentence.")}
                         />
                       </label>
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                          Target audience
+                          {t("Target audience")}
                         </span>
                         <input
                           value={adBrief.targetAudience}
                           onChange={(event) => setAdBrief({ targetAudience: event.target.value })}
                           className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                          placeholder="Software engineers preparing interviews"
+                          placeholder={t("Software engineers preparing interviews")}
                         />
                       </label>
                       <label className="block text-sm">
                         <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                          CTA
+                          {t("CTA")}
                         </span>
                         <input
                           value={adBrief.ctaText}
                           onChange={(event) => setAdBrief({ ctaText: event.target.value })}
                           className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                          placeholder="Comment VC and I will send you the link."
+                          placeholder={t("Comment VC and I will send you the link.")}
                         />
                       </label>
                     </div>
                     {!softAdBriefReady && (
                       <div className="mt-2 text-xs font-medium text-amber-300">
-                        Product name plus a summary or URL are required.
+                        {t("Product name plus a summary or URL are required.")}
                       </div>
                     )}
                   </div>
@@ -1988,7 +2055,7 @@ export function RemixVideoPanel() {
 
                 <div>
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Variant mix
+                    {t("Variant mix")}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {[
@@ -2005,7 +2072,7 @@ export function RemixVideoPanel() {
                             : "border-border hover:bg-muted"
                         }`}
                       >
-                        {label}
+                        {t(label)}
                       </button>
                     ))}
                   </div>
@@ -2013,7 +2080,7 @@ export function RemixVideoPanel() {
 
                 <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Tail Hard Ad
+                    {t("Tail Hard Ad")}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <button
@@ -2026,8 +2093,8 @@ export function RemixVideoPanel() {
                           : "border-border hover:bg-muted",
                       )}
                     >
-                      <span className="block text-sm font-semibold">No Ad</span>
-                      <span className="mt-1 block text-xs text-muted-foreground">Keep the remix variant only</span>
+                      <span className="block text-sm font-semibold">{t("No Ad")}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">{t("Keep the remix variant only")}</span>
                     </button>
                     {enabledHardAds.map((ad) => (
                       <button
@@ -2050,7 +2117,7 @@ export function RemixVideoPanel() {
                   </div>
                   {enabledHardAds.length === 0 && (
                     <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                      Upload hard ads in Settings to include them in the remix source.
+                      {t("Upload hard ads in Settings to include them in the remix source.")}
                     </div>
                   )}
                 </div>
@@ -2060,7 +2127,7 @@ export function RemixVideoPanel() {
                 htmlFor="remix-variant-count"
                 className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
               >
-                Variants per source
+                {t("Variants per source")}
               </label>
               <div className="grid grid-cols-[1fr_auto] gap-2">
                 <input
@@ -2076,7 +2143,7 @@ export function RemixVideoPanel() {
                   className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                 />
                 <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
-                  {queuedVariantTotal || variantCount} total
+                  {t("{n} total", { n: queuedVariantTotal || variantCount })}
                 </div>
               </div>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -2105,7 +2172,7 @@ export function RemixVideoPanel() {
                   }`}
                 >
                   <div className="font-semibold">
-                    {preflightResult.ok ? "Remix setup ready" : "Remix setup needs attention"}
+                    {preflightResult.ok ? t("Remix setup ready") : t("Remix setup needs attention")}
                   </div>
                   <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
                     {preflightResult.checks.map((check) => (
@@ -2117,7 +2184,7 @@ export function RemixVideoPanel() {
                               : "border-amber-500/40 text-amber-300"
                           }`}
                         >
-                          {check.ok ? "OK" : "FIX"}
+                          {check.ok ? t("OK") : t("FIX")}
                         </span>
                         <span>
                           <span className="font-medium text-foreground">{check.label}: </span>
@@ -2138,10 +2205,12 @@ export function RemixVideoPanel() {
               >
                 <Send className="h-4 w-4" />
                 {busy === "queue"
-                  ? "Queueing..."
-                  : queuedVariantTotal > 0
-                    ? `Generate ${queuedVariantTotal} remix video${queuedVariantTotal === 1 ? "" : "s"}`
-                    : "Generate remix videos"}
+                  ? t("Queueing...")
+                  : queuedVariantTotal === 1
+                    ? t("Generate 1 remix video")
+                    : queuedVariantTotal > 0
+                      ? t("Generate {n} remix videos", { n: queuedVariantTotal })
+                      : t("Generate remix videos")}
               </button>
               {queueDisabledReason && (
                 <p className="mt-2 text-xs text-muted-foreground">
@@ -2154,24 +2223,26 @@ export function RemixVideoPanel() {
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 className="text-base font-semibold">2. Choose characters</h2>
+                <h2 className="text-base font-semibold">{t("2. Choose characters")}</h2>
                 <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                  Select one left track and one Peter appearance for this remix batch.
+                  {t("Select one left track and one Peter appearance for this remix batch.")}
                 </p>
               </div>
               <div className="shrink-0 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
-                {selectedSourceCount} source{selectedSourceCount === 1 ? "" : "s"} selected
+                {selectedSourceCount === 1
+                  ? t("1 source selected")
+                  : t("{n} sources selected", { n: selectedSourceCount })}
               </div>
             </div>
             <div className="mt-5 grid gap-5">
               <CharacterChoiceGroup
-                title="Left track"
+                title={t("Left track")}
                 characters={leftCharacters}
                 selectedId={selectedLeftCharacterId}
                 onSelect={toggleCharacter}
               />
               <CharacterChoiceGroup
-                title="Peter appearance"
+                title={t("Peter appearance")}
                 characters={peterCharacters}
                 selectedId={selectedPeterCharacterId}
                 onSelect={toggleCharacter}
@@ -2183,9 +2254,9 @@ export function RemixVideoPanel() {
         <section className="min-w-0 rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <h2 className="text-base font-semibold">4. Preview and export</h2>
+              <h2 className="text-base font-semibold">{t("4. Preview and export")}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Completed remixes show preview and download controls here.
+                {t("Completed remixes show preview and download controls here.")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2 lg:justify-end">
@@ -2197,7 +2268,7 @@ export function RemixVideoPanel() {
                 className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Check className="h-4 w-4" />
-                {allSelectableSelected ? "Clear selection" : "Select all"}
+                {allSelectableSelected ? t("Clear selection") : t("Select all")}
               </button>
               <button
                 type="button"
@@ -2208,8 +2279,8 @@ export function RemixVideoPanel() {
               >
                 <StopCircle className="h-4 w-4" />
                 {busy === "pause-batch"
-                  ? "Pausing..."
-                  : `Pause selected${selectedActiveJobIds.length > 0 ? ` (${selectedActiveJobIds.length})` : ""}`}
+                  ? t("Pausing...")
+                  : `${t("Pause selected")}${selectedActiveJobIds.length > 0 ? ` (${selectedActiveJobIds.length})` : ""}`}
               </button>
               <button
                 type="button"
@@ -2220,8 +2291,8 @@ export function RemixVideoPanel() {
               >
                 <Play className="h-4 w-4" />
                 {busy === "start-batch"
-                  ? "Starting..."
-                  : `Start selected${selectedStartableJobIds.length > 0 ? ` (${selectedStartableJobIds.length})` : ""}`}
+                  ? t("Starting...")
+                  : `${t("Start selected")}${selectedStartableJobIds.length > 0 ? ` (${selectedStartableJobIds.length})` : ""}`}
               </button>
               <button
                 type="button"
@@ -2231,7 +2302,7 @@ export function RemixVideoPanel() {
                 className="inline-flex items-center gap-2 rounded-lg border border-red-500 px-3 py-2 text-sm font-semibold text-red-400 hover:bg-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Trash2 className="h-4 w-4" />
-                Delete selected{selectedDeleteCount > 0 ? ` (${selectedDeleteCount})` : ""}
+                {t("Delete selected")}{selectedDeleteCount > 0 ? ` (${selectedDeleteCount})` : ""}
               </button>
               <button
                 type="button"
@@ -2241,7 +2312,7 @@ export function RemixVideoPanel() {
                 className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw className="h-4 w-4" />
-                Refresh
+                {t("Refresh")}
               </button>
             </div>
           </div>
@@ -2250,16 +2321,22 @@ export function RemixVideoPanel() {
               <section key={dayGroup.id} className="min-w-0 rounded-lg border border-border/80 bg-background/40 p-3">
                 <div className="flex flex-col gap-2 px-1 sm:flex-row sm:items-end sm:justify-between">
                   <div>
-                    <div className="text-base font-semibold">{dayGroup.label}</div>
-                    <div className="mt-1 text-xs text-muted-foreground">{dayGroup.detail}</div>
+                    <div className="text-base font-semibold">{t(dayGroup.label)}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{t(dayGroup.detail)}</div>
                   </div>
                   <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                    <span>{dayGroup.groups.length} folder{dayGroup.groups.length === 1 ? "" : "s"}</span>
-                    <span>{dayGroup.jobCount} item{dayGroup.jobCount === 1 ? "" : "s"}</span>
-                    <span>{dayGroup.completedCount} completed</span>
-                    {dayGroup.processingCount > 0 && <span>{dayGroup.processingCount} running</span>}
-                    {dayGroup.queuedCount > 0 && <span>{dayGroup.queuedCount} queued</span>}
-                    {dayGroup.failedCount > 0 && <span>{dayGroup.failedCount} failed</span>}
+                    <span>
+                      {dayGroup.groups.length === 1
+                        ? t("1 folder")
+                        : t("{n} folders", { n: dayGroup.groups.length })}
+                    </span>
+                    <span>
+                      {dayGroup.jobCount === 1 ? t("1 item") : t("{n} items", { n: dayGroup.jobCount })}
+                    </span>
+                    <span>{t("{n} completed", { n: dayGroup.completedCount })}</span>
+                    {dayGroup.processingCount > 0 && <span>{t("{n} running", { n: dayGroup.processingCount })}</span>}
+                    {dayGroup.queuedCount > 0 && <span>{t("{n} queued", { n: dayGroup.queuedCount })}</span>}
+                    {dayGroup.failedCount > 0 && <span>{t("{n} failed", { n: dayGroup.failedCount })}</span>}
                   </div>
                 </div>
                 <div className="mt-3 grid gap-3">
@@ -2326,7 +2403,7 @@ export function RemixVideoPanel() {
                                 checked={groupAllSelected}
                                 disabled={busy !== null || groupSelectableJobIds.length === 0}
                                 onChange={() => toggleSelectedGroup(group.jobs)}
-                                aria-label={`Select ${group.title}`}
+                                aria-label={t("Select {title}", { title: group.title })}
                                 className="h-4 w-4"
                               />
                             </label>
@@ -2334,7 +2411,11 @@ export function RemixVideoPanel() {
                               type="button"
                               onClick={() => toggleGroup(group.id, groupIsExpanded)}
                               aria-expanded={groupIsExpanded}
-                              aria-label={`${groupIsExpanded ? "Collapse" : "Expand"} ${group.title}`}
+                              aria-label={
+                                groupIsExpanded
+                                  ? t("Collapse {title}", { title: group.title })
+                                  : t("Expand {title}", { title: group.title })
+                              }
                               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background hover:bg-muted"
                             >
                               {groupIsExpanded ? (
@@ -2349,10 +2430,10 @@ export function RemixVideoPanel() {
                                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <Folder className="h-4 w-4 shrink-0 text-blue-400" />
                                     <span className="rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold text-blue-300">
-                                      Parent {groupIndex + 1}
+                                      {t("Parent {n}", { n: groupIndex + 1 })}
                                     </span>
                                     <span className={cn("rounded-md border px-2 py-0.5 text-[11px] font-semibold", groupStatusToneClass(group))}>
-                                      {groupStatusLabel(group)}
+                                      {t(groupStatusLabel(group))}
                                     </span>
                                   </div>
                                   {renamingGroupId === group.id ? (
@@ -2376,13 +2457,13 @@ export function RemixVideoPanel() {
                                         maxLength={140}
                                         autoFocus
                                         className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm font-semibold outline-none focus:border-blue-500"
-                                        aria-label="Parent folder name"
+                                        aria-label={t("Parent folder name")}
                                       />
                                       <button
                                         type="submit"
                                         disabled={busy !== null}
                                         className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-green-500 text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
-                                        aria-label="Save parent name"
+                                        aria-label={t("Save parent name")}
                                       >
                                         <Check className="h-3.5 w-3.5" />
                                       </button>
@@ -2391,7 +2472,7 @@ export function RemixVideoPanel() {
                                         onClick={cancelRenameGroup}
                                         disabled={busy !== null}
                                         className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
-                                        aria-label="Cancel parent rename"
+                                        aria-label={t("Cancel parent rename")}
                                       >
                                         <X className="h-3.5 w-3.5" />
                                       </button>
@@ -2406,8 +2487,8 @@ export function RemixVideoPanel() {
                                     onClick={() => openRenameGroup(group)}
                                     disabled={busy !== null}
                                     className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                                    aria-label={`Rename ${group.title}`}
-                                    title="Rename parent"
+                                    aria-label={t("Rename {title}", { title: group.title })}
+                                    title={t("Rename parent")}
                                   >
                                     <Pencil className="h-3.5 w-3.5" />
                                   </button>
@@ -2415,10 +2496,21 @@ export function RemixVideoPanel() {
                               </div>
                               <div className="grid gap-2">
                                 <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                                  <span>{group.jobs.length} item{group.jobs.length === 1 ? "" : "s"}</span>
-                                  <span>{group.variantCount} variant{group.variantCount === 1 ? "" : "s"}</span>
+                                  <span>
+                                    {group.jobs.length === 1 ? t("1 item") : t("{n} items", { n: group.jobs.length })}
+                                  </span>
+                                  <span>
+                                    {group.variantCount === 1
+                                      ? t("1 variant")
+                                      : t("{n} variants", { n: group.variantCount })}
+                                  </span>
                                   {groupSelectedCount > 0 && (
-                                    <span>{groupSelectedCount}/{groupSelectableJobIds.length} selected</span>
+                                    <span>
+                                      {t("{selected}/{total} selected", {
+                                        selected: groupSelectedCount,
+                                        total: groupSelectableJobIds.length,
+                                      })}
+                                    </span>
                                   )}
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -2453,7 +2545,7 @@ export function RemixVideoPanel() {
                                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                               >
                                 <HardDrive className="h-3.5 w-3.5" />
-                                {busy === `cleanup-folder:${group.id}` ? "Cleaning..." : "Clean cache"}
+                                {busy === `cleanup-folder:${group.id}` ? t("Cleaning...") : t("Clean cache")}
                               </button>
                             ) : (
                               <button
@@ -2462,7 +2554,7 @@ export function RemixVideoPanel() {
                                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
                               >
                                 <HardDrive className="h-3.5 w-3.5" />
-                                Clean cache
+                                {t("Clean cache")}
                               </button>
                             )}
                             {downloadableJobIds.length > 0 ? (
@@ -2473,7 +2565,7 @@ export function RemixVideoPanel() {
                                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
                               >
                                 <Archive className="h-3.5 w-3.5" />
-                                {busy === `download-folder:${group.id}` ? "Preparing..." : "Download folder"}
+                                {busy === `download-folder:${group.id}` ? t("Preparing...") : t("Download folder")}
                               </button>
                             ) : (
                               <button
@@ -2482,7 +2574,7 @@ export function RemixVideoPanel() {
                                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
                               >
                                 <Archive className="h-3.5 w-3.5" />
-                                Download folder
+                                {t("Download folder")}
                               </button>
                             )}
                           </div>
@@ -2526,8 +2618,8 @@ export function RemixVideoPanel() {
                                     <ChevronRight className="h-3.5 w-3.5" />
                                   )}
                                   {queuedVariantsExpanded
-                                    ? `Hide ${queuedVariantJobs.length} queued variants`
-                                    : `Show ${queuedVariantJobs.length} queued variants`}
+                                    ? t("Hide {n} queued variants", { n: queuedVariantJobs.length })
+                                    : t("Show {n} queued variants", { n: queuedVariantJobs.length })}
                                 </button>
                               </div>
                             )}
@@ -2541,7 +2633,7 @@ export function RemixVideoPanel() {
             ))}
             {jobDayGroups.length === 0 && (
               <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                Generate a remix to see progress, preview, and download controls here.
+                {t("Generate a remix to see progress, preview, and download controls here.")}
               </div>
             )}
           </div>
@@ -2566,7 +2658,7 @@ export function RemixVideoPanel() {
               <div className="flex items-center justify-between border-b border-border px-5 py-4">
                 <div className="min-w-0">
                   <h2 id="batch-variants-title" className="text-base font-semibold">
-                    Create variants
+                    {t("Create variants")}
                   </h2>
                   <p className="mt-1 truncate text-xs text-muted-foreground">{batchVariantDraft.title}</p>
                 </div>
@@ -2574,7 +2666,7 @@ export function RemixVideoPanel() {
                   type="button"
                   onClick={() => setBatchVariantDraft(null)}
                   disabled={busy === "batch"}
-                  aria-label="Close create variants"
+                  aria-label={t("Close create variants")}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-50"
                 >
                   <X className="h-4 w-4" />
@@ -2583,7 +2675,7 @@ export function RemixVideoPanel() {
               <div className="grid gap-4 px-5 py-5 sm:grid-cols-2">
                 <label className="block text-sm">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Variant count
+                    {t("Variant count")}
                   </span>
                   <input
                     type="number"
@@ -2602,7 +2694,7 @@ export function RemixVideoPanel() {
 
                 <label className="block text-sm">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Peter appearance
+                    {t("Peter appearance")}
                   </span>
                   <select
                     value={batchVariantDraft.peterCharacterId}
@@ -2623,7 +2715,7 @@ export function RemixVideoPanel() {
 
                 <label className="block text-sm">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Tail Hard Ad
+                    {t("Tail Hard Ad")}
                   </span>
                   <select
                     value={batchVariantDraft.hardAdId}
@@ -2634,7 +2726,7 @@ export function RemixVideoPanel() {
                     }
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                   >
-                    <option value="">No Ad</option>
+                    <option value="">{t("No Ad")}</option>
                     {enabledHardAds.map((ad) => (
                       <option key={ad.id} value={ad.id}>
                         {[ad.label, ad.brand, ad.variant].filter(Boolean).join(" - ")}
@@ -2645,7 +2737,7 @@ export function RemixVideoPanel() {
 
                 <label className="block text-sm">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Subtitle template
+                    {t("Subtitle template")}
                   </span>
                   <select
                     value={batchVariantDraft.subtitleTemplateId}
@@ -2666,7 +2758,7 @@ export function RemixVideoPanel() {
 
                 <label className="block text-sm sm:col-span-2">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    Subtitle placement
+                    {t("Subtitle placement")}
                   </span>
                   <select
                     value={batchVariantDraft.subtitlePosition}
@@ -2679,10 +2771,10 @@ export function RemixVideoPanel() {
                     }
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                   >
-                    <option value="safe">Character-safe middle subtitles</option>
-                    <option value="bottom">Character-safe bottom subtitles</option>
-                    <option value="center">Upper center subtitles</option>
-                    <option value="none">No subtitles</option>
+                    <option value="safe">{t("Character-safe middle subtitles")}</option>
+                    <option value="bottom">{t("Character-safe bottom subtitles")}</option>
+                    <option value="center">{t("Upper center subtitles")}</option>
+                    <option value="none">{t("No subtitles")}</option>
                   </select>
                 </label>
               </div>
@@ -2693,7 +2785,7 @@ export function RemixVideoPanel() {
                   disabled={busy === "batch"}
                   className="rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
@@ -2702,7 +2794,7 @@ export function RemixVideoPanel() {
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
-                  {busy === "batch" ? "Queueing..." : "Create variants"}
+                  {busy === "batch" ? t("Queueing...") : t("Create variants")}
                 </button>
               </div>
             </section>
@@ -2724,14 +2816,14 @@ export function RemixVideoPanel() {
               <div className="flex items-center justify-between border-b border-border px-5 py-4">
                 <div>
                   <h2 id="remix-preview-title" className="text-base font-semibold">
-                    Preview remix output
+                    {t("Preview remix output")}
                   </h2>
                   <p className="mt-1 text-xs text-muted-foreground">{previewJob.title}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPreviewJobId(null)}
-                  aria-label="Close preview"
+                  aria-label={t("Close preview")}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"
                 >
                   <X className="h-4 w-4" />

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
+import { LanguageToggle } from "@/components/layout/language-toggle";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
 import {
@@ -69,6 +71,7 @@ export function Sidebar() {
   const { user, sidebarCollapsed, setSidebarCollapsed, setActiveTab } = useAppStore();
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
+  const t = useT();
 
   return (
     <aside className={cn("fixed bottom-0 left-0 z-40 flex h-16 w-full border-t border-border bg-card/95 backdrop-blur transition-all duration-300 md:top-0 md:h-screen md:w-[64px] md:flex-col md:border-r md:border-t-0 md:bg-card", sidebarCollapsed ? "md:w-[64px]" : "md:w-[220px]")}>
@@ -90,7 +93,7 @@ export function Sidebar() {
       <div className={cn("hidden px-2 pb-1 pt-3 md:block", sidebarCollapsed && "px-2")}>
         <Link href="/create" className={cn("flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 transition-all", sidebarCollapsed ? "px-2" : "px-3")}>
           <Plus className="w-3.5 h-3.5" />
-          {!sidebarCollapsed && <span className="hidden md:inline">New Project</span>}
+          {!sidebarCollapsed && <span className="hidden md:inline">{t("New Project")}</span>}
         </Link>
       </div>
 
@@ -104,11 +107,11 @@ export function Sidebar() {
             <Link key={item.id} href={item.href} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] transition-all duration-200 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-blue-500/10 text-blue-600 dark:text-blue-400" : "text-muted-foreground hover:text-foreground hover:bg-muted/50")}>
               {isActive && <div className="absolute bottom-0 left-1/2 h-[3px] w-5 -translate-x-1/2 rounded-t-full bg-blue-500 md:bottom-auto md:left-0 md:top-1/2 md:h-4 md:w-[3px] md:translate-x-0 md:-translate-y-1/2 md:rounded-r-full" />}
               <item.icon className={cn("w-[18px] h-[18px] flex-shrink-0", isActive ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground group-hover:text-foreground")} />
-              <span className="max-w-full truncate font-medium leading-tight md:hidden">{item.label}</span>
+              <span className="max-w-full truncate font-medium leading-tight md:hidden">{t(item.label)}</span>
               {!sidebarCollapsed && (
                 <div className="hidden flex-1 min-w-0 md:block">
-                  <span className="text-[13px] font-medium leading-tight block">{item.label}</span>
-                  <span className={cn("text-[10px] leading-tight block truncate", isActive ? "text-blue-500/50" : "text-muted-foreground/60")}>{item.description}</span>
+                  <span className="text-[13px] font-medium leading-tight block">{t(item.label)}</span>
+                  <span className={cn("text-[10px] leading-tight block truncate", isActive ? "text-blue-500/50" : "text-muted-foreground/60")}>{t(item.description)}</span>
                 </div>
               )}
             </Link>
@@ -116,11 +119,16 @@ export function Sidebar() {
         })}
       </nav>
 
+      {/* Language Toggle */}
+      <div className={cn("hidden px-2 pb-1 md:block", sidebarCollapsed && "px-1.5")}>
+        <LanguageToggle collapsed={sidebarCollapsed} />
+      </div>
+
       {/* Theme Toggle */}
       <div className={cn("hidden px-2 pb-2 md:block", sidebarCollapsed && "px-1.5")}>
         <button onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={cn("w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-border text-muted-foreground text-xs font-medium hover:text-foreground hover:bg-muted/50 transition-all", sidebarCollapsed && "px-0")}>
           {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          {!sidebarCollapsed && <span className="hidden md:inline">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
+          {!sidebarCollapsed && <span className="hidden md:inline">{theme === "dark" ? t("Light Mode") : t("Dark Mode")}</span>}
         </button>
       </div>
 

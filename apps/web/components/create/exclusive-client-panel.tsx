@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { DapitalClientPanel } from "@/components/create/dapital-client-panel";
+import { useT } from "@/lib/i18n";
 
 type ExclusiveClientId = "dapital" | "cluely";
 
@@ -133,17 +134,18 @@ function CluelySetupPanel() {
 }
 
 export function ExclusiveClientPanel() {
+  const t = useT();
   const [selectedClient, setSelectedClient] = useState<ExclusiveClientId>("dapital");
 
   return (
-    <section role="tabpanel" aria-label="Exclusive client videos" className="min-w-0">
+    <section role="tabpanel" aria-label={t("Exclusive client videos")} className="min-w-0">
       <div className="mb-5 rounded-lg border border-border bg-card p-5">
         <div className="flex items-center gap-2">
           <MonitorPlay className="h-5 w-5 text-emerald-400" />
-          <h2 className="text-lg font-semibold">Exclusive client studio</h2>
+          <h2 className="text-lg font-semibold">{t("Exclusive client studio")}</h2>
         </div>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-          Dedicated production lanes for clients that need custom script libraries, asset rules, B-roll planning, voice pacing, music/SFX, CTA handling, and output conventions.
+          {t("Dedicated production lanes for clients that need custom script libraries, asset rules, B-roll planning, voice pacing, music/SFX, CTA handling, and output conventions.")}
         </p>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
           {clients.map((client) => (

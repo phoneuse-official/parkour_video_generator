@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { createLocalDashboardBootstrap } from "@/lib/dashboardBootstrap";
+import { LanguageProvider } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
 
@@ -33,16 +34,18 @@ export default function DashboardLayout({
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <Sidebar />
-      <main
-        className={cn(
-          "min-h-screen pb-20 transition-all duration-300 md:pb-0",
-          sidebarCollapsed ? "md:ml-[64px]" : "md:ml-[220px]",
-        )}
-      >
-        {children}
-      </main>
-    </div>
+    <LanguageProvider>
+      <div className="min-h-screen bg-background">
+        <Sidebar />
+        <main
+          className={cn(
+            "min-h-screen pb-20 transition-all duration-300 md:pb-0",
+            sidebarCollapsed ? "md:ml-[64px]" : "md:ml-[220px]",
+          )}
+        >
+          {children}
+        </main>
+      </div>
+    </LanguageProvider>
   );
 }

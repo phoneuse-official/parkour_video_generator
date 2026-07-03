@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Link2, Search } from "lucide-react";
+import { useT } from "@/lib/i18n";
 import {
   trimStudioHandoffText,
   writeStudioHandoff,
@@ -65,6 +66,7 @@ export function ScriptIntakePanel({
   initialSeedValue = "",
 }: ScriptIntakePanelProps) {
   const router = useRouter();
+  const t = useT();
   const [seedType, setSeedType] = useState<ScriptSeedType>(initialSeedType);
   const [seedValue, setSeedValue] = useState(initialSeedValue);
   const [scriptMode, setScriptMode] = useState<ScriptMode>("soft_ad_short");
@@ -113,14 +115,13 @@ export function ScriptIntakePanel({
   return (
     <section
       role="tabpanel"
-      aria-label="Script short"
+      aria-label={t("Script short")}
       className="rounded-lg border border-border bg-card p-5"
     >
       <div className="mb-5">
-        <h2 className="text-lg font-semibold">1. Add the source</h2>
+        <h2 className="text-lg font-semibold">{t("1. Add the source")}</h2>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Choose a URL, idea, or finished script. Studio will turn it into a
-          clean cut and a directed B-roll cut.
+          {t("Choose a URL, idea, or finished script. Studio will turn it into a clean cut and a directed B-roll cut.")}
         </p>
       </div>
 
@@ -186,7 +187,7 @@ export function ScriptIntakePanel({
       )}
 
       <div className="mt-5 border-t border-border pt-4">
-        <h3 className="text-sm font-semibold">2. Video options</h3>
+        <h3 className="text-sm font-semibold">{t("2. Video options")}</h3>
         <div className="mt-3 grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label
