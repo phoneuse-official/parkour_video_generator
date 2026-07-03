@@ -378,6 +378,24 @@ function parseSheetRows(xml: string, sharedStrings: string[]): string[][] {
  * column B = angle, column F = script; rows before --start are skipped and at
  * most --limit rows are returned.
  */
+/** JSON workbook from scripts/generate-scripts.ts: {scripts:[{number,angle,script}]} or a bare array. */
+export function readJsonScripts(
+  raw: string,
+  options: { start: number; limit: number },
+): XlsxScriptRow[] {
+  const parsed = JSON.parse(raw) as { scripts?: XlsxScriptRow[] } | XlsxScriptRow[];
+  const rows = Array.isArray(parsed) ? parsed : parsed.scripts ?? [];
+  return rows
+    .filter((row) => row && typeof row.script === "string" && row.script.trim())
+    .map((row, index) => ({
+      number: Number.isFinite(row.number) ? row.number : index + 1,
+      angle: String(row.angle ?? ""),
+      script: row.script,
+    }))
+    .filter((row) => row.number >= options.start)
+    .slice(0, options.limit);
+}
+
 export function readXlsxScripts(
   buffer: Buffer,
   options: { start: number; limit: number },
@@ -873,7 +891,9 @@ async function main(): Promise<number> {
   // process.env at module load, and the server's world must win over the
   // compiled-in default.
   const generatedPaths = await import("../lib/generatedPaths");
-  const scripts = readXlsxScripts(await readFile(args.xlsxPath), {
+  const scripts = args.xlsxPath.endsWith(".json")
+    ? readJsonScripts(await readFile(args.xlsxPath, "utf8"), { start: args.start, limit: args.limit })
+    : readXlsxScripts(await readFile(args.xlsxPath), {
     start: args.start,
     limit: args.limit,
   });
