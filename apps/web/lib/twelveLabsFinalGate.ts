@@ -668,9 +668,11 @@ export function evaluateTwelveLabsGate(
         `Twelve Labs high issue at ${issue.startSec.toFixed(1)}s${issue.lineNumber !== undefined ? ` (line ${issue.lineNumber})` : ""}: ${issue.evidence.slice(0, 160)}`,
     ),
   ];
-  const failsThreshold =
-    report.decision === "fail" ||
-    (report.publishScore ?? 0) < config.minScore ||
-    highIssues.length > 0;
-  return { veto: config.mode === "enforce" && failsThreshold, notes };
+  // Calibration (12-video round, 2026-07-03): single-run scores swing ±30 on
+  // the same video and "repair" is the stable middle — score floors or
+  // any-high-issue triggers would veto ~10/12 good videos. Only a fail that
+  // survived the independent second analysis (enforced upstream in
+  // runTwelveLabsFinalGate) is stable enough to block a render; everything
+  // else surfaces as notes for the batch review queue.
+  return { veto: config.mode === "enforce" && report.decision === "fail", notes };
 }

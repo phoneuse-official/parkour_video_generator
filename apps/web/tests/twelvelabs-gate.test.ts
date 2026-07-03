@@ -231,10 +231,13 @@ describe("gate evaluation", () => {
     assert.ok(result.notes.some((note) => note.includes("fail")));
   });
 
-  it("vetoes in enforce mode on fail, low score, or high issues", () => {
+  it("vetoes in enforce mode only on a (double-confirmed) fail decision", () => {
+    // Calibration: single-run scores swing ±30 and most healthy videos land
+    // on "repair" — low score / high issues must surface as notes, never veto.
     assert.equal(evaluateTwelveLabsGate(completed({}), enforce).veto, false);
     assert.equal(evaluateTwelveLabsGate(completed({ decision: "fail" }), enforce).veto, true);
-    assert.equal(evaluateTwelveLabsGate(completed({ publishScore: 70 }), enforce).veto, true);
+    assert.equal(evaluateTwelveLabsGate(completed({ publishScore: 40 }), enforce).veto, false);
+    assert.equal(evaluateTwelveLabsGate(completed({ decision: "repair", publishScore: 45 }), enforce).veto, false);
     assert.equal(
       evaluateTwelveLabsGate(
         completed({
@@ -251,8 +254,10 @@ describe("gate evaluation", () => {
         }),
         enforce,
       ).veto,
-      true,
+      false,
     );
+    const noted = evaluateTwelveLabsGate(completed({ decision: "repair", publishScore: 45 }), enforce);
+    assert.ok(noted.notes.length >= 1, "repair verdicts must still surface notes for the review queue");
   });
 
   it("never vetoes and annotates when the gate did not run", () => {
