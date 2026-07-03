@@ -1,0 +1,204 @@
+import "server-only";
+
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * Brand playbooks: per-company production config so onboarding a new company
+ * is one JSON file + assets + a script workbook — zero code.
+ *
+ * Files live in apps/web/config/playbooks/<companyId>.json (versioned) and
+ * can be overridden/extended at runtime via BRAND_PLAYBOOKS_DIR (so a VPS
+ * deployment can add companies without a rebuild).
+ *
+ * Scope: the beat-pipeline production path. dapital's legacy storyboard
+ * applier stays code-driven (proven in production); its peripheral facts
+ * (cover, logo, library maps, hook briefs, stock queries) come from its
+ * playbook. New companies run the generic playbook engine
+ * (playbookBeatBroll.ts) end to end.
+ */
+
+export type PlaybookSlot = {
+  /** Slot name, unique within the playbook (e.g. "sales_call"). */
+  name: string;
+  /** Case-insensitive alternation body, e.g. "sales|price|deal" — compiled as \b(...)\b. */
+  keywords?: string;
+  /** Anchor words: the broll starts at the first word matching this alternation. */
+  startAnchor?: string;
+  /** Display duration target in frames (30fps). */
+  durationFrames: number;
+  /** Library slot this maps to for gallery lookups. */
+  librarySlot: "hook_graphic" | "proof_source" | "concept_visual" | "reaction_meme" | "product_bridge" | "cta_card";
+  /** Product/brand slots are blocked before the first brand reveal. */
+  isProductSlot?: boolean;
+  /** Scene brief appended to the AI image prompt for this slot. */
+  aiBrief?: string;
+  /** Route Stewie panic lines here (reaction meme behavior). */
+  isReactionMeme?: boolean;
+};
+
+export type BrandPlaybook = {
+  companyId: string;
+  displayName: string;
+  /** Word-boundary alternation matching brand mentions, e.g. "cluely". */
+  brandMentionPattern: string;
+  /** Speech playback rates by speaker (lowercased); "default" required. */
+  playbackRates: Record<string, number>;
+  /** Opening cover frame filename under public/assets/opening-frame/. */
+  openingFrameFile: string;
+  /** Extra [dir, file] asset pairs to sync into render bundles (logos etc.). */
+  bundleAssets?: Array<[string, string]>;
+  /** Brand-reference fallback image (public path) for product slots post-reveal. */
+  brandReferenceAsset?: string;
+
+  /** Which engine renders b-roll: "playbook" (generic engine) or "legacy" (code applier). */
+  brollEngine: "playbook" | "legacy";
+
+  beatBroll?: {
+    /** Ordered slot definitions; first keyword match wins. */
+    slots: PlaybookSlot[];
+    /** Fallback slot name when nothing matches. */
+    defaultSlot: string;
+    /** CTA slot name (beat function cta routes here). */
+    ctaSlot: string;
+    /** First brand mention (segment index >= 1) plays this library clip. */
+    revealClipId?: string;
+    /** Reveal broll duration source slot. */
+    revealSlot?: string;
+    /** Stock gallery candidates must beat this score (officials/memes exempt). */
+    stockMinScore: number;
+    /** Max AI-generated images per video. */
+    maxGeneratedImages: number;
+    /** SFX asset paths by event type for broll-entrance pops. */
+    sfxAssets: Record<string, string>;
+    /** Regex body: segments with these words (or >= minSegmentFrames) get broll. */
+    brollWorthyPattern: string;
+    minSegmentFrames: number;
+  };
+
+  library: {
+    manifestsBySlot: Record<string, string[]>;
+    officialHandles: string[];
+    /** Clip-id prefix that routes clips to this brand's Marengo index. */
+    clipIdPrefix?: string;
+  };
+
+  hooks: {
+    /** Visual brief injected into the thumbnail-style hook AI prompt. */
+    visualBrief: string;
+    /** Allowed/forbidden visual language for hook generation. */
+    visualRules: string;
+  };
+
+  stockIntake?: {
+    queries: Array<{ query: string; tags: string[] }>;
+  };
+};
+
+const PLAYBOOK_REQUIRED_KEYS: Array<keyof BrandPlaybook> = [
+  "companyId",
+  "displayName",
+  "brandMentionPattern",
+  "playbackRates",
+  "openingFrameFile",
+  "brollEngine",
+  "library",
+  "hooks",
+];
+
+export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`${source}: playbook must be a JSON object`);
+  }
+  const playbook = raw as BrandPlaybook;
+  for (const key of PLAYBOOK_REQUIRED_KEYS) {
+    if (playbook[key] === undefined || playbook[key] === null) {
+      throw new Error(`${source}: missing required field "${key}"`);
+    }
+  }
+  if (typeof playbook.playbackRates.default !== "number") {
+    throw new Error(`${source}: playbackRates.default is required`);
+  }
+  if (playbook.brollEngine === "playbook") {
+    const beat = playbook.beatBroll;
+    if (!beat) {
+      throw new Error(`${source}: brollEngine "playbook" requires a beatBroll section`);
+    }
+    if (!Array.isArray(beat.slots) || beat.slots.length === 0) {
+      throw new Error(`${source}: beatBroll.slots must be a non-empty array`);
+    }
+    const names = new Set(beat.slots.map((slot) => slot.name));
+    if (names.size !== beat.slots.length) {
+      throw new Error(`${source}: beatBroll.slots contains duplicate names`);
+    }
+    for (const required of [beat.defaultSlot, beat.ctaSlot]) {
+      if (!names.has(required)) {
+        throw new Error(`${source}: slot "${required}" referenced but not defined`);
+      }
+    }
+    for (const slot of beat.slots) {
+      if (!Number.isFinite(slot.durationFrames) || slot.durationFrames < 24) {
+        throw new Error(`${source}: slot "${slot.name}" needs durationFrames >= 24`);
+      }
+      // Compile eagerly so a bad pattern fails at load, not mid-render.
+      if (slot.keywords) new RegExp(`\\b(${slot.keywords})\\b`, "i");
+      if (slot.startAnchor) new RegExp(`\\b(${slot.startAnchor})\\b`, "i");
+    }
+  }
+  new RegExp(`\\b(${playbook.brandMentionPattern})\\b`, "i");
+  return playbook;
+}
+
+const BUILTIN_DIR = path.join(process.cwd(), "config", "playbooks");
+
+function playbookDirs(): string[] {
+  const dirs = [BUILTIN_DIR];
+  const extra = process.env.BRAND_PLAYBOOKS_DIR?.trim();
+  if (extra) dirs.push(extra);
+  return dirs.filter((dir) => existsSync(dir));
+}
+
+const cache = new Map<string, BrandPlaybook | null>();
+
+/** Loads a playbook by company id; runtime dir overrides the built-in one. */
+export function loadBrandPlaybook(companyId: string): BrandPlaybook | null {
+  if (process.env.NODE_ENV === "test" && process.env.BRAND_PLAYBOOKS_DIR === undefined) {
+    // Tests exercise built-ins unless they opt into a fixture dir.
+  }
+  if (cache.has(companyId)) {
+    return cache.get(companyId) ?? null;
+  }
+  let found: BrandPlaybook | null = null;
+  for (const dir of playbookDirs().reverse()) {
+    const filePath = path.join(dir, `${companyId}.json`);
+    if (!existsSync(filePath)) continue;
+    found = validatePlaybook(JSON.parse(readFileSync(filePath, "utf8")), filePath);
+    if (found.companyId !== companyId) {
+      throw new Error(`${filePath}: companyId "${found.companyId}" does not match filename`);
+    }
+    break;
+  }
+  cache.set(companyId, found);
+  return found;
+}
+
+export function listPlaybookCompanyIds(): string[] {
+  const ids = new Set<string>();
+  for (const dir of playbookDirs()) {
+    for (const file of readdirSync(dir)) {
+      if (file.endsWith(".json") && !file.startsWith(".")) {
+        ids.add(file.slice(0, -5));
+      }
+    }
+  }
+  return [...ids].sort();
+}
+
+/** True when this company runs the exclusive beat pipeline. */
+export function isPlaybookCompany(companyId: string | undefined | null): boolean {
+  return !!companyId && loadBrandPlaybook(companyId) !== null;
+}
+
+export function clearPlaybookCacheForTests(): void {
+  cache.clear();
+}

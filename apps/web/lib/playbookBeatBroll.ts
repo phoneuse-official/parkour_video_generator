@@ -1,0 +1,489 @@
+import "server-only";
+
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { writeFile } from "node:fs/promises";
+import { capSfxEventDensity } from "@/lib/beatTimeline";
+import { loadBrandPlaybook, type BrandPlaybook, type PlaybookSlot } from "@/lib/brandPlaybook";
+import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
+import { validateLocalImageFile } from "@/lib/localImageDecode";
+import { generateImageWithOpenAI } from "@/lib/openai";
+import {
+  cacheDapitalLibraryClipUrl,
+  listDapitalLibraryCandidatesForSlot,
+  rotateNearTopCandidates,
+} from "@/lib/dapitalBrollLibrary";
+import { hookGraphicPrompt } from "@/lib/studioBroll";
+import type {
+  BeatTimelineBeat,
+  FrameBroll,
+  FrameSegment,
+  MainCompositionInputProps,
+  PlannedSegment,
+  SfxEvent,
+} from "@/lib/types";
+
+/**
+ * Generic, playbook-driven beat b-roll engine — the parameterized form of the
+ * cluely applier. Every brand constant (slot taxonomy, keyword routing, AI
+ * briefs, reveal rules, gallery bars, SFX assets) comes from the company's
+ * playbook JSON, so onboarding a new company needs no code.
+ */
+
+function hashValue(input: string): string {
+  return createHash("sha1").update(input).digest("hex");
+}
+
+function isTestRuntime(): boolean {
+  return process.env.NODE_ENV === "test" ||
+    process.env.npm_lifecycle_event === "test" ||
+    process.env.NODE_TEST_CONTEXT === "child-v8";
+}
+
+function wordRegex(body: string): RegExp {
+  return new RegExp(`\\b(${body})\\b`, "i");
+}
+
+function slotForText(
+  playbook: BrandPlaybook,
+  text: string,
+  beatFunction?: BeatTimelineBeat["function"],
+  speaker?: string,
+): PlaybookSlot {
+  const beat = playbook.beatBroll!;
+  const byName = new Map(beat.slots.map((slot) => [slot.name, slot]));
+  const brandRegex = wordRegex(playbook.brandMentionPattern);
+  const reactionSlot = beat.slots.find((slot) => slot.isReactionMeme);
+  if (
+    reactionSlot?.keywords &&
+    speaker?.toLowerCase() === "stewie" &&
+    beatFunction !== "cta" &&
+    wordRegex(reactionSlot.keywords).test(text.toLowerCase()) &&
+    !brandRegex.test(text)
+  ) {
+    return reactionSlot;
+  }
+  const ctaSlot = byName.get(beat.ctaSlot)!;
+  if (beatFunction === "cta" || (ctaSlot.keywords && wordRegex(ctaSlot.keywords).test(text.toLowerCase()))) {
+    return ctaSlot;
+  }
+  for (const slot of beat.slots) {
+    if (slot.isReactionMeme || slot.name === beat.ctaSlot) continue;
+    if (slot.keywords && wordRegex(slot.keywords).test(text.toLowerCase())) {
+      return slot;
+    }
+  }
+  return byName.get(beat.defaultSlot)!;
+}
+
+function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: string, context: string): string {
+  if (slot.librarySlot === "hook_graphic") {
+    // Hooks get the thumbnail-grade studio template (big claim typography,
+    // giant number, evidence collage) — playbook brief/rules feed it via
+    // studioBroll's playbook-aware brand branches.
+    return hookGraphicPrompt(`${spokenText} ${context}`.slice(0, 400), playbook.companyId as never);
+  }
+  return [
+    `Create a realistic horizontal 16:9 B-roll image for a fast TikTok-style ${playbook.displayName} Peter/Stewie video.`,
+    "The image should be concrete, cinematic, and easy to understand at a glance.",
+    "Do not include Peter, Stewie, Family Guy characters, logos, captions, subtitles, readable text, fake app UI, fake claims, fake pricing, or watermark.",
+    `If screens appear, keep text unreadable or abstract. Do not show anything that makes ${playbook.displayName} look malicious or scammy.`,
+    `Script line: ${spokenText}`,
+    `Nearby context: ${context}`,
+    slot.aiBrief ?? "Show a concrete, relevant scene for this line with premium lighting.",
+  ].join("\n");
+}
+
+async function generateAiBroll(params: {
+  playbook: BrandPlaybook;
+  slot: PlaybookSlot;
+  spokenText: string;
+  context: string;
+  seed: string;
+}): Promise<string | null> {
+  if (isTestRuntime()) {
+    return null;
+  }
+  const prompt = promptForSlot(params.playbook, params.slot, params.spokenText, params.context);
+  const filename = `${params.playbook.companyId}-ai-${hashValue(`${params.seed}:${params.slot.name}:${params.spokenText}:${prompt}`).slice(0, 16)}.png`;
+  const outputPath = path.join(GENERATED_BROLL_DIR, filename);
+  if (await validateLocalImageFile(outputPath).then((ok) => ok !== false).catch(() => false)) {
+    return generatedAssetUrl("broll", filename);
+  }
+  try {
+    const bytes = await generateImageWithOpenAI(prompt, { size: "1536x1024" });
+    await writeFile(outputPath, bytes);
+    if ((await validateLocalImageFile(outputPath)) === false) {
+      return null;
+    }
+    return generatedAssetUrl("broll", filename);
+  } catch (error) {
+    console.warn(`[playbookBeatBroll:${params.playbook.companyId}] AI B-roll generation failed:`, error);
+    return null;
+  }
+}
+
+function wordFrameForAnchor(segment: FrameSegment, anchor: RegExp): number {
+  const word = segment.words.find((item) => anchor.test(item.text));
+  return word?.startFrame ?? 0;
+}
+
+function startFrameForSlot(segment: FrameSegment, slot: PlaybookSlot): number {
+  if (!slot.startAnchor) {
+    return 0;
+  }
+  return wordFrameForAnchor(segment, wordRegex(slot.startAnchor));
+}
+
+function durationFramesForSlot(slot: PlaybookSlot, segment: FrameSegment, startFrame: number): number {
+  return Math.max(42, Math.min(slot.durationFrames, segment.durationInFrames - startFrame));
+}
+
+/** Stretches a chosen b-roll toward the segment end (bounded by BRollLayer's
+ * per-media display caps) so long lines are not left with bare tails. */
+function extendBrollToSegment(broll: FrameBroll, segment: FrameSegment): FrameBroll {
+  const tail = segment.durationInFrames - broll.endFrame;
+  if (tail <= 36) {
+    return broll;
+  }
+  const isProductish = /product|cta|proof/i.test(`${broll.query ?? ""} ${broll.title ?? ""}`);
+  const capFrames = broll.mediaType === "video" || broll.mediaType === "gif"
+    ? (isProductish ? 216 : 168)
+    : 174;
+  return {
+    ...broll,
+    endFrame: Math.min(segment.durationInFrames, Math.max(broll.endFrame, broll.startFrame + capFrames)),
+  };
+}
+
+function contextForSegment(inputProps: MainCompositionInputProps, segment: FrameSegment): string {
+  const index = inputProps.segments.findIndex((item) => item.id === segment.id);
+  const start = Math.max(0, index - 2);
+  const end = Math.min(inputProps.segments.length, index + 3);
+  return inputProps.segments
+    .slice(start, end)
+    .map((item) => `${item.speaker}: ${item.text}`)
+    .join("\n")
+    .slice(0, 1000);
+}
+
+function seedFromInputProps(inputProps: MainCompositionInputProps): string {
+  return hashValue(inputProps.segments.map((segment) => segment.audioUrl || segment.text).join("|")).slice(0, 10);
+}
+
+function brandReferenceBroll(playbook: BrandPlaybook, segment: FrameSegment, slot: PlaybookSlot): FrameBroll | null {
+  if (!playbook.brandReferenceAsset) {
+    return null;
+  }
+  const startFrame = Math.max(0, Math.min(segment.durationInFrames - 1, startFrameForSlot(segment, slot)));
+  const durationFrames = durationFramesForSlot(slot, segment, startFrame);
+  return {
+    url: playbook.brandReferenceAsset,
+    startFrame,
+    endFrame: Math.min(segment.durationInFrames, startFrame + durationFrames),
+    source: "manual",
+    mediaType: "image",
+    query: `${playbook.companyId} approved brand reference | ${slot.name}`,
+    title: slot.name === playbook.beatBroll!.ctaSlot
+      ? `${playbook.displayName} CTA brand reference`
+      : `${playbook.displayName} product reference`,
+    anchorPhrase: null,
+    attributionSource: `${playbook.companyId}_brand_reference`,
+  };
+}
+
+function plannedSegmentFor(slot: PlaybookSlot, segment: FrameSegment, text: string, companyId: string): PlannedSegment {
+  return {
+    id: `${segment.id}-${slot.name}`,
+    lineNumber: segment.lineNumber,
+    rawLine: `${segment.speaker}: ${text}`,
+    text,
+    scriptMode: segment.scriptMode,
+    speaker: segment.speaker,
+    speakerSource: "inferred",
+    manualBroll: null,
+    highlightPhrases: [],
+    highlightSource: "none",
+    brollPlan: {
+      decisionSource: "director",
+      sopSlotType: slot.librarySlot,
+      visualType: slot.librarySlot === "reaction_meme" ? "reaction_meme" : "playbook_visual",
+      searchQuery: `${text} ${companyId} approved library`,
+      reactionQuery: slot.librarySlot === "reaction_meme" ? text : "",
+      generationPrompt: "",
+      anchorPhrase: null,
+      confidence: 1,
+      visualReason: `Playbook slot ${slot.name} mapped to library slot ${slot.librarySlot}.`,
+      reuseReason: "none",
+    },
+  };
+}
+
+async function galleryBrollForSegment(params: {
+  playbook: BrandPlaybook;
+  segment: FrameSegment;
+  slot: PlaybookSlot;
+  text: string;
+  usedBrollUrls: Set<string>;
+  isPreReveal: boolean;
+  seed: string;
+}): Promise<FrameBroll | null> {
+  const { playbook, slot } = params;
+  const librarySlot = slot.librarySlot;
+  if (params.isPreReveal && (librarySlot === "product_bridge" || librarySlot === "cta_card")) {
+    return null;
+  }
+  const candidates = rotateNearTopCandidates(
+    await listDapitalLibraryCandidatesForSlot({
+      companyId: playbook.companyId as never,
+      slot: librarySlot,
+      limit: 4,
+      segment: plannedSegmentFor(slot, params.segment, params.text, playbook.companyId),
+    }),
+    (candidate) => candidate.score,
+    `${params.seed}:${librarySlot}:${params.segment.lineNumber}`,
+  );
+  const isProductSlotHit = librarySlot === "product_bridge" || librarySlot === "cta_card";
+  for (const candidate of candidates) {
+    const isOfficial = /^official_v\d+$/.test(candidate.group ?? "");
+    if (params.isPreReveal && isOfficial) {
+      continue; // No brand content before the reveal, in any slot.
+    }
+    const isCuratedMeme = /meme/i.test(candidate.group ?? "");
+    const exemptFromScoreBar = isOfficial || isCuratedMeme || librarySlot === "reaction_meme";
+    if (!isProductSlotHit && !exemptFromScoreBar && candidate.score < playbook.beatBroll!.stockMinScore) {
+      continue;
+    }
+    const cached = await cacheDapitalLibraryClipUrl(candidate.clipId).catch(() => null);
+    if (!cached || params.usedBrollUrls.has(cached.url)) {
+      continue;
+    }
+    params.usedBrollUrls.add(cached.url);
+    const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
+    const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
+    return {
+      url: cached.url,
+      startFrame,
+      endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
+      source: "manual",
+      mediaType: cached.mediaType,
+      sourceDurationSec: cached.durationSec,
+      query: `${playbook.companyId}-library | ${librarySlot} | score:${candidate.score}`,
+      title: `library: ${candidate.clipId}`,
+      anchorPhrase: null,
+      attributionSource: isOfficial ? `${playbook.companyId}_official` : `${playbook.companyId}_library`,
+    };
+  }
+  return null;
+}
+
+async function brollForSegment(params: {
+  playbook: BrandPlaybook;
+  inputProps: MainCompositionInputProps;
+  segment: FrameSegment;
+  beat?: BeatTimelineBeat;
+  usedGeneratedCount: number;
+  seed: string;
+  usedBrollUrls: Set<string>;
+  isPreReveal: boolean;
+}): Promise<FrameBroll | null> {
+  const { playbook } = params;
+  const beatConfig = playbook.beatBroll!;
+  const text = params.beat?.spokenText || params.segment.text;
+  let slot = slotForText(playbook, text, params.beat?.function, params.segment.speaker);
+  const isProductSlot = (candidate: PlaybookSlot): boolean =>
+    candidate.isProductSlot === true ||
+    candidate.librarySlot === "product_bridge" ||
+    candidate.librarySlot === "cta_card";
+  if (params.isPreReveal && isProductSlot(slot)) {
+    // No brand visuals before the first reveal — cover the line with
+    // situational footage instead.
+    const fallbackName = slot.name === beatConfig.ctaSlot ? undefined : beatConfig.defaultSlot;
+    slot = beatConfig.slots.find((item) =>
+      fallbackName ? item.name === fallbackName : item.librarySlot === "hook_graphic",
+    ) ?? beatConfig.slots.find((item) => item.name === beatConfig.defaultSlot)!;
+  }
+  const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
+  const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
+  if (durationFrames < 10) {
+    return null;
+  }
+
+  const gallery = await galleryBrollForSegment({
+    playbook,
+    segment: params.segment,
+    slot,
+    text,
+    usedBrollUrls: params.usedBrollUrls,
+    isPreReveal: params.isPreReveal,
+    seed: params.seed,
+  });
+  if (gallery) {
+    return gallery;
+  }
+
+  if (isProductSlot(slot)) {
+    return brandReferenceBroll(playbook, params.segment, slot);
+  }
+
+  const shouldGenerate = params.usedGeneratedCount < beatConfig.maxGeneratedImages;
+  const generatedUrl = shouldGenerate
+    ? await generateAiBroll({
+        playbook,
+        slot,
+        spokenText: text,
+        context: contextForSegment(params.inputProps, params.segment),
+        seed: `${params.seed}:${params.segment.lineNumber}:${slot.name}`,
+      })
+    : null;
+  if (!generatedUrl) {
+    return params.isPreReveal ? null : brandReferenceBroll(playbook, params.segment, slot);
+  }
+  return {
+    url: generatedUrl,
+    startFrame,
+    endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
+    source: "generated",
+    mediaType: "image",
+    query: `${playbook.companyId}-ai | ${slot.name} | ${text.slice(0, 90)}`,
+    title: `AI B-roll: ${playbook.displayName} ${slot.name.replace(/_/g, " ")}`,
+    anchorPhrase: null,
+    attributionSource: `openai_${playbook.companyId}_script_context`,
+  };
+}
+
+function shouldUseBroll(playbook: BrandPlaybook, segment: FrameSegment, index: number): boolean {
+  if (segment.durationInFrames < 24) return false;
+  if (index === 0) return true;
+  const beat = playbook.beatBroll!;
+  return wordRegex(beat.brollWorthyPattern).test(segment.text.toLowerCase()) ||
+    segment.durationInFrames >= beat.minSegmentFrames;
+}
+
+// Events must carry explicit assetPaths: SfxLayer can resolve by type, but
+// the ffmpeg mux paths (manual-mux fallback + CLI pipeline) drop events
+// without one, silencing these pops in muxed renders.
+function buildBrollSfxEvents(playbook: BrandPlaybook, segments: FrameSegment[], fps: number): SfxEvent[] {
+  const sfxAssets = playbook.beatBroll!.sfxAssets;
+  const events: SfxEvent[] = [];
+  let cursor = 0;
+  let lastFrame = -999;
+  for (const segment of segments) {
+    const brolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
+    for (const broll of brolls) {
+      const frame = cursor + broll.startFrame;
+      if (frame - lastFrame < fps * 4.5) {
+        continue;
+      }
+      const descriptor = `${broll.title ?? ""} ${broll.query ?? ""}`.toLowerCase();
+      const isCta = /\bcta|comment|brand reference\b/.test(descriptor);
+      const type = isCta ? ("cta_pop" as const) : ("card_pop" as const);
+      if (!sfxAssets[type]) {
+        continue;
+      }
+      events.push({
+        frame,
+        type,
+        volume: isCta ? 0.22 : 0.18,
+        assetPath: sfxAssets[type],
+        reason: `${playbook.companyId}_broll_in:${segment.lineNumber}:${broll.title ?? broll.query ?? "broll"}`,
+      });
+      lastFrame = frame;
+    }
+    cursor += segment.durationInFrames;
+  }
+  return events.slice(0, 14);
+}
+
+export async function applyPlaybookBrollToFrameProps(
+  inputProps: MainCompositionInputProps,
+): Promise<MainCompositionInputProps> {
+  const playbook = inputProps.companyId ? loadBrandPlaybook(inputProps.companyId) : null;
+  if (!playbook || playbook.brollEngine !== "playbook" || !playbook.beatBroll || !inputProps.beatTimeline) {
+    return inputProps;
+  }
+  const beatConfig = playbook.beatBroll;
+  const brandRegex = wordRegex(playbook.brandMentionPattern);
+
+  const beatsByLine = new Map<number, BeatTimelineBeat[]>();
+  for (const beat of inputProps.beatTimeline.beats) {
+    const list = beatsByLine.get(beat.lineNumber) ?? [];
+    list.push(beat);
+    beatsByLine.set(beat.lineNumber, list);
+  }
+
+  const seed = seedFromInputProps(inputProps);
+  let generatedCount = 0;
+  const usedBrollUrls = new Set<string>();
+  // The reveal never lands on the opening segment: brand content in the
+  // first second reads as an ad and kills the hook (operator feedback).
+  const revealIndex = inputProps.segments.findIndex(
+    (segment, index) => index >= 1 && brandRegex.test(segment.text),
+  );
+  const isPreReveal = (index: number): boolean =>
+    revealIndex >= 1 ? index < revealIndex : index === 0;
+  let hasUsedRevealAd = false;
+  const segments: FrameSegment[] = [];
+  for (let index = 0; index < inputProps.segments.length; index += 1) {
+    const segment = inputProps.segments[index];
+    const beats = beatsByLine.get(segment.lineNumber)?.sort((left, right) => left.startSec - right.startSec) ?? [];
+    if (!shouldUseBroll(playbook, segment, index)) {
+      segments.push({ ...segment, broll: null, brolls: [] });
+      continue;
+    }
+    // The first brand mention plays the official reveal clip — the brand's
+    // first appearance must be the polished promo.
+    if (!hasUsedRevealAd && beatConfig.revealClipId && revealIndex >= 1 && index === revealIndex) {
+      const ad = await cacheDapitalLibraryClipUrl(beatConfig.revealClipId).catch(() => null);
+      if (ad && !usedBrollUrls.has(ad.url)) {
+        hasUsedRevealAd = true;
+        usedBrollUrls.add(ad.url);
+        const revealSlot = beatConfig.slots.find((slot) => slot.name === (beatConfig.revealSlot ?? beatConfig.defaultSlot))
+          ?? beatConfig.slots[0];
+        const startFrame = Math.max(0, wordFrameForAnchor(segment, brandRegex));
+        const endFrame = Math.min(segment.durationInFrames, startFrame + durationFramesForSlot(revealSlot, segment, startFrame));
+        const revealBroll: FrameBroll = {
+          url: ad.url,
+          startFrame,
+          endFrame,
+          sourceDurationSec: ad.durationSec,
+          source: "manual",
+          mediaType: ad.mediaType,
+          query: `${playbook.companyId}-official-library | first product reveal ad`,
+          title: `official ${playbook.displayName} reveal ad (first mention)`,
+          anchorPhrase: null,
+          attributionSource: `${playbook.companyId}_official`,
+        };
+        const extended = extendBrollToSegment(revealBroll, segment);
+        segments.push({ ...segment, broll: extended, brolls: [extended] });
+        continue;
+      }
+    }
+    const beat = beats.find((item) => item.evidenceCard.type !== "none") ?? beats[0];
+    const brollRaw = await brollForSegment({
+      playbook,
+      inputProps,
+      segment,
+      beat,
+      usedGeneratedCount: generatedCount,
+      seed,
+      usedBrollUrls,
+      isPreReveal: isPreReveal(index),
+    });
+    if (brollRaw?.source === "generated") {
+      generatedCount += 1;
+    }
+    const broll = brollRaw ? extendBrollToSegment(brollRaw, segment) : null;
+    segments.push({ ...segment, broll, brolls: broll ? [broll] : [] });
+  }
+
+  const brollSfx = buildBrollSfxEvents(playbook, segments, inputProps.fps ?? 30);
+  return {
+    ...inputProps,
+    segments,
+    sfxEvents: capSfxEventDensity(
+      [...(inputProps.sfxEvents ?? []), ...brollSfx],
+      inputProps.fps ?? 30,
+    ),
+  };
+}

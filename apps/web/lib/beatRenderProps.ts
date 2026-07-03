@@ -4,8 +4,8 @@ import {
   compileBeatTimelineFromSegments,
   isExclusiveBeatCompany,
 } from "@/lib/beatTimeline";
-import { applyCluelyExclusiveBrollToFrameProps } from "@/lib/cluelyBeatBroll";
 import { applyDapitalGalleryBrollToFrameProps } from "@/lib/dapitalBeatBroll";
+import { applyPlaybookBrollToFrameProps } from "@/lib/playbookBeatBroll";
 
 /**
  * Applies the exclusive-client beat pipeline (beat timeline, music bed, typed
@@ -34,7 +34,9 @@ export async function applyExclusiveBeatPipeline(params: {
     { appendCta: false },
   );
   const withBeats = applyBeatTimelineToFrameProps(params.props, beatTimeline);
+  // dapital keeps its proven storyboard applier; every other playbook
+  // company (cluely and all future onboards) runs the generic engine.
   return params.companyId === "dapital"
     ? applyDapitalGalleryBrollToFrameProps(withBeats)
-    : applyCluelyExclusiveBrollToFrameProps(withBeats);
+    : applyPlaybookBrollToFrameProps(withBeats);
 }

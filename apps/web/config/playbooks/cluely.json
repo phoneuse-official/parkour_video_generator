@@ -1,0 +1,124 @@
+{
+  "companyId": "cluely",
+  "displayName": "Cluely",
+  "brandMentionPattern": "cluely",
+  "playbackRates": { "stewie": 1.18, "default": 1.12 },
+  "openingFrameFile": "cluely-peter-stewie-blue.png",
+  "brandReferenceAsset": "/assets/brand-reference/cluely/homepage.png",
+  "brollEngine": "playbook",
+  "beatBroll": {
+    "defaultSlot": "meeting_call",
+    "ctaSlot": "cta",
+    "revealClipId": "cluely_official_launch_ad",
+    "revealSlot": "product_bridge",
+    "stockMinScore": 140,
+    "maxGeneratedImages": 8,
+    "minSegmentFrames": 84,
+    "brollWorthyPattern": "cluely|sales|call|interview|meeting|overlay|screen|share|price|deal|question|answer|panic|freeze|silence|comment|checklist|cta|closer|clutch|invisible",
+    "sfxAssets": {
+      "card_pop": "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/01_tiny_accent_orig043.mp3",
+      "cta_pop": "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/03_tiny_accent_orig059.mp3"
+    },
+    "slots": [
+      {
+        "name": "reaction_meme",
+        "isReactionMeme": true,
+        "keywords": "cooked|panic|freeze|frozen|sweat|silence|bro|nah|over for me|word-vomit|blank|blue-screen",
+        "durationFrames": 96,
+        "librarySlot": "reaction_meme",
+        "aiBrief": "Show an exaggerated comedic reaction moment: a person frozen mid-panic on a video call, overly dramatic office lighting, meme-energy composition."
+      },
+      {
+        "name": "cta",
+        "keywords": "comment|drop|send|checklist|cluelypeter20|closer|clutch|invisible",
+        "startAnchor": "comment|drop|send|checklist|cluely|closer|clutch|invisible",
+        "durationFrames": 180,
+        "librarySlot": "cta_card",
+        "isProductSlot": true,
+        "aiBrief": "Show a clean Cluely-style brand close concept: premium blue workspace, laptop call setup, subtle assistant glow, space for CTA overlay but no text in the image."
+      },
+      {
+        "name": "product_bridge",
+        "keywords": "cluely|overlay|hidden|screen-share|screenshare|gpu|metal|directx|invisible|bot|recording",
+        "startAnchor": "cluely|overlay|hidden|screen|real-time|live",
+        "durationFrames": 200,
+        "librarySlot": "product_bridge",
+        "isProductSlot": true,
+        "aiBrief": "Show Cluely as a tasteful real-time call assistant concept: laptop video call, subtle private prompt panel glow, clean blue premium workspace, no readable UI or claims."
+      },
+      {
+        "name": "sales_call",
+        "keywords": "sales|closer|prospect|price|discount|deal|objection|reps?|close",
+        "startAnchor": "sales|price|deal|prospect|discount|closer",
+        "durationFrames": 150,
+        "librarySlot": "concept_visual",
+        "aiBrief": "Show a realistic sales call moment: a rep in headphones at a laptop after naming a price, sitting silently while the prospect thinks, tense but premium office lighting."
+      },
+      {
+        "name": "interview_call",
+        "keywords": "interview|interviewer|curveball|answer|question|composure|freeze|panic",
+        "startAnchor": "interview|question|answer|curveball|panic|freeze",
+        "durationFrames": 150,
+        "librarySlot": "concept_visual",
+        "aiBrief": "Show a realistic remote job interview: candidate in headphones facing a laptop video call, pausing calmly after a hard question, subtle helpful overlay glow without readable UI."
+      },
+      {
+        "name": "meeting_call",
+        "keywords": "meeting|client|call|zoom|screen|share|negotiation|manager|performance review",
+        "durationFrames": 150,
+        "librarySlot": "concept_visual",
+        "aiBrief": "Show a realistic high-pressure meeting or client call: person about to answer while a video-call grid is blurred on screen, subtle real-time assistance glow, premium blue tone."
+      },
+      {
+        "name": "hook_pressure",
+        "keywords": "silence|sweat|word-vomit|brain|blue-screen|panic|cooked|ghosts?|ramble",
+        "durationFrames": 120,
+        "librarySlot": "hook_graphic",
+        "aiBrief": "Show a stressed professional on a live video call at a laptop, frozen before answering, with subtle blue assistant glow and tense call-room lighting."
+      }
+    ]
+  },
+  "library": {
+    "manifestsBySlot": {
+      "hook_graphic": [
+        "manifests/cluely-stock-intake-v01.yaml",
+        "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
+      ],
+      "proof_source": [
+        "manifests/cluely-official-assets-v01.yaml",
+        "manifests/cluely-official-assets-v02.yaml"
+      ],
+      "concept_visual": [
+        "manifests/cluely-stock-intake-v01.yaml",
+        "manifests/cluely-official-assets-v01.yaml",
+        "manifests/cluely-official-assets-v02.yaml"
+      ],
+      "reaction_meme": ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
+      "product_bridge": [
+        "manifests/cluely-official-assets-v01.yaml",
+        "manifests/cluely-official-assets-v02.yaml"
+      ],
+      "cta_card": [
+        "manifests/cluely-official-assets-v01.yaml",
+        "manifests/cluely-official-assets-v02.yaml"
+      ]
+    },
+    "officialHandles": ["trycluely", "cluely"],
+    "clipIdPrefix": "cluely"
+  },
+  "hooks": {
+    "visualBrief": "Upper-funnel Cluely hook, not a direct product ad. Make the image about meeting pressure, sales-call nerves, job-interview answers, performance reviews, client calls, negotiation moments, context loss, or freezing while everyone waits. Use Cluely homepage reference for light blue premium assistant feel and call context, but keep the first visual about the situation. Visible headline must be about the workplace/call pressure, not the product name.",
+    "visualRules": "Brand visual system: Cluely. Show Cluely as live conversation assistance, not a cybersecurity hack or a corporate scandal. Allowed Cluely visuals: video call grid, interview call, meeting pressure, negotiation moment, person about to answer, subtle real-time prompt overlay, context bubbles, screen-aware assistant glow. Forbidden Cluely visuals: hacker hoodie, fake HQ/logo building, leaked documents, exposed/scam stamps, spyware visuals, negative safety claims, fake pricing, fake product UI with readable claims. The thumbnail should feel like workplace/call pressure content that can naturally bridge to real-time answer help, not a product scandal or direct ad. If the hook directly says Cluely, the thumbnail should feel like real-time answer help during a call, not Cluely leaked."
+  },
+  "stockIntake": {
+    "queries": [
+      { "query": "job interview video call nervous", "tags": ["interview", "pressure"] },
+      { "query": "sales call headset office", "tags": ["sales_call", "pressure"] },
+      { "query": "video conference meeting laptop", "tags": ["meeting", "call"] },
+      { "query": "stressed man laptop night", "tags": ["pressure", "late_night"] },
+      { "query": "negotiation business meeting", "tags": ["negotiation", "meeting"] },
+      { "query": "person thinking pause question", "tags": ["freeze", "pressure"] }
+    ]
+  }
+}

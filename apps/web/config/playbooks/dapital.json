@@ -1,0 +1,168 @@
+{
+  "companyId": "dapital",
+  "displayName": "Dapital",
+  "brandMentionPattern": "dapital",
+  "playbackRates": {
+    "stewie": 1.18,
+    "default": 1.12
+  },
+  "openingFrameFile": "dapital-peter-stewie-bull.png",
+  "bundleAssets": [
+    [
+      "dapital",
+      "Logo_Light.png"
+    ]
+  ],
+  "brandReferenceAsset": "/assets/brand-reference/dapital/homepage-feed-focus-tight.png",
+  "brollEngine": "legacy",
+  "library": {
+    "manifestsBySlot": {
+      "hook_graphic": [
+        "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+        "manifests/dapital-user-provided-memes-v01.yaml",
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+        "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+        "manifests/dapital-clean-hook-review-v04.yaml",
+        "manifests/dapital-stock-intake-v01.yaml"
+      ],
+      "proof_source": [
+        "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+        "manifests/dapital-real-market-context-v01.yaml",
+        "manifests/clips.yaml"
+      ],
+      "concept_visual": [
+        "manifests/dapital-real-market-context-v01.yaml",
+        "manifests/dapital-user-provided-memes-v01.yaml",
+        "manifests/clips.yaml",
+        "manifests/dapital-stock-intake-v01.yaml"
+      ],
+      "reaction_meme": [
+        "manifests/dapital-user-provided-memes-v01.yaml",
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
+      ],
+      "product_bridge": [
+        "manifests/dapital-official-drive-assets-v01.yaml",
+        "manifests/clips.yaml"
+      ],
+      "cta_card": [
+        "manifests/dapital-official-drive-assets-v01.yaml",
+        "manifests/clips.yaml"
+      ]
+    },
+    "officialHandles": [
+      "trydapital"
+    ],
+    "clipIdPrefix": "dapital"
+  },
+  "hooks": {
+    "visualBrief": "Upper-funnel Dapital hook, not a direct product ad. Make the image about language arbitrage, global alpha, English Twitter being late, performance-ranked traders, social trading feeds, creator trade ideas, or private-market curiosity. Use Dapital reference for premium fintech/feed language, but keep the first visual about the information gap or market-signal problem. Visible headline must be about global alpha, late timelines, or trading-signal noise, not the product name. Do not show fake PnL, fake brokerage UI, fake charts with numbers, or guaranteed-profit language.",
+    "visualRules": "Brand visual system: Dapital. Show Dapital as social-first trading discovery, global alpha, language-arbitrage signals, and performance-ranked trading feeds. Allowed Dapital visuals: split global timelines, Korean/Japanese/Chinese/English feed contrast, trader leaderboard concept without fake ranks, phone feed, abstract trade route map, real source screenshots, private-market name curiosity, creator revenue concept with generic receipts. Forbidden Dapital visuals: fake PnL, fake brokerage dashboard, fake trade ticket, fake exact chart numbers, guaranteed-profit claim, casino imagery, money rain, Wall Street scandal/exposed stamps, fake SEC/FINRA badges, fake private-market allocation confirmation, leverage hype. The thumbnail should feel like global market signal content that can naturally bridge to a social-first neobrokerage, not a product scandal or direct ad. If the hook directly says Dapital, the thumbnail should feel like a trading feed signal layer, not Dapital exposed."
+  },
+  "stockIntake": {
+    "queries": [
+      {
+        "query": "stock market chart crash red",
+        "tags": [
+          "stock_chart",
+          "market_move",
+          "crash"
+        ]
+      },
+      {
+        "query": "candlestick trading chart closeup",
+        "tags": [
+          "stock_chart",
+          "market_graphic"
+        ]
+      },
+      {
+        "query": "trading floor traders screens",
+        "tags": [
+          "trading_floor",
+          "market_context"
+        ]
+      },
+      {
+        "query": "cryptocurrency bitcoin coins",
+        "tags": [
+          "crypto",
+          "market_context"
+        ]
+      },
+      {
+        "query": "shocked man looking at phone night",
+        "tags": [
+          "reaction",
+          "phone",
+          "trading_stress"
+        ]
+      },
+      {
+        "query": "typing smartphone dark room",
+        "tags": [
+          "phone",
+          "late_night",
+          "timeline"
+        ]
+      },
+      {
+        "query": "seoul city night street neon",
+        "tags": [
+          "korea",
+          "asia_city",
+          "global_signal"
+        ]
+      },
+      {
+        "query": "tokyo crowd crossing timelapse",
+        "tags": [
+          "asia_city",
+          "global_signal"
+        ]
+      },
+      {
+        "query": "world map global network connections",
+        "tags": [
+          "global_signal",
+          "language_arbitrage"
+        ]
+      },
+      {
+        "query": "breaking news phone notification",
+        "tags": [
+          "news",
+          "signal",
+          "timeline_late"
+        ]
+      },
+      {
+        "query": "hourglass sand time running out",
+        "tags": [
+          "time_lag",
+          "timeline_late"
+        ]
+      },
+      {
+        "query": "counting money cash hundred dollar",
+        "tags": [
+          "money",
+          "profit"
+        ]
+      },
+      {
+        "query": "rocket launch night sky",
+        "tags": [
+          "pump",
+          "hook_metaphor"
+        ]
+      },
+      {
+        "query": "server room data center lights",
+        "tags": [
+          "data",
+          "signal_infrastructure"
+        ]
+      }
+    ]
+  }
+}

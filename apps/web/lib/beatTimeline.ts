@@ -28,7 +28,20 @@ const TARGET_WPM = 170;
  * sides read these shared helpers instead of hardcoding rates.
  */
 export function isExclusiveBeatCompany(companyId: string | undefined): boolean {
-  return companyId === "dapital" || companyId === "cluely";
+  if (companyId === "dapital" || companyId === "cluely") {
+    return true;
+  }
+  // New companies enter the pipeline by dropping a playbook JSON — no code.
+  if (!companyId) {
+    return false;
+  }
+  try {
+    // Lazy require keeps this module importable in test runners that stub fs.
+    const { isPlaybookCompany } = require("./brandPlaybook") as typeof import("./brandPlaybook");
+    return isPlaybookCompany(companyId);
+  } catch {
+    return false;
+  }
 }
 
 export function exclusiveBeatAudioPlaybackRate(speaker: string): number {
