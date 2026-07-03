@@ -23,10 +23,19 @@ from plan_action_utils import action_uses_refiner, bbox_for_action, is_keep_acti
 CHARACTER_SAFE_BOTTOM_RATIO = 0.68
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
 SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
+KEEP_RUN_RECT_LOCK_MIN_IOU = 0.55
 DEBUG_SAMPLE_LIMIT = 12
 RAW_KEEP_BACKGROUND_CHECK_INTERVAL_SEC = 0.5
 RAW_KEEP_BACKGROUND_CHECK_QUANT_PX = 32
+RAW_KEEP_BACKGROUND_DROP_MIN_CONSECUTIVE_VERDICTS = 2
 RAW_KEEP_PROTECTED_REASON_TAGS = ("text", "subtitle", "caption")
+# Rows produced by the v4->v5 QA repair that re-instated overtrimmed material;
+# the audit verified material_present there, so the paste-time background drop
+# guard must never override that verdict.
+RAW_KEEP_AUDIT_PROVENANCE_RE = re.compile(
+    r"qa repair.*overtrimmed|material_present|dense audit overtrimmed repair",
+    re.IGNORECASE,
+)
 BACKGROUND_CLIP_PAD_SEC = 0.25
 
 
@@ -620,6 +629,63 @@ def smooth_short_full_green_rows(
     return smoothed
 
 
+def lock_keep_run_rects(
+    rows: list[dict[str, object]],
+    debug_stats: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    """Lock each run of near-identical keep rows to one median rect.
+
+    Adjacent plan rows for a single on-screen panel carry +/-1-4% Gemini
+    sampling noise (plus A/B/A splices from the v4->v5 repair), and
+    resolve_action lerps between every adjacent keep pair that passes
+    should_interpolate_bbox, so the paste rect visibly drifts/oscillates.
+    Collapsing every keep run (consecutive keep rows whose bbox IoU vs the
+    run's first rect stays >= KEEP_RUN_RECT_LOCK_MIN_IOU) to its
+    per-coordinate median makes adjacent bboxes identical, so the lerp is a
+    no-op. Genuine panel switches fall below the IoU threshold, start a new
+    run, and still change - once, cleanly.
+    """
+    if len(rows) < 2:
+        return rows
+    locked = [dict(row) for row in sorted(rows, key=lambda item: float(item.get("time_sec") or 0.0))]
+
+    def flush_run(run: list[tuple[dict[str, object], dict[str, float]]]) -> None:
+        if len(run) < 2:
+            return
+        median = {
+            key: float(statistics.median(float(bbox[key]) for _row, bbox in run))
+            for key in ("x", "y", "w", "h")
+        }
+        changed_rows = 0
+        for row, bbox in run:
+            if all(abs(float(bbox[key]) - median[key]) <= 1e-9 for key in ("x", "y", "w", "h")):
+                continue
+            changed_rows += 1
+            row["bbox_norm"] = dict(median)
+            regions = row.get("regions_norm")
+            if isinstance(regions, list) and len(regions) == 1 and isinstance(regions[0], dict):
+                row["regions_norm"] = [_rect_region_from_bbox(median)]
+        if changed_rows:
+            _debug_increment(debug_stats, "rect_locked_runs")
+            _debug_increment(debug_stats, "rect_locked_rows", changed_rows)
+
+    run: list[tuple[dict[str, object], dict[str, float]]] = []
+    reference: dict[str, float] | None = None
+    for row in locked:
+        bbox = _row_bbox(row) if is_keep_action(str(row.get("action") or "")) else None
+        if bbox is None or (reference is not None and bbox_iou(reference, bbox) < KEEP_RUN_RECT_LOCK_MIN_IOU):
+            flush_run(run)
+            run = []
+            reference = None
+        if bbox is None:
+            continue
+        if reference is None:
+            reference = bbox
+        run.append((row, bbox))
+    flush_run(run)
+    return locked
+
+
 def short_full_green_row_gaps(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     gaps: list[dict[str, object]] = []
     ordered = sorted(rows, key=lambda item: float(item["time_sec"]))
@@ -730,8 +796,8 @@ def plan_rows_from_payload(
             if isinstance(normalized.get("bbox_norm"), dict):
                 normalized["bbox_norm"] = normalize_bbox(normalized.get("bbox_norm"))
             normalized_rows.append(normalized)
-        return smooth_short_full_green_rows(
-            normalized_rows,
+        return lock_keep_run_rects(
+            smooth_short_full_green_rows(normalized_rows, debug_stats),
             debug_stats,
         )
 
@@ -764,7 +830,7 @@ def plan_rows_from_payload(
         for t in (start, end):
             rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
 
-    return smooth_short_full_green_rows(rows, debug_stats)
+    return lock_keep_run_rects(smooth_short_full_green_rows(rows, debug_stats), debug_stats)
 
 
 def plan_has_keep_rows(rows: list[dict[str, object]]) -> bool:
@@ -2011,6 +2077,14 @@ def _protected_text_panel_row(row: dict[str, object] | None) -> bool:
     return confidence >= 100.0 or 0.999 <= confidence <= 1.0
 
 
+def _audit_material_provenance_row(row: dict[str, object] | None) -> bool:
+    """Rows re-instated by the QA repair audit (material_present verified)."""
+    if not isinstance(row, dict):
+        return False
+    reason_text = " ".join(str(row.get(key) or "") for key in ("reason", "notes"))
+    return bool(RAW_KEEP_AUDIT_PROVENANCE_RE.search(reason_text))
+
+
 def _raw_keep_rect_is_background(
     original_frame: np.ndarray,
     x: int,
@@ -2022,7 +2096,8 @@ def _raw_keep_rect_is_background(
     check_state: dict[str, object] | None,
     debug_stats: dict[str, object] | None,
 ) -> bool:
-    if _protected_text_panel_row(_plan_row_for_time(rows, t)):
+    plan_row = _plan_row_for_time(rows, t)
+    if _protected_text_panel_row(plan_row) or _audit_material_provenance_row(plan_row):
         return False
     quant = RAW_KEEP_BACKGROUND_CHECK_QUANT_PX
     rect_key = (x // quant, y // quant, w // quant, h // quant)
@@ -2034,11 +2109,26 @@ def _raw_keep_rect_is_background(
             and 0.0 <= t - checked_at < RAW_KEEP_BACKGROUND_CHECK_INTERVAL_SEC
         ):
             return bool(check_state.get("is_background"))
-    is_background = bool(is_false_positive_window(original_frame, x, y, w, h))
+    verdict = bool(is_false_positive_window(original_frame, x, y, w, h))
+    if check_state is None:
+        # No cadence state to count consecutive verdicts against; keep the
+        # legacy single-verdict behavior.
+        streak = RAW_KEEP_BACKGROUND_DROP_MIN_CONSECUTIVE_VERDICTS if verdict else 0
+    else:
+        previous_streak = (
+            int(check_state.get("background_streak", 0) or 0)
+            if check_state.get("rect_key") == rect_key
+            else 0
+        )
+        streak = previous_streak + 1 if verdict else 0
+    # A single background verdict is often a transient false positive; only
+    # start dropping after two consecutive verdicts across the re-check cadence.
+    is_background = verdict and streak >= RAW_KEEP_BACKGROUND_DROP_MIN_CONSECUTIVE_VERDICTS
     if check_state is not None:
         check_state["rect_key"] = rect_key
         check_state["checked_at"] = float(t)
         check_state["is_background"] = is_background
+        check_state["background_streak"] = streak
     if is_background:
         _debug_increment(debug_stats, "dropped_background_keep_rects")
         _debug_append_sample(
@@ -2050,6 +2140,46 @@ def _raw_keep_rect_is_background(
             },
         )
     return is_background
+
+
+def _sub_threshold_hold_rect(
+    hold_state: dict[str, object] | None,
+    center_x: float,
+    center_y: float,
+    frame_width: int,
+    frame_height: int,
+    bbox: dict[str, float] | None,
+    t: float,
+    debug_stats: dict[str, object] | None,
+) -> tuple[int, int, int, int] | None:
+    """Hold the previous accepted keep rect through a sub-threshold window.
+
+    A fragment-sized keep rect usually means a legit panel mid scale-up/down
+    animation; when the last accepted rect still contains the candidate
+    center, keep pasting that rect instead of blinking to background. Without
+    a containing previous rect the outright fragment rejection stands.
+    """
+    if hold_state is None:
+        return None
+    rect = hold_state.get("rect")
+    if not (isinstance(rect, tuple) and len(rect) == 4):
+        return None
+    x, y, w, h = (int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3]))
+    if rect_is_release_blocking_fragment(x, y, w, h, frame_width, frame_height):
+        return None
+    if not (x <= center_x <= x + w and y <= center_y <= y + h):
+        return None
+    _debug_increment(debug_stats, "small_rect_hold_frames")
+    _debug_append_sample(
+        debug_stats,
+        "small_rect_hold_samples",
+        {
+            "time_sec": round(float(t), 3),
+            "bbox": _bbox_debug_payload(bbox),
+            "held_rect": {"x": x, "y": y, "w": w, "h": h},
+        },
+    )
+    return (x, y, w, h)
 
 
 def composite_from_plan(
@@ -2076,25 +2206,45 @@ def composite_from_plan(
     accepted_rect: tuple[int, int, int, int] | None = None
     keep_requested = is_keep_action(action)
     rejection_reason = ""
+    frame_height, frame_width = original_frame.shape[:2]
     if keep_requested:
         if bbox is None:
             rejection_reason = "missing_bbox"
         elif bbox_is_release_blocking_fragment(bbox):
-            rejection_reason = "blocking_bbox"
+            accepted_rect = _sub_threshold_hold_rect(
+                hold_state,
+                (float(bbox["x"]) + float(bbox["w"]) / 2.0) * frame_width,
+                (float(bbox["y"]) + float(bbox["h"]) / 2.0) * frame_height,
+                frame_width,
+                frame_height,
+                bbox,
+                t,
+                debug_stats,
+            )
+            if accepted_rect is None:
+                rejection_reason = "blocking_bbox"
         elif use_refiner:
             resolved = resolve_material_window(original_frame, bbox)
             if resolved is None:
                 rejection_reason = "refiner_rejected"
             else:
                 x, y, w, h = resolved
-                if rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                    rejection_reason = "blocking_refined_rect"
+                if rect_is_release_blocking_fragment(x, y, w, h, frame_width, frame_height):
+                    accepted_rect = _sub_threshold_hold_rect(
+                        hold_state, x + w / 2.0, y + h / 2.0, frame_width, frame_height, bbox, t, debug_stats
+                    )
+                    if accepted_rect is None:
+                        rejection_reason = "blocking_refined_rect"
                 else:
                     accepted_rect = (x, y, w, h)
         else:
-            x, y, w, h = bbox_to_pixels(bbox, original_frame.shape[1], original_frame.shape[0])
-            if rect_is_release_blocking_fragment(x, y, w, h, original_frame.shape[1], original_frame.shape[0]):
-                rejection_reason = "blocking_raw_rect"
+            x, y, w, h = bbox_to_pixels(bbox, frame_width, frame_height)
+            if rect_is_release_blocking_fragment(x, y, w, h, frame_width, frame_height):
+                accepted_rect = _sub_threshold_hold_rect(
+                    hold_state, x + w / 2.0, y + h / 2.0, frame_width, frame_height, bbox, t, debug_stats
+                )
+                if accepted_rect is None:
+                    rejection_reason = "blocking_raw_rect"
             elif override is None and _raw_keep_rect_is_background(
                 original_frame, x, y, w, h, rows, t, raw_keep_check_state, debug_stats
             ):
@@ -2392,6 +2542,10 @@ def main() -> int:
             "smoothed_short_full_green_gap_count": int(compose_debug_stats.get("smoothed_short_full_green_gap_count", 0) or 0),
             "smoothed_short_full_green_gaps": compose_debug_stats.get("smoothed_short_full_green_gaps", []),
             "remaining_short_full_green_gaps": short_full_green_row_gaps(plan_rows or []),
+            "rect_locked_runs": int(compose_debug_stats.get("rect_locked_runs", 0) or 0),
+            "rect_locked_rows": int(compose_debug_stats.get("rect_locked_rows", 0) or 0),
+            "small_rect_hold_frames": int(compose_debug_stats.get("small_rect_hold_frames", 0) or 0),
+            "small_rect_hold_samples": compose_debug_stats.get("small_rect_hold_samples", []),
             "keep_request_failures": int(compose_debug_stats.get("keep_request_failures", 0) or 0),
             "held_source_frames": int(compose_debug_stats.get("held_source_frames", 0) or 0),
             "held_source_frame_samples": compose_debug_stats.get("held_source_frame_samples", []),

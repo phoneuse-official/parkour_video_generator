@@ -627,12 +627,15 @@ def apply_voice_variation_for_profile(
     seed = str((variant_profile or {}).get("seed") or "") or f"voice:{variation_id}"
     magnitude = 0.25 + _seeded_unit(seed, "voice_semitones") * 0.60
     semitones = magnitude if _seeded_unit(seed, "voice_direction") >= 0.5 else -magnitude
-    tempo_factor = 0.988 + _seeded_unit(seed, "voice_tempo") * 0.024
     bass_gain = -1.5 + _seeded_unit(seed, "voice_bass") * 3.0
     treble_gain = -1.5 + _seeded_unit(seed, "voice_treble") * 3.0
 
     factor = 2 ** (semitones / 12.0)
-    tempo = tempo_factor / factor
+    # Exact tempo compensation: an independent tempo drift stretches ONLY the
+    # audio stream, so burned-in subtitles (locked to video frames) desync by
+    # up to ~0.7s at the tail — the exact defect the CFR/timestamp work fixed.
+    # Duration/byte-size variety comes from the seeded outro pad instead.
+    tempo = 1.0 / factor
     sample_rate = ffprobe_audio_sample_rate(input_path)
     output_path = _voice_variation_output_path(input_path, work_dir, f"seeded-{'up' if semitones >= 0 else 'down'}")
     audio_filter = (
@@ -1929,16 +1932,19 @@ def apply_dense_audit_repairs_to_plan(
     run_dir: Path,
     extra_spans: list[tuple[float, float]] | None = None,
 ) -> int:
-    """Apply the dense-keep audit's own high-confidence background_leak
-    verdicts to the plan the composite will consume.
+    """Apply the dense-keep audit's verdicts to the plan the composite consumes.
 
-    The v4->v5 repair runs once; the audit of the REPAIRED output can still
-    flag background leaks (observed: 30/96 samples on a shipped job), and with
-    the final-QA LLM disabled nothing acted on them — the composite pasted
-    those rects straight from the original video. Rewriting the flagged spans
-    to full_green here is deterministic, uses only the audit's safe_to_apply
-    verdicts, and needs no case re-render because compose pastes raw rects
-    from the plan rows.
+    Three repair classes, all deterministic and audit-driven:
+    - background_leak (no material): overlapping keep time becomes full_green.
+      Rows are CLIPPED, not killed: a row is only fully removed when repair
+      spans cover >=60% of it; otherwise it is split at span boundaries
+      (whole-row removal was measured to delete 30-50% extra keep time and
+      8/39 rows that other verdicts said contained real material).
+    - material guard: rows overlapping any material_present=True verdict are
+      never full_greened.
+    - overtrimmed (material cropped too small): the row rect expands to the
+      union with the audit's suggested rect — expansion-only, so this can
+      never introduce a new crop.
     """
     summaries = sorted(run_dir.glob("dense_keep_v5/*_dense_keep_issues_summary.json"))
     issues: list = []
@@ -1947,43 +1953,171 @@ def apply_dense_audit_repairs_to_plan(
             issues = json.loads(summaries[-1].read_text(encoding="utf-8")).get("issues") or []
         except (OSError, json.JSONDecodeError):
             issues = []
-    spans: list[tuple[float, float]] = [
-        (float(start), float(end)) for start, end in (extra_spans or [])
-    ]
-    for issue in issues:
-        if not isinstance(issue, dict):
-            continue
-        if str(issue.get("type")) != "background_leak":
-            continue
-        if str(issue.get("severity")) not in {"high", "critical"}:
-            continue
-        if issue.get("safe_to_apply") is not True or issue.get("material_present") is True:
-            continue
-        if str(issue.get("suggested_action") or "full_green") != "full_green":
-            continue
+
+    def issue_span(issue: dict) -> tuple[float, float] | None:
         try:
-            spans.append((float(issue["start"]), float(issue["end"])))
+            return (float(issue["start"]), float(issue["end"]))
         except (KeyError, TypeError, ValueError):
+            return None
+
+    leak_spans: list[tuple[float, float]] = [
+        (float(span[0]), float(span[1])) for span in (extra_spans or [])
+    ]
+    material_spans: list[tuple[float, float]] = []
+    expand_repairs: list[tuple[float, float, dict]] = []
+    for issue in issues:
+        if not isinstance(issue, dict) or issue.get("safe_to_apply") is not True:
             continue
-    if not spans:
+        span = issue_span(issue)
+        if span is None:
+            continue
+        issue_type = str(issue.get("type"))
+        has_material = issue.get("material_present") is True
+        if has_material:
+            material_spans.append(span)
+        suggested = issue.get("suggested_regions_keyframes") or []
+        suggested_rect = None
+        if isinstance(suggested, list) and suggested and isinstance(suggested[0], dict):
+            regions = suggested[0].get("regions_norm") or []
+            if regions and isinstance(regions[0], dict):
+                suggested_rect = regions[0]
+        if issue_type == "overtrimmed" and suggested_rect:
+            expand_repairs.append((span[0], span[1], suggested_rect))
+        elif issue_type == "background_leak":
+            if has_material:
+                if str(issue.get("suggested_action")) == "adjust_regions" and suggested_rect:
+                    expand_repairs.append((span[0], span[1], suggested_rect))
+            elif (
+                str(issue.get("severity")) in {"high", "critical"}
+                and str(issue.get("suggested_action") or "full_green") == "full_green"
+            ):
+                leak_spans.append(span)
+
+    if not leak_spans and not expand_repairs:
         return 0
     try:
         plan = json.loads(case_plan.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return 0
+
+    def overlaps(a_start: float, a_end: float, b_start: float, b_end: float) -> bool:
+        return a_start < b_end and a_end > b_start
+
+    def union_rect(rect: dict, other: dict) -> dict:
+        try:
+            x0 = min(float(rect["x"]), float(other["x"]))
+            y0 = min(float(rect["y"]), float(other["y"]))
+            x1 = max(float(rect["x"]) + float(rect["w"]), float(other["x"]) + float(other["w"]))
+            y1 = max(float(rect["y"]) + float(rect["h"]), float(other["y"]) + float(other["h"]))
+        except (KeyError, TypeError, ValueError):
+            return rect
+        return {**rect, "x": round(x0, 4), "y": round(y0, 4), "w": round(x1 - x0, 4), "h": round(y1 - y0, 4)}
+
+    def apply_expansions(row_start: float, row_end: float, frame: dict) -> bool:
+        expanded = False
+        for span_start, span_end, rect in expand_repairs:
+            if not overlaps(row_start, row_end, span_start, span_end):
+                continue
+            regions = frame.get("regions_norm")
+            if isinstance(regions, list) and regions and isinstance(regions[0], dict):
+                regions[0] = union_rect(regions[0], rect)
+                expanded = True
+            bbox = frame.get("bbox_norm")
+            if isinstance(bbox, dict):
+                frame["bbox_norm"] = union_rect(bbox, rect)
+                expanded = True
+            keyframes = frame.get("regions_keyframes")
+            if isinstance(keyframes, list):
+                for keyframe in keyframes:
+                    kf_regions = keyframe.get("regions_norm") if isinstance(keyframe, dict) else None
+                    if isinstance(kf_regions, list) and kf_regions and isinstance(kf_regions[0], dict):
+                        kf_regions[0] = union_rect(kf_regions[0], rect)
+                        expanded = True
+        if expanded:
+            note_key = "notes" if "notes" in frame else "reason"
+            frame[note_key] = f"{str(frame.get(note_key) or '')} | dense audit overtrimmed repair".strip(" |")
+        return expanded
+
+    def full_green_copy(frame: dict, t: float) -> dict:
+        cleaned = {k: v for k, v in frame.items() if k not in ("regions_keyframes", "regions_norm", "bbox_norm")}
+        cleaned["time_sec"] = round(t, 4)
+        cleaned["action"] = "full_green"
+        note_key = "notes" if "notes" in frame else "reason"
+        cleaned[note_key] = f"dense audit background_leak repair (was: {str(frame.get(note_key) or '')[:120]})"
+        return cleaned
+
     changed = 0
-    for row in _plan_keep_rows(plan):
-        seg_start = float(row["start"])
-        seg_end = float(row["end"])
-        if any(seg_start < span_end and seg_end > span_start for span_start, span_end in spans):
-            ref = row["ref"]
-            ref["action"] = "full_green"
-            ref.pop("regions_keyframes", None)
-            ref.pop("regions_norm", None)
-            ref.pop("bbox_norm", None)
-            note_key = "notes" if "notes" in ref else "reason"
-            ref[note_key] = f"dense audit background_leak repair (was: {str(ref.get(note_key) or '')[:120]})"
+    frames = plan.get("frames")
+    if isinstance(frames, list) and frames:
+        ordered = sorted(
+            (frame for frame in frames if isinstance(frame, dict)),
+            key=lambda frame: float(frame.get("time_sec") or 0.0),
+        )
+        rebuilt: list[dict] = []
+        for index, frame in enumerate(ordered):
+            row_start = float(frame.get("time_sec") or 0.0)
+            row_end = (
+                float(ordered[index + 1].get("time_sec"))
+                if index + 1 < len(ordered)
+                else row_start + 1.0
+            )
+            if row_end <= row_start:
+                row_end = row_start + 0.01
+            if "keep" not in str(frame.get("action") or ""):
+                rebuilt.append(frame)
+                continue
+            row_leaks = sorted(
+                (max(row_start, s), min(row_end, e))
+                for s, e in leak_spans
+                if overlaps(row_start, row_end, s, e)
+            )
+            protected = any(overlaps(row_start, row_end, s, e) for s, e in material_spans)
+            if apply_expansions(row_start, row_end, frame):
+                changed += 1
+            if not row_leaks or protected:
+                rebuilt.append(frame)
+                continue
+            covered = sum(e - s for s, e in row_leaks) / (row_end - row_start)
+            if covered >= 0.6:
+                rebuilt.append(full_green_copy(frame, row_start))
+                changed += 1
+                continue
+            # Split: keep material outside the flagged sub-spans, green inside.
+            cursor = row_start
+            for leak_start, leak_end in row_leaks:
+                if leak_start > cursor + 0.01:
+                    keep_part = json.loads(json.dumps(frame))
+                    keep_part["time_sec"] = round(cursor, 4)
+                    rebuilt.append(keep_part)
+                rebuilt.append(full_green_copy(frame, max(leak_start, cursor)))
+                cursor = leak_end
+            if cursor < row_end - 0.01:
+                tail = json.loads(json.dumps(frame))
+                tail["time_sec"] = round(cursor, 4)
+                rebuilt.append(tail)
             changed += 1
+        plan["frames"] = rebuilt
+    else:
+        for row in _plan_keep_rows(plan):
+            seg_start = float(row["start"])
+            seg_end = float(row["end"])
+            ref = row["ref"]
+            if apply_expansions(seg_start, seg_end, ref):
+                changed += 1
+            if any(overlaps(seg_start, seg_end, s, e) for s, e in material_spans):
+                continue
+            row_leaks = [(s, e) for s, e in leak_spans if overlaps(seg_start, seg_end, s, e)]
+            if not row_leaks:
+                continue
+            covered = sum(min(seg_end, e) - max(seg_start, s) for s, e in row_leaks) / max(0.01, seg_end - seg_start)
+            if covered >= 0.6:
+                ref["action"] = "full_green"
+                ref.pop("regions_keyframes", None)
+                ref.pop("regions_norm", None)
+                ref.pop("bbox_norm", None)
+                note_key = "notes" if "notes" in ref else "reason"
+                ref[note_key] = f"dense audit background_leak repair (was: {str(ref.get(note_key) or '')[:120]})"
+                changed += 1
     if changed:
         backup = case_plan.with_suffix(".pre_audit_repair.json")
         if not backup.exists():

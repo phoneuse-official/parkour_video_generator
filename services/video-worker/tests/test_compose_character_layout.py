@@ -212,41 +212,237 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertAlmostEqual(t2, t1 + 1.0 / fps)
         self.assertAlmostEqual(t3, 0.1002)
 
-    def test_composite_drops_raw_keep_rect_when_window_reads_as_background(self) -> None:
+    def test_composite_drops_raw_keep_rect_only_after_two_consecutive_background_verdicts(self) -> None:
         original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
         background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
         bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
         rows = [
             {"time_sec": 0.0, "action": "keep_regions", "bbox_norm": bbox},
-            {"time_sec": 1.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 2.0, "action": "keep_regions", "bbox_norm": bbox},
         ]
         check_state: dict[str, object] = {}
         debug_stats: dict[str, object] = {}
+
+        def composite_at(t: float) -> bool:
+            _frame, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                t,
+                raw_keep_check_state=check_state,
+                debug_stats=debug_stats,
+            )
+            return accepted
+
+        with mock.patch.object(compose, "is_false_positive_window", return_value=True) as check:
+            first = composite_at(0.0)
+            cached = composite_at(0.1)
+            second = composite_at(0.6)
+
+        self.assertTrue(first)
+        self.assertTrue(cached)
+        self.assertFalse(second)
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual(debug_stats["dropped_background_keep_rects"], 1)
+        self.assertEqual(debug_stats["rejected_keep_frames"], 1)
+        self.assertEqual(debug_stats["dropped_keep_frame_samples"][0]["reason"], "background_raw_rect")
+
+    def test_composite_background_drop_streak_resets_on_clear_verdict(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        rows = [
+            {"time_sec": 0.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 2.0, "action": "keep_regions", "bbox_norm": bbox},
+        ]
+        check_state: dict[str, object] = {}
+        debug_stats: dict[str, object] = {}
+
+        with mock.patch.object(compose, "is_false_positive_window", side_effect=[True, False, True]) as check:
+            accepted = [
+                compose.composite_from_plan(
+                    background,
+                    original,
+                    rows,
+                    t,
+                    raw_keep_check_state=check_state,
+                    debug_stats=debug_stats,
+                )[1]
+                for t in (0.0, 0.6, 1.2)
+            ]
+
+        self.assertEqual(accepted, [True, True, True])
+        self.assertEqual(check.call_count, 3)
+        self.assertNotIn("dropped_background_keep_rects", debug_stats)
+        self.assertNotIn("rejected_keep_frames", debug_stats)
+
+    def test_plan_rows_lock_keep_run_collapses_sampling_noise_to_median(self) -> None:
+        # Measured oscillation from the diagnosis: alternating 6x between two
+        # rects with IoU 0.62 must collapse to a single per-coordinate median.
+        rect_a = {"x": 0.045, "y": 0.108, "w": 0.912, "h": 0.288}
+        rect_b = {"x": 0.150, "y": 0.040, "w": 0.700, "h": 0.380}
+        frames = []
+        for index in range(6):
+            bbox = dict(rect_a if index % 2 == 0 else rect_b)
+            frames.append(
+                {
+                    "time_sec": index * 0.5,
+                    "action": "keep_regions",
+                    "bbox_norm": bbox,
+                    "regions_norm": [dict(bbox, shape="rect")],
+                }
+            )
+        debug_stats: dict[str, object] = {}
+
+        rows = compose.plan_rows_from_payload({"frames": frames}, debug_stats)
+
+        median = {"x": 0.0975, "y": 0.074, "w": 0.806, "h": 0.334}
+        self.assertEqual(len(rows), 6)
+        for row in rows:
+            for key, value in median.items():
+                self.assertAlmostEqual(row["bbox_norm"][key], value, places=9)
+                self.assertAlmostEqual(row["regions_norm"][0][key], value, places=9)
+        self.assertEqual(debug_stats["rect_locked_runs"], 1)
+        self.assertEqual(debug_stats["rect_locked_rows"], 6)
+
+        # Identical adjacent bboxes make resolve_action's lerp a no-op.
+        for t in (0.25, 0.75, 1.25, 1.75, 2.25):
+            action, resolved = compose.resolve_action(rows, t)
+            self.assertTrue(compose.is_keep_action(action))
+            for key, value in median.items():
+                self.assertAlmostEqual(resolved[key], value, places=9)
+
+    def test_plan_rows_lock_keep_run_preserves_genuine_panel_switch(self) -> None:
+        run_a = [
+            {"x": 0.10, "y": 0.10, "w": 0.40, "h": 0.30},
+            {"x": 0.11, "y": 0.10, "w": 0.40, "h": 0.30},
+            {"x": 0.10, "y": 0.11, "w": 0.40, "h": 0.30},
+        ]
+        run_b = [
+            {"x": 0.55, "y": 0.60, "w": 0.35, "h": 0.30},
+            {"x": 0.56, "y": 0.60, "w": 0.35, "h": 0.30},
+            {"x": 0.55, "y": 0.60, "w": 0.35, "h": 0.30},
+        ]
+        frames = [
+            {"time_sec": index * 0.5, "action": "keep_regions", "bbox_norm": bbox}
+            for index, bbox in enumerate(run_a + run_b)
+        ]
+        debug_stats: dict[str, object] = {}
+
+        rows = compose.plan_rows_from_payload({"frames": frames}, debug_stats)
+
+        median_a = {"x": 0.10, "y": 0.10, "w": 0.40, "h": 0.30}
+        median_b = {"x": 0.55, "y": 0.60, "w": 0.35, "h": 0.30}
+        for row in rows[:3]:
+            self.assertEqual(row["bbox_norm"], median_a)
+        for row in rows[3:]:
+            self.assertEqual(row["bbox_norm"], median_b)
+        self.assertNotEqual(rows[2]["bbox_norm"], rows[3]["bbox_norm"])
+        self.assertEqual(debug_stats["rect_locked_runs"], 2)
+        self.assertEqual(debug_stats["rect_locked_rows"], 3)
+
+    def test_composite_never_drops_audit_material_provenance_raw_keep(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        original[10:70, 10:70] = 255
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        bbox = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        row = {
+            "time_sec": 0.0,
+            "action": "keep_regions",
+            "bbox_norm": bbox,
+            "confidence": 0.62,
+            "notes": "qa repair v5: dense audit overtrimmed repair, material_present=True",
+        }
+
+        # Low confidence means the text-panel exemption does not apply; the
+        # audit-provenance match alone must protect the row.
+        self.assertFalse(compose._protected_text_panel_row(row))
+        self.assertTrue(compose._audit_material_provenance_row(row))
 
         with mock.patch.object(compose, "is_false_positive_window", return_value=True) as check:
             _frame, accepted = compose.composite_from_plan(
                 background,
                 original,
-                rows,
+                [row],
                 0.0,
-                raw_keep_check_state=check_state,
-                debug_stats=debug_stats,
+                raw_keep_check_state={},
+                debug_stats={},
             )
-            _frame_again, accepted_again = compose.composite_from_plan(
+
+        self.assertTrue(accepted)
+        check.assert_not_called()
+
+    def test_composite_small_rect_holds_previous_containing_rect(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        original[10:70, 10:70] = 255
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        big = {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.6}
+        # e74f3c06 t=68.08-68.77 blink: area 0.053 is below the 0.06 fragment
+        # threshold while the panel scales up.
+        small = {"x": 0.31, "y": 0.20, "w": 0.38, "h": 0.14}
+        rows = [
+            {"time_sec": 0.0, "action": "keep_regions", "bbox_norm": big},
+            {"time_sec": 1.0, "action": "keep_regions", "bbox_norm": small},
+        ]
+        hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
+        debug_stats: dict[str, object] = {}
+
+        with mock.patch.object(compose, "is_false_positive_window", return_value=False):
+            _frame, first = compose.composite_from_plan(
                 background,
                 original,
                 rows,
-                0.1,
-                raw_keep_check_state=check_state,
+                0.0,
+                hold_state=hold_state,
+                max_hold_frames=0,
+                debug_stats=debug_stats,
+            )
+            held_frame, held = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.9,
+                hold_state=hold_state,
+                max_hold_frames=0,
                 debug_stats=debug_stats,
             )
 
-        self.assertFalse(accepted)
-        self.assertFalse(accepted_again)
-        self.assertEqual(check.call_count, 1)
-        self.assertEqual(debug_stats["dropped_background_keep_rects"], 1)
-        self.assertEqual(debug_stats["rejected_keep_frames"], 2)
-        self.assertEqual(debug_stats["dropped_keep_frame_samples"][0]["reason"], "background_raw_rect")
+        self.assertTrue(first)
+        # max_hold_frames=0 proves the sub-threshold hold is independent of
+        # the frames_left budget: the previous rect contains the small rect's
+        # center, so it keeps pasting instead of blinking to background.
+        self.assertTrue(held)
+        self.assertEqual(hold_state["rect"], (10, 10, 60, 60))
+        self.assertEqual(debug_stats["small_rect_hold_frames"], 1)
+        self.assertNotIn("rejected_keep_frames", debug_stats)
+        self.assertGreater(int(held_frame[20, 20, 0]), 0)
+
+    def test_composite_small_rect_rejected_without_containing_previous_rect(self) -> None:
+        original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        background = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
+        small = {"x": 0.31, "y": 0.20, "w": 0.38, "h": 0.14}
+        rows = [{"time_sec": 0.0, "action": "keep_regions", "bbox_norm": small}]
+
+        for hold_state in (
+            {"rect": None, "frames_left": 0},
+            # Valid previous rect that does not contain the small rect center.
+            {"rect": (5, 60, 60, 35), "frames_left": 0},
+        ):
+            debug_stats: dict[str, object] = {}
+            _frame, accepted = compose.composite_from_plan(
+                background,
+                original,
+                rows,
+                0.0,
+                hold_state=hold_state,
+                max_hold_frames=0,
+                debug_stats=debug_stats,
+            )
+
+            self.assertFalse(accepted)
+            self.assertNotIn("small_rect_hold_frames", debug_stats)
+            self.assertEqual(debug_stats["rejected_keep_frames"], 1)
+            self.assertEqual(debug_stats["dropped_keep_frame_samples"][0]["reason"], "blocking_bbox")
 
     def test_composite_never_drops_confident_text_panel_raw_keep(self) -> None:
         original = compose.np.zeros((100, 100, 3), dtype=compose.np.uint8)
