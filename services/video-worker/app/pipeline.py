@@ -3704,6 +3704,77 @@ def _variant_outro_pad_sec(variant_profile: dict[str, Any] | None) -> float:
     return round(0.2 + _seeded_unit(seed, "outro_pad") * 0.8, 3)
 
 
+MUSIC_BED_POOL_DIR = (
+    Path(__file__).resolve().parents[3] / "apps" / "web" / "public" / "assets" / "music" / "selected-tracks"
+)
+
+
+def _variant_music_bed_choice(variant_profile: dict[str, Any] | None) -> tuple[Path, float, float] | None:
+    """Seeded (track, start_offset_sec, volume) pick from the production-
+    approved music pool. None for parents or when the pool is unavailable."""
+    if not variant_profile or not variant_profile.get("is_variant"):
+        return None
+    seed = str(variant_profile.get("seed") or "")
+    if not seed:
+        return None
+    try:
+        tracks = sorted(item for item in MUSIC_BED_POOL_DIR.glob("*.mp3") if item.is_file())
+    except OSError:
+        return None
+    if not tracks:
+        return None
+    track = tracks[int(hashlib.sha256(f"{seed}:music_track".encode()).hexdigest()[:8], 16) % len(tracks)]
+    start_offset = _seeded_unit(seed, "music_offset") * 45.0
+    volume = 0.055 + _seeded_unit(seed, "music_volume") * 0.035
+    return track, start_offset, volume
+
+
+def _apply_variant_music_bed(
+    input_path: Path,
+    work_dir: Path,
+    variant_profile: dict[str, Any] | None,
+    *,
+    on_heartbeat: Callable[[], None] | None = None,
+) -> tuple[Path, dict[str, Any] | None]:
+    """Mix a low-volume seeded music bed under the narration (variants only).
+
+    The strongest audio-fingerprint breaker between sibling variants: pitch/EQ
+    keep the RMS envelope nearly identical, a different bed does not. Video
+    stream is copied; best-effort — failure returns the input unchanged.
+    """
+    choice = _variant_music_bed_choice(variant_profile)
+    if choice is None:
+        return input_path, None
+    track, start_offset, volume = choice
+    if not ffprobe_has_audio(input_path):
+        return input_path, None
+    output_path = work_dir / f"{input_path.stem}_music_bed.mp4"
+    filter_complex = (
+        f"[1:a]atrim=start={start_offset:.2f},asetpts=PTS-STARTPTS,"
+        f"aloop=loop=-1:size=2e9,volume={volume:.3f}[bed];"
+        f"[0:a][bed]amix=inputs=2:duration=first:normalize=0[aout]"
+    )
+    args = [
+        "ffmpeg", "-y",
+        "-i", str(input_path),
+        "-stream_loop", "-1", "-i", str(track),
+        "-filter_complex", filter_complex,
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy",
+        "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart",
+        str(output_path),
+    ]
+    try:
+        run_process(args, on_heartbeat=on_heartbeat)
+    except Exception:
+        return input_path, None
+    if not output_path.exists() or output_path.stat().st_size < 1024:
+        return input_path, None
+    meta = {"track": track.name, "startOffsetSec": round(start_offset, 2), "volume": round(volume, 3)}
+    return output_path, meta
+
+
 def _apply_variant_outro_pad(
     input_path: Path,
     work_dir: Path,
@@ -3942,6 +4013,14 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             validate_render_duration(voice_source, base_web_output, "Batch web transcode")
             final_output = base_web_output
 
+        final_output, music_bed_meta = _apply_variant_music_bed(
+            final_output,
+            work_dir,
+            variant_profile,
+            on_heartbeat=lambda: _advance_job_progress(variant_job_id, 99, 1, "Packaging"),
+        )
+        if music_bed_meta and isinstance(variant_profile, dict):
+            variant_profile["music_bed"] = music_bed_meta
         final_output = _apply_variant_outro_pad(
             final_output,
             work_dir,

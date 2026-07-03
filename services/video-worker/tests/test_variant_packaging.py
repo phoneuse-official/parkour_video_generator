@@ -213,3 +213,30 @@ class VariantUniquenessSiblingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VariantMusicBedTests(unittest.TestCase):
+    def test_parent_gets_no_bed(self):
+        from app.pipeline import _variant_music_bed_choice
+        self.assertIsNone(_variant_music_bed_choice({"is_variant": False, "seed": "x"}))
+        self.assertIsNone(_variant_music_bed_choice(None))
+
+    def test_seeded_choice_is_deterministic_and_varies_by_seed(self):
+        from app.pipeline import _variant_music_bed_choice, MUSIC_BED_POOL_DIR
+        if not MUSIC_BED_POOL_DIR.exists() or not any(MUSIC_BED_POOL_DIR.glob("*.mp3")):
+            self.skipTest("music pool not present")
+        a1 = _variant_music_bed_choice({"is_variant": True, "seed": "job:1"})
+        a2 = _variant_music_bed_choice({"is_variant": True, "seed": "job:1"})
+        self.assertEqual(a1, a2)
+        picks = {
+            _variant_music_bed_choice({"is_variant": True, "seed": f"job:{i}"})[:2]
+            for i in range(12)
+        }
+        self.assertGreaterEqual(len(picks), 6, "seeds must spread across tracks/offsets")
+        for choice in picks:
+            self.assertTrue(str(choice[0]).endswith(".mp3"))
+        volumes = [
+            _variant_music_bed_choice({"is_variant": True, "seed": f"job:{i}"})[2]
+            for i in range(12)
+        ]
+        self.assertTrue(all(0.05 <= v <= 0.095 for v in volumes), volumes)

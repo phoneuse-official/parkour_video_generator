@@ -118,6 +118,19 @@ describe("gate prompt", () => {
     assert.match(prompt, /L1 \[3\.0-8\.0s\] Stewie/);
     assert.match(prompt, /JSON only/);
   });
+
+  // Operator hard rule: the gameplay retention background must NEVER be
+  // graded as content. Enforce mode is only allowed to exist while every
+  // one of these exemption clauses survives in the prompt — if a prompt
+  // edit drops one, this test must fail before any video gets blocked
+  // for its background.
+  it("always carries the gameplay-background exemption clauses", () => {
+    const prompt = buildGatePrompt({ companyId: "dapital", props: sampleProps() });
+    assert.match(prompt, /COMPLETELY IGNORE the/);
+    assert.match(prompt, /gameplay background when judging content/);
+    assert.match(prompt, /never grade the gameplay background as if it were the evidence/);
+    assert.match(prompt, /gameplay background is exempt/);
+  });
 });
 
 describe("gate report coercion", () => {
