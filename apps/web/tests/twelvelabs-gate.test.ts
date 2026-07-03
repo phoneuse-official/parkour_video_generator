@@ -127,9 +127,10 @@ describe("gate prompt", () => {
   it("always carries the gameplay-background exemption clauses", () => {
     const prompt = buildGatePrompt({ companyId: "dapital", props: sampleProps() });
     assert.match(prompt, /COMPLETELY IGNORE the/);
-    assert.match(prompt, /gameplay background when judging content/);
-    assert.match(prompt, /never grade the gameplay background as if it were the evidence/);
-    assert.match(prompt, /gameplay background is exempt/);
+    assert.match(prompt, /gameplay background when judging content/i);
+    assert.match(prompt, /never grade the gameplay background as if it were the evidence/i);
+    assert.match(prompt, /gameplay background is exempt/i);
+    assert.match(prompt, /flag them as generic_visual or broll_mismatch for being memes/i);
   });
 });
 

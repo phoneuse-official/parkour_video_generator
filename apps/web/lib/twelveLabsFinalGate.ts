@@ -82,6 +82,11 @@ const GATE_RESPONSE_SCHEMA: Record<string, unknown> = {
           end_sec: { type: "number" },
           type: {
             type: "string",
+            // background_distracting is deliberately ABSENT: the schema enum
+            // is an invitation — with it present, Pegasus graded the
+            // intentional gameplay background despite the prompt exemption
+            // (operator hard rule). Old sidecars may still contain it;
+            // coerceGateReport drops it on read.
             enum: [
               "broll_mismatch",
               "generic_visual",
@@ -91,7 +96,6 @@ const GATE_RESPONSE_SCHEMA: Record<string, unknown> = {
               "cta_missing",
               "cta_unclear",
               "audio_desync",
-              "background_distracting",
               "brand_mismatch",
               "other",
             ],
@@ -226,11 +230,17 @@ export function buildGatePrompt(params: {
         ]
       : []),
     "",
+    "STYLE CONTRACT — this format is meme-forward commentary, not a documentary:",
+    "reaction memes, comedy clips, and atmosphere footage on hook/contrast/reaction/cta",
+    "windows are the INTENDED style. Grade those windows on timing and energy, never",
+    "flag them as generic_visual or broll_mismatch for being memes. Only windows tagged",
+    "proof or claim in the beat timeline require literal, believable evidence panels.",
+    "",
     "Judge whether this video is genuinely ready to publish. Check each item strictly:",
     "1. Is the hook clear within the first 2 seconds (a person skimming must instantly get the tension)?",
-    "2. Does every OVERLAY b-roll panel match what the narration says at that moment? Flag windows where the overlay panel is generic, unrelated, or contradicts the claim. Windows tagged proof/claim in the beat timeline MUST show believable evidence in the overlay panel, not decoration. If a claim window has no overlay panel at all, flag that; but never grade the gameplay background as if it were the evidence.",
-    "3. Are captions readable (size, contrast, duration) and never blocking the key overlay panel?",
-    "4. Is the call to action visible and clear near the end?",
+    "2. For windows tagged proof/claim ONLY: does the overlay panel show believable evidence matching the narration? Flag those windows when the panel is unrelated, contradicts the claim, or is missing entirely. Never grade the gameplay background as if it were the evidence, and never flag meme/atmosphere windows under this rule.",
+    "3. Are captions readable on their own (size, outline, duration)? Flag ONLY when a caption covers the key content of an overlay panel, or is truly unreadable — the busy background behind captions is normal for this format and never a defect.",
+    "4. Is there a call to action near the end? Spoken CTA plus ANY supporting visual (caption, brand card, product clip) counts as present; flag cta_missing only when the ending has no CTA signal at all.",
     "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)? The gameplay background is exempt unless it contains readable text that contradicts the narration.",
     "6. Is background music present but under the voice, never overpowering it?",
     "7. For background_not_distracting: answer true unless the gameplay background contains readable text or imagery that directly contradicts the narration.",
@@ -355,6 +365,10 @@ export function coerceGateReport(
   const issuesRaw = Array.isArray(raw.issues) ? raw.issues : [];
   const issues: TwelveLabsGateIssue[] = issuesRaw
     .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+    // Operator hard rule: the gameplay retention background is never a
+    // defect. Drop any background-typed issue no matter how it arrives
+    // (old sidecars, schema drift, model improvisation via "other").
+    .filter((item) => !/background/i.test(String(item.type ?? "")))
     .map((item) => {
       const startSec = Math.max(0, Number.parseFloat(String(item.start_sec ?? 0)) || 0);
       const endSec = Math.max(startSec, Number.parseFloat(String(item.end_sec ?? startSec)) || startSec);
@@ -386,7 +400,8 @@ export function coerceGateReport(
     ctaVisible: checksRaw.cta_visible === true,
     brandSafe: checksRaw.brand_safe === true,
     musicNotOverpowering: checksRaw.music_not_overpowering === true,
-    backgroundNotDistracting: checksRaw.background_not_distracting === true,
+    // Forced true by policy — the background is exempt from judgment.
+    backgroundNotDistracting: true,
     looksPublishReady: checksRaw.looks_publish_ready === true,
   };
   return {
