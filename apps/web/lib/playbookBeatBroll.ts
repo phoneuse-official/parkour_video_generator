@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { writeFile } from "node:fs/promises";
+import { rename, stat, unlink, writeFile } from "node:fs/promises";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { loadBrandPlaybook, type BrandPlaybook, type PlaybookSlot } from "@/lib/brandPlaybook";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
@@ -14,7 +14,7 @@ import {
   rotateNearTopCandidates,
 } from "@/lib/dapitalBrollLibrary";
 import { hookGraphicPrompt } from "@/lib/studioBroll";
-import { generateBrollVideo } from "@/lib/_node/videoGenClient";
+import { deliveredDurationSec, generateBrollVideo } from "@/lib/_node/videoGenClient";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -95,9 +95,14 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
   ].join("\n");
 }
 
-function videoPromptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: string): string {
+function videoPromptForSlot(
+  playbook: BrandPlaybook,
+  slot: PlaybookSlot,
+  spokenText: string,
+  durationSec: number,
+): string {
   return [
-    `Cinematic 16:9 b-roll video clip for a fast ${playbook.displayName} TikTok-style video. 5 seconds.`,
+    `Cinematic 16:9 b-roll video clip for a fast ${playbook.displayName} TikTok-style video. ${durationSec} seconds.`,
     slot.aiBrief ?? "A concrete, relevant scene for this line with premium lighting.",
     `The moment being illustrated: ${spokenText.slice(0, 200)}`,
     "Smooth subtle camera movement, realistic motion, premium color grade.",
@@ -105,12 +110,38 @@ function videoPromptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenT
   ].join(" ");
 }
 
+/** Every paid submit consumes budget, success or not — otherwise a failing
+ * provider turns maxPerVideo into a per-segment retry loop of billed calls. */
+export type VideoGenBudget = { paidCalls: number };
+
+/** Prompts that failed generation recently — do not re-bill the same prompt
+ * from every fanout variant in the same process while the provider or the
+ * prompt itself is the problem. */
+const videoFailureCooldown = new Map<string, number>();
+const VIDEO_FAILURE_COOLDOWN_MS = 15 * 60_000;
+
+/** True when the cache file at outputPath is usable. Distinguishes "ffprobe
+ * says broken" (false) from "ffprobe unavailable" (null) — on hosts without
+ * ffprobe fall back to a size sanity check instead of treating every cached
+ * clip as a miss (which would re-bill generation on every render) or every
+ * missing file as a hit. */
+async function cachedGeneratedFileUsable(outputPath: string, minBytes: number): Promise<boolean> {
+  const verdict = await validateLocalImageFile(outputPath).catch(() => false);
+  if (verdict === false) return false;
+  if (verdict === true) return true;
+  const size = await stat(outputPath).then((s) => s.size).catch(() => 0);
+  return size > minBytes;
+}
+
 /** Cache key deliberately EXCLUDES the per-video seed: fanout variants of the
- * same script reuse the clip, so generation cost scales per script. */
+ * same script reuse the clip, so generation cost scales per script. It DOES
+ * include the requested duration, so a playbook duration change never serves
+ * stale clips of the old length. */
 async function generateAiVideoBroll(params: {
   playbook: BrandPlaybook;
   slot: PlaybookSlot;
   spokenText: string;
+  budget: VideoGenBudget;
 }): Promise<{ url: string; durationSec: number } | null> {
   if (isTestRuntime()) {
     return null;
@@ -119,29 +150,47 @@ async function generateAiVideoBroll(params: {
   if (!config?.enabled) {
     return null;
   }
-  const prompt = videoPromptForSlot(params.playbook, params.slot, params.spokenText);
-  const durationSec = config.durationSec ?? 5;
-  const filename = `${params.playbook.companyId}-aivid-${hashValue(`${params.slot.name}:${prompt}`).slice(0, 16)}.mp4`;
+  const requestedSec = config.durationSec ?? 5;
+  const prompt = videoPromptForSlot(params.playbook, params.slot, params.spokenText, requestedSec);
+  const durationSec = deliveredDurationSec(config.provider, requestedSec);
+  const filename = `${params.playbook.companyId}-aivid-${hashValue(`${params.slot.name}:${prompt}:${requestedSec}`).slice(0, 16)}.mp4`;
   const outputPath = path.join(GENERATED_BROLL_DIR, filename);
-  if (await validateLocalImageFile(outputPath).then((ok) => ok === true).catch(() => false)) {
+  if (await cachedGeneratedFileUsable(outputPath, 100_000)) {
     return { url: generatedAssetUrl("broll", filename), durationSec };
   }
+  const failedAt = videoFailureCooldown.get(filename);
+  if (failedAt && Date.now() - failedAt < VIDEO_FAILURE_COOLDOWN_MS) {
+    return null;
+  }
+  if (params.budget.paidCalls >= config.maxPerVideo) {
+    return null;
+  }
+  const tempPath = `${outputPath}.${process.pid}.tmp`;
   try {
+    params.budget.paidCalls += 1;
     const bytes = await generateBrollVideo({
       prompt,
-      durationSec,
+      durationSec: requestedSec,
       provider: config.provider,
       model: config.model,
     });
     if (bytes.length < 100_000) {
       throw new Error(`suspiciously small video (${bytes.length}B)`);
     }
-    await writeFile(outputPath, bytes);
-    if ((await validateLocalImageFile(outputPath)) !== true) {
-      return null;
+    await writeFile(tempPath, bytes);
+    const verdict = await validateLocalImageFile(tempPath);
+    if (verdict === false) {
+      throw new Error("generated clip failed ffprobe validation");
     }
+    if (verdict === null) {
+      console.warn(`[playbookBeatBroll:${params.playbook.companyId}] ffprobe unavailable — accepting AI video clip on size check only`);
+    }
+    await rename(tempPath, outputPath);
+    videoFailureCooldown.delete(filename);
     return { url: generatedAssetUrl("broll", filename), durationSec };
   } catch (error) {
+    await unlink(tempPath).catch(() => {});
+    videoFailureCooldown.set(filename, Date.now());
     console.warn(`[playbookBeatBroll:${params.playbook.companyId}] AI video generation failed:`, error instanceof Error ? error.message : error);
     return null;
   }
@@ -160,7 +209,7 @@ async function generateAiBroll(params: {
   const prompt = promptForSlot(params.playbook, params.slot, params.spokenText, params.context);
   const filename = `${params.playbook.companyId}-ai-${hashValue(`${params.seed}:${params.slot.name}:${params.spokenText}:${prompt}`).slice(0, 16)}.png`;
   const outputPath = path.join(GENERATED_BROLL_DIR, filename);
-  if (await validateLocalImageFile(outputPath).then((ok) => ok !== false).catch(() => false)) {
+  if (await cachedGeneratedFileUsable(outputPath, 1_000)) {
     return generatedAssetUrl("broll", filename);
   }
   try {
@@ -337,6 +386,7 @@ async function brollForSegment(params: {
   beat?: BeatTimelineBeat;
   usedGeneratedCount: number;
   usedVideoCount: number;
+  videoGenBudget: VideoGenBudget;
   seed: string;
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
@@ -390,7 +440,7 @@ async function brollForSegment(params: {
     slot.librarySlot !== "hook_graphic" &&
     (videoConfig.slots ? videoConfig.slots.includes(slot.name) : true);
   if (videoEligible) {
-    const video = await generateAiVideoBroll({ playbook, slot, spokenText: text });
+    const video = await generateAiVideoBroll({ playbook, slot, spokenText: text, budget: params.videoGenBudget });
     if (video && !params.usedBrollUrls.has(video.url)) {
       params.usedBrollUrls.add(video.url);
       return {
@@ -497,6 +547,9 @@ export async function applyPlaybookBrollToFrameProps(
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
   let videoCount = 0;
+  // Paid-submit budget shared across the whole video: failed generations
+  // consume it too, so a broken provider can't multiply billed calls.
+  const videoGenBudget: VideoGenBudget = { paidCalls: 0 };
   const usedBrollUrls = new Set<string>();
   // The reveal never lands on the opening segment: brand content in the
   // first second reads as an ad and kills the hook (operator feedback).
@@ -550,6 +603,7 @@ export async function applyPlaybookBrollToFrameProps(
       beat,
       usedGeneratedCount: generatedCount,
       usedVideoCount: videoCount,
+      videoGenBudget,
       seed,
       usedBrollUrls,
       isPreReveal: isPreReveal(index),

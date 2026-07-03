@@ -109,7 +109,8 @@ describe("brand playbooks", () => {
   it("serves cluely's manifest map from its playbook, matching the retired hardcoded map", () => {
     clearPlaybookCacheForTests();
     // Values of the deleted CLUELY_MANIFESTS_BY_SLOT constant — the playbook
-    // was transcribed from it and must stay behavior-identical.
+    // was transcribed from it and must stay behavior-identical — plus the
+    // official_v03 wave (cluely.com hero call-window video).
     assert.deepEqual(manifestsBySlotFor("cluely"), {
       hook_graphic: [
         "manifests/cluely-stock-intake-v01.yaml",
@@ -124,11 +125,13 @@ describe("brand playbooks", () => {
         "manifests/cluely-stock-intake-v01.yaml",
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml",
+        "manifests/cluely-official-assets-v03.yaml",
       ],
       reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
       product_bridge: [
         "manifests/cluely-official-assets-v01.yaml",
         "manifests/cluely-official-assets-v02.yaml",
+        "manifests/cluely-official-assets-v03.yaml",
       ],
       cta_card: [
         "manifests/cluely-official-assets-v01.yaml",

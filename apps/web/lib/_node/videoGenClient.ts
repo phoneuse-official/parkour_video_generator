@@ -5,20 +5,26 @@ import { loadEnvFiles } from "./loadEnv";
 /**
  * Text-to-video generation for AI b-roll. Provider-agnostic:
  *
- * - "kling-relay" (works today): Kling v2 through the existing OpenAI relay's
- *   dedicated path — POST {host}/kling/v1/videos/text2video, poll the task,
- *   download the result. Validated end-to-end (5s clip ≈ 2 min).
+ * - "pixverse-relay" (DEFAULT, validated end-to-end): PixVerse through the
+ *   relay's official-shape path — POST {host}/openapi/v2/video/text/generate,
+ *   poll {host}/openapi/v2/video/result/{id}. V6 720p no-audio 5s ≈ 45
+ *   credits (~¥1.85/clip, ~25s generation). Per-SECOND billing.
+ * - "kling-relay": Kling v2 via {host}/kling/v1/videos/text2video. Works but
+ *   REJECTED for production on cost (operator decision 2026-07) — never
+ *   default to it; explicit playbook opt-in only.
  * - "gemini-veo": official Gemini API Veo shape (predictLongRunning + poll).
- *   Activates when GEMINI_API_KEY is set OR the relay opens a veo channel
- *   (the relay recognizes veo-3.1-fast but the current key group has no
- *   channel for it).
+ *   Needs GEMINI_API_KEY or a veo channel on the relay (current key group
+ *   has none).
  *
- * Select with AI_BROLL_VIDEO_PROVIDER (default kling-relay).
+ * Select with AI_BROLL_VIDEO_PROVIDER (default pixverse-relay).
+ * Pixverse quality via AI_BROLL_VIDEO_QUALITY (default 720p).
  */
 
-export type VideoGenProvider = "kling-relay" | "gemini-veo";
+export type VideoGenProvider = "pixverse-relay" | "kling-relay" | "gemini-veo";
 
 const POLL_INTERVAL_MS = 12_000;
+/** PixVerse clips land in ~25s — poll faster than the 2-min providers. */
+const PIXVERSE_POLL_INTERVAL_MS = 6_000;
 const POLL_TIMEOUT_MS = 8 * 60_000;
 
 function relayHostAndKey(): { host: string; key: string } | null {
@@ -41,6 +47,102 @@ async function fetchJson(url: string, init: RequestInit): Promise<Record<string,
     throw new Error(`video-gen: HTTP ${response.status}: ${text.slice(0, 200)}`);
   }
   return parsed;
+}
+
+const PIXVERSE_TERMINAL_FAILURES: Record<number, string> = {
+  2: "failed",
+  3: "timeout",
+  4: "rejected",
+  7: "content moderation failed",
+  8: "failed",
+};
+
+async function generateWithPixverseRelay(params: {
+  prompt: string;
+  durationSec: 5 | 10;
+  model?: string;
+}): Promise<Buffer> {
+  const relay = relayHostAndKey();
+  if (!relay) {
+    throw new Error("pixverse-relay: OPENAI_BASE_URL/OPENAI_API_KEY not configured");
+  }
+  const headers = {
+    Authorization: `Bearer ${relay.key}`,
+    "API-KEY": relay.key,
+    "Content-Type": "application/json",
+  };
+  const quality = process.env.AI_BROLL_VIDEO_QUALITY?.trim() || "720p";
+  const submit = await fetchJson(`${relay.host}/openapi/v2/video/text/generate`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: params.model ?? "v6",
+      prompt: params.prompt,
+      // PixVerse durations are 5/8s (not 10) — clamp the long option to 8.
+      duration: params.durationSec === 10 ? 8 : 5,
+      quality,
+      aspect_ratio: "16:9",
+      water_mark: false,
+    }),
+  });
+  if ((submit.ErrCode as number | undefined) !== 0) {
+    throw new Error(`pixverse-relay: submit rejected: ${JSON.stringify(submit).slice(0, 200)}`);
+  }
+  const videoId = (submit.Resp as { video_id?: number } | undefined)?.video_id;
+  if (!videoId) {
+    throw new Error(`pixverse-relay: no video_id in response: ${JSON.stringify(submit).slice(0, 200)}`);
+  }
+  const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let consecutivePollFailures = 0;
+  let downloadFailures = 0;
+  while (Date.now() < deadline) {
+    await sleep(PIXVERSE_POLL_INTERVAL_MS);
+    let poll: Record<string, unknown>;
+    try {
+      poll = await fetchJson(`${relay.host}/openapi/v2/video/result/${videoId}`, { headers });
+    } catch (error) {
+      // The relay wraps transient limits as HTTP 429 — a flaky poll must not
+      // abort a generation that is already billed and in flight.
+      consecutivePollFailures += 1;
+      if (consecutivePollFailures >= 5) throw error;
+      continue;
+    }
+    if ((poll.ErrCode as number | undefined) !== 0) {
+      // HTTP 200 with an error body counts as a failed poll too — otherwise a
+      // relay that errors this way spins "generating" until the full timeout.
+      consecutivePollFailures += 1;
+      if (consecutivePollFailures >= 5) {
+        throw new Error(`pixverse-relay: poll kept erroring: ${JSON.stringify(poll).slice(0, 200)}`);
+      }
+      continue;
+    }
+    consecutivePollFailures = 0;
+    const resp = poll.Resp as { status?: number; url?: string } | undefined;
+    const status = resp?.status;
+    if (status === 1) {
+      if (!resp?.url) {
+        throw new Error("pixverse-relay: succeeded without a video url");
+      }
+      // The clip is already billed — retry a flaky CDN download on the next
+      // poll (status stays 1) instead of abandoning the paid generation.
+      try {
+        const download = await fetch(resp.url);
+        if (!download.ok) {
+          throw new Error(`pixverse-relay: video download failed (HTTP ${download.status})`);
+        }
+        return Buffer.from(await download.arrayBuffer());
+      } catch (error) {
+        downloadFailures += 1;
+        if (downloadFailures >= 3) throw error;
+        continue;
+      }
+    }
+    if (status !== undefined && status !== 5) {
+      const reason = PIXVERSE_TERMINAL_FAILURES[status] ?? `unknown status ${status}`;
+      throw new Error(`pixverse-relay: generation ${reason}: ${JSON.stringify(poll).slice(0, 200)}`);
+    }
+  }
+  throw new Error(`pixverse-relay: video ${videoId} timed out after ${POLL_TIMEOUT_MS / 60000} minutes`);
 }
 
 async function generateWithKlingRelay(params: {
@@ -140,6 +242,20 @@ async function generateWithGeminiVeo(params: {
   throw new Error("gemini-veo: operation timed out");
 }
 
+/** The clip length a provider actually delivers for a requested duration —
+ * PixVerse supports 5/8s, so a requested 10 comes back as 8. Callers must
+ * label clips with this, not the requested value. */
+export function deliveredDurationSec(
+  provider: VideoGenProvider | undefined,
+  requestedSec: 5 | 10,
+): number {
+  const resolved = provider ??
+    (process.env.AI_BROLL_VIDEO_PROVIDER?.trim() as VideoGenProvider | undefined) ??
+    "pixverse-relay";
+  if (resolved === "pixverse-relay" && requestedSec === 10) return 8;
+  return requestedSec;
+}
+
 export async function generateBrollVideo(params: {
   prompt: string;
   durationSec?: 5 | 10;
@@ -149,10 +265,13 @@ export async function generateBrollVideo(params: {
   await loadEnvFiles();
   const provider = params.provider ??
     (process.env.AI_BROLL_VIDEO_PROVIDER?.trim() as VideoGenProvider | undefined) ??
-    "kling-relay";
+    "pixverse-relay";
   const durationSec = params.durationSec ?? 5;
   if (provider === "gemini-veo") {
     return generateWithGeminiVeo({ prompt: params.prompt, durationSec, model: params.model });
   }
-  return generateWithKlingRelay({ prompt: params.prompt, durationSec, model: params.model });
+  if (provider === "kling-relay") {
+    return generateWithKlingRelay({ prompt: params.prompt, durationSec, model: params.model });
+  }
+  return generateWithPixverseRelay({ prompt: params.prompt, durationSec, model: params.model });
 }

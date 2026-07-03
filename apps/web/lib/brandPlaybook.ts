@@ -56,6 +56,9 @@ export type BrandPlaybook = {
    * "Minecraft parkour" format is game-agnostic; this narrows the random
    * pool when set. Unknown names are ignored (pool stays full). */
   backgroundSeries?: string[];
+  /** Brand-specific script-generation guardrails, appended to the generic
+   * set (e.g. "at most one line may describe on-screen UI behavior"). */
+  scriptGuardrails?: string[];
 
   /** Which engine renders b-roll: "playbook" (generic engine) or "legacy" (code applier). */
   brollEngine: "playbook" | "legacy";
@@ -80,17 +83,18 @@ export type BrandPlaybook = {
     /** Regex body: segments with these words (or >= minSegmentFrames) get broll. */
     brollWorthyPattern: string;
     minSegmentFrames: number;
-    /** AI text-to-video b-roll (kling via the relay today; veo when a
-     * channel/key exists). Clips are cached by prompt hash, so fanout
-     * variants reuse them — cost scales per SCRIPT, not per variant. */
+    /** AI text-to-video b-roll (pixverse via the relay — ~¥1.85/5s clip at
+     * 720p). Clips are cached by prompt hash, so fanout variants reuse
+     * them — cost scales per SCRIPT, not per variant. kling-relay works but
+     * is cost-rejected for production; explicit opt-in only. */
     aiVideo?: {
       enabled: boolean;
-      /** Max generated clips per video (each ≈2min generation, cached). */
+      /** Max generated clips per video (cached; pixverse ≈25s each). */
       maxPerVideo: number;
       /** Slot names eligible for video; omit = all non-hook AI slots. */
       slots?: string[];
       durationSec?: 5 | 10;
-      provider?: "kling-relay" | "gemini-veo";
+      provider?: "pixverse-relay" | "kling-relay" | "gemini-veo";
       model?: string;
     };
   };
@@ -188,6 +192,10 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
       }
       if (beat.aiVideo.durationSec !== undefined && beat.aiVideo.durationSec !== 5 && beat.aiVideo.durationSec !== 10) {
         throw new Error(`${source}: aiVideo.durationSec must be 5 or 10`);
+      }
+      if (beat.aiVideo.provider !== undefined &&
+          !["pixverse-relay", "kling-relay", "gemini-veo"].includes(beat.aiVideo.provider)) {
+        throw new Error(`${source}: aiVideo.provider "${beat.aiVideo.provider}" is not a known provider`);
       }
     }
   }

@@ -42,7 +42,7 @@
       },
       {
         "name": "product_bridge",
-        "keywords": "cluely|overlay|hidden|screen-share|screenshare|gpu|metal|directx|invisible|bot|recording",
+        "keywords": "cluely|overlay|hidden|screen-share|screenshare|gpu|metal|directx|invisible|bot|recording|cues?|prompts?|suggestions?|monitor(?:ing|s)?|listen(?:ing|s)?|coach(?:ing|es)?|cheat ?codes?|real-?time|teleprompter|whisper(?:ing|s)?|feeds? you|next line|what to say",
         "startAnchor": "cluely|overlay|hidden|screen|real-time|live",
         "durationFrames": 200,
         "librarySlot": "product_bridge",
@@ -89,8 +89,8 @@
         "interview_call",
         "meeting_call"
       ],
-      "provider": "kling-relay",
-      "model": "kling-v2-master"
+      "provider": "pixverse-relay",
+      "model": "v6"
     }
   },
   "library": {
@@ -107,14 +107,16 @@
       "concept_visual": [
         "manifests/cluely-stock-intake-v01.yaml",
         "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml"
+        "manifests/cluely-official-assets-v02.yaml",
+        "manifests/cluely-official-assets-v03.yaml"
       ],
       "reaction_meme": [
         "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
       ],
       "product_bridge": [
         "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml"
+        "manifests/cluely-official-assets-v02.yaml",
+        "manifests/cluely-official-assets-v03.yaml"
       ],
       "cta_card": [
         "manifests/cluely-official-assets-v01.yaml",
@@ -226,5 +228,9 @@
         ]
       }
     ]
-  }
+  },
+  "scriptGuardrails": [
+    "Cluely's help must be framed as outcomes (you know what to say next, you stay composed) — at most ONE line per script may describe on-screen behavior like overlays or cues appearing, because we have no UI screen-recording footage to show.",
+    "Never stack multiple consecutive lines that each make a distinct product-mechanism claim; alternate claims with reactions or scenarios."
+  ]
 }

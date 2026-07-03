@@ -50,6 +50,7 @@ function companyConfigFromPlaybook(playbook: BrandPlaybook): CompanyConfig {
       "Only make product claims that appear in the source material or the campaign brief.",
       "Do not invent pricing, statistics, customer names, earnings, or guarantees.",
       "Do not fabricate product UI, screenshots, or official-sounding endorsements.",
+      ...(playbook.scriptGuardrails ?? []),
     ],
     contentAngles: [],
     contentFocusInstruction:
