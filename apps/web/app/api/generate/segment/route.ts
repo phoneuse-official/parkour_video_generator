@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { companyIdErrorMessage } from "@/config/brand";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { getCharacter } from "@/config/characters";
-import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { resolveInterSegmentPauseSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
@@ -156,6 +156,10 @@ export async function PATCH(req: Request) {
       { status: 400 },
     );
   }
+  const segmentPacing: SegmentPacing | undefined = (() => {
+    const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
+    return loadBrandPlaybook(company.id)?.pacing;
+  })();
 
   if (!isSafeVariantId(body.variantId)) {
     return NextResponse.json(
@@ -259,8 +263,8 @@ export async function PATCH(req: Request) {
     }));
 
     const durationSec = measuredSec !== null
-      ? measuredSec + INTER_SEGMENT_PAUSE_SEC
-      : resolveSegmentDurationSec(words);
+      ? measuredSec + resolveInterSegmentPauseSec(segmentPacing)
+      : resolveSegmentDurationSec(words, segmentPacing);
     const broll = await resolveBrollForSegment({
       company,
       segment,

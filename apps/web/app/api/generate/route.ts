@@ -11,7 +11,7 @@ import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScr
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
-import { INTER_SEGMENT_PAUSE_SEC, resolveSegmentDurationSec } from "@/lib/audioTiming";
+import { resolveInterSegmentPauseSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
@@ -846,6 +846,10 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const segmentPacing: SegmentPacing | undefined = (() => {
+    const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
+    return loadBrandPlaybook(company.id)?.pacing;
+  })();
 
   if (!isSafeVariantId(body.variantId)) {
     return NextResponse.json(
@@ -1062,8 +1066,8 @@ export async function POST(req: Request) {
               }));
 
               const durationSec = measuredSec !== null
-                ? measuredSec + INTER_SEGMENT_PAUSE_SEC
-                : resolveSegmentDurationSec(words);
+                ? measuredSec + resolveInterSegmentPauseSec(segmentPacing)
+                : resolveSegmentDurationSec(words, segmentPacing);
 
               const selectedBroll = selectedBrolls.get(segment.lineNumber);
               const skipLegacyExclusiveBroll = company.id === "dapital" || company.id === "cluely";

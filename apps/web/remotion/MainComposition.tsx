@@ -120,6 +120,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   musicBed,
   sfxEvents,
   segments,
+  spanningBrolls,
 }) => {
   const placedSegments = segments.map((seg, index) => ({
     ...seg,
@@ -149,6 +150,17 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
         />
       )}
       {companyId === "dapital" ? <DapitalBrandLayer assetBaseUrl={assetBaseUrl} /> : null}
+
+      {/* Spanning b-roll track: absolute-framed clips that hold across two
+          lines. Rendered before the per-segment sequences so the characters
+          and captions of those lines still composite on top. */}
+      {(spanningBrolls ?? []).map((broll, spanIndex) => (
+        <BRollLayer
+          key={`span-broll-${spanIndex}`}
+          broll={broll}
+          visualStyle={visualStyle}
+        />
+      ))}
 
       {/* Per-segment layers wrapped in <Sequence>. */}
       {placedSegments.map((seg, i) => (

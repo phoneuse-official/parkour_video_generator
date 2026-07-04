@@ -708,6 +708,22 @@ async function writeCompositionAudit(
     }
     cursor += Number(segment.durationInFrames ?? 0);
   }
+  // Spanning brolls (composition-level track, absolute frames).
+  const spanning = (props as { spanningBrolls?: Array<Record<string, unknown>> }).spanningBrolls ?? [];
+  for (const broll of spanning) {
+    const attribution = String(broll.attributionSource ?? "");
+    const title = String(broll.title ?? broll.query ?? "");
+    const kind = /official|_official$/i.test(attribution) || /official/i.test(title) ? "official" : "ai";
+    const atSec = Number(broll.startFrame ?? 0) / fps;
+    rows.push({
+      atSec: Math.round(atSec * 10) / 10,
+      holdSec: Math.round(((Number(broll.endFrame ?? 0) - Number(broll.startFrame ?? 0)) / fps) * 10) / 10,
+      kind: `${kind}-span`,
+      source: attribution || String(broll.source ?? ""),
+      title: `[spans 2 lines] ${title}`.slice(0, 80),
+    });
+    counts[`${kind}-span`] = (counts[`${kind}-span`] ?? 0) + 1;
+  }
   const density = computeBrollDensity(props as never);
   if (density.warnings.length > 0) {
     console.log(`    density QA: ${density.warnings.join("; ")}`);

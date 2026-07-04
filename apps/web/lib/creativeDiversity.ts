@@ -192,7 +192,10 @@ export function createCreativeProfile(params: {
   return {
     profileSlot,
     captionPreset: stablePick(CAPTION_PRESETS, `${captionSeed}:preset`, 1),
-    characterPreset: params.companyId === "dapital"
+    // Branded companies keep a fixed stage: Peter always front-left (big),
+    // Stewie right — operator wants the brand's Peter recognizable, not
+    // randomly mirrored to the right or shrunk by the active-side preset.
+    characterPreset: params.companyId === "dapital" || params.companyId === "cluely"
       ? "peter-left-stewie-right"
       : stablePick(CHARACTER_PRESETS, stableProfileSeed, 2),
     stewieAssetVariant,

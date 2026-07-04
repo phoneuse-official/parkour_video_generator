@@ -638,11 +638,29 @@ export async function applyPlaybookBrollToFrameProps(
   const brandRefBudget = { used: 0 };
   const fps = inputProps.fps ?? 30;
   const segments: FrameSegment[] = [];
+  const spanningBrolls: FrameBroll[] = [];
+  // Segments whose visual is already carried by a spanning clip from the
+  // previous line — they render character/caption/audio but no own panel.
+  const coveredBySpan = new Set<number>();
+  // Absolute composition start frame of each segment (index -> frame).
+  const absStartFrame: number[] = [];
+  {
+    let cursor = 0;
+    for (const seg of inputProps.segments) {
+      absStartFrame.push(cursor);
+      cursor += seg.durationInFrames;
+    }
+  }
   let segmentStartFrames = 0;
   for (let index = 0; index < inputProps.segments.length; index += 1) {
     const segment = inputProps.segments[index];
     const segmentStartSec = segmentStartFrames / fps;
     segmentStartFrames += segment.durationInFrames;
+    if (coveredBySpan.has(index)) {
+      // The previous line's spanning clip already covers this one.
+      segments.push({ ...segment, broll: null, brolls: [] });
+      continue;
+    }
     const beats = beatsByLine.get(segment.lineNumber)?.sort((left, right) => left.startSec - right.startSec) ?? [];
     if (!shouldUseBroll(playbook, segment, index)) {
       segments.push({ ...segment, broll: null, brolls: [] });
@@ -684,13 +702,62 @@ export async function applyPlaybookBrollToFrameProps(
     // matching evidence beat so the panel still tracks the line's meaning.
     const evidenceBeats = beats.filter((item) => item.evidenceCard.type !== "none");
     const targetBeats = evidenceBeats.length > 0 ? evidenceBeats : beats.slice(0, 1);
+
+    // Cross-segment spanning: when a genuinely long clip (>= 6s source video)
+    // lands on a short line whose neighbour is also short and broll-worthy,
+    // let ONE clip hold across both lines instead of cutting at the boundary
+    // (operator: "sometimes two lines can just use one long video"). Kept
+    // occasional by the length gates so it reads as a deliberate long take.
+    const next = inputProps.segments[index + 1];
+    const spanCandidate = await brollForSegment({
+      playbook, inputProps, segment,
+      beat: targetBeats[0],
+      usedGeneratedCount: generatedCount,
+      usedVideoCount: videoCount,
+      videoGenBudget, brandRefBudget, seed, usedBrollUrls,
+      isPreReveal: isPreReveal(index),
+    });
+    if (spanCandidate?.source === "generated") {
+      if (spanCandidate.mediaType === "video") videoCount += 1;
+      else generatedCount += 1;
+    }
+    const spanEligible =
+      spanCandidate &&
+      spanCandidate.mediaType === "video" &&
+      (spanCandidate.sourceDurationSec ?? 0) >= 6 &&
+      next !== undefined &&
+      !coveredBySpan.has(index + 1) &&
+      index + 1 !== revealIndex &&
+      shouldUseBroll(playbook, next, index + 1) &&
+      isPreReveal(index) === isPreReveal(index + 1) &&
+      segment.durationInFrames <= 108 &&
+      next.durationInFrames <= 108 &&
+      (segment.durationInFrames + next.durationInFrames) / fps <= 8.5;
+    if (spanEligible && spanCandidate) {
+      const spanStart = absStartFrame[index];
+      const spanEnd = absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES;
+      spanningBrolls.push({
+        ...spanCandidate,
+        startFrame: spanStart,
+        endFrame: spanEnd,
+        spanning: true,
+      });
+      coveredBySpan.add(index + 1);
+      segments.push({ ...segment, broll: null, brolls: [] });
+      continue;
+    }
+
     const requestedCap = panelCapForSegment(playbook, segment, index, brandRegex, index === inputProps.segments.length - 1);
-    // Shrink the count until every window clears the 2.2s comfort hold (never
-    // below one panel); this is what stops the choppy stack of 1.4s panels.
+    // Shrink the count until every window clears the 3s comfort hold (never
+    // below one panel). A higher floor than the old 2.2s keeps panels long
+    // and un-choppy — a line only splits into 2 panels when it runs >= 6s.
     let panelCount = Math.max(1, Math.min(requestedCap, targetBeats.length || 1));
-    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < 66) {
+    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < 90) {
       panelCount -= 1;
     }
+    // Reuse the clip already fetched for the span probe as the first panel so
+    // we don't fetch (and pay for / dedup) twice.
+    let firstPanelClip: FrameBroll | null = spanCandidate;
     const share = Math.floor(segment.durationInFrames / panelCount);
     const panels: FrameBroll[] = [];
     for (let panelIndex = 0; panelIndex < panelCount; panelIndex += 1) {
@@ -701,28 +768,35 @@ export async function applyPlaybookBrollToFrameProps(
       // rhythm. Target dapital's 65-85% coverage band, not wall-to-wall.
       const windowEnd = Math.max(windowStart + 42, windowRawEnd - RHYTHM_GAP_FRAMES);
       const beat = targetBeats[Math.min(panelIndex, targetBeats.length - 1)] ?? beats[0];
-      const brollRaw = await brollForSegment({
-        playbook,
-        inputProps,
-        segment,
-        beat,
-        usedGeneratedCount: generatedCount,
-        usedVideoCount: videoCount,
-        videoGenBudget,
-        brandRefBudget,
-        seed,
-        usedBrollUrls,
-        isPreReveal: isPreReveal(index),
-      });
+      let brollRaw: FrameBroll | null;
+      if (panelIndex === 0 && firstPanelClip) {
+        // Already fetched (and counted) as the span probe.
+        brollRaw = firstPanelClip;
+        firstPanelClip = null;
+      } else {
+        brollRaw = await brollForSegment({
+          playbook,
+          inputProps,
+          segment,
+          beat,
+          usedGeneratedCount: generatedCount,
+          usedVideoCount: videoCount,
+          videoGenBudget,
+          brandRefBudget,
+          seed,
+          usedBrollUrls,
+          isPreReveal: isPreReveal(index),
+        });
+        if (brollRaw?.source === "generated") {
+          if (brollRaw.mediaType === "video") {
+            videoCount += 1;
+          } else {
+            generatedCount += 1;
+          }
+        }
+      }
       if (!brollRaw) {
         continue;
-      }
-      if (brollRaw.source === "generated") {
-        if (brollRaw.mediaType === "video") {
-          videoCount += 1;
-        } else {
-          generatedCount += 1;
-        }
       }
       // Fit the chosen content into this window (fills it end to end).
       const placed = finalizePanel(
@@ -740,6 +814,7 @@ export async function applyPlaybookBrollToFrameProps(
   return {
     ...inputProps,
     segments,
+    spanningBrolls: spanningBrolls.length > 0 ? spanningBrolls : undefined,
     sfxEvents: capSfxEventDensity(
       [...(inputProps.sfxEvents ?? []), ...brollSfx],
       inputProps.fps ?? 30,

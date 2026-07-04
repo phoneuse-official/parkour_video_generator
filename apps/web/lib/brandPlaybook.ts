@@ -59,6 +59,12 @@ export type BrandPlaybook = {
   /** Brand-specific script-generation guardrails, appended to the generic
    * set (e.g. "at most one line may describe on-screen UI behavior"). */
   scriptGuardrails?: string[];
+  /** Per-line silence padding (seconds) — tighter = snappier Peter/Stewie
+   * handoffs. Omitted fields use the legacy 0.14/0.12 defaults. */
+  pacing?: {
+    interSegmentPauseSec?: number;
+    tailPaddingSec?: number;
+  };
   /** DETERMINISTIC caps on claim density — prompt guardrails are soft, these
    * reject at validation. Each entry: lines matching the (case-insensitive,
    * word-bounded) pattern may appear at most `max` times per script. */
@@ -211,6 +217,14 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
       throw new Error(`${source}: scriptClaimCaps entries need a pattern (string) and max (number >= 0)`);
     }
     new RegExp(`\\b(${cap.pattern})\\b`, "i");
+  }
+  if (playbook.pacing) {
+    for (const field of ["interSegmentPauseSec", "tailPaddingSec"] as const) {
+      const value = playbook.pacing[field];
+      if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) {
+        throw new Error(`${source}: pacing.${field} must be a number between 0 and 1`);
+      }
+    }
   }
   const KNOWN_LIBRARY_SLOTS = new Set(["hook_graphic", "proof_source", "concept_visual", "reaction_meme", "product_bridge", "cta_card"]);
   for (const slotKey of Object.keys(playbook.library.manifestsBySlot ?? {})) {

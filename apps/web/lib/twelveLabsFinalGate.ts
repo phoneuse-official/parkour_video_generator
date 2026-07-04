@@ -219,18 +219,31 @@ export function buildGatePrompt(params: {
   // panel content is the only reliable anchor.
   const buildPanelLines = (perTitleChars: number): string => {
     const fpsLocal = props.fps ?? DEFAULT_FPS;
-    const lines: string[] = [];
+    const timed: Array<{ startSec: number; endSec: number; title: string }> = [];
     let cursorFrames = 0;
     for (const segment of props.segments) {
       for (const broll of segment.brolls ?? (segment.broll ? [segment.broll] : [])) {
-        const startSec = (cursorFrames + broll.startFrame) / fpsLocal;
-        const endSec = (cursorFrames + broll.endFrame) / fpsLocal;
-        const title = (broll.title ?? broll.query ?? "panel").slice(0, perTitleChars);
-        lines.push(`[${startSec.toFixed(1)}-${endSec.toFixed(1)}s] ${title}`);
+        timed.push({
+          startSec: (cursorFrames + broll.startFrame) / fpsLocal,
+          endSec: (cursorFrames + broll.endFrame) / fpsLocal,
+          title: (broll.title ?? broll.query ?? "panel").slice(0, perTitleChars),
+        });
       }
       cursorFrames += segment.durationInFrames;
     }
-    return lines.slice(0, 24).join("\n");
+    // Spanning brolls carry ABSOLUTE frames (composition-level track).
+    for (const broll of props.spanningBrolls ?? []) {
+      timed.push({
+        startSec: broll.startFrame / fpsLocal,
+        endSec: broll.endFrame / fpsLocal,
+        title: (broll.title ?? broll.query ?? "panel").slice(0, perTitleChars),
+      });
+    }
+    return timed
+      .sort((a, b) => a.startSec - b.startSec)
+      .slice(0, 24)
+      .map((p) => `[${p.startSec.toFixed(1)}-${p.endSec.toFixed(1)}s] ${p.title}`)
+      .join("\n");
   };
   const allBeats = props.beatTimeline?.beats ?? [];
   const beatLines = allBeats

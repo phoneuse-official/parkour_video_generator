@@ -456,6 +456,10 @@ export type FrameCaptionGroup = {
 export type FrameBroll = Omit<RenderedBroll, "start" | "end"> & {
   startFrame: number;
   endFrame: number;
+  /** Set on spanning brolls (rendered in the composition-level track with
+   * ABSOLUTE frames): lifts BRollLayer's per-slot display cap so one long
+   * clip can hold across two lines. */
+  spanning?: boolean;
 };
 
 export type BeatFunction =
@@ -678,6 +682,10 @@ export type MainCompositionInputProps = {
     viralQa?: ViralQaReport;
   };
   segments: FrameSegment[];
+  /** B-roll panels rendered in a composition-level track (ABSOLUTE frames),
+   * so one clip can span two consecutive lines instead of resetting at the
+   * segment boundary. Covered segments carry no per-segment panel. */
+  spanningBrolls?: FrameBroll[];
 };
 
 export type LinkedinExtractRequest = {

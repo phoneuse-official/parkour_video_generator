@@ -148,8 +148,11 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
   }, [broll.url]);
 
   const slotKind = brollSlotKind(broll);
-  const maxDisplaySec =
-    slotKind === "product" || slotKind === "cta" || slotKind === "proof"
+  const maxDisplaySec = broll.spanning
+    // Spanning clips deliberately hold across two lines — honor their full
+    // absolute range (capped generously) instead of the per-slot display cap.
+    ? Math.min(10, (broll.endFrame - broll.startFrame) / fps + 0.1)
+    : slotKind === "product" || slotKind === "cta" || slotKind === "proof"
       ? 7.2
       : broll.mediaType === "video" || broll.mediaType === "gif"
         ? 5.6

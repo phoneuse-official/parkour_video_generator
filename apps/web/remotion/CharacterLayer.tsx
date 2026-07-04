@@ -107,11 +107,14 @@ export const CharacterLayer: React.FC<{
   const stewieOnRight = !peterOnRight;
   const onRight = isPeter ? peterOnRight : stewieOnRight;
   const mirrorTowardCenter = isPeter && onRight;
-  const dapitalScaleBoost = companyAssetFolder === "dapital" ? 1.35 : 1;
+  // Branded companies show large, foregrounded characters (operator wants the
+  // brand's Peter/Stewie prominent, not the small default cutout size).
+  const brandedLarge = companyAssetFolder === "dapital" || companyAssetFolder === "cluely";
+  const scaleBoost = brandedLarge ? 1.35 : 1;
   const characterScale =
     baseScale *
     (reactionCorner ? 0.94 : activeSideLarge ? 1.02 : 0.96) *
-    dapitalScaleBoost;
+    scaleBoost;
   const sideOffsetPx = reactionCorner
     ? 18
     : onRight
@@ -168,15 +171,15 @@ export const CharacterLayer: React.FC<{
           ...(onRight ? { right: sideOffsetPx } : { left: sideOffsetPx }),
           bottom: verticalOffsetPx,
           maxHeight: reactionCorner
-            ? companyAssetFolder === "dapital"
+            ? brandedLarge
               ? isPeter ? "34%" : "33%"
               : isPeter ? "27%" : "28%"
-            : companyAssetFolder === "dapital" ? isPeter ? "42%" : "36%" : isPeter ? "28%" : "27%",
+            : brandedLarge ? isPeter ? "42%" : "36%" : isPeter ? "28%" : "27%",
           maxWidth: reactionCorner
-            ? companyAssetFolder === "dapital"
+            ? brandedLarge
               ? isPeter ? "44%" : "42%"
               : isPeter ? "34%" : "35%"
-            : companyAssetFolder === "dapital" ? isPeter ? "56%" : "45%" : isPeter ? "42%" : "36%",
+            : brandedLarge ? isPeter ? "56%" : "45%" : isPeter ? "42%" : "36%",
           objectFit: "contain",
           transform: `translate(${floatX}px, ${translateY + floatY}px) scaleX(${mirrorTowardCenter ? -1 : 1}) scale(${characterScale})`,
           transformOrigin: mirrorTowardCenter ? "bottom center" : onRight ? "bottom right" : "bottom left",

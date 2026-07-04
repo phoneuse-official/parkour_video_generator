@@ -34,6 +34,14 @@ export function computeBrollDensity(props: MainCompositionInputProps): BrollDens
     }
     cursorFrames += segment.durationInFrames;
   }
+  // Spanning brolls carry ABSOLUTE frames (composition-level track).
+  for (const panel of props.spanningBrolls ?? []) {
+    const start = panel.startFrame / fps;
+    const end = panel.endFrame / fps;
+    if (end > start) {
+      intervals.push([start, end]);
+    }
+  }
   const totalSec = cursorFrames / fps;
   intervals.sort((a, b) => a[0] - b[0]);
 
