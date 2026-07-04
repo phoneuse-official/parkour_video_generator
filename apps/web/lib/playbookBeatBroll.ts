@@ -414,9 +414,6 @@ async function brollForSegment(params: {
   inputProps: MainCompositionInputProps;
   segment: FrameSegment;
   beat?: BeatTimelineBeat;
-  /** Frame offset (within the segment) the panel should start at or after —
-   * used by the per-beat multi-panel layout; overrides the slot anchor. */
-  anchorFrame?: number;
   usedGeneratedCount: number;
   usedVideoCount: number;
   videoGenBudget: VideoGenBudget;
@@ -441,8 +438,7 @@ async function brollForSegment(params: {
       fallbackName ? item.name === fallbackName : item.librarySlot === "hook_graphic",
     ) ?? beatConfig.slots.find((item) => item.name === beatConfig.defaultSlot)!;
   }
-  const anchor = Math.max(params.anchorFrame ?? 0, startFrameForSlot(params.segment, slot));
-  const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, anchor));
+  const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
   const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
   if (durationFrames < 10) {
     return null;
@@ -458,9 +454,7 @@ async function brollForSegment(params: {
     seed: params.seed,
   });
   if (gallery) {
-    return startFrame > gallery.startFrame
-      ? { ...gallery, startFrame, endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames) }
-      : gallery;
+    return gallery;
   }
 
   if (isProductSlot(slot)) {
@@ -471,9 +465,7 @@ async function brollForSegment(params: {
       const reference = brandReferenceBroll(playbook, params.segment, slot);
       if (reference) {
         params.brandRefBudget.used += 1;
-        return params.anchorFrame
-          ? { ...reference, startFrame, endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames) }
-          : reference;
+        return reference;
       }
     }
   }
@@ -547,9 +539,10 @@ function shouldUseBroll(_playbook: BrandPlaybook, segment: FrameSegment, _index:
   return segment.durationInFrames >= 24;
 }
 
-/** How many panels a segment may hold: worthy/long lines (the old coverage
- * triggers) earn multi-panel treatment like dapital's per-line caps
- * (CTA 1 / brand 3 / other 2), scaled by what actually fits (~1.8s each). */
+/** How many panels a segment WANTS by content: worthy/long lines (the old
+ * coverage triggers) earn multi-panel treatment like dapital's per-line caps
+ * (CTA 1 / brand 3 / other 2). The actual count is then shrunk by the layout
+ * loop so every panel still clears the comfort hold. */
 function panelCapForSegment(
   playbook: BrandPlaybook,
   segment: FrameSegment,
@@ -562,12 +555,11 @@ function panelCapForSegment(
     wordRegex(beat.brollWorthyPattern).test(segment.text.toLowerCase()) ||
     segment.durationInFrames >= beat.minSegmentFrames;
   if (!worthy) return 1;
-  const fitsCap = Math.max(1, Math.floor(segment.durationInFrames / 54));
   const ctaRegex = beat.slots.find((slot) => slot.name === beat.ctaSlot)?.keywords;
   if (isLast || (ctaRegex && wordRegex(ctaRegex).test(segment.text))) {
     return 1;
   }
-  return Math.min(brandRegex.test(segment.text) ? 3 : 2, fitsCap);
+  return brandRegex.test(segment.text) ? 3 : 2;
 }
 
 // Events must carry explicit assetPaths: SfxLayer can resolve by type, but
@@ -678,26 +670,32 @@ export async function applyPlaybookBrollToFrameProps(
         continue;
       }
     }
-    // Per-beat multi-panel layout (dapital's proven cadence): every evidence
-    // beat inside the segment may get its own panel, laid out sequentially
-    // with an 8-frame minimum gap so panels never overlap or flicker.
+    // Multi-panel layout: divide the segment into even sub-windows (each >=
+    // MIN_HOLD_FRAMES) and give each a panel. Even division guarantees full
+    // coverage with no bare starts/tails and uniform holds — anchoring at
+    // beat starts (an earlier attempt) left bare segment heads and clamped
+    // panels to the flicker floor. Each window's CONTENT is chosen from its
+    // matching evidence beat so the panel still tracks the line's meaning.
     const evidenceBeats = beats.filter((item) => item.evidenceCard.type !== "none");
-    const targetBeats = (evidenceBeats.length > 0 ? evidenceBeats : beats.slice(0, 1));
-    const cap = panelCapForSegment(playbook, segment, index, brandRegex, index === inputProps.segments.length - 1);
+    const targetBeats = evidenceBeats.length > 0 ? evidenceBeats : beats.slice(0, 1);
+    const requestedCap = panelCapForSegment(playbook, segment, index, brandRegex, index === inputProps.segments.length - 1);
+    // Shrink the count until every window clears the 2.2s comfort hold (never
+    // below one panel); this is what stops the choppy stack of 1.4s panels.
+    let panelCount = Math.max(1, Math.min(requestedCap, targetBeats.length || 1));
+    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < 66) {
+      panelCount -= 1;
+    }
+    const share = Math.floor(segment.durationInFrames / panelCount);
     const panels: FrameBroll[] = [];
-    let cursor = 0;
-    for (const beat of targetBeats.slice(0, Math.max(1, cap))) {
-      if (segment.durationInFrames - cursor < 42) {
-        break;
-      }
-      const beatAnchor = Math.max(0, Math.round((beat.startSec - segmentStartSec) * fps));
-      const anchorFrame = Math.max(beatAnchor, panels.length > 0 ? cursor + 8 : 0);
+    for (let panelIndex = 0; panelIndex < panelCount; panelIndex += 1) {
+      const windowStart = panelIndex * share;
+      const windowEnd = panelIndex === panelCount - 1 ? segment.durationInFrames : windowStart + share;
+      const beat = targetBeats[Math.min(panelIndex, targetBeats.length - 1)] ?? beats[0];
       const brollRaw = await brollForSegment({
         playbook,
         inputProps,
         segment,
         beat,
-        anchorFrame: panels.length > 0 || beatAnchor > 0 ? anchorFrame : undefined,
         usedGeneratedCount: generatedCount,
         usedVideoCount: videoCount,
         videoGenBudget,
@@ -709,13 +707,6 @@ export async function applyPlaybookBrollToFrameProps(
       if (!brollRaw) {
         continue;
       }
-      const positioned = brollRaw.startFrame < anchorFrame && panels.length > 0
-        ? { ...brollRaw, startFrame: anchorFrame, endFrame: Math.max(brollRaw.endFrame, anchorFrame + 42) }
-        : brollRaw;
-      const finalized = finalizePanel(positioned, segment);
-      if (!finalized || (panels.length > 0 && finalized.startFrame < cursor + 8)) {
-        continue;
-      }
       if (brollRaw.source === "generated") {
         if (brollRaw.mediaType === "video") {
           videoCount += 1;
@@ -723,15 +714,13 @@ export async function applyPlaybookBrollToFrameProps(
           generatedCount += 1;
         }
       }
-      panels.push(finalized);
-      cursor = finalized.endFrame;
-    }
-    // Close the tail: stretch the last panel toward the segment end so long
-    // lines don't leave bare gameplay as the de-facto "evidence".
-    if (panels.length > 0) {
-      const last = finalizePanel(extendBrollToSegment(panels[panels.length - 1], segment), segment);
-      if (last) {
-        panels[panels.length - 1] = last;
+      // Fit the chosen content into this window (fills it end to end).
+      const placed = finalizePanel(
+        { ...brollRaw, startFrame: windowStart, endFrame: windowEnd },
+        segment,
+      );
+      if (placed) {
+        panels.push(placed);
       }
     }
     segments.push({ ...segment, broll: panels[0] ?? null, brolls: panels });
