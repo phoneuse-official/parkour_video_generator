@@ -55,7 +55,8 @@ describe("brand playbooks", () => {
     assert.ok(cluely);
     assert.equal(cluely.brollEngine, "playbook");
     assert.ok(cluely.beatBroll && cluely.beatBroll.slots.length >= 5);
-    assert.equal(cluely.beatBroll.revealClipId, "cluely_official_launch_ad");
+    // Reveal plays a tight product-toolbar SECTION, not the 145s cold open.
+    assert.equal(cluely.beatBroll.revealClipId, "cluely_official_launch_ad__toolbar_live_insights_closeup");
 
     const dapital = loadBrandPlaybook("dapital");
     assert.ok(dapital);
@@ -106,40 +107,26 @@ describe("brand playbooks", () => {
     assert.equal(acme?.displayName, "Acme");
   });
 
-  it("serves cluely's manifest map from its playbook, matching the retired hardcoded map", () => {
+  it("serves cluely's manifest map from its playbook with the invariants that matter", () => {
     clearPlaybookCacheForTests();
-    // Values of the deleted CLUELY_MANIFESTS_BY_SLOT constant — the playbook
-    // was transcribed from it and must stay behavior-identical — plus the
-    // official_v03 wave (cluely.com hero call-window video).
-    assert.deepEqual(manifestsBySlotFor("cluely"), {
-      hook_graphic: [
-        "manifests/cluely-stock-intake-v01.yaml",
-        "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
-        "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
-      ],
-      proof_source: [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-      ],
-      concept_visual: [
-        "manifests/cluely-stock-intake-v01.yaml",
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-        "manifests/cluely-official-assets-v03.yaml",
-        "manifests/cluely-official-assets-v04.yaml",
-      ],
-      reaction_meme: ["manifests/dapital-user-provided-family-guy-memes-v01.yaml"],
-      product_bridge: [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-        "manifests/cluely-official-assets-v03.yaml",
-        "manifests/cluely-official-assets-v04.yaml",
-      ],
-      cta_card: [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-      ],
-    });
+    const map = manifestsBySlotFor("cluely");
+    // Product & CTA slots demand real brand footage — never stock.
+    for (const slot of ["product_bridge", "cta_card"] as const) {
+      assert.ok(map[slot].length > 0, `${slot} must have a manifest`);
+      assert.ok(
+        map[slot].every((m) => /official/.test(m)),
+        `${slot} must be official-only, got ${map[slot].join(",")}`,
+      );
+      assert.ok(!map[slot].some((m) => /stock/.test(m)), `${slot} must not include stock`);
+    }
+    // The pre-trimmed section library feeds every official-serving slot so the
+    // engine stops playing random offsets of long clips.
+    const SECTIONS = "manifests/cluely-official-sections-v05.yaml";
+    for (const slot of ["product_bridge", "cta_card", "concept_visual", "proof_source"] as const) {
+      assert.ok(map[slot].includes(SECTIONS), `${slot} should include the section library`);
+    }
+    // Hooks stay AI-typography + memes (no official brand content in the hook).
+    assert.ok(!map.hook_graphic.some((m) => /official/.test(m)));
   });
 
   it("keeps the legacy dapital manifest map for companies without playbooks", () => {

@@ -12,7 +12,7 @@
   "beatBroll": {
     "defaultSlot": "meeting_call",
     "ctaSlot": "cta",
-    "revealClipId": "cluely_official_launch_ad",
+    "revealClipId": "cluely_official_launch_ad__toolbar_live_insights_closeup",
     "revealSlot": "product_bridge",
     "stockMinScore": 140,
     "maxGeneratedImages": 14,
@@ -102,28 +102,22 @@
         "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
       ],
       "proof_source": [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml"
+        "manifests/cluely-official-sections-v05.yaml"
       ],
       "concept_visual": [
         "manifests/cluely-stock-intake-v01.yaml",
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-        "manifests/cluely-official-assets-v03.yaml",
-        "manifests/cluely-official-assets-v04.yaml"
+        "manifests/cluely-official-sections-v05.yaml",
+        "manifests/cluely-official-assets-v03.yaml"
       ],
       "reaction_meme": [
         "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
       ],
       "product_bridge": [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml",
-        "manifests/cluely-official-assets-v03.yaml",
-        "manifests/cluely-official-assets-v04.yaml"
+        "manifests/cluely-official-sections-v05.yaml",
+        "manifests/cluely-official-assets-v03.yaml"
       ],
       "cta_card": [
-        "manifests/cluely-official-assets-v01.yaml",
-        "manifests/cluely-official-assets-v02.yaml"
+        "manifests/cluely-official-sections-v05.yaml"
       ]
     },
     "officialHandles": [
