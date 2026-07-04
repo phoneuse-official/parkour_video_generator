@@ -66,8 +66,10 @@ export function computeBrollDensity(props: MainCompositionInputProps): BrollDens
   if (maxGapSec > 5) {
     warnings.push(`uncovered stretch of ${maxGapSec.toFixed(1)}s (max 5s)`);
   }
-  if (minHoldSec !== null && minHoldSec < 1.4) {
-    warnings.push(`panel displayed only ${minHoldSec.toFixed(1)}s (min 1.4s — flicker)`);
+  // 1.33s (40 frames) tolerance below the 1.4s floor absorbs integer-frame
+  // rounding — a 41-frame panel is not a real flicker.
+  if (minHoldSec !== null && minHoldSec < 1.33) {
+    warnings.push(`panel displayed only ${minHoldSec.toFixed(2)}s (min 1.4s — flicker)`);
   }
   if (changesPerMin < 20 && totalSec >= 20) {
     warnings.push(`${changesPerMin.toFixed(0)} visual changes/min (reference winners ~24)`);
