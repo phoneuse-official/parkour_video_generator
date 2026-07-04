@@ -35,6 +35,10 @@ function hashValue(input: string): string {
   return createHash("sha1").update(input).digest("hex");
 }
 
+/** Gameplay peek left at each panel's tail (~0.5s at 30fps) so the parkour
+ * background stays visible for rhythm — the format's retention premise. */
+const RHYTHM_GAP_FRAMES = 14;
+
 function isTestRuntime(): boolean {
   return process.env.NODE_ENV === "test" ||
     process.env.npm_lifecycle_event === "test" ||
@@ -531,12 +535,14 @@ async function brollForSegment(params: {
   };
 }
 
-/** Every segment >= 0.8s gets at least one panel attempt — dapital's rule
+/** Every segment that can host a full-length panel gets one — dapital's rule
  * (every beat carries an evidence card, zero structural blanks). The old
  * worthy-pattern/min-frames test skipped whole explanation lines and left
- * 3-4s of bare gameplay right after the hook. */
+ * 3-4s of bare gameplay right after the hook. Floor is the comfort hold: a
+ * line shorter than 1.4s can't host a panel without flickering, so it stays
+ * gameplay-only (dapital's MIN_BEAT_SEC is the same 1.35s). */
 function shouldUseBroll(_playbook: BrandPlaybook, segment: FrameSegment, _index: number): boolean {
-  return segment.durationInFrames >= 24;
+  return segment.durationInFrames >= 42;
 }
 
 /** How many panels a segment WANTS by content: worthy/long lines (the old
@@ -689,7 +695,11 @@ export async function applyPlaybookBrollToFrameProps(
     const panels: FrameBroll[] = [];
     for (let panelIndex = 0; panelIndex < panelCount; panelIndex += 1) {
       const windowStart = panelIndex * share;
-      const windowEnd = panelIndex === panelCount - 1 ? segment.durationInFrames : windowStart + share;
+      const windowRawEnd = panelIndex === panelCount - 1 ? segment.durationInFrames : windowStart + share;
+      // Leave a short gameplay peek at each window's tail — the parkour
+      // background is the format's retention engine and must stay visible for
+      // rhythm. Target dapital's 65-85% coverage band, not wall-to-wall.
+      const windowEnd = Math.max(windowStart + 42, windowRawEnd - RHYTHM_GAP_FRAMES);
       const beat = targetBeats[Math.min(panelIndex, targetBeats.length - 1)] ?? beats[0];
       const brollRaw = await brollForSegment({
         playbook,
