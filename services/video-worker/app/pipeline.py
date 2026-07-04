@@ -2999,8 +2999,25 @@ def _background_seed(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big") & 0x7FFFFFFF
 
 
+# Series whose clips show a THIRD-PERSON HUMAN character (Steep snowboarding /
+# skiing / biking). Mid-wipeout with motion blur the person reads exactly like
+# a keying-residue ghost behind the panel (operator complaint, root-caused to
+# background-205-011). First-person parkour (Minecraft) and vehicle footage
+# (GTA/Forza) are fine. Keep in sync with apps/web BLOCKED_BACKGROUND_SERIES.
+BACKGROUND_HUMAN_SERIES = ("205", "206", "207")
+
+
+def _background_has_third_person_human(background: dict[str, Any]) -> bool:
+    identity = _background_identity(background)
+    return any(f"background-{prefix}-" in identity for prefix in BACKGROUND_HUMAN_SERIES)
+
+
 def _ordered_background_candidates(seed_key: str) -> list[dict[str, Any]]:
-    backgrounds = minecraft_background_candidates()
+    backgrounds = [
+        background
+        for background in minecraft_background_candidates()
+        if not _background_has_third_person_human(background)
+    ]
     return sorted(
         backgrounds,
         key=lambda background: hashlib.sha256(f"{seed_key}:{_background_identity(background)}".encode("utf-8")).digest(),

@@ -22,6 +22,18 @@ const BLOCKED_LOCAL_BACKGROUND_IDS = new Set([
   // Black/dim end slate in the local parkour pool; surfaced in Dapital frame QA.
   "background-210-006",
 ]);
+
+/** Series whose clips show a THIRD-PERSON HUMAN character (Steep snowboarding
+ * / skiing / biking): the person — especially mid-wipeout with motion blur —
+ * reads exactly like a keying-residue ghost behind the panel (operator
+ * complaint, root-caused to background-205-011). First-person parkour
+ * (Minecraft) and vehicle footage (GTA/Forza) are fine. Keep this in sync
+ * with the remix worker's BACKGROUND_HUMAN_SERIES. */
+const BLOCKED_BACKGROUND_SERIES = ["205", "206", "207"];
+
+function hasThirdPersonHuman(backgroundId: string): boolean {
+  return BLOCKED_BACKGROUND_SERIES.some((prefix) => backgroundId.startsWith(`background-${prefix}-`));
+}
 const LOCAL_BACKGROUND_DIR =
   process.env.PARKOUR_BACKGROUNDS_DIR?.trim() ||
   "/Users/abdullaababakre/Desktop/backgrounds";
@@ -100,6 +112,9 @@ function usableWindow(background: BackgroundVideo): {
 }
 
 function isEligibleBackground(background: BackgroundVideo): boolean {
+  if (hasThirdPersonHuman(background.id)) {
+    return false;
+  }
   const { usableStartSec, usableEndSec, usableDurationSec } = usableWindow(background);
 
   if (usableStartSec >= usableEndSec) {
@@ -186,11 +201,14 @@ function toSelectedBackgroundVideo(clips: SelectedBackgroundClip[]): SelectedBac
  * section comments). Raw numeric prefixes are also accepted. */
 const SERIES_PREFIX_BY_NAME: Record<string, string[]> = {
   fortnite: ["215"],
-  gta: ["216"],
-  minecraft: ["201", "202", "203", "204", "205", "206", "207", "208", "209", "210", "211", "212", "213", "214", "217"],
+  // 208/209/211/213 are physically GTA/Forza vehicle footage in this pool.
+  gta: ["208", "209", "211", "213", "216"],
+  // 201-204 are the real first-person Minecraft parkour clips.
+  minecraft: ["201", "202", "203", "204", "212", "214", "217"],
   roblox: ["218"],
-  steep: ["219"],
-  subway: ["220"],
+  // 205-207 are Steep (third-person humans) — BLOCKED by hasThirdPersonHuman.
+  steep: ["205", "206", "207", "219"],
+  subway: ["210", "220"],
 };
 
 function matchesPreferredSeries(backgroundId: string, preferred: string[]): boolean {
