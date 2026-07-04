@@ -83,6 +83,10 @@ export async function synthesizeSpeechDetailed(params: {
       body: JSON.stringify({
         text: params.text,
         reference_id: referenceId,
+        // Higher temperature/top_p = more dynamic, less flat delivery
+        // (operator: the voices sounded lifeless). Tunable via env.
+        temperature: Number(process.env.FISH_TTS_TEMPERATURE ?? 0.9),
+        top_p: Number(process.env.FISH_TTS_TOP_P ?? 0.9),
         prosody: {
           speed: params.voice.speed ?? 1.0,
           volume: 0.0,

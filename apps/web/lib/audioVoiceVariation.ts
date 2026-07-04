@@ -23,10 +23,23 @@ function pitchFactor(variationId: VoiceVariationId): number {
   return 2 ** (VOICE_VARIATION_SEMITONES[variationId] / 12);
 }
 
+// TTS clips arrive with dead air on both ends; left in, it stacks with the
+// inter-segment pause and makes the Peter/Stewie handoffs feel sluggish. Trim
+// leading + trailing silence below -45dB (a clear speech transient never
+// dips that low, so words aren't clipped) so segments start on the voice.
+// `trimSilence: false` opts out (e.g. a caller that already trimmed).
+const SILENCE_TRIM_FILTERS = [
+  "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-45dB:detection=peak",
+  "areverse",
+  "silenceremove=start_periods=1:start_duration=0.06:start_threshold=-45dB:detection=peak",
+  "areverse",
+];
+
 export async function writeSpeechAudioWithVoiceVariation(params: {
   audio: Buffer;
   outputPath: string;
   variationId?: VoiceVariationId;
+  trimSilence?: boolean;
 }): Promise<Buffer> {
   const variationId = params.variationId ?? "natural";
   const factor = pitchFactor(variationId);
@@ -36,13 +49,16 @@ export async function writeSpeechAudioWithVoiceVariation(params: {
 
   try {
     await writeFile(inputPath, params.audio);
-    const audioFilter = variationId === "natural"
+    const pitchFilters = variationId === "natural"
       ? [`aresample=${OUTPUT_SAMPLE_RATE}`]
       : [
           `asetrate=${OUTPUT_SAMPLE_RATE}*${factor.toFixed(6)}`,
           `aresample=${OUTPUT_SAMPLE_RATE}`,
           `atempo=${tempoFactor.toFixed(6)}`,
         ];
+    const audioFilter = params.trimSilence === false
+      ? pitchFilters
+      : [...pitchFilters, ...SILENCE_TRIM_FILTERS];
     await execFileAsync("ffmpeg", [
       "-y",
       "-hide_banner",

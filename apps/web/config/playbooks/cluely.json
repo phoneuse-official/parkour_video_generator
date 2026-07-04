@@ -3,8 +3,8 @@
   "displayName": "Cluely",
   "brandMentionPattern": "cluely",
   "playbackRates": {
-    "stewie": 1.2,
-    "default": 1.15
+    "stewie": 1.28,
+    "default": 1.22
   },
   "openingFrameFile": "cluely-peter-stewie-blue.png",
   "brandReferenceAsset": "/assets/brand-reference/cluely/homepage.png",
@@ -238,7 +238,7 @@
     }
   ],
   "pacing": {
-    "interSegmentPauseSec": 0.05,
-    "tailPaddingSec": 0.06
+    "interSegmentPauseSec": 0.0,
+    "tailPaddingSec": 0.02
   }
 }
