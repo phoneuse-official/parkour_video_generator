@@ -58,7 +58,7 @@ export function buildProductionWorkerConfigs({ count, nodePath, webBaseUrl, webD
   return Array.from({ length: count }, (_, index) => ({
     name: `prod-${index + 1}`,
     command: nodePath,
-    args: [tsxCli, "scripts/production-worker.ts"],
+    args: ["--conditions=react-server", tsxCli, "scripts/production-worker.ts"],
     cwd: webDir,
     startDelayMs: index * 1500,
     env: {

@@ -20,7 +20,12 @@ if (!sqliteNode) {
 
 const child = spawn(
   sqliteNode,
-  [path.join(webDir, "node_modules", "tsx", "dist", "cli.mjs"), "scripts/production-worker.ts", ...process.argv.slice(2)],
+  [
+    "--conditions=react-server",
+    path.join(webDir, "node_modules", "tsx", "dist", "cli.mjs"),
+    "scripts/production-worker.ts",
+    ...process.argv.slice(2),
+  ],
   {
     cwd: webDir,
     env: buildRootEnv({ baseEnv: process.env, rootEnv }),
