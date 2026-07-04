@@ -721,10 +721,25 @@ export async function applyPlaybookBrollToFrameProps(
       if (spanCandidate.mediaType === "video") videoCount += 1;
       else generatedCount += 1;
     }
+    // Spanning is for a substantial CONTENT clip held across two lines — not
+    // the hook, not memes/reactions, and not the reveal. Only official /
+    // AI-scene video qualifies.
+    const spanClipIsContent =
+      !!spanCandidate &&
+      /(_official$|official|aivideo)/i.test(spanCandidate.attributionSource ?? "") &&
+      !/family_guy|meme|reaction/i.test(`${spanCandidate.title ?? ""} ${spanCandidate.attributionSource ?? ""}`);
+    const spanStart = absStartFrame[index];
+    const spanEnd = next ? absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES : spanStart;
+    const spanDurationSec = (spanEnd - spanStart) / fps;
     const spanEligible =
       spanCandidate &&
+      spanClipIsContent &&
       spanCandidate.mediaType === "video" &&
-      (spanCandidate.sourceDurationSec ?? 0) >= 6 &&
+      // Source must cover the whole span so the clip never loops/resets —
+      // a real continuous long take, not a repeat.
+      (spanCandidate.sourceDurationSec ?? 0) >= spanDurationSec &&
+      index > 0 &&
+      index !== revealIndex &&
       next !== undefined &&
       !coveredBySpan.has(index + 1) &&
       index + 1 !== revealIndex &&
@@ -732,10 +747,8 @@ export async function applyPlaybookBrollToFrameProps(
       isPreReveal(index) === isPreReveal(index + 1) &&
       segment.durationInFrames <= 108 &&
       next.durationInFrames <= 108 &&
-      (segment.durationInFrames + next.durationInFrames) / fps <= 8.5;
+      spanDurationSec <= 8.5;
     if (spanEligible && spanCandidate) {
-      const spanStart = absStartFrame[index];
-      const spanEnd = absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES;
       spanningBrolls.push({
         ...spanCandidate,
         startFrame: spanStart,

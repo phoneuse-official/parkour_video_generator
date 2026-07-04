@@ -159,6 +159,7 @@ export function rewriteGeneratedAssetUrls(
       broll: segment.broll ? rewriteBroll(segment.broll) : segment.broll,
       brolls: segment.brolls?.map(rewriteBroll),
     })),
+    spanningBrolls: props.spanningBrolls?.map(rewriteBroll),
   };
 }
 
