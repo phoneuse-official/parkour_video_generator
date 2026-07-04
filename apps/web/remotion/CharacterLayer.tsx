@@ -120,7 +120,16 @@ export const CharacterLayer: React.FC<{
     : onRight
       ? isPeter ? 74 : 82
       : isPeter ? -22 : -8;
-  const verticalOffsetPx = reactionCorner ? 138 : activeSideLarge ? 102 : 92;
+  // The cluely Peter cutout is waist-up (the official art ends at the belt);
+  // anchored like a full-body character its belt/buckle sits in-frame and
+  // reads as "no pants". Push it below the bottom edge so only the torso
+  // shows, cleanly cropped like dapital's full-body Peter.
+  const waistUpPeter = isPeter && companyAssetFolder === "cluely" && !reactionCorner;
+  const verticalOffsetPx = reactionCorner
+    ? 138
+    : waistUpPeter
+      ? -70
+      : activeSideLarge ? 102 : 92;
 
   // Keep character motion subtle. Large per-line springs read as stutter
   // because this layer lives inside each dialogue <Sequence>.
