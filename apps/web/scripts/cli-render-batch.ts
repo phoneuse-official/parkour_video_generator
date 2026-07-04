@@ -48,6 +48,7 @@ function isPlaybookCompanySync(companyId: string): boolean {
   }
 }
 import { loadEnvFiles } from "../lib/_node/loadEnv";
+import { computeBrollDensity } from "../lib/brollDensity";
 import type { MainCompositionInputProps } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
 
@@ -707,6 +708,10 @@ async function writeCompositionAudit(
     }
     cursor += Number(segment.durationInFrames ?? 0);
   }
+  const density = computeBrollDensity(props as never);
+  if (density.warnings.length > 0) {
+    console.log(`    density QA: ${density.warnings.join("; ")}`);
+  }
   const audit = {
     videoId: `${companyId}-${variantId}`,
     companyId,
@@ -716,6 +721,7 @@ async function writeCompositionAudit(
     durationSec: Math.round((cursor / fps) * 10) / 10,
     firstBrandSec,
     brollCounts: counts,
+    density,
     brolls: rows,
   };
   await writeFile(`${finalPath}.composition.json`, JSON.stringify(audit, null, 2), "utf8");

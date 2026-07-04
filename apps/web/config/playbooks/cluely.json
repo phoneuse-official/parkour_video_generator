@@ -15,7 +15,7 @@
     "revealClipId": "cluely_official_launch_ad",
     "revealSlot": "product_bridge",
     "stockMinScore": 140,
-    "maxGeneratedImages": 8,
+    "maxGeneratedImages": 14,
     "minSegmentFrames": 84,
     "brollWorthyPattern": "cluely|sales|call|interview|meeting|overlay|screen|share|price|deal|question|answer|panic|freeze|silence|comment|checklist|cta|closer|clutch|invisible",
     "sfxAssets": {
@@ -91,7 +91,8 @@
       ],
       "provider": "pixverse-relay",
       "model": "v6"
-    }
+    },
+    "officialMinScore": 110
   },
   "library": {
     "manifestsBySlot": {

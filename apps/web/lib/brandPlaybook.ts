@@ -78,8 +78,11 @@ export type BrandPlaybook = {
     revealClipId?: string;
     /** Reveal broll duration source slot. */
     revealSlot?: string;
-    /** Stock gallery candidates must beat this score (officials/memes exempt). */
+    /** Stock gallery candidates must beat this score (memes exempt). */
     stockMinScore: number;
+    /** Official brand clips must beat this score in NON-product slots
+     * (softer than stockMinScore; product slots stay exempt). Default 110. */
+    officialMinScore?: number;
     /** Max AI-generated images per video. */
     maxGeneratedImages: number;
     /** SFX asset paths by event type for broll-entrance pops. */
