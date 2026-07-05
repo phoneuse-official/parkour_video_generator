@@ -287,6 +287,10 @@ function dynamicDapitalPrompt(params: {
     "",
     "Context:",
     "This is for a Dapital social trading video. Make the image visually explain what this line is saying. If it needs UI/screen text, keep it relevant and readable. Do not use fake guaranteed profit claims or unrelated logos.",
+    // One targeted nudge, not a constraint pile (operator rule above): the
+    // gate keeps flagging hook-line images that default to a generic
+    // trader-at-a-desk scene instead of the line's own metaphor.
+    "If the line contains a concrete image or metaphor (a buy wall, a stampede, dominoes, a puppet show, a food chain), depict THAT literally and dramatically. Avoid the default 'person at a desk with charts' composition unless the line is literally about that.",
   ].join("\n");
 }
 
