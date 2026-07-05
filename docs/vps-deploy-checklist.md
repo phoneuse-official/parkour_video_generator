@@ -120,6 +120,13 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   (rsync of the Mac SSD library's render-time subset: `manifests/ clips/
   generated-ai/ indexes/ speed-meme-selected/` — skip `source-videos/`,
   `reports/`, `quarantine/`). Re-sync after any library intake on the Mac.
+- **Materialized generated-broll pool** (separate from the library!): generate
+  references previously-materialized assets (AI images + section cuts) by
+  `/generated/broll/<file>` URL WITHOUT recreating them — Remotion 404s and
+  the render fails (`read-file.js`) if they're absent. Sync the Mac's
+  `~/Movies/InterviewPeterTool/broll/` → `/data/parkourforge/generated/broll/`
+  after any Mac-side generation/intake. Backgrounds pool does NOT need this
+  (missing clips fall back gracefully).
 - CLI batch render on the VPS: `cd /opt/parkourforge && set -a &&
   . .env.local && set +a && pnpm render:cli-batch --company=dapital
   --xlsx=<workbook.json> --limit=N --execute` (needs web on :3000 and the
