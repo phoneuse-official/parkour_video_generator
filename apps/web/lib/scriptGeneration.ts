@@ -210,35 +210,52 @@ export async function generateCompanyScripts(params: {
   const batchSize = 5;
   let nextNumber = params.startNumber ?? 1;
   let attempts = 0;
-  const maxAttempts = Math.ceil(params.count / batchSize) * 3;
+  const maxAttempts = Math.ceil(params.count / batchSize) * 6;
 
   const gen = playbook?.scriptGen;
   const hookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
   const peterPersona = gen?.peterPersona ?? "authority who explains";
   const stewiePersona = gen?.stewiePersona ?? "chaotic reactor who asks/panics";
-  const angles = gen?.contentAngles?.length ? gen.contentAngles : company.contentAngles;
+  const angles = (gen?.contentAngles?.length ? gen.contentAngles : company.contentAngles) ?? [];
+  // Angle QUEUE: each angle yields at most one accepted script per pass —
+  // word-level dedup alone lets the model re-cover the same CONCEPT many
+  // times in fresh phrasing (7× "being flat is a position" in one run).
+  const angleQueue = angles.map((brief, i) => ({ id: `A${String(i + 1).padStart(2, "0")}`, brief }));
+  const consumed = new Set<string>();
   while (accepted.length < params.count && attempts < maxAttempts) {
     attempts += 1;
     const family = hookStyles[(attempts - 1) % hookStyles.length];
-    const avoidHooks = [...ledger.slice(-40).map((entry) => entry.hook), ...accepted.map((s) => s.script.split("\n")[0])]
-      .slice(-50)
+    let availableAngles = angleQueue.filter((a) => !consumed.has(a.id));
+    if (availableAngles.length === 0 && angleQueue.length > 0) {
+      // More scripts requested than angles exist — allow a second pass.
+      consumed.clear();
+      availableAngles = [...angleQueue];
+    }
+    // Later retry rounds shuffle the queue head so a repeatedly-failing angle
+    // doesn't starve the ones behind it.
+    const rotation = attempts <= Math.ceil(params.count / batchSize) ? 0 : (attempts * 7) % Math.max(1, availableAngles.length);
+    const angleWindow = [...availableAngles.slice(rotation), ...availableAngles.slice(0, rotation)].slice(0, batchSize);
+    const avoidHooks = [...ledger.slice(-80).map((entry) => entry.hook), ...accepted.map((s) => s.script.split("\n")[0])]
+      .slice(-90)
       .join("\n");
     const prompt = [
-      `Write ${batchSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
+      `Write ${angleWindow.length || batchSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
       gen?.brandVoice ? `BRAND VOICE (this is the whole point — commit to it): ${gen.brandVoice}` : "",
       `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. One line per row, each starting exactly "Peter: " or "Stewie: ". 12-16 lines per script, ~45-60 seconds spoken. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Structure per script: a HARD-HITTING cold hook in line 1 that could stop a scroll on its own (no brand mention in line 1) -> escalate the tension or the joke -> first brand mention of ${company.name} mid-script as the unfair advantage -> a payoff that lands the flex -> CTA in the last two lines. Vary the structure across scripts — do NOT reuse the same beats or the same "What's that?" turn every time.`,
       `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
       `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
       company.productDescription && !gen ? `Product: ${company.productDescription}` : "",
-      angles?.length ? `Content angles to pick varied ones from: ${angles.join(" | ")}` : "",
+      angleWindow.length
+        ? `ANGLE ASSIGNMENTS — write EXACTLY ONE script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => `${a.id}: ${a.brief}`).join("\n")}`
+        : "",
       gen?.exampleLines?.length ? `Voice/line examples to match the energy of (don't copy verbatim): ${gen.exampleLines.join(" | ")}` : "",
       company.bridgeLines?.length && !gen ? `Bridge-line tone examples: ${company.bridgeLines.slice(0, 3).join(" | ")}` : "",
       company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       "Do not invent statistics or prices presented as official brand claims, and don't write a literal step-by-step guide to defeating a specific named proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
-      avoidHooks ? `Do NOT reuse or paraphrase these existing hooks:\n${avoidHooks}` : "",
-      "Each script must take a genuinely different angle AND a different hook from the others in this batch.",
+      avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
+      "Each script must take a genuinely different angle AND a different hook from the others in this batch — five scripts means five visibly different opening images (different nouns, different scenes, different sentence shapes).",
     ].filter(Boolean).join("\n\n");
 
     const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; script: string }> }>({
@@ -246,12 +263,24 @@ export async function generateCompanyScripts(params: {
       schemaName: "company_scripts",
       schema: SCRIPTS_SCHEMA as unknown as Record<string, unknown>,
       maxOutputTokens: 4000,
-      temperature: params.temperature ?? 0.8,
+      // Ramp temperature on later retry rounds — the low-temp mode keeps
+      // regenerating the same hooks it was just told to avoid.
+      temperature: params.temperature ?? (attempts <= Math.ceil(params.count / batchSize) * 2 ? 0.85 : 1.0),
     });
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
       const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns, claimCaps });
+      // Bind the script to its assigned angle so one accept consumes the angle.
+      let angleId: string | null = null;
+      if (angleWindow.length > 0) {
+        angleId = /^(A\d{2})\b/.exec(candidate.angle.trim())?.[1] ?? null;
+        if (!angleId || !angleWindow.some((a) => a.id === angleId)) {
+          issues.push(`angle "${candidate.angle.slice(0, 40)}" not one of this batch's assigned angle IDs`);
+        } else if (consumed.has(angleId)) {
+          issues.push(`angle ${angleId} already has an accepted script`);
+        }
+      }
       const shingles = normalizeForShingles(candidate.script);
       const tooSimilar = [...ledger, ...accepted.map((s) => ({
         companyId: params.companyId,
@@ -275,6 +304,7 @@ export async function generateCompanyScripts(params: {
         rejected.push({ angle: candidate.angle, reasons: issues });
         continue;
       }
+      if (angleId) consumed.add(angleId);
       accepted.push({ number: nextNumber, angle: candidate.angle, script: candidate.script });
       nextNumber += 1;
     }

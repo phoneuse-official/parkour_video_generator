@@ -20,6 +20,9 @@ apt install -y ffmpeg fonts-liberation python3.12-venv nodejs npm git
 corepack enable && corepack prepare pnpm@latest --activate
 # Remotion headless chrome deps:
 apt install -y libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 libasound2t64
+# brand_playbooks YAML parsing (lib/brandPlaybooks.ts shells out to ruby;
+# macOS ships it, Ubuntu does not — renders fail with `spawnSync ruby ENOENT`):
+apt install -y ruby
 ```
 
 - Fonts: `fonts-liberation` satisfies the karaoke font chain; optionally set
@@ -113,6 +116,14 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   `WORKER_PROXY_TOKEN` set (activates the receiver gate),
   `PRODUCTION_WORKER_BASE_URL` UNSET for the web service (must run locally,
   not self-proxy), worker bases 127.0.0.1.
+- Broll library for renders: `DAPITAL_BROLL_LIBRARY_ROOT=/data/parkourforge/broll`
+  (rsync of the Mac SSD library's render-time subset: `manifests/ clips/
+  generated-ai/ indexes/ speed-meme-selected/` — skip `source-videos/`,
+  `reports/`, `quarantine/`). Re-sync after any library intake on the Mac.
+- CLI batch render on the VPS: `cd /opt/parkourforge && set -a &&
+  . .env.local && set +a && pnpm render:cli-batch --company=dapital
+  --xlsx=<workbook.json> --limit=N --execute` (needs web on :3000 and the
+  `ruby` apt package for brand_playbooks YAML parsing).
 
 ## Updating the VPS after a code change
 
