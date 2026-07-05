@@ -1,5 +1,6 @@
 export const WORKER_PROXY_HEADER = "X-ParkourForge-Worker-Proxy";
 export const WORKER_PROXY_HEADER_VALUE = "1";
+export const WORKER_PROXY_TOKEN_HEADER = "X-ParkourForge-Worker-Proxy-Token";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -66,12 +67,26 @@ function sameOrigin(origin: string, allowedOrigins: string[]): boolean {
   }
 }
 
+function hasValidWorkerProxyToken(headers: HeaderLookup): boolean {
+  const expected = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (!expected) {
+    return false;
+  }
+  return getHeader(headers, WORKER_PROXY_TOKEN_HEADER) === expected;
+}
+
+function hasRemoteWorkerProxy(): boolean {
+  return Boolean(process.env.PRODUCTION_WORKER_BASE_URL?.trim());
+}
+
 export function workerProxyAccessDecision(
   input: WorkerProxyAccessInput,
 ): WorkerProxyAccessDecision {
   const requestUrl = new URL(input.url);
   const host = getHeader(input.headers, "host") || requestUrl.host;
-  if (!isLoopbackHostname(host)) {
+  const isLoopbackRequest = isLoopbackHostname(host);
+  const isTrustedRemoteProxy = hasValidWorkerProxyToken(input.headers);
+  if (!isLoopbackRequest && !isTrustedRemoteProxy && !hasRemoteWorkerProxy()) {
     return {
       allowed: false,
       reason: "Worker proxy is only available from a local host.",
@@ -80,7 +95,7 @@ export function workerProxyAccessDecision(
 
   const origin = getHeader(input.headers, "origin");
   const hostOrigin = `${requestUrl.protocol}//${host}`;
-  if (origin && !sameOrigin(origin, [requestUrl.origin, hostOrigin])) {
+  if (origin && isLoopbackRequest && !sameOrigin(origin, [requestUrl.origin, hostOrigin])) {
     return {
       allowed: false,
       reason: "Cross-origin worker proxy requests are blocked.",
@@ -105,4 +120,37 @@ export function workerProxyHeaders(headers?: HeadersInit): Headers {
   const next = new Headers(headers);
   next.set(WORKER_PROXY_HEADER, WORKER_PROXY_HEADER_VALUE);
   return next;
+}
+
+/** Receiver-side gate for the heavy routes (render / render-file / daily100 /
+ * workers) when this instance IS the production worker (VPS): a non-loopback
+ * caller must present the shared proxy token. Opt-in by env so nothing breaks
+ * before both sides are configured:
+ *   - PRODUCTION_WORKER_BASE_URL set (Vercel/proxy origin) → never gate here;
+ *     the request is forwarded instead, and browsers hitting the Vercel
+ *     origin never carry the token.
+ *   - WORKER_PROXY_TOKEN unset on the receiver → legacy/unlocked mode (a VPS
+ *     without the env keeps working; local dev unaffected).
+ *   - Token set on the receiver → non-loopback requests without it get 403.
+ * Returns a Response to short-circuit with, or null to continue. */
+export function requireWorkerProxyAuthForLocalFallback(req: Request): Response | null {
+  if (hasRemoteWorkerProxy()) {
+    return null;
+  }
+  const expected = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (!expected) {
+    return null;
+  }
+  const requestUrl = new URL(req.url);
+  const host = req.headers.get("host") || requestUrl.host;
+  if (isLoopbackHostname(host)) {
+    return null;
+  }
+  if (req.headers.get(WORKER_PROXY_TOKEN_HEADER) === expected) {
+    return null;
+  }
+  return new Response(
+    JSON.stringify({ error: "Production worker requires a valid proxy token." }),
+    { status: 403, headers: { "Content-Type": "application/json" } },
+  );
 }

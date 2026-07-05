@@ -1,6 +1,8 @@
 import { isCompanyId, type CompanyId } from "@/config/brand";
 import type { AutoProduceMode } from "@/lib/autoProduceClient";
 import type { ProductionJob as LegacyProductionJob } from "@/lib/productionJobs";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,6 +98,15 @@ function fallbackStatusMessage(action: string, job: ProductionJobPayload | null)
 }
 
 export async function GET(req: Request) {
+  const proxied = await proxyToProductionWorker(req, "/api/production/daily100");
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
+
   const url = new URL(req.url);
   const jobId = url.searchParams.get("jobId");
   const queue = await loadQueueModule();
@@ -112,6 +123,15 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, "/api/production/daily100");
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
+
   let body: {
     action?: unknown;
     jobId?: unknown;

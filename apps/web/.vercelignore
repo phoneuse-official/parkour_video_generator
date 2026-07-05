@@ -1,0 +1,15 @@
+.env
+.env.*
+.next
+.turbo
+node_modules
+public/generated
+test-results
+out
+tmp
+*.mp4
+*.mov
+*.webm
+*.mkv
+*.avi
+!public/assets/reactions/**/*.mp4

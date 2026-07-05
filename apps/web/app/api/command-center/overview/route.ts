@@ -17,6 +17,11 @@ import {
 import { providerConfigs, hasProviderKey } from "@/lib/providers/config";
 import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
 import { readProjects } from "@/lib/projects/store";
+import {
+  WORKER_PROXY_HEADER,
+  WORKER_PROXY_HEADER_VALUE,
+  WORKER_PROXY_TOKEN_HEADER,
+} from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -64,6 +69,11 @@ type ScanSummary = {
   truncated: boolean;
 };
 
+type ProductionWorkerStatus = {
+  count: number;
+  workers: Array<{ workerId: string; updatedAt: string; concurrency?: Record<string, number> }>;
+};
+
 type OverviewCache = {
   expiresAt: number;
   payload: unknown;
@@ -74,6 +84,7 @@ const VIDEO_WORKER_BASE = (
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE ||
   "http://localhost:8789"
 ).replace(/\/+$/, "");
+const PRODUCTION_WORKER_BASE_URL = (process.env.PRODUCTION_WORKER_BASE_URL || "").replace(/\/+$/, "");
 
 const WORKER_BOOTSTRAP_TIMEOUT_MS = 2_500;
 const STORAGE_FILE_BUDGET = 16_000;
@@ -172,12 +183,41 @@ function companyLabel(companyId: string): string {
   return isCompanyId(companyId) ? COMPANY_CONFIGS[companyId].name : "Unassigned";
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs: number): Promise<T> {
+function workerFetchHeaders(): HeadersInit | undefined {
+  const token = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (!token) {
+    return undefined;
+  }
+  return {
+    [WORKER_PROXY_HEADER]: WORKER_PROXY_HEADER_VALUE,
+    [WORKER_PROXY_TOKEN_HEADER]: token,
+  };
+}
+
+function workerApiUrl(pathname: string): { url: string; detail: string } {
+  if (PRODUCTION_WORKER_BASE_URL) {
+    return {
+      url: `${PRODUCTION_WORKER_BASE_URL}/api/worker${pathname}`,
+      detail: `Reachable through ${PRODUCTION_WORKER_BASE_URL}`,
+    };
+  }
+  return {
+    url: `${VIDEO_WORKER_BASE}/api${pathname}`,
+    detail: `Reachable at ${VIDEO_WORKER_BASE}`,
+  };
+}
+
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  timeoutMs: number,
+  headers?: HeadersInit,
+): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       cache: "no-store",
+      headers,
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -194,18 +234,23 @@ async function loadWorkerState(): Promise<{
   detail: string;
   jobs: WorkerJob[];
 }> {
+  const healthUrl = workerApiUrl("/health");
+  const bootstrapUrl = workerApiUrl("/bootstrap");
+  const headers = workerFetchHeaders();
   try {
     const health = await fetchJsonWithTimeout<{ ok?: boolean }>(
-      `${VIDEO_WORKER_BASE}/api/health`,
+      healthUrl.url,
       WORKER_BOOTSTRAP_TIMEOUT_MS,
+      headers,
     );
     const bootstrap = await fetchJsonWithTimeout<{ jobs?: unknown[] }>(
-      `${VIDEO_WORKER_BASE}/api/bootstrap`,
+      bootstrapUrl.url,
       WORKER_BOOTSTRAP_TIMEOUT_MS,
+      headers,
     );
     return {
       online: health.ok !== false,
-      detail: `Reachable at ${VIDEO_WORKER_BASE}`,
+      detail: healthUrl.detail,
       jobs: Array.isArray(bootstrap.jobs) ? bootstrap.jobs.map(normalizeWorkerJob) : [],
     };
   } catch (error) {
@@ -230,6 +275,26 @@ async function loadProductionJobs(): Promise<ProductionJobLike[]> {
       return [];
     }
   }
+}
+
+async function loadProductionWorkerStatus(): Promise<ProductionWorkerStatus> {
+  if (PRODUCTION_WORKER_BASE_URL) {
+    try {
+      const data = await fetchJsonWithTimeout<ProductionWorkerStatus>(
+        `${PRODUCTION_WORKER_BASE_URL}/api/production/workers`,
+        WORKER_BOOTSTRAP_TIMEOUT_MS,
+      );
+      return {
+        count: Number.isFinite(data.count) ? data.count : 0,
+        workers: Array.isArray(data.workers) ? data.workers : [],
+      };
+    } catch {
+      return { count: 0, workers: [] };
+    }
+  }
+
+  const workers = readActiveProductionWorkers();
+  return { count: workers.length, workers };
 }
 
 function pathAllowed(filePath: string): boolean {
@@ -536,13 +601,13 @@ export async function GET(request: Request) {
     return NextResponse.json(overviewCache.payload);
   }
 
-  const [workerState, productionJobs, projects, storageBuckets] = await Promise.all([
+  const [workerState, productionJobs, productionWorkerStatus, projects, storageBuckets] = await Promise.all([
     loadWorkerState(),
     loadProductionJobs(),
+    loadProductionWorkerStatus(),
     readProjects(),
     buildStorageBuckets(),
   ]);
-  const workers = readActiveProductionWorkers();
   const jobs = workerState.jobs;
   const today = todayKey();
   const todayJobs = jobs.filter((job) => localDateKey(job.createdAt || job.updatedAt) === today);
@@ -581,8 +646,8 @@ export async function GET(request: Request) {
         providers: providerRows,
       },
       productionWorkers: {
-        count: workers.length,
-        workers,
+        count: productionWorkerStatus.count,
+        workers: productionWorkerStatus.workers,
       },
     },
     today: {

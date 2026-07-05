@@ -1,5 +1,3 @@
-import type { HardAd, VideoJob, VideoWorkerBootstrap } from "@parkourforge/shared";
-
 import { workerProxyHeaders } from "@/lib/workerProxyAccess";
 
 const DIRECT_VIDEO_WORKER_BASE =
@@ -10,6 +8,65 @@ type BuildVideoWorkerUrlOptions = {
   isBrowser?: boolean;
   publicBase?: string;
   download?: boolean;
+};
+
+type HardAd = {
+  id: string;
+  label: string;
+  brand?: string;
+  variant?: string;
+  filename?: string;
+  originalName?: string;
+  videoUrl?: string;
+  enabled: boolean;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  size?: number;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+type VideoJob = {
+  id: string;
+  title: string;
+  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  phase: string;
+  progress: number;
+  renderEngine: "worker-ffmpeg" | "remotion";
+  sourceType?: string;
+  sourceLabel?: string;
+  sourceRef?: string;
+  originalPath?: string;
+  workDir?: string;
+  finalPath?: string;
+  previewUrl?: string;
+  outputLabel?: string;
+  errorMessage?: string;
+  selectedCharacterIds: string[];
+  subtitleTemplateId: string;
+  subtitlePosition: "bottom" | "center" | "safe" | "none";
+  resolution: "1080x1920";
+  projectMode: "growth" | "ad";
+  scriptInputMode?: "topic" | "script" | "reference" | "remix";
+  hardAdId?: string | null;
+  parentJobId?: string;
+  variantIndex?: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type VideoWorkerBootstrap = {
+  user: unknown;
+  jobs: unknown[];
+  sourceVideos?: unknown[];
+  characters: unknown[];
+  subtitleTemplates: unknown[];
+  subtitlePositions: unknown[];
+  projectModes: unknown[];
+  videoStyles: unknown[];
+  scriptInputOptions: unknown[];
+  hardAds?: HardAd[];
 };
 
 function normalizeBaseUrl(baseUrl: string): string {

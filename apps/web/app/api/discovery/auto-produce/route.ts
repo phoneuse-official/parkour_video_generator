@@ -5,10 +5,12 @@ import {
   type AutoProduceProgress,
 } from "@/lib/autoProduceClient";
 import type { RenderOutputScope } from "@/lib/generatedPaths";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 5400;
+export const maxDuration = 1800;
 
 function parseCompany(value: unknown): CompanyId {
   return isCompanyId(value) ? value : "interviewcoder";
@@ -79,6 +81,17 @@ async function readOptionalJson(req: Request): Promise<{
 }
 
 export async function POST(req: Request) {
+  // Auto-produce runs the full local pipeline (TTS/render/ffmpeg) — on the
+  // Vercel origin it must execute on the production worker like /api/render.
+  const proxied = await proxyToProductionWorker(req, "/api/discovery/auto-produce");
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
+
   const { body, invalid } = await readOptionalJson(req);
   if (invalid) {
     return Response.json({ error: "Body must be valid JSON." }, { status: 400 });

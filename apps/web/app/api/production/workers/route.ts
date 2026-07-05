@@ -6,6 +6,8 @@ import {
   startProductionWorkerProcess,
 } from "@/lib/productionWorkerLauncher";
 import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +28,16 @@ function detectQueueRuntime(): QueueRuntime {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const proxied = await proxyToProductionWorker(req, "/api/production/workers");
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
+
   const workers = readActiveProductionWorkers();
   return Response.json({
     count: workers.length,
@@ -36,6 +47,15 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, "/api/production/workers");
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
+
   const accessError = productionWorkerStartAccessError(req);
   if (accessError) {
     return Response.json({ error: accessError }, { status: 403 });

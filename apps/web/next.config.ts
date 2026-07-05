@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 const basePath = process.env.NEXT_BASE_PATH || "";
+const repoRoot = path.resolve(__dirname, "../..");
 
 const nextConfig: NextConfig = {
   basePath: basePath || undefined,
@@ -8,7 +10,7 @@ const nextConfig: NextConfig = {
   devIndicators: {
     position: "bottom-right",
   },
-  outputFileTracingRoot: __dirname,
+  outputFileTracingRoot: repoRoot,
   serverExternalPackages: [
     "@remotion/bundler",
     "@remotion/renderer",
@@ -19,7 +21,7 @@ const nextConfig: NextConfig = {
     cpus: 2,
   },
   turbopack: {
-    root: __dirname,
+    root: repoRoot,
   },
   webpack(config, { dev }) {
     if (dev) {
@@ -41,14 +43,6 @@ const nextConfig: NextConfig = {
       };
     }
     return config;
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/api/worker/:path*",
-        destination: `${process.env.VIDEO_WORKER_BASE || "http://localhost:8789"}/api/:path*`,
-      },
-    ];
   },
   images: {
     remotePatterns: [

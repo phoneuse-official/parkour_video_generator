@@ -19,6 +19,7 @@ import {
   Server,
 } from "lucide-react";
 
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type HealthStatus = "online" | "offline" | "review";
@@ -196,13 +197,14 @@ function HealthCard({
   status: HealthStatus;
   detail: string;
 }) {
+  const t = useT();
   return (
     <article className="rounded-lg border border-border bg-card p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">{label}</div>
-          <div className="mt-1 text-sm font-semibold capitalize">{status}</div>
-          <div className="mt-1 truncate text-xs text-muted-foreground">{detail}</div>
+          <div className="text-xs text-muted-foreground">{t(label)}</div>
+          <div className="mt-1 text-sm font-semibold capitalize">{t(status)}</div>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{t(detail)}</div>
         </div>
         <div className={cn("rounded-full border p-1.5", healthTone(status))}>
           {status === "online" ? (
@@ -229,13 +231,14 @@ function MetricCard({
   detail: string;
   icon: typeof Activity;
 }) {
+  const t = useT();
   return (
     <article className="rounded-lg border border-border bg-background p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-xs text-muted-foreground">{label}</div>
+          <div className="text-xs text-muted-foreground">{t(label)}</div>
           <div className="mt-2 text-2xl font-semibold">{value}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
+          <div className="mt-1 text-xs text-muted-foreground">{t(detail)}</div>
         </div>
         <Icon className="h-5 w-5 text-blue-400" />
       </div>
@@ -252,11 +255,12 @@ function ScopeCard({
   title: string;
   body: string;
 }) {
+  const t = useT();
   return (
     <article className="rounded-lg border border-border bg-background p-4">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-400">{label}</div>
-      <div className="mt-2 text-sm font-semibold">{title}</div>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">{body}</p>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-400">{t(label)}</div>
+      <div className="mt-2 text-sm font-semibold">{t(title)}</div>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(body)}</p>
     </article>
   );
 }
@@ -296,6 +300,7 @@ function BarRow({
 }
 
 function QueueStack({ overview }: { overview: Overview }) {
+  const t = useT();
   const total = Math.max(1, overview.queueSummary.total);
   const parts = [
     { label: "Processing", value: overview.queueSummary.processing, className: "bg-blue-500" },
@@ -311,14 +316,14 @@ function QueueStack({ overview }: { overview: Overview }) {
             key={part.label}
             className={part.className}
             style={{ width: `${percent(part.value, total)}%` }}
-            title={`${part.label}: ${part.value}`}
+            title={`${t(part.label)}: ${part.value}`}
           />
         ))}
       </div>
       <div className="grid gap-2 sm:grid-cols-4">
         {parts.map((part) => (
           <div key={part.label} className="rounded-lg bg-background px-3 py-2 text-xs">
-            <div className="text-muted-foreground">{part.label}</div>
+            <div className="text-muted-foreground">{t(part.label)}</div>
             <div className="mt-1 font-semibold">{part.value}</div>
           </div>
         ))}
@@ -328,14 +333,16 @@ function QueueStack({ overview }: { overview: Overview }) {
 }
 
 function LoadingState() {
+  const t = useT();
   return (
     <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-      Loading command center monitor...
+      {t("Loading command center monitor...")}
     </div>
   );
 }
 
 export function CommandCenterDashboard() {
+  const t = useT();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -386,9 +393,9 @@ export function CommandCenterDashboard() {
       <div className="mx-auto flex max-w-7xl flex-col gap-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold">Command Center</h1>
+            <h1 className="text-2xl font-semibold">{t("Command Center")}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Remix worker jobs, Daily100 readiness, local renders, storage pressure, and the next useful action.
+              {t("Remix worker jobs, Daily100 readiness, local renders, storage pressure, and the next useful action.")}
             </p>
           </div>
           <button
@@ -398,7 +405,7 @@ export function CommandCenterDashboard() {
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
           >
             <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
-            Refresh
+            {t("Refresh")}
           </button>
         </div>
 
@@ -420,7 +427,10 @@ export function CommandCenterDashboard() {
               <HealthCard
                 label="Provider keys"
                 status={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "review"}
-                detail={`${overview.health.providerKeys.configured}/${overview.health.providerKeys.total} configured`}
+                detail={t("{configured}/{total} configured", {
+                  configured: overview.health.providerKeys.configured,
+                  total: overview.health.providerKeys.total,
+                })}
               />
             </section>
 
@@ -444,7 +454,7 @@ export function CommandCenterDashboard() {
 
             <section className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
               <div className="rounded-lg border border-border bg-card p-5">
-                <h2 className="text-base font-semibold">Next Actions</h2>
+                <h2 className="text-base font-semibold">{t("Next Actions")}</h2>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                   {nextActions.map((action) => (
                     <Link
@@ -453,15 +463,15 @@ export function CommandCenterDashboard() {
                       className="rounded-lg border border-border bg-background p-4 transition hover:border-blue-500/50 hover:bg-muted"
                     >
                       <action.icon className="h-5 w-5 text-blue-400" />
-                      <div className="mt-3 text-sm font-semibold">{action.title}</div>
-                      <p className="mt-1 text-xs leading-5 text-muted-foreground">{action.description}</p>
+                      <div className="mt-3 text-sm font-semibold">{t(action.title)}</div>
+                      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(action.description)}</p>
                     </Link>
                   ))}
                 </div>
               </div>
 
               <div className="rounded-lg border border-border bg-card p-5">
-                <h2 className="text-base font-semibold">Today</h2>
+                <h2 className="text-base font-semibold">{t("Today")}</h2>
                 <div className="mt-4 grid gap-3">
                   {[
                     ["Projects saved today", overview.today.projects],
@@ -470,7 +480,7 @@ export function CommandCenterDashboard() {
                     ["Daily100 ready to post", overview.today.readyToPost],
                   ].map(([label, value]) => (
                     <div key={label} className="flex items-center justify-between rounded-lg bg-background p-3">
-                      <span className="text-sm text-muted-foreground">{label}</span>
+                      <span className="text-sm text-muted-foreground">{t(String(label))}</span>
                       <span className="text-sm font-semibold">{value}</span>
                     </div>
                   ))}
@@ -481,9 +491,11 @@ export function CommandCenterDashboard() {
             <section className="rounded-lg border border-border bg-card p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <h2 className="text-base font-semibold">Operations Monitor</h2>
+                  <h2 className="text-base font-semibold">{t("Operations Monitor")}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Updated {formatTime(overview.generatedAt)} from Remix worker jobs, Daily100 state, and local generated files.
+                    {t("Updated {time} from Remix worker jobs, Daily100 state, and local generated files.", {
+                      time: formatTime(overview.generatedAt),
+                    })}
                   </p>
                 </div>
                 <div className="text-xs text-muted-foreground">{overview.generatedRoot}</div>
@@ -493,13 +505,18 @@ export function CommandCenterDashboard() {
                 <MetricCard
                   label="Remix worker active"
                   value={String(overview.queueSummary.active)}
-                  detail={`${overview.queueSummary.processing} processing, ${overview.queueSummary.queued} queued`}
+                  detail={t("{processing} processing, {queued} queued", {
+                    processing: overview.queueSummary.processing,
+                    queued: overview.queueSummary.queued,
+                  })}
                   icon={Activity}
                 />
                 <MetricCard
                   label="Remix worker completed"
                   value={String(overview.queueSummary.completed)}
-                  detail={`${overview.queueSummary.failed} failed in worker history`}
+                  detail={t("{failed} failed in worker history", {
+                    failed: overview.queueSummary.failed,
+                  })}
                   icon={CheckCircle2}
                 />
                 <MetricCard
@@ -520,7 +537,7 @@ export function CommandCenterDashboard() {
                 <div className="rounded-lg border border-border bg-background p-4">
                   <div className="mb-4 flex items-center gap-2">
                     <BarChart3 className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">Remix worker queue mix</h3>
+                    <h3 className="text-sm font-semibold">{t("Remix worker queue mix")}</h3>
                   </div>
                   <QueueStack overview={overview} />
                 </div>
@@ -528,7 +545,7 @@ export function CommandCenterDashboard() {
                 <div className="rounded-lg border border-border bg-background p-4">
                   <div className="mb-4 flex items-center gap-2">
                     <Activity className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">Remix and Daily100 brand activity</h3>
+                    <h3 className="text-sm font-semibold">{t("Remix and Daily100 brand activity")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.brandActivity.length > 0 ? (
@@ -538,13 +555,16 @@ export function CommandCenterDashboard() {
                           label={`${brand.name}${brand.productionRunning ? " - production" : ""}`}
                           value={brand.activeJobs + brand.readyToPost}
                           max={maxBrandActive}
-                          detail={`${brand.activeJobs} active, ${brand.readyToPost} ready`}
+                          detail={t("{active} active, {ready} ready", {
+                            active: brand.activeJobs,
+                            ready: brand.readyToPost,
+                          })}
                           tone={brand.failedJobs > 0 ? "red" : brand.productionRunning ? "green" : "blue"}
                         />
                       ))
                     ) : (
                       <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                        No brand activity detected.
+                        {t("No brand activity detected.")}
                       </div>
                     )}
                   </div>
@@ -553,7 +573,7 @@ export function CommandCenterDashboard() {
                 <div className="rounded-lg border border-border bg-background p-4">
                   <div className="mb-4 flex items-center gap-2">
                     <Database className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">Storage by area</h3>
+                    <h3 className="text-sm font-semibold">{t("Storage by area")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.storage.buckets.map((bucket) => (
@@ -562,7 +582,11 @@ export function CommandCenterDashboard() {
                         label={bucket.label}
                         value={bucket.bytes}
                         max={maxStorage}
-                        detail={`${formatBytes(bucket.bytes)} · ${bucket.files} files${bucket.truncated ? " · partial" : ""}`}
+                        detail={t("{bytes} · {files} files{partial}", {
+                          bytes: formatBytes(bucket.bytes),
+                          files: bucket.files,
+                          partial: bucket.truncated ? t(" · partial") : "",
+                        })}
                         tone={bucket.id === "renders" ? "green" : bucket.id === "backgrounds" ? "amber" : "blue"}
                       />
                     ))}
@@ -572,7 +596,7 @@ export function CommandCenterDashboard() {
                 <div className="rounded-lg border border-border bg-background p-4">
                   <div className="mb-4 flex items-center gap-2">
                     <HardDrive className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">Video folders by disk</h3>
+                    <h3 className="text-sm font-semibold">{t("Video folders by disk")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.storage.videoFolders.length > 0 ? (
@@ -582,13 +606,18 @@ export function CommandCenterDashboard() {
                           label={folder.title}
                           value={folder.bytes}
                           max={maxFolderStorage}
-                          detail={`${formatBytes(folder.bytes)} · ${folder.activeCount} running · ${folder.itemCount} items${folder.truncated ? " · partial" : ""}`}
+                          detail={t("{bytes} · {running} running · {items} items{partial}", {
+                            bytes: formatBytes(folder.bytes),
+                            running: folder.activeCount,
+                            items: folder.itemCount,
+                            partial: folder.truncated ? t(" · partial") : "",
+                          })}
                           tone={folder.failedCount > 0 ? "red" : folder.activeCount > 0 ? "blue" : "green"}
                         />
                       ))
                     ) : (
                       <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                        No worker folders detected.
+                        {t("No worker folders detected.")}
                       </div>
                     )}
                   </div>
@@ -597,7 +626,7 @@ export function CommandCenterDashboard() {
 
               <div className="mt-5 grid gap-4 xl:grid-cols-[0.95fr_1.05fr]">
                 <div className="rounded-lg border border-border bg-background p-4">
-                  <h3 className="text-sm font-semibold">Daily100 status</h3>
+                  <h3 className="text-sm font-semibold">{t("Daily100 status")}</h3>
                   <div className="mt-4 grid gap-3">
                     {overview.activeProductionJobs.length > 0 ? (
                       overview.activeProductionJobs.map((job) => {
@@ -613,21 +642,21 @@ export function CommandCenterDashboard() {
                               <div className="h-full bg-green-500" style={{ width: `${percent(produced, target)}%` }} />
                             </div>
                             <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
-                              {job.lastMessage || job.bottleneckStage || "Running"}
+                              {job.lastMessage || job.bottleneckStage || t("Running")}
                             </p>
                           </div>
                         );
                       })
                     ) : (
                       <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                        No Daily100 run is active. Remix worker jobs can still be queued or processing.
+                        {t("No Daily100 run is active. Remix worker jobs can still be queued or processing.")}
                       </div>
                     )}
                   </div>
                 </div>
 
                 <div className="rounded-lg border border-border bg-background p-4">
-                  <h3 className="text-sm font-semibold">Recommendations</h3>
+                  <h3 className="text-sm font-semibold">{t("Recommendations")}</h3>
                   <div className="mt-4 grid gap-3">
                     {overview.recommendations.map((recommendation) => (
                       <Link
@@ -640,8 +669,8 @@ export function CommandCenterDashboard() {
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <div className="text-sm font-semibold">{recommendation.title}</div>
-                            <p className="mt-1 text-xs leading-5 text-muted-foreground">{recommendation.body}</p>
+                            <div className="text-sm font-semibold">{t(recommendation.title)}</div>
+                            <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(recommendation.body)}</p>
                           </div>
                           <ArrowRight className="mt-0.5 h-4 w-4 shrink-0 opacity-60 transition group-hover:translate-x-0.5 group-hover:opacity-100" />
                         </div>
@@ -654,13 +683,13 @@ export function CommandCenterDashboard() {
           </>
         ) : (
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
-            {error || "Command Center monitor could not load."}
+            {error || t("Command Center monitor could not load.")}
           </div>
         )}
 
         {error && overview && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-            Last refresh failed: {error}
+            {t("Last refresh failed: {error}", { error })}
           </div>
         )}
       </div>
