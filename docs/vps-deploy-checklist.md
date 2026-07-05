@@ -94,6 +94,52 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
 - Deploys so far were `vercel` CLI uploads of the working tree; keep git as
   the source of truth (commit + push before every deploy).
 
+## Live VPS facts (2026-07-05)
+
+- Host: Hetzner CCX33 (8 vCPU / 32GB / 240GB), Ashburn VA,
+  `root@5.161.227.73`, key `~/.ssh/hetzner_parkour_worker`.
+- Repo lives at `/opt/parkourforge` and is **NOT a git checkout** — it is
+  rsynced from the Mac working tree (files owned `501:staff`). Git is the
+  source of truth on GitHub; the VPS is a synced copy.
+- systemd services: `parkourforge-web` (Next `next start` :3000, the render
+  backend), `parkourforge-video-worker` (:8789), `parkourforge-video-worker-
+  extra-1` (:8791), `parkourforge-projectx` (:8790),
+  `parkourforge-production-worker`, `parkourforge-cleanup.timer`.
+- nginx fronts :80 → 301 → :443 (Let's Encrypt cert for
+  `5.161.227.73.sslip.io`, auto-renew via `certbot.timer`). Proxies
+  `/api/{render,render/file,production,worker}` + `/generated/` to
+  127.0.0.1:3000; `/healthz` returns ok.
+- Env: `GENERATED_DIR=/data/parkourforge` (remapped off the Mac path),
+  `WORKER_PROXY_TOKEN` set (activates the receiver gate),
+  `PRODUCTION_WORKER_BASE_URL` UNSET for the web service (must run locally,
+  not self-proxy), worker bases 127.0.0.1.
+
+## Updating the VPS after a code change
+
+The web service serves a COMPILED Next build — editing route/lib files does
+nothing until you rebuild. From the Mac repo root:
+
+```bash
+# 1) sync only the changed files (add --relative + the paths you touched)
+rsync -av -e "ssh -i ~/.ssh/hetzner_parkour_worker" --relative \
+  apps/web/lib/foo.ts services/video-worker/app/bar.py \
+  root@5.161.227.73:/opt/parkourforge/
+
+# 2) rebuild Next (web routes/lib) — old process keeps serving during build
+ssh -i ~/.ssh/hetzner_parkour_worker root@5.161.227.73 \
+  'cd /opt/parkourforge/apps/web && set -a && . /opt/parkourforge/.env.local && set +a && pnpm build'
+
+# 3) restart the affected service(s)
+ssh -i ~/.ssh/hetzner_parkour_worker root@5.161.227.73 \
+  'systemctl restart parkourforge-web'         # route/lib change
+# python worker change instead: systemctl restart parkourforge-video-worker
+```
+
+Verify after restart: `systemctl is-active parkourforge-web`, then
+`curl https://5.161.227.73.sslip.io/healthz` (200) and the gate check
+(no-token → 403, `-H X-ParkourForge-Worker-Proxy-Token:$TOK` → 200).
+Skipping the rebuild is the #1 "my change didn't take" trap.
+
 ## Verification on first boot
 
 1. `pnpm onboard:company --playbook=dapital` and `--playbook=cluely` (checks
