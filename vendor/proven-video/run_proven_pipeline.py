@@ -22,6 +22,17 @@ V1_PRECISE = PROJECT_ROOT / "run_v1_precise_pipeline.py"
 V2_PRECISE = PROJECT_ROOT / "run_v2_precise_pipeline.py"
 
 
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return min(maximum, max(minimum, value))
+
+
 def run(cmd: list[str]) -> dict[str, object]:
     result = subprocess.run(cmd, capture_output=True, text=True)
     payload = {
@@ -58,6 +69,7 @@ def parse_args() -> argparse.Namespace:
     extract.add_argument("--director-max-workers", type=int, default=4)
     extract.add_argument("--max-risk-points", type=int, default=9)
     extract.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    extract.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
 
     candidate = sub.add_parser("fast-candidate")
     candidate.add_argument("--original", required=True)
@@ -78,6 +90,7 @@ def parse_args() -> argparse.Namespace:
     precise.add_argument("--director-max-workers", type=int, default=4)
     precise.add_argument("--max-risk-points", type=int, default=9)
     precise.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    precise.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
 
     precise_v2 = sub.add_parser("precise-v2")
     precise_v2.add_argument("--original", required=True)
@@ -93,6 +106,7 @@ def parse_args() -> argparse.Namespace:
     precise_v2.add_argument("--director-max-workers", type=int, default=4)
     precise_v2.add_argument("--max-risk-points", type=int, default=9)
     precise_v2.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    precise_v2.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
 
     finalize = sub.add_parser("finalize")
     finalize.add_argument("--report", required=True)
@@ -121,6 +135,7 @@ def parse_args() -> argparse.Namespace:
     full.add_argument("--director-max-workers", type=int, default=4)
     full.add_argument("--max-risk-points", type=int, default=9)
     full.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    full.add_argument("--final-qa-timeout-sec", type=int, default=_env_int("PROVEN_FINAL_QA_TIMEOUT_SEC", 420, 0, 1800))
 
     return parser.parse_args()
 
@@ -158,6 +173,8 @@ def main() -> int:
             str(args.max_risk_points),
             "--timeline-chunk-sec",
             str(args.timeline_chunk_sec),
+            "--final-qa-timeout-sec",
+            str(args.final_qa_timeout_sec),
         ]
 
     if args.mode == "extract":

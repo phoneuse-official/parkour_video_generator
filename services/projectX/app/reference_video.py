@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -372,7 +373,7 @@ def run_precise_reference_extraction(source_path: Path, *, source_hints: list[st
     if not api_key:
         raise ReferenceVideoError("VectorEngine API key is not configured for ProjectX.")
     command = [
-        "/opt/homebrew/bin/python3",
+        sys.executable,
         str(PROVEN_RUNNER),
         "precise",
         "--original",

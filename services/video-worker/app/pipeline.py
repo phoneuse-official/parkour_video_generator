@@ -64,6 +64,7 @@ from .hard_ads import (
     row_has_preappended_hard_ad_source,
     should_preappend_hard_ad_to_source,
 )
+from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
 from .storage_cleanup import cleanup_after_job_completed
@@ -2167,6 +2168,76 @@ def apply_dense_audit_repairs_to_plan(
     return changed
 
 
+def _plan_frame_size(plan: dict[str, Any]) -> tuple[float, float]:
+    frame_size = plan.get("frame_size")
+    if isinstance(frame_size, list) and len(frame_size) >= 2:
+        try:
+            return float(frame_size[0]), float(frame_size[1])
+        except (TypeError, ValueError):
+            pass
+    width = plan.get("width") or plan.get("frame_width")
+    height = plan.get("height") or plan.get("frame_height")
+    try:
+        if width and height:
+            return float(width), float(height)
+    except (TypeError, ValueError):
+        pass
+    return 1080.0, 1920.0
+
+
+def apply_final_negative_profile_clamp_to_plan(
+    case_plan: Path,
+    negative_profile: Path | None,
+    *,
+    min_residuals_to_fail: int = 2,
+) -> tuple[int, str, dict[str, Any]]:
+    if negative_profile is None or not negative_profile.exists():
+        return 0, "negative-profile final clamp skipped: no profile", {}
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return 0, f"negative-profile final clamp skipped: unreadable plan ({exc})", {}
+    profile = load_negative_profile(negative_profile)
+    frame_width, frame_height = _plan_frame_size(plan)
+    updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(
+        plan,
+        profile,
+        frame_width=frame_width,
+        frame_height=frame_height,
+    )
+    payload: dict[str, Any] = {
+        "events": events,
+        "residuals": residuals,
+        "warnings": warnings,
+        "event_count": len(events),
+        "residual_count": len(residuals),
+        "warning_count": len(warnings),
+    }
+    if events:
+        updated["negative_profile_final_clamp"] = {
+            "event_count": len(events),
+            "warning_count": len(warnings),
+        }
+        backup = case_plan.with_suffix(".pre_negative_profile_clamp.json")
+        if not backup.exists():
+            backup.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+        case_plan.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
+    if residuals or warnings:
+        sidecar = case_plan.with_suffix(".negative_profile_final_clamp.json")
+        sidecar.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    if len(residuals) >= min_residuals_to_fail:
+        preview = ", ".join(f"{item.get('type')}@{item.get('start')}-{item.get('end')}" for item in residuals[:5])
+        raise RuntimeError(
+            "negative-profile hard gate blocked render: keep regions still overlap "
+            f"source-template subtitle/character layers ({len(residuals)} residuals: {preview})"
+        )
+    if events:
+        return len(events), f"negative-profile final clamp applied {len(events)} region repair(s)", payload
+    if warnings:
+        return 0, f"negative-profile final clamp had {len(warnings)} profile warning(s), no repairs", payload
+    return 0, "negative-profile final clamp ok (no repairs)", payload
+
+
 def run_proven_extract(
     job_id: str,
     original_path: Path,
@@ -2237,6 +2308,12 @@ def run_proven_extract(
         print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue detector)", flush=True)
     if "warning" in residue_note:
         print(f"[proven-extract] {residue_note}", flush=True)
+    final_clamp_count, final_clamp_note, final_clamp_payload = apply_final_negative_profile_clamp_to_plan(
+        case_plan,
+        negative_profile if negative_profile.exists() else None,
+    )
+    if final_clamp_count or "warning" in final_clamp_note:
+        print(f"[proven-extract] {final_clamp_note}", flush=True)
     final_qa_summary = report_payload.get("final_qa_summary") or report_payload.get("final_qa_v4_summary") or {}
     gate_result = report_payload.get("gate_result") or {
         "release_ready": bool(final_qa_summary.get("pass")),
@@ -2268,6 +2345,7 @@ def run_proven_extract(
         "run_dir": str(report_payload.get("run_dir") or report_path.parent),
         "final_qa_pass": bool(final_qa_summary.get("pass")),
         "final_qa_warning": qa_warning,
+        "negative_profile_final_clamp": final_clamp_payload,
     }
 
 

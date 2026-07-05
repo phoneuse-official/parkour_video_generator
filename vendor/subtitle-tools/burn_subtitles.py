@@ -1,10 +1,11 @@
-#!/opt/homebrew/bin/python3
+#!/usr/bin/env python3
 
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import os
@@ -812,8 +813,9 @@ def render_video(input_path: Path, track_path: Path, temp_video_path: Path, temp
 
 def mux_audio(temp_video_path: Path, input_path: Path, output_path: Path) -> None:
     output_path.unlink(missing_ok=True)
+    ffmpeg_bin = os.getenv("FFMPEG_BINARY", "").strip() or shutil.which("ffmpeg") or "ffmpeg"
     command = [
-        "/opt/homebrew/bin/ffmpeg",
+        ffmpeg_bin,
         "-y",
         "-i",
         str(temp_video_path),

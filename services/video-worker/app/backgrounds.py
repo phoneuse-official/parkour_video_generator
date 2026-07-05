@@ -424,9 +424,6 @@ def generated_local_background_candidates(
             }
         )
 
-    if candidates:
-        return candidates
-
     for path in sorted(backgrounds_dir.glob("*.mp4")):
         if path in seen:
             continue

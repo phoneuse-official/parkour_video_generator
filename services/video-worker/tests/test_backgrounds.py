@@ -171,9 +171,12 @@ class WorkerBackgroundTests(unittest.TestCase):
             self.assertEqual(candidates[0]["id"], "background-local-001")
             self.assertEqual(candidates[0]["path"], local_video)
             self.assertEqual(candidates[0]["durationSec"], 6.4)
-            self.assertEqual([item["id"] for item in candidates], ["background-local-001"])
+            self.assertEqual([item["id"] for item in candidates], ["background-local-001", "background-source"])
+            self.assertEqual(candidates[1]["source"], "local-generated")
+            self.assertEqual(candidates[1]["path"], unconfigured_source)
+            self.assertEqual(candidates[1]["durationSec"], 0.0)
             self.assertEqual(summary["source"], "local")
-            self.assertEqual(summary["count"], 1)
+            self.assertEqual(summary["count"], 2)
 
     def test_batch_variant_background_rotation_uses_supabase_candidates(self) -> None:
         from app import pipeline

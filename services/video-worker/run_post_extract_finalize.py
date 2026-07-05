@@ -6,6 +6,7 @@ import argparse
 import json
 import subprocess
 import shutil
+import sys
 import time
 from pathlib import Path
 
@@ -25,6 +26,10 @@ PETER_ASSET = PIPELINE_ROOT / "character_assets" / "peter_nano_banana_v1_transpa
 STEWIE_ASSET = PIPELINE_ROOT / "character_assets" / "stewie_cutout_clean_transparent.png"
 ASR_SCRIPT = ROOT_DIR / "run_extract_subtitles_asr.py"
 DEFAULT_INS_DIR = ROOT_DIR / ".runtime" / "ins"
+
+
+def python_runner() -> str:
+    return str(ASR_PYTHON) if ASR_PYTHON.exists() else sys.executable
 
 
 def parse_args() -> argparse.Namespace:
@@ -130,9 +135,10 @@ def main() -> int:
     compose_plan_path = resolve_compose_plan(plan_path, case_video)
 
     steps: list[dict[str, object]] = []
+    python_bin = python_runner()
 
     compose_cmd = [
-        "/opt/homebrew/bin/python3",
+        python_bin,
         str(COMPOSE_WITH_MINECRAFT),
         "--original",
         str(original),
@@ -161,12 +167,11 @@ def main() -> int:
         compose_cmd.extend(["--negative-profile", str(negative_profile)])
     steps.append(run_step("compose_caseonly", compose_cmd))
 
-    asr_runner = str(ASR_PYTHON) if ASR_PYTHON.exists() else "/opt/homebrew/bin/python3"
     steps.append(
         run_step(
             "extract_subtitles_asr_word",
             [
-                asr_runner,
+                python_bin,
                 str(ASR_SCRIPT),
                 "--original",
                 str(original),
@@ -188,7 +193,7 @@ def main() -> int:
         run_step(
             "burn_subtitles_word",
             [
-                "/opt/homebrew/bin/python3",
+                python_bin,
                 str(BURN_SUBTITLES),
                 "--input",
                 str(composite_path),
