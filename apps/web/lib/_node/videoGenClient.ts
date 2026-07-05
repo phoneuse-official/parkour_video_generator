@@ -57,20 +57,64 @@ const PIXVERSE_TERMINAL_FAILURES: Record<number, string> = {
   8: "failed",
 };
 
+function pixverseRelayContext(): { relay: { host: string; key: string }; headers: Record<string, string> } {
+  const relay = relayHostAndKey();
+  if (!relay) {
+    throw new Error("pixverse-relay: OPENAI_BASE_URL/OPENAI_API_KEY not configured");
+  }
+  return {
+    relay,
+    headers: {
+      Authorization: `Bearer ${relay.key}`,
+      "API-KEY": relay.key,
+      "Content-Type": "application/json",
+    },
+  };
+}
+
+function pixverseVideoIdFromSubmit(submit: Record<string, unknown>): number {
+  if ((submit.ErrCode as number | undefined) !== 0) {
+    throw new Error(`pixverse-relay: submit rejected: ${JSON.stringify(submit).slice(0, 200)}`);
+  }
+  const videoId = (submit.Resp as { video_id?: number } | undefined)?.video_id;
+  if (!videoId) {
+    throw new Error(`pixverse-relay: no video_id in response: ${JSON.stringify(submit).slice(0, 200)}`);
+  }
+  return videoId;
+}
+
+/** Upload an image to PixVerse (via the relay) for image-to-video; returns img_id. */
+async function uploadPixverseImage(
+  relay: { host: string; key: string },
+  imageBytes: Buffer,
+  filename = "broll-source.png",
+): Promise<number> {
+  const form = new FormData();
+  form.append("image", new Blob([new Uint8Array(imageBytes)], { type: "image/png" }), filename);
+  const response = await fetch(`${relay.host}/openapi/v2/image/upload`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${relay.key}`, "API-KEY": relay.key },
+    body: form,
+  });
+  const text = await response.text();
+  let parsed: { ErrCode?: number; Resp?: { img_id?: number } };
+  try {
+    parsed = JSON.parse(text) as typeof parsed;
+  } catch {
+    throw new Error(`pixverse-relay: image upload non-JSON (HTTP ${response.status}): ${text.slice(0, 160)}`);
+  }
+  if (!response.ok || parsed.ErrCode !== 0 || !parsed.Resp?.img_id) {
+    throw new Error(`pixverse-relay: image upload failed: ${text.slice(0, 200)}`);
+  }
+  return parsed.Resp.img_id;
+}
+
 async function generateWithPixverseRelay(params: {
   prompt: string;
   durationSec: 5 | 10;
   model?: string;
 }): Promise<Buffer> {
-  const relay = relayHostAndKey();
-  if (!relay) {
-    throw new Error("pixverse-relay: OPENAI_BASE_URL/OPENAI_API_KEY not configured");
-  }
-  const headers = {
-    Authorization: `Bearer ${relay.key}`,
-    "API-KEY": relay.key,
-    "Content-Type": "application/json",
-  };
+  const { relay, headers } = pixverseRelayContext();
   const quality = process.env.AI_BROLL_VIDEO_QUALITY?.trim() || "720p";
   const submit = await fetchJson(`${relay.host}/openapi/v2/video/text/generate`, {
     method: "POST",
@@ -85,13 +129,42 @@ async function generateWithPixverseRelay(params: {
       water_mark: false,
     }),
   });
-  if ((submit.ErrCode as number | undefined) !== 0) {
-    throw new Error(`pixverse-relay: submit rejected: ${JSON.stringify(submit).slice(0, 200)}`);
-  }
-  const videoId = (submit.Resp as { video_id?: number } | undefined)?.video_id;
-  if (!videoId) {
-    throw new Error(`pixverse-relay: no video_id in response: ${JSON.stringify(submit).slice(0, 200)}`);
-  }
+  const videoId = pixverseVideoIdFromSubmit(submit);
+  return pollAndDownloadPixverseVideo(relay, headers, videoId);
+}
+
+/** Image-to-video through the relay: upload → video/img/generate → same poll.
+ * Validated E2E 2026-07-05 (upload 200 → 45 credits → clip in ~25s). */
+async function generateWithPixverseRelayFromImage(params: {
+  imageBytes: Buffer;
+  prompt: string;
+  durationSec: 5 | 10;
+  model?: string;
+}): Promise<Buffer> {
+  const { relay, headers } = pixverseRelayContext();
+  const quality = process.env.AI_BROLL_VIDEO_QUALITY?.trim() || "720p";
+  const imgId = await uploadPixverseImage(relay, params.imageBytes);
+  const submit = await fetchJson(`${relay.host}/openapi/v2/video/img/generate`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: params.model ?? "v6",
+      img_id: imgId,
+      prompt: params.prompt,
+      duration: params.durationSec === 10 ? 8 : 5,
+      quality,
+      water_mark: false,
+    }),
+  });
+  const videoId = pixverseVideoIdFromSubmit(submit);
+  return pollAndDownloadPixverseVideo(relay, headers, videoId);
+}
+
+async function pollAndDownloadPixverseVideo(
+  relay: { host: string; key: string },
+  headers: Record<string, string>,
+  videoId: number,
+): Promise<Buffer> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
   let consecutivePollFailures = 0;
   let downloadFailures = 0;
@@ -274,4 +347,26 @@ export async function generateBrollVideo(params: {
     return generateWithKlingRelay({ prompt: params.prompt, durationSec, model: params.model });
   }
   return generateWithPixverseRelay({ prompt: params.prompt, durationSec, model: params.model });
+}
+
+/** Animate a generated still into a short b-roll clip (image-to-video).
+ * PixVerse-only; other providers have no img2video path on the relay, so the
+ * caller should fall back to keeping the still image. */
+export async function generateBrollVideoFromImage(params: {
+  imageBytes: Buffer;
+  prompt: string;
+  durationSec?: 5 | 10;
+  model?: string;
+}): Promise<Buffer> {
+  await loadEnvFiles();
+  const provider = (process.env.AI_BROLL_VIDEO_PROVIDER?.trim() as VideoGenProvider | undefined) ?? "pixverse-relay";
+  if (provider !== "pixverse-relay") {
+    throw new Error(`image-to-video is only wired for pixverse-relay (provider=${provider})`);
+  }
+  return generateWithPixverseRelayFromImage({
+    imageBytes: params.imageBytes,
+    prompt: params.prompt,
+    durationSec: params.durationSec ?? 5,
+    model: params.model,
+  });
 }

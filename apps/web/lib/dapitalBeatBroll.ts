@@ -10,6 +10,7 @@ import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapit
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
+import { deliveredDurationSec, generateBrollVideoFromImage } from "@/lib/_node/videoGenClient";
 import type {
   BeatTimelineBeat,
   FrameCaptionGroup,
@@ -294,19 +295,78 @@ function dynamicDapitalPrompt(params: {
   ].join("\n");
 }
 
-async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: string): Promise<string | null> {
+type DynamicAiBrollResult = {
+  url: string;
+  mediaType: "image" | "video";
+  sourceDurationSec?: number;
+};
+
+/** Animation is on by default (operator request 2026-07-05: stop shipping
+ * static AI stills when the video model is connected); env kill-switch. */
+function aiVideoBrollEnabled(): boolean {
+  return !["0", "false", "off", "no"].includes(
+    (process.env.DAPITAL_AI_VIDEO_BROLL ?? "1").trim().toLowerCase(),
+  );
+}
+
+/** Motion brief for animating a storyboard still — the still already carries
+ * the composition, so the video prompt only directs movement. */
+function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
+  return [
+    "Animate this scene with subtle, realistic cinematic motion: gentle camera push-in or drift,",
+    "screen elements and charts moving naturally, ambient life (blinking UI, flowing tickers, people shifting).",
+    "Keep every readable element stable and legible. No scene change, no new text.",
+    `Scene context: ${spec.title}`,
+  ].join(" ");
+}
+
+async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: string): Promise<DynamicAiBrollResult | null> {
   // Guard before the disk-cache check so test runs behave the same on every
   // machine and can never reach the paid OpenAI image endpoint.
   if (isTestRuntime()) {
     return null;
   }
   const prompt = `${spec.prompt}\nUnique render seed: ${seed}`;
-  const filename = `dapital-ai-${hashValue(`${seed}:${spec.query}:${spec.prompt}`).slice(0, 16)}.png`;
+  const baseName = `dapital-ai-${hashValue(`${seed}:${spec.query}:${spec.prompt}`).slice(0, 16)}`;
+  const filename = `${baseName}.png`;
   const filePath = path.join(GENERATED_BROLL_DIR, filename);
+  const videoFilename = `${baseName}-motion.mp4`;
+  const videoPath = path.join(GENERATED_BROLL_DIR, videoFilename);
+  const animatedSec = deliveredDurationSec(undefined, 5);
+
+  const animateCached = async (): Promise<DynamicAiBrollResult | null> => {
+    if (!aiVideoBrollEnabled()) return null;
+    try {
+      const { readFile, stat } = await import("node:fs/promises");
+      try {
+        if ((await stat(videoPath)).size > 50_000) {
+          return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };
+        }
+      } catch {
+      }
+      const stillBytes = await readFile(filePath);
+      const clip = await generateBrollVideoFromImage({
+        imageBytes: stillBytes,
+        prompt: storyboardMotionPrompt(spec),
+        durationSec: 5,
+      });
+      await cacheToDisk({ bytes: clip, dir: GENERATED_BROLL_DIR, filename: videoFilename });
+      return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };
+    } catch (error) {
+      console.warn(
+        "[dapitalBeatBroll] image-to-video animation failed; keeping the still:",
+        error instanceof Error ? error.message : String(error),
+      );
+      return null;
+    }
+  };
+
   try {
     const existingOk = await validateLocalImageFile(filePath);
     if (existingOk !== false) {
-      return generatedAssetUrl("broll", filename);
+      const animated = await animateCached();
+      if (animated) return animated;
+      return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
     }
   } catch {
   }
@@ -318,7 +378,9 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
     if (decodeOk === false) {
       return null;
     }
-    return generatedAssetUrl("broll", filename);
+    const animated = await animateCached();
+    if (animated) return animated;
+    return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
   } catch (error) {
     console.warn(
       "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
@@ -563,19 +625,21 @@ async function resolveAiStoryboardBrollsForSegment(params: {
     const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, wordFrameForAnchor(params.segment, spec.anchor)));
     const endFrame = Math.min(params.segment.durationInFrames, startFrame + spec.durationFrames);
     if (endFrame - startFrame < 10) continue;
-    const assetUrl = spec.dynamic
+    const dynamicResult = spec.dynamic
       ? await generateDynamicDapitalAiBroll(spec, params.seed)
-      : spec.assetUrl;
-    if (!assetUrl) continue;
-    if (params.usedBrollUrls.has(assetUrl)) continue;
-    params.usedBrollUrls.add(assetUrl);
+      : spec.assetUrl
+        ? { url: spec.assetUrl, mediaType: "image" as const, sourceDurationSec: undefined }
+        : null;
+    if (!dynamicResult) continue;
+    if (params.usedBrollUrls.has(dynamicResult.url)) continue;
+    params.usedBrollUrls.add(dynamicResult.url);
     resolved.push({
-      url: assetUrl,
+      url: dynamicResult.url,
       startFrame,
       endFrame,
-      sourceDurationSec: undefined,
+      sourceDurationSec: dynamicResult.sourceDurationSec,
       source: "generated",
-      mediaType: "image",
+      mediaType: dynamicResult.mediaType,
       query: spec.query,
       title: spec.title,
       attributionSource: "cached_ai_broll",
@@ -849,11 +913,11 @@ async function resolveDapitalAiFallbackForBeat(params: {
     }),
     dynamic: true,
   };
-  const assetUrl = await generateDynamicDapitalAiBroll(spec, params.seed);
-  if (!assetUrl || params.usedBrollUrls.has(assetUrl)) {
+  const dynamicResult = await generateDynamicDapitalAiBroll(spec, params.seed);
+  if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {
     return null;
   }
-  params.usedBrollUrls.add(assetUrl);
+  params.usedBrollUrls.add(dynamicResult.url);
   const startFrame = Math.max(0, params.existing.startFrame);
   const endFrame = Math.min(
     params.segment.durationInFrames,
@@ -863,10 +927,10 @@ async function resolveDapitalAiFallbackForBeat(params: {
     ...params.existing,
     startFrame,
     endFrame,
-    url: assetUrl,
+    url: dynamicResult.url,
     source: "generated",
-    mediaType: "image",
-    sourceDurationSec: undefined,
+    mediaType: dynamicResult.mediaType,
+    sourceDurationSec: dynamicResult.sourceDurationSec,
     query: spec.query,
     title: spec.title,
     attributionUrl: undefined,

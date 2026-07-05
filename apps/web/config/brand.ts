@@ -324,6 +324,10 @@ levels.fyi helps benchmark compensation so candidates can compare offers with ac
       "Dapital describes private-market access to names such as SpaceX, Neuralink, and Anduril.",
       "Dapital's homepage shows an example creator payout panel with total earned of 467.69 dollars.",
       "Dapital is an invite-only beta product by Meatspace Industries, Inc.",
+      "Client-provided (2026-07-05): Dapital watchlists cover global markets in one list — e.g. the whole AI memory supply chain (Micron, SK hynix, Samsung, Kioxia, Western Digital, Sandisk) across US and Asian exchanges, including names US brokerage front-ends don't cover or let you buy.",
+      "Client-provided (2026-07-05): Dapital integrates the Hyperliquid protocol for the derivatives books of these global assets, so watchlist names carry tradeable perps.",
+      "Client-provided (2026-07-05): the team reports friends organically sharing the app and people downloading it purely for the watchlist; one user quote: watchlist perps UX 'has crossed the threshold for being higher quality+utility than using apple app or hood'.",
+      "Client-provided (2026-07-05): the client's own suggested angles are: posting and earning money, watching global markets instead of opening 10 brokerage apps, and trading with large leverage (capability framing).",
     ],
     scriptGuardrails: [
       "Dapital is a financial trading product. Do not give investment advice or tell viewers to buy, sell, short, long, or use leverage.",
