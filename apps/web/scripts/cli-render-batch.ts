@@ -32,6 +32,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -451,75 +453,106 @@ async function readSseUntilDone<T>(
   body: unknown,
   onProgress?: (stage: string) => void,
 ): Promise<T> {
-  const controller = new AbortController();
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  const resetIdleTimer = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(
-      () =>
-        controller.abort(
-          new Error(`${url} produced no SSE events for ${SSE_IDLE_TIMEOUT_MS / 1000}s.`),
-        ),
-      SSE_IDLE_TIMEOUT_MS,
-    );
-  };
-  resetIdleTimer();
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!response.ok || !response.body) {
-      const text = await response.text().catch(() => "");
-      throw new Error(
-        `POST ${url} failed: HTTP ${response.status}${text ? ` ${text.slice(0, 300)}` : ""}`,
+  // node:http instead of fetch: undici's default bodyTimeout terminates the
+  // SSE stream after 300s of read inactivity — far below SSE_IDLE_TIMEOUT_MS,
+  // and generate stages (AI images, TTS alignment) legitimately stay silent
+  // for many minutes on a loaded box.
+  const target = new URL(url);
+  const httpModule = target.protocol === "https:" ? https : http;
+  const payload = JSON.stringify(body);
+  return await new Promise<T>((resolve, reject) => {
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const settle = (error: Error | null, value?: T) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(idleTimer);
+      request.destroy();
+      if (error) reject(error);
+      else resolve(value as T);
+    };
+    const resetIdleTimer = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(
+        () => settle(new Error(`${url} produced no SSE events for ${SSE_IDLE_TIMEOUT_MS / 1000}s.`)),
+        SSE_IDLE_TIMEOUT_MS,
       );
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) {
-        throw new Error(`POST ${url}: SSE stream ended before a done event.`);
-      }
-      resetIdleTimer();
-      buffer += decoder.decode(value, { stream: true });
-      let separatorIndex: number;
-      while ((separatorIndex = buffer.indexOf("\n\n")) !== -1) {
-        const block = buffer.slice(0, separatorIndex);
-        buffer = buffer.slice(separatorIndex + 2);
-        let event = "message";
-        let data = "";
-        for (const line of block.split("\n")) {
-          if (line.startsWith("event:")) {
-            event = line.slice(6).trim();
-          } else if (line.startsWith("data:")) {
-            data += line.slice(5).trim();
+    };
+    const request = httpModule.request(
+      target,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+          "Content-Length": Buffer.byteLength(payload),
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status < 200 || status >= 300) {
+          let text = "";
+          response.on("data", (chunk: Buffer) => {
+            text = (text + chunk.toString()).slice(0, 300);
+          });
+          response.on("end", () =>
+            settle(new Error(`POST ${url} failed: HTTP ${status}${text ? ` ${text}` : ""}`)),
+          );
+          response.on("error", (error: Error) => settle(error));
+          return;
+        }
+        let buffer = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          resetIdleTimer();
+          buffer += chunk;
+          let separatorIndex: number;
+          while ((separatorIndex = buffer.indexOf("\n\n")) !== -1) {
+            const block = buffer.slice(0, separatorIndex);
+            buffer = buffer.slice(separatorIndex + 2);
+            let event = "message";
+            let data = "";
+            for (const line of block.split("\n")) {
+              if (line.startsWith("event:")) {
+                event = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                data += line.slice(5).trim();
+              }
+            }
+            if (!data) {
+              continue;
+            }
+            try {
+              if (event === "progress") {
+                const parsed = JSON.parse(data) as { stage?: string; message?: string };
+                const stage = parsed.stage ?? parsed.message;
+                if (stage) {
+                  onProgress?.(stage);
+                }
+              } else if (event === "done") {
+                settle(null, JSON.parse(data) as T);
+                return;
+              } else if (event === "error") {
+                const parsed = JSON.parse(data) as { message?: string };
+                settle(new Error(parsed.message ?? `POST ${url} returned an SSE error event.`));
+                return;
+              }
+            } catch (error) {
+              settle(error instanceof Error ? error : new Error(String(error)));
+              return;
+            }
           }
-        }
-        if (!data) {
-          continue;
-        }
-        if (event === "progress") {
-          const payload = JSON.parse(data) as { stage?: string; message?: string };
-          const stage = payload.stage ?? payload.message;
-          if (stage) {
-            onProgress?.(stage);
-          }
-        } else if (event === "done") {
-          return JSON.parse(data) as T;
-        } else if (event === "error") {
-          const payload = JSON.parse(data) as { message?: string };
-          throw new Error(payload.message ?? `POST ${url} returned an SSE error event.`);
-        }
-      }
-    }
-  } finally {
-    clearTimeout(idleTimer);
-  }
+        });
+        response.on("end", () =>
+          settle(new Error(`POST ${url}: SSE stream ended before a done event.`)),
+        );
+        response.on("error", (error: Error) => settle(error));
+      },
+    );
+    request.on("error", (error: Error) => settle(error));
+    resetIdleTimer();
+    request.end(payload);
+  });
 }
 
 type RunResult = { code: number; stdout: string; stderr: string };
