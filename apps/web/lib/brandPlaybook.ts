@@ -69,6 +69,24 @@ export type BrandPlaybook = {
    * reject at validation. Each entry: lines matching the (case-insensitive,
    * word-bounded) pattern may appear at most `max` times per script. */
   scriptClaimCaps?: Array<{ pattern: string; max: number; label?: string }>;
+  /** Creative direction for script generation — brand voice, personas, hook
+   * styles. When present it OVERRIDES the generic personas / stat-hook default
+   * so a brand can carry its own edge (e.g. cluely's "cheat on everything"). */
+  scriptGen?: {
+    /** 2-4 sentences: the brand's real positioning + tone (edgy? dry? bold?). */
+    brandVoice: string;
+    /** How Peter behaves in dialogue (persona), overrides the generic default. */
+    peterPersona?: string;
+    /** How Stewie behaves in dialogue (persona). */
+    stewiePersona?: string;
+    /** Hook styles to rotate (replaces the generic HOOK_FAMILIES). Each is a
+     * short instruction, e.g. "a taboo callout that indicts the viewer". */
+    hookStyles?: string[];
+    /** Edgy content angles to pick from (overrides company.contentAngles). */
+    contentAngles?: string[];
+    /** Example bridge/payoff lines in the brand voice. */
+    exampleLines?: string[];
+  };
 
   /** Which engine renders b-roll: "playbook" (generic engine) or "legacy" (code applier). */
   brollEngine: "playbook" | "legacy";
@@ -217,6 +235,9 @@ export function validatePlaybook(raw: unknown, source: string): BrandPlaybook {
       throw new Error(`${source}: scriptClaimCaps entries need a pattern (string) and max (number >= 0)`);
     }
     new RegExp(`\\b(${cap.pattern})\\b`, "i");
+  }
+  if (playbook.scriptGen && (typeof playbook.scriptGen.brandVoice !== "string" || !playbook.scriptGen.brandVoice.trim())) {
+    throw new Error(`${source}: scriptGen.brandVoice is required when scriptGen is set`);
   }
   if (playbook.pacing) {
     for (const field of ["interSegmentPauseSec", "tailPaddingSec"] as const) {

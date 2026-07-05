@@ -58,6 +58,31 @@ function normalizeForShingles(text: string): string[] {
   return shingles;
 }
 
+/** Content words of a hook line (drops the speaker tag + stopwords) for
+ * hook-vs-hook dedup — a repeated opener is the worst duplicate. */
+export function hookWordSet(hookLine: string): Set<string> {
+  const stop = new Set(["the", "a", "an", "you", "your", "youre", "i", "im", "to", "of", "and", "is", "are", "in", "on", "that", "just", "not", "so", "it", "its", "with", "for", "but"]);
+  // Light stemming so "meeting"/"meetings" and "believe"/"believed" collide —
+  // near-synonymous hooks were slipping past exact-word dedup on word forms.
+  const stem = (word: string): string => word.replace(/(ings?|ed|es|s)$/, "");
+  return new Set(
+    hookLine
+      .toLowerCase()
+      .replace(/^(peter|stewie):/i, "")
+      .split(/[^a-z0-9]+/)
+      .filter((word) => word.length > 2 && !stop.has(word))
+      .map(stem)
+      .filter((word) => word.length > 2),
+  );
+}
+
+export function hookSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const word of a) if (b.has(word)) intersection += 1;
+  return intersection / Math.min(a.size, b.size);
+}
+
 export function scriptSimilarity(aShingles: string[], bShingles: string[]): number {
   if (aShingles.length === 0 || bShingles.length === 0) {
     return 0;
@@ -187,25 +212,33 @@ export async function generateCompanyScripts(params: {
   let attempts = 0;
   const maxAttempts = Math.ceil(params.count / batchSize) * 3;
 
+  const gen = playbook?.scriptGen;
+  const hookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
+  const peterPersona = gen?.peterPersona ?? "authority who explains";
+  const stewiePersona = gen?.stewiePersona ?? "chaotic reactor who asks/panics";
+  const angles = gen?.contentAngles?.length ? gen.contentAngles : company.contentAngles;
   while (accepted.length < params.count && attempts < maxAttempts) {
     attempts += 1;
-    const family = HOOK_FAMILIES[(attempts - 1) % HOOK_FAMILIES.length];
+    const family = hookStyles[(attempts - 1) % hookStyles.length];
     const avoidHooks = [...ledger.slice(-40).map((entry) => entry.hook), ...accepted.map((s) => s.script.split("\n")[0])]
       .slice(-50)
       .join("\n");
     const prompt = [
       `Write ${batchSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
-      `Format: two speakers, Peter (authority, explains) and Stewie (chaotic reactor, asks/panics). One line per row, each starting exactly "Peter: " or "Stewie: ". 12-16 lines per script, ~45-60 seconds spoken.`,
-      `Structure per script: cold hook (no brand mention in line 1) -> tension/pain build -> proof or concrete mechanism -> first brand mention of ${company.name} mid-script as the fix -> product payoff -> CTA in the last two lines.`,
-      `Hook family for this batch: ${family}.`,
-      company.productDescription ? `Product: ${company.productDescription}` : "",
-      company.contentAngles?.length ? `Approved content angles (pick varied ones): ${company.contentAngles.join(" | ")}` : "",
-      company.bridgeLines?.length ? `Bridge-line tone examples: ${company.bridgeLines.slice(0, 3).join(" | ")}` : "",
-      company.productSolutionLines?.length ? `Product payoff examples: ${company.productSolutionLines.slice(0, 3).join(" | ")}` : "",
+      gen?.brandVoice ? `BRAND VOICE (this is the whole point — commit to it): ${gen.brandVoice}` : "",
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. One line per row, each starting exactly "Peter: " or "Stewie: ". 12-16 lines per script, ~45-60 seconds spoken. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Structure per script: a HARD-HITTING cold hook in line 1 that could stop a scroll on its own (no brand mention in line 1) -> escalate the tension or the joke -> first brand mention of ${company.name} mid-script as the unfair advantage -> a payoff that lands the flex -> CTA in the last two lines. Vary the structure across scripts — do NOT reuse the same beats or the same "What's that?" turn every time.`,
+      `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
+      `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
+      company.productDescription && !gen ? `Product: ${company.productDescription}` : "",
+      angles?.length ? `Content angles to pick varied ones from: ${angles.join(" | ")}` : "",
+      gen?.exampleLines?.length ? `Voice/line examples to match the energy of (don't copy verbatim): ${gen.exampleLines.join(" | ")}` : "",
+      company.bridgeLines?.length && !gen ? `Bridge-line tone examples: ${company.bridgeLines.slice(0, 3).join(" | ")}` : "",
       company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
-      "Never promise guaranteed profits/results, never invent statistics presented as official brand claims, keep it platform-safe.",
+      // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
+      "Do not invent statistics or prices presented as official brand claims, and don't write a literal step-by-step guide to defeating a specific named proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
       avoidHooks ? `Do NOT reuse or paraphrase these existing hooks:\n${avoidHooks}` : "",
-      "Each script must take a genuinely different angle from the others in this batch.",
+      "Each script must take a genuinely different angle AND a different hook from the others in this batch.",
     ].filter(Boolean).join("\n\n");
 
     const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; script: string }> }>({
@@ -228,6 +261,15 @@ export async function generateCompanyScripts(params: {
       }))].find((entry) => scriptSimilarity(shingles, entry.shingles) > DEDUP_MAX_SIMILARITY);
       if (tooSimilar) {
         issues.push(`too similar to existing script (${tooSimilar.companyId}: "${tooSimilar.hook.slice(0, 50)}")`);
+      }
+      // Hook-line dedup: bodies can differ enough to pass overall similarity
+      // while three scripts reuse the identical opener (the scroll-stopper is
+      // the hook, so a repeated hook is the worst kind of duplicate).
+      const candidateHook = hookWordSet(candidate.script.split("\n")[0] ?? "");
+      const hookClash = [...ledger.map((e) => e.hook), ...accepted.map((s) => s.script.split("\n")[0] ?? "")]
+        .find((hook) => hookSimilarity(candidateHook, hookWordSet(hook)) > 0.5);
+      if (hookClash) {
+        issues.push(`hook too close to an existing hook ("${hookClash.slice(0, 50)}")`);
       }
       if (issues.length > 0) {
         rejected.push({ angle: candidate.angle, reasons: issues });

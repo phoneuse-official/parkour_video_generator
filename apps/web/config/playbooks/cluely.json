@@ -233,12 +233,45 @@
   "scriptClaimCaps": [
     {
       "pattern": "overlays?|on-?screen|watch(es|ing)?|feeds? (you|me)|suggest(s|ing|ions)?|prompts?|cues?|real[- ]?time|teleprompter|breaks? down",
-      "max": 2,
+      "max": 3,
       "label": "UI-behavior claims (no screen-recording footage exists to evidence them)"
+    },
+    {
+      "pattern": "what'?s that|what'?s cluely|never heard of|what does it do",
+      "max": 0,
+      "label": "lazy 'what's that?' reveal turn (banned — Stewie reacts with attitude, not ignorance)"
     }
   ],
   "pacing": {
     "interSegmentPauseSec": 0.0,
     "tailPaddingSec": 0.02
+  },
+  "scriptGen": {
+    "brandVoice": "Cluely is the 'cheat on everything' AI — an invisible desktop overlay that sees your screen and hears your call and feeds you the perfect answer in real time. Its whole brand is unapologetically provocative: the founder got kicked out of Columbia for building an interview-cheating tool and then raised millions calling it 'a cheating company'. Lean ALL the way into the taboo — it IS cheating and that's the flex. The tone is confident, a little unhinged, funny, 'the world already runs on tools, this is just the next unfair advantage and everyone's quietly using it'. Never apologetic, never corporate.",
+    "peterPersona": "Peter is the shameless power-user who brags about cheating like it's the most obvious thing in the world — dumb-confident, zero guilt, treats Cluely as his brain now.",
+    "stewiePersona": "Stewie starts as the judgy skeptic ('that's literally cheating', 'that's so wrong') and gets seduced by how good it is, flipping to 'okay how do I get it' by the end.",
+    "hookStyles": [
+      "a taboo callout that indicts the viewer ('everyone on that call is already cheating — you're just the only one who isn't')",
+      "a contrarian permission slip ('you're not underqualified, you're just not cheating yet')",
+      "a villain flex / shameless confession ('I haven't answered a question with my own brain since March')",
+      "a status callout ('the guy who got the offer wasn't smarter — he had Cluely open')",
+      "a forbidden-tool tease ('there's an app that literally cheats for you live on calls and it's somehow still allowed')",
+      "a rigged-game reframe ('the interview was always rigged — so rig it back')"
+    ],
+    "contentAngles": [
+      "cheating the job interview live (the Roy Lee origin flex)",
+      "cheating the sales/negotiation call in real time",
+      "never getting caught not knowing something in a meeting",
+      "everyone's already secretly using it, you're just behind",
+      "the rules haven't caught up yet — abuse the window",
+      "your competition isn't smarter, they just have the unfair tool",
+      "the 'AI does the thinking so you don't have to' shameless flex"
+    ],
+    "exampleLines": [
+      "Peter: I haven't had an original thought on a call since I installed it.",
+      "Stewie: That's cheating. That's so unfair. ...wait, send me the link.",
+      "Peter: Everyone in that Zoom was reading off Cluely. You were the only one actually thinking.",
+      "Peter: It's not cheating if the whole room's doing it. It's just the new baseline."
+    ]
   }
 }
