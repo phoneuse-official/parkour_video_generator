@@ -64,6 +64,7 @@ from .hard_ads import (
     row_has_preappended_hard_ad_source,
     should_preappend_hard_ad_to_source,
 )
+from .green_screen_qa import detect_green_contamination, repair_spans as green_repair_spans
 from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
@@ -2299,13 +2300,23 @@ def run_proven_extract(
         (float(span[0]), float(span[1]))
         for span in (residue_payload.get("repair_spans") or [])
     ]
+    # Green-screen contamination gate (operator request): scan the case video
+    # against its plan for non-green content where green is expected (leaks),
+    # source-caption carriage in kept rects, and giant keeps. Enforced spans
+    # ride the same repair pipe as the residue detector — compose re-reads the
+    # repaired plan, so plan-level greening fixes the final output even though
+    # the case mp4 artifact itself is not re-rendered.
+    green_report = detect_green_contamination(case_video, case_plan)
+    print(f"[proven-extract] {green_report.note}", flush=True)
+    report_payload["green_screen_qa"] = green_report.payload()
+    green_spans = green_repair_spans(green_report)
     audit_repaired = apply_dense_audit_repairs_to_plan(
         case_plan,
         Path(str(report_payload.get("run_dir") or report_path.parent)),
-        extra_spans=residue_spans,
+        extra_spans=residue_spans + green_spans,
     )
     if audit_repaired:
-        print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue detector)", flush=True)
+        print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue + green-qa)", flush=True)
     if "warning" in residue_note:
         print(f"[proven-extract] {residue_note}", flush=True)
     final_clamp_count, final_clamp_note, final_clamp_payload = apply_final_negative_profile_clamp_to_plan(
@@ -3077,17 +3088,24 @@ def _background_seed(*parts: object) -> int:
     return int.from_bytes(hashlib.sha256(seed_material).digest()[:8], "big") & 0x7FFFFFFF
 
 
-# Series whose clips show a THIRD-PERSON HUMAN character (Steep snowboarding /
-# skiing / biking). Mid-wipeout with motion blur the person reads exactly like
-# a keying-residue ghost behind the panel (operator complaint, root-caused to
-# background-205-011). First-person parkour (Minecraft) and vehicle footage
-# (GTA/Forza) are fine. Keep in sync with apps/web BLOCKED_BACKGROUND_SERIES.
-BACKGROUND_HUMAN_SERIES = ("205", "206", "207")
+# Series whose clips show a THIRD-PERSON HUMAN/humanoid character. Mid-motion
+# with blur the figure reads exactly like a keying-residue ghost behind the
+# panel (operator complaints: Steep snowboarder root-caused to
+# background-205-011; Fortnite skin root-caused to
+# FORTNITE_PARKOUR_vertical_bg_part_052 in job_2eb4495f). First-person
+# parkour (MINECRAFT_*) and vehicle footage (GTA_*, 208/209/211/213) are
+# fine; ROBLOX_/SUBWAY_ cartoon avatars are operator-endorsed formats and
+# stay. Keep in sync with apps/web BLOCKED_BACKGROUND_SERIES.
+BACKGROUND_HUMAN_SERIES = ("205", "206", "207", "215", "219")
+BACKGROUND_HUMAN_NAME_PREFIXES = ("FORTNITE_", "STEEP_")
 
 
 def _background_has_third_person_human(background: dict[str, Any]) -> bool:
     identity = _background_identity(background)
-    return any(f"background-{prefix}-" in identity for prefix in BACKGROUND_HUMAN_SERIES)
+    if any(f"background-{prefix}-" in identity for prefix in BACKGROUND_HUMAN_SERIES):
+        return True
+    name = identity.rsplit("/", 1)[-1]
+    return name.startswith(BACKGROUND_HUMAN_NAME_PREFIXES)
 
 
 def _ordered_background_candidates(seed_key: str) -> list[dict[str, Any]]:

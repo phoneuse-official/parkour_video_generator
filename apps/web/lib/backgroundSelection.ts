@@ -23,16 +23,22 @@ const BLOCKED_LOCAL_BACKGROUND_IDS = new Set([
   "background-210-006",
 ]);
 
-/** Series whose clips show a THIRD-PERSON HUMAN character (Steep snowboarding
- * / skiing / biking): the person — especially mid-wipeout with motion blur —
- * reads exactly like a keying-residue ghost behind the panel (operator
- * complaint, root-caused to background-205-011). First-person parkour
- * (Minecraft) and vehicle footage (GTA/Forza) are fine. Keep this in sync
- * with the remix worker's BACKGROUND_HUMAN_SERIES. */
-const BLOCKED_BACKGROUND_SERIES = ["205", "206", "207"];
+/** Series whose clips show a THIRD-PERSON HUMAN/humanoid character: the
+ * figure — especially mid-motion with blur — reads exactly like a
+ * keying-residue ghost behind the panel (operator complaints: Steep
+ * snowboarder in background-205-011; Fortnite skin in
+ * FORTNITE_PARKOUR_vertical_bg_part_052). First-person parkour (MINECRAFT_*)
+ * and vehicle footage (GTA_*) are fine; ROBLOX_/SUBWAY_ cartoon avatars are
+ * operator-endorsed formats and stay. Keep in sync with the remix worker's
+ * BACKGROUND_HUMAN_SERIES / BACKGROUND_HUMAN_NAME_PREFIXES. */
+const BLOCKED_BACKGROUND_SERIES = ["205", "206", "207", "215", "219"];
+const BLOCKED_BACKGROUND_NAME_PREFIXES = ["FORTNITE_", "STEEP_"];
 
 function hasThirdPersonHuman(backgroundId: string): boolean {
-  return BLOCKED_BACKGROUND_SERIES.some((prefix) => backgroundId.startsWith(`background-${prefix}-`));
+  return (
+    BLOCKED_BACKGROUND_SERIES.some((prefix) => backgroundId.startsWith(`background-${prefix}-`)) ||
+    BLOCKED_BACKGROUND_NAME_PREFIXES.some((prefix) => backgroundId.startsWith(prefix))
+  );
 }
 const LOCAL_BACKGROUND_DIR =
   process.env.PARKOUR_BACKGROUNDS_DIR?.trim() ||
