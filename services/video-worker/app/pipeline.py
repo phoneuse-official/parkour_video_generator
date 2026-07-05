@@ -2309,6 +2309,12 @@ def run_proven_extract(
     green_report = detect_green_contamination(case_video, case_plan)
     print(f"[proven-extract] {green_report.note}", flush=True)
     report_payload["green_screen_qa"] = green_report.payload()
+    # Persist immediately — the only other write-back sits in the
+    # forced-delivery branch, so passing runs would drop the payload.
+    try:
+        report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
     green_spans = green_repair_spans(green_report)
     audit_repaired = apply_dense_audit_repairs_to_plan(
         case_plan,
