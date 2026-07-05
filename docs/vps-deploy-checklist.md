@@ -69,12 +69,30 @@ pnpm render:cli-batch --company=<id> --xlsx=<scripts.xlsx> \
 Per item: generate → render → mux → composition.json → enforce gate
 (confirmed-fail veto) → deliver; batch-report JSON at the end.
 
-## Vercel split (later phase)
+## Vercel split (LIVE — reverse-proxy seam)
 
-UI on Vercel talks to the VPS via the worker's existing token-authed
-remote-job API (`/api/worker/claim|heartbeat|upload|complete`,
-`CODEX_REMOTE_WORKER_TOKEN`) — the multi-machine seam already exists.
-Assets move to Supabase (operator decision); worker SQLite → Postgres.
+Implemented as a synchronous reverse proxy, NOT the older claim/heartbeat
+remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
+
+- Proxied routes: `/api/render`, `/api/render/file`,
+  `/api/production/daily100`, `/api/production/workers`,
+  `/api/discovery/auto-produce`, and `/api/worker/[...path]` (remix worker).
+- Proxy: `apps/web/lib/productionWorkerProxy.ts`; every hop carries
+  `X-ParkourForge-Worker-Proxy-Token`.
+- Env on VERCEL: `PRODUCTION_WORKER_BASE_URL=https://<vps>` +
+  `WORKER_PROXY_TOKEN=<secret>`; Node 22.5+ (node:sqlite),
+  Root Directory `apps/web`, build runs
+  `pnpm build && node scripts/prepare-vercel-next-output.mjs` (vercel.json).
+- Env on the VPS web service: `WORKER_PROXY_TOKEN` set (same secret; without
+  it the heavy routes accept unauthenticated non-loopback calls),
+  `PRODUCTION_WORKER_BASE_URL` UNSET (it must execute locally, not
+  self-proxy). The VPS's Node production workers DO set
+  `PRODUCTION_WORKER_BASE_URL=http://127.0.0.1:3000` scoped per-process
+  (scripts/dev.mjs already does this).
+- The python remix worker keeps its own separate scheme
+  (`CODEX_REMOTE_WORKER_TOKEN` / `X-Worker-Token`) — do not mix the two.
+- Deploys so far were `vercel` CLI uploads of the working tree; keep git as
+  the source of truth (commit + push before every deploy).
 
 ## Verification on first boot
 
