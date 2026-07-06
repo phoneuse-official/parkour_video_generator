@@ -530,6 +530,13 @@ function absoluteSegmentStarts(segments: FrameSegment[]): Map<number, number> {
   return starts;
 }
 
+/** Script dialogue quotes leak into caption words ("'WHAT" on screen) —
+ * strip quote punctuation from word EDGES only, so AREN'T/IT'S survive. */
+function cleanCaptionWord(text: string): string {
+  const cleaned = text.replace(/^["'‘’“”‛`]+/, "").replace(/["'‘’“”‛`]+$/, "");
+  return cleaned || text;
+}
+
 function keywordCaptionGroupsForBeat(
   beat: BeatTimelineBeat,
   localStartFrame: number,
@@ -544,14 +551,14 @@ function keywordCaptionGroupsForBeat(
     const groups: FrameCaptionGroup[] = [];
     for (let index = 0; index < timedWords.length; index += 3) {
       const chunk = timedWords.slice(index, index + 3);
-      const text = chunk.map((word) => word.text.toUpperCase()).join(" ");
+      const text = chunk.map((word) => cleanCaptionWord(word.text).toUpperCase()).join(" ");
       const highlighted = /\d|DAPITAL|ALPHA|LAST|FIRST|GUARANTEED|EXIT|SIGNALS|KOREAN|CHINESE|VIETNAMESE|TELEGRAM|HOURS/i.test(text);
       groups.push({
         text,
         startFrame: chunk[0].startFrame,
         endFrame: Math.max(chunk[0].startFrame + 10, chunk[chunk.length - 1].endFrame),
         words: chunk.map((word) => ({
-          text: word.text.toUpperCase(),
+          text: cleanCaptionWord(word.text).toUpperCase(),
           startFrame: word.startFrame,
           endFrame: word.endFrame,
           highlighted: highlighted || /\d|dapital|alpha|last|first|guaranteed|exit|signals|korean|chinese|vietnamese|telegram|hours/i.test(word.text),
