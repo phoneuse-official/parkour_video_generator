@@ -732,6 +732,73 @@ def resolve_override(
     return matched
 
 
+def _region_rect_px(region: dict[str, object], fw: int, fh: int) -> tuple[int, int, int, int] | None:
+    try:
+        shape = str(region.get("shape") or "rect").lower()
+        if shape == "circle" and all(key in region for key in ("cx", "cy", "r")):
+            cx, cy, r = float(region["cx"]), float(region["cy"]), max(0.0, float(region["r"]))
+            x, y, w, h = cx - r, cy - r, 2.0 * r, 2.0 * r
+        else:
+            x, y = float(region.get("x", 0.0)), float(region.get("y", 0.0))
+            w, h = float(region.get("w", 0.0)), float(region.get("h", 0.0))
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    px = max(0, min(fw - 1, int(round(x * fw))))
+    py = max(0, min(fh - 1, int(round(y * fh))))
+    pw = min(fw - px, max(1, int(round(w * fw))))
+    ph = min(fh - py, max(1, int(round(h * fh))))
+    if pw < 2 or ph < 2:
+        return None
+    return px, py, pw, ph
+
+
+def plan_multi_region_rects(
+    rows: list[dict[str, object]],
+    t: float,
+    fw: int,
+    fh: int,
+) -> list[tuple[int, int, int, int]] | None:
+    """Per-region paste rects for plan rows with MULTIPLE keep regions.
+
+    The paste path historically used one bbox per row — the UNION box of all
+    regions — so two distant keeps (panel top + icon bottom-left) dragged in
+    everything between them: the source's own captions, characters, and
+    background (operator-reported leak class, recurrence #5, 2026-07-06).
+    Returns None for single-region rows (union == region there; keep the
+    battle-tested bbox path). For times between two keyframes, the union of
+    both rows' region lists over-approximates resolve_action's lerp without
+    lerping region pairs."""
+    if not rows:
+        return None
+    governing: list[dict[str, object]]
+    if len(rows) == 1 or t <= float(rows[0]["time_sec"]):
+        governing = [rows[0]]
+    elif t >= float(rows[-1]["time_sec"]):
+        governing = [rows[-1]]
+    else:
+        governing = []
+        for idx in range(len(rows) - 1):
+            left, right = rows[idx], rows[idx + 1]
+            if float(left["time_sec"]) <= t <= float(right["time_sec"]):
+                governing = [left, right]
+                break
+    keep_rows = [row for row in governing if is_keep_action(str(row.get("action") or ""))]
+    if not keep_rows:
+        return None
+    if all(len(row.get("regions_norm") or []) <= 1 for row in keep_rows):
+        return None
+    rects: list[tuple[int, int, int, int]] = []
+    for row in keep_rows:
+        for region in row.get("regions_norm") or []:
+            if isinstance(region, dict):
+                rect = _region_rect_px(region, fw, fh)
+                if rect is not None:
+                    rects.append(rect)
+    return rects or None
+
+
 def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[str, float] | None]:
     if not rows:
         return "full_green", None
@@ -2261,7 +2328,23 @@ def composite_from_plan(
 
     if accepted_rect is not None:
         x, y, w, h = accepted_rect
-        out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
+        # Multi-region rows paste each planned region individually (clipped to
+        # the accepted union rect) — the union-box paste carried the source's
+        # captions/characters/background between distant keeps.
+        multi_rects = None if override is not None else plan_multi_region_rects(rows, t, frame_width, frame_height)
+        if multi_rects:
+            pasted_any = False
+            for rx, ry, rw, rh in multi_rects:
+                ix, iy = max(x, rx), max(y, ry)
+                ix1, iy1 = min(x + w, rx + rw), min(y + h, ry + rh)
+                if ix1 - ix >= 4 and iy1 - iy >= 4:
+                    out = paste_source_region(out, original_frame, background, ix, iy, ix1 - ix, iy1 - iy, variation)
+                    pasted_any = True
+            if not pasted_any:
+                out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
+            _debug_increment(debug_stats, "multi_region_paste_frames")
+        else:
+            out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
         accepted = True
         if hold_state is not None:
             hold_state["rect"] = accepted_rect

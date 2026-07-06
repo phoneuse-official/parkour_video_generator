@@ -64,7 +64,11 @@ from .hard_ads import (
     row_has_preappended_hard_ad_source,
     should_preappend_hard_ad_to_source,
 )
-from .green_screen_qa import detect_green_contamination, repair_spans as green_repair_spans
+from .green_screen_qa import (
+    detect_green_contamination,
+    rect_removals as green_rect_removals,
+    repair_spans as green_repair_spans,
+)
 from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
@@ -1929,6 +1933,81 @@ def detect_background_residue_in_composite(
     return True, f"residue check ok (0/{len(samples)} flagged)", payload
 
 
+def apply_green_qa_rect_removals_to_plan(case_plan: Path, removals: list[dict[str, Any]]) -> int:
+    """Surgically remove flagged keep regions from the compose plan.
+
+    Two green-QA classes need RECT-level (not span-level) enforcement because
+    a legitimate panel usually shares their time window:
+    - caption keeps: {"rect": {...}} — remove regions matching the rect
+      (IoU >= 0.4) in rows inside the window; other regions survive.
+    - giant-motion keeps: {"rect": None} — remove ALL regions in the window
+      (the fullscreen gameplay rect IS the row's content).
+    A row left with no regions becomes full_green.
+    """
+    if not removals:
+        return 0
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    rows = plan.get("frames") or []
+
+    def _bbox(region: dict[str, Any]) -> tuple[float, float, float, float] | None:
+        try:
+            if str(region.get("shape") or "rect").lower() == "circle" and {"cx", "cy", "r"} <= set(region):
+                cx, cy, r = float(region["cx"]), float(region["cy"]), max(0.0, float(region["r"]))
+                return (cx - r, cy - r, r * 2.0, r * 2.0)
+            return (
+                float(region.get("x", 0)), float(region.get("y", 0)),
+                float(region.get("w", 0)), float(region.get("h", 0)),
+            )
+        except (TypeError, ValueError):
+            return None
+
+    def _iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+        iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+        inter = ix * iy
+        union = a[2] * a[3] + b[2] * b[3] - inter
+        return inter / union if union > 0 else 0.0
+
+    changed = 0
+    for row in rows:
+        if str(row.get("action") or "") != "keep_regions":
+            continue
+        try:
+            t = float(row.get("time_sec", row.get("start_sec", 0.0)))
+        except (TypeError, ValueError):
+            continue
+        regions = row.get("regions_norm") or []
+        if not regions:
+            continue
+        surviving = regions
+        for removal in removals:
+            if not (float(removal["start"]) - 0.25 <= t <= float(removal["end"]) + 0.25):
+                continue
+            target = removal.get("rect")
+            if target is None:
+                surviving = []
+                break
+            target_rect = (
+                float(target["x"]), float(target["y"]),
+                float(target["w"]), float(target["h"]),
+            )
+            surviving = [
+                region for region in surviving
+                if (_bbox(region) is None or _iou(_bbox(region), target_rect) < 0.4)
+            ]
+        if len(surviving) != len(regions):
+            changed += 1
+            row["regions_norm"] = surviving
+            if not surviving:
+                row["action"] = "full_green"
+    if changed:
+        case_plan.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+    return changed
+
+
 def apply_dense_audit_repairs_to_plan(
     case_plan: Path,
     run_dir: Path,
@@ -2316,6 +2395,11 @@ def run_proven_extract(
     except Exception:
         pass
     green_spans = green_repair_spans(green_report)
+    # Rect-level surgery first (caption keeps / moving giant keeps) — the
+    # span pipe below would green legitimate panels sharing those windows.
+    rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_rect_removals(green_report))
+    if rect_removed:
+        print(f"[proven-extract] removed {rect_removed} caption/giant-motion keep row(s) from plan (green-qa)", flush=True)
     audit_repaired = apply_dense_audit_repairs_to_plan(
         case_plan,
         Path(str(report_payload.get("run_dir") or report_path.parent)),

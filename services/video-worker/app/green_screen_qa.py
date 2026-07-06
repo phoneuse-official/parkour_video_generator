@@ -13,10 +13,20 @@ Operator-reported failure classes this detects deterministically:
    Catches the "source's own subtitles ride into the panel" nesting failure.
 3. GIANT KEEP (advisory) — sustained keep coverage over most of the frame,
    i.e. "the whole source background became a panel".
+4. CAPTION KEEP (rect removal) — a SMALL, SHORT-LIVED keep rect whose content
+   is text-like: the planner kept the source's floating word-captions
+   ("START", "WINGET.") as if they were panels. Mid-frame, so the band check
+   never sees them (operator screenshots 2026-07-06). Long-lived small keeps
+   (icons, brand pills) are exempt via the lifetime filter.
+5. GIANT MOTION (rect removal) — a giant keep whose content MOVES between
+   samples: full-bleed source gameplay carried as a panel. Static fullscreen
+   slides stay legitimate.
 
 Detection runs on the case video against its plan; enforcement happens at the
-plan level (spans are fed to the existing dense-audit repair applier, which
-greens them out / clips rects, and compose re-reads the repaired plan).
+plan level. Classes 1-2 feed the dense-audit span repairer (time windows →
+full_green). Classes 4-5 are surgical RECT removals (the span pipe would
+green legitimate panels sharing the window) — see
+apply_green_qa_rect_removals_to_plan in pipeline.py.
 
 CLI (scanner):
     python -m app.green_screen_qa <case_video> <plan.json> [--samples 80]
@@ -57,6 +67,24 @@ SUBTITLE_TEXT_DENSITY = 0.045
 GIANT_KEEP_AREA = 0.62
 GIANT_MIN_CONSECUTIVE = 3
 
+# Caption keeps: floating word-caption rects the planner mistook for panels.
+CAPTION_KEEP_MAX_AREA = 0.10
+# Word captions turn over every 1-3s; panels get >=3.5s comfort holds, and
+# persistent icon/logo keeps (cluely toolbar circles) live for whole sections.
+CAPTION_KEEP_MAX_LIFETIME_SEC = 3.6
+# Edge (stroke) density inside the rect — text is edge-dense.
+CAPTION_EDGE_DENSITY_MIN = 0.06
+# Bright-glyph (or gold-glyph) pixel share inside the rect.
+CAPTION_BRIGHT_RATIO_MIN = 0.015
+# Rect tracks match across plan rows at this IoU.
+CAPTION_TRACK_IOU = 0.4
+
+# Giant keeps whose content moves = source gameplay riding as a panel.
+# Mean |gray diff| (0-255) between consecutive giant samples; static slides
+# measure ~0-3 even with codec noise, gameplay measures 20+ at ~1s spacing.
+GIANT_MOTION_MEAN = 9.0
+GIANT_MOTION_MIN_CONSECUTIVE = 2
+
 
 @dataclass
 class GreenQaReport:
@@ -65,6 +93,8 @@ class GreenQaReport:
     leak_spans: list[dict[str, float]] = field(default_factory=list)
     subtitle_spans: list[dict[str, Any]] = field(default_factory=list)
     giant_keep_spans: list[dict[str, float]] = field(default_factory=list)
+    caption_keep_rects: list[dict[str, Any]] = field(default_factory=list)
+    giant_motion_spans: list[dict[str, float]] = field(default_factory=list)
     samples: list[dict[str, Any]] = field(default_factory=list)
 
     def payload(self) -> dict[str, Any]:
@@ -74,6 +104,8 @@ class GreenQaReport:
             "leak_spans": self.leak_spans,
             "subtitle_spans": self.subtitle_spans,
             "giant_keep_spans": self.giant_keep_spans,
+            "caption_keep_rects": self.caption_keep_rects,
+            "giant_motion_spans": self.giant_motion_spans,
             "sample_count": len(self.samples),
         }
 
@@ -202,6 +234,79 @@ def _caption_like_density(frame: np.ndarray, rect: tuple[float, float, float, fl
     return float(cleaned.mean())
 
 
+def _rect_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ax0, ay0, ax1, ay1 = a[0], a[1], a[0] + a[2], a[1] + a[3]
+    bx0, by0, bx1, by1 = b[0], b[1], b[0] + b[2], b[1] + b[3]
+    ix = max(0.0, min(ax1, bx1) - max(ax0, bx0))
+    iy = max(0.0, min(ay1, by1) - max(ay0, by0))
+    inter = ix * iy
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _small_rect_tracks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Track small keep rects across plan rows (IoU-matched) and report each
+    track's lifetime. Circle regions are exempt — they are icon keeps."""
+    tracks: list[dict[str, Any]] = []
+    active: list[dict[str, Any]] = []
+    for row in rows:
+        if str(row.get("action") or "") != "keep_regions":
+            continue
+        t = _row_time(row)
+        rects = []
+        for region in row.get("regions_norm") or []:
+            if str(region.get("shape") or "rect").lower() == "circle":
+                continue
+            try:
+                rect = (float(region.get("x", 0)), float(region.get("y", 0)),
+                        float(region.get("w", 0)), float(region.get("h", 0)))
+            except (TypeError, ValueError):
+                continue
+            if 0 < rect[2] * rect[3] <= CAPTION_KEEP_MAX_AREA:
+                rects.append(rect)
+        still_active: list[dict[str, Any]] = []
+        for track in active:
+            # A track survives if this row still has a matching rect OR the
+            # row simply has no small rects yet stays within a short gap.
+            matched = None
+            for rect in rects:
+                if _rect_iou(track["rect"], rect) >= CAPTION_TRACK_IOU:
+                    matched = rect
+                    break
+            if matched is not None:
+                track["last_t"] = t
+                track["rect"] = matched
+                rects.remove(matched)
+                still_active.append(track)
+            elif t - track["last_t"] <= SHORT_GAP_SMOOTHED_SEC:
+                still_active.append(track)
+            else:
+                tracks.append(track)
+        active = still_active
+        for rect in rects:
+            active.append({"rect": rect, "first_t": t, "last_t": t})
+    tracks.extend(active)
+    return tracks
+
+
+def _rect_textiness(frame: np.ndarray, rect: tuple[float, float, float, float]) -> tuple[float, float]:
+    """(edge_density, bright_ratio) inside the rect — word captions are
+    edge-dense bright glyphs; photographic panel content is neither."""
+    height, width = frame.shape[:2]
+    x0 = max(0, int(rect[0] * width))
+    y0 = max(0, int(rect[1] * height))
+    x1 = min(width, int((rect[0] + rect[2]) * width))
+    y1 = min(height, int((rect[1] + rect[3]) * height))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return 0.0, 0.0
+    patch = frame[y0:y1, x0:x1]
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 80, 180)
+    edge_density = float((edges > 0).mean())
+    bright = float((gray > 205).mean())
+    return edge_density, bright
+
+
 def _spans_from_flags(times: list[float], flags: list[bool], min_consecutive: int, pad: float) -> list[tuple[float, float]]:
     spans: list[tuple[float, float]] = []
     run_start: float | None = None
@@ -248,8 +353,17 @@ def detect_green_contamination(
     step = duration / sample_count
     times = [round(step * i + step / 2.0, 3) for i in range(sample_count)]
 
+    # Caption-keep candidates from the plan alone: small rects with short
+    # lifetimes. Textiness is verified on the sampled frames below.
+    caption_candidates = [
+        {**track, "edge": 0.0, "bright": 0.0, "checked": 0}
+        for track in _small_rect_tracks(rows)
+        if track["last_t"] - track["first_t"] <= CAPTION_KEEP_MAX_LIFETIME_SEC
+    ]
+
     leak_flags: list[bool] = []
     giant_flags: list[bool] = []
+    giant_thumbs: list[np.ndarray | None] = []
     subtitle_hits: list[dict[str, Any]] = []
     sample_log: list[dict[str, Any]] = []
 
@@ -259,6 +373,7 @@ def detect_green_contamination(
         if not ok or frame is None:
             leak_flags.append(False)
             giant_flags.append(False)
+            giant_thumbs.append(None)
             continue
         row = None
         for candidate in rows:
@@ -277,6 +392,13 @@ def detect_green_contamination(
         giant = keep_area > GIANT_KEEP_AREA
         leak_flags.append(leak)
         giant_flags.append(giant)
+        # Motion evidence for giant keeps: static fullscreen slides are legal,
+        # moving fullscreen content is source gameplay riding as a panel.
+        giant_thumbs.append(
+            cv2.cvtColor(cv2.resize(frame, (96, 54)), cv2.COLOR_BGR2GRAY).astype(np.int16)
+            if giant
+            else None
+        )
         entry: dict[str, Any] = {
             "t": t,
             "leak_ratio": round(leak_ratio, 4),
@@ -297,8 +419,39 @@ def detect_green_contamination(
                 })
                 entry["subtitle_density"] = round(density, 4)
                 break
+        # Verify caption-keep candidates whose window covers this sample.
+        for candidate in caption_candidates:
+            if candidate["first_t"] - step <= t <= candidate["last_t"] + step:
+                edge, bright = _rect_textiness(frame, candidate["rect"])
+                candidate["edge"] = max(candidate["edge"], edge)
+                candidate["bright"] = max(candidate["bright"], bright)
+                candidate["checked"] += 1
         sample_log.append(entry)
     cap.release()
+
+    caption_keep_rects = [
+        {
+            "start": round(max(0.0, c["first_t"] - 0.2), 3),
+            "end": round(c["last_t"] + 0.2, 3),
+            "rect": {"x": c["rect"][0], "y": c["rect"][1], "w": c["rect"][2], "h": c["rect"][3]},
+            "edge_density": round(c["edge"], 4),
+            "bright_ratio": round(c["bright"], 4),
+        }
+        for c in caption_candidates
+        if c["checked"] > 0
+        and c["edge"] >= CAPTION_EDGE_DENSITY_MIN
+        and c["bright"] >= CAPTION_BRIGHT_RATIO_MIN
+    ]
+
+    # Giant keeps with inter-sample motion = fullscreen source gameplay.
+    motion_flags = [False] * len(times)
+    for i in range(1, len(times)):
+        prev_thumb, this_thumb = giant_thumbs[i - 1], giant_thumbs[i]
+        if prev_thumb is None or this_thumb is None:
+            continue
+        if float(np.abs(this_thumb - prev_thumb).mean()) > GIANT_MOTION_MEAN:
+            motion_flags[i - 1] = True
+            motion_flags[i] = True
 
     pad = step / 2.0
     leak_spans = [
@@ -308,6 +461,10 @@ def detect_green_contamination(
     giant_spans = [
         {"start": s, "end": e}
         for s, e in _spans_from_flags(times, giant_flags, GIANT_MIN_CONSECUTIVE, pad)
+    ]
+    giant_motion_spans = [
+        {"start": s, "end": e}
+        for s, e in _spans_from_flags(times, motion_flags, GIANT_MOTION_MIN_CONSECUTIVE, pad)
     ]
     # Subtitle spans: cluster hits within one sample step of each other.
     subtitle_spans: list[dict[str, Any]] = []
@@ -323,12 +480,16 @@ def detect_green_contamination(
             })
     subtitle_spans = [s for s in subtitle_spans if s["hits"] >= 2]
 
-    contaminated = bool(leak_spans or subtitle_spans)
+    contaminated = bool(leak_spans or subtitle_spans or caption_keep_rects or giant_motion_spans)
     parts = []
     if leak_spans:
         parts.append(f"{len(leak_spans)} leak span(s)")
     if subtitle_spans:
         parts.append(f"{len(subtitle_spans)} subtitle-band span(s)")
+    if caption_keep_rects:
+        parts.append(f"{len(caption_keep_rects)} caption-keep rect(s)")
+    if giant_motion_spans:
+        parts.append(f"{len(giant_motion_spans)} giant-motion span(s)")
     if giant_spans:
         parts.append(f"{len(giant_spans)} giant-keep span(s) [advisory]")
     note = "green-qa: " + (", ".join(parts) if parts else f"clean ({sample_count} samples)")
@@ -338,6 +499,8 @@ def detect_green_contamination(
         leak_spans=leak_spans,
         subtitle_spans=subtitle_spans,
         giant_keep_spans=giant_spans,
+        caption_keep_rects=caption_keep_rects,
+        giant_motion_spans=giant_motion_spans,
         samples=sample_log,
     )
 
@@ -347,6 +510,21 @@ def repair_spans(report: GreenQaReport) -> list[tuple[float, float]]:
     spans = [(s["start"], s["end"]) for s in report.leak_spans]
     spans += [(s["start"], s["end"]) for s in report.subtitle_spans]
     return spans
+
+
+def rect_removals(report: GreenQaReport) -> list[dict[str, Any]]:
+    """Surgical plan edits: caption-keep rects are removed individually;
+    giant-motion windows drop ALL their rects (the giant rect IS the row).
+    Consumed by apply_green_qa_rect_removals_to_plan in pipeline.py."""
+    removals: list[dict[str, Any]] = [
+        {"start": c["start"], "end": c["end"], "rect": c["rect"]}
+        for c in report.caption_keep_rects
+    ]
+    removals += [
+        {"start": s["start"], "end": s["end"], "rect": None}
+        for s in report.giant_motion_spans
+    ]
+    return removals
 
 
 def main(argv: list[str]) -> int:
