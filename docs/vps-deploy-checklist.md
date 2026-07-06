@@ -110,8 +110,11 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   `parkourforge-production-worker`, `parkourforge-cleanup.timer`.
 - nginx fronts :80 → 301 → :443 (Let's Encrypt cert for
   `5.161.227.73.sslip.io`, auto-renew via `certbot.timer`). Proxies
-  `/api/{render,render/file,production,worker}` + `/generated/` to
-  127.0.0.1:3000; `/healthz` returns ok.
+  `/api/{render,render/file,production,worker,clients}` + `/generated/` to
+  127.0.0.1:3000; `/healthz` returns ok. **Any NEW Vercel-proxied route
+  namespace must also be added as an nginx location — the default location
+  returns a 404 HTML page, which surfaces in the UI as "Unexpected token '<'
+  ... is not valid JSON" (2026-07-06, /api/clients).**
 - **ufw MUST allow 443/tcp** (`ufw allow 443/tcp`). Incident 2026-07-06: TLS
   was configured while ufw was inactive; a reboot re-armed ufw with the
   provision-time ruleset (22/80 only) and silently blackholed HTTPS — Vercel
