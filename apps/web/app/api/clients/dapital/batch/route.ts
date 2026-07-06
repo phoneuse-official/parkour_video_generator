@@ -6,11 +6,26 @@ import {
   readDapitalBatchRun,
   startDapitalBatchRun,
 } from "@/lib/dapitalClientBatch";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+/** Batch runs spawn the render CLI on the serving box — proxy to the VPS. */
+async function proxyIfRemote(request: NextRequest): Promise<Response | null> {
+  const proxied = await proxyToProductionWorker(request, "/api/clients/dapital/batch");
+  if (proxied) {
+    return proxied;
+  }
+  return requireWorkerProxyAuthForLocalFallback(request);
+}
+
 export async function GET(request: NextRequest) {
+  const remote = await proxyIfRemote(request);
+  if (remote) {
+    return remote;
+  }
   const runId = request.nextUrl.searchParams.get("runId");
   try {
     if (runId) {
@@ -30,6 +45,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const remote = await proxyIfRemote(request);
+  if (remote) {
+    return remote;
+  }
   try {
     const body = await request.json().catch(() => ({}));
     const params = normalizeDapitalBatchParams(body);

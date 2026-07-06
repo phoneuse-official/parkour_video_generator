@@ -7,6 +7,8 @@ import {
   readClientBatchRun,
   startClientBatchRun,
 } from "@/lib/dapitalClientBatch";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,7 +25,22 @@ async function resolveClientId(context: RouteContext) {
   return clientId;
 }
 
+/** Batch runs spawn the render CLI on the box that serves this route — on
+ * Vercel that box is a lambda with no repo/ffmpeg, so proxy to the VPS. */
+async function proxyIfRemote(request: NextRequest, context: RouteContext): Promise<Response | null> {
+  const { clientId } = await context.params;
+  const proxied = await proxyToProductionWorker(request, `/api/clients/${clientId}/batch`);
+  if (proxied) {
+    return proxied;
+  }
+  return requireWorkerProxyAuthForLocalFallback(request);
+}
+
 export async function GET(request: NextRequest, context: RouteContext) {
+  const remote = await proxyIfRemote(request, context);
+  if (remote) {
+    return remote;
+  }
   try {
     const clientId = await resolveClientId(context);
     const runId = request.nextUrl.searchParams.get("runId");
@@ -44,6 +61,10 @@ export async function GET(request: NextRequest, context: RouteContext) {
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
+  const remote = await proxyIfRemote(request, context);
+  if (remote) {
+    return remote;
+  }
   try {
     const clientId = await resolveClientId(context);
     const body = await request.json().catch(() => ({}));

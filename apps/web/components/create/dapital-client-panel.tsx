@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, CircleDollarSign, FolderOpen, Loader2, Play, RefreshCw, Sparkles, XCircle } from "lucide-react";
+import { CheckCircle2, CircleDollarSign, Clapperboard, Download, FolderOpen, Loader2, Play, RefreshCw, Sparkles, XCircle } from "lucide-react";
 
 type ExclusiveClientId = string;
 
@@ -33,12 +33,50 @@ type DapitalBatchRun = {
   }>;
 };
 
+type ClientRenderEntry = {
+  file: string;
+  url: string;
+  coverUrl: string | null;
+  label: string;
+  number: number | null;
+  sizeBytes: number;
+  modifiedAt: string;
+  durationSec: number | null;
+  gate: string | null;
+};
+
+type ClientBatchReport = {
+  file: string;
+  modifiedAt: string;
+  done: number;
+  failed: number;
+};
+
 const numberFormatter = new Intl.NumberFormat("en-US");
 
 function formatSize(sizeBytes?: number) {
   if (!sizeBytes) return "";
   const mb = sizeBytes / 1024 / 1024;
   return `${numberFormatter.format(Math.round(mb))} MB`;
+}
+
+function formatDuration(durationSec: number | null) {
+  if (!durationSec) return "";
+  const total = Math.round(durationSec);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function formatWhen(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function gateBadge(gate: string | null) {
+  if (gate === "pass") return { text: "PASS", className: "bg-emerald-500/15 text-emerald-400 border-emerald-500/40" };
+  if (gate === "repair") return { text: "REPAIR", className: "bg-amber-500/15 text-amber-400 border-amber-500/40" };
+  if (gate === "fail") return { text: "FAIL", className: "bg-red-500/15 text-red-400 border-red-500/40" };
+  return { text: "UNSCORED", className: "bg-muted text-muted-foreground border-border" };
 }
 
 function statusIcon(status: DapitalBatchRun["status"]) {
@@ -97,6 +135,32 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
+  const [renders, setRenders] = useState<ClientRenderEntry[]>([]);
+  const [reports, setReports] = useState<ClientBatchReport[]>([]);
+  const [rendersLoading, setRendersLoading] = useState(true);
+  const [rendersError, setRendersError] = useState("");
+  const [visibleRenderCount, setVisibleRenderCount] = useState(9);
+
+  const fetchRenders = useCallback(async () => {
+    setRendersError("");
+    try {
+      const response = await fetch(`/api/clients/${clientId}/renders`, { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error ?? "Failed to load renders.");
+      }
+      setRenders(payload.renders ?? []);
+      setReports(payload.reports ?? []);
+    } catch (fetchError) {
+      setRendersError(fetchError instanceof Error ? fetchError.message : "Failed to load renders.");
+    } finally {
+      setRendersLoading(false);
+    }
+  }, [clientId]);
+
+  useEffect(() => {
+    fetchRenders();
+  }, [fetchRenders]);
 
   const fetchOverview = useCallback(async () => {
     setError("");
@@ -234,7 +298,11 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         </div>
         <button
           type="button"
-          onClick={() => fetchOverview().catch((refreshError) => setError(refreshError instanceof Error ? refreshError.message : "Refresh failed."))}
+          onClick={() => {
+            fetchOverview().catch((refreshError) => setError(refreshError instanceof Error ? refreshError.message : "Refresh failed."));
+            setRendersLoading(true);
+            fetchRenders();
+          }}
           className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
         >
           <RefreshCw className="h-4 w-4" />
@@ -353,6 +421,95 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             ))}
           </div>
         </aside>
+      </div>
+
+      <div className="mt-5 rounded-lg border border-border bg-background p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <Clapperboard className="h-4 w-4 text-emerald-400" />
+            <h3 className="text-sm font-semibold">Finished videos</h3>
+            <span className="text-xs text-muted-foreground">
+              {rendersLoading ? "loading…" : `${renders.length} on the render server`}
+            </span>
+          </div>
+          {reports.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span className="font-semibold">Recent batches:</span>
+              {reports.slice(0, 4).map((report) => (
+                <span key={report.file} className="rounded-md border border-border px-2 py-0.5">
+                  {formatWhen(report.modifiedAt)} · {report.done} ok{report.failed > 0 ? ` / ${report.failed} failed` : ""}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {rendersError ? (
+          <p className="mt-3 text-sm text-red-400">{rendersError}</p>
+        ) : rendersLoading ? (
+          <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Scanning the render server…
+          </div>
+        ) : renders.length === 0 ? (
+          <p className="mt-4 text-sm text-muted-foreground">
+            No finished videos yet — start a batch above and they will appear here for preview and download.
+          </p>
+        ) : (
+          <>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {renders.slice(0, visibleRenderCount).map((render) => {
+                const badge = gateBadge(render.gate);
+                return (
+                  <div key={render.file} className="overflow-hidden rounded-lg border border-border bg-card">
+                    <video
+                      controls
+                      preload="metadata"
+                      playsInline
+                      poster={render.coverUrl ?? undefined}
+                      src={render.url}
+                      className="aspect-[9/16] max-h-[340px] w-full bg-black object-contain"
+                    />
+                    <div className="p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold">
+                          {render.number !== null ? `#${render.number} ` : ""}{render.label}
+                        </span>
+                        <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wide ${badge.className}`}>
+                          {badge.text}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>
+                          {[formatDuration(render.durationSec), formatSize(render.sizeBytes), formatWhen(render.modifiedAt)]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                        <a
+                          href={render.url}
+                          download
+                          className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 font-semibold hover:bg-muted"
+                        >
+                          <Download className="h-3 w-3" />
+                          Save
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {renders.length > visibleRenderCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleRenderCount((count) => count + 12)}
+                className="mt-4 w-full rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+              >
+                Show more ({renders.length - visibleRenderCount} hidden)
+              </button>
+            )}
+          </>
+        )}
       </div>
 
       <div className="mt-5 rounded-lg border border-border bg-background p-4">
