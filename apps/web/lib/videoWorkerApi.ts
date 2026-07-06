@@ -552,7 +552,9 @@ export const videoWorkerApi = {
       body: JSON.stringify({ segments }),
     }),
   fixUi: (jobId: string) =>
-    `${normalizeBaseUrl(DIRECT_VIDEO_WORKER_BASE)}/fix?job=${encodeURIComponent(jobId)}`,
+    // The fix editor is worker-served HTML — on deployed UIs link to the
+    // public render host (nginx /fix), never the baked localhost base.
+    `${PUBLIC_WORKER_ORIGIN || normalizeBaseUrl(DIRECT_VIDEO_WORKER_BASE)}/fix?job=${encodeURIComponent(jobId)}`,
   downloadJob: (jobId: string) =>
     buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
       download: true,

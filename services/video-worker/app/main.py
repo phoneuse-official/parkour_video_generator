@@ -41,6 +41,7 @@ from .config import (
     PROJECTX_ROOT,
     RUN_PROVEN_PIPELINE,
     RUNTIME_DIR,
+    SCRIPTS_DIR,
     STATIC_DIR,
     SUBTITLE_POSITIONS,
     SUBTITLE_TEMPLATES,
@@ -1808,7 +1809,7 @@ def scene_audio_preview(job_id: str, request: SceneAudioPreviewRequest) -> dict[
     completed = subprocess.run(
         [
             sys.executable,
-            str(PROJECTX_ROOT.parent / "codex-video" / "scripts" / "projectx_fish_preview_bridge.py"),
+            str(SCRIPTS_DIR / "projectx_fish_preview_bridge.py"),
             "--text",
             text,
             "--voice-id",

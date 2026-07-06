@@ -4,7 +4,9 @@ import { companyIdErrorMessage, getCompanyConfig } from "@/config/brand";
 import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/store";
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { registerRenderedKeyword } from "@/lib/keywordRegistry";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { isSafeVariantId } from "@/lib/variant";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import type { QueueStatus } from "@/lib/discovery/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
@@ -68,6 +70,14 @@ function isSopComplianceReport(value: unknown): boolean {
 }
 
 export async function PATCH(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: {
     candidateId?: unknown;
     companyId?: unknown;

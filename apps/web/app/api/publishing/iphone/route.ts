@@ -14,6 +14,8 @@ import {
   type PublishingPlatform,
   type PublishingStatus,
 } from "@/lib/iphonePublishing";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,6 +62,14 @@ function parsePositiveInt(value: unknown, fallback: number, max: number): number
 }
 
 export async function GET(req: NextRequest) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   const action = req.nextUrl.searchParams.get("action") ?? "tasks";
   const platformParam = req.nextUrl.searchParams.get("platform");
   const format = req.nextUrl.searchParams.get("format");
@@ -98,6 +108,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: {
     action?: unknown;
     companyId?: unknown;

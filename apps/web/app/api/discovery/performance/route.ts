@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { readPerformance, upsertPerformance } from "@/lib/discovery/store";
 import type { VideoPerformance } from "@/lib/discovery/types";
 import { isCompanyId } from "@/config/brand";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,11 +28,27 @@ function isPerformance(value: unknown): value is VideoPerformance {
   );
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   return NextResponse.json({ entries: await readPerformance() });
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: unknown;
   try {
     body = await req.json();

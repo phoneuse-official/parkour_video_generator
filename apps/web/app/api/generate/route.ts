@@ -44,6 +44,8 @@ import {
   pickCachedBackgroundFallback,
 } from "@/lib/backgroundCacheFallback";
 import { updateHistorySelection } from "@/lib/history";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { preflightStudioMedia } from "@/lib/studioMediaPreflight";
 import {
@@ -813,6 +815,14 @@ async function filterSelectedBrollMapForPreview(
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: {
     companyId?: unknown;
     script?: string;

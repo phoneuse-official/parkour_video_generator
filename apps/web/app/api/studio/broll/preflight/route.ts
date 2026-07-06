@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import {
   preflightStudioMedia,
   type StudioMediaPreflightItem,
 } from "@/lib/studioMediaPreflight";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +37,14 @@ function parseItems(value: unknown): StudioMediaPreflightItem[] {
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: { selectedBrolls?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;

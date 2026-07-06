@@ -9,13 +9,23 @@ import {
 } from "@/lib/discovery/store";
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { uploadRenderedVideoToDrive } from "@/lib/googleDrive";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { isSafeVariantId } from "@/lib/variant";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: {
     companyId?: unknown;
     variantId?: unknown;

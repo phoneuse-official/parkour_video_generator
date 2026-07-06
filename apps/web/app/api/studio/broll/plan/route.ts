@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { planStudioVisualSlotsDirected, searchStudioBrollCandidates } from "@/lib/studioBroll";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import type { StudioCandidateMode } from "@/components/studio/types";
 import { isScriptMode } from "@/lib/types";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +25,14 @@ function primarySearchMode(slot: StudioVisualSlot): StudioCandidateMode {
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: { script?: unknown; includeCandidates?: unknown; sourceUrl?: unknown; companyId?: unknown; scriptMode?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;

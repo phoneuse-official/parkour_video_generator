@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { searchStudioBrollCandidates } from "@/lib/studioBroll";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +12,14 @@ export const maxDuration = 120;
 const modes = new Set(["proof", "meme", "hook_graphic", "ai_image", "ai_video"]);
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: { mode?: unknown; query?: unknown; sourceUrl?: unknown; companyId?: unknown } = {};
   try {
     body = (await req.json()) as typeof body;

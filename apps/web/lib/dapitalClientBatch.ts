@@ -41,6 +41,15 @@ export type DapitalBatchRun = {
   }>;
 };
 
+// Machine-neutral fallbacks (2026-07-06 audit): the old Mac-path defaults
+// leaked onto the VPS — a phantom "/Volumes/Mac SSD/..." tree was silently
+// created on the Linux root disk and renders landed outside /data.
+const defaultRendersDir = () => {
+  const { GENERATED_RENDERS_DIR } = require("./generatedPaths") as typeof import("./generatedPaths");
+  return GENERATED_RENDERS_DIR;
+};
+const openingFrameAsset = (file: string) => path.join(process.cwd(), "public", "assets", "opening-frame", file);
+
 const CLIENT_DEFAULTS: Record<string, {
   xlsxPath: string;
   coverImagePath: string;
@@ -48,18 +57,17 @@ const CLIENT_DEFAULTS: Record<string, {
 }> = {
   dapital: {
     xlsxPath: process.env.DAPITAL_SCRIPT_XLSX ??
-      "/Users/abdullaababakre/Downloads/Dapital_60_Scripts_EN_PeterStewie_1.xlsx",
+      path.join(process.cwd(), ".local", "dapital-scripts-v2.json"),
     coverImagePath: process.env.DAPITAL_COVER_IMAGE ??
-      "/Users/abdullaababakre/Downloads/4ACCFA89-939E-4B7B-A1A2-7E86CE292BA9.PNG",
-    outputDir: process.env.DAPITAL_RENDER_DIR ??
-      "/Volumes/Mac SSD/minicraft_parkour/generated/InterviewPeterTool/renders",
+      openingFrameAsset("dapital-peter-stewie-bull.png"),
+    outputDir: process.env.DAPITAL_RENDER_DIR ?? defaultRendersDir(),
   },
   cluely: {
     xlsxPath: process.env.CLUELY_SCRIPT_XLSX ??
-      "/Users/abdullaababakre/Downloads/Cluely_60_Scripts_EN_PeterStewie.xlsx",
-    coverImagePath: process.env.CLUELY_COVER_IMAGE ?? "",
-    outputDir: process.env.CLUELY_RENDER_DIR ??
-      "/Volumes/Mac SSD/minicraft_parkour/generated/InterviewPeterTool/renders",
+      path.join(process.cwd(), ".local", "cluely-scripts-v2.json"),
+    coverImagePath: process.env.CLUELY_COVER_IMAGE ??
+      openingFrameAsset("cluely-peter-stewie-blue.png"),
+    outputDir: process.env.CLUELY_RENDER_DIR ?? defaultRendersDir(),
   },
 };
 
@@ -87,8 +95,7 @@ function envDefaultsFor(clientId: string): { xlsxPath: string; coverImagePath: s
   return {
     xlsxPath: process.env[`${prefix}_SCRIPT_XLSX`] ?? "",
     coverImagePath: process.env[`${prefix}_COVER_IMAGE`] ?? "",
-    outputDir: process.env[`${prefix}_RENDER_DIR`] ??
-      "/Volumes/Mac SSD/minicraft_parkour/generated/InterviewPeterTool/renders",
+    outputDir: process.env[`${prefix}_RENDER_DIR`] ?? defaultRendersDir(),
   };
 }
 

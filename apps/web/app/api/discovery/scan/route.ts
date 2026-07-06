@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { runDiscoveryScan } from "@/lib/discovery/scan";
 import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +42,14 @@ async function readOptionalJson(req: Request): Promise<{
 }
 
 export async function POST(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   const { body, invalid } = await readOptionalJson(req);
   if (invalid) {
     return NextResponse.json({ error: "Body must be valid JSON." }, { status: 400 });

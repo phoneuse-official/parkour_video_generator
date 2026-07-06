@@ -1,14 +1,32 @@
 import { NextResponse } from "next/server";
 import { createDraftProjectFromInput } from "@/lib/projects/createProject";
 import { readProjects, upsertProject } from "@/lib/projects/store";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   return NextResponse.json({ projects: await readProjects() });
 }
 
 export async function POST(request: Request) {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   let body: unknown;
   try {
     body = await request.json();

@@ -7,6 +7,8 @@ import {
   runTwelveLabsFinalGate,
 } from "@/lib/twelveLabsFinalGate";
 import { isSafeVariantId } from "@/lib/variant";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,7 +18,15 @@ function parseScope(value: unknown): "production" | "smoke" {
   return value === "smoke" ? "smoke" : "production";
 }
 
-export async function GET(request: Request): Promise<NextResponse> {
+export async function GET(request: Request): Promise<Response> {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   const url = new URL(request.url);
   const company = getCompanyConfig(url.searchParams.get("companyId"));
   if (!company) {
@@ -38,7 +48,15 @@ export async function GET(request: Request): Promise<NextResponse> {
   });
 }
 
-export async function POST(request: Request): Promise<NextResponse> {
+export async function POST(request: Request): Promise<Response> {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   const body = (await request.json().catch(() => ({}))) as {
     companyId?: unknown;
     variantId?: unknown;

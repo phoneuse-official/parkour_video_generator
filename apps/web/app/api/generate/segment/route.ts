@@ -21,6 +21,8 @@ import {
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import { inferScriptMode } from "@/lib/sopCompliance";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
@@ -129,6 +131,14 @@ function resolveHighlightIndices(
 }
 
 export async function PATCH(req: Request) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   let body: {
     companyId?: unknown;
     variantId?: unknown;

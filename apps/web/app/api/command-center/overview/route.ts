@@ -16,11 +16,13 @@ import {
 } from "@/lib/generatedPaths";
 import { providerConfigs, hasProviderKey } from "@/lib/providers/config";
 import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { readProjects } from "@/lib/projects/store";
 import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
   WORKER_PROXY_TOKEN_HEADER,
+  requireWorkerProxyAuthForLocalFallback,
 } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -596,6 +598,14 @@ function buildRecommendations(params: {
 }
 
 export async function GET(request: Request) {
+  const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
   const force = new URL(request.url).searchParams.get("force") === "1";
   if (!force && overviewCache && overviewCache.expiresAt > Date.now()) {
     return NextResponse.json(overviewCache.payload);

@@ -4,6 +4,8 @@ import { isCompanyId, type CompanyId } from "@/config/brand";
 import { queueEntryToDto, readQueue } from "@/lib/discovery/store";
 import type { DiscoveryPlatform, QueueStatus } from "@/lib/discovery/types";
 import { displayGeneratedDir } from "@/lib/generatedPaths";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,6 +44,14 @@ function materialRank(grade: "A" | "B" | "C" | "D" | undefined): number {
 }
 
 export async function GET(req: NextRequest) {
+  const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
+  if (proxied) {
+    return proxied;
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) {
+    return denied;
+  }
   const { searchParams } = req.nextUrl;
   const company = searchParams.get("company");
   const platform = searchParams.get("platform");

@@ -109,12 +109,14 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   extra-1` (:8791), `parkourforge-projectx` (:8790),
   `parkourforge-production-worker`, `parkourforge-cleanup.timer`.
 - nginx fronts :80 → 301 → :443 (Let's Encrypt cert for
-  `5.161.227.73.sslip.io`, auto-renew via `certbot.timer`). Proxies
-  `/api/{render,render/file,production,worker,clients}` + `/generated/` to
-  127.0.0.1:3000; `/healthz` returns ok. **Any NEW Vercel-proxied route
-  namespace must also be added as an nginx location — the default location
-  returns a 404 HTML page, which surfaces in the UI as "Unexpected token '<'
-  ... is not valid JSON" (2026-07-06, /api/clients).**
+  `5.161.227.73.sslip.io`, auto-renew via `certbot.timer`). Since 2026-07-06
+  a single `location /api/ { proxy_pass http://127.0.0.1:3000; }` covers ALL
+  API namespaces (the old per-path locations caused the recurring "Unexpected
+  token '<' ... is not valid JSON" 404-HTML class every time a new route
+  shipped). Extra locations: `/fix`, `/static/`, `/api/jobs` →
+  127.0.0.1:8789 (remix fix editor), `/generated/` → :3000, `/healthz`.
+  **Never leave `.bak` files inside sites-enabled — nginx loads every file
+  there and dies on duplicate listen.**
 - **ufw MUST allow 443/tcp** (`ufw allow 443/tcp`). Incident 2026-07-06: TLS
   was configured while ufw was inactive; a reboot re-armed ufw with the
   provision-time ruleset (22/80 only) and silently blackholed HTTPS — Vercel
@@ -186,6 +188,27 @@ Verify after restart: `systemctl is-active parkourforge-web`, then
 `curl https://5.161.227.73.sslip.io/healthz` (200) and the gate check
 (no-token → 403, `-H X-ParkourForge-Worker-Proxy-Token:$TOK` → 200).
 Skipping the rebuild is the #1 "my change didn't take" trap.
+
+## Smoke test (run after EVERY deploy, reboot, or env change)
+
+```bash
+ssh root@<vps> 'bash /opt/parkourforge/scripts/vps-smoke.sh'
+```
+
+`scripts/vps-smoke.sh` (in the repo; rsync it with everything else) machine-
+checks the entire "migration half-done" failure class: systemd units, ports,
+binaries (ruby/yt-dlp/openpyxl), Impact font, every required env + referenced
+path, pool file counts, **Mac-target symlinks** (see below), ufw 443, nginx
+hygiene, the public HTTPS seams exactly as Vercel/browsers hit them (healthz,
+token gate 403/JSON, public download allowlist, fix editor), Next build
+freshness vs sources, and /data headroom. Exit 0 + `SMOKE PASS` or it prints
+`FAIL` lines telling you what to fix. 57 checks as of 2026-07-06.
+
+**Mac-symlink trap (2026-07-06):** the repo rsync copies Mac-side symlinks
+verbatim (e.g. `vendor/proven-video/.runtime` → `/Volumes/Mac SSD/...`); on
+Linux, writes through them silently create a phantom `/Volumes/...` tree on
+the root disk. After any full rsync, re-point such links at `/data` (the
+smoke script FAILs on any symlink targeting `/Volumes/*` or `/Users/*`).
 
 ## Verification on first boot
 

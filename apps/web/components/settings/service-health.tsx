@@ -1,4 +1,6 @@
 import { CheckCircle2, CircleDashed } from "lucide-react";
+import { productionWorkerBaseUrl } from "@/lib/productionWorkerProxy";
+import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
 
 const VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
@@ -15,65 +17,50 @@ type ServiceRow = {
   detail: string;
 };
 
-async function checkHealth(baseUrl: string): Promise<ServiceStatus> {
+async function fetchHealthResponse(
+  url: string,
+  options: { headers?: HeadersInit; timeoutMs: number },
+): Promise<Response | null> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 1200);
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
-    const response = await fetch(`${baseUrl}/api/health`, {
+    return await fetch(url, {
       cache: "no-store",
       signal: controller.signal,
+      headers: options.headers,
     });
-    if (!response.ok) {
-      return "offline";
-    }
-    const payload = (await response.json().catch(() => null)) as { ok?: unknown } | null;
-    return payload?.ok === true ? "online" : "offline";
   } catch {
-    return "offline";
+    return null;
   } finally {
     clearTimeout(timeout);
   }
 }
 
-export async function ServiceHealth() {
-  const [videoWorkerStatus, studioWorkerStatus] = await Promise.all([
-    checkHealth(VIDEO_WORKER_BASE),
-    checkHealth(STUDIO_WORKER_BASE),
-  ]);
+async function checkHealth(baseUrl: string): Promise<ServiceStatus> {
+  const response = await fetchHealthResponse(`${baseUrl}/api/health`, { timeoutMs: 1200 });
+  if (!response?.ok) {
+    return "offline";
+  }
+  const payload = (await response.json().catch(() => null)) as { ok?: unknown } | null;
+  return payload?.ok === true ? "online" : "offline";
+}
 
-  const services: ServiceRow[] = [
-      {
-        name: "Web",
-        status: "online",
-        detail: "Next.js dashboard and API routes are serving this page.",
-      },
-      {
-        name: "Video worker",
-        status: videoWorkerStatus,
-        detail:
-          videoWorkerStatus === "online"
-            ? `Reachable at ${VIDEO_WORKER_BASE}.`
-            : videoWorkerStatus === "checking"
-              ? `Checking ${VIDEO_WORKER_BASE}/api/health.`
-              : `Offline at ${VIDEO_WORKER_BASE}. Start the video worker, then refresh.`,
-      },
-      {
-        name: "Studio worker",
-        status: studioWorkerStatus,
-        detail:
-          studioWorkerStatus === "online"
-            ? `Reachable at ${STUDIO_WORKER_BASE}.`
-            : studioWorkerStatus === "checking"
-              ? `Checking ${STUDIO_WORKER_BASE}/api/health.`
-              : `Setup required at ${STUDIO_WORKER_BASE}. Start the studio worker when this engine is needed.`,
-      },
-      {
-        name: "Windows worker",
-        status: "optional",
-        detail: "Only required for Windows-specific rendering or publishing integrations.",
-      },
-    ];
+/** Render-host endpoints (nginx `/healthz`, worker `/api/worker/health`) may
+ * answer with plain text, so any 2xx counts as online unless a JSON body
+ * explicitly reports ok: false. */
+async function checkRemoteHealth(
+  url: string,
+  headers?: HeadersInit,
+): Promise<ServiceStatus> {
+  const response = await fetchHealthResponse(url, { headers, timeoutMs: 3500 });
+  if (!response?.ok) {
+    return "offline";
+  }
+  const payload = (await response.json().catch(() => null)) as { ok?: unknown } | null;
+  return payload?.ok === false ? "offline" : "online";
+}
 
+function ServiceGrid({ services }: { services: ServiceRow[] }) {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <h2 className="text-base font-semibold">Services</h2>
@@ -100,4 +87,85 @@ export async function ServiceHealth() {
       </div>
     </section>
   );
+}
+
+export async function ServiceHealth() {
+  const productionBase = productionWorkerBaseUrl();
+
+  if (productionBase) {
+    const token = process.env.WORKER_PROXY_TOKEN?.trim();
+    const workerHeaders: HeadersInit | undefined = token
+      ? { [WORKER_PROXY_TOKEN_HEADER]: token }
+      : undefined;
+    const [renderHostStatus, remixWorkerStatus] = await Promise.all([
+      checkRemoteHealth(`${productionBase}/healthz`),
+      checkRemoteHealth(`${productionBase}/api/worker/health`, workerHeaders),
+    ]);
+
+    const services: ServiceRow[] = [
+      {
+        name: "Web",
+        status: "online",
+        detail: "Next.js dashboard and API routes are serving this page.",
+      },
+      {
+        name: "Render host (VPS)",
+        status: renderHostStatus,
+        detail:
+          renderHostStatus === "online"
+            ? `Reachable at ${productionBase}/healthz.`
+            : `Offline at ${productionBase}/healthz. Check the VPS and its reverse proxy, then refresh.`,
+      },
+      {
+        name: "Remix worker",
+        status: remixWorkerStatus,
+        detail:
+          remixWorkerStatus === "online"
+            ? `Reachable at ${productionBase}/api/worker/health.`
+            : `Offline at ${productionBase}/api/worker/health. Check the worker service on the render host, then refresh.`,
+      },
+    ];
+
+    return <ServiceGrid services={services} />;
+  }
+
+  const [videoWorkerStatus, studioWorkerStatus] = await Promise.all([
+    checkHealth(VIDEO_WORKER_BASE),
+    checkHealth(STUDIO_WORKER_BASE),
+  ]);
+
+  const services: ServiceRow[] = [
+    {
+      name: "Web",
+      status: "online",
+      detail: "Next.js dashboard and API routes are serving this page.",
+    },
+    {
+      name: "Video worker",
+      status: videoWorkerStatus,
+      detail:
+        videoWorkerStatus === "online"
+          ? `Reachable at ${VIDEO_WORKER_BASE}.`
+          : videoWorkerStatus === "checking"
+            ? `Checking ${VIDEO_WORKER_BASE}/api/health.`
+            : `Offline at ${VIDEO_WORKER_BASE}. Start the video worker, then refresh.`,
+    },
+    {
+      name: "Studio worker",
+      status: studioWorkerStatus,
+      detail:
+        studioWorkerStatus === "online"
+          ? `Reachable at ${STUDIO_WORKER_BASE}.`
+          : studioWorkerStatus === "checking"
+            ? `Checking ${STUDIO_WORKER_BASE}/api/health.`
+            : `Setup required at ${STUDIO_WORKER_BASE}. Start the studio worker when this engine is needed.`,
+    },
+    {
+      name: "Windows worker",
+      status: "optional",
+      detail: "Only required for Windows-specific rendering or publishing integrations.",
+    },
+  ];
+
+  return <ServiceGrid services={services} />;
 }
