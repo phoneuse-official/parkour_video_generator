@@ -609,19 +609,27 @@ async function cacheBackgroundVideo(
   };
 
   if (background.clips?.length) {
+    // One missing clip must not abandon the whole (blacklist-filtered,
+    // duration-aware) combo — that fallback froze a 40s cluely render on a
+    // single 9.8s blacklisted clip (2026-07-06). Skip the missing clip; the
+    // survivors still cover most of the duration and loop if short.
     const cachedClips: SelectedBackgroundClip[] = [];
     for (const clip of background.clips) {
       const cachedPath = await cacheLocalBackgroundPath(clip.path);
       if (!cachedPath) {
-        const fallback = await cachedFallback();
-        console.warn(
-          `[generate] Generated background clip ${clip.path} is missing; ${
-            fallback ? `using cached fallback ${fallback.id}` : "using bundled fallback background"
-          }`,
-        );
-        return fallback;
+        console.warn(`[generate] Generated background clip ${clip.path} is missing; skipping it in the combo.`);
+        continue;
       }
       cachedClips.push({ ...clip, path: cachedPath });
+    }
+    if (cachedClips.length === 0) {
+      const fallback = await cachedFallback();
+      console.warn(
+        `[generate] All combo background clips missing; ${
+          fallback ? `using cached fallback ${fallback.id}` : "using bundled fallback background"
+        }`,
+      );
+      return fallback;
     }
 
     const firstClip = cachedClips[0];

@@ -1,4 +1,5 @@
 import type { GeneratedBackgroundVideo } from "@/config/backgroundVideos";
+import { isBlockedBackgroundId } from "@/lib/backgroundSelection";
 import type { SelectedBackgroundVideo } from "@/lib/types";
 
 export function stableBackgroundIndex(seed: string, count: number): number {
@@ -27,6 +28,9 @@ export function pickCachedBackgroundFallback(params: {
 }): SelectedBackgroundVideo | null {
   const options = params.cachedFiles
     .filter((file) => /^background-[\w-]+\.mp4$/.test(file))
+    // The fallback must respect the third-person-human blacklist too — it
+    // used to hand out Steep rider clips when a combo clip was missing.
+    .filter((file) => !isBlockedBackgroundId(file.replace(/\.mp4$/, "")))
     .map((file) => {
       const id = file.replace(/\.mp4$/, "");
       const config = params.backgroundVideos.find((item) => item.id === id) ?? {

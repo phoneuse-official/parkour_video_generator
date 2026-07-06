@@ -40,6 +40,13 @@ function hasThirdPersonHuman(backgroundId: string): boolean {
     BLOCKED_BACKGROUND_NAME_PREFIXES.some((prefix) => backgroundId.startsWith(prefix))
   );
 }
+
+/** Exported for the cached-background fallback picker, which used to bypass
+ * the blacklist entirely (a Steep rider clip reached a cluely render via the
+ * missing-clip fallback, 2026-07-06). */
+export function isBlockedBackgroundId(backgroundId: string): boolean {
+  return hasThirdPersonHuman(backgroundId);
+}
 const LOCAL_BACKGROUND_DIR =
   process.env.PARKOUR_BACKGROUNDS_DIR?.trim() ||
   "/Users/abdullaababakre/Desktop/backgrounds";
