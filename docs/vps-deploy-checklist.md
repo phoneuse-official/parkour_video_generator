@@ -118,6 +118,11 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   proxy calls timed out (UI toast "HTTP 500", `UND_ERR_CONNECT_TIMEOUT` in
   Vercel runtime logs) while everything on-box looked healthy. Diagnostic
   that found it: tcpdump saw inbound 443 SYNs with no ACKs.
+- Remix variant throughput knobs (in `/opt/parkourforge/.env.local`, main
+  worker only — extra-1 pins its own zeros): `CODEX_VARIANT_WORKERS=8`
+  (lane count, code max 8) AND `CODEX_VARIANT_PARENT_WORKERS=8` (per-parent
+  cap, default 4 — THIS is what limits a single big variant batch). Restart
+  `parkourforge-video-worker` to apply; in-flight jobs auto-requeue.
 - Env: `GENERATED_DIR=/data/parkourforge` (remapped off the Mac path),
   `WORKER_PROXY_TOKEN` set (activates the receiver gate),
   `PRODUCTION_WORKER_BASE_URL` UNSET for the web service (must run locally,
