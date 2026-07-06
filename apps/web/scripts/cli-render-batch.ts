@@ -1115,10 +1115,12 @@ async function main(): Promise<number> {
             inputProps: props as never,
           });
           if (gateVideoPath !== finalPath) {
-            // The gate writes its sidecar next to the video it judged; the
-            // QA variant is deleted below, so re-home the report beside the
-            // delivered file (the renders API reads it from there).
-            await copyFile(`${gateVideoPath}.twelvelabs-qa.json`, `${finalPath}.twelvelabs-qa.json`).catch(() => {});
+            // The gate names its sidecar by replacing `.mp4` with
+            // `.twelvelabs-qa.json` (twelveLabsFinalGate.ts). The QA variant is
+            // deleted below, so re-home the report beside the delivered file.
+            const qaReport = gateVideoPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
+            const finalReport = finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
+            await copyFile(qaReport, finalReport).catch(() => {});
           }
           gateDecision = (report as { decision?: string; status?: string }).decision ?? (report as { status?: string }).status;
           const verdict = evaluateTwelveLabsGate(report);
@@ -1138,7 +1140,12 @@ async function main(): Promise<number> {
           }
           console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
         } finally {
-          for (const tempPath of [qaPropsPath, qaMutedPath, qaVideoPath, `${qaVideoPath}.twelvelabs-qa.json`]) {
+          for (const tempPath of [
+            qaPropsPath,
+            qaMutedPath,
+            qaVideoPath,
+            qaVideoPath.replace(/\.mp4$/i, ".twelvelabs-qa.json"),
+          ]) {
             await unlink(tempPath).catch(() => {});
           }
         }
