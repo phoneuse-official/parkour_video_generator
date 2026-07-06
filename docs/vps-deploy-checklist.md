@@ -126,7 +126,15 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   the render fails (`read-file.js`) if they're absent. Sync the Mac's
   `~/Movies/InterviewPeterTool/broll/` → `/data/parkourforge/generated/broll/`
   after any Mac-side generation/intake. Backgrounds pool does NOT need this
-  (missing clips fall back gracefully).
+  (missing clips fall back gracefully). **Sync WITHOUT preserving mtimes**
+  (`rsync -rlpgoD`, no `-t`, or `touch` afterwards).
+- **parkourforge-cleanup rules (rewritten 2026-07-06):** the original
+  `find generated -mtime +3 -delete` deleted the synced broll pool (old Mac
+  mtimes) mid-batch and would have deleted finished renders 3 days after a
+  batch. Now prunes ONLY ephemeral artifacts (generated/audio, generated/
+  props, runtime videos, /tmp bundle dirs); NEVER mtime-prunes generated/
+  broll, generated/backgrounds, or generated/renders. Script lives at
+  /usr/local/bin/parkourforge-cleanup (not in the repo).
 - CLI batch render on the VPS: `cd /opt/parkourforge && set -a &&
   . .env.local && set +a && pnpm render:cli-batch --company=dapital
   --xlsx=<workbook.json> --limit=N --execute` (needs web on :3000 and the
