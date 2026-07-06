@@ -156,6 +156,13 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
 
 ## Updating the VPS after a code change
 
+**⚠️ NEVER restart `parkourforge-web` while a render batch is running** — every
+in-flight `/api/generate` SSE dies (`aborted` / `ECONNREFUSED 127.0.0.1:3000`)
+and the whole batch churns to failure (2026-07-06: a mid-batch restart failed
+all 66 rows). Check first: `pgrep -fa cli-render-batch` must be empty, and the
+remix queue idle. Web rebuilds are safe (old process keeps serving); only the
+restart is destructive.
+
 The web service serves a COMPILED Next build — editing route/lib files does
 nothing until you rebuild. From the Mac repo root:
 
