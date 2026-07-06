@@ -567,7 +567,7 @@ function keywordCaptionGroupsForBeat(
         layout: {
           fontSize: text.length > 20 ? 72 : 86,
           lines: [text],
-          yPercent: 72,
+          yPercent: 52,
           xPercent: 50,
           maxWidth: 860,
           textAlign: "center",
@@ -609,7 +609,7 @@ function keywordCaptionGroupsForBeat(
       layout: {
         fontSize: chunk.join(" ").length > 20 ? 74 : 88,
         lines: [chunk.join(" ")],
-        yPercent: 72,
+        yPercent: 52,
         xPercent: 50,
         maxWidth: 860,
         textAlign: "center",

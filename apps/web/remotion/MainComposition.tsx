@@ -110,6 +110,7 @@ const DapitalBrandLayer: React.FC<{ assetBaseUrl?: string }> = ({ assetBaseUrl }
 
 export const MainComposition: React.FC<MainCompositionInputProps> = ({
   background,
+  qaNeutralBackground,
   assetBaseUrl,
   disableAudio,
   disableSfx,
@@ -139,7 +140,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
   return (
     <AbsoluteFill style={{ backgroundColor: "black" }}>
       {/* Full-composition background (plays once across the whole video). */}
-      <BackgroundLayer background={background ?? null} visualStyle={visualStyle} />
+      <BackgroundLayer background={background ?? null} visualStyle={visualStyle} neutral={qaNeutralBackground} />
       {disableAudio ? null : <MusicBedLayer musicBed={musicBed} assetBaseUrl={assetBaseUrl} />}
       {/* Event SFX are preferred; speaker-transition pops remain a fallback for legacy props. */}
       {disableAudio || disableSfx ? null : (

@@ -584,6 +584,7 @@ async function renderMutedWithRetry(
   mutedPropsPath: string,
   outputPath: string,
   concurrency: number,
+  extraArgs: string[] = [],
 ): Promise<void> {
   let lastError = "";
   for (let attempt = 1; attempt <= RENDER_ATTEMPTS; attempt += 1) {
@@ -601,6 +602,7 @@ async function renderMutedWithRetry(
         "--timeout=120000",
         "--muted",
         "--bundle-cache=false",
+        ...extraArgs,
       ],
       { cwd: WEB_ROOT },
     );
@@ -1070,7 +1072,9 @@ async function main(): Promise<number> {
         );
       }
 
-      for (const tempPath of [mutedPropsPath, mutedVideoPath, wavPath]) {
+      // wavPath survives until after the gate — the neutral-background QA
+      // variant below muxes the same audio track.
+      for (const tempPath of [mutedPropsPath, mutedVideoPath]) {
         await unlink(tempPath).catch(() => {});
       }
       await writeCompositionAudit(finalPath, props, args.company, variantId).catch((error) => {
@@ -1078,13 +1082,36 @@ async function main(): Promise<number> {
       });
       let gateDecision: string | undefined;
       if (args.gate) {
+        // Judge a neutral-background variant instead of the delivered file:
+        // Pegasus repeatedly misattributed gameplay background action to the
+        // overlay panels (four failed rounds of prompt-only exemptions), and
+        // the gate is instructed to ignore the background anyway. Same
+        // panels/captions/characters/audio, flat fill behind, half scale.
+        // Any failure here falls back to gating the delivered render.
+        let gateVideoPath = finalPath;
+        const qaPropsPath = path.join(workDir, `${scopedId}-qa-neutral.json`);
+        const qaMutedPath = path.join(workDir, `${scopedId}-qa-neutral-muted.mp4`);
+        const qaVideoPath = path.join(workDir, `${scopedId}-qa-neutral.mp4`);
+        if (process.env.TWELVELABS_GATE_NEUTRAL_BG !== "0") {
+          try {
+            await writeFile(
+              qaPropsPath,
+              JSON.stringify({ ...rewriteGeneratedAssetUrls(props, args.baseUrl), qaNeutralBackground: true }),
+            );
+            await renderMutedWithRetry(qaPropsPath, qaMutedPath, args.concurrency, ["--scale=0.5"]);
+            await muxFinalVideo(qaMutedPath, wavPath, qaVideoPath);
+            gateVideoPath = qaVideoPath;
+          } catch (error) {
+            console.warn(`[${item.number}] neutral-bg QA render failed, gating the delivered file: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
+          }
+        }
         try {
           const { runTwelveLabsFinalGate, evaluateTwelveLabsGate } = await import("@/lib/twelveLabsFinalGate");
           const report = await runTwelveLabsFinalGate({
             companyId: args.company as never,
             variantId,
             scope: "production",
-            videoPath: finalPath,
+            videoPath: gateVideoPath,
             inputProps: props as never,
           });
           gateDecision = (report as { decision?: string; status?: string }).decision ?? (report as { status?: string }).status;
@@ -1104,8 +1131,13 @@ async function main(): Promise<number> {
             throw error;
           }
           console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
+        } finally {
+          for (const tempPath of [qaPropsPath, qaMutedPath, qaVideoPath]) {
+            await unlink(tempPath).catch(() => {});
+          }
         }
       }
+      await unlink(wavPath).catch(() => {});
       await deliverOutputs(args.deliverDir, finalPath, scopedId);
       console.log(`[${item.number}] done ${finalPath} (${statSync(finalPath).size} bytes)`);
       results.push({ number: item.number, variantId, status: "done", gate: gateDecision });

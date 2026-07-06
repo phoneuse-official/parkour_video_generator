@@ -31,6 +31,11 @@ def read_scripts(xlsx_path: Path, start: int, limit: int) -> list[dict[str, str]
         script = str(row[5] or "").strip()
         if not script:
             continue
+        cta = str(row[6] or "").strip() if len(row) > 6 else ""
+        if cta and cta.lower() not in script.lower():
+            # Spoken CTA carried in its own column; the closer speaks it.
+            closer = "Peter" if re.search(r"(?im)^peter\s*:", script) else "Stewie"
+            script = f"{script}\n{closer}: {cta}"
         try:
             script_number = int(number)
         except Exception:
@@ -119,7 +124,7 @@ def main() -> int:
     parser.add_argument(
         "--render-dir",
         type=Path,
-        default=Path("/Volumes/Mac SSD/minicraft_parkour/generated/InterviewPeterTool/renders"),
+        required=True,
         help="Directory where production renders are written; used for sidecar cover images.",
     )
     args = parser.parse_args()

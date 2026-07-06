@@ -768,7 +768,7 @@ function repairProductUiCaptions(segment: FrameSegment): FrameSegment {
       layout: {
         ...group.layout,
         fontSize: Math.min(group.layout.fontSize, 76),
-        yPercent: 82,
+        yPercent: 68,
         xPercent: 50,
         maxWidth: Math.min(group.layout.maxWidth ?? 900, 880),
         textAlign: "center" as const,
@@ -1153,11 +1153,23 @@ export async function applyDapitalGalleryBrollToFrameProps(
           continue;
         }
       }
+      // A beat that names a specific capability (ranking, receipts,
+      // watchlist names, Hyperliquid, post-and-earn...) must not be covered
+      // by a generic official card — the final gate flags that pairing as
+      // broll_mismatch. Demand real metadata overlap; on miss the AI
+      // fallback below draws the claim instead.
+      const specificClaim =
+        /\brank(?:s|ed|ing)?|receipts?|timestamps?|watchlist|hyperliquid|perps?|post[- ]and[- ]earn|pnl|verified|kioxia|hynix|micron|sandisk|leverage|history\b/i
+          .test(beat.spokenText);
       const resolved = await resolveDapitalLibraryBroll({
         slot,
         segment: plannedSegmentForBeat(segment, beat, slot),
         usedBrollUrls,
         varietySeed: variantSeed,
+        minClaimKeywordOverlap:
+          specificClaim && (slot === "product_bridge" || slot === "proof_source" || slot === "concept_visual")
+            ? 2
+            : undefined,
       });
       if (resolved) {
         usedBrollUrls.add(resolved.url);

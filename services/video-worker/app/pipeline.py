@@ -72,7 +72,7 @@ from .green_screen_qa import (
 from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
-from .storage_cleanup import cleanup_after_job_completed
+from .job_completion import handle_job_completed
 from .variant_uniqueness import write_variant_uniqueness_report
 from .variant_visual_profile import (
     build_variant_visual_profile,
@@ -2745,7 +2745,7 @@ def render_soft_ad_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
-        cleanup_after_job_completed(job_id)
+        handle_job_completed(job_id)
     except Exception as exc:
         update_job(
             job_id,
@@ -3012,7 +3012,7 @@ def process_queued_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
-        cleanup_after_job_completed(job_id)
+        handle_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Job failed"
         update_job(
@@ -3057,7 +3057,7 @@ def resume_subtitle_render_job(job_id: str) -> None:
                 "error_message": None,
             },
         )
-        cleanup_after_job_completed(job_id)
+        handle_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Subtitle resume failed"
         update_job(
@@ -4297,7 +4297,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
                 "error_message": None,
             },
         )
-        cleanup_after_job_completed(variant_job_id)
+        handle_job_completed(variant_job_id)
     except Exception as exc:
         message = str(exc).strip() or "Variant render failed"
         update_job(
@@ -4681,4 +4681,4 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         "fixed_video_url": f"/api/jobs/{job_id}/download",
         "issues_found": len(all_audit_issues),
     })
-    cleanup_after_job_completed(job_id)
+    handle_job_completed(job_id)

@@ -546,6 +546,31 @@ function memeCategoryScore(clip: DapitalLibraryClip, segment: PlannedSegment): n
   return score;
 }
 
+/** How many content words of the spoken text actually appear in the clip's
+ * metadata. This is the only part of the score that measures whether the clip
+ * is ABOUT what is being said — the rest is slot/format/officialness. */
+function clipSearchableText(clip: DapitalLibraryClip): string {
+  return [
+    clip.clipId,
+    clip.localPath,
+    clip.summary ?? "",
+    clip.group ?? "",
+    clip.creatorHandle ?? "",
+    clip.semanticTags.join(" "),
+    clip.assetIntents.join(" "),
+    clip.memeCategories.join(" "),
+    clip.hookUseCases.join(" "),
+  ].join(" ").toLowerCase();
+}
+
+function claimKeywordOverlap(clip: DapitalLibraryClip, segment: PlannedSegment): number {
+  const searchable = clipSearchableText(clip);
+  const keywords = sourceText(segment)
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length >= 4 && !["dapital", "trade", "trading", "market"].includes(word));
+  return Array.from(new Set(keywords)).filter((word) => searchable.includes(word)).length;
+}
+
 function scoreClip(clip: DapitalLibraryClip, slot: DapitalLibrarySlot, segment: PlannedSegment): number {
   const text = sourceText(segment);
   let score = 50;
@@ -576,22 +601,8 @@ function scoreClip(clip: DapitalLibraryClip, slot: DapitalLibrarySlot, segment: 
     score += memeCategoryScore(clip, segment);
   }
 
-  const searchable = [
-    clip.clipId,
-    clip.localPath,
-    clip.summary ?? "",
-    clip.group ?? "",
-    clip.creatorHandle ?? "",
-    clip.semanticTags.join(" "),
-    clip.assetIntents.join(" "),
-    clip.memeCategories.join(" "),
-    clip.hookUseCases.join(" "),
-  ].join(" ").toLowerCase();
-  const keywords = text
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word.length >= 4 && !["dapital", "trade", "trading", "market"].includes(word));
-  score += Array.from(new Set(keywords)).filter((word) => searchable.includes(word)).length * 6;
-  if (/\b(feed|copy|watchlist|creator|revenue|rank|performance|private)\b/i.test(`${text} ${searchable}`)) {
+  score += claimKeywordOverlap(clip, segment) * 6;
+  if (/\b(feed|copy|watchlist|creator|revenue|rank|performance|private)\b/i.test(`${text} ${clipSearchableText(clip)}`)) {
     score += 8;
   }
   return score;
@@ -809,6 +820,12 @@ export async function resolveDapitalLibraryBroll(params: {
   usedBrollUrls?: Set<string>;
   companyId?: BrandLibraryCompanyId;
   varietySeed?: string;
+  /** Require at least this many content words of the spoken claim to appear
+   * in the clip's metadata. A generic official card against a specific spoken
+   * claim reads as broll_mismatch at the final gate (dominant repair cause,
+   * 2026-07-06: 71 of 105 issues); returning null instead lets the caller's
+   * script-context AI fallback cover the claim. */
+  minClaimKeywordOverlap?: number;
 }): Promise<ResolvedDapitalBroll | null> {
   const companyId = params.companyId ?? "dapital";
   const library = await loadLibrary(companyId);
@@ -830,6 +847,12 @@ export async function resolveDapitalLibraryBroll(params: {
   );
 
   for (const { clip } of candidates) {
+    if (
+      params.minClaimKeywordOverlap !== undefined &&
+      claimKeywordOverlap(clip, params.segment) < params.minClaimKeywordOverlap
+    ) {
+      continue;
+    }
     const cached = await cacheClip(clip);
     if (params.usedBrollUrls?.has(cached.url)) {
       continue;

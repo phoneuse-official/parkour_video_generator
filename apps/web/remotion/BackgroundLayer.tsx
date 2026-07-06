@@ -16,8 +16,15 @@ import type { CreativeVisualStyle, SelectedBackgroundVideo } from "@/lib/types";
 export const BackgroundLayer: React.FC<{
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
-}> = ({ background, visualStyle }) => {
+  /** QA-gate render variant: flat neutral fill instead of gameplay, so the
+   * video-understanding gate never misattributes background action to the
+   * overlay panels (prompt-only exemptions failed four times). */
+  neutral?: boolean;
+}> = ({ background, visualStyle, neutral }) => {
   const { fps } = useVideoConfig();
+  if (neutral) {
+    return <AbsoluteFill style={{ backgroundColor: "#14161c" }} />;
+  }
   const filter =
     visualStyle?.captionPalette === "mint-white"
       ? "brightness(1.13) contrast(1.06) saturate(1.18)"

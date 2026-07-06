@@ -82,6 +82,7 @@ from .hard_ads import (
     update_hard_ad,
 )
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
+from .job_completion import handle_job_completed
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
 from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
@@ -122,7 +123,7 @@ from .soft_ad_learning import (
     reject_soft_ad_patterns,
     run_soft_ad_learning_task,
 )
-from .storage_cleanup import cleanup_after_job_completed, cleanup_completed_job_cache, cleanup_runtime_storage, remove_job_storage
+from .storage_cleanup import cleanup_completed_job_cache, cleanup_runtime_storage, remove_job_storage
 from .url_safety import PublicUrlError, validate_public_http_url
 from .variant_visual_profile import (
     build_variant_visual_profile,
@@ -1223,7 +1224,7 @@ def worker_job_complete(
             "error_message": None,
         },
     )
-    cleanup_after_job_completed(job_id)
+    handle_job_completed(job_id)
     return {"ok": True, "job": row_to_job(get_job_row(job_id))}
 
 

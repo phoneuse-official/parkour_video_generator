@@ -12,7 +12,11 @@ from .db import connect, get_job_row
 
 REMOTE_WORKER_UPLOADS_DIR = RUNTIME_DIR / "remote_worker_uploads"
 ROOT_JOB_CLEANUP_GRACE_SEC = 600
-PRESERVED_COMPLETED_METADATA_SUFFIXES = ("_variant_uniqueness_report.json",)
+PRESERVED_COMPLETED_METADATA_SUFFIXES = (
+    "_variant_uniqueness_report.json",
+    "_baidu_netdisk_upload.json",
+    "_baidu_netdisk_sync.json",
+)
 PRESERVED_BATCH_MASTER_NAMES = (
     "subtitle_track.json",
     "speaker_track.json",

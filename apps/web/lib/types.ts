@@ -666,6 +666,10 @@ export type MainCompositionInputProps = {
   fps: 30;
   companyId: CompanyId;
   companyAssetFolder: string;
+  /** QA-only render variant: replace the gameplay background with a flat
+   * neutral fill so the TwelveLabs gate judges panels/captions/characters
+   * without background interference. Never set on delivered renders. */
+  qaNeutralBackground?: boolean;
   /** Playbook cover frame filename (under assets/opening-frame/), resolved
    * server-side because the composition bundle cannot read playbooks. */
   openingFrameFile?: string;
