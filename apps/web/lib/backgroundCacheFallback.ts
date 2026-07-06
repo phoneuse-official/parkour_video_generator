@@ -1,6 +1,17 @@
 import type { GeneratedBackgroundVideo } from "@/config/backgroundVideos";
-import { isBlockedBackgroundId } from "@/lib/backgroundSelection";
 import type { SelectedBackgroundVideo } from "@/lib/types";
+
+// Kept in sync with lib/backgroundSelection.ts (server-only, so it cannot be
+// imported here — this module is also reached from pages-router contexts).
+const BLOCKED_BACKGROUND_SERIES = ["205", "206", "207", "215", "219"];
+const BLOCKED_BACKGROUND_NAME_PREFIXES = ["FORTNITE_", "STEEP_"];
+
+function isBlockedBackgroundId(backgroundId: string): boolean {
+  return (
+    BLOCKED_BACKGROUND_SERIES.some((prefix) => backgroundId.startsWith(`background-${prefix}-`)) ||
+    BLOCKED_BACKGROUND_NAME_PREFIXES.some((prefix) => backgroundId.startsWith(prefix))
+  );
+}
 
 export function stableBackgroundIndex(seed: string, count: number): number {
   let hash = 2166136261;
