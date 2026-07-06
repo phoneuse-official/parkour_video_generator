@@ -3,11 +3,19 @@ import { workerProxyHeaders } from "@/lib/workerProxyAccess";
 const DIRECT_VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
 const WORKER_PROXY_BASE = "/api/worker";
+/** Public origin of the render host (e.g. https://5.161.227.73.sslip.io).
+ * Download links and media streams go straight there — piping multi-GB
+ * bundles through the Vercel proxy hits function limits, and the old
+ * isBrowser:false path baked localhost:8789 into deployed UIs. */
+const PUBLIC_WORKER_ORIGIN =
+  (process.env.NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE || "").trim().replace(/\/+$/, "");
 
 type BuildVideoWorkerUrlOptions = {
   isBrowser?: boolean;
   publicBase?: string;
   download?: boolean;
+  /** href/media URL (no CORS needs): prefer the public render-host origin. */
+  publicDownload?: boolean;
 };
 
 type HardAd = {
@@ -201,7 +209,10 @@ export function buildVideoWorkerUrl(
       : normalizedPath.startsWith("/api/")
         ? normalizedPath.slice("/api".length)
         : normalizedPath;
-    const url = `${WORKER_PROXY_BASE}${proxiedPath}`;
+    const base = options.publicDownload && PUBLIC_WORKER_ORIGIN
+      ? `${PUBLIC_WORKER_ORIGIN}${WORKER_PROXY_BASE}`
+      : WORKER_PROXY_BASE;
+    const url = `${base}${proxiedPath}`;
     return options.download ? appendDownloadQuery(url) : url;
   }
 
@@ -545,6 +556,7 @@ export const videoWorkerApi = {
   downloadJob: (jobId: string) =>
     buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
       download: true,
+      publicDownload: true,
     }),
   downloadJobBundle: (jobIds: string[], label: string) => {
     const params = new URLSearchParams();
@@ -552,7 +564,7 @@ export const videoWorkerApi = {
     params.set("label", label);
     params.set("mode", "finals");
     return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`, {
-      isBrowser: false,
+      publicDownload: true,
     });
   },
 };

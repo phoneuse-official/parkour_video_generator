@@ -79,10 +79,19 @@ function hasRemoteWorkerProxy(): boolean {
   return Boolean(process.env.PRODUCTION_WORKER_BASE_URL?.trim());
 }
 
+/** Finished-video download endpoints serve the same artifacts nginx already
+ * exposes publicly under /generated/renders — browser download links point
+ * at the render host directly (bundles are too big for the Vercel proxy). */
+const PUBLIC_DOWNLOAD_PATH = /^\/api\/worker\/jobs\/(?:[^/]+\/download|download-bundle)$/;
+
 export function workerProxyAccessDecision(
   input: WorkerProxyAccessInput,
 ): WorkerProxyAccessDecision {
   const requestUrl = new URL(input.url);
+  const readMethod = input.method.toUpperCase();
+  if ((readMethod === "GET" || readMethod === "HEAD") && PUBLIC_DOWNLOAD_PATH.test(requestUrl.pathname)) {
+    return { allowed: true };
+  }
   const host = getHeader(input.headers, "host") || requestUrl.host;
   const isLoopbackRequest = isLoopbackHostname(host);
   const isTrustedRemoteProxy = hasValidWorkerProxyToken(input.headers);
