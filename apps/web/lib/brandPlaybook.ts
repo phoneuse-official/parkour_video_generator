@@ -114,6 +114,12 @@ export type BrandPlaybook = {
     /** Regex body: segments with these words (or >= minSegmentFrames) get broll. */
     brollWorthyPattern: string;
     minSegmentFrames: number;
+    /** Min frames per panel window when splitting a segment into multiple
+     * panels — the "comfort hold". Lower = more panels per line = higher visual
+     * density (changes/min). Floor is the flicker limit (~42f/1.4s); winners
+     * run ~24 changes/min. Default 90 (3s) keeps holds long/un-choppy; set
+     * lower (e.g. 70 ≈ 2.3s) to lift density. */
+    comfortHoldFrames?: number;
     /** AI text-to-video b-roll (pixverse via the relay — ~¥1.85/5s clip at
      * 720p). Clips are cached by prompt hash, so fanout variants reuse
      * them — cost scales per SCRIPT, not per variant. kling-relay works but

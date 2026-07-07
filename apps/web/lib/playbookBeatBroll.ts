@@ -781,11 +781,15 @@ export async function applyPlaybookBrollToFrameProps(
     }
 
     const requestedCap = panelCapForSegment(playbook, segment, index, brandRegex, index === inputProps.segments.length - 1);
-    // Shrink the count until every window clears the 3s comfort hold (never
-    // below one panel). A higher floor than the old 2.2s keeps panels long
-    // and un-choppy — a line only splits into 2 panels when it runs >= 6s.
+    // Shrink the count until every window clears the comfort hold (never below
+    // one panel). The comfort hold trades density for calm: 90f/3s keeps panels
+    // long (a line only splits at >= 6s) but caps visual density ~15-17/min;
+    // lower it (e.g. 70f/2.3s) so medium lines earn a 2nd panel and density
+    // climbs toward winners' ~24/min, while staying above the 42f/1.4s flicker
+    // floor. Playbook-configurable per brand.
+    const comfortHoldFrames = beatConfig.comfortHoldFrames ?? 90;
     let panelCount = Math.max(1, Math.min(requestedCap, targetBeats.length || 1));
-    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < 90) {
+    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < comfortHoldFrames) {
       panelCount -= 1;
     }
     // Reuse the clip already fetched for the span probe as the first panel so
