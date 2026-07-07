@@ -1,4 +1,5 @@
 import type { MainCompositionInputProps } from "@/lib/types";
+import type { ScriptMode } from "@/lib/types";
 import {
   applyBeatTimelineToFrameProps,
   compileBeatTimelineFromSegments,
@@ -20,10 +21,15 @@ import { applyPlaybookBrollToFrameProps } from "@/lib/playbookBeatBroll";
 export async function applyExclusiveBeatPipeline(params: {
   companyId: string;
   enableBroll: boolean;
+  scriptMode?: ScriptMode;
   segments: Array<{ lineNumber: number; speaker: string; text: string }>;
   props: MainCompositionInputProps;
 }): Promise<MainCompositionInputProps> {
-  if ((!isExclusiveBeatCompany(params.companyId) && !isPlaybookCompany(params.companyId)) || !params.enableBroll) {
+  if (
+    (!isExclusiveBeatCompany(params.companyId) && !isPlaybookCompany(params.companyId)) ||
+    !params.enableBroll ||
+    params.scriptMode === "technical_explainer"
+  ) {
     return params.props;
   }
   const playbook = loadBrandPlaybook(params.companyId);

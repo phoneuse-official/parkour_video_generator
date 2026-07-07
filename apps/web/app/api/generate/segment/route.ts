@@ -315,6 +315,7 @@ export async function PATCH(req: Request) {
   const patchedProps = await applyExclusiveBeatPipeline({
     companyId: company.id,
     enableBroll: true,
+    scriptMode,
     segments: rendered,
     props: toFrameSegments(response),
   });

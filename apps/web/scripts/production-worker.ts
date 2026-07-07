@@ -1076,7 +1076,7 @@ async function handlePrepare(
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
       scriptMode: scriptModeForProductionMode(job.productionMode),
-      brollMode: job.productionMode === "growth" ? "fast_library" : undefined,
+      brollMode: undefined,
     }, undefined, {
       timeoutMs: GENERATE_SSE_TIMEOUT_MS,
       label: `prepare ${variantId}`,

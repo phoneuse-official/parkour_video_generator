@@ -506,6 +506,7 @@ async function repairGeneratedPropsFromPayload(params: {
   const props = await applyExclusiveBeatPipeline({
     companyId: params.companyId,
     enableBroll: params.enableBroll,
+    scriptMode: params.payload.scriptMode,
     segments: params.payload.segments,
     props: toFrameSegments(params.payload),
   });

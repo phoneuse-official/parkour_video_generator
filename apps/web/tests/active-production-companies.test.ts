@@ -41,9 +41,12 @@ describe("active production companies", () => {
     };
     assert.equal(
       growthTitleFromSource(source, topic),
-      "live interview panic: Google recruiters are changing phone screens after the AI",
+      "live interview panic: Google recruiters are changing phone screens after the AI hiring",
     );
-    assert.equal(growthKeywordFromSource(source, topic), "software engineer interview news filter:media");
+    assert.equal(
+      growthKeywordFromSource(source, topic),
+      "coding interview tips Google recruiters are changing phone screens after the AI hiring surge",
+    );
     assert.match(growthSourceTakeaway(source, topic), /^X angle: Google recruiters/);
   });
 });

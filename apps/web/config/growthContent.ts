@@ -144,13 +144,26 @@ export function selectGrowthTopic(companyId: CompanyId, text: string): GrowthTop
 }
 
 function compactGrowthText(value: string, maxLength: number): string {
-  return value
+  const cleaned = value
     .replace(/\bDiscovery query:\s*/gi, "")
+    .replace(/\bhttps?:\/\/\S+/gi, "")
     .replace(/\s+/g, " ")
     .replace(/[.!?]+$/g, "")
-    .trim()
-    .slice(0, maxLength)
     .trim();
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+  const truncated = cleaned.slice(0, maxLength + 1);
+  const boundary = Math.max(
+    truncated.lastIndexOf(": "),
+    truncated.lastIndexOf("; "),
+    truncated.lastIndexOf(", "),
+    truncated.lastIndexOf(" "),
+  );
+  const cut = boundary >= Math.floor(maxLength * 0.62)
+    ? truncated.slice(0, boundary)
+    : cleaned.slice(0, maxLength);
+  return cut.replace(/[-,:;]+$/g, "").trim();
 }
 
 function sourcePlatformLabel(platform?: string | null): string {
@@ -179,21 +192,28 @@ export function growthSourceTakeaway(source: GrowthSourceInput, topic: GrowthTop
 }
 
 export function growthTitleFromSource(source: GrowthSourceInput, topic: GrowthTopic): string {
-  const headline = compactGrowthText(source.title ?? "", 58);
-  if (headline) {
+  const headline = compactGrowthText(source.title ?? "", 64);
+  if (headline && headline.toLowerCase() !== topic.label.toLowerCase()) {
     return `${topic.label}: ${headline}`;
   }
-  const query = compactGrowthText(source.query ?? "", 58);
+  const body = compactGrowthText(source.text ?? "", 64);
+  if (body && body.toLowerCase() !== topic.hook.toLowerCase()) {
+    return `${topic.label}: ${body}`;
+  }
+  const query = compactGrowthText(source.query ?? "", 64);
   if (query) {
     return `${topic.label}: ${query}`;
   }
-  return `${topic.label}: ${topic.hook.slice(0, 58)}`;
+  return `${topic.label}: one useful rule`;
 }
 
 export function growthKeywordFromSource(source: GrowthSourceInput, topic: GrowthTopic): string {
+  const headline = compactGrowthText(source.title ?? "", 72);
+  const body = compactGrowthText(source.text ?? "", 72);
   const query = compactGrowthText(source.query ?? "", 80);
-  if (source.platform && source.platform !== "web" && query) {
-    return query;
+  const sourceAngle = headline || body || query;
+  if (sourceAngle) {
+    return `${topic.brollSearchHints[0] ?? topic.label} ${sourceAngle}`;
   }
   return topic.brollSearchHints[0] ?? topic.label;
 }

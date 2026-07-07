@@ -1217,7 +1217,9 @@ export async function POST(req: Request) {
                 : resolveSegmentDurationSec(words, segmentPacing);
 
               const selectedBroll = selectedBrolls.get(segment.lineNumber);
-              const skipLegacyExclusiveBroll = company.id === "dapital" || company.id === "cluely";
+              const skipLegacyExclusiveBroll =
+                scriptMode !== "technical_explainer" &&
+                (company.id === "dapital" || company.id === "cluely");
               const brolls = body.enableBroll === false || skipLegacyExclusiveBroll
                 ? []
                 : fastLibraryBroll
@@ -1518,6 +1520,7 @@ export async function POST(req: Request) {
         renderProps = await applyExclusiveBeatPipeline({
           companyId: company.id,
           enableBroll: body.enableBroll !== false,
+          scriptMode,
           segments: planned,
           props: renderProps,
         });
