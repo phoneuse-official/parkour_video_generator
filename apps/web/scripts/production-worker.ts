@@ -218,6 +218,8 @@ const SOURCE_REFILL_MS = Number(process.env.PRODUCTION_SOURCE_REFILL_MS ?? 12000
 const SOURCE_SCRIPT_REVISION = process.env.PRODUCTION_SCRIPT_REVISION ?? "v20260512c";
 const SOURCE_MIN_SCORE = Number(process.env.PRODUCTION_SOURCE_MIN_SCORE ?? 58);
 const SOURCE_SCAN_PROVIDERS = parseSourceScanProviders(process.env.PRODUCTION_SOURCE_SCAN_PROVIDERS);
+const GENERATE_SSE_TIMEOUT_MS = Number(process.env.PRODUCTION_GENERATE_SSE_TIMEOUT_MS ?? 8 * 60 * 1000);
+const RENDER_SSE_TIMEOUT_MS = Number(process.env.PRODUCTION_RENDER_SSE_TIMEOUT_MS ?? 12 * 60 * 1000);
 const CONCURRENCY: Record<ProductionStage, number> = {
   source: Number(process.env.PRODUCTION_SOURCE_WORKERS ?? 1),
   script: Number(process.env.PRODUCTION_SCRIPT_WORKERS ?? 1),
@@ -338,16 +340,31 @@ async function readSseUntilDone<T>(
   path: string,
   body: unknown,
   onProgress?: (progress: { progress?: number; stage?: string }) => void,
+  options: { timeoutMs?: number; label?: string } = {},
 ): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutMs = options.timeoutMs;
+  const timeout = timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs)
+    : null;
   let response: Response;
   try {
     response = await fetchWithRetry(joinUrl(path), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (timeout) clearTimeout(timeout);
+    if (timedOut) {
+      throw new Error(`${options.label ?? path} timed out after ${Math.round((timeoutMs ?? 0) / 1000)}s.`);
+    }
     throw new Error(`${path}: ${message}`);
   }
   if (!response.ok || !response.body) {
@@ -358,40 +375,50 @@ async function readSseUntilDone<T>(
     } catch {
       if (text) error = text;
     }
+    if (timeout) clearTimeout(timeout);
     throw new Error(error);
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) {
-      throw new Error("SSE stream ended before done.");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        throw new Error("SSE stream ended before done.");
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let eolIndex: number;
+      while ((eolIndex = buffer.indexOf("\n\n")) !== -1) {
+        const block = buffer.slice(0, eolIndex);
+        buffer = buffer.slice(eolIndex + 2);
+        let event = "message";
+        let dataLine = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event: ")) event = line.slice(7).trim();
+          else if (line.startsWith("data: ")) dataLine += line.slice(6);
+        }
+        if (!dataLine) continue;
+        const payload = JSON.parse(dataLine) as T & { message?: string; progress?: number; stage?: string };
+        if (event === "progress") {
+          onProgress?.(payload);
+        }
+        if (event === "done") {
+          return payload;
+        }
+        if (event === "error") {
+          throw new Error(payload.message ?? "SSE route failed.");
+        }
+      }
     }
-    buffer += decoder.decode(value, { stream: true });
-    let eolIndex: number;
-    while ((eolIndex = buffer.indexOf("\n\n")) !== -1) {
-      const block = buffer.slice(0, eolIndex);
-      buffer = buffer.slice(eolIndex + 2);
-      let event = "message";
-      let dataLine = "";
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event: ")) event = line.slice(7).trim();
-        else if (line.startsWith("data: ")) dataLine += line.slice(6);
-      }
-      if (!dataLine) continue;
-      const payload = JSON.parse(dataLine) as T & { message?: string; progress?: number; stage?: string };
-      if (event === "progress") {
-        onProgress?.(payload);
-      }
-      if (event === "done") {
-        return payload;
-      }
-      if (event === "error") {
-        throw new Error(payload.message ?? "SSE route failed.");
-      }
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(`${options.label ?? path} timed out after ${Math.round((timeoutMs ?? 0) / 1000)}s.`);
     }
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 }
 
@@ -991,6 +1018,10 @@ async function handlePrepare(
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
       scriptMode: scriptModeForProductionMode(job.productionMode),
+      brollMode: job.productionMode === "growth" ? "fast_library" : undefined,
+    }, undefined, {
+      timeoutMs: GENERATE_SSE_TIMEOUT_MS,
+      label: `prepare ${variantId}`,
     });
     const brollIssues = enableBroll ? brollQualityGate(generatePayload) : [];
     if (job.productionMode === "quality" && brollIssues.length > 0) {
@@ -1070,6 +1101,10 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
             message: `Render ${variantId}: ${progressPercent}%`,
           });
         }
+      },
+      {
+        timeoutMs: RENDER_SSE_TIMEOUT_MS,
+        label: `render ${variantId}`,
       },
     );
     enqueueTask({

@@ -120,6 +120,128 @@ function textLooksLikeCta(text: string): boolean {
     /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
 }
 
+function isFastLibraryBrollMode(value: unknown): value is "fast_library" {
+  return value === "fast_library";
+}
+
+function cleanFastCardLine(value: string): string | null {
+  const cleaned = value
+    .replace(/^(Peter|Stewie):\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?]+$/g, "");
+  if (!cleaned || cleaned.length < 8) {
+    return null;
+  }
+  return cleaned.length > 58 ? `${cleaned.slice(0, 55).trim()}...` : cleaned;
+}
+
+function fastCardLines(text: string, query: string): string[] {
+  const sentences = text
+    .split(/(?<=[.!?])\s+/)
+    .map(cleanFastCardLine)
+    .filter((line): line is string => Boolean(line));
+  const queryLine = cleanFastCardLine(query);
+  return Array.from(new Set([queryLine, ...sentences].filter((line): line is string => Boolean(line)))).slice(0, 3);
+}
+
+function encodeGenerateCardBroll(payload: {
+  kind: string;
+  eyebrow: string;
+  title: string;
+  lines: string[];
+}): string {
+  return `card://${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+
+function buildFastLibraryPlan(
+  parsed: InputSegment[],
+  company: NonNullable<ReturnType<typeof resolveCompanyConfig>>,
+  scriptMode: NonNullable<PlannedSegment["scriptMode"]>,
+): PlannedSegment[] {
+  return parsed.map((segment, index) => {
+    const text = segment.text;
+    const lower = text.toLowerCase();
+    const isData =
+      /\b(\$|%|salary|compensation|pay|hiring|layoff|jobs?|headcount|offer|rejection|interview rate|conversion)\b/i.test(text);
+    const isProof =
+      /\b(source|report|study|news|article|linkedin|github|leetcode|openai|anthropic|google|meta|nvidia|amazon)\b/i.test(text);
+    const visualType: NonNullable<PlannedSegment["brollPlan"]>["visualType"] =
+      isData ? "data_card" : isProof ? "source_receipt" : "playbook_card";
+    const title =
+      visualType === "data_card" ? "FIELD SIGNAL" :
+      visualType === "source_receipt" ? "SOURCE ANGLE" :
+      "PRACTICAL MOVE";
+    const speaker = segment.manualSpeaker ?? (index % 2 === 0 ? "stewie" : "peter");
+    return {
+      id: segment.id,
+      lineNumber: segment.lineNumber,
+      rawLine: segment.rawLine,
+      text,
+      scriptMode,
+      speaker,
+      speakerSource: segment.manualSpeaker ? "manual" : "inferred",
+      manualBroll: segment.manualBroll,
+      highlightPhrases: segment.manualHighlightPhrases,
+      highlightSource: segment.manualHighlightPhrases.length > 0 ? "manual" : "none",
+      brollPlan: {
+        decisionSource: "inferred",
+        sopSlotType: visualType === "source_receipt" ? "proof_source" : "concept_visual",
+        visualType,
+        searchQuery: `${company.name} ${title.toLowerCase()} ${lower.slice(0, 90)}`.trim(),
+        reactionQuery: "",
+        generationPrompt: "",
+        anchorPhrase: null,
+        confidence: 0.82,
+        visualReason: "Fast library Growth mode: deterministic text-card B-roll for validation without external image search.",
+        targetStartSec: 0,
+        targetDurationSec: segment.lineNumber === 1 ? 3.2 : 2.6,
+      },
+    };
+  });
+}
+
+function resolveFastLibraryBroll(
+  segment: PlannedSegment,
+  company: NonNullable<ReturnType<typeof resolveCompanyConfig>>,
+  durationSec: number,
+): RenderedBroll | null {
+  const plan = segment.brollPlan;
+  if (!plan || plan.visualType === "none") {
+    return null;
+  }
+  const kind =
+    plan.visualType === "data_card" || plan.visualType === "chart"
+      ? "data_card"
+      : plan.visualType === "source_receipt" || plan.visualType === "proof_card"
+        ? "source_receipt"
+        : "playbook_card";
+  const title =
+    kind === "data_card" ? "FIELD SIGNAL" :
+    kind === "source_receipt" ? "SOURCE ANGLE" :
+    "PRACTICAL MOVE";
+  const lines = fastCardLines(segment.text, plan.searchQuery);
+  if (lines.length === 0) {
+    return null;
+  }
+  const end = Math.min(durationSec, Math.max(1.4, plan.targetDurationSec ?? 2.6));
+  return {
+    url: encodeGenerateCardBroll({
+      kind,
+      eyebrow: (company.followHandle || company.name).toUpperCase(),
+      title,
+      lines,
+    }),
+    start: 0,
+    end,
+    source: "generated",
+    mediaType: "image",
+    title,
+    query: plan.searchQuery,
+    anchorPhrase: plan.anchorPhrase,
+  };
+}
+
 const DAPITAL_DEFAULT_CTA_LINE = "Comment TRADE and I'll send you the best way to hop on.";
 
 function ensureDapitalFinalCta(
@@ -841,6 +963,7 @@ export async function POST(req: Request) {
     selectedBrolls?: unknown;
     sourceMedia?: unknown;
     scriptMode?: unknown;
+    brollMode?: unknown;
   };
   try {
     body = await req.json();
@@ -891,6 +1014,7 @@ export async function POST(req: Request) {
   const selectedBrollPreflight = await filterSelectedBrollMapForPreview(selectedBrollMap(body.selectedBrolls));
   const selectedBrolls = selectedBrollPreflight.selectedBrolls;
   const sourceMedia = normalizeSourceMedia(body.sourceMedia);
+  const fastLibraryBroll = isFastLibraryBrollMode(body.brollMode);
 
   let parsed: InputSegment[];
   try {
@@ -968,10 +1092,12 @@ export async function POST(req: Request) {
           : undefined;
 
         const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
-        let planned = await planSegments(parsed, company, requestedScriptMode);
+        let planned = fastLibraryBroll
+          ? buildFastLibraryPlan(parsed, company, requestedScriptMode ?? "technical_explainer")
+          : await planSegments(parsed, company, requestedScriptMode);
         let scriptMode = requestedScriptMode ?? planned.find((segment) => segment.scriptMode)?.scriptMode ?? inferScriptMode(planned);
         planned = planned.map((segment) => ({ ...segment, scriptMode }));
-        if (body.enableBroll !== false) {
+        if (body.enableBroll !== false && !fastLibraryBroll) {
           send("progress", { stage: "broll-director", progress: 0.08 });
           planned = await applyBrollDirector({ segments: planned, company, scriptMode });
           scriptMode = requestedScriptMode ?? planned.find((segment) => segment.scriptMode)?.scriptMode ?? inferScriptMode(planned);
@@ -1094,6 +1220,10 @@ export async function POST(req: Request) {
               const skipLegacyExclusiveBroll = company.id === "dapital" || company.id === "cluely";
               const brolls = body.enableBroll === false || skipLegacyExclusiveBroll
                 ? []
+                : fastLibraryBroll
+                  ? [resolveFastLibraryBroll(segment, company, durationSec)].filter(
+                      (item): item is RenderedBroll => item !== null,
+                    )
                 : selectedBroll
                   ? [{
                       ...selectedBroll,
@@ -1168,6 +1298,7 @@ export async function POST(req: Request) {
               if (
                 uniqueBrolls.length === 0 &&
                 body.enableBroll !== false &&
+                !fastLibraryBroll &&
                 company.id !== "dapital" &&
                 company.id !== "cluely" &&
                 (planned[item.index]?.brollPlans?.length || planned[item.index]?.brollPlan)
