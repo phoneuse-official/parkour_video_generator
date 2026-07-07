@@ -509,9 +509,6 @@ function growthNonAdGate(script: string, companyId: CompanyId): string[] {
     "discount",
     "promo",
     "sign up",
-    "try ",
-    "download ",
-    "buy ",
   ]
     .map((item) => item.toLowerCase().trim())
     .filter(Boolean);
