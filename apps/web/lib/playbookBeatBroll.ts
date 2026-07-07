@@ -829,6 +829,22 @@ export async function applyPlaybookBrollToFrameProps(
         }
       }
       if (!brollRaw) {
+        // A bare window reads as dead space (operator: "空白处太多"). Rather
+        // than leave the whole share blank when this window's clip can't be
+        // resolved (library empty + AI generation failed/saturated), hold the
+        // previous panel across it, or fall back to the brand reference so
+        // SOMETHING on-brand fills the gap.
+        const prev = panels[panels.length - 1];
+        if (prev) {
+          prev.endFrame = Math.min(segment.durationInFrames, windowEnd);
+          continue;
+        }
+        const fallbackSlot = beatConfig.slots.find((s) => s.name === beatConfig.defaultSlot) ?? beatConfig.slots[0];
+        const ref = fallbackSlot ? brandReferenceBroll(playbook, segment, fallbackSlot) : null;
+        if (ref) {
+          const placedRef = finalizePanel({ ...ref, startFrame: windowStart, endFrame: windowEnd }, segment);
+          if (placedRef) panels.push(placedRef);
+        }
         continue;
       }
       // Fit the chosen content into this window (fills it end to end).
