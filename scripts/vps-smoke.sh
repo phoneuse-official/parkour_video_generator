@@ -54,10 +54,16 @@ if ! systemctl is-active --quiet 'pf-*' 2>/dev/null && ! pgrep -f '[c]li-render-
 fi
 
 # ── 2. listeners ─────────────────────────────────────────────────────────
-for port in 3000 8789 8790 8791 443; do
+# 3000=web, 8789=video-worker, 8790=projectx, 443=nginx TLS. 8791 belongs to the
+# OPTIONAL video-worker-extra-1 (see §1) — only required if that unit exists.
+for port in 3000 8789 8790 443; do
   if ss -ltn 2>/dev/null | grep -q ":$port "; then ok "port $port listening"
   else bad "port $port NOT listening"; fi
 done
+if systemctl list-unit-files 'parkourforge-video-worker-extra-*.service' --no-legend 2>/dev/null | grep -q .; then
+  ss -ltn 2>/dev/null | grep -q ":8791 " && ok "port 8791 (extra worker) listening" \
+    || warn "extra worker unit exists but port 8791 not listening"
+fi
 
 # ── 3. binaries + python deps ────────────────────────────────────────────
 for bin in ffmpeg ffprobe ruby node pnpm yt-dlp nginx; do
