@@ -132,6 +132,7 @@ def init_db() -> None:
             ("parent_job_id", "TEXT"),
             ("variant_index", "INTEGER"),
             ("fix_state_json", "TEXT"),
+            ("resume_attempts", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
@@ -331,7 +332,8 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 subtitle_position = ?, resolution = ?, output_label = ?, original_path = ?, work_dir = ?,
 	                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
 	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
-	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?
+	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?,
+	                resume_attempts = ?
             WHERE id = ?
             """,
             (
@@ -364,30 +366,68 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 next_row.get("parent_job_id"),
                 next_row.get("variant_index"),
                 next_row.get("fix_state_json"),
+                next_row.get("resume_attempts", 0),
                 job_id,
             ),
         )
+
+
+def max_resume_attempts() -> int:
+    """How many times a stuck PROCESSING job may be auto-requeued before it is
+    dead-lettered to FAILED. Without this cap a render that keeps dying mid-flight
+    (OOM kill, worker restart) is requeued → reclaimed → dies → forever, pinning
+    every CPU with ffmpeg and starving healthy renders (incident 2026-07-07)."""
+    return _env_int("CODEX_MAX_RESUME_ATTEMPTS", 3, 1, 20)
 
 
 def requeue_processing_jobs(stale_after_minutes: int = 60) -> int:
     cutoff = (
         datetime.now(timezone.utc) - timedelta(minutes=max(1, stale_after_minutes))
     ).isoformat(timespec="seconds").replace("+00:00", "Z")
+    cap = max_resume_attempts()
+    dead_lettered: list[str] = []
     with connect() as conn:
+        # Jobs that already spent their resume budget: stop the loop, mark FAILED.
+        dead_lettered = [
+            str(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM jobs WHERE status = 'PROCESSING' AND updated_at < ? AND resume_attempts >= ?",
+                (cutoff, cap),
+            ).fetchall()
+        ]
+        if dead_lettered:
+            conn.execute(
+                """
+                UPDATE jobs
+                SET status = 'FAILED',
+                    phase = 'Failed',
+                    error_message = 'Dead-lettered after ' || resume_attempts
+                        || ' resume attempts (render kept failing to finish)',
+                    updated_at = ?
+                WHERE status = 'PROCESSING' AND updated_at < ? AND resume_attempts >= ?
+                """,
+                (now_iso(), cutoff, cap),
+            )
+        # Everyone still under the cap: requeue and count the attempt.
         result = conn.execute(
             """
             UPDATE jobs
             SET status = 'QUEUED',
                 phase = 'Waiting for slot',
                 progress = 0,
+                resume_attempts = resume_attempts + 1,
                 updated_at = ?,
                 error_message = NULL
             WHERE status = 'PROCESSING'
               AND updated_at < ?
+              AND resume_attempts < ?
             """,
-            (now_iso(), cutoff),
+            (now_iso(), cutoff, cap),
         )
-        return int(result.rowcount or 0)
+        requeued = int(result.rowcount or 0)
+    for job_id in dead_lettered:
+        refund_failed_job_credits(job_id, "Refunded dead-lettered job (exceeded resume attempts)")
+    return requeued
 
 
 def claim_next_queued_job(lane: str = "any") -> str | None:

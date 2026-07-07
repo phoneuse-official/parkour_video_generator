@@ -2754,6 +2754,8 @@ def _retry_job_from_row(row, *, trigger: bool = True) -> dict[str, Any]:
             "error_message": None,
             "final_path": None,
             "credits_refunded": 0,
+            # Human explicitly retried — give it a fresh resume budget.
+            "resume_attempts": 0,
         },
     )
     if trigger:
@@ -2852,6 +2854,8 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
                             "phase": "Waiting for slot",
                             "progress": 0,
                             "error_message": None,
+                            # Human explicitly restarted — fresh resume budget.
+                            "resume_attempts": 0,
                         },
                     )
                     changed.append(job_id)

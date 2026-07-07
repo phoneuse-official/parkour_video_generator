@@ -55,7 +55,7 @@ from .backgrounds import (
     minecraft_background_candidates,
     select_minecraft_background,
 )
-from .db import claim_next_queued_job, connect, get_job_row, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
+from .db import claim_next_queued_job, connect, get_job_row, max_resume_attempts, now_iso, refund_failed_job_credits, requeue_processing_jobs, update_job
 from .hard_ads import (
     append_hard_ad_to_video,
     get_hard_ad,
@@ -3095,7 +3095,7 @@ def requeue_inactive_processing_jobs_without_processes(
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT id, work_dir
+            SELECT id, work_dir, resume_attempts
             FROM jobs
             WHERE status = 'PROCESSING'
               AND updated_at < ?
@@ -3103,7 +3103,9 @@ def requeue_inactive_processing_jobs_without_processes(
             (cutoff,),
         ).fetchall()
 
+    cap = max_resume_attempts()
     requeue_ids: list[str] = []
+    dead_letter_ids: list[str] = []
     for row in rows:
         job_id = str(row["id"])
         if job_id in local_active_job_ids:
@@ -3112,27 +3114,54 @@ def requeue_inactive_processing_jobs_without_processes(
         work_dir = Path(str(work_dir_value)) if work_dir_value else None
         if work_dir is not None and active_processes_file_has_live_group(active_processes_path(work_dir)):
             continue
-        requeue_ids.append(job_id)
+        # Cap the resume loop: a job whose process group keeps dying before it
+        # finishes must be dead-lettered, not requeued forever (incident 2026-07-07).
+        if int(row["resume_attempts"] or 0) >= cap:
+            dead_letter_ids.append(job_id)
+        else:
+            requeue_ids.append(job_id)
 
-    if not requeue_ids:
+    if not requeue_ids and not dead_letter_ids:
         return 0
 
-    placeholders = ", ".join("?" for _ in requeue_ids)
     with connect() as conn:
-        result = conn.execute(
-            f"""
-            UPDATE jobs
-            SET status = 'QUEUED',
-                phase = 'Waiting for slot',
-                progress = 0,
-                updated_at = ?,
-                error_message = NULL
-            WHERE status = 'PROCESSING'
-              AND id IN ({placeholders})
-            """,
-            (now_iso(), *requeue_ids),
-        )
-        return int(result.rowcount or 0)
+        if dead_letter_ids:
+            placeholders = ", ".join("?" for _ in dead_letter_ids)
+            conn.execute(
+                f"""
+                UPDATE jobs
+                SET status = 'FAILED',
+                    phase = 'Failed',
+                    error_message = 'Dead-lettered after ' || resume_attempts
+                        || ' resume attempts (render process kept dying before completion)',
+                    updated_at = ?
+                WHERE status = 'PROCESSING'
+                  AND id IN ({placeholders})
+                """,
+                (now_iso(), *dead_letter_ids),
+            )
+        requeued = 0
+        if requeue_ids:
+            placeholders = ", ".join("?" for _ in requeue_ids)
+            result = conn.execute(
+                f"""
+                UPDATE jobs
+                SET status = 'QUEUED',
+                    phase = 'Waiting for slot',
+                    progress = 0,
+                    resume_attempts = resume_attempts + 1,
+                    updated_at = ?,
+                    error_message = NULL
+                WHERE status = 'PROCESSING'
+                  AND id IN ({placeholders})
+                """,
+                (now_iso(), *requeue_ids),
+            )
+            requeued = int(result.rowcount or 0)
+
+    for job_id in dead_letter_ids:
+        refund_failed_job_credits(job_id, "Refunded dead-lettered job (render process kept dying)")
+    return requeued
 
 
 def recover_stale_queue_jobs_once() -> None:
