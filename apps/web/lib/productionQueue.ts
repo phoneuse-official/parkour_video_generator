@@ -387,7 +387,7 @@ export function createDaily100Job(options: {
   }
 
   const timestamp = nowIso();
-  const targetVideos = clampInt(options.targetVideos, 100, 1, 150);
+  const targetVideos = clampInt(options.targetVideos, 210, 1, 210);
   const batchSize = clampInt(options.batchSize, 5, 1, 5);
   const maxBatches = clampInt(
     options.maxBatches,

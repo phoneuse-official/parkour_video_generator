@@ -73,6 +73,7 @@ const volumeTargets = [
   { label: "Daily25", value: 25 },
   { label: "Daily50", value: 50 },
   { label: "Daily100", value: 100 },
+  { label: "Daily210", value: 210 },
 ];
 const renderModes: Array<{ id: ProductionSettings["productionMode"]; label: string }> = [
   { id: "fast", label: "Fast preview" },
@@ -181,7 +182,7 @@ export function ProductionControls({
 
         <div>
           <div className="text-xs font-semibold uppercase text-muted-foreground">Target videos</div>
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {volumeTargets.map((target) => (
               <button
                 key={target.label}

@@ -31,9 +31,9 @@ type ProductionWorkersResponse = ProductionWorkerStatus & {
 
 const DEFAULT_SETTINGS: ProductionSettings = {
   companyId: DEFAULT_COMPANY_ID,
-  targetVideos: 100,
+  targetVideos: 210,
   batchSize: 5,
-  maxBatches: 28,
+  maxBatches: 50,
   productionMode: "growth",
   renderQuality: "draft",
   scanFirst: true,
