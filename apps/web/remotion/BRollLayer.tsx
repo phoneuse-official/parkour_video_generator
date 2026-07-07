@@ -178,7 +178,15 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
     [1, 0],
     { extrapolateLeft: "clamp", extrapolateRight: "clamp" },
   );
-  const scale = introScale;
+  // Ken-Burns: still b-roll (AI images, cards, gifs) gets a slow continuous
+  // zoom across its whole hold so it never reads as a dead frozen frame — the
+  // motion the operator wanted from pixverse, at zero relay/throughput cost.
+  // Videos already move, so they are exempt.
+  const isStillBroll = broll.mediaType !== "video";
+  const kenBurnsZoom = isStillBroll
+    ? interpolate(localFrame, [0, visibleDurationFrames], [0, 0.1], { extrapolateRight: "clamp" })
+    : 0;
+  const scale = introScale + kenBurnsZoom;
   const motionPreset = visualStyle?.motionPreset ?? "subtle-zoom";
   const impactShake =
     localFrame < 10 && (cardLikeUrl(broll.url) || motionPreset === "pop-shake")

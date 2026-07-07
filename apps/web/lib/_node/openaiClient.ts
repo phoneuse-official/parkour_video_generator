@@ -292,6 +292,16 @@ function isProviderUnavailableFailure(status: number, body: string): boolean {
   );
 }
 
+/** Relay upstream is momentarily overloaded (not out of quota) — transient,
+ * recovers on its own. Distinct from provider-unavailable so it does NOT
+ * trigger the long skip-cooldown; the caller just falls back for this beat. */
+function isUpstreamSaturation(status: number, body: string): boolean {
+  return (
+    (status === 429 || status >= 500) &&
+    /上游负载已饱和|upstream.{0,20}saturat|group.{0,20}(load|saturat)|负载已饱和|please try again later/i.test(body)
+  );
+}
+
 function providerUnavailableKey(kind: UsageCounterKind, model: string): string {
   return `${kind}:${model}`;
 }
@@ -389,6 +399,17 @@ async function fetchWithRetry(
         const body = await response.clone().text().catch(() => "");
         if (isProviderUnavailableFailure(response.status, body)) {
           return response;
+        }
+        // Relay upstream saturation (429 "上游负载已饱和"): a slow retry-storm
+        // here stalls the /api/generate request until the render batch aborts
+        // it. Give it ONE short retry then bail to the caller's fallback
+        // (library b-roll) so the batch keeps moving — no 10-min cooldown.
+        if (isUpstreamSaturation(response.status, body)) {
+          if (attempt >= 2) {
+            return response;
+          }
+          await sleep(600);
+          continue;
         }
         await sleep(1000 * 2 ** (attempt - 1));
         continue;
