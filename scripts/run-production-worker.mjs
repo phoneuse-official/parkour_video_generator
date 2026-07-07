@@ -33,7 +33,28 @@ const child = spawn(
   },
 );
 
+let shutdownTimer = null;
+let shutdownSignal = null;
+
+function forwardShutdown(signal) {
+  if (shutdownSignal) {
+    return;
+  }
+  shutdownSignal = signal;
+  child.kill(signal);
+  shutdownTimer = setTimeout(() => {
+    child.kill("SIGKILL");
+  }, 15_000);
+  shutdownTimer.unref?.();
+}
+
+process.on("SIGINT", () => forwardShutdown("SIGINT"));
+process.on("SIGTERM", () => forwardShutdown("SIGTERM"));
+
 child.on("exit", (code, signal) => {
+  if (shutdownTimer) {
+    clearTimeout(shutdownTimer);
+  }
   if (signal) {
     process.kill(process.pid, signal);
     return;

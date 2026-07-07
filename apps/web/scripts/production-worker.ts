@@ -967,6 +967,11 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
       resetQueue: task.payload.resetQueue === true,
     }),
   }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedAfterScan: true });
+    return;
+  }
   const enqueued = await enqueueScriptCandidatesFromQueue(task, job);
   enqueueTask({
     jobId: task.jobId,
@@ -1007,6 +1012,11 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
           allowWeakBridge: job.productionMode === "fast",
         }),
       });
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedAfterScript: true });
+    return;
+  }
   if (rewrite.kind === "rejected") {
     const reason =
       rewrite.sourceQuality?.issues?.length
@@ -1080,6 +1090,11 @@ async function handlePrepare(
       timeoutMs: GENERATE_SSE_TIMEOUT_MS,
       label: `prepare ${variantId}`,
     });
+    const latestJob = getProductionJob(task.jobId);
+    if (!latestJob || latestJob.status !== "running") {
+      completeTask(task.id, { stoppedAfterGenerate: true, variantId });
+      return;
+    }
     const brollIssues = enableBroll ? brollQualityGate(generatePayload) : [];
     if (job.productionMode === "quality" && brollIssues.length > 0) {
       const message = `Quality B-roll gate failed for ${variantId}: ${brollIssues.slice(0, 3).join(" ")}`;
@@ -1164,6 +1179,11 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
         label: `render ${variantId}`,
       },
     );
+    const latestJob = getProductionJob(task.jobId);
+    if (!latestJob || latestJob.status !== "running") {
+      completeTask(task.id, { stoppedAfterRender: true, variantId });
+      return;
+    }
     enqueueTask({
       jobId: task.jobId,
       stage: "upload",
@@ -1298,7 +1318,7 @@ async function patchRenderedDecision(params: {
 async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Promise<void> {
   const { entry, variant, variantId, generatePayload, renderPayload } = task.payload;
   const job = getProductionJob(task.jobId);
-  if (!job) {
+  if (!job || job.status !== "running") {
     completeTask(task.id);
     return;
   }

@@ -645,13 +645,22 @@ export function requestStopProductionJob(jobId?: string): ProductionJob | null {
     `).run(timestamp, timestamp, target.id);
     db.prepare(`
       UPDATE production_tasks
-      SET status = 'cancelled', updated_at = ?, finished_at = ?, error = 'Job stopped by user'
-      WHERE job_id = ? AND status IN ('queued', 'retrying')
+      SET status = 'cancelled',
+          lease_owner = NULL,
+          lease_expires_at = NULL,
+          updated_at = ?,
+          finished_at = ?,
+          error = 'Job stopped by user'
+      WHERE job_id = ?
+        AND (
+          status IN ('queued', 'retrying')
+          OR (status = 'running' AND stage != 'render')
+        )
     `).run(timestamp, timestamp, target.id);
     appendEventSync(db, {
       jobId: target.id,
       stage: "job",
-      message: "Stop requested. Queued work was cancelled; running render may finish naturally.",
+      message: "Stop requested. Queued and non-render running work was cancelled; running render may finish naturally.",
     });
     db.exec("COMMIT;");
   } catch (error) {
