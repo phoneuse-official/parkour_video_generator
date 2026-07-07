@@ -88,6 +88,26 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
     // studioBroll's playbook-aware brand branches.
     return hookGraphicPrompt(`${spokenText} ${context}`.slice(0, 400), playbook.companyId);
   }
+
+  // Cluely's whole product IS a real-time on-screen answer overlay, so its
+  // b-roll must SHOW that capability — a person on a call with a subtle
+  // floating assistant panel surfacing a suggested answer the moment they'd
+  // otherwise blank. The generic "no app UI / no readable text" ban below
+  // erases exactly the thing the operator wants demonstrated, so cluely gets
+  // a tailored brief that permits a tasteful, abstract overlay.
+  if (playbook.companyId === "cluely") {
+    return [
+      "Create a realistic cinematic horizontal 16:9 B-roll image for a fast TikTok-style Cluely Peter/Stewie video.",
+      "CORE SUBJECT: Cluely's real-time assist in action — a person mid video-call or interview (headphones, laptop) with a SUBTLE translucent floating answer panel glowing at the edge of their screen, as if it just surfaced the perfect thing to say the moment they'd otherwise freeze.",
+      "The overlay reads as a tasteful private assistant hint: a soft glassy card with a couple of short suggested-answer lines, blurred/abstract enough to be unreadable — never real pricing, logos, or specific claims.",
+      "Premium blue workspace lighting, confident calm subject, instantly readable at a glance.",
+      "Do not include Peter, Stewie, Family Guy characters, brand logos, captions, or subtitles.",
+      `Script line: ${spokenText}`,
+      `Nearby context: ${context}`,
+      slot.aiBrief ?? "Show the real-time answer overlay helping someone nail the moment.",
+    ].join("\n");
+  }
+
   return [
     `Create a realistic horizontal 16:9 B-roll image for a fast TikTok-style ${playbook.displayName} Peter/Stewie video.`,
     "The image should be concrete, cinematic, and easy to understand at a glance.",

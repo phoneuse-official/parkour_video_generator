@@ -206,6 +206,10 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
     objectFit: frameConfig.objectFit,
     objectPosition: "center center",
     borderRadius: 0,
+    // Match the gameplay background's punch so b-roll panels don't read as
+    // washed-out next to it (operator: cluely b-roll looked low-saturation).
+    // Skip cards — they're already vivid flat colors that over-saturate.
+    filter: card ? undefined : "saturate(1.2) contrast(1.06) brightness(1.04)",
   };
 
   const renderMedia = () => {
@@ -397,25 +401,32 @@ export const BRollLayer: React.FC<{ broll: FrameBroll; visualStyle?: CreativeVis
       );
     }
     switch (broll.mediaType) {
-      case "video":
-        const loopDurationFrames = Math.max(
-          8,
-          Math.min(
-            visibleDurationFrames,
-            Math.round(fps * (broll.sourceDurationSec && broll.sourceDurationSec > 0 ? broll.sourceDurationSec : 1.35)),
-          ),
+      case "video": {
+        const sourceFrames = Math.round(
+          fps * (broll.sourceDurationSec && broll.sourceDurationSec > 0 ? broll.sourceDurationSec : 1.35),
         );
+        const loopDurationFrames = Math.max(8, Math.min(visibleDurationFrames, sourceFrames));
+        // When the clip is longer than its on-screen window, show its TAIL, not
+        // its lead-in — the payoff (e.g. Cluely's answer overlay surfacing) sits
+        // at the end of these pre-trimmed sections, and starting from frame 0
+        // cut it off right as it got good (operator, 2026-07-07). Leave a small
+        // 0.2s head so the reveal isn't already mid-motion.
+        const tailOffset = sourceFrames > loopDurationFrames + Math.round(fps * 0.3)
+          ? Math.max(0, sourceFrames - loopDurationFrames - Math.round(fps * 0.2))
+          : 0;
         return (
           <Loop durationInFrames={loopDurationFrames}>
             <OffthreadVideo
               src={mediaSrc}
               muted
+              startFrom={tailOffset}
               style={mediaStyle}
               delayRenderTimeoutInMilliseconds={120000}
               delayRenderRetries={2}
             />
           </Loop>
         );
+      }
       case "gif":
         return <Img src={mediaSrc} onError={() => setMediaFailed(true)} style={mediaStyle} />;
       default:
