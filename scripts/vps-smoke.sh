@@ -19,11 +19,21 @@ warn() { WARN_N=$((WARN_N + 1)); printf 'WARN  %s\n' "$1"; }
 env_val() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-; }
 
 # ── 1. systemd units ─────────────────────────────────────────────────────
-for unit in parkourforge-web parkourforge-video-worker \
-            parkourforge-video-worker-extra-1 parkourforge-projectx \
+# Required core units. NOTE: never `systemctl restart` a list containing a unit
+# that doesn't exist — systemd fails the WHOLE transaction and silently skips the
+# real restart (incident 2026-07-07: a worker code change never went live because
+# the restart list named a non-existent -extra-1 unit).
+for unit in parkourforge-web parkourforge-video-worker parkourforge-projectx \
             parkourforge-production-worker; do
   if systemctl is-active --quiet "$unit"; then ok "unit $unit active"
   else bad "unit $unit NOT active"; fi
+done
+# Extra video-worker instances are OPTIONAL (scale-out). Only require the ones
+# that actually exist to be active; absence is fine, not a failure.
+for xunit in $(systemctl list-unit-files 'parkourforge-video-worker-extra-*.service' \
+                --no-legend 2>/dev/null | awk '{print $1}'); do
+  if systemctl is-active --quiet "$xunit"; then ok "extra worker $xunit active"
+  else warn "extra worker $xunit present but not active"; fi
 done
 systemctl is-active --quiet parkourforge-cleanup.timer \
   && ok "cleanup timer active" || warn "cleanup timer not active"
