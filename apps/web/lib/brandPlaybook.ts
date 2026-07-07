@@ -120,6 +120,17 @@ export type BrandPlaybook = {
      * run ~24 changes/min. Default 90 (3s) keeps holds long/un-choppy; set
      * lower (e.g. 70 ≈ 2.3s) to lift density. */
     comfortHoldFrames?: number;
+    /** Density FLOOR: no single broll panel may hold longer than this — long
+     * segments (incl. the outro/CTA and other single-panel lines) are split
+     * into enough panels that each window stays <= maxHoldFrames, so broll
+     * keeps changing. This is the real density lever (metric = panel count /
+     * min): winners never hold > ~2.5s. 0/undefined = disabled. Bounded by the
+     * 42f/1.4s flicker floor. */
+    maxHoldFrames?: number;
+    /** When true, disable the cross-line span (one clip held across two lines).
+     * Spanning halves the panel count over ~8.5s, tanking density; off for
+     * brands chasing winners' ~24 changes/min. */
+    disableCrossLineSpan?: boolean;
     /** AI text-to-video b-roll (pixverse via the relay — ~¥1.85/5s clip at
      * 720p). Clips are cached by prompt hash, so fanout variants reuse
      * them — cost scales per SCRIPT, not per variant. kling-relay works but

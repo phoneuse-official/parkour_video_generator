@@ -752,6 +752,7 @@ export async function applyPlaybookBrollToFrameProps(
     const spanEnd = next ? absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES : spanStart;
     const spanDurationSec = (spanEnd - spanStart) / fps;
     const spanEligible =
+      !beatConfig.disableCrossLineSpan &&
       spanCandidate &&
       spanClipIsContent &&
       spanCandidate.mediaType === "video" &&
@@ -791,6 +792,16 @@ export async function applyPlaybookBrollToFrameProps(
     let panelCount = Math.max(1, Math.min(requestedCap, targetBeats.length || 1));
     while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < comfortHoldFrames) {
       panelCount -= 1;
+    }
+    // Density FLOOR (the real lever — metric is panel count / min): no window
+    // may hold longer than maxHoldFrames, so long single-panel lines (outro/CTA,
+    // reveal-less content lines) are forced to split and broll keeps changing.
+    // Bounded by the flicker floor so windows never drop below 42f/1.4s.
+    const maxHoldFrames = beatConfig.maxHoldFrames ?? 0;
+    if (maxHoldFrames > 0) {
+      const byMaxHold = Math.ceil(segment.durationInFrames / maxHoldFrames);
+      const flickerCap = Math.max(1, Math.floor(segment.durationInFrames / 42));
+      panelCount = Math.min(Math.max(panelCount, byMaxHold), flickerCap);
     }
     // Reuse the clip already fetched for the span probe as the first panel so
     // we don't fetch (and pay for / dedup) twice.

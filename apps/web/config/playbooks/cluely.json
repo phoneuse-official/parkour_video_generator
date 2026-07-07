@@ -18,6 +18,8 @@
     "maxGeneratedImages": 14,
     "minSegmentFrames": 84,
     "comfortHoldFrames": 70,
+    "maxHoldFrames": 84,
+    "disableCrossLineSpan": true,
     "brollWorthyPattern": "cluely|sales|call|interview|meeting|overlay|screen|share|price|deal|question|answer|panic|freeze|silence|comment|checklist|cta|closer|clutch|invisible",
     "sfxAssets": {
       "card_pop": "assets/sfx/kxKCRaAEwAY/04_ui_tiny_accents/01_tiny_accent_orig043.mp3",
