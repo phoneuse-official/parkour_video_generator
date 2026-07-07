@@ -181,8 +181,11 @@ function maxBrollsForSegment(segment: FrameSegment): number {
   else if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) base = 2;
   else if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) base = 2;
   const byMaxHold = Math.ceil(segment.durationInFrames / DAPITAL_MAX_HOLD_FRAMES);
+  // Never allow more panels than keep every even slot >= minHold — caps the
+  // keyword base too, so a short "worthy" line can't demand 3 panels it can only
+  // render as sub-second flicker.
   const capByMinHold = Math.max(1, Math.floor(segment.durationInFrames / DAPITAL_MIN_HOLD_FRAMES));
-  return Math.max(base, Math.min(byMaxHold, capByMinHold));
+  return Math.min(Math.max(base, byMaxHold), capByMinHold);
 }
 
 function wordFrameForAnchor(segment: FrameSegment, anchor: RegExp): number {
@@ -326,6 +329,75 @@ function aiVideoBrollEnabled(): boolean {
   );
 }
 
+function positiveEnvNumber(name: string, fallback: number, min: number): number {
+  const parsed = Number(process.env[name] ?? fallback);
+  return Number.isFinite(parsed) ? Math.max(min, parsed) : fallback;
+}
+
+const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS",
+  45_000,
+  5_000,
+);
+const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD",
+  2,
+  1,
+);
+const DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS",
+  3 * 60_000,
+  15_000,
+);
+
+let consecutiveDynamicAiBrollTimeouts = 0;
+let dynamicAiBrollCooldownUntil = 0;
+
+function dynamicAiBrollCircuitOpen(): boolean {
+  return Date.now() < dynamicAiBrollCooldownUntil;
+}
+
+function noteDynamicAiBrollSuccess(): void {
+  consecutiveDynamicAiBrollTimeouts = 0;
+}
+
+function noteDynamicAiBrollTimeout(label: string): void {
+  consecutiveDynamicAiBrollTimeouts += 1;
+  if (consecutiveDynamicAiBrollTimeouts >= DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD) {
+    dynamicAiBrollCooldownUntil = Date.now() + DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS;
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll relay degraded after ${consecutiveDynamicAiBrollTimeouts} timeouts (${label}); ` +
+        `skipping dynamic AI for ${Math.round(DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS / 1000)}s and using library b-roll`,
+    );
+  }
+}
+
+function isDynamicAiBrollTimeout(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /\b(timeout|timed out|abort|aborted|operation was aborted|saturat|overload|429|socket|terminated)\b/i.test(error.message)
+  );
+}
+
+async function withDynamicAiBrollTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(
+        new Error(
+          `${label} timed out after ${Math.round(DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS / 1000)}s`,
+        ),
+      );
+    }, DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
 /** Motion brief for animating a storyboard still — the still already carries
  * the composition, so the video prompt only directs movement. */
 function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
@@ -401,6 +473,41 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
   } catch (error) {
     console.warn(
       "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+}
+
+async function generateDynamicDapitalAiBrollGuarded(
+  spec: AiStoryboardSpec,
+  seed: string,
+  label: string,
+): Promise<DynamicAiBrollResult | null> {
+  if (isTestRuntime()) {
+    return null;
+  }
+  if (dynamicAiBrollCircuitOpen()) {
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll circuit open; using library fallback for ${label}`,
+    );
+    return null;
+  }
+  try {
+    const result = await withDynamicAiBrollTimeout(
+      generateDynamicDapitalAiBroll(spec, seed),
+      `Dapital dynamic AI b-roll (${label})`,
+    );
+    if (result) {
+      noteDynamicAiBrollSuccess();
+    }
+    return result;
+  } catch (error) {
+    if (isDynamicAiBrollTimeout(error)) {
+      noteDynamicAiBrollTimeout(label);
+    }
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll skipped for ${label}; using library fallback:`,
       error instanceof Error ? error.message : String(error),
     );
     return null;
@@ -643,7 +750,11 @@ async function resolveAiStoryboardBrollsForSegment(params: {
     const endFrame = Math.min(params.segment.durationInFrames, startFrame + spec.durationFrames);
     if (endFrame - startFrame < 10) continue;
     const dynamicResult = spec.dynamic
-      ? await generateDynamicDapitalAiBroll(spec, params.seed)
+      ? await generateDynamicDapitalAiBrollGuarded(
+          spec,
+          params.seed,
+          `segment ${params.segment.id} ${spec.title}`,
+        )
       : spec.assetUrl
         ? { url: spec.assetUrl, mediaType: "image" as const, sourceDurationSec: undefined }
         : null;
@@ -671,23 +782,34 @@ function normalizeSegmentBrolls(segment: FrameSegment, brolls: FrameBroll[]): Fr
   const normalized: FrameBroll[] = [];
   let cursor = 0;
   const minGapFrames = 8;
-  // When a line hosts multiple panels, cap each to its even share of the segment
-  // so they divide ~evenly (each ~2.2-2.8s) instead of the first clip eating the
-  // whole line and squeezing the rest to nothing — this is what turns the higher
-  // panel count into real added density.
-  const evenShareFrames = maxCount > 1
+  // Multi-panel lines divide the segment into EVEN position slots (each
+  // ~2.2-2.8s) rather than honoring each clip's spoken-anchor start. Anchoring
+  // left late clips only a few frames of room, producing sub-second flicker
+  // panels (0.57s minHold, gate flicker warning). Even slotting keeps every
+  // panel above the flicker floor while preserving per-panel content order.
+  const multi = maxCount > 1;
+  const shareFrames = multi
     ? Math.max(DAPITAL_MIN_HOLD_FRAMES, Math.floor(segment.durationInFrames / maxCount))
     : segment.durationInFrames;
 
   for (const broll of sorted) {
     if (normalized.length >= maxCount) break;
-    const originalDuration = Math.min(
-      Math.max(42, broll.endFrame - broll.startFrame),
-      evenShareFrames,
-    );
-    const startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
-    const endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
-    if (endFrame - startFrame < 10) {
+    let startFrame: number;
+    let endFrame: number;
+    if (multi) {
+      const slot = normalized.length;
+      startFrame = slot * shareFrames;
+      endFrame = slot === maxCount - 1
+        ? segment.durationInFrames
+        : Math.min(segment.durationInFrames, startFrame + shareFrames - minGapFrames);
+    } else {
+      const originalDuration = Math.max(42, broll.endFrame - broll.startFrame);
+      startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
+      endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
+    }
+    // Drop anything below the 42f/1.4s flicker floor rather than render a
+    // flickering panel (the leftover tail is absorbed by the tail-fill below).
+    if (endFrame - startFrame < 42) {
       continue;
     }
     normalized.push({
@@ -960,7 +1082,11 @@ async function resolveDapitalAiFallbackForBeat(params: {
     }),
     dynamic: true,
   };
-  const dynamicResult = await generateDynamicDapitalAiBroll(spec, params.seed);
+  const dynamicResult = await generateDynamicDapitalAiBrollGuarded(
+    spec,
+    params.seed,
+    `beat ${params.beat.id} ${spec.title}`,
+  );
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {
     return null;
   }
