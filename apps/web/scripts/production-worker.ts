@@ -687,6 +687,43 @@ function rankSourceCandidate(
   );
 }
 
+async function enqueueScriptCandidatesFromQueue(
+  task: ProductionTask<WorkerPayloads["source"]>,
+  job: NonNullable<ReturnType<typeof getProductionJob>>,
+): Promise<number> {
+  const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
+    `/api/discovery/queue?company=${job.companyId}&limit=200`,
+    undefined,
+    { attempts: 2, timeoutMs: QUEUE_FETCH_TIMEOUT_MS },
+  );
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedBeforeEnqueue: true });
+    return 0;
+  }
+  let enqueued = 0;
+  const candidates = queue.entries
+    .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId, latestJob.productionMode))
+    .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId, latestJob.productionMode))
+    .slice(0, 100);
+  for (const entry of candidates) {
+    if (enqueueTask({
+      jobId: task.jobId,
+      stage: "script",
+      payload: { entry },
+      uniqueKey: `${task.jobId}:script:${SOURCE_SCRIPT_REVISION}:${entry.candidate.id}`,
+      maxAttempts: 6,
+    })) {
+      enqueued += 1;
+    }
+  }
+  appendProductionEvent(task.jobId, {
+    stage: "source",
+    message: `Source worker enqueued ${enqueued}/${candidates.length} script candidates.`,
+  });
+  return enqueued;
+}
+
 function candidateToPost(entry: QueueEntryDto) {
   return {
     sourcePlatform: entry.candidate.platform,
@@ -911,6 +948,21 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
       ? "Source worker scanning fresh candidates"
       : "Source worker refilling candidate pool",
   });
+  if (task.payload.resetQueue !== true) {
+    const enqueuedFromExistingQueue = await enqueueScriptCandidatesFromQueue(task, job);
+    if (enqueuedFromExistingQueue > 0) {
+      enqueueTask({
+        jobId: task.jobId,
+        stage: "source",
+        payload: { round: (task.payload.round ?? 1) + 1, resetQueue: false },
+        uniqueKey: `${task.jobId}:source:${(task.payload.round ?? 1) + 1}`,
+        runAfter: new Date(Date.now() + SOURCE_REFILL_MS).toISOString(),
+        maxAttempts: 50,
+      });
+      completeTask(task.id, { enqueued: enqueuedFromExistingQueue, scanSkipped: "used existing queue" });
+      return;
+    }
+  }
   await jsonFetch("/api/discovery/scan", {
     method: "POST",
     body: JSON.stringify({
@@ -919,36 +971,7 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
       resetQueue: task.payload.resetQueue === true,
     }),
   }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
-  const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
-    `/api/discovery/queue?company=${job.companyId}&limit=200`,
-    undefined,
-    { attempts: 2, timeoutMs: QUEUE_FETCH_TIMEOUT_MS },
-  );
-  const latestJob = getProductionJob(task.jobId);
-  if (!latestJob || latestJob.status !== "running") {
-    completeTask(task.id, { stoppedBeforeEnqueue: true });
-    return;
-  }
-  let enqueued = 0;
-  const candidates = queue.entries
-    .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId, latestJob.productionMode))
-    .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId, latestJob.productionMode))
-    .slice(0, 100);
-  for (const entry of candidates) {
-    if (enqueueTask({
-      jobId: task.jobId,
-      stage: "script",
-      payload: { entry },
-      uniqueKey: `${task.jobId}:script:${SOURCE_SCRIPT_REVISION}:${entry.candidate.id}`,
-      maxAttempts: 6,
-    })) {
-      enqueued += 1;
-    }
-  }
-  appendProductionEvent(task.jobId, {
-    stage: "source",
-    message: `Source worker enqueued ${enqueued}/${candidates.length} script candidates.`,
-  });
+  const enqueued = await enqueueScriptCandidatesFromQueue(task, job);
   enqueueTask({
     jobId: task.jobId,
     stage: "source",
