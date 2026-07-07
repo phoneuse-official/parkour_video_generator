@@ -15,6 +15,7 @@ import {
 } from "@/lib/productionQueue";
 import {
   growthKeywordFromSource,
+  growthCompanySourceFit,
   growthSourceTakeaway,
   growthTitleFromSource,
   selectGrowthTopic,
@@ -596,13 +597,11 @@ function isUsableSourceCandidate(
   }
   const score = entry.scores.compositeScore[companyId] ?? 0;
   const material = materialRank(entry.scores.materialGrade);
+  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
   if (productionMode === "growth") {
     const growthRank = growthSourceRank(entry, companyId);
-    if (material >= 3 && score >= 25 && growthRank > 0) {
-      return true;
-    }
+    return material >= 3 && score >= 25 && growthRank > 0 && growthCompanySourceFit(companyId, text);
   }
-  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
   const hasTechCareerAngle =
     /\b(software|developer|engineer|engineering|coding|code|leetcode|algorithm|interview|onsite|online assessment|oa|recruiter|resume|linkedin|faang|google|amazon|meta|microsoft|apple|openai|anthropic|nvidia|ai|startup|tech|cs\b|computer science|intern|internship|new grad|job search|hiring|layoff|offer|salary negotiation|vibecoding|glassdoor|hacker news)\b/i.test(text);
   const obviousNonTechCareer =

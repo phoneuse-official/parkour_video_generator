@@ -7,6 +7,7 @@ import {
   isActiveProductionCompanyId,
 } from "../config/brand";
 import {
+  growthCompanySourceFit,
   growthKeywordFromSource,
   growthSourceTakeaway,
   growthTitleFromSource,
@@ -48,5 +49,16 @@ describe("active production companies", () => {
       "coding interview tips Google recruiters are changing phone screens after the AI hiring surge",
     );
     assert.match(growthSourceTakeaway(source, topic), /^X angle: Google recruiters/);
+  });
+
+  it("keeps Dapital growth sources in finance and trading lanes", () => {
+    assert.equal(
+      growthCompanySourceFit("dapital", "ChatGPT Drops Below 50%: AI Assistant Market Share 2026"),
+      false,
+    );
+    assert.equal(
+      growthCompanySourceFit("dapital", "Social Crypto Trading App Fomo Raises $75M as SEC Clears Non-Custodial Wallets"),
+      true,
+    );
   });
 });
