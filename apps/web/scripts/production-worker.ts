@@ -23,6 +23,7 @@ import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
 import type { GenerateResponse, TwelveLabsGateReport } from "@/lib/types";
+import type { DiscoveryPlatform } from "@/lib/discovery/types";
 
 type QueueEntryDto = {
   candidate: {
@@ -212,6 +213,7 @@ const SOURCE_LOW_WATER = Number(process.env.PRODUCTION_SOURCE_LOW_WATER ?? 24);
 const SOURCE_REFILL_MS = Number(process.env.PRODUCTION_SOURCE_REFILL_MS ?? 120000);
 const SOURCE_SCRIPT_REVISION = process.env.PRODUCTION_SCRIPT_REVISION ?? "v20260512c";
 const SOURCE_MIN_SCORE = Number(process.env.PRODUCTION_SOURCE_MIN_SCORE ?? 58);
+const SOURCE_SCAN_PROVIDERS = parseSourceScanProviders(process.env.PRODUCTION_SOURCE_SCAN_PROVIDERS);
 const CONCURRENCY: Record<ProductionStage, number> = {
   source: Number(process.env.PRODUCTION_SOURCE_WORKERS ?? 1),
   script: Number(process.env.PRODUCTION_SCRIPT_WORKERS ?? 1),
@@ -219,6 +221,18 @@ const CONCURRENCY: Record<ProductionStage, number> = {
   render: Number(process.env.PRODUCTION_RENDER_WORKERS ?? 1),
   upload: Number(process.env.PRODUCTION_UPLOAD_WORKERS ?? 1),
 };
+
+function parseSourceScanProviders(value: string | undefined): DiscoveryPlatform[] | undefined {
+  if (!value?.trim()) {
+    return undefined;
+  }
+  const allowed = new Set<DiscoveryPlatform>(["web", "instagram", "reddit", "x", "linkedin"]);
+  const providers = value
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item): item is DiscoveryPlatform => allowed.has(item as DiscoveryPlatform));
+  return providers.length > 0 ? Array.from(new Set(providers)) : undefined;
+}
 
 function isTransientFetchFailure(message: string): boolean {
   return (
@@ -688,7 +702,11 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
   });
   await jsonFetch("/api/discovery/scan", {
     method: "POST",
-    body: JSON.stringify({ resetQueue: task.payload.resetQueue === true }),
+    body: JSON.stringify({
+      companyId: job.companyId,
+      providers: SOURCE_SCAN_PROVIDERS?.join(","),
+      resetQueue: task.payload.resetQueue === true,
+    }),
   });
   const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
     `/api/discovery/queue?company=${job.companyId}&limit=200`,
