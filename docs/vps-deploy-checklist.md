@@ -156,6 +156,46 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   --xlsx=<workbook.json> --limit=N --execute` (needs web on :3000 and the
   `ruby` apt package for brand_playbooks YAML parsing).
 
+## Production-scale stability (2026-07-07 — the batch-killer)
+
+The whole-batch ECONNREFUSED failures were NOT load or code — they were
+`OOMPolicy=stop` on `parkourforge-web.service`. A remotion render (headless
+chrome, ~26G on the 30G box) spikes memory → systemd-oomd stops web to relieve
+pressure (web itself uses ~500M), surfacing as "Stopping parkourforge-web" +
+every batch row failing with `connect ECONNREFUSED 127.0.0.1:3000`. Fixes now
+in place — verify them (also in `scripts/vps-smoke.sh`):
+
+- Drop-in `/etc/systemd/system/parkourforge-web.service.d/oom.conf`:
+  `OOMPolicy=continue` + `OOMScoreAdjust=-600` (web is never oomd's victim).
+- `REMOTION_RENDER_CONCURRENCY=2` (was 4) — caps per-render chrome memory.
+- `DAPITAL_AI_VIDEO_BROLL=0` — ship AI stills + Remotion Ken-Burns, not pixverse
+  (pixverse polls minutes/beat, untenable at 210/day and saturates the relay).
+- `OPENAI_IMAGE_GENERATION_TIMEOUT_MS=35000` + image-timeout circuit breaker
+  (2 consecutive timeouts → skip AI for 3 min, library fallback) so a degraded
+  relay never stalls a batch.
+
+**Run batches detached, and clean up after killing one:**
+
+```bash
+# launch a batch as a transient service (survives ssh-session teardown; its own
+# cgroup so its memory doesn't entangle web):
+systemd-run --unit=pf-run1 --property=OOMScoreAdjust=200 \
+  bash -lc 'cd /opt/parkourforge && set -a && . .env.local && set +a && \
+    pnpm render:cli-batch --company=dapital --xlsx=<wb.json> --start=61 --limit=33 \
+    --concurrency=2 --execute --cover="$DAPITAL_COVER_IMAGE" > /root/run1.log 2>&1'
+```
+
+- Do NOT `nohup ... &` inside an ssh command — the session scope's teardown and
+  26G memory accounting entangle the render.
+- Killing a batch leaves **tsx children + ffmpeg + headless-chrome orphaned**
+  (pnpm doesn't reap them; `pkill -f cli-render-batch` misses them) → CPU piles
+  to load 40. Use kill-tree on the batch's root. **NEVER blind-`pkill -9 ffmpeg`
+  or `pkill -P <pid>`** — the uvicorn worker (:8789) spawns ffmpeg for legit
+  remix jobs; killing those hits `parkourforge-video-worker`. The remix workers
+  are NOT needed for a dapital/cluely render — `systemctl stop
+  parkourforge-video-worker{,‑extra-1} parkourforge-production-worker` to free
+  the box cleanly, restart them after.
+
 ## Updating the VPS after a code change
 
 **⚠️ NEVER restart `parkourforge-web` while a render batch is running** — every
