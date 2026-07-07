@@ -793,15 +793,21 @@ export async function applyPlaybookBrollToFrameProps(
     while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < comfortHoldFrames) {
       panelCount -= 1;
     }
-    // Density FLOOR (the real lever — metric is panel count / min): no window
-    // may hold longer than maxHoldFrames, so long single-panel lines (outro/CTA,
-    // reveal-less content lines) are forced to split and broll keeps changing.
-    // Bounded by the flicker floor so windows never drop below 42f/1.4s.
+    // Density lever (metric is panel count / min): force long content lines to
+    // split so broll keeps changing — but keep every window within
+    // [minHold, maxHold]. Splitting only down to the 1.4s flicker floor read as
+    // choppy and diluted the per-panel evidence (repair gate); the min-hold
+    // floor keeps panels ~2.5s like winners. The FINAL segment is exempt so the
+    // branded outro/CTA stays one held clip.
     const maxHoldFrames = beatConfig.maxHoldFrames ?? 0;
-    if (maxHoldFrames > 0) {
-      const byMaxHold = Math.ceil(segment.durationInFrames / maxHoldFrames);
-      const flickerCap = Math.max(1, Math.floor(segment.durationInFrames / 42));
-      panelCount = Math.min(Math.max(panelCount, byMaxHold), flickerCap);
+    const minHoldFrames = beatConfig.minHoldFrames ?? 42;
+    const isFinalSegment = index === inputProps.segments.length - 1;
+    if (maxHoldFrames > 0 && !isFinalSegment) {
+      // Most panels that keep every window >= minHold (never go choppier).
+      const capByMinHold = Math.max(1, Math.floor(segment.durationInFrames / minHoldFrames));
+      // Fewest panels that keep every window <= maxHold.
+      const wantForMaxHold = Math.ceil(segment.durationInFrames / maxHoldFrames);
+      panelCount = Math.min(Math.max(panelCount, Math.min(wantForMaxHold, capByMinHold)), capByMinHold);
     }
     // Reuse the clip already fetched for the span probe as the first panel so
     // we don't fetch (and pay for / dedup) twice.

@@ -131,6 +131,11 @@ export type BrandPlaybook = {
      * Spanning halves the panel count over ~8.5s, tanking density; off for
      * brands chasing winners' ~24 changes/min. */
     disableCrossLineSpan?: boolean;
+    /** Comfortable minimum window for a FORCED (maxHold) split — the split
+     * never creates a panel shorter than this, so density rises without
+     * flickering. Winners sit ~2.5s; 60f/2.0s is the floor below which cuts
+     * read as choppy. Distinct from the 42f/1.4s hard flicker limit. */
+    minHoldFrames?: number;
     /** AI text-to-video b-roll (pixverse via the relay — ~¥1.85/5s clip at
      * 720p). Clips are cached by prompt hash, so fanout variants reuse
      * them — cost scales per SCRIPT, not per variant. kling-relay works but
