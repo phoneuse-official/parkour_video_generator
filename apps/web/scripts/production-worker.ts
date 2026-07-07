@@ -37,6 +37,9 @@ type QueueEntryDto = {
     postedAt: string | null;
     title: string | null;
     text: string;
+    sourceContext?: {
+      query?: string;
+    };
     metrics: {
       likes: number | null;
       comments: number | null;
@@ -565,7 +568,45 @@ function isInternalWorkplaceOnlyInterviewCoderSource(text: string, companyId: Co
   return internalWorkplace;
 }
 
-function rankSourceCandidate(left: QueueEntryDto, right: QueueEntryDto, companyId: CompanyId): number {
+function growthSourceRank(entry: QueueEntryDto, companyId: CompanyId): number {
+  const title = entry.candidate.title ?? "";
+  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}\n${entry.candidate.sourceContext?.query ?? ""}`;
+  const lower = text.toLowerCase();
+  let score = 0;
+  if (entry.candidate.platform === "x") score += 55;
+  if (entry.candidate.platform === "instagram") score += 50;
+  if (entry.candidate.platform === "reddit") score += 35;
+  if (entry.candidate.platform === "linkedin") score += 20;
+  if (/\b(news|report|study|survey|trend|market|hiring|layoff|salary|compensation|rejected|rejecting|thousands|ai replacing|job market|freeze|ghost jobs?)\b/i.test(lower)) {
+    score += 30;
+  }
+  if (/\b(filter:media|video|reel|clip|image|chart|graph|screenshot)\b/i.test(lower)) {
+    score += 15;
+  }
+  if (companyId === "interviewcoder" && /\b(openai|anthropic|google|meta|amazon|microsoft|nvidia|faang|leetcode|coding interview|software engineer)\b/i.test(lower)) {
+    score += 12;
+  }
+  if (companyId === "cluely" && /\b(meeting|zoom|teams|sales call|dating|first date|awkward|panic|froze|what to say)\b/i.test(lower)) {
+    score += 12;
+  }
+  if (companyId === "dapital" && /\b(crypto|trading|market|whale|solana|base|binance|robinhood|copy trading|social trading|private markets?)\b/i.test(lower)) {
+    score += 12;
+  }
+  if (/\b(guide|sample questions?|interview questions?|process|timeline|prep|practice|review|ultimate|best tools?|careers)\b/i.test(title)) {
+    score -= 65;
+  }
+  if (/\b(discovery query:)\b/i.test(lower) && !/\b(news|market|report|trend|salary|hiring|layoff)\b/i.test(lower)) {
+    score -= 15;
+  }
+  return score;
+}
+
+function rankSourceCandidate(
+  left: QueueEntryDto,
+  right: QueueEntryDto,
+  companyId: CompanyId,
+  productionMode: "fast" | "quality" | "growth",
+): number {
   const leftStatus = left.statusByCompany?.[companyId] ?? "new";
   const rightStatus = right.statusByCompany?.[companyId] ?? "new";
   const statusRank = (status: string) => {
@@ -576,6 +617,7 @@ function rankSourceCandidate(left: QueueEntryDto, right: QueueEntryDto, companyI
     return 0;
   };
   return (
+    (productionMode === "growth" ? growthSourceRank(right, companyId) - growthSourceRank(left, companyId) : 0) ||
     materialRank(right.scores.materialGrade) - materialRank(left.scores.materialGrade) ||
     (right.scores.compositeScore[companyId] ?? 0) - (left.scores.compositeScore[companyId] ?? 0) ||
     statusRank(rightStatus) - statusRank(leftStatus)
@@ -825,7 +867,7 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
   let enqueued = 0;
   const candidates = queue.entries
     .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId))
-    .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId))
+    .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId, latestJob.productionMode))
     .slice(0, 100);
   for (const entry of candidates) {
     if (enqueueTask({
@@ -918,7 +960,10 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
   completeTask(task.id, { variantId, variant });
 }
 
-async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): Promise<void> {
+async function handlePrepare(
+  task: ProductionTask<WorkerPayloads["prepare"]>,
+  workerId: string,
+): Promise<void> {
   const { entry, variant, variantId } = task.payload;
   const job = getProductionJob(task.jobId);
   if (!job || job.status !== "running") {
@@ -934,7 +979,7 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
     title: entry.candidate.title,
     message: `${enableBroll ? "Preparing TTS/B-roll/props" : "Preparing fast no-B-roll props"}: ${variantId}`,
   });
-  const heartbeat = setInterval(() => heartbeatTask(task.id, WORKER_ID), 60_000);
+  const heartbeat = setInterval(() => heartbeatTask(task.id, workerId), 60_000);
   try {
     const generatePayload = await readSseUntilDone<GeneratePayload>("/api/generate", {
       companyId: job.companyId,
@@ -1322,7 +1367,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
 }
 
 const handlers: {
-  [K in ProductionStage]: (task: ProductionTask<WorkerPayloads[K]>) => Promise<void>;
+  [K in ProductionStage]: (task: ProductionTask<WorkerPayloads[K]>, workerId: string) => Promise<void>;
 } = {
   source: handleSource,
   script: handleScript,
@@ -1340,7 +1385,7 @@ async function workerLoop(stage: ProductionStage, workerNumber: number): Promise
       continue;
     }
     try {
-      await handlers[stage](task as never);
+      await handlers[stage](task as never, workerId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       appendProductionEvent(task.jobId, {
