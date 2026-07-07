@@ -7,6 +7,7 @@ import type { Word } from "./types";
 
 const BASE_URL = "https://api.elevenlabs.io/v1/text-to-speech";
 const FISH_BASE_URL = "https://api.fish.audio";
+const TTS_FETCH_TIMEOUT_MS = Number(process.env.TTS_FETCH_TIMEOUT_MS ?? 45_000);
 
 type SynthesizeSpeechResult = {
   audio: Buffer;
@@ -25,6 +26,32 @@ type ElevenLabsTimestampResponse = {
   alignment?: ElevenLabsAlignment;
   normalized_alignment?: ElevenLabsAlignment;
 };
+
+async function fetchTtsWithTimeout(
+  url: string,
+  init: RequestInit,
+  label: string,
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, TTS_FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(`${label} timed out after ${Math.round(TTS_FETCH_TIMEOUT_MS / 1000)}s.`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 /**
  * Converts a line of text to an mp3 using a specific ElevenLabs voice.
@@ -74,7 +101,7 @@ export async function synthesizeSpeechDetailed(params: {
       throw new Error(`Missing ${params.voice.referenceEnvVar} in .env.local`);
     }
 
-    const response = await fetch(`${FISH_BASE_URL}/v1/tts`, {
+    const response = await fetchTtsWithTimeout(`${FISH_BASE_URL}/v1/tts`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -92,7 +119,7 @@ export async function synthesizeSpeechDetailed(params: {
           volume: 0.0,
         },
       }),
-    });
+    }, "Fish Audio TTS");
 
     if (!response.ok) {
       const body = await response.text();
@@ -112,7 +139,7 @@ export async function synthesizeSpeechDetailed(params: {
     throw new Error("Missing ELEVENLABS_API_KEY in .env.local");
   }
 
-  const timestampResponse = await fetch(`${BASE_URL}/${params.voice.voiceId}/with-timestamps`, {
+  const timestampResponse = await fetchTtsWithTimeout(`${BASE_URL}/${params.voice.voiceId}/with-timestamps`, {
     method: "POST",
     headers: {
       "xi-api-key": apiKey,
@@ -130,7 +157,7 @@ export async function synthesizeSpeechDetailed(params: {
       },
       apply_text_normalization: "on",
     }),
-  });
+  }, "ElevenLabs timestamp TTS");
 
   if (timestampResponse.ok) {
     const data = (await timestampResponse.json()) as ElevenLabsTimestampResponse;
@@ -170,7 +197,7 @@ export async function synthesizeSpeechDetailed(params: {
     );
   }
 
-  const response = await fetch(`${BASE_URL}/${params.voice.voiceId}`, {
+  const response = await fetchTtsWithTimeout(`${BASE_URL}/${params.voice.voiceId}`, {
     method: "POST",
     headers: {
       "xi-api-key": apiKey,
@@ -188,7 +215,7 @@ export async function synthesizeSpeechDetailed(params: {
       },
       apply_text_normalization: "on",
     }),
-  });
+  }, "ElevenLabs audio TTS");
 
   if (!response.ok) {
     const body = await response.text();
