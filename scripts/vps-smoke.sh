@@ -47,11 +47,16 @@ web_oom=$(systemctl show parkourforge-web -p OOMPolicy --value 2>/dev/null)
 
 # orphaned render processes from killed batches pile up CPU (tsx children +
 # ffmpeg survive a pnpm kill). No render batch running => none should linger.
-if ! systemctl is-active --quiet 'pf-*' 2>/dev/null && ! pgrep -f '[c]li-render-batch' >/dev/null; then
-  orphans=$(pgrep -c -f '[r]emotion|[c]hrome-headless' 2>/dev/null || echo 0)
-  [ "${orphans:-0}" -le 2 ] && ok "no orphaned render procs ($orphans)" \
-    || warn "$orphans orphaned remotion/chrome procs (kill-tree the dead batch)"
-fi
+# A TRUE orphan is a render proc reparented to init (ppid=1) because its batch
+# died — NOT a live render. The production-worker legitimately drives many chrome
+# procs via the web while draining its queue; those have a live parent (next-server)
+# and must not be flagged. So count only ppid==1 remotion/chrome procs.
+orphans=0
+for pid in $(pgrep -f '[r]emotion|[c]hrome-headless' 2>/dev/null); do
+  [ "$(cut -d' ' -f4 /proc/"$pid"/stat 2>/dev/null)" = "1" ] && orphans=$((orphans + 1))
+done
+[ "$orphans" -le 2 ] && ok "no orphaned render procs (ppid=1: $orphans)" \
+  || warn "$orphans render procs reparented to init (kill-tree the dead batch)"
 
 # ── 2. listeners ─────────────────────────────────────────────────────────
 # 3000=web, 8789=video-worker, 8790=projectx, 443=nginx TLS. 8791 belongs to the
