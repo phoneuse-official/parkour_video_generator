@@ -223,6 +223,9 @@ const SOURCE_REFILL_MS = Number(process.env.PRODUCTION_SOURCE_REFILL_MS ?? 12000
 const SOURCE_SCRIPT_REVISION = process.env.PRODUCTION_SCRIPT_REVISION ?? "v20260512c";
 const SOURCE_MIN_SCORE = Number(process.env.PRODUCTION_SOURCE_MIN_SCORE ?? 58);
 const SOURCE_SCAN_PROVIDERS = parseSourceScanProviders(process.env.PRODUCTION_SOURCE_SCAN_PROVIDERS);
+const JSON_FETCH_TIMEOUT_MS = Number(process.env.PRODUCTION_JSON_FETCH_TIMEOUT_MS ?? 120 * 1000);
+const SOURCE_SCAN_TIMEOUT_MS = Number(process.env.PRODUCTION_SOURCE_SCAN_TIMEOUT_MS ?? 180 * 1000);
+const QUEUE_FETCH_TIMEOUT_MS = Number(process.env.PRODUCTION_QUEUE_FETCH_TIMEOUT_MS ?? 30 * 1000);
 const GENERATE_SSE_TIMEOUT_MS = Number(process.env.PRODUCTION_GENERATE_SSE_TIMEOUT_MS ?? 8 * 60 * 1000);
 const RENDER_SSE_TIMEOUT_MS = Number(process.env.PRODUCTION_RENDER_SSE_TIMEOUT_MS ?? 12 * 60 * 1000);
 const CONCURRENCY: Record<ProductionStage, number> = {
@@ -304,22 +307,36 @@ async function recoverStalledRunningJobsWithRetry(): Promise<number> {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  attempts = 3,
+  timeoutMs = JSON_FETCH_TIMEOUT_MS,
+): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    timeout.unref?.();
     try {
-      return await fetch(url, init);
+      return await fetch(url, { ...init, signal: controller.signal });
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {
         await sleep(1000 * (attempt + 1));
       }
+    } finally {
+      clearTimeout(timeout);
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function jsonFetch<T>(
+  path: string,
+  init?: RequestInit,
+  options?: { attempts?: number; timeoutMs?: number },
+): Promise<T> {
   let response: Response;
   try {
     response = await fetchWithRetry(joinUrl(path), {
@@ -328,7 +345,7 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),
       },
-    });
+    }, options?.attempts, options?.timeoutMs);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${path}: ${message}`);
@@ -891,9 +908,11 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
       providers: SOURCE_SCAN_PROVIDERS?.join(","),
       resetQueue: task.payload.resetQueue === true,
     }),
-  });
+  }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
   const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
     `/api/discovery/queue?company=${job.companyId}&limit=200`,
+    undefined,
+    { attempts: 2, timeoutMs: QUEUE_FETCH_TIMEOUT_MS },
   );
   const latestJob = getProductionJob(task.jobId);
   if (!latestJob || latestJob.status !== "running") {

@@ -69,6 +69,9 @@ type RenderDonePayload = {
 };
 
 const DRIVE_DISABLED_REASON = "Google Drive upload disabled. Set GOOGLE_DRIVE_UPLOAD_ENABLED=true to enable it.";
+const JSON_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_JSON_FETCH_TIMEOUT_MS ?? 120 * 1000);
+const SOURCE_SCAN_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_SOURCE_SCAN_TIMEOUT_MS ?? 180 * 1000);
+const QUEUE_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_QUEUE_FETCH_TIMEOUT_MS ?? 30 * 1000);
 const LOW_ACCESS_AUTO_PRODUCE_HOSTS = [
   "glassdoor.com",
   "igotanoffer.com",
@@ -340,16 +343,26 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchWithRetry(url: string, init: RequestInit, attempts = 3): Promise<Response> {
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  attempts = 3,
+  timeoutMs = JSON_FETCH_TIMEOUT_MS,
+): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    timeout.unref?.();
     try {
-      return await fetch(url, init);
+      return await fetch(url, { ...init, signal: controller.signal });
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {
         await sleep(1000 * (attempt + 1));
       }
+    } finally {
+      clearTimeout(timeout);
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
@@ -371,6 +384,7 @@ async function jsonFetch<T>(
   baseUrl: string,
   path: string,
   init?: RequestInit,
+  options?: { attempts?: number; timeoutMs?: number },
 ): Promise<T> {
   let response: Response;
   try {
@@ -380,7 +394,7 @@ async function jsonFetch<T>(
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),
       },
-    });
+    }, options?.attempts, options?.timeoutMs);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`${path}: ${message}`);
@@ -1339,7 +1353,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     await jsonFetch(options.baseUrl, "/api/discovery/scan", {
       method: "POST",
       body: JSON.stringify({ resetQueue, companyId: options.companyId }),
-    });
+    }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
     result.scanned = true;
   }
 
@@ -1357,6 +1371,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     const queue = await jsonFetch<{ entries: QueueEntryDto[] }>(
       options.baseUrl,
       `/api/discovery/queue?company=${options.companyId}&status=new&limit=${queueLimit}`,
+      undefined,
+      { attempts: 2, timeoutMs: QUEUE_FETCH_TIMEOUT_MS },
     );
     const productionEntries = queue.entries.filter((entry) => {
       const runtimeReviewReason = detectBrandReview(entry);
