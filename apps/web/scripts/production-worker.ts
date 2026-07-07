@@ -317,6 +317,13 @@ async function fetchWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController();
+    const parentSignal = init.signal;
+    const abortFromParent = () => controller.abort(parentSignal?.reason);
+    if (parentSignal?.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal?.addEventListener("abort", abortFromParent, { once: true });
+    }
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();
     try {
@@ -327,6 +334,7 @@ async function fetchWithRetry(
         await sleep(1000 * (attempt + 1));
       }
     } finally {
+      parentSignal?.removeEventListener("abort", abortFromParent);
       clearTimeout(timeout);
     }
   }
@@ -368,10 +376,12 @@ async function readSseUntilDone<T>(
   const controller = new AbortController();
   let timedOut = false;
   const timeoutMs = options.timeoutMs;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const timeout = timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0
     ? setTimeout(() => {
         timedOut = true;
         controller.abort();
+        reader?.cancel("SSE timeout").catch(() => undefined);
       }, timeoutMs)
     : null;
   let response: Response;
@@ -402,7 +412,7 @@ async function readSseUntilDone<T>(
     throw new Error(error);
   }
 
-  const reader = response.body.getReader();
+  reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   try {
