@@ -13,16 +13,17 @@ import {
   type ProductionStage,
   type ProductionTask,
 } from "@/lib/productionQueue";
+import { selectGrowthTopic } from "@/config/growthContent";
 import {
   removeProductionWorkerHeartbeat,
   writeProductionWorkerHeartbeat,
 } from "@/lib/productionWorkerHeartbeat";
-import type { CompanyId } from "@/config/brand";
+import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
-import type { GenerateResponse, TwelveLabsGateReport } from "@/lib/types";
+import type { GenerateResponse, ScriptMode, TwelveLabsGateReport } from "@/lib/types";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
 
 type QueueEntryDto = {
@@ -403,6 +404,111 @@ function autoVariantId(entry: QueueEntryDto, sourceVariantId: string): string {
   return `auto-${slug(entry.candidate.nativeId)}-${slug(sourceVariantId)}-${slug(SOURCE_SCRIPT_REVISION)}-1`;
 }
 
+function compactSourceText(entry: QueueEntryDto, maxLength = 180): string {
+  return [entry.candidate.title, entry.candidate.text]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+}
+
+function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
+  script: string;
+  title: string;
+  keyword: string;
+} {
+  const sourceText = compactSourceText(entry);
+  const topic = selectGrowthTopic(companyId, sourceText);
+  const sourceLine = sourceText
+    ? `Stewie: The source angle is ${sourceText.replace(/[.!?]+$/g, "")}.`
+    : `Stewie: The useful angle is ${topic.label}.`;
+  const script = [
+    `Stewie: Quick ${topic.label} rule: ${topic.hook}.`,
+    `Peter: Great, so my ${topic.pain}.`,
+    sourceLine,
+    "Peter: Okay, what do I actually do with that?",
+    `Stewie: ${topic.tip}.`,
+    "Peter: And what is the dumb version?",
+    `Stewie: ${topic.mistake}.`,
+    "Peter: Annoying. That was actually useful.",
+  ].join("\n");
+  return {
+    script,
+    title: `${topic.label}: ${topic.hook.slice(0, 64)}`,
+    keyword: topic.brollSearchHints[0] ?? topic.label,
+  };
+}
+
+function growthNonAdGate(script: string, companyId: CompanyId): string[] {
+  const company = COMPANY_CONFIGS[companyId];
+  const lower = script.toLowerCase();
+  const bannedTerms = [
+    ...company.mentionAliases,
+    company.discountCode,
+    company.websiteUrl ?? "",
+    "comment below",
+    "dm you",
+    "use code",
+    "discount",
+    "promo",
+    "sign up",
+    "try ",
+    "download ",
+    "buy ",
+  ]
+    .map((item) => item.toLowerCase().trim())
+    .filter(Boolean);
+  const issues = bannedTerms
+    .filter((term) => lower.includes(term))
+    .map((term) => `Growth script contains ad or brand term: ${term}`);
+  const speakerLines = script.split(/\r?\n/).filter((line) => /^(Peter|Stewie):\s+\S/i.test(line));
+  if (speakerLines.length < 6) {
+    issues.push("Growth script must have at least 6 Peter/Stewie dialogue lines.");
+  }
+  return [...new Set(issues)];
+}
+
+function buildGrowthRewrite(
+  entry: QueueEntryDto,
+  companyId: CompanyId,
+): Extract<ViralRewriteResponse, { kind: "accepted" }> {
+  const built = buildGrowthScript(entry, companyId);
+  const gateIssues = growthNonAdGate(built.script, companyId);
+  const readyToRender = gateIssues.length === 0;
+  const variant: ViralVariant = {
+    id: "growth-non-ad",
+    script: built.script,
+    title: built.title,
+    caption: compactSourceText(entry, 220),
+    keyword: built.keyword,
+    readyToRender,
+    rejectReason: gateIssues.join(" "),
+    scriptQualityReport: {
+      score: readyToRender ? 90 : 20,
+      readyToRender,
+      issues: gateIssues,
+      firstThreeSecondsScore: readyToRender ? 86 : 20,
+      socialResponseScore: readyToRender ? 74 : 20,
+      viralPotentialScore: readyToRender ? 76 : 20,
+      viralCandidate: readyToRender,
+    },
+    firstThreeSecondsScore: readyToRender ? 86 : 20,
+    socialResponseScore: readyToRender ? 74 : 20,
+    viralPotentialScore: readyToRender ? 76 : 20,
+    viralCandidate: readyToRender,
+  };
+  return {
+    kind: "accepted",
+    recommendedVariantId: variant.id,
+    variants: [variant],
+  };
+}
+
+function scriptModeForProductionMode(productionMode: "fast" | "quality" | "growth"): ScriptMode {
+  return productionMode === "growth" ? "technical_explainer" : "soft_ad_short";
+}
+
 function materialRank(grade: QueueEntryDto["scores"]["materialGrade"]): number {
   if (grade === "A") return 4;
   if (grade === "B") return 3;
@@ -760,19 +866,21 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
     title: entry.candidate.title,
     message: `Generating script: ${entry.candidate.title ?? entry.candidate.id}`,
   });
-  const rewrite = await jsonFetch<ViralRewriteResponse>("/api/social/transform", {
-    method: "POST",
-      body: JSON.stringify({
-        companyId: job.companyId,
-        post: candidateToPost(entry),
-        candidateId: entry.candidate.id,
-        source: "discovery",
-        mode: "full",
-        intensity: "aggressive",
-        scriptMode: "soft_ad_short",
-        allowWeakBridge: job.productionMode === "fast",
-      }),
-    });
+  const rewrite = job.productionMode === "growth"
+    ? buildGrowthRewrite(entry, job.companyId)
+    : await jsonFetch<ViralRewriteResponse>("/api/social/transform", {
+        method: "POST",
+        body: JSON.stringify({
+          companyId: job.companyId,
+          post: candidateToPost(entry),
+          candidateId: entry.candidate.id,
+          source: "discovery",
+          mode: "full",
+          intensity: "aggressive",
+          scriptMode: "soft_ad_short",
+          allowWeakBridge: job.productionMode === "fast",
+        }),
+      });
   if (rewrite.kind === "rejected") {
     const reason =
       rewrite.sourceQuality?.issues?.length
@@ -803,7 +911,7 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
   enqueueTask({
     jobId: task.jobId,
     stage: "prepare",
-    payload: { entry, variant, variantId, enableBroll: job.productionMode === "quality" },
+    payload: { entry, variant, variantId, enableBroll: job.productionMode === "quality" || job.productionMode === "growth" },
     uniqueKey: `${task.jobId}:prepare:${variantId}`,
     maxAttempts: 8,
   });
@@ -817,7 +925,9 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
     completeTask(task.id);
     return;
   }
-  const enableBroll = job.productionMode === "quality" && task.payload.enableBroll !== false;
+  const enableBroll =
+    (job.productionMode === "quality" || job.productionMode === "growth") &&
+    task.payload.enableBroll !== false;
   appendProductionEvent(task.jobId, {
     stage: "prepare",
     candidateId: entry.candidate.id,
@@ -835,6 +945,7 @@ async function handlePrepare(task: ProductionTask<WorkerPayloads["prepare"]>): P
       enableBroll,
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
+      scriptMode: scriptModeForProductionMode(job.productionMode),
     });
     const brollIssues = enableBroll ? brollQualityGate(generatePayload) : [];
     if (job.productionMode === "quality" && brollIssues.length > 0) {
