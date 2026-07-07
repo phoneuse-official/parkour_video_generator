@@ -573,7 +573,11 @@ function materialRank(grade: QueueEntryDto["scores"]["materialGrade"]): number {
   return 0;
 }
 
-function isUsableSourceCandidate(entry: QueueEntryDto, companyId: CompanyId): boolean {
+function isUsableSourceCandidate(
+  entry: QueueEntryDto,
+  companyId: CompanyId,
+  productionMode: "fast" | "quality" | "growth",
+): boolean {
   const status = entry.statusByCompany?.[companyId] ?? "new";
   if (
     status === "bridge-rejected" ||
@@ -595,6 +599,12 @@ function isUsableSourceCandidate(entry: QueueEntryDto, companyId: CompanyId): bo
   }
   const score = entry.scores.compositeScore[companyId] ?? 0;
   const material = materialRank(entry.scores.materialGrade);
+  if (productionMode === "growth") {
+    const growthRank = growthSourceRank(entry, companyId);
+    if (material >= 3 && score >= 25 && growthRank > 0) {
+      return true;
+    }
+  }
   const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
   const hasTechCareerAngle =
     /\b(software|developer|engineer|engineering|coding|code|leetcode|algorithm|interview|onsite|online assessment|oa|recruiter|resume|linkedin|faang|google|amazon|meta|microsoft|apple|openai|anthropic|nvidia|ai|startup|tech|cs\b|computer science|intern|internship|new grad|job search|hiring|layoff|offer|salary negotiation|vibecoding|glassdoor|hacker news)\b/i.test(text);
@@ -921,7 +931,7 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
   }
   let enqueued = 0;
   const candidates = queue.entries
-    .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId))
+    .filter((entry) => isUsableSourceCandidate(entry, latestJob.companyId, latestJob.productionMode))
     .sort((left, right) => rankSourceCandidate(left, right, latestJob.companyId, latestJob.productionMode))
     .slice(0, 100);
   for (const entry of candidates) {
