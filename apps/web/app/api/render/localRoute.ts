@@ -951,6 +951,7 @@ function absolutizeGeneratedAssetUrls(
       broll: mapBroll(segment.broll),
       brolls: segment.brolls?.map((broll) => mapBroll(broll)!),
     })),
+    spanningBrolls: props.spanningBrolls?.map((broll) => mapBroll(broll)!),
   };
 }
 
