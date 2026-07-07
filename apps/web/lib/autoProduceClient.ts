@@ -12,6 +12,7 @@ import {
 import { enqueueReadyRenderedVideos } from "@/lib/iphonePublishing";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
+import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
@@ -81,6 +82,7 @@ type QueueEntryDto = {
     postedAt: string | null;
     title: string | null;
     text: string;
+    media?: unknown;
     metrics: {
       likes: number | null;
       comments: number | null;
@@ -562,6 +564,7 @@ function classifyRenderFailure(message: string): {
 }
 
 function candidateToPost(entry: QueueEntryDto) {
+  const media = sourceMediaToSocialMedia(entry.candidate.media);
   return {
     sourcePlatform: entry.candidate.platform,
     sourceUrl: entry.candidate.url,
@@ -575,8 +578,12 @@ function candidateToPost(entry: QueueEntryDto) {
       entry.candidate.metrics.likes ?? entry.candidate.metrics.upvotes ?? null,
     commentCount: entry.candidate.metrics.comments,
     shareCount: entry.candidate.metrics.shares ?? entry.candidate.metrics.reposts,
-    media: [],
-    raw: { candidateId: entry.candidate.id, autoProduce: true },
+    media,
+    raw: {
+      candidateId: entry.candidate.id,
+      autoProduce: true,
+      sourceMedia: entry.candidate.media ?? [],
+    },
   };
 }
 
@@ -643,6 +650,46 @@ function variantsToRender(
         (right.scriptQualityReport?.score ?? 0) - (left.scriptQualityReport?.score ?? 0),
     )
     .slice(0, limit);
+}
+
+function numericGate(value: number | undefined, threshold: number) {
+  return `${typeof value === "number" ? Math.round(value) : "unknown"}/${threshold}`;
+}
+
+function variantGateFailureSummary(
+  variant: Extract<ViralRewriteResponse, { kind: "accepted" }>["variants"][number],
+  requireViralCandidate: boolean,
+) {
+  const report = variant.scriptQualityReport;
+  const firstThreeSecondsScore =
+    variant.firstThreeSecondsScore ?? report?.firstThreeSecondsScore;
+  const socialResponseScore =
+    variant.socialResponseScore ?? report?.socialResponseScore;
+  const viralPotentialScore =
+    variant.viralPotentialScore ?? report?.viralPotentialScore;
+  const issues = [
+    variant.readyToRender !== true || report?.readyToRender !== true
+      ? variant.rejectReason || report?.issues?.[0] || "not ready to render"
+      : "",
+    requireViralCandidate && variant.viralCandidate !== true
+      ? `viral gate ${numericGate(viralPotentialScore, 68)}, first3 ${numericGate(firstThreeSecondsScore, 65)}, social ${numericGate(socialResponseScore, 55)}`
+      : "",
+  ].filter(Boolean);
+  const score = typeof report?.score === "number" ? `score ${Math.round(report.score)}` : "score unknown";
+  return `${variant.id}: ${score}${issues.length ? ` (${issues.join("; ")})` : ""}`;
+}
+
+function rewriteGateFailureReason(
+  rewrite: Extract<ViralRewriteResponse, { kind: "accepted" }>,
+  requireViralCandidate: boolean,
+) {
+  if (rewrite.variants.length === 0) {
+    return "No variants returned by rewrite.";
+  }
+  return rewrite.variants
+    .map((variant) => variantGateFailureSummary(variant, requireViralCandidate))
+    .slice(0, 3)
+    .join("; ");
 }
 
 function qualityBrollGate(payload: GenerateResponse): string[] {
@@ -1346,13 +1393,10 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       );
       if (renderableVariants.length === 0) {
         const reason =
-          `No ready-to-render script passed quality gate: ${
-            rewrite.variants
-              .map((variant) => variant.rejectReason || variant.scriptQualityReport?.issues?.[0])
-              .filter(Boolean)
-              .slice(0, 3)
-              .join("; ") || "script score below threshold"
-          }`;
+          `No ready-to-render script passed quality gate: ${rewriteGateFailureReason(
+            rewrite,
+            productionMode === "quality",
+          )}`;
         pushSkipped(entry.candidate.id, reason, "script");
         await emit({
           stage: "skip",
@@ -1604,6 +1648,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           variantId,
           enableBroll,
           sourcePlatform: entry.candidate.platform,
+          sourceMedia: entry.candidate.media ?? [],
           creativeMode: "diverse",
           scope: renderScope,
           recordCreativeUsage: !isSmokeRender,

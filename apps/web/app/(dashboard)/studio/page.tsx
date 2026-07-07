@@ -32,6 +32,7 @@ import {
   buildCardsFromAcceptedRewrite,
   sourceLabelForPost,
 } from "@/components/studio/studio-utils";
+import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
 import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
 import { useStudioBroll } from "@/components/studio/use-studio-broll";
 import { useStudioVariants } from "@/components/studio/use-studio-variants";
@@ -84,10 +85,12 @@ function createHandoffSourcePost(
     reactionCount: null,
     commentCount: null,
     shareCount: null,
-    media: [],
+    media: sourceMediaToSocialMedia(handoff.sourceMedia),
     raw: {
       sourceKind: handoff.sourceKind,
       title: handoff.title,
+      candidateId: handoff.candidateId,
+      sourceMedia: handoff.sourceMedia ?? [],
     },
   };
 }
@@ -409,7 +412,7 @@ export default function StudioPage() {
       clearStudioHandoff(window.localStorage);
 
       if (handoff.autoBuild) {
-        setVariantCards(createVariantCards(baseText));
+        setVariantCards(createVariantCards(baseText, handoff.sourceMedia));
       }
       return;
     }
@@ -430,7 +433,7 @@ export default function StudioPage() {
       const url = handoff.url ?? baseText;
       setScript(baseText);
       setAlternateScript(baseText);
-      setVariantCards(createVariantCards(baseText));
+      setVariantCards(createVariantCards(baseText, handoff.sourceMedia));
       setSourceUrl(url);
       setHandoffStatus({
         kind: "loading",
@@ -466,7 +469,7 @@ export default function StudioPage() {
     const sourcePost = createHandoffSourcePost(handoff, baseText);
     setScript(fallbackScript);
     setAlternateScript(fallbackScript);
-    setVariantCards(createVariantCards(fallbackScript));
+    setVariantCards(createVariantCards(fallbackScript, handoff.sourceMedia));
     resetBrollWorkbench();
     setStudioStep("script");
     setHandoffStatus({

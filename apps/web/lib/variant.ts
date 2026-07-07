@@ -1,4 +1,5 @@
 import type { CompanyId } from "@/config/brand";
+import type { SourceMediaItem } from "@/lib/sourceMedia";
 
 export type VideoVariant = {
   id: string;
@@ -9,6 +10,7 @@ export type VideoVariant = {
   keyword?: string;
   sourceUrl?: string;
   postText?: string;
+  sourceMedia?: SourceMediaItem[];
   enableBroll: boolean;
   recommended?: boolean;
 };

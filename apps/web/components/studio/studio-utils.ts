@@ -1,5 +1,6 @@
 import type { SourceVideo } from "@/types";
 import type { ViralRewriteAcceptedResponse, SocialSourcePost, ScriptMode } from "@/lib/types";
+import { normalizeSourceMedia, type SourceMediaItem } from "@/lib/sourceMedia";
 import type { VideoVariant } from "@/lib/variant";
 import type { VariantCard } from "@/app/_components/VariantCardGrid";
 import type { StudioBrollCandidate, StudioVisualSlot } from "@/lib/studioBrollTypes";
@@ -18,6 +19,7 @@ export function buildCardsFromAcceptedRewrite(
   sourcePost: SocialSourcePost,
 ): VariantCard[] {
   const variantRunId = createVariantRunId();
+  const sourceMedia = normalizeSourceMedia(sourcePost.media);
   const recommended =
     response.variants.find((variant) => variant.id === response.recommendedVariantId) ??
     response.variants[0];
@@ -37,6 +39,7 @@ export function buildCardsFromAcceptedRewrite(
         keyword: recommended.keyword,
         sourceUrl: sourcePost.sourceUrl,
         postText: sourcePost.postText,
+        sourceMedia,
         enableBroll: false,
         recommended: true,
       },
@@ -53,6 +56,7 @@ export function buildCardsFromAcceptedRewrite(
         keyword: recommended.keyword,
         sourceUrl: sourcePost.sourceUrl,
         postText: sourcePost.postText,
+        sourceMedia,
         enableBroll: true,
         recommended: true,
       },
@@ -62,9 +66,14 @@ export function buildCardsFromAcceptedRewrite(
   ];
 }
 
-export function createVariantCards(baseScriptInput: string, fallbackScript: string): VariantCard[] {
+export function createVariantCards(
+  baseScriptInput: string,
+  fallbackScript = "",
+  sourceMedia?: SourceMediaItem[],
+): VariantCard[] {
   const variantRunId = createVariantRunId();
   const baseScript = baseScriptInput.trim() || fallbackScript;
+  const normalizedSourceMedia = normalizeSourceMedia(sourceMedia);
 
   return [
     {
@@ -72,6 +81,7 @@ export function createVariantCards(baseScriptInput: string, fallbackScript: stri
         id: `${variantRunId}-clean-cut`,
         title: "Clean Cut",
         script: baseScript,
+        sourceMedia: normalizedSourceMedia,
         enableBroll: false,
         recommended: true,
       },
@@ -83,6 +93,7 @@ export function createVariantCards(baseScriptInput: string, fallbackScript: stri
         id: `${variantRunId}-directed-broll-cut`,
         title: "Directed B-roll Cut",
         script: baseScript,
+        sourceMedia: normalizedSourceMedia,
         enableBroll: true,
         recommended: true,
       },

@@ -1,4 +1,5 @@
 import type { ProjectSourceKind } from "@/lib/projects/types";
+import { normalizeSourceMedia, type SourceMediaItem } from "@/lib/sourceMedia";
 import { isScriptMode, type ScriptMode } from "@/lib/types";
 
 export const STUDIO_HANDOFF_STORAGE_KEY = "parkourforge:create-studio-handoff";
@@ -11,6 +12,8 @@ export type StudioHandoff = {
   text: string;
   scriptMode?: ScriptMode;
   url?: string;
+  candidateId?: string;
+  sourceMedia?: SourceMediaItem[];
   autoBuild: boolean;
   createdAt: number;
 };
@@ -48,6 +51,8 @@ export function parseStudioHandoff(value: string | null): StudioHandoff | null {
       text: parsed.text,
       scriptMode: isScriptMode(parsed.scriptMode) ? parsed.scriptMode : undefined,
       url: typeof parsed.url === "string" ? parsed.url : undefined,
+      candidateId: typeof parsed.candidateId === "string" ? parsed.candidateId : undefined,
+      sourceMedia: normalizeSourceMedia(parsed.sourceMedia),
       autoBuild: parsed.autoBuild,
       createdAt: parsed.createdAt,
     };

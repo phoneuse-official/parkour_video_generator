@@ -9,6 +9,7 @@ import {
   writeStudioHandoff,
   type StudioHandoff,
 } from "@/lib/studioHandoff";
+import type { SourceMediaItem } from "@/lib/sourceMedia";
 import type { ProjectSourceKind } from "@/lib/projects/types";
 import type { ScriptMode } from "@/lib/types";
 import { STUDIO_SCRIPT_MODE_OPTIONS } from "@/components/studio/types";
@@ -59,11 +60,17 @@ function shortTitle(value: string, fallback: string) {
 type ScriptIntakePanelProps = {
   initialSeedType?: ScriptSeedType;
   initialSeedValue?: string;
+  initialSourceUrl?: string;
+  initialCandidateId?: string;
+  initialSourceMedia?: SourceMediaItem[];
 };
 
 export function ScriptIntakePanel({
   initialSeedType = "url",
   initialSeedValue = "",
+  initialSourceUrl = "",
+  initialCandidateId,
+  initialSourceMedia = [],
 }: ScriptIntakePanelProps) {
   const router = useRouter();
   const t = useT();
@@ -102,7 +109,9 @@ export function ScriptIntakePanel({
       title: handoffTitle,
       text,
       scriptMode,
-      url: seedType === "url" ? text : undefined,
+      url: seedType === "url" ? text : initialSourceUrl || undefined,
+      candidateId: initialCandidateId,
+      sourceMedia: initialSourceMedia,
       autoBuild: true,
       createdAt: Date.now(),
     };

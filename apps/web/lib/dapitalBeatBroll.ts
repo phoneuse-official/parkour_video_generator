@@ -287,11 +287,12 @@ function dynamicDapitalPrompt(params: {
     params.scriptContext,
     "",
     "Context:",
-    "This is for a Dapital social trading video. Make the image visually explain what this line is saying. If it needs UI/screen text, keep it relevant and readable. Do not use fake guaranteed profit claims or unrelated logos.",
-    // One targeted nudge, not a constraint pile (operator rule above): the
-    // gate keeps flagging hook-line images that default to a generic
-    // trader-at-a-desk scene instead of the line's own metaphor.
-    "If the line contains a concrete image or metaphor (a buy wall, a stampede, dominoes, a puppet show, a food chain), depict THAT literally and dramatically. Avoid the default 'person at a desk with charts' composition unless the line is literally about that.",
+    "This clip runs in a trading-education short, but DEPICT THE SPECIFIC SCENE THE LINE DESCRIBES — not a generic trading desk.",
+    // The gate repeatedly flags hook images that default to a trader-at-a-desk
+    // or a stock chart instead of the scene the line actually paints. Lead
+    // with the literal scene; only show charts/UI when the line is about them.
+    "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a phone showing 'no results' in a broker app, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
+    "If it needs UI/screen text, keep it relevant and readable. No fake guaranteed-profit claims, no unrelated brand logos.",
   ].join("\n");
 }
 
@@ -790,6 +791,26 @@ function needsScriptSpecificAiConcept(beat: BeatTimelineBeat): boolean {
     /\btimeline|lag|hours|clean the sheets|don't speak korean|over for me\b/i.test(beat.spokenText);
 }
 
+/** A beat whose line paints a concrete PHYSICAL/non-product scene the
+ * trading/watchlist library can't depict (courtroom, poker table, security
+ * cam, dinner toast, gym bench, a rival broker app...). v3 hooks lean on
+ * these metaphors heavily; the library returns a trading clip that
+ * contradicts the narration and the gate flags broll_mismatch. Route these
+ * to the AI generator, which draws the actual scene. Product lines (mention
+ * Dapital / the leaderboard) are excluded — those want real Dapital UI. */
+const PHYSICAL_SCENE_VOCAB =
+  /\b(security cam(?:era)?|cctv|surveillance|footage|courtroom|courthouse|judge|jury|verdict|exhibit|witness|on trial|casino|poker|blackjack|dealer|roulette|slot machine|cut card|thanksgiving|dinner table|wine glass|toast(?:ed|ing)?|uncle|cousin|gym|barbell|bench(?: press)?|dumbbell|treadmill|spotter|delivery|package|doorstep|courier|warehouse|museum|plaque|trading card|auction|newspaper|headline print|front page|morning paper|horse race|photo finish|stopwatch|metronome|countdown(?: clock)?|opening bell|starting gun|kitchen|recipe|buffet|herd|cattle|stampede|dominoes|puppet|conveyor|assembly line|vending machine|lottery|robinhood|brokerage|broker app|coinbase|binance|telegram|discord|group chat|gainers?(?: tab)?|losers? tab|trending tab|search bar|no results)\b/i;
+
+function describesPhysicalScene(beat: BeatTimelineBeat): boolean {
+  if (!PHYSICAL_SCENE_VOCAB.test(beat.spokenText)) {
+    return false;
+  }
+  // Only the brand/leaderboard mention gates this off — generic words like
+  // "timestamp" legitimately appear inside scene lines (a security cam that
+  // "timestamps" a guru is still a security-cam scene).
+  return !/\bdapital\b|\bleaderboard\b/i.test(beat.spokenText);
+}
+
 function selectScriptSpecificAiBeatIds(beats: BeatTimelineBeat[]): Set<string> {
   const sorted = [...beats]
     .filter((beat) => beat.evidenceCard.type !== "none")
@@ -1138,7 +1159,12 @@ export async function applyDapitalGalleryBrollToFrameProps(
           ? "concept_visual"
           : beatSlot;
       const existing = existingBrolls[index] ?? placeholderBrollForBeat(segment, beats, beat, slot);
-      if (scriptSpecificAiBeatIds.has(beat.id) && needsScriptSpecificAiConcept(beat)) {
+      // Physical/non-product scene beats get an AI image of that scene — the
+      // library only has trading/UI clips, so it would mismatch. Product and
+      // CTA slots keep their real Dapital UI.
+      const sceneNeedsAi =
+        describesPhysicalScene(beat) && slot !== "product_bridge" && slot !== "cta_card";
+      if ((scriptSpecificAiBeatIds.has(beat.id) && needsScriptSpecificAiConcept(beat)) || sceneNeedsAi) {
         const aiFallback = await resolveDapitalAiFallbackForBeat({
           segment,
           beat,

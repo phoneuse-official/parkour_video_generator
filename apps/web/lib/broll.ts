@@ -19,6 +19,7 @@ import { generateImageWithOpenAI, openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
 import { searchSerpApiImages } from "./serpapi";
 import { resolveDapitalLibraryBroll } from "./dapitalBrollLibrary";
+import type { SourceMediaItem } from "./sourceMedia";
 import type {
   CreativeVisualStyle,
   PlannedBroll,
@@ -676,6 +677,108 @@ function validateImageBytes(bytes: Buffer, mimeType: string): boolean {
     );
   }
   return bytes.length > 100;
+}
+
+function sourceMediaPlaybackUrl(item: SourceMediaItem): { url: string; mediaType: "image" | "gif" | "video" } | null {
+  const url = item.url.trim();
+  const previewUrl = item.previewUrl?.trim() || null;
+  if (item.type === "video") {
+    if (/\.m3u8($|\?)/i.test(url)) {
+      return previewUrl ? { url: previewUrl, mediaType: "image" } : null;
+    }
+    if (/\.(mp4|mov|webm)($|\?)/i.test(url)) {
+      return { url, mediaType: "video" };
+    }
+    return previewUrl ? { url: previewUrl, mediaType: "image" } : null;
+  }
+  if (item.type === "gif") {
+    return { url, mediaType: "gif" };
+  }
+  if (item.type === "image" || item.type === "unknown") {
+    return { url, mediaType: item.type === "image" ? "image" : "image" };
+  }
+  return null;
+}
+
+function shouldUseSourceMediaForSegment(
+  segment: PlannedSegment,
+  slotType: ReturnType<typeof inferProtectedSlotTypeForResolver>,
+  forceOpening: boolean,
+): boolean {
+  if (slotType === "product_bridge" || slotType === "cta_card") {
+    return false;
+  }
+  if (slotType === "proof_source") {
+    return true;
+  }
+  if (forceOpening && segment.lineNumber === 1) {
+    return true;
+  }
+  const signal = normalizeForMatch(
+    `${segment.text} ${segment.brollPlan?.visualType ?? ""} ${segment.brollPlan?.searchQuery ?? ""} ${segment.brollPlan?.visualReason ?? ""}`,
+  );
+  return /\b(source|tweet|post|clip|video|screenshot|article|news|report|data|launch|trend|viral|founder|ceo)\b/.test(signal);
+}
+
+async function resolveSourceMediaBroll(params: {
+  sourceMedia?: SourceMediaItem[];
+  segment: PlannedSegment;
+  usedBrollUrls?: Set<string>;
+}): Promise<{
+  url: string;
+  source: "manual";
+  mediaType: "image" | "gif" | "video";
+  title: string;
+  attributionUrl: string;
+  attributionSource: string;
+  query?: string;
+} | null> {
+  const { sourceMedia, segment, usedBrollUrls } = params;
+  if (!sourceMedia?.length) {
+    return null;
+  }
+
+  for (const item of sourceMedia) {
+    const playable = sourceMediaPlaybackUrl(item);
+    if (!playable || usedBrollUrls?.has(playable.url)) {
+      continue;
+    }
+    try {
+      const downloaded = await fetchMedia(playable.url);
+      if (!downloaded) {
+        continue;
+      }
+      if (playable.mediaType === "image" && !validateImageBytes(downloaded.bytes, downloaded.mimeType)) {
+        continue;
+      }
+      const cachedUrl = await cacheImageBytes(playable.url, downloaded.bytes, downloaded.mimeType);
+      if (usedBrollUrls?.has(cachedUrl)) {
+        continue;
+      }
+      const resolvedMediaType =
+        downloaded.mimeType.includes("gif")
+          ? "gif"
+          : downloaded.mimeType.startsWith("video/")
+            ? "video"
+            : playable.mediaType;
+      return {
+        url: cachedUrl,
+        source: "manual",
+        mediaType: resolvedMediaType,
+        title: "Source media",
+        attributionUrl: item.url,
+        attributionSource: item.source ?? "source media",
+        query: segment.brollPlan?.searchQuery ?? segment.text,
+      };
+    } catch (error) {
+      console.warn(
+        `[broll] Source media failed for line ${segment.lineNumber}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  return null;
 }
 
 function looksLikeGenericStockCandidate(candidate: SearchImageCandidate): boolean {
@@ -2546,8 +2649,19 @@ export async function resolveBrollForSegment(params: {
   usedReactionCategories?: Set<string>;
   visualStyle?: CreativeVisualStyle;
   forceOpening?: boolean;
+  sourceMedia?: SourceMediaItem[];
 }): Promise<RenderedBroll | null> {
-  const { company, segment, words, durationSec, usedBrollUrls, usedReactionCategories, visualStyle, forceOpening = false } = params;
+  const {
+    company,
+    segment,
+    words,
+    durationSec,
+    usedBrollUrls,
+    usedReactionCategories,
+    visualStyle,
+    forceOpening = false,
+    sourceMedia,
+  } = params;
   const sopSlotType = inferProtectedSlotTypeForResolver(segment, company);
   const protectedSlot =
     sopSlotType === "proof_source" ||
@@ -2634,6 +2748,13 @@ export async function resolveBrollForSegment(params: {
         usedBrollUrls,
       });
     }
+    if (!resolved && shouldUseSourceMediaForSegment(segment, sopSlotType, forceOpening)) {
+      resolved = await resolveSourceMediaBroll({
+        sourceMedia,
+        segment,
+        usedBrollUrls,
+      });
+    }
     const userAsset = await resolveUserBrollAsset(segment, usedBrollUrls);
     if (!resolved && userAsset) {
       resolved = userAsset;
@@ -2678,6 +2799,19 @@ export async function resolveBrollForSegment(params: {
     if (userAsset) {
       resolved = userAsset;
     }
+  }
+
+  if (
+    !resolved &&
+    !protectedSlot &&
+    segment.brollPlan &&
+    shouldUseSourceMediaForSegment(segment, sopSlotType, forceOpening)
+  ) {
+    resolved = await resolveSourceMediaBroll({
+      sourceMedia,
+      segment,
+      usedBrollUrls,
+    });
   }
 
   if (!resolved && !protectedSlot && segment.brollPlan && isProductBridgeText(segment.text)) {
@@ -2991,6 +3125,7 @@ export async function resolveBrollsForSegment(params: {
   usedBrollUrls?: Set<string>;
   usedReactionCategories?: Set<string>;
   visualStyle?: CreativeVisualStyle;
+  sourceMedia?: SourceMediaItem[];
 }): Promise<RenderedBroll[]> {
   const plannedSlots = params.segment.brollPlans?.length
     ? params.segment.brollPlans

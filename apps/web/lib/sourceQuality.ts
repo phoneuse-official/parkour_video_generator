@@ -224,6 +224,7 @@ function canWeakVerifyFromSnippet(params: {
   const isSocialSource =
     host.endsWith("reddit.com") ||
     host.endsWith("linkedin.com") ||
+    host.endsWith("instagram.com") ||
     host.endsWith("x.com") ||
     host.endsWith("twitter.com");
   const wordCount = params.text.split(/\s+/).filter(Boolean).length;
@@ -263,6 +264,12 @@ async function sourceAccessibilityCheck(urls: string[], params: {
           continue;
         }
         if (response.text.trim().length < 200) {
+          if (canWeakVerifyFromSnippet({ url, text: params.text, sourceType: params.sourceType })) {
+            weakVerified = true;
+            warnings.push("source URL response was too short, but captured social post text is usable as weak verification");
+            sawReachable = true;
+            continue;
+          }
           lastError = "response body too short to verify source content";
           continue;
         }

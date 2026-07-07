@@ -32,7 +32,12 @@ export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
   const params = new URLSearchParams({
     seed: "idea",
     text: createIdeaText(entry, companyId),
+    candidateId: entry.candidate.id,
+    company: companyId,
   });
+  if (entry.candidate.url) {
+    params.set("sourceUrl", entry.candidate.url);
+  }
 
   return (
     <div className="flex flex-wrap gap-2">

@@ -22,6 +22,7 @@ import {
 } from "@/lib/brollDirector";
 import { buildSopComplianceReport, inferScriptMode } from "@/lib/sopCompliance";
 import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
+import { normalizeSourceMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
@@ -838,6 +839,7 @@ export async function POST(req: Request) {
     smoke?: unknown;
     scope?: unknown;
     selectedBrolls?: unknown;
+    sourceMedia?: unknown;
     scriptMode?: unknown;
   };
   try {
@@ -888,6 +890,7 @@ export async function POST(req: Request) {
     body.scope !== "smoke";
   const selectedBrollPreflight = await filterSelectedBrollMapForPreview(selectedBrollMap(body.selectedBrolls));
   const selectedBrolls = selectedBrollPreflight.selectedBrolls;
+  const sourceMedia = normalizeSourceMedia(body.sourceMedia);
 
   let parsed: InputSegment[];
   try {
@@ -1111,6 +1114,7 @@ export async function POST(req: Request) {
                       usedBrollUrls: new Set(usedBrollUrls),
                       usedReactionCategories: new Set(usedReactionCategories),
                       visualStyle: visualProfile,
+                      sourceMedia,
                     });
                   })();
               const broll: RenderedBroll | null = brolls.length > 0 ? brolls[0] : null;
@@ -1176,6 +1180,7 @@ export async function POST(req: Request) {
                   usedBrollUrls: new Set(usedBrollUrls),
                   usedReactionCategories: new Set(usedReactionCategories),
                   visualStyle: visualProfile,
+                  sourceMedia,
                 });
                 for (const retryBroll of retryBrolls) {
                   if (usedBrollUrls.has(retryBroll.url) && !allowReuse) {

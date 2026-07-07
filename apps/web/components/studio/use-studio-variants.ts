@@ -11,6 +11,7 @@ import { toFrameSegments } from "@/lib/toFrameSegments";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 import type { CompanyId } from "@/config/brand";
 import type { GenerateResponse, ScriptMode } from "@/lib/types";
+import type { SourceMediaItem } from "@/lib/sourceMedia";
 import type { VideoVariant } from "@/lib/variant";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import {
@@ -91,8 +92,8 @@ export function useStudioVariants({
   }, [copyValue]);
 
   const createVariantCards = useCallback(
-    (baseScriptInput: string): VariantCard[] =>
-      createStudioVariantCards(baseScriptInput, fallbackScript),
+    (baseScriptInput: string, sourceMedia?: SourceMediaItem[]): VariantCard[] =>
+      createStudioVariantCards(baseScriptInput, fallbackScript, sourceMedia),
     [fallbackScript],
   );
 
@@ -194,6 +195,7 @@ export function useStudioVariants({
             enableBroll: variant.enableBroll,
             sourceUrl: variant.sourceUrl ?? "manual://parkourforge-studio",
             postText: variant.postText ?? variant.script,
+            sourceMedia: variant.sourceMedia ?? [],
             creativeMode: "standard",
             scriptMode,
             selectedBrolls,

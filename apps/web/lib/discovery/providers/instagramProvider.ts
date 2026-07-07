@@ -79,6 +79,108 @@ function candidateId(value: string): string {
     .slice(0, 90);
 }
 
+type CandidateMedia = NonNullable<CandidatePost["media"]>[number];
+
+function readUrl(value: unknown): string {
+  return typeof value === "string" && /^https?:\/\//i.test(value.trim())
+    ? value.trim()
+    : "";
+}
+
+function mediaTypeFromUrl(url: string, fallback: CandidateMedia["type"]): CandidateMedia["type"] {
+  if (/\.(mp4|mov|webm)(?:$|\?)/i.test(url)) return "video";
+  if (/\.gif(?:$|\?)/i.test(url)) return "gif";
+  if (/\.(jpe?g|png|webp)(?:$|\?)/i.test(url)) return "image";
+  return fallback;
+}
+
+function pushMedia(
+  media: CandidateMedia[],
+  url: string,
+  type: CandidateMedia["type"],
+  previewUrl?: string,
+) {
+  if (!url) {
+    return;
+  }
+  media.push({
+    url,
+    type: mediaTypeFromUrl(url, type),
+    previewUrl: previewUrl || undefined,
+    source: "instagram",
+  });
+}
+
+function mediaFromImageVersions(item: Record<string, unknown>): string {
+  const imageVersions = nestedRecord(item, ["image_versions", "imageVersions", "displayUrl"]);
+  if (!imageVersions) {
+    return "";
+  }
+  const items = imageVersions.items;
+  if (Array.isArray(items)) {
+    for (const image of items) {
+      if (isRecord(image)) {
+        const url = readUrl(image.url);
+        if (url) {
+          return url;
+        }
+      }
+    }
+  }
+  const additional = nestedRecord(imageVersions, ["additional_items", "additionalItems"]);
+  const firstFrame = additional ? nestedRecord(additional, ["first_frame", "firstFrame", "igtv_first_frame"]) : null;
+  return firstFrame ? readUrl(firstFrame.url) : "";
+}
+
+function bestInstagramVideoUrl(item: Record<string, unknown>): string {
+  const direct = readUrl(item.video_url) || readUrl(item.videoUrl);
+  if (direct) {
+    return direct;
+  }
+  const versions = item.video_versions ?? item.videoVersions;
+  if (Array.isArray(versions)) {
+    for (const version of versions) {
+      if (isRecord(version)) {
+        const url = readUrl(version.url);
+        if (url) {
+          return url;
+        }
+      }
+    }
+  }
+  const clips = nestedRecord(item, ["clips_metadata", "clipsMetadata"]);
+  const originalSound = clips ? nestedRecord(clips, ["original_sound_info", "originalSoundInfo"]) : null;
+  return originalSound ? readUrl(originalSound.progressive_download_url) : "";
+}
+
+export function extractInstagramMediaFromApifyItem(item: Record<string, unknown>): CandidatePost["media"] {
+  const raw = nestedRecord(item, ["rawData", "raw"]) ?? {};
+  const previewUrl =
+    readUrl(item.thumbnail_url) ||
+    readUrl(item.thumbnailUrl) ||
+    readUrl(item.display_url) ||
+    readUrl(item.displayUrl) ||
+    mediaFromImageVersions(item) ||
+    mediaFromImageVersions(raw);
+  const videoUrl =
+    bestInstagramVideoUrl(item) ||
+    bestInstagramVideoUrl(raw) ||
+    readUrl(item.video_url) ||
+    readUrl(raw.video_url);
+  const media: CandidateMedia[] = [];
+  pushMedia(media, videoUrl, "video", previewUrl);
+  pushMedia(media, previewUrl, "image", previewUrl);
+
+  const seen = new Set<string>();
+  return media.filter((entry) => {
+    if (seen.has(entry.url)) {
+      return false;
+    }
+    seen.add(entry.url);
+    return true;
+  });
+}
+
 function captionText(item: Record<string, unknown>, raw: Record<string, unknown>): string {
   const caption = nestedRecord(item, ["caption"]);
   return (
@@ -158,6 +260,7 @@ function candidateFromItem(
   }
 
   const nativeId = shortcode || candidateId(url);
+  const media = extractInstagramMediaFromApifyItem(item);
   return {
     id: `instagram:${nativeId}`,
     platform: "instagram",
@@ -179,6 +282,7 @@ function candidateFromItem(
       views,
     },
     sourceContext: { query },
+    media,
     flags: {},
     raw: item,
   };

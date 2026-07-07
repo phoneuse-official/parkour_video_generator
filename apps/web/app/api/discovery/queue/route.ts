@@ -56,6 +56,7 @@ export async function GET(req: NextRequest) {
   const company = searchParams.get("company");
   const platform = searchParams.get("platform");
   const status = searchParams.get("status");
+  const candidateId = searchParams.get("candidateId")?.trim() || null;
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit") ?? 50)));
 
   if (company && !isCompanyId(company)) {
@@ -71,6 +72,7 @@ export async function GET(req: NextRequest) {
   const companyId = company as CompanyId | null;
   const statusFilter = status && isStatus(status) ? status : null;
   const entries = (await readQueue())
+    .filter((entry) => !candidateId || entry.candidate.id === candidateId)
     .filter((entry) => !platform || entry.candidate.platform === platform)
     .filter((entry) => !companyId || !statusFilter || entry.statusByCompany[companyId] === statusFilter)
     .filter((entry) => companyId || !statusFilter || Object.values(entry.statusByCompany).includes(statusFilter))

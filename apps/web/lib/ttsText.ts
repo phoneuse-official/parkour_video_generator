@@ -27,6 +27,20 @@ const ACRONYM_PRONUNCIATIONS = new Map<string, string>([
   ["AI", "A.I."],
 ]);
 
+/** Real acronyms that MUST stay spelled out even though they look like words —
+ * exempt from the all-caps-word lowercasing below. */
+const KEEP_AS_LETTERS = new Set(["CEO", "CTO", "CFO", "IPO", "PNL", "ETF", "CPI", "FED", "USD", "XRP", "SOL", "BTC", "ETH", "NYSE", "KRX", "OK"]);
+
+/** Brand/proper-noun names Fish/ElevenLabs mangles; caption keeps the real
+ * spelling, TTS gets a phonetic respelling (no spaces → no injected pause). */
+const NAME_PRONUNCIATIONS = new Map<string, string>([
+  ["CLUELY", "Cloolee"],
+  ["DAPITAL", "Duh-pital"],
+  ["HYPERLIQUID", "Hyper-liquid"],
+  ["KIOXIA", "Kee-ox-ee-uh"],
+  ["ROBINHOOD", "Robin-hood"],
+]);
+
 function stripJunkTokens(text: string): string {
   return text
     .replace(/\binterviewcoder\.co\b/gi, "interviewcoder__dot__co")
@@ -193,6 +207,27 @@ function expandCaptionTokenForSpeech(token: string, changes: string[]): string[]
   if (acronym && core.toUpperCase() === core) {
     addChange(changes, `expanded ${core.toUpperCase()}`);
     return withSuffix(acronym.split(/\s+/), suffix);
+  }
+
+  // Brand/proper names the model mispronounces (Cluely -> "C-L-uel-ly").
+  const name = NAME_PRONUNCIATIONS.get(core.toUpperCase());
+  if (name) {
+    addChange(changes, `respelled ${core}`);
+    return withSuffix([name], suffix);
+  }
+
+  // ALL-CAPS emphasis words (LIE, STOP, NEVER) read letter-by-letter by the
+  // TTS ("L-I-E"). Lowercase them for speech — the caption keeps the caps.
+  // Skip real acronyms (CEO, IPO...) and anything without a vowel.
+  if (
+    core.length >= 2 &&
+    core === core.toUpperCase() &&
+    /[A-Z]/.test(core) &&
+    /[AEIOU]/.test(core) &&
+    !KEEP_AS_LETTERS.has(core.toUpperCase())
+  ) {
+    addChange(changes, "lowercased all-caps emphasis word");
+    return withSuffix([core.toLowerCase()], suffix);
   }
 
   return [token];

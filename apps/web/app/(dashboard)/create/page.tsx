@@ -5,6 +5,7 @@ import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
 import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
 import { useT } from "@/lib/i18n";
+import { normalizeSourceMedia, type SourceMediaItem } from "@/lib/sourceMedia";
 import {
   isScriptSeedType,
   ScriptIntakePanel,
@@ -18,6 +19,9 @@ export default function CreatePage() {
   const [activeTab, setActiveTab] = useState<CreateTab>("script");
   const [initialSeedType, setInitialSeedType] = useState<ScriptSeedType>("url");
   const [initialSeedValue, setInitialSeedValue] = useState("");
+  const [initialSourceUrl, setInitialSourceUrl] = useState("");
+  const [initialCandidateId, setInitialCandidateId] = useState<string | undefined>();
+  const [initialSourceMedia, setInitialSourceMedia] = useState<SourceMediaItem[]>([]);
 
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
@@ -38,6 +42,25 @@ export default function CreatePage() {
     if (text) {
       setInitialSeedValue(text);
       hasScriptSeed = true;
+    }
+    const sourceUrl = params.get("sourceUrl");
+    if (sourceUrl) {
+      setInitialSourceUrl(sourceUrl);
+    }
+    const candidateId = params.get("candidateId");
+    if (candidateId) {
+      setInitialCandidateId(candidateId);
+      void fetch("/api/discovery/queue?limit=200")
+        .then((response) => response.ok ? response.json() : null)
+        .then((payload: unknown) => {
+          const entry = (payload as { entries?: Array<{ candidate?: { id?: unknown; media?: unknown; url?: unknown } }> } | null)
+            ?.entries?.find((item) => item.candidate?.id === candidateId);
+          setInitialSourceMedia(normalizeSourceMedia(entry?.candidate?.media));
+          if (typeof entry?.candidate?.url === "string" && entry.candidate.url) {
+            setInitialSourceUrl(entry.candidate.url);
+          }
+        })
+        .catch(() => undefined);
     }
     if (hasScriptSeed && mode !== "remix") {
       setActiveTab("script");
@@ -119,6 +142,9 @@ export default function CreatePage() {
           <ScriptIntakePanel
             initialSeedType={initialSeedType}
             initialSeedValue={initialSeedValue}
+            initialSourceUrl={initialSourceUrl}
+            initialCandidateId={initialCandidateId}
+            initialSourceMedia={initialSourceMedia}
           />
         ) : activeTab === "remix" ? (
           <section

@@ -3,8 +3,8 @@
   "displayName": "Cluely",
   "brandMentionPattern": "cluely",
   "playbackRates": {
-    "stewie": 1.28,
-    "default": 1.22
+    "stewie": 1.18,
+    "default": 1.12
   },
   "openingFrameFile": "cluely-peter-stewie-blue.png",
   "brandReferenceAsset": "/assets/brand-reference/cluely/homepage.png",
@@ -243,8 +243,8 @@
     }
   ],
   "pacing": {
-    "interSegmentPauseSec": 0.14,
-    "tailPaddingSec": 0.06
+    "interSegmentPauseSec": 0.24,
+    "tailPaddingSec": 0.12
   },
   "scriptGen": {
     "brandVoice": "Cluely is the 'cheat on everything' AI — an invisible desktop overlay that listens to your call, sees your screen, and feeds you the exact answer in the moment you'd otherwise blank. The brand is unapologetically edgy (founder Roy Lee got kicked out of Columbia for building an interview-cheating tool, raised millions calling it a cheating company) — but edge WITHOUT substance is noise. THE RULE THAT MAKES SCRIPTS GOOD (modeled on our best-performing series): every Peter line must carry a CONCRETE, SPECIFIC beat — a real scene, a real moment of panic, a specific thing Cluely does at that exact second (hears the interviewer's question, reads the spec PDF you never opened, drops the answer in a corner only you can see, suggests the follow-up question while the client is still talking). NEVER write vibe-only lines ('everyone's cheating lol', 'it's the new baseline') two lines in a row — attitude is seasoning, mechanism is the meal. The viewer must finish knowing HOW it works in one concrete scenario, not just that it's edgy. CTA: last 1-2 lines, in voice (comment CLUELY / search Cluely).",
