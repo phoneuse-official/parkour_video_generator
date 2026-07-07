@@ -555,6 +555,44 @@ async function readSseUntilDone<T>(
   });
 }
 
+/** A single web restart (systemd Restart=always brings it back in ~5-10s) used
+ * to fail every remaining batch row with ECONNREFUSED — one blip nuked the run.
+ * Retry ONLY transient connection errors (web bouncing), waiting for it to come
+ * back; real generate/render errors (SSE error events) propagate immediately. */
+function isTransientConnectionError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: string })?.code ?? "";
+  return (
+    /ECONNREFUSED|ECONNRESET|socket hang up|EPIPE|ETIMEDOUT|ENOTFOUND|before a done event|no SSE events/i.test(msg) ||
+    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE/i.test(code)
+  );
+}
+
+async function readSseUntilDoneResilient<T>(
+  url: string,
+  body: unknown,
+  onProgress?: (stage: string) => void,
+  maxAttempts = 10,
+): Promise<T> {
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await readSseUntilDone<T>(url, body, onProgress);
+    } catch (error) {
+      lastError = error;
+      if (!isTransientConnectionError(error) || attempt >= maxAttempts) {
+        throw error;
+      }
+      const waitMs = Math.min(15000, 4000 * attempt);
+      console.warn(
+        `    ${url} unreachable (attempt ${attempt}/${maxAttempts}: ${error instanceof Error ? error.message.slice(0, 80) : error}); web may be restarting, retrying in ${Math.round(waitMs / 1000)}s`,
+      );
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 type RunResult = { code: number; stdout: string; stderr: string };
 
 function run(
@@ -1021,7 +1059,7 @@ async function main(): Promise<number> {
     try {
       console.log(`[${item.number}] generate ${variantId}: ${item.angle}`);
       let lastStage = "";
-      await readSseUntilDone(
+      await readSseUntilDoneResilient(
         `${args.baseUrl}/api/generate`,
         {
           companyId: args.company,
