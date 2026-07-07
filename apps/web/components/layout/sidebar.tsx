@@ -25,7 +25,7 @@ import {
 const navItems = [
   {
     id: "command-center" as const,
-    label: "Command",
+    label: "Dashboard",
     icon: CircleGauge,
     href: "/command-center",
     description: "Readiness",
@@ -46,7 +46,7 @@ const navItems = [
   },
   {
     id: "production" as const,
-    label: "Production",
+    label: "Daily100",
     icon: Gauge,
     href: "/production",
     description: "Daily100",

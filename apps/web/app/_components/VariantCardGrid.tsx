@@ -337,7 +337,12 @@ export function VariantCardGrid({
                       : "Generate preview"}
                 </button>
                 <button
-                  onClick={() => onUseScript(card.variant.script)}
+                  onClick={() => {
+                    if (!window.confirm("Replace the current script with this one?")) {
+                      return;
+                    }
+                    onUseScript(card.variant.script);
+                  }}
                   className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                 >
                   Use this script

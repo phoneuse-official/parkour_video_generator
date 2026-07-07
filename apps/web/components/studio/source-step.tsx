@@ -202,7 +202,9 @@ export function StudioSourceStep({
           <button
             type="button"
             onClick={() => onSetStep("script")}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
+            disabled={script.trim().length === 0}
+            title={script.trim().length === 0 ? "Add a script or idea before continuing." : undefined}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Check className="h-4 w-4" />
             Continue to script

@@ -104,7 +104,7 @@ export default function CreatePage() {
                 }`}
               >
                 <Upload className="h-4 w-4" />
-                {t("Remix")}
+                {t("Remix Existing Videos")}
               </button>
               <button
                 type="button"
@@ -118,7 +118,7 @@ export default function CreatePage() {
                 }`}
               >
                 <FileText className="h-4 w-4" />
-                {t("Script or URL")}
+                {t("Create from Script")}
               </button>
               <button
                 type="button"
@@ -132,7 +132,7 @@ export default function CreatePage() {
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />
-                {t("Exclusive")}
+                {t("Client Batch")}
               </button>
             </div>
           </div>

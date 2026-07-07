@@ -166,29 +166,41 @@ export function StudioScriptStep({
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={onRewriteTextAndAutoBroll}
-              className="inline-flex items-center gap-2 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-500"
-            >
-              <WandSparkles className="h-4 w-4" />
-              Rewrite text + auto B-roll
-            </button>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={onPlanBrollSlots}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500"
             >
               <Sparkles className="h-4 w-4" />
               Re-plan B-roll
             </button>
             <button
               type="button"
-              onClick={onPlanAndAutoPickBestCandidates}
-              className="inline-flex items-center gap-2 rounded-lg border border-green-500 px-4 py-2 text-sm font-semibold text-green-300 transition hover:bg-green-500 hover:text-white"
+              onClick={onBuildVariantCards}
+              disabled={!canBuildQualityPreviews}
+              title={buildDisabledReason ?? undefined}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <WandSparkles className="h-4 w-4" />
+              <Check className="h-4 w-4" />
+              Build quality previews
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onRewriteTextAndAutoBroll}
+              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              <WandSparkles className="h-3.5 w-3.5" />
+              Rewrite text + auto B-roll
+            </button>
+            <button
+              type="button"
+              onClick={onPlanAndAutoPickBestCandidates}
+              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              <WandSparkles className="h-3.5 w-3.5" />
               Re-plan + auto attach
             </button>
             <button
@@ -196,25 +208,15 @@ export function StudioScriptStep({
               onClick={onAutoPickBestCandidates}
               disabled={Boolean(autoAttachDisabledReason)}
               title={autoAttachDisabledReason ?? undefined}
-              className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Check className="h-4 w-4" />
+              <Check className="h-3.5 w-3.5" />
               Auto attach best
             </button>
             <button
               type="button"
-              onClick={onBuildVariantCards}
-              disabled={!canBuildQualityPreviews}
-              title={buildDisabledReason ?? undefined}
-              className="inline-flex items-center gap-2 rounded-lg border border-blue-500 px-4 py-2 text-sm font-semibold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Check className="h-4 w-4" />
-              Build quality previews
-            </button>
-            <button
-              type="button"
               onClick={onResetSample}
-              className="rounded-lg border border-border px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-muted"
+              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
             >
               Reset sample
             </button>

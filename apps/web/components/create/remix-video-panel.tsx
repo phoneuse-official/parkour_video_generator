@@ -12,6 +12,7 @@ import {
   Folder,
   HardDrive,
   Link2,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Play,
@@ -1842,7 +1843,11 @@ export function RemixVideoPanel() {
                   title={loadUrlDisabledReason ?? undefined}
                   className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                  <Link2 className="h-4 w-4" />
+                  {busy === "parse" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Link2 className="h-4 w-4" />
+                  )}
                   {busy === "parse" ? t("Loading...") : t("Load URL")}
                 </button>
               </div>
@@ -1877,7 +1882,11 @@ export function RemixVideoPanel() {
                   title={uploadDisabledReason ?? undefined}
                   className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Upload className="h-4 w-4" />
+                  {busy === "upload" ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
                   {busy === "upload" ? t("Uploading...") : t("Upload MP4")}
                 </button>
                 {uploadStatus && (
@@ -2569,7 +2578,7 @@ export function RemixVideoPanel() {
                             </div>
                           </div>
                           <div className="flex flex-wrap gap-2 lg:justify-end">
-                            {cleanableJobIds.length > 0 ? (
+                            {cleanableJobIds.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => void cleanupFolderCache(cleanableJobIds, group.title, group.id)}
@@ -2579,17 +2588,8 @@ export function RemixVideoPanel() {
                                 <HardDrive className="h-3.5 w-3.5" />
                                 {busy === `cleanup-folder:${group.id}` ? t("Cleaning...") : t("Clean cache")}
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled
-                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
-                              >
-                                <HardDrive className="h-3.5 w-3.5" />
-                                {t("Clean cache")}
-                              </button>
                             )}
-                            {downloadableJobIds.length > 0 ? (
+                            {downloadableJobIds.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => downloadJobBundle(downloadableJobIds, group.title, group.id)}
@@ -2598,15 +2598,6 @@ export function RemixVideoPanel() {
                               >
                                 <Archive className="h-3.5 w-3.5" />
                                 {busy === `download-folder:${group.id}` ? t("Preparing...") : t("Download folder")}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled
-                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-xs font-semibold text-muted-foreground opacity-60"
-                              >
-                                <Archive className="h-3.5 w-3.5" />
-                                {t("Download folder")}
                               </button>
                             )}
                           </div>
@@ -2726,6 +2717,27 @@ export function RemixVideoPanel() {
 
                 <label className="block text-sm">
                   <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                    {t("Left track")}
+                  </span>
+                  <select
+                    value={batchVariantDraft.leftCharacterId}
+                    onChange={(event) =>
+                      setBatchVariantDraft((current) =>
+                        current ? { ...current, leftCharacterId: event.target.value } : current,
+                      )
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  >
+                    {leftCharacters.map((character) => (
+                      <option key={character.id} value={character.id}>
+                        {character.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-sm">
+                  <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                     {t("Peter appearance")}
                   </span>
                   <select
@@ -2822,7 +2834,7 @@ export function RemixVideoPanel() {
                 <button
                   type="button"
                   onClick={() => void createBatchVariantsFromDraft()}
-                  disabled={busy !== null || !batchVariantDraft.peterCharacterId}
+                  disabled={busy !== null || !batchVariantDraft.leftCharacterId || !batchVariantDraft.peterCharacterId}
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />

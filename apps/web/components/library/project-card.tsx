@@ -42,9 +42,7 @@ export function ProjectCard({ project }: { project: Project }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <span className="inline-flex h-8 items-center justify-center rounded-lg border border-border px-3 text-xs font-semibold text-muted-foreground">
-            Actions coming soon
-          </span>
+          <span className="text-xs text-muted-foreground">No actions yet</span>
         </div>
       </div>
     </article>

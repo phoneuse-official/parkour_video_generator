@@ -1,6 +1,8 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { AlertTriangle, Pause, Play, RefreshCw, Search, Square, StepForward } from "lucide-react";
+import { toast } from "sonner";
 import type { ProductionWorkerStatus } from "@/components/production/worker-status";
 import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 
@@ -114,7 +116,6 @@ export function ProductionControls({
     !workerStatusCheckFailed &&
     productionWorkerStatus.count === 0 &&
     productionWorkerStatus.runtime !== "json-fallback";
-  const primaryStartLabel = productionWorkerMissing ? "Start worker first" : startLabel;
   const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
@@ -138,6 +139,67 @@ export function ProductionControls({
       onStop();
     }
   };
+
+  // Collapse the overlapping worker-status cards into a single alert showing the
+  // most severe state only (error > starting > missing/blocked > legacy).
+  type WorkerAlert = {
+    tone: "error" | "warning" | "info";
+    title: string;
+    body: ReactNode;
+    showStartWorker: boolean;
+  };
+  const workerAlert: WorkerAlert | null = workerStatusCheckFailed
+    ? {
+        tone: "error",
+        title: "Production worker status check failed",
+        body: (
+          <>
+            Daily100 cannot tell whether production workers are available: {productionWorkerStatus.error}
+            {" "}Use Refresh after fixing the worker status endpoint or server logs.
+          </>
+        ),
+        showStartWorker: false,
+      }
+    : workerBlocked || (!isRunning && productionWorkerMissing)
+    ? {
+        tone: "warning",
+        title: productionWorkerStarting
+          ? "Production worker starting"
+          : workerBlocked
+            ? "Waiting for a production worker"
+            : "Production worker required",
+        body: (
+          <>
+            {productionWorkerStarting
+              ? "A local production worker process was started. The console will unlock after its first heartbeat."
+              : workerBlocked
+              ? "The Daily100 queue is running, but no worker has heartbeated."
+              : "Daily100 needs the separate production runner before starting a batch."}
+            {" "}Run <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
+            {" "}from the project root, or use <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
+            {" "}to start web, video worker, and production workers together. Refresh after the worker heartbeats.
+          </>
+        ),
+        showStartWorker: true,
+      }
+    : usingLegacyRunner
+    ? {
+        tone: "info",
+        title: "Legacy Daily100 runner active",
+        body: (
+          <>
+            This server cannot launch the separate sqlite production worker, so Start Daily uses the
+            web-process fallback runner. A production worker heartbeat will not appear in this mode.
+          </>
+        ),
+        showStartWorker: false,
+      }
+    : null;
+  const workerAlertToneClass = {
+    error: "border-red-500/40 bg-red-500/10 text-red-100",
+    warning: "border-amber-500/40 bg-amber-500/10 text-amber-100",
+    info: "border-blue-500/30 bg-blue-500/10 text-blue-100",
+  } as const;
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
@@ -190,13 +252,14 @@ export function ProductionControls({
                 aria-pressed={settings.targetVideos === target.value}
                 disabled={Boolean(settingsDisabledReason)}
                 title={settingsDisabledReason ?? undefined}
-                onClick={() =>
+                onClick={() => {
                   onSettingsChange({
                     ...settings,
                     targetVideos: target.value,
                     maxBatches: Math.ceil(target.value / settings.batchSize) + 8,
-                  })
-                }
+                  });
+                  toast.success(`Target set to ${target.label}`);
+                }}
                 className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                   settings.targetVideos === target.value,
                 )} disabled:cursor-not-allowed disabled:opacity-60`}
@@ -218,7 +281,10 @@ export function ProductionControls({
                   aria-pressed={settings.productionMode === mode.id}
                   disabled={Boolean(settingsDisabledReason)}
                   title={settingsDisabledReason ?? undefined}
-                  onClick={() => onSettingsChange({ ...settings, productionMode: mode.id })}
+                  onClick={() => {
+                    onSettingsChange({ ...settings, productionMode: mode.id });
+                    toast.success(`Render mode: ${mode.label}`);
+                  }}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.productionMode === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
@@ -238,7 +304,10 @@ export function ProductionControls({
                   aria-pressed={settings.renderQuality === mode.id}
                   disabled={Boolean(settingsDisabledReason)}
                   title={settingsDisabledReason ?? undefined}
-                  onClick={() => onSettingsChange({ ...settings, renderQuality: mode.id })}
+                  onClick={() => {
+                    onSettingsChange({ ...settings, renderQuality: mode.id });
+                    toast.success(`Output: ${mode.label}`);
+                  }}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.renderQuality === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
@@ -250,30 +319,41 @@ export function ProductionControls({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            aria-pressed={settings.scanFirst}
-            disabled={Boolean(settingsDisabledReason)}
-            title={settingsDisabledReason ?? undefined}
-            onClick={() => onSettingsChange({ ...settings, scanFirst: !settings.scanFirst })}
-            className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
-              settings.scanFirst,
-            )} disabled:cursor-not-allowed disabled:opacity-60`}
-          >
-            <Search className="h-4 w-4" />
-            Find new ideas first
-          </button>
-          {!isRunning && (
+        <div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">Options</div>
+          <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={productionWorkerMissing ? onStartProductionWorker : onStart}
+              aria-pressed={settings.scanFirst}
+              disabled={Boolean(settingsDisabledReason)}
+              title={settingsDisabledReason ?? undefined}
+              onClick={() => {
+                onSettingsChange({ ...settings, scanFirst: !settings.scanFirst });
+                toast.success(settings.scanFirst ? "Idea scan disabled" : "Idea scan enabled");
+              }}
+              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                settings.scanFirst,
+              )} disabled:cursor-not-allowed disabled:opacity-60`}
+            >
+              <Search className="h-4 w-4" />
+              Find new ideas first
+            </button>
+          </div>
+        </div>
+
+        <div className="border-t border-border pt-4">
+          <div className="text-xs font-semibold uppercase text-muted-foreground">Actions</div>
+          <div className="mt-2 flex flex-wrap gap-2">
+          {!isRunning && !productionWorkerMissing && (
+            <button
+              type="button"
+              onClick={onStart}
               disabled={loading || workerStatusCheckFailed || productionWorkerStarting}
               title={startDisabledReason ?? undefined}
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
             >
-              {productionWorkerStarting ? <RefreshCw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-              {productionWorkerStarting ? "Waiting for heartbeat" : primaryStartLabel}
+              <Play className="h-4 w-4" />
+              {startLabel}
             </button>
           )}
           {isRunning && !job?.renderPaused && (
@@ -312,71 +392,34 @@ export function ProductionControls({
               Stop
             </button>
           )}
+          </div>
         </div>
 
-        {workerStatusCheckFailed && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-100">
+        {workerAlert && (
+          <div className={`rounded-lg border p-3 text-sm ${workerAlertToneClass[workerAlert.tone]}`}>
             <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              {workerAlert.tone !== "info" && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
               <div>
-                <div className="font-semibold">Production worker status check failed</div>
-                <p className="mt-1 leading-5 text-red-100/80">
-                  Daily100 cannot tell whether production workers are available: {productionWorkerStatus.error}
-                  {" "}Use Refresh after fixing the worker status endpoint or server logs.
-                </p>
+                <div className="font-semibold">{workerAlert.title}</div>
+                <p className="mt-1 leading-5 opacity-80">{workerAlert.body}</p>
+                {workerAlert.showStartWorker && (
+                  <button
+                    type="button"
+                    onClick={onStartProductionWorker}
+                    disabled={loading || workerStarting || productionWorkerStarting}
+                    title={workerStartDisabledReason ?? undefined}
+                    className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    {workerStarting
+                      ? "Starting worker..."
+                      : productionWorkerStarting
+                        ? "Waiting for heartbeat"
+                        : "Start production worker"}
+                  </button>
+                )}
               </div>
             </div>
-          </div>
-        )}
-
-        {!workerStatusCheckFailed && (workerBlocked || (!isRunning && productionWorkerMissing)) && (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <div>
-                <div className="font-semibold">
-                  {productionWorkerStarting
-                    ? "Production worker starting"
-                    : workerBlocked
-                      ? "Waiting for a production worker"
-                      : "Production worker required"}
-                </div>
-                <p className="mt-1 leading-5 text-amber-100/80">
-                  {productionWorkerStarting
-                    ? "A local production worker process was started. The console will unlock after its first heartbeat."
-                    : workerBlocked
-                    ? "The Daily100 queue is running, but no worker has heartbeated."
-                    : "Daily100 needs the separate production runner before starting a batch."}
-                  {" "}Run <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
-                  {" "}from the project root, or use <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
-                  {" "}to start web, video worker, and production workers together. Refresh after the worker heartbeats.
-                </p>
-                <button
-                  type="button"
-                  onClick={onStartProductionWorker}
-                  disabled={loading || workerStarting || productionWorkerStarting}
-                  title={workerStartDisabledReason ?? undefined}
-                  className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                  {workerStarting
-                    ? "Starting worker..."
-                    : productionWorkerStarting
-                      ? "Waiting for heartbeat"
-                      : "Start production worker"}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {usingLegacyRunner && (
-          <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-3 text-sm text-blue-100">
-            <div className="font-semibold">Legacy Daily100 runner active</div>
-            <p className="mt-1 leading-5 text-blue-100/80">
-              This server cannot launch the separate sqlite production worker, so Start Daily uses the
-              web-process fallback runner. A production worker heartbeat will not appear in this mode.
-            </p>
           </div>
         )}
 

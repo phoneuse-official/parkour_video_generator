@@ -134,6 +134,8 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   const [activeRun, setActiveRun] = useState<DapitalBatchRun | null>(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [startedNotice, setStartedNotice] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [renders, setRenders] = useState<ClientRenderEntry[]>([]);
   const [reports, setReports] = useState<ClientBatchReport[]>([]);
@@ -225,6 +227,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   async function startRun() {
     if (!form) return;
     setStarting(true);
+    setStartedNotice("");
     setError("");
     try {
       const response = await fetch(`/api/clients/${clientId}/batch`, {
@@ -239,6 +242,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       setActiveRunId(payload.run.runId);
       setActiveRun(payload.run);
       setRuns((current) => [payload.run, ...current.filter((run) => run.runId !== payload.run.runId)]);
+      setStartedNotice("Batch started.");
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : `Failed to start ${copy.name} batch.`);
     } finally {
@@ -298,83 +302,102 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         </div>
         <button
           type="button"
+          disabled={refreshing}
           onClick={() => {
-            fetchOverview().catch((refreshError) => setError(refreshError instanceof Error ? refreshError.message : "Refresh failed."));
+            setRefreshing(true);
             setRendersLoading(true);
-            fetchRenders();
+            Promise.all([
+              fetchOverview().catch((refreshError) => setError(refreshError instanceof Error ? refreshError.message : "Refresh failed.")),
+              fetchRenders(),
+            ]).finally(() => setRefreshing(false));
           }}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <RefreshCw className="h-4 w-4" />
-          Refresh
+          <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+          {refreshing ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="rounded-lg border border-border bg-background p-4">
           <h3 className="text-sm font-semibold">Batch setup</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Start script</span>
-              <input
-                type="number"
-                min={1}
-                max={60}
-                value={form.start}
-                onChange={(event) => updateForm("start", Number(event.target.value))}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
-              />
-            </label>
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Count</span>
-              <input
-                type="number"
-                min={1}
-                max={60}
-                value={form.limit}
-                onChange={(event) => updateForm("limit", Number(event.target.value))}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
-              />
-            </label>
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Render workers</span>
-              <input
-                type="number"
-                min={1}
-                max={4}
-                value={form.renderConcurrency}
-                onChange={(event) => updateForm("renderConcurrency", Number(event.target.value))}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
-              />
-            </label>
+
+          <div className="mt-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Batch range</h4>
+              <span className="text-xs text-muted-foreground">Start 1-60</span>
+            </div>
+            <div className="mt-3 grid gap-4 sm:grid-cols-3">
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Start script</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={form.start}
+                  onChange={(event) => updateForm("start", Number(event.target.value))}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
+                />
+              </label>
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Count</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={form.limit}
+                  onChange={(event) => updateForm("limit", Number(event.target.value))}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
+                />
+              </label>
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Render workers</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={4}
+                  value={form.renderConcurrency}
+                  onChange={(event) => updateForm("renderConcurrency", Number(event.target.value))}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Count is how many scripts to render this batch; render workers is how many videos render in parallel (1-4).
+            </p>
           </div>
 
-          <div className="mt-4 grid gap-4">
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Script workbook</span>
-              <input
-                value={form.xlsxPath}
-                onChange={(event) => updateForm("xlsxPath", event.target.value)}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-              />
-            </label>
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Cover image</span>
-              <input
-                value={form.coverImagePath}
-                onChange={(event) => updateForm("coverImagePath", event.target.value)}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-              />
-            </label>
-            <label className="text-sm">
-              <span className="mb-2 block font-semibold">Output folder</span>
-              <input
-                value={form.outputDir}
-                onChange={(event) => updateForm("outputDir", event.target.value)}
-                className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-              />
-            </label>
-          </div>
+          <details className="mt-4 rounded-lg border border-border bg-card/40">
+            <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Advanced: file paths
+            </summary>
+            <div className="grid gap-4 px-3 pb-3">
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Script workbook</span>
+                <input
+                  value={form.xlsxPath}
+                  onChange={(event) => updateForm("xlsxPath", event.target.value)}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
+                />
+              </label>
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Cover image</span>
+                <input
+                  value={form.coverImagePath}
+                  onChange={(event) => updateForm("coverImagePath", event.target.value)}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
+                />
+              </label>
+              <label className="text-sm">
+                <span className="mb-2 block font-semibold">Output folder</span>
+                <input
+                  value={form.outputDir}
+                  onChange={(event) => updateForm("outputDir", event.target.value)}
+                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
+                />
+              </label>
+            </div>
+          </details>
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
             <button
@@ -384,12 +407,18 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
             >
               {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-              {copy.startLabel}
+              {starting ? "Starting…" : copy.startLabel}
             </button>
             <span className="text-sm text-muted-foreground">
               Scripts {form.start}-{form.start + form.limit - 1} from the 60-script workbook.
             </span>
           </div>
+          {startedNotice && (
+            <p className="mt-3 flex items-center gap-2 text-sm text-emerald-400">
+              <CheckCircle2 className="h-4 w-4" />
+              {startedNotice}
+            </p>
+          )}
           {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
         </div>
 
