@@ -3,6 +3,8 @@ import { HardAdLibrary } from "@/components/settings/hard-ad-library";
 import { ProviderStatus } from "@/components/settings/provider-status";
 import { ServiceHealth } from "@/components/settings/service-health";
 
+export const dynamic = "force-dynamic";
+
 const localPaths = [
   ["Generated renders", "public/generated/renders"],
   ["Ideas queue", "~/.parkourforge/discovery"],

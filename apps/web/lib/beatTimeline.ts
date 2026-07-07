@@ -59,9 +59,18 @@ export function exclusiveBeatAudioPlaybackRate(
   rates?: Record<string, number>,
 ): number {
   // Upper half of the reference band (~165-170 WPM): 1.05/1.1 tested as
-  // draggy, the old 1.22/1.3 overshot every reference winner. Playbook
-  // rates (server-resolved) override per company; the client preview keeps
-  // the defaults, which match both shipped playbooks.
+  // draggy, the old 1.22/1.3 overshot every reference winner.
+  //
+  // ⚠️ CAPTION SYNC CONSTRAINT: applyBeatTimelineToFrameProps overrides
+  // segment.audioPlaybackRate with THIS value (the playbook rate), but
+  // toFrameSegments builds the caption word-frames + segment duration by
+  // calling this WITHOUT `rates` (i.e. the 1.18/1.12 defaults below). If a
+  // playbook sets a rate that differs from those defaults, the muxed audio
+  // plays at the playbook rate while the captions are timed at the default
+  // rate → progressive caption drift (incident 2026-07-06: dapital 1.10/1.06
+  // desynced). Until toFrameSegments is threaded the playbook rates, any
+  // playbook.playbackRates MUST equal these defaults. Tune pacing via
+  // interSegmentPauseSec, not the rate.
   const key = speaker.trim().toLowerCase();
   if (rates) {
     return rates[key] ?? rates.default ?? (key === "stewie" ? 1.18 : 1.12);

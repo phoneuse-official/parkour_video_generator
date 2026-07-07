@@ -24,6 +24,12 @@ export type CandidatePost = {
     upvoteRatio: number | null;
     views: number | null;
   };
+  media?: Array<{
+    url: string;
+    type: "image" | "video" | "gif" | "unknown";
+    previewUrl?: string;
+    source?: string;
+  }>;
   sourceContext: {
     subreddit?: string;
     query?: string;

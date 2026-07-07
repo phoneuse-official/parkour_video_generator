@@ -38,6 +38,10 @@ function isTerminalFailure(status: ApifyRunStatus | undefined): boolean {
   return status === "FAILED" || status === "ABORTED" || status === "TIMED-OUT";
 }
 
+function actorPath(actorId: string): string {
+  return actorId.trim().replace("/", "~");
+}
+
 async function fetchRun(runId: string): Promise<ApifyRunPayload["data"]> {
   const token = getApifyToken();
   const response = await fetch(`${APIFY_BASE_URL}/actor-runs/${runId}?token=${token}`);
@@ -108,7 +112,7 @@ export async function runApifyActor(params: {
   const timeoutSec = params.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
   const pollIntervalMs = params.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const response = await fetch(
-    `${APIFY_BASE_URL}/acts/${params.actorId}/runs?token=${token}&waitForFinish=1`,
+    `${APIFY_BASE_URL}/acts/${actorPath(params.actorId)}/runs?token=${token}&waitForFinish=1`,
     {
       method: "POST",
       headers: {

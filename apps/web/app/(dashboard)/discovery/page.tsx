@@ -85,7 +85,11 @@ export default function DiscoveryPage() {
   const runScan = async () => {
     setBusy("scan");
     try {
-      const res = await fetch("/api/discovery/scan", { method: "POST" });
+      const res = await fetch("/api/discovery/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ companyId }),
+      });
       const summary = (await res.json().catch(() => ({}))) as ScanResponse;
       if (!res.ok) {
         throw new Error(summary.error || `Scan failed: HTTP ${res.status}`);
@@ -100,7 +104,7 @@ export default function DiscoveryPage() {
         setScanMessage(message);
         toast.error(message);
       } else {
-        const message = `Ideas refreshed: ${summary.newCount ?? 0} new, ${summary.totalQueued ?? queue?.total ?? 0} queued.`;
+        const message = `${activeCompany.name} ideas refreshed: ${summary.newCount ?? 0} new, ${summary.totalQueued ?? queue?.total ?? 0} queued.`;
         setScanMessage(message);
         toast.success(message);
       }

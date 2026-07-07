@@ -36,6 +36,13 @@ function formatSopMeta(video: RenderedVideo): string {
   return `${product} · ${cta} · ${mode}`;
 }
 
+function mediaLabel(type: string): string {
+  if (type === "image") return "Image";
+  if (type === "video") return "Video";
+  if (type === "gif") return "GIF";
+  return "Media";
+}
+
 export function CandidateCard({ entry, companyId }: CandidateCardProps) {
   const reason = entry.scores.reasons[companyId]?.trim();
   const bridgePlan = entry.bridgePlans?.[companyId];
@@ -77,6 +84,40 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
           <p className="mt-1 text-sm leading-6 text-muted-foreground">{reason}</p>
         </div>
       )}
+
+      {entry.candidate.media?.length ? (
+        <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2">
+          <div className="text-[11px] font-semibold uppercase text-muted-foreground">
+            Source media
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {entry.candidate.media.slice(0, 4).map((item, index) => {
+              const previewUrl = item.previewUrl || (item.type === "image" ? item.url : "");
+              return (
+                <a
+                  key={`${item.url}-${index}`}
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group block overflow-hidden rounded-md border border-border bg-background"
+                >
+                  {previewUrl ? (
+                    <img
+                      src={previewUrl}
+                      alt=""
+                      className="h-20 w-28 object-cover opacity-90 transition group-hover:opacity-100"
+                    />
+                  ) : (
+                    <div className="flex h-20 w-28 items-center justify-center text-xs font-semibold text-muted-foreground">
+                      {mediaLabel(item.type)}
+                    </div>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {renderedVideos.length > 0 && (
         <div className="mt-3 border-t border-border pt-3">

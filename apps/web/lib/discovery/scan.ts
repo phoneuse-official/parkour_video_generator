@@ -64,6 +64,52 @@ function emptyCompanySummary(): DiscoveryScanSummary["perCompany"] {
   ) as DiscoveryScanSummary["perCompany"];
 }
 
+function scopeCompanyRecord<T>(
+  record: Record<CompanyId, T[]>,
+  companyId: CompanyId,
+): Record<CompanyId, T[]> {
+  return Object.fromEntries(
+    Object.keys(COMPANY_CONFIGS).map((id) => [
+      id,
+      id === companyId ? record[id as CompanyId] ?? [] : [],
+    ]),
+  ) as Record<CompanyId, T[]>;
+}
+
+export function scopeDiscoveryConfig(
+  config: DiscoveryConfig,
+  companyId?: CompanyId,
+): DiscoveryConfig {
+  if (!companyId) {
+    return config;
+  }
+
+  return {
+    ...config,
+    reddit: {
+      ...config.reddit,
+      subreddits: scopeCompanyRecord(config.reddit.subreddits, companyId),
+    },
+    x: {
+      ...config.x,
+      handles: scopeCompanyRecord(config.x.handles, companyId),
+      searchQueries: scopeCompanyRecord(config.x.searchQueries, companyId),
+    },
+    linkedin: {
+      ...config.linkedin,
+      handles: scopeCompanyRecord(config.linkedin.handles, companyId),
+    },
+    web: {
+      ...config.web,
+      searchQueries: scopeCompanyRecord(config.web.searchQueries, companyId),
+    },
+    instagram: {
+      ...config.instagram,
+      searchQueries: scopeCompanyRecord(config.instagram.searchQueries, companyId),
+    },
+  };
+}
+
 function isFresh(candidate: CandidatePost, freshnessHours: number): boolean {
   const posted = new Date(candidate.postedAt ?? candidate.fetchedAt).getTime();
   return Date.now() - posted <= freshnessHours * 60 * 60 * 1000;
@@ -255,10 +301,11 @@ async function runProvider(
 export async function runDiscoveryScan(params: {
   config?: DiscoveryConfig;
   providers?: DiscoveryPlatform[];
+  companyId?: CompanyId;
   dryRun?: boolean;
   resetQueue?: boolean;
 } = {}): Promise<DiscoveryScanSummary> {
-  const config = params.config ?? DISCOVERY_CONFIG;
+  const config = scopeDiscoveryConfig(params.config ?? DISCOVERY_CONFIG, params.companyId);
   const startedAt = new Date().toISOString();
   const scanId = `scan-${Date.now().toString(36)}`;
   const providerNames = params.providers ?? DEFAULT_PROVIDER_NAMES;

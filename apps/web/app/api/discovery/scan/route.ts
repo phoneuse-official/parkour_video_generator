@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { COMPANY_CONFIGS, isCompanyId, type CompanyId } from "@/config/brand";
 import { runDiscoveryScan } from "@/lib/discovery/scan";
 import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
@@ -23,8 +24,19 @@ function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
   return providers.length > 0 ? providers : undefined;
 }
 
+function companyIdErrorMessage(): string {
+  return `companyId must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
+}
+
+function parseCompanyId(value: unknown): CompanyId | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  return isCompanyId(value) ? value : undefined;
+}
+
 async function readOptionalJson(req: Request): Promise<{
-  body: { providers?: unknown; dryRun?: unknown; resetQueue?: unknown };
+  body: { providers?: unknown; companyId?: unknown; dryRun?: unknown; resetQueue?: unknown };
   invalid: boolean;
 }> {
   const text = await req.text();
@@ -33,7 +45,12 @@ async function readOptionalJson(req: Request): Promise<{
   }
   try {
     return {
-      body: JSON.parse(text) as { providers?: unknown; dryRun?: unknown; resetQueue?: unknown },
+      body: JSON.parse(text) as {
+        providers?: unknown;
+        companyId?: unknown;
+        dryRun?: unknown;
+        resetQueue?: unknown;
+      },
       invalid: false,
     };
   } catch {
@@ -54,10 +71,15 @@ export async function POST(req: Request) {
   if (invalid) {
     return NextResponse.json({ error: "Body must be valid JSON." }, { status: 400 });
   }
+  const companyId = parseCompanyId(body.companyId);
+  if (body.companyId !== undefined && body.companyId !== null && body.companyId !== "" && !companyId) {
+    return NextResponse.json({ error: companyIdErrorMessage() }, { status: 400 });
+  }
 
   try {
     const summary = await runDiscoveryScan({
       providers: parseProviders(body.providers),
+      companyId,
       dryRun: body.dryRun === true,
       resetQueue: body.resetQueue === true,
     });

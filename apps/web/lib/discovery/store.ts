@@ -449,6 +449,7 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
     title: entry.candidate.title,
     text: entry.candidate.text,
     metrics: entry.candidate.metrics,
+    media: entry.candidate.media,
     sourceContext: entry.candidate.sourceContext,
     flags: entry.candidate.flags,
   };

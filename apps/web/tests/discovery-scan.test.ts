@@ -50,6 +50,74 @@ const baseConfig: DiscoveryConfig = {
 };
 
 describe("discovery scan orchestration", () => {
+  it("scopes provider source lists to a requested company", async () => {
+    const { scopeDiscoveryConfig } = await import("../lib/discovery/scan");
+
+    const scoped = scopeDiscoveryConfig(
+      {
+        ...baseConfig,
+        reddit: {
+          ...baseConfig.reddit,
+          subreddits: {
+            ...baseConfig.reddit.subreddits,
+            interviewcoder: ["leetcode"],
+            cluely: ["sales"],
+          },
+        },
+        x: {
+          ...baseConfig.x,
+          handles: {
+            ...baseConfig.x.handles,
+            interviewcoder: ["InterviewCoder"],
+            cluely: ["CluelyAI"],
+          },
+          searchQueries: {
+            ...baseConfig.x.searchQueries,
+            interviewcoder: ["coding interview panic"],
+            cluely: ["meeting assistant"],
+          },
+        },
+        linkedin: {
+          ...baseConfig.linkedin,
+          handles: {
+            ...baseConfig.linkedin.handles,
+            interviewcoder: ["https://linkedin.com/company/interviewcoder"],
+            cluely: ["https://linkedin.com/company/cluely"],
+          },
+        },
+        web: {
+          ...baseConfig.web,
+          searchQueries: {
+            ...baseConfig.web.searchQueries,
+            interviewcoder: ["coding interview AI"],
+            cluely: ["AI meeting assistant"],
+          },
+        },
+        instagram: {
+          ...baseConfig.instagram,
+          searchQueries: {
+            ...baseConfig.instagram.searchQueries,
+            interviewcoder: ["coding interview reels"],
+            cluely: ["meeting AI reels"],
+          },
+        },
+      },
+      "interviewcoder",
+    );
+
+    assert.deepEqual(scoped.reddit.subreddits.interviewcoder, ["leetcode"]);
+    assert.deepEqual(scoped.reddit.subreddits.cluely, []);
+    assert.deepEqual(scoped.x.handles.interviewcoder, ["InterviewCoder"]);
+    assert.deepEqual(scoped.x.searchQueries.cluely, []);
+    assert.deepEqual(scoped.linkedin.handles.interviewcoder, [
+      "https://linkedin.com/company/interviewcoder",
+    ]);
+    assert.deepEqual(scoped.web.searchQueries.cluely, []);
+    assert.deepEqual(scoped.instagram.searchQueries.interviewcoder, [
+      "coding interview reels",
+    ]);
+  });
+
   it("runs provider orchestration instead of marking every provider disabled", async () => {
     process.env.DISCOVERY_DATA_DIR = await mkdtemp(
       path.join(os.tmpdir(), "parkourforge-discovery-test-"),

@@ -108,8 +108,8 @@
     }
   ],
   "playbackRates": {
-    "stewie": 1.10,
-    "default": 1.06
+    "stewie": 1.18,
+    "default": 1.12
   },
   "pacing": {
     "interSegmentPauseSec": 0.3,
