@@ -161,12 +161,28 @@ function displayFramesForSlot(slot: DapitalLibrarySlot, segmentFrames: number, s
   return Math.max(42, Math.min(targetFrames, segmentFrames - startFrame));
 }
 
+// Held brand moment (the comment-CTA) stays one sustained clip — the exclusive
+// playbook engine exempts its CTA/outro the same way.
+function isDapitalHeldCta(segment: FrameSegment): boolean {
+  return /\bcomment trade|hop on|comment alpha|cta\b/i.test(segment.text);
+}
+
+// Visual density lever (ported from the cluely/playbook engine, which locked at
+// a clean ~18/min): a long content line earns more panels so no panel holds
+// longer than ~2.8s (84f), bounded so none drops below ~2.2s (66f). Short lines
+// and the held CTA stay single-panel. Keeps dapital's keyword caps as the floor.
+const DAPITAL_MAX_HOLD_FRAMES = 84;
+const DAPITAL_MIN_HOLD_FRAMES = 66;
+
 function maxBrollsForSegment(segment: FrameSegment): number {
-  if (/\bcomment trade|hop on|comment alpha|cta\b/i.test(segment.text)) return 1;
-  if (/\bdapital\b|\branked\b|\bfeed\b|\bsignals\b|\blanguage wall\b/i.test(segment.text)) return 3;
-  if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) return 2;
-  if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) return 2;
-  return 1;
+  if (isDapitalHeldCta(segment)) return 1;
+  let base = 1;
+  if (/\bdapital\b|\branked\b|\bfeed\b|\bsignals\b|\blanguage wall\b/i.test(segment.text)) base = 3;
+  else if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) base = 2;
+  else if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) base = 2;
+  const byMaxHold = Math.ceil(segment.durationInFrames / DAPITAL_MAX_HOLD_FRAMES);
+  const capByMinHold = Math.max(1, Math.floor(segment.durationInFrames / DAPITAL_MIN_HOLD_FRAMES));
+  return Math.max(base, Math.min(byMaxHold, capByMinHold));
 }
 
 function wordFrameForAnchor(segment: FrameSegment, anchor: RegExp): number {
@@ -655,10 +671,20 @@ function normalizeSegmentBrolls(segment: FrameSegment, brolls: FrameBroll[]): Fr
   const normalized: FrameBroll[] = [];
   let cursor = 0;
   const minGapFrames = 8;
+  // When a line hosts multiple panels, cap each to its even share of the segment
+  // so they divide ~evenly (each ~2.2-2.8s) instead of the first clip eating the
+  // whole line and squeezing the rest to nothing — this is what turns the higher
+  // panel count into real added density.
+  const evenShareFrames = maxCount > 1
+    ? Math.max(DAPITAL_MIN_HOLD_FRAMES, Math.floor(segment.durationInFrames / maxCount))
+    : segment.durationInFrames;
 
   for (const broll of sorted) {
     if (normalized.length >= maxCount) break;
-    const originalDuration = Math.max(42, broll.endFrame - broll.startFrame);
+    const originalDuration = Math.min(
+      Math.max(42, broll.endFrame - broll.startFrame),
+      evenShareFrames,
+    );
     const startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
     const endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
     if (endFrame - startFrame < 10) {
