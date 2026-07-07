@@ -145,6 +145,16 @@ describe("gate prompt", () => {
     assert.match(prompt, /flag them as generic_visual or broll_mismatch for being memes/i);
   });
 
+  it("does not require CTAs for non-ad growth explainers", () => {
+    const prompt = buildGatePrompt({
+      companyId: "interviewcoder",
+      props: { ...sampleProps(), companyId: "interviewcoder", scriptMode: "technical_explainer" },
+    });
+    assert.match(prompt, /non-ad educational Growth content/i);
+    assert.match(prompt, /never report cta_missing/i);
+    assert.doesNotMatch(prompt, /Is there a call to action near the end/i);
+  });
+
   it("names every overlay panel so gameplay can't be misattributed to it", () => {
     const props = sampleProps();
     props.segments[1] = {

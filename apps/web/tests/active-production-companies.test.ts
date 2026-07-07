@@ -6,7 +6,12 @@ import {
   PAUSED_CONTENT_COMPANY_IDS,
   isActiveProductionCompanyId,
 } from "../config/brand";
-import { growthTopicsForCompany } from "../config/growthContent";
+import {
+  growthKeywordFromSource,
+  growthSourceTakeaway,
+  growthTitleFromSource,
+  growthTopicsForCompany,
+} from "../config/growthContent";
 
 describe("active production companies", () => {
   it("keeps paused brands out of Ideas and Production automation", () => {
@@ -24,5 +29,21 @@ describe("active production companies", () => {
     for (const company of ACTIVE_PRODUCTION_COMPANY_CONFIGS) {
       assert.ok(growthTopicsForCompany(company.id).length >= 3, company.id);
     }
+  });
+
+  it("derives growth titles and keywords from the source angle", () => {
+    const topic = growthTopicsForCompany("interviewcoder")[0];
+    const source = {
+      platform: "x",
+      title: "Google recruiters are changing phone screens after the AI hiring surge",
+      text: "Thread about coding interviews.",
+      query: "software engineer interview news filter:media",
+    };
+    assert.equal(
+      growthTitleFromSource(source, topic),
+      "live interview panic: Google recruiters are changing phone screens after the AI",
+    );
+    assert.equal(growthKeywordFromSource(source, topic), "software engineer interview news filter:media");
+    assert.match(growthSourceTakeaway(source, topic), /^X angle: Google recruiters/);
   });
 });

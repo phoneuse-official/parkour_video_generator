@@ -13,7 +13,12 @@ import {
   type ProductionStage,
   type ProductionTask,
 } from "@/lib/productionQueue";
-import { selectGrowthTopic } from "@/config/growthContent";
+import {
+  growthKeywordFromSource,
+  growthSourceTakeaway,
+  growthTitleFromSource,
+  selectGrowthTopic,
+} from "@/config/growthContent";
 import {
   removeProductionWorkerHeartbeat,
   writeProductionWorkerHeartbeat,
@@ -450,13 +455,17 @@ function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
 } {
   const sourceText = compactSourceText(entry);
   const topic = selectGrowthTopic(companyId, sourceText);
-  const sourceLine = sourceText
-    ? `Stewie: The source angle is ${sourceText.replace(/[.!?]+$/g, "")}.`
-    : `Stewie: The useful angle is ${topic.label}.`;
+  const source = {
+    title: entry.candidate.title,
+    text: entry.candidate.text,
+    platform: entry.candidate.platform,
+    query: entry.candidate.sourceContext?.query,
+  };
+  const takeaway = growthSourceTakeaway(source, topic);
   const script = [
-    `Stewie: Quick ${topic.label} rule: ${topic.hook}.`,
+    `Stewie: Quick ${topic.label} rule: ${takeaway}.`,
     `Peter: Great, so my ${topic.pain}.`,
-    sourceLine,
+    `Stewie: Exactly. ${topic.hook}.`,
     "Peter: Okay, what do I actually do with that?",
     `Stewie: ${topic.tip}.`,
     "Peter: And what is the dumb version?",
@@ -465,8 +474,8 @@ function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
   ].join("\n");
   return {
     script,
-    title: `${topic.label}: ${topic.hook.slice(0, 64)}`,
-    keyword: topic.brollSearchHints[0] ?? topic.label,
+    title: growthTitleFromSource(source, topic),
+    keyword: growthKeywordFromSource(source, topic),
   };
 }
 

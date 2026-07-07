@@ -11,6 +11,13 @@ export type GrowthTopic = {
   brollSearchHints: string[];
 };
 
+export type GrowthSourceInput = {
+  title?: string | null;
+  text?: string | null;
+  platform?: string | null;
+  query?: string | null;
+};
+
 export const GROWTH_TOPIC_MAP: Record<CompanyId, GrowthTopic[]> = {
   interviewcoder: [
     {
@@ -134,4 +141,59 @@ export function selectGrowthTopic(companyId: CompanyId, text: string): GrowthTop
       }))
       .sort((left, right) => right.score - left.score)[0]?.topic ?? topics[0]
   );
+}
+
+function compactGrowthText(value: string, maxLength: number): string {
+  return value
+    .replace(/\bDiscovery query:\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/[.!?]+$/g, "")
+    .trim()
+    .slice(0, maxLength)
+    .trim();
+}
+
+function sourcePlatformLabel(platform?: string | null): string {
+  if (platform === "x") return "X";
+  if (platform === "instagram") return "Instagram";
+  if (platform === "reddit") return "Reddit";
+  if (platform === "linkedin") return "LinkedIn";
+  if (platform === "web") return "news/source";
+  return "source";
+}
+
+export function growthSourceTakeaway(source: GrowthSourceInput, topic: GrowthTopic): string {
+  const headline = compactGrowthText(source.title ?? "", 96);
+  if (headline) {
+    return `${sourcePlatformLabel(source.platform)} angle: ${headline}`;
+  }
+  const body = compactGrowthText(source.text ?? "", 104);
+  if (body) {
+    return `${sourcePlatformLabel(source.platform)} angle: ${body}`;
+  }
+  const query = compactGrowthText(source.query ?? "", 80);
+  if (query) {
+    return `current search angle: ${query}`;
+  }
+  return `useful ${topic.label} angle`;
+}
+
+export function growthTitleFromSource(source: GrowthSourceInput, topic: GrowthTopic): string {
+  const headline = compactGrowthText(source.title ?? "", 58);
+  if (headline) {
+    return `${topic.label}: ${headline}`;
+  }
+  const query = compactGrowthText(source.query ?? "", 58);
+  if (query) {
+    return `${topic.label}: ${query}`;
+  }
+  return `${topic.label}: ${topic.hook.slice(0, 58)}`;
+}
+
+export function growthKeywordFromSource(source: GrowthSourceInput, topic: GrowthTopic): string {
+  const query = compactGrowthText(source.query ?? "", 80);
+  if (source.platform && source.platform !== "web" && query) {
+    return query;
+  }
+  return topic.brollSearchHints[0] ?? topic.label;
 }

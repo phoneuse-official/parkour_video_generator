@@ -192,6 +192,7 @@ export function buildGatePrompt(params: {
   const fps = props.fps ?? DEFAULT_FPS;
   const totalSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
   const windows = segmentWindows(props);
+  const isNonAdGrowthReview = props.scriptMode === "technical_explainer";
   // Pegasus rejects prompts over 2000 tokens (HTTP 400) — long dapital
   // scripts overflowed once the grading rules grew. Reserve ~1000 tokens for
   // the fixed rules and split the remainder between script and beat lines,
@@ -259,6 +260,7 @@ export function buildGatePrompt(params: {
   const assemble = (script: string, beats: string, panels: string): string => [
     `You are a strict short-form video QA reviewer for the brand "${params.companyId}".`,
     `You are watching the final rendered vertical video (~${Math.round(totalSec)}s) that is about to be published.`,
+    `Script mode: ${props.scriptMode ?? "unknown"}.`,
     "",
     "IMPORTANT — the format, so you grade the right layers: a full-screen video-game",
     "gameplay loop plays continuously behind everything as a deliberate retention",
@@ -306,7 +308,9 @@ export function buildGatePrompt(params: {
     "1. Is the hook clear within the first 2 seconds (a person skimming must instantly get the tension)?",
     "2. For windows tagged proof/claim ONLY: does the overlay panel show believable evidence matching the narration? Flag those windows when the panel is unrelated, contradicts the claim, or is missing entirely. Never grade the gameplay background as if it were the evidence, and never flag meme/atmosphere windows under this rule.",
     "3. Are captions readable on their own (size, outline, duration)? Flag ONLY when a caption covers the key content of an overlay panel, or is truly unreadable — the busy background behind captions is normal for this format and never a defect.",
-    "4. Is there a call to action near the end? Spoken CTA plus ANY supporting visual (caption, brand card, product clip) counts as present; flag cta_missing only when the ending has no CTA signal at all.",
+    isNonAdGrowthReview
+      ? "4. CTA rule: this is non-ad educational Growth content. Do not require a CTA and never report cta_missing for this video."
+      : "4. Is there a call to action near the end? Spoken CTA plus ANY supporting visual (caption, brand card, product clip) counts as present; flag cta_missing only when the ending has no CTA signal at all.",
     "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)? The gameplay background is exempt unless it contains readable text that contradicts the narration.",
     "6. Is background music present but under the voice, never overpowering it?",
     "7. For background_not_distracting: answer true unless the gameplay background contains readable text or imagery that directly contradicts the narration.",
