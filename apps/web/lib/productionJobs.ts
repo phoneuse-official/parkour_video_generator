@@ -272,11 +272,16 @@ export async function requestStopProductionJob(jobId?: string): Promise<Producti
 
 export async function startDaily100Job(options: Daily100Options): Promise<ProductionJob> {
   const jobs = await readProductionJobs();
-  const productionMode: AutoProduceMode = options.productionMode === "quality" ? "quality" : "fast";
+  const productionMode: AutoProduceMode =
+    options.productionMode === "quality" || options.productionMode === "growth"
+      ? options.productionMode
+      : "fast";
   const renderQuality = options.renderQuality === "final" ? "final" : "draft";
   const modeLabel =
     productionMode === "quality"
       ? `${renderQuality} quality required-B-roll`
+      : productionMode === "growth"
+        ? `${renderQuality} non-ad growth B-roll`
       : `${renderQuality} fast no-B-roll`;
   const activeJob = jobs.find(
     (job) =>
@@ -455,7 +460,7 @@ async function runDaily100Job(jobId: string, baseUrl: string): Promise<void> {
         maxRenders: targetRenders,
         scanFirst: batchNumber === 1 ? job.scanFirst : true,
         scanResetFirst: batchNumber === 1 ? job.scanFirst : false,
-        renderQuality: job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft"),
+        renderQuality: job.renderQuality ?? (job.productionMode === "fast" ? "draft" : "final"),
         productionMode: job.productionMode,
         onProgress: async (event) => {
           const shouldPersist =

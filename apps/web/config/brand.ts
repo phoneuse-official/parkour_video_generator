@@ -638,6 +638,28 @@ export const VISIBLE_COMPANY_CONFIGS: CompanyConfig[] = [
   COMPANY_CONFIGS.dapital,
 ];
 
+export const PAUSED_CONTENT_COMPANY_IDS = [
+  "levelsfyi",
+  "luel",
+  "kled",
+] as const satisfies CompanyId[];
+
+const PAUSED_CONTENT_COMPANY_ID_SET = new Set<CompanyId>(PAUSED_CONTENT_COMPANY_IDS);
+
+export const ACTIVE_PRODUCTION_COMPANY_CONFIGS: CompanyConfig[] = [
+  COMPANY_CONFIGS.interviewcoder,
+  COMPANY_CONFIGS.cluely,
+  COMPANY_CONFIGS.dapital,
+];
+
+export function isActiveProductionCompanyId(value: unknown): value is CompanyId {
+  return isCompanyId(value) && !PAUSED_CONTENT_COMPANY_ID_SET.has(value);
+}
+
+export function productionCompanyIdErrorMessage(): string {
+  return `\`companyId\` must be one of active production companies: ${ACTIVE_PRODUCTION_COMPANY_CONFIGS.map((company) => company.id).join(", ")}. Paused: ${PAUSED_CONTENT_COMPANY_IDS.join(", ")}.`;
+}
+
 function normalizeCompanyText(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }

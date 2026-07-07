@@ -292,6 +292,31 @@ function isProviderUnavailableFailure(status: number, body: string): boolean {
   );
 }
 
+/** Circuit breaker for a degraded image relay: when several image generations
+ * time out back-to-back, the relay is effectively down. Stop paying 30-60s per
+ * beat waiting for it — trip the same skip-cooldown so the rest of the batch
+ * falls straight back to library b-roll, and auto-recover after the window. */
+const IMAGE_TIMEOUT_TRIP_THRESHOLD = 2;
+const IMAGE_TIMEOUT_COOLDOWN_MS = 3 * 60_000;
+let consecutiveImageTimeouts = 0;
+
+function noteImageTimeout(model: string): void {
+  consecutiveImageTimeouts += 1;
+  if (consecutiveImageTimeouts >= IMAGE_TIMEOUT_TRIP_THRESHOLD) {
+    unavailableProviderModels.set(providerUnavailableKey("images", model), {
+      until: Date.now() + IMAGE_TIMEOUT_COOLDOWN_MS,
+      reason: `${consecutiveImageTimeouts} consecutive image-gen timeouts`,
+    });
+    console.warn(
+      `[openai] image relay degraded (${consecutiveImageTimeouts} timeouts on ${model}); skipping AI images for ${Math.round(IMAGE_TIMEOUT_COOLDOWN_MS / 1000)}s, using library b-roll`,
+    );
+  }
+}
+
+function noteImageSuccess(): void {
+  consecutiveImageTimeouts = 0;
+}
+
 /** Relay upstream is momentarily overloaded (not out of quota) — transient,
  * recovers on its own. Distinct from provider-unavailable so it does NOT
  * trigger the long skip-cooldown; the caller just falls back for this beat. */
@@ -680,6 +705,7 @@ export async function generateImageWithOpenAI(
       });
     } catch (error) {
       if (isAbortError(error)) {
+        noteImageTimeout(model);
         throw new Error(
           `OpenAI image generation timed out after ${Math.round(IMAGE_GENERATION_TIMEOUT_MS / 1000)}s using ${model}.`,
         );
@@ -712,6 +738,7 @@ export async function generateImageWithOpenAI(
     }
 
     const payload = (await response.json()) as ImageGenerationResponse;
+    noteImageSuccess();
     await recordOpenAIUsage({
       kind: "image",
       model,

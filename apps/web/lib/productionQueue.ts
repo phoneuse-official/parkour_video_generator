@@ -348,11 +348,16 @@ export function createDaily100Job(options: {
     ORDER BY started_at DESC
     LIMIT 1
   `).get();
-  const productionMode: AutoProduceMode = options.productionMode === "quality" ? "quality" : "fast";
+  const productionMode: AutoProduceMode =
+    options.productionMode === "quality" || options.productionMode === "growth"
+      ? options.productionMode
+      : "fast";
   const renderQuality = options.renderQuality === "final" ? "final" : "draft";
   const modeLabel =
     productionMode === "quality"
       ? `${renderQuality} quality required-B-roll`
+      : productionMode === "growth"
+        ? `${renderQuality} non-ad growth B-roll`
       : `${renderQuality} fast no-B-roll`;
 
   if (existing?.id) {

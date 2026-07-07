@@ -1,4 +1,8 @@
-import { isCompanyId, type CompanyId } from "@/config/brand";
+import {
+  isActiveProductionCompanyId,
+  productionCompanyIdErrorMessage,
+  type CompanyId,
+} from "@/config/brand";
 import type { AutoProduceMode } from "@/lib/autoProduceClient";
 import type { ProductionJob as LegacyProductionJob } from "@/lib/productionJobs";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
@@ -23,11 +27,18 @@ type ProductionJobPayload = Record<string, unknown> & {
 };
 
 function parseCompany(value: unknown): CompanyId {
-  return isCompanyId(value) ? value : "interviewcoder";
+  return isActiveProductionCompanyId(value) ? value : "interviewcoder";
+}
+
+function hasExplicitCompany(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
 }
 
 function parseProductionMode(value: unknown): AutoProduceMode {
-  return value === "quality" ? "quality" : "fast";
+  if (value === "quality" || value === "growth") {
+    return value;
+  }
+  return "fast";
 }
 
 function parseRenderQuality(value: unknown): "draft" | "final" {
@@ -147,6 +158,9 @@ export async function POST(req: Request) {
     body = (await req.json()) as typeof body;
   } catch {
     return Response.json({ error: "Body must be JSON." }, { status: 400 });
+  }
+  if (hasExplicitCompany(body.companyId) && !isActiveProductionCompanyId(body.companyId)) {
+    return Response.json({ error: productionCompanyIdErrorMessage() }, { status: 400 });
   }
 
   const queue = await loadQueueModule();

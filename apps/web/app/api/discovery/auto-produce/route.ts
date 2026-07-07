@@ -1,4 +1,8 @@
-import { isCompanyId, type CompanyId } from "@/config/brand";
+import {
+  isActiveProductionCompanyId,
+  productionCompanyIdErrorMessage,
+  type CompanyId,
+} from "@/config/brand";
 import {
   runAutoProduce,
   type AutoProduceMode,
@@ -13,7 +17,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 1800;
 
 function parseCompany(value: unknown): CompanyId {
-  return isCompanyId(value) ? value : "interviewcoder";
+  return isActiveProductionCompanyId(value) ? value : "interviewcoder";
+}
+
+function hasExplicitCompany(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== "";
 }
 
 function parsePositiveInt(value: unknown, fallback: number, max: number): number {
@@ -25,7 +33,10 @@ function parsePositiveInt(value: unknown, fallback: number, max: number): number
 }
 
 function parseProductionMode(value: unknown): AutoProduceMode {
-  return value === "quality" ? "quality" : "fast";
+  if (value === "quality" || value === "growth") {
+    return value;
+  }
+  return "fast";
 }
 
 function parseRenderScope(body: {
@@ -95,6 +106,9 @@ export async function POST(req: Request) {
   const { body, invalid } = await readOptionalJson(req);
   if (invalid) {
     return Response.json({ error: "Body must be valid JSON." }, { status: 400 });
+  }
+  if (hasExplicitCompany(body.companyId) && !isActiveProductionCompanyId(body.companyId)) {
+    return Response.json({ error: productionCompanyIdErrorMessage() }, { status: 400 });
   }
 
   const encoder = new TextEncoder();

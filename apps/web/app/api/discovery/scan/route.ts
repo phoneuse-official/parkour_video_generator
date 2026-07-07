@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { COMPANY_CONFIGS, isCompanyId, type CompanyId } from "@/config/brand";
+import {
+  ACTIVE_PRODUCTION_COMPANY_CONFIGS,
+  isActiveProductionCompanyId,
+  isCompanyId,
+  productionCompanyIdErrorMessage,
+  type CompanyId,
+} from "@/config/brand";
 import { runDiscoveryScan } from "@/lib/discovery/scan";
 import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
@@ -25,7 +31,7 @@ function parseProviders(value: unknown): DiscoveryPlatform[] | undefined {
 }
 
 function companyIdErrorMessage(): string {
-  return `companyId must be one of: ${Object.keys(COMPANY_CONFIGS).join(", ")}.`;
+  return `companyId must be one of: ${ACTIVE_PRODUCTION_COMPANY_CONFIGS.map((company) => company.id).join(", ")}.`;
 }
 
 function parseCompanyId(value: unknown): CompanyId | undefined {
@@ -74,6 +80,9 @@ export async function POST(req: Request) {
   const companyId = parseCompanyId(body.companyId);
   if (body.companyId !== undefined && body.companyId !== null && body.companyId !== "" && !companyId) {
     return NextResponse.json({ error: companyIdErrorMessage() }, { status: 400 });
+  }
+  if (companyId && !isActiveProductionCompanyId(companyId)) {
+    return NextResponse.json({ error: productionCompanyIdErrorMessage() }, { status: 400 });
   }
 
   try {

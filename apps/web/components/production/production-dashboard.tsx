@@ -14,6 +14,7 @@ import {
   type ProductionWorkerStatus,
   type VideoWorkerStatus,
 } from "@/components/production/worker-status";
+import { DEFAULT_COMPANY_ID } from "@/config/brand";
 import { productionWorkerStartupState } from "@/lib/productionWorkerStartup";
 import { videoWorkerApi } from "@/lib/videoWorkerApi";
 
@@ -29,10 +30,11 @@ type ProductionWorkersResponse = ProductionWorkerStatus & {
 };
 
 const DEFAULT_SETTINGS: ProductionSettings = {
+  companyId: DEFAULT_COMPANY_ID,
   targetVideos: 100,
   batchSize: 5,
   maxBatches: 28,
-  productionMode: "fast",
+  productionMode: "growth",
   renderQuality: "draft",
   scanFirst: true,
 };

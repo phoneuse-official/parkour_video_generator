@@ -5,6 +5,8 @@ import {
   type RenderOutputScope,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
+import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import { selectGrowthTopic } from "@/config/growthContent";
 import {
   uploadRenderedVideoToDrive,
   type DriveUploadOutcome,
@@ -20,9 +22,8 @@ import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { TwelveLabsGateReport } from "@/lib/types";
 import type { GenerateResponse } from "@/lib/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
-import type { CompanyId } from "@/config/brand";
 
-export type AutoProduceMode = "fast" | "quality";
+export type AutoProduceMode = "fast" | "quality" | "growth";
 type RenderFailureKind = "recoverable" | "unrecoverable";
 type RenderFailureReason =
   | "props-missing"
@@ -616,6 +617,112 @@ function autoVariantId(entry: QueueEntryDto, sourceVariantId: string, index: num
   return `auto-${slug(entry.candidate.nativeId)}-${slug(sourceVariantId)}-${index + 1}`;
 }
 
+function compactSourceText(entry: QueueEntryDto, maxLength = 180): string {
+  return [entry.candidate.title, entry.candidate.text]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+}
+
+function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
+  script: string;
+  title: string;
+  keyword: string;
+} {
+  const sourceText = compactSourceText(entry);
+  const topic = selectGrowthTopic(companyId, sourceText);
+  const sourceLine = sourceText
+    ? `Stewie: The source angle is ${sourceText.replace(/[.!?]+$/g, "")}.`
+    : `Stewie: The useful angle is ${topic.label}.`;
+  const script = [
+    `Stewie: Quick ${topic.label} rule: ${topic.hook}.`,
+    `Peter: Great, so my ${topic.pain}.`,
+    sourceLine,
+    "Peter: Okay, what do I actually do with that?",
+    `Stewie: ${topic.tip}.`,
+    "Peter: And what is the dumb version?",
+    `Stewie: ${topic.mistake}.`,
+    "Peter: Annoying. That was actually useful.",
+  ].join("\n");
+  return {
+    script,
+    title: `${topic.label}: ${topic.hook.slice(0, 64)}`,
+    keyword: topic.brollSearchHints[0] ?? topic.label,
+  };
+}
+
+function growthNonAdGate(script: string, companyId: CompanyId): string[] {
+  const company = COMPANY_CONFIGS[companyId];
+  const lower = script.toLowerCase();
+  const bannedTerms = [
+    ...company.mentionAliases,
+    company.discountCode,
+    company.websiteUrl ?? "",
+    "comment below",
+    "dm you",
+    "use code",
+    "discount",
+    "promo",
+    "sign up",
+    "try ",
+    "download ",
+    "buy ",
+  ]
+    .map((item) => item.toLowerCase().trim())
+    .filter(Boolean);
+  const issues = bannedTerms
+    .filter((term) => lower.includes(term))
+    .map((term) => `Growth script contains ad or brand term: ${term}`);
+  const speakerLines = script.split(/\r?\n/).filter((line) => /^(Peter|Stewie):\s+\S/i.test(line));
+  if (speakerLines.length < 6) {
+    issues.push("Growth script must have at least 6 Peter/Stewie dialogue lines.");
+  }
+  return [...new Set(issues)];
+}
+
+function buildGrowthRewrite(
+  entry: QueueEntryDto,
+  companyId: CompanyId,
+  sourceQuality: Extract<ViralRewriteResponse, { kind: "accepted" }>["sourceQuality"],
+): Extract<ViralRewriteResponse, { kind: "accepted" }> {
+  const built = buildGrowthScript(entry, companyId);
+  const gateIssues = growthNonAdGate(built.script, companyId);
+  const readyToRender = gateIssues.length === 0;
+  const variant = {
+    id: "growth-non-ad",
+    script: built.script,
+    title: built.title,
+    caption: compactSourceText(entry, 220),
+    score: readyToRender ? 90 : 20,
+    naturalnessScore: readyToRender ? 86 : 20,
+    keyword: built.keyword,
+    placementTier: "A" as const,
+    readyToRender,
+    rejectReason: gateIssues.join(" "),
+    scriptQualityReport: {
+      score: readyToRender ? 90 : 20,
+      readyToRender,
+      issues: gateIssues,
+      firstThreeSecondsScore: readyToRender ? 86 : 20,
+      socialResponseScore: readyToRender ? 74 : 20,
+      viralPotentialScore: readyToRender ? 76 : 20,
+      viralCandidate: readyToRender,
+    },
+    firstThreeSecondsScore: readyToRender ? 86 : 20,
+    socialResponseScore: readyToRender ? 74 : 20,
+    viralPotentialScore: readyToRender ? 76 : 20,
+    viralCandidate: readyToRender,
+  };
+  return {
+    kind: "accepted",
+    recommendedVariantId: variant.id,
+    variants: [variant],
+    sourceQuality,
+  };
+}
+
 function variantsToRender(
   rewrite: Extract<ViralRewriteResponse, { kind: "accepted" }>,
   limit: number,
@@ -1123,11 +1230,16 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   };
   assertNotAborted();
   const startedAt = new Date().toISOString();
-  const productionMode: AutoProduceMode = options.productionMode === "quality" ? "quality" : "fast";
+  const productionMode: AutoProduceMode =
+    options.productionMode === "quality" || options.productionMode === "growth"
+      ? options.productionMode
+      : "fast";
+  const isQualityMode = productionMode === "quality";
+  const isGrowthMode = productionMode === "growth";
   const renderScope: RenderOutputScope =
     options.renderScope === "smoke" ? "smoke" : "production";
   const isSmokeRender = renderScope === "smoke";
-  const runLimitMs = productionMode === "quality" ? 75 * 60 * 1000 : 40 * 60 * 1000;
+  const runLimitMs = isQualityMode || isGrowthMode ? 75 * 60 * 1000 : 40 * 60 * 1000;
   const startedMs = Date.now();
   const deadlineAt = startedMs + runLimitMs;
   let scriptMs = 0;
@@ -1138,9 +1250,9 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
   const maxRenders = Math.max(1, Math.min(5, options.maxRenders ?? 5));
   const effectiveRenderQuality =
     productionMode === "fast" ? "draft" : options.renderQuality ?? "final";
-  const scriptConcurrency = productionMode === "quality" ? 3 : 2;
+  const scriptConcurrency = isQualityMode || isGrowthMode ? 3 : 2;
   const backupJobTarget =
-    productionMode === "quality"
+    isQualityMode || isGrowthMode
       ? Math.min(maxRenders + 2, limit * variantsPerCandidate)
       : Math.min(maxRenders + 1, limit * variantsPerCandidate);
   const result: AutoProduceResult = {
@@ -1214,7 +1326,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     });
     await jsonFetch(options.baseUrl, "/api/discovery/scan", {
       method: "POST",
-      body: JSON.stringify({ resetQueue }),
+      body: JSON.stringify({ resetQueue, companyId: options.companyId }),
     });
     result.scanned = true;
   }
@@ -1347,23 +1459,25 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         total: selectedEntries.length,
         message: `Generating and judging script. Backup pool ${renderJobs.length}/${backupJobTarget}`,
       });
-      const rewrite = await jsonFetch<ViralRewriteResponse>(
-        options.baseUrl,
-        "/api/social/transform",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            companyId: options.companyId,
-            post: candidateToPost(entry),
-            candidateId: entry.candidate.id,
-            source: "discovery",
-            mode: "full",
-            intensity: "aggressive",
-            scriptMode: "soft_ad_short",
-            allowWeakBridge: productionMode === "fast",
-          }),
-        },
-      );
+      const rewrite = isGrowthMode
+        ? buildGrowthRewrite(entry, options.companyId, sourceQuality)
+        : await jsonFetch<ViralRewriteResponse>(
+            options.baseUrl,
+            "/api/social/transform",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                companyId: options.companyId,
+                post: candidateToPost(entry),
+                candidateId: entry.candidate.id,
+                source: "discovery",
+                mode: "full",
+                intensity: "aggressive",
+                scriptMode: "soft_ad_short",
+                allowWeakBridge: productionMode === "fast",
+              }),
+            },
+          );
 
       if (rewrite.kind === "rejected") {
         const sourceQualityReason =
@@ -1389,13 +1503,13 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       const renderableVariants = variantsToRender(
         rewrite,
         variantsPerCandidate,
-        productionMode === "quality",
+        isQualityMode || isGrowthMode,
       );
       if (renderableVariants.length === 0) {
         const reason =
           `No ready-to-render script passed quality gate: ${rewriteGateFailureReason(
             rewrite,
-            productionMode === "quality",
+            isQualityMode || isGrowthMode,
           )}`;
         pushSkipped(entry.candidate.id, reason, "script");
         await emit({
@@ -1484,7 +1598,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
     await emit({
       stage: "script",
       total: selectedEntries.length,
-      message: `${productionMode === "quality" ? "Quality 5" : "Fast 5"} mode. Generating scripts ${scriptConcurrency} at a time until ${backupJobTarget} unrendered backups are ready`,
+      message: `${isQualityMode ? "Quality 5" : isGrowthMode ? "Growth 5" : "Fast 5"} mode. Generating scripts ${scriptConcurrency} at a time until ${backupJobTarget} unrendered backups are ready`,
     });
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
@@ -1620,7 +1734,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       assertNotAborted();
       const baseVariantId = autoVariantId(entry, variant.id, variantIndex);
       const variantId = attempt === 0 ? baseVariantId : `${baseVariantId}-retry`;
-      const enableBroll = productionMode === "quality";
+      const enableBroll = isQualityMode || isGrowthMode;
       let retrySameRenderAfterPropsRepair = false;
 
       await emit({
@@ -1674,7 +1788,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         }) as GenerateResponse;
         generateMs += Date.now() - generateStartedAt;
         lastGeneratePayload = generatePayload;
-        if (productionMode === "quality") {
+        if (isQualityMode) {
           const brollIssues = qualityBrollGate(generatePayload);
           if (brollIssues.length > 0) {
             const reason = `Quality B-roll gate failed: ${brollIssues.slice(0, 3).join(" ")}`;
@@ -1839,7 +1953,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           index: slotIndex,
           total: maxRenders,
           message: attempt === 0
-            ? productionMode === "quality"
+            ? productionMode !== "fast"
               ? `${lastError}. Classified as ${classification.reason}; retrying once with fresh B-roll.`
               : `${lastError}. Classified as ${classification.reason}; retrying once without B-roll.`
             : `${lastError}. Classified as ${classification.reason}; trying the next acceptable script if one is available.`,
@@ -1939,29 +2053,29 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         ? Math.max(4, Math.min(9, Math.ceil((visualBeats.brollDistribution?.totalDurationSec ?? 55) / 9)))
         : 0;
       const qualityNotes = [
-        ...(productionMode === "quality" ? qualityBrollGate(lastGeneratePayload as GenerateResponse) : []),
-        productionMode === "quality" && visualBeats && visualBeats.resolved < targetVisualBeats
+        ...(isQualityMode ? qualityBrollGate(lastGeneratePayload as GenerateResponse) : []),
+        isQualityMode && visualBeats && visualBeats.resolved < targetVisualBeats
           ? `Quality visual beat warning: ${visualBeats.resolved}/${targetVisualBeats} resolved`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < targetVisualBeats
+        isQualityMode && visualBeats && (visualBeats.meaningfulVisualBeats ?? visualBeats.resolved) < targetVisualBeats
           ? `Quality meaningful visual warning: ${visualBeats.meaningfulVisualBeats ?? visualBeats.resolved}/${targetVisualBeats} meaningful`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.genericCardCount ?? 0) > 0
+        isQualityMode && visualBeats && (visualBeats.genericCardCount ?? 0) > 0
           ? `Generic B-roll card warning: ${visualBeats.genericCardCount} weak cards`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.brollQualityScore ?? 100) < 75
+        isQualityMode && visualBeats && (visualBeats.brollQualityScore ?? 100) < 75
           ? `B-roll quality warning: score ${visualBeats.brollQualityScore}`
           : "",
-        productionMode === "quality" && brollStyleWarnings.length > 0
+        isQualityMode && brollStyleWarnings.length > 0
           ? `B-roll style warning: ${brollStyleWarnings.slice(0, 2).join(" ")}`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.openingVisualScore ?? 100) < 65
+        isQualityMode && visualBeats && (visualBeats.openingVisualScore ?? 100) < 65
           ? `Opening visual warning: score ${visualBeats.openingVisualScore}${openingVisualWarnings.length ? ` (${openingVisualWarnings.slice(0, 2).join(" ")})` : ""}`
           : "",
-        productionMode === "quality" && visualBeats && (visualBeats.visualDiversityScore ?? 100) < 50
+        isQualityMode && visualBeats && (visualBeats.visualDiversityScore ?? 100) < 50
           ? `Visual diversity warning: score ${visualBeats.visualDiversityScore}${visualBeats.visualDiversityWarnings?.length ? ` (${visualBeats.visualDiversityWarnings.slice(0, 2).join(" ")})` : ""}`
           : "",
-        productionMode === "quality" && brollAssetQa && brollAssetQa.status !== "pass"
+        isQualityMode && brollAssetQa && brollAssetQa.status !== "pass"
           ? `Attached B-roll asset QA: ${brollAssetQa.status}, score ${brollAssetQa.score}${brollAssetQa.issues.length ? ` (${brollAssetQa.issues.slice(0, 2).map((issue) => issue.message).join(" ")})` : ""}`
           : "",
         isBlockingRenderFrameQa(lastRenderPayload.renderFrameQa)
@@ -1982,7 +2096,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           ? `Viral candidate gate: score ${variant.viralPotentialScore ?? variant.scriptQualityReport?.viralPotentialScore ?? "unknown"}`
           : "",
       ].filter(Boolean);
-      if (productionMode === "quality" && qualityNotes.length > 0) {
+      if (isQualityMode && qualityNotes.length > 0) {
         const reason = `Quality gate rejected rendered video: ${qualityNotes.slice(0, 3).join(" ")}`;
         pushSkipped(entry.candidate.id, reason, "render");
         await emit({

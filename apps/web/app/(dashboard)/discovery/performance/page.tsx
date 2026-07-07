@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { DEFAULT_COMPANY_ID, VISIBLE_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, DEFAULT_COMPANY_ID, type CompanyId } from "@/config/brand";
 import type { VideoPerformance } from "@/lib/discovery/types";
 
 const EMPTY_ENTRY: VideoPerformance = {
@@ -105,7 +105,7 @@ export default function PerformancePage() {
             <label className="grid gap-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
               Brand
               <select className="rounded-lg border border-border bg-background px-3 py-2 text-sm normal-case tracking-normal text-foreground" value={draft.companyId} onChange={(event) => setDraft({ ...draft, companyId: event.target.value as CompanyId })}>
-                {VISIBLE_COMPANY_CONFIGS.map((company) => (
+                {ACTIVE_PRODUCTION_COMPANY_CONFIGS.map((company) => (
                   <option key={company.id} value={company.id}>
                     {company.name}
                   </option>

@@ -4,7 +4,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Lightbulb, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CandidateCard } from "@/components/discovery/candidate-card";
-import { COMPANY_CONFIGS, DEFAULT_COMPANY_ID, VISIBLE_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import {
+  ACTIVE_PRODUCTION_COMPANY_CONFIGS,
+  COMPANY_CONFIGS,
+  DEFAULT_COMPANY_ID,
+  type CompanyId,
+} from "@/config/brand";
 import type { QueueEntryDto } from "@/lib/discovery/types";
 
 type QueueResponse = {
@@ -139,7 +144,7 @@ export default function DiscoveryPage() {
               value={companyId}
               onChange={(event) => setCompanyId(event.target.value as CompanyId)}
             >
-              {VISIBLE_COMPANY_CONFIGS.map((company) => (
+              {ACTIVE_PRODUCTION_COMPANY_CONFIGS.map((company) => (
                 <option key={company.id} value={company.id}>
                   {company.name}
                 </option>

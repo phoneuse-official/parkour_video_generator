@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Pause, Play, RefreshCw, Search, Square, StepForward } from "lucide-react";
 import type { ProductionWorkerStatus } from "@/components/production/worker-status";
+import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 
 export type ProductionQueueDepths = {
   source: number;
@@ -14,10 +15,11 @@ export type ProductionQueueDepths = {
 export type ProductionJobClient = {
   id: string;
   status: "running" | "completed" | "failed" | "stopped";
+  companyId?: CompanyId;
   targetVideos?: number;
   batchSize?: number;
   maxBatches?: number;
-  productionMode?: "fast" | "quality";
+  productionMode?: "fast" | "quality" | "growth";
   renderQuality?: "draft" | "final";
   scanFirst?: boolean;
   producedCount?: number;
@@ -41,10 +43,11 @@ export type ProductionJobClient = {
 };
 
 export type ProductionSettings = {
+  companyId: CompanyId;
   targetVideos: number;
   batchSize: number;
   maxBatches: number;
-  productionMode: "fast" | "quality";
+  productionMode: "fast" | "quality" | "growth";
   renderQuality: "draft" | "final";
   scanFirst: boolean;
 };
@@ -74,6 +77,7 @@ const volumeTargets = [
 const renderModes: Array<{ id: ProductionSettings["productionMode"]; label: string }> = [
   { id: "fast", label: "Fast preview" },
   { id: "quality", label: "Final quality" },
+  { id: "growth", label: "Non-ad growth" },
 ];
 const outputModes: Array<{ id: ProductionSettings["renderQuality"]; label: string }> = [
   { id: "draft", label: "Test renders" },
@@ -156,6 +160,25 @@ export function ProductionControls({
       </div>
 
       <div className="mt-5 grid gap-4">
+        <label className="grid gap-2">
+          <span className="text-xs font-semibold uppercase text-muted-foreground">Company</span>
+          <select
+            className="h-10 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            value={settings.companyId}
+            disabled={Boolean(settingsDisabledReason)}
+            title={settingsDisabledReason ?? undefined}
+            onChange={(event) =>
+              onSettingsChange({ ...settings, companyId: event.target.value as CompanyId })
+            }
+          >
+            {ACTIVE_PRODUCTION_COMPANY_CONFIGS.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <div>
           <div className="text-xs font-semibold uppercase text-muted-foreground">Target videos</div>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -186,7 +209,7 @@ export function ProductionControls({
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <div className="text-xs font-semibold uppercase text-muted-foreground">Render mode</div>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className="mt-2 grid grid-cols-3 gap-2">
               {renderModes.map((mode) => (
                 <button
                   key={mode.id}

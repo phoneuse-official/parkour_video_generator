@@ -22,6 +22,23 @@ describe("Daily100 production queue", () => {
     assert.equal(body.error, "Body must be JSON.");
   });
 
+  it("rejects paused companies before starting production work", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+    const route = await import(`../app/api/production/daily100/route.ts?paused=${Date.now()}`);
+
+    const response = await route.POST(
+      new Request("http://localhost/api/production/daily100", {
+        method: "POST",
+        body: JSON.stringify({ companyId: "levelsfyi" }),
+      }),
+    );
+    const body = (await response.json()) as { error?: string };
+
+    assert.equal(response.status, 400);
+    assert.match(body.error ?? "", /active production companies/i);
+    assert.match(body.error ?? "", /levelsfyi/i);
+  });
+
   it("keeps the Production API available when sqlite is missing from the local Node runtime", async () => {
     process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
     const originalGetBuiltinModule = process.getBuiltinModule;
@@ -194,6 +211,24 @@ describe("Daily100 production queue", () => {
 
     const stopped = queue.requestStopProductionJob(job.id);
     assert.equal(stopped?.status, "stopped");
+  });
+
+  it("persists non-ad growth mode for Daily100 jobs", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+
+    const queue = await import(`../lib/productionQueue.ts?growth=${Date.now()}`);
+    const job = queue.createDaily100Job({
+      companyId: "cluely",
+      productionMode: "growth",
+      renderQuality: "draft",
+      targetVideos: 1,
+      batchSize: 1,
+      scanFirst: true,
+    });
+
+    assert.equal(job.companyId, "cluely");
+    assert.equal(job.productionMode, "growth");
+    assert.match(job.lastMessage ?? "", /non-ad growth/i);
   });
 
   it("does not show delayed queued work for stopped sqlite jobs", async () => {
