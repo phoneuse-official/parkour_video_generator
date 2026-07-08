@@ -4,8 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { GENERATED_HISTORY_DIR } from "@/lib/generatedPathsCore";
-
 const execFileAsync = promisify(execFile);
 
 export type VpsScheduledTaskStatus = "queued" | "running" | "completed" | "failed";
@@ -89,8 +87,10 @@ function makeId(prefix: string): string {
 }
 
 export function vpsSchedulerStatePath(): string {
+  const generatedDir = process.env.GENERATED_DIR?.trim() ||
+    path.join(process.env.HOME ?? process.cwd(), "Movies", "InterviewPeterTool");
   return process.env.VPS_RENDER_SCHEDULER_STATE_PATH?.trim() ||
-    path.join(GENERATED_HISTORY_DIR, "vps-render-scheduler.json");
+    path.join(generatedDir, "history", "vps-render-scheduler.json");
 }
 
 function schedulerLockDir(): string {
