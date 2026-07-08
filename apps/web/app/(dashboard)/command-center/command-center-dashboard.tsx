@@ -10,12 +10,8 @@ import {
   CheckCircle2,
   CircleDashed,
   Database,
-  Gauge,
   HardDrive,
-  Library,
-  PenTool,
   RefreshCw,
-  Search,
   Server,
 } from "lucide-react";
 
@@ -53,6 +49,32 @@ type Overview = {
     completed: number;
     failed: number;
     active: number;
+  };
+  workload: {
+    overall: {
+      progress: number;
+      total: number;
+      completed: number;
+      waiting: number;
+      running: number;
+      failed: number;
+      vpsStatus: HealthStatus;
+      workerCount: number;
+    };
+    lanes: Array<{
+      id: "remix" | "exclusive" | "production";
+      label: string;
+      href: string;
+      status: "running" | "queued" | "idle" | "review";
+      progress: number;
+      total: number;
+      completed: number;
+      waiting: number;
+      running: number;
+      failed: number;
+      detail: string;
+      updatedAt?: string;
+    }>;
   };
   brandActivity: Array<{
     companyId: string;
@@ -113,33 +135,6 @@ type Overview = {
   }>;
 };
 
-const nextActions = [
-  {
-    title: "Start a project",
-    description: "Choose a script seed or upload a source video.",
-    href: "/create",
-    icon: PenTool,
-  },
-  {
-    title: "Scan for ideas",
-    description: "Review candidate posts and turn strong sources into scripts.",
-    href: "/discovery",
-    icon: Search,
-  },
-  {
-    title: "Open production",
-    description: "Control the separate Daily100 production runner.",
-    href: "/production",
-    icon: Gauge,
-  },
-  {
-    title: "Review library",
-    description: "Inspect renders, exports, and ready-to-post videos.",
-    href: "/projects",
-    icon: Library,
-  },
-];
-
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return "0 B";
@@ -186,6 +181,38 @@ function recommendationTone(tone: string): string {
   if (tone === "danger") return "border-red-500/30 bg-red-500/10 text-red-100";
   if (tone === "warning") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
   return "border-blue-500/30 bg-blue-500/10 text-blue-100";
+}
+
+function workloadStatusTone(status: "running" | "queued" | "idle" | "review"): string {
+  if (status === "running") return "border-green-500/30 bg-green-500/10 text-green-200";
+  if (status === "queued") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
+  if (status === "review") return "border-red-500/30 bg-red-500/10 text-red-100";
+  return "border-border bg-background text-muted-foreground";
+}
+
+function laneDetail(
+  lane: Overview["workload"]["lanes"][number],
+  t: ReturnType<typeof useT>,
+): string {
+  if (lane.id === "remix") {
+    return t("{running} processing, {waiting} queued, {failed} failed", {
+      running: lane.running,
+      waiting: lane.waiting,
+      failed: lane.failed,
+    });
+  }
+  if (lane.id === "exclusive") {
+    return lane.running > 0
+      ? t("{running} exclusive batch runs active", { running: lane.running })
+      : lane.total > 0
+        ? t("No active exclusive batch; latest batches are counted.")
+        : t("No exclusive batch history yet.");
+  }
+  return lane.running > 0
+    ? t("{running} Daily100 runs active", { running: lane.running })
+    : t("{workers} production workers active", {
+        workers: lane.detail.match(/^(\d+)/)?.[1] ?? 0,
+      });
 }
 
 function HealthCard({
@@ -246,22 +273,130 @@ function MetricCard({
   );
 }
 
-function ScopeCard({
-  label,
-  title,
-  body,
-}: {
-  label: string;
-  title: string;
-  body: string;
-}) {
+function WorkloadLaneCard({ lane }: { lane: Overview["workload"]["lanes"][number] }) {
   const t = useT();
   return (
     <article className="rounded-lg border border-border bg-background p-4">
-      <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-400">{t(label)}</div>
-      <div className="mt-2 text-sm font-semibold">{t(title)}</div>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(body)}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">{t(lane.label)}</h3>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{laneDetail(lane, t)}</p>
+        </div>
+        <span className={cn("rounded-md border px-2 py-1 text-[11px] font-semibold", workloadStatusTone(lane.status))}>
+          {t(lane.status)}
+        </span>
+      </div>
+
+      <div className="mt-4">
+        <div className="flex items-end justify-between gap-3">
+          <div className="text-2xl font-semibold">{lane.progress}%</div>
+          <div className="text-xs text-muted-foreground">
+            {t("{completed}/{total} complete", {
+              completed: lane.completed,
+              total: lane.total,
+            })}
+          </div>
+        </div>
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-blue-500" style={{ width: `${lane.progress}%` }} />
+        </div>
+      </div>
+
+      <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
+        <div className="rounded-md bg-card p-2">
+          <div className="text-muted-foreground">{t("Completed")}</div>
+          <div className="mt-1 font-semibold">{lane.completed}</div>
+        </div>
+        <div className="rounded-md bg-card p-2">
+          <div className="text-muted-foreground">{t("Waiting")}</div>
+          <div className="mt-1 font-semibold">{lane.waiting}</div>
+        </div>
+        <div className="rounded-md bg-card p-2">
+          <div className="text-muted-foreground">{t("Running")}</div>
+          <div className="mt-1 font-semibold">{lane.running}</div>
+        </div>
+      </div>
+
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="text-xs text-muted-foreground">
+          {lane.updatedAt ? t("Updated {time}", { time: formatTime(lane.updatedAt) }) : t("No recent update")}
+        </div>
+        <Link href={lane.href} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-400 hover:text-blue-300">
+          {t("Open")}
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
     </article>
+  );
+}
+
+function WorkloadOverview({ overview }: { overview: Overview }) {
+  const t = useT();
+  const overall = overview.workload.overall;
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <h2 className="text-base font-semibold">{t("Workload Overview")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Unified queue status for Remix, Exclusive client batches, and Daily100 production.")}
+          </p>
+        </div>
+        <div className={cn("inline-flex w-fit items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold", healthTone(overall.vpsStatus))}>
+          <Server className="h-4 w-4" />
+          {t("VPS {status} · {workers} workers", {
+            status: t(overall.vpsStatus),
+            workers: overall.workerCount,
+          })}
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+        <MetricCard
+          label="Total progress"
+          value={`${overall.progress}%`}
+          detail={t("{completed}/{total} complete", {
+            completed: overall.completed,
+            total: overall.total,
+          })}
+          icon={Activity}
+        />
+        <MetricCard
+          label="Total completed"
+          value={String(overall.completed)}
+          detail="Finished across all pipelines"
+          icon={CheckCircle2}
+        />
+        <MetricCard
+          label="Total waiting"
+          value={String(overall.waiting)}
+          detail="Queued or not produced yet"
+          icon={CircleDashed}
+        />
+        <MetricCard
+          label="Running now"
+          value={String(overall.running)}
+          detail="Active jobs or batches"
+          icon={RefreshCw}
+        />
+        <MetricCard
+          label="Needs review"
+          value={String(overall.failed)}
+          detail="Failed or blocked work"
+          icon={AlertTriangle}
+        />
+      </div>
+
+      <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted">
+        <div className="h-full rounded-full bg-green-500" style={{ width: `${overall.progress}%` }} />
+      </div>
+
+      <div className="mt-5 grid gap-4 lg:grid-cols-3">
+        {overview.workload.lanes.map((lane) => (
+          <WorkloadLaneCard key={lane.id} lane={lane} />
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -434,59 +569,7 @@ export function CommandCenterDashboard() {
               />
             </section>
 
-            <section className="grid gap-3 lg:grid-cols-3">
-              <ScopeCard
-                label="Live worker"
-                title="Remix worker jobs"
-                body="Counts source-video remix jobs from the Python video worker queue."
-              />
-              <ScopeCard
-                label="Batch runner"
-                title="Daily100 run"
-                body="Tracks the separate Daily100 orchestrator and its production workers."
-              />
-              <ScopeCard
-                label="Output library"
-                title="Disk renders"
-                body="Scans completed MP4 files already written to local storage."
-              />
-            </section>
-
-            <section className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-              <div className="rounded-lg border border-border bg-card p-5">
-                <h2 className="text-base font-semibold">{t("Next Actions")}</h2>
-                <div className="mt-4 grid gap-3 md:grid-cols-2">
-                  {nextActions.map((action) => (
-                    <Link
-                      key={action.href}
-                      href={action.href}
-                      className="rounded-lg border border-border bg-background p-4 transition hover:border-blue-500/50 hover:bg-muted"
-                    >
-                      <action.icon className="h-5 w-5 text-blue-400" />
-                      <div className="mt-3 text-sm font-semibold">{t(action.title)}</div>
-                      <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(action.description)}</p>
-                    </Link>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-border bg-card p-5">
-                <h2 className="text-base font-semibold">{t("Today")}</h2>
-                <div className="mt-4 grid gap-3">
-                  {[
-                    ["Projects saved today", overview.today.projects],
-                    ["Remix jobs completed today", overview.today.readyToReview],
-                    ["Remix jobs failed today", overview.today.failedJobs],
-                    ["Daily100 ready to post", overview.today.readyToPost],
-                  ].map(([label, value]) => (
-                    <div key={label} className="flex items-center justify-between rounded-lg bg-background p-3">
-                      <span className="text-sm text-muted-foreground">{t(String(label))}</span>
-                      <span className="text-sm font-semibold">{value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
+            <WorkloadOverview overview={overview} />
 
             <section className="rounded-lg border border-border bg-card p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
