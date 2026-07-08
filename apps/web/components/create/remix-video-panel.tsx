@@ -76,6 +76,18 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+function remixErrorMessageForUi(message: string, t: Translator): string {
+  const trimmed = message.trim();
+  if (/^parent work dir missing$/i.test(trimmed)) {
+    return t("Parent work directory is missing.");
+  }
+  const processMatch = trimmed.match(/^process failed:\s*(.+)$/i);
+  if (processMatch) {
+    return t("Worker process failed: {detail}", { detail: processMatch[1] ?? "" });
+  }
+  return t(trimmed);
+}
+
 function numberValue(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
@@ -1001,8 +1013,8 @@ function CompactRemixJobRow({
               : "border-red-500/30 bg-red-500/10 text-red-100",
           )}
         >
-          <div className="font-semibold">{errorSummary.title}</div>
-          <p className="mt-1 leading-5 text-muted-foreground">{errorSummary.message}</p>
+          <div className="font-semibold">{t(errorSummary.title)}</div>
+          <p className="mt-1 leading-5 text-muted-foreground">{remixErrorMessageForUi(errorSummary.message, t)}</p>
           {errorSummary.canShowDetails && (
             <button
               type="button"

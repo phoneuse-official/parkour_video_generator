@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Download, Eye, RotateCcw, Star, X } from "lucide-react";
+import { useLanguage, useT } from "@/lib/i18n";
 
 export type LibraryRender = {
   id: string;
@@ -30,6 +31,9 @@ export function RenderCard({
   best: boolean;
   onToggleBest: () => void;
 }) {
+  const t = useT();
+  const { lang } = useLanguage();
+  const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   const [previewOpen, setPreviewOpen] = useState(false);
   const returnHref = render.engine === "worker-ffmpeg" ? "/create?mode=remix" : "/studio";
   const returnLabel = render.engine === "worker-ffmpeg" ? "Open Remix" : "Open Studio";
@@ -43,24 +47,24 @@ export function RenderCard({
               {render.title}
             </h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {render.engine}
+              {t(render.engine)}
             </span>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              ready to review
+              {t("ready to review")}
             </span>
             {best && (
               <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-400">
-                best variant
+                {t("best variant")}
               </span>
             )}
             {render.parentJobId && (
               <span className="max-w-full break-all rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                parent {render.parentJobId}
+                {t("parent {id}", { id: render.parentJobId })}
               </span>
             )}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString()}
+            {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString(dateLocale)}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -70,7 +74,7 @@ export function RenderCard({
             className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
           >
             <Eye className="h-3.5 w-3.5" />
-            Preview
+            {t("Preview")}
           </button>
           <button
             type="button"
@@ -83,21 +87,21 @@ export function RenderCard({
             }`}
           >
             <Star className="h-3.5 w-3.5" />
-            {best ? "Best" : "Mark best"}
+            {best ? t("Best") : t("Mark best")}
           </button>
           <Link
             href={returnHref}
             className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            {returnLabel}
+            {t(returnLabel)}
           </Link>
           <a
             href={render.href}
             className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-green-500 px-3 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
           >
             <Download className="h-3.5 w-3.5" />
-            Download
+            {t("Download")}
           </a>
         </div>
       </article>
@@ -117,14 +121,14 @@ export function RenderCard({
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div className="min-w-0">
                 <h2 id={`render-preview-${render.id}`} className="truncate text-base font-semibold">
-                  Preview render
+                  {t("Preview render")}
                 </h2>
                 <p className="mt-1 truncate text-xs text-muted-foreground">{render.title}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewOpen(false)}
-                aria-label="Close preview"
+                aria-label={t("Close preview")}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"
               >
                 <X className="h-4 w-4" />

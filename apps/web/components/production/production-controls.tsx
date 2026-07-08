@@ -5,6 +5,7 @@ import { AlertTriangle, Pause, Play, RefreshCw, Search, Square, StepForward } fr
 import { toast } from "sonner";
 import type { ProductionWorkerStatus } from "@/components/production/worker-status";
 import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import { useT, type Translator } from "@/lib/i18n";
 
 export type ProductionQueueDepths = {
   source: number;
@@ -93,6 +94,24 @@ function selectionClass(active: boolean) {
     : "border-border text-foreground hover:bg-muted";
 }
 
+function productionMessageForUi(message: string, t: Translator): string {
+  const trimmed = message.trim();
+  const prepareMatch = trimmed.match(/^prepare worker failed:\s*(.+)$/i);
+  if (prepareMatch) {
+    return t("Prepare worker failed: {detail}", {
+      detail: productionMessageForUi(prepareMatch[1] ?? "", t),
+    });
+  }
+  const timedOutMatch = trimmed.match(/^(.+?)\s+timed out after\s+(\d+)s\.?$/i);
+  if (timedOutMatch) {
+    return t("{task} timed out after {seconds}s.", {
+      task: timedOutMatch[1] ?? "",
+      seconds: timedOutMatch[2] ?? "",
+    });
+  }
+  return t(trimmed);
+}
+
 export function ProductionControls({
   job,
   productionWorkerStatus,
@@ -108,9 +127,10 @@ export function ProductionControls({
   onPauseRender,
   onResumeRender,
 }: ProductionControlsProps) {
+  const t = useT();
   const isRunning = job?.status === "running";
-  const startLabel = `Start Daily${settings.targetVideos}`;
-  const settingsDisabledReason = isRunning ? "Stop the current Daily100 run before changing settings." : null;
+  const startLabel = t("Start Daily{n}", { n: settings.targetVideos });
+  const settingsDisabledReason = isRunning ? t("Stop the current Daily100 run before changing settings.") : null;
   const workerStatusCheckFailed = Boolean(productionWorkerStatus.error);
   const productionWorkerMissing =
     !workerStatusCheckFailed &&
@@ -119,21 +139,21 @@ export function ProductionControls({
   const usingLegacyRunner = productionWorkerStatus.runtime === "json-fallback";
   const productionWorkerStarting = productionWorkerMissing && productionWorkerStatus.starting === true;
   const workerBlocked = isRunning && productionWorkerMissing;
-  const busyReason = loading ? "A Production request is already running." : null;
+  const busyReason = loading ? t("A Production request is already running.") : null;
   const renderControlDisabledReason = usingLegacyRunner
-    ? "Pause and resume render require the sqlite production worker runtime."
+    ? t("Pause and resume render require the sqlite production worker runtime.")
     : busyReason;
   const startDisabledReason = workerStatusCheckFailed
-    ? "Fix the production worker status check before starting Daily100."
+    ? t("Fix the production worker status check before starting Daily100.")
     : productionWorkerStarting
-    ? "Waiting for the production worker heartbeat."
+    ? t("Waiting for the production worker heartbeat.")
     : busyReason;
   const workerStartDisabledReason = workerStarting || productionWorkerStarting
-    ? "Waiting for the production worker heartbeat."
+    ? t("Waiting for the production worker heartbeat.")
     : busyReason;
   const confirmStop = () => {
     const confirmed = window.confirm(
-      "Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action.",
+      t("Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action."),
     );
     if (confirmed) {
       onStop();
@@ -151,11 +171,13 @@ export function ProductionControls({
   const workerAlert: WorkerAlert | null = workerStatusCheckFailed
     ? {
         tone: "error",
-        title: "Production worker status check failed",
+        title: t("Production worker status check failed"),
         body: (
           <>
-            Daily100 cannot tell whether production workers are available: {productionWorkerStatus.error}
-            {" "}Use Refresh after fixing the worker status endpoint or server logs.
+            {t("Daily100 cannot tell whether production workers are available: {error}", {
+              error: productionWorkerStatus.error ?? "",
+            })}
+            {" "}{t("Use Refresh after fixing the worker status endpoint or server logs.")}
           </>
         ),
         showStartWorker: false,
@@ -164,20 +186,20 @@ export function ProductionControls({
     ? {
         tone: "warning",
         title: productionWorkerStarting
-          ? "Production worker starting"
+          ? t("Production worker starting")
           : workerBlocked
-            ? "Waiting for a production worker"
-            : "Production worker required",
+            ? t("Waiting for a production worker")
+            : t("Production worker required"),
         body: (
           <>
             {productionWorkerStarting
-              ? "A local production worker process was started. The console will unlock after its first heartbeat."
+              ? t("A local production worker process was started. The console will unlock after its first heartbeat.")
               : workerBlocked
-              ? "The Daily100 queue is running, but no worker has heartbeated."
-              : "Daily100 needs the separate production runner before starting a batch."}
-            {" "}Run <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
-            {" "}from the project root, or use <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
-            {" "}to start web, video worker, and production workers together. Refresh after the worker heartbeats.
+              ? t("The Daily100 queue is running, but no worker has heartbeated.")
+              : t("Daily100 needs the separate production runner before starting a batch.")}
+            {" "}{t("Run")} <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
+            {" "}{t("from the project root, or use")} <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
+            {" "}{t("to start web, video worker, and production workers together. Refresh after the worker heartbeats.")}
           </>
         ),
         showStartWorker: true,
@@ -185,11 +207,10 @@ export function ProductionControls({
     : usingLegacyRunner
     ? {
         tone: "info",
-        title: "Legacy Daily100 runner active",
+        title: t("Legacy Daily100 runner active"),
         body: (
           <>
-            This server cannot launch the separate sqlite production worker, so Start Daily uses the
-            web-process fallback runner. A production worker heartbeat will not appear in this mode.
+            {t("This server cannot launch the separate sqlite production worker, so Start Daily uses the web-process fallback runner. A production worker heartbeat will not appear in this mode.")}
           </>
         ),
         showStartWorker: false,
@@ -205,9 +226,9 @@ export function ProductionControls({
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">Daily100 run</h2>
+          <h2 className="text-base font-semibold">{t("Daily100 run")}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.
+            {t("Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.")}
           </p>
         </div>
         <button
@@ -218,13 +239,13 @@ export function ProductionControls({
           className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RefreshCw className="h-4 w-4" />
-          Refresh
+          {t("Refresh")}
         </button>
       </div>
 
       <div className="mt-5 grid gap-4">
         <label className="grid gap-2">
-          <span className="text-xs font-semibold uppercase text-muted-foreground">Company</span>
+          <span className="text-xs font-semibold uppercase text-muted-foreground">{t("Company")}</span>
           <select
             className="h-10 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground disabled:cursor-not-allowed disabled:opacity-60"
             value={settings.companyId}
@@ -243,7 +264,7 @@ export function ProductionControls({
         </label>
 
         <div>
-          <div className="text-xs font-semibold uppercase text-muted-foreground">Target videos</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Target videos")}</div>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {volumeTargets.map((target) => (
               <button
@@ -258,13 +279,13 @@ export function ProductionControls({
                     targetVideos: target.value,
                     maxBatches: Math.ceil(target.value / settings.batchSize) + 8,
                   });
-                  toast.success(`Target set to ${target.label}`);
+                  toast.success(t("Target set to {label}", { label: target.label }));
                 }}
                 className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                   settings.targetVideos === target.value,
                 )} disabled:cursor-not-allowed disabled:opacity-60`}
               >
-                {target.label}
+                {t(target.label)}
               </button>
             ))}
           </div>
@@ -272,7 +293,7 @@ export function ProductionControls({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <div className="text-xs font-semibold uppercase text-muted-foreground">Render mode</div>
+            <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Render mode")}</div>
             <div className="mt-2 grid grid-cols-3 gap-2">
               {renderModes.map((mode) => (
                 <button
@@ -283,19 +304,19 @@ export function ProductionControls({
                   title={settingsDisabledReason ?? undefined}
                   onClick={() => {
                     onSettingsChange({ ...settings, productionMode: mode.id });
-                    toast.success(`Render mode: ${mode.label}`);
+                    toast.success(t("Render mode: {label}", { label: t(mode.label) }));
                   }}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.productionMode === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
-                  {mode.label}
+                  {t(mode.label)}
                 </button>
               ))}
             </div>
           </div>
           <div>
-            <div className="text-xs font-semibold uppercase text-muted-foreground">Output</div>
+            <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Output")}</div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {outputModes.map((mode) => (
                 <button
@@ -306,13 +327,13 @@ export function ProductionControls({
                   title={settingsDisabledReason ?? undefined}
                   onClick={() => {
                     onSettingsChange({ ...settings, renderQuality: mode.id });
-                    toast.success(`Output: ${mode.label}`);
+                    toast.success(t("Output: {label}", { label: t(mode.label) }));
                   }}
                   className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                     settings.renderQuality === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
-                  {mode.label}
+                  {t(mode.label)}
                 </button>
               ))}
             </div>
@@ -320,7 +341,7 @@ export function ProductionControls({
         </div>
 
         <div>
-          <div className="text-xs font-semibold uppercase text-muted-foreground">Options</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Options")}</div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
@@ -329,20 +350,20 @@ export function ProductionControls({
               title={settingsDisabledReason ?? undefined}
               onClick={() => {
                 onSettingsChange({ ...settings, scanFirst: !settings.scanFirst });
-                toast.success(settings.scanFirst ? "Idea scan disabled" : "Idea scan enabled");
+                toast.success(settings.scanFirst ? t("Idea scan disabled") : t("Idea scan enabled"));
               }}
               className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
                 settings.scanFirst,
               )} disabled:cursor-not-allowed disabled:opacity-60`}
             >
               <Search className="h-4 w-4" />
-              Find new ideas first
+              {t("Find new ideas first")}
             </button>
           </div>
         </div>
 
         <div className="border-t border-border pt-4">
-          <div className="text-xs font-semibold uppercase text-muted-foreground">Actions</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Actions")}</div>
           <div className="mt-2 flex flex-wrap gap-2">
           {!isRunning && !productionWorkerMissing && (
             <button
@@ -365,7 +386,7 @@ export function ProductionControls({
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Pause className="h-4 w-4" />
-              Pause render
+              {t("Pause render")}
             </button>
           )}
           {isRunning && job?.renderPaused && (
@@ -377,7 +398,7 @@ export function ProductionControls({
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <StepForward className="h-4 w-4" />
-              Resume render
+              {t("Resume render")}
             </button>
           )}
           {isRunning && (
@@ -389,7 +410,7 @@ export function ProductionControls({
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Square className="h-4 w-4" />
-              Stop
+              {t("Stop")}
             </button>
           )}
           </div>
@@ -412,10 +433,10 @@ export function ProductionControls({
                   >
                     {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                     {workerStarting
-                      ? "Starting worker..."
+                      ? t("Starting worker...")
                       : productionWorkerStarting
-                        ? "Waiting for heartbeat"
-                        : "Start production worker"}
+                        ? t("Waiting for heartbeat")
+                        : t("Start production worker")}
                   </button>
                 )}
               </div>
@@ -425,9 +446,11 @@ export function ProductionControls({
 
         {job?.status === "failed" && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-100">
-            <div className="font-semibold">Daily100 run failed</div>
+            <div className="font-semibold">{t("Daily100 run failed")}</div>
             <p className="mt-1 leading-5 text-red-100/80">
-              {job.lastMessage || "Review the latest Daily100 activity, fix the blocking issue, then start a fresh run."}
+              {job.lastMessage
+                ? productionMessageForUi(job.lastMessage, t)
+                : t("Review the latest Daily100 activity, fix the blocking issue, then start a fresh run.")}
             </p>
           </div>
         )}
@@ -440,21 +463,21 @@ export function ProductionControls({
 
         <div className="grid gap-3 rounded-lg bg-background p-3 text-sm sm:grid-cols-4">
           <div>
-            <div className="text-xs text-muted-foreground">Daily100 status</div>
-            <div className="mt-1 font-semibold capitalize">{job?.status ?? "No job"}</div>
+            <div className="text-xs text-muted-foreground">{t("Daily100 status")}</div>
+            <div className="mt-1 font-semibold capitalize">{t(job?.status ?? "No job")}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Daily100 produced</div>
+            <div className="text-xs text-muted-foreground">{t("Daily100 produced")}</div>
             <div className="mt-1 font-semibold">
               {job?.producedCount ?? 0}/{job?.targetVideos ?? settings.targetVideos}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Ready to post</div>
+            <div className="text-xs text-muted-foreground">{t("Ready to post")}</div>
             <div className="mt-1 font-semibold">{job?.readyToPostCount ?? 0}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">Batch</div>
+            <div className="text-xs text-muted-foreground">{t("Batch")}</div>
             <div className="mt-1 font-semibold">
               {job?.currentBatch ?? 0}/{job?.maxBatches ?? settings.maxBatches}
             </div>
@@ -463,7 +486,7 @@ export function ProductionControls({
 
         {job?.lastMessage && (
           <p className="rounded-lg bg-background p-3 text-sm text-muted-foreground">
-            {job.lastMessage}
+            {productionMessageForUi(job.lastMessage, t)}
           </p>
         )}
       </div>

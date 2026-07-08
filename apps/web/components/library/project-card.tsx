@@ -1,4 +1,7 @@
+"use client";
+
 import type { Project } from "@/lib/projects/types";
+import { useLanguage, useT } from "@/lib/i18n";
 
 const sourceLabels: Record<Project["sourceKind"], string> = {
   topic: "Idea",
@@ -20,6 +23,9 @@ const statusLabels: Record<Project["status"], string> = {
 };
 
 export function ProjectCard({ project }: { project: Project }) {
+  const t = useT();
+  const { lang } = useLanguage();
+  const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   return (
     <article className="rounded-lg border border-border bg-card p-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -27,22 +33,22 @@ export function ProjectCard({ project }: { project: Project }) {
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-sm font-semibold">{project.title}</h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {statusLabels[project.status]}
+              {t(statusLabels[project.status])}
             </span>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {sourceLabels[project.sourceKind]}
+              {t(sourceLabels[project.sourceKind])}
             </span>
           </div>
           <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted-foreground">
-            {project.source.text || project.source.url || "No source details yet."}
+            {project.source.text || project.source.url || t("No source details yet.")}
           </p>
           <p className="mt-2 text-xs text-muted-foreground">
-            {project.companyId} - {new Date(project.updatedAt).toLocaleString()}
+            {project.companyId} - {new Date(project.updatedAt).toLocaleString(dateLocale)}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <span className="text-xs text-muted-foreground">No actions yet</span>
+          <span className="text-xs text-muted-foreground">{t("No actions yet")}</span>
         </div>
       </div>
     </article>

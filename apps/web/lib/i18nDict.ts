@@ -11,6 +11,7 @@
  */
 export const ZH_DICT: Record<string, string> = {
   // --- Sidebar / dashboard nav ---
+  Dashboard: "指挥台",
   Command: "指挥台",
   Readiness: "就绪状态",
   Create: "创建",
@@ -27,6 +28,7 @@ export const ZH_DICT: Record<string, string> = {
   "Light Mode": "浅色模式",
   "Dark Mode": "深色模式",
   "UI language": "界面语言",
+  Creator: "创建者",
 
   // --- Create page header and tabs ---
   "Collect the source first. Studio handles script variants, previews, and MP4 export.":
@@ -431,6 +433,10 @@ export const ZH_DICT: Record<string, string> = {
   pass: "通过",
   repair: "需修复",
   fail: "失败",
+  PASS: "通过",
+  REPAIR: "需修复",
+  FAIL: "失败",
+  UNSCORED: "未评分",
   "{n} still unscored or no report.": "{n} 个仍未评分或无报告。",
   "Current stage": "当前阶段",
   "All finished": "全部完成",
@@ -478,7 +484,9 @@ export const ZH_DICT: Record<string, string> = {
   Started: "开始时间",
   Gate: "Gate",
   pending: "等待中",
+  "Waiting for batch log": "等待批次日志",
   "Waiting for batch log...": "等待批次日志...",
+  "Refresh failed.": "刷新失败。",
   "Select or start a run to view progress.": "选择或启动一个运行以查看进度。",
 
   // --- Settings ---
@@ -525,4 +533,200 @@ export const ZH_DICT: Record<string, string> = {
   'Delete "{label}"?\n\nExisting jobs will not be changed, but this clip will no longer be available for new remix variants.':
     "删除“{label}”？\n\n现有任务不会改变，但这个片段将不再用于新的 Remix 变体。",
   "Delete {label}": "删除 {label}",
+
+  // --- Production console ---
+  Daily10: "每日10",
+  Daily25: "每日25",
+  Daily50: "每日50",
+  Daily210: "每日210",
+  "Start Daily{n}": "启动每日{n}",
+  "Target videos": "目标视频数",
+  "Fast preview": "快速预览",
+  "Final quality": "最终质量",
+  "Non-ad growth": "非广告涨粉",
+  "Test renders": "测试成片",
+  "Post-ready renders": "可发布成片",
+  "Render mode": "渲染模式",
+  Output: "输出",
+  Options: "选项",
+  Actions: "操作",
+  "Find new ideas first": "先找新灵感",
+  "Pause render": "暂停渲染",
+  "Resume render": "继续渲染",
+  "Starting worker...": "正在启动 worker...",
+  "Waiting for heartbeat": "等待心跳",
+  "Start production worker": "启动生产 worker",
+  "Stop the current Daily100 run before changing settings.":
+    "请先停止当前 Daily100 运行，再修改设置。",
+  "A Production request is already running.": "已有生产请求正在执行。",
+  "Pause and resume render require the sqlite production worker runtime.":
+    "暂停/继续渲染需要 sqlite 生产 worker 运行时。",
+  "Fix the production worker status check before starting Daily100.":
+    "请先修复生产 worker 状态检查，再启动 Daily100。",
+  "Waiting for the production worker heartbeat.": "正在等待生产 worker 心跳。",
+  "Stop the current Daily100 run?\n\nQueued Remix worker jobs are separate and will not be stopped by this action.":
+    "停止当前 Daily100 运行？\n\n排队中的 Remix worker 任务是独立的，不会被这个操作停止。",
+  "Production worker status check failed": "生产 worker 状态检查失败",
+  "Daily100 cannot tell whether production workers are available: {error}":
+    "Daily100 无法判断生产 worker 是否可用：{error}",
+  "Use Refresh after fixing the worker status endpoint or server logs.":
+    "修复 worker 状态接口或服务器日志中的问题后，请点击刷新。",
+  "Production worker starting": "生产 worker 正在启动",
+  "Waiting for a production worker": "等待生产 worker",
+  "Production worker required": "需要生产 worker",
+  "A local production worker process was started. The console will unlock after its first heartbeat.":
+    "本地生产 worker 进程已启动。收到第一次心跳后控制台会解锁。",
+  "The Daily100 queue is running, but no worker has heartbeated.":
+    "Daily100 队列正在运行，但还没有 worker 发出心跳。",
+  "Daily100 needs the separate production runner before starting a batch.":
+    "Daily100 启动批次前需要单独的生产 runner。",
+  Run: "运行",
+  "from the project root, or use": "（在项目根目录），或者使用",
+  "to start web, video worker, and production workers together. Refresh after the worker heartbeats.":
+    "一次性启动 web、视频 worker 和生产 worker。worker 心跳后请刷新。",
+  "Legacy Daily100 runner active": "旧版 Daily100 runner 正在运行",
+  "This server cannot launch the separate sqlite production worker, so Start Daily uses the web-process fallback runner. A production worker heartbeat will not appear in this mode.":
+    "这台服务器无法启动独立 sqlite 生产 worker，所以 Start Daily 会使用 web 进程兜底 runner。此模式下不会出现生产 worker 心跳。",
+  "Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.":
+    "只为 Daily100 runner 排队执行源素材发现、脚本生成、渲染准备、上传和发布审核。",
+  "Target set to {label}": "目标已设为 {label}",
+  "Render mode: {label}": "渲染模式：{label}",
+  "Output: {label}": "输出：{label}",
+  "Idea scan disabled": "已关闭灵感扫描",
+  "Idea scan enabled": "已开启灵感扫描",
+  "Daily100 run failed": "Daily100 运行失败",
+  "Review the latest Daily100 activity, fix the blocking issue, then start a fresh run.":
+    "请查看最新 Daily100 活动，修复阻塞问题后重新启动。",
+  "Prepare worker failed: {detail}": "准备 worker 失败：{detail}",
+  "{task} timed out after {seconds}s.": "{task} 在 {seconds} 秒后超时。",
+  "Daily100 produced": "Daily100 已产出",
+  "Ready to post": "待发布",
+  Batch: "批次",
+  "No job": "无任务",
+  running: "运行中",
+  completed: "已完成",
+  failed: "失败",
+  stopped: "已停止",
+  "Daily100 and service workers": "Daily100 与服务 worker",
+  "Daily100 queue": "Daily100 队列",
+  "Production workers": "生产 worker",
+  checking: "检查中",
+  idle: "空闲",
+  "status error": "状态错误",
+  "legacy runner": "旧版 runner",
+  "worker unavailable": "worker 不可用",
+  "{n} active": "{n} 个活跃",
+  "0 active": "0 个活跃",
+  "Next.js console is running.": "Next.js 控制台正在运行。",
+  "Daily100 has queued work.": "Daily100 有已排队任务。",
+  "Use Start Daily100 to create source, script, prepare, render, and upload tasks.":
+    "使用启动 Daily100 来创建源素材、脚本、准备、渲染和上传任务。",
+  "Production worker status check failed: {error}":
+    "生产 worker 状态检查失败：{error}",
+  "Daily100 is using the legacy web-process runner because this server is below the sqlite worker runtime requirement.":
+    "Daily100 正在使用旧版 web 进程 runner，因为这台服务器低于 sqlite worker 运行时要求。",
+  "Production workers require Node 22.5+ with node:sqlite. Set PARKOURFORGE_NODE or use a compatible Node runtime before starting the worker pipeline.":
+    "生产 worker 需要带 node:sqlite 的 Node 22.5+。启动 worker pipeline 前，请设置 PARKOURFORGE_NODE 或使用兼容的 Node 运行时。",
+  "{n} worker process processing Daily100 queue stages.":
+    "{n} 个 worker 进程正在处理 Daily100 队列阶段。",
+  "Production worker start was requested. Waiting for the first heartbeat.":
+    "已请求启动生产 worker，正在等待第一次心跳。",
+  "Queue is running but no production workers have heartbeated yet.":
+    "队列正在运行，但还没有生产 worker 发出心跳。",
+  "Production workers start with the local production runner.":
+    "生产 worker 会随本地生产 runner 启动。",
+  "Python Remix video worker is reachable at http://127.0.0.1:8789. Its job queue is separate from Daily100.":
+    "Python Remix 视频 worker 可通过 http://127.0.0.1:8789 访问。它的任务队列与 Daily100 分开。",
+  "Start the Python video worker when source-video remix jobs are needed.":
+    "需要源视频 Remix 任务时，请启动 Python 视频 worker。",
+  "Checking Python Remix video worker at http://127.0.0.1:8789.":
+    "正在检查 http://127.0.0.1:8789 上的 Python Remix 视频 worker。",
+  Source: "源素材",
+  Script: "脚本",
+  Prepare: "准备",
+  Render: "渲染",
+  Upload: "上传",
+  "Daily100 activity": "Daily100 活动",
+  "Live source, script, render, upload, and skip events from the current Daily100 run.":
+    "显示当前 Daily100 运行中的源素材、脚本、渲染、上传和跳过事件。",
+  "No Daily100 events yet. Remix worker activity is shown in Command Center and Create.":
+    "还没有 Daily100 事件。Remix worker 活动会显示在指挥台和创建页。",
+  "SOP pass": "SOP 通过",
+  "SOP review": "SOP 待审",
+  "SOP fail": "SOP 失败",
+
+  // --- Library page ---
+  "Local MP4 renders, exports, and review status from completed workflows.":
+    "来自已完成工作流的本地 MP4 成片、导出和审核状态。",
+  Projects: "项目",
+  "Saved project records and generated variants appear here.":
+    "保存的项目记录和生成的变体会显示在这里。",
+  "No saved project records yet.": "还没有保存的项目记录。",
+  "Render filters": "成片筛选",
+  "Search filename, engine, or parent job": "搜索文件名、引擎或父任务",
+  "Render engine": "渲染引擎",
+  "All engines": "全部引擎",
+  Remotion: "Remotion 渲染",
+  "worker-ffmpeg": "Worker 渲染",
+  "Best only ({n})": "只看最佳（{n}）",
+  "Showing {rendered}/{total} disk renders": "显示 {rendered}/{total} 个磁盘成片",
+  Renders: "成片",
+  "Finished MP4 files found on disk from Remotion and the Remix video worker.":
+    "磁盘中由 Remotion 和 Remix 视频 worker 生成的已完成 MP4 文件。",
+  "No renders yet. Create a Studio MP4 or finish a Remix worker job.":
+    "还没有成片。请先创建一个 Studio MP4，或完成一个 Remix worker 任务。",
+  "No disk renders match the current filters.": "没有磁盘成片匹配当前筛选条件。",
+  "ready to review": "待审核",
+  "best variant": "最佳变体",
+  "parent {id}": "父任务 {id}",
+  Best: "最佳",
+  "Mark best": "标记最佳",
+  "Open Remix": "打开 Remix",
+  "Open Studio": "打开 Studio",
+  "Preview render": "预览成片",
+  "No source details yet.": "还没有源素材详情。",
+  "No actions yet": "暂无操作",
+  Idea: "灵感",
+  "Manual script": "手动脚本",
+  "Social URL": "社交链接",
+  "Instagram/upload source": "Instagram/上传源素材",
+  saved: "已保存",
+  scripted: "已生成脚本",
+  "variants ready": "变体已就绪",
+  rendering: "渲染中",
+  "ready to post": "可发布",
+  posted: "已发布",
+
+  // --- Remix error cards ---
+  "Render failed": "渲染失败",
+  "Provider request too large": "Provider 请求过大",
+  "Instagram login required": "需要 Instagram 登录",
+  "Instagram rate limited": "Instagram 限流",
+  "Provider quota or billing issue": "Provider 额度或账单问题",
+  "Missing worker artifact": "缺少 worker 中间产物",
+  "Source video failed": "源视频处理失败",
+  "Video frame extraction failed": "视频抽帧失败",
+  "Worker connection failed": "Worker 连接失败",
+  "The worker stopped before it returned a specific reason. Retry the job or delete it and queue a fresh variant.":
+    "worker 在返回具体原因前停止了。请重试该任务，或删除后重新排队一个新变体。",
+  "The model request included too much video data. The worker should use a compressed review clip before retrying this job.":
+    "模型请求包含的视频数据过多。重试前 worker 应使用压缩后的审核片段。",
+  "Instagram put this source behind a login wall. Configure the worker's Instagram session cookie (IG_SESSIONID), then retry this job.":
+    "Instagram 要求登录才能访问该源素材。请配置 worker 的 Instagram session cookie（IG_SESSIONID），然后重试。",
+  "Instagram is rate-limiting the worker. Wait a few minutes, then retry this job.":
+    "Instagram 正在限制 worker 请求。请等待几分钟后重试。",
+  "A model provider rejected the request. Check the configured key, billing, and quota, then retry this job.":
+    "模型 provider 拒绝了请求。请检查配置的 key、账单和额度，然后重试。",
+  "The worker expected an intermediate video or report that was not created. Retry this job; if it repeats, open artifacts or delete it and queue a fresh variant.":
+    "worker 需要的中间视频或报告没有生成。请重试；如果反复出现，请打开产物检查，或删除后重新排队新变体。",
+  "The worker could not fetch or read the source video. Upload the MP4 directly or retry with a fresh source URL.":
+    "worker 无法获取或读取源视频。请直接上传 MP4，或换一个新的源 URL 重试。",
+  "The worker could not read one of the sampled source frames. This usually means the source video duration metadata does not match its decodable frames.":
+    "worker 无法读取某个抽样源帧。通常是源视频时长元数据和可解码帧不一致。",
+  "The render was interrupted by a timeout or local worker connection issue. Make sure the worker is still online, then retry.":
+    "渲染被超时或本地 worker 连接问题中断。请确认 worker 仍在线，然后重试。",
+  "The worker failed. Retry the job or inspect artifacts for details.":
+    "worker 执行失败。请重试该任务，或检查产物获取详情。",
+  "Parent work directory is missing.": "父级工作目录缺失。",
+  "Worker process failed: {detail}": "worker 进程执行失败：{detail}",
 };

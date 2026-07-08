@@ -140,7 +140,7 @@ export function Sidebar() {
               "flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50 cursor-pointer",
               sidebarCollapsed && "justify-center px-0",
             )}
-            title={sidebarCollapsed ? `${user.name} · ${user.tier}` : undefined}
+            title={sidebarCollapsed ? `${user.name} · ${t(user.tier)}` : undefined}
           >
             <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-sky-500 flex items-center justify-center text-[10px] font-bold text-white">
               {user.name?.[0] || "U"}
@@ -148,7 +148,7 @@ export function Sidebar() {
             {!sidebarCollapsed && (
               <div className="hidden min-w-0 flex-1 overflow-hidden md:block">
                 <div className="truncate text-[12px] font-medium leading-tight">{user.name}</div>
-                <div className="truncate text-[10px] leading-tight text-muted-foreground">{user.tier}</div>
+                <div className="truncate text-[10px] leading-tight text-muted-foreground">{t(user.tier)}</div>
               </div>
             )}
           </div>
