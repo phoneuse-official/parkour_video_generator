@@ -50,7 +50,7 @@ type Overview = {
     failed: number;
     active: number;
   };
-  workload: {
+  workload?: {
     overall: {
       progress: number;
       total: number;
@@ -135,6 +135,9 @@ type Overview = {
   }>;
 };
 
+type Workload = NonNullable<Overview["workload"]>;
+type WorkloadLane = Workload["lanes"][number];
+
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
     return "0 B";
@@ -191,7 +194,7 @@ function workloadStatusTone(status: "running" | "queued" | "idle" | "review"): s
 }
 
 function laneDetail(
-  lane: Overview["workload"]["lanes"][number],
+  lane: WorkloadLane,
   t: ReturnType<typeof useT>,
 ): string {
   if (lane.id === "remix") {
@@ -213,6 +216,101 @@ function laneDetail(
     : t("{workers} production workers active", {
         workers: lane.detail.match(/^(\d+)/)?.[1] ?? 0,
       });
+}
+
+function normalizeWorkload(overview: Overview): Workload {
+  if (overview.workload) {
+    return overview.workload;
+  }
+
+  const productionCompleted = overview.activeProductionJobs.reduce(
+    (sum, job) => sum + Number(job.producedCount ?? job.readyToPostCount ?? 0),
+    0,
+  );
+  const productionTotal = overview.activeProductionJobs.reduce(
+    (sum, job) => sum + Number(job.targetVideos ?? 0),
+    0,
+  );
+  const productionWaiting = overview.activeProductionJobs.reduce(
+    (sum, job) => sum + Math.max(0, Number(job.targetVideos ?? 0) - Number(job.producedCount ?? 0)),
+    0,
+  );
+  const lanes: Workload["lanes"] = [
+    {
+      id: "remix",
+      label: "Remix",
+      href: "/create",
+      status:
+        overview.queueSummary.processing > 0
+          ? "running"
+          : overview.queueSummary.queued > 0
+            ? "queued"
+            : overview.queueSummary.failed > 0
+              ? "review"
+              : "idle",
+      progress: percent(overview.queueSummary.completed, overview.queueSummary.total),
+      total: overview.queueSummary.total,
+      completed: overview.queueSummary.completed,
+      waiting: overview.queueSummary.queued,
+      running: overview.queueSummary.processing,
+      failed: overview.queueSummary.failed,
+      detail: `${overview.queueSummary.processing} processing, ${overview.queueSummary.queued} queued`,
+      updatedAt: overview.generatedAt,
+    },
+    {
+      id: "exclusive",
+      label: "Exclusive / Create",
+      href: "/create",
+      status: "idle",
+      progress: 0,
+      total: 0,
+      completed: 0,
+      waiting: 0,
+      running: 0,
+      failed: 0,
+      detail: "No exclusive batch history",
+      updatedAt: overview.generatedAt,
+    },
+    {
+      id: "production",
+      label: "Production / Daily100",
+      href: "/production",
+      status: overview.activeProductionJobs.length > 0
+        ? "running"
+        : overview.health.productionWorkers.count > 0
+          ? "idle"
+          : "review",
+      progress: percent(productionCompleted, productionTotal),
+      total: productionTotal,
+      completed: productionCompleted,
+      waiting: productionWaiting,
+      running: overview.activeProductionJobs.length,
+      failed: overview.activeProductionJobs.filter((job) => job.status === "failed").length,
+      detail: `${overview.health.productionWorkers.count} production workers active`,
+      updatedAt: overview.activeProductionJobs[0]?.updatedAt ?? overview.generatedAt,
+    },
+  ];
+  const completed = lanes.reduce((sum, lane) => sum + lane.completed, 0);
+  const total = lanes.reduce((sum, lane) => sum + lane.total, 0);
+  const waiting = lanes.reduce((sum, lane) => sum + lane.waiting, 0);
+  const running = lanes.reduce((sum, lane) => sum + lane.running, 0);
+  const failed = lanes.reduce((sum, lane) => sum + lane.failed, 0);
+
+  return {
+    overall: {
+      progress: percent(completed, total),
+      total,
+      completed,
+      waiting,
+      running,
+      failed,
+      vpsStatus: overview.health.videoWorker.status === "online" && overview.health.productionWorkers.count > 0
+        ? "online"
+        : overview.health.videoWorker.status,
+      workerCount: overview.health.productionWorkers.count,
+    },
+    lanes,
+  };
 }
 
 function HealthCard({
@@ -273,7 +371,7 @@ function MetricCard({
   );
 }
 
-function WorkloadLaneCard({ lane }: { lane: Overview["workload"]["lanes"][number] }) {
+function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
   const t = useT();
   return (
     <article className="rounded-lg border border-border bg-background p-4">
@@ -332,7 +430,8 @@ function WorkloadLaneCard({ lane }: { lane: Overview["workload"]["lanes"][number
 
 function WorkloadOverview({ overview }: { overview: Overview }) {
   const t = useT();
-  const overall = overview.workload.overall;
+  const workload = normalizeWorkload(overview);
+  const overall = workload.overall;
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -392,7 +491,7 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-3">
-        {overview.workload.lanes.map((lane) => (
+        {workload.lanes.map((lane) => (
           <WorkloadLaneCard key={lane.id} lane={lane} />
         ))}
       </div>
