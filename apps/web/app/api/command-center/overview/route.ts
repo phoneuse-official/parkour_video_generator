@@ -1,4 +1,5 @@
 import { lstat, readdir, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
 import { NextResponse } from "next/server";
@@ -77,6 +78,15 @@ type ProductionWorkerStatus = {
   workers: Array<{ workerId: string; updatedAt: string; concurrency?: Record<string, number> }>;
 };
 
+type SystemMetrics = {
+  vcpu: number;
+  loadAverage1m: number;
+  cpuLoadPercent: number;
+  ramUsedBytes: number;
+  ramTotalBytes: number;
+  ramUsedPercent: number;
+};
+
 type WorkloadLane = {
   id: "remix" | "exclusive" | "production";
   label: string;
@@ -130,6 +140,21 @@ function percent(value: number, total: number): number {
     return 0;
   }
   return Math.max(0, Math.min(100, Math.round((value / total) * 100)));
+}
+
+function readSystemMetrics(): SystemMetrics {
+  const vcpu = Math.max(1, os.cpus().length);
+  const loadAverage1m = Math.max(0, os.loadavg()[0] ?? 0);
+  const ramTotalBytes = os.totalmem();
+  const ramUsedBytes = Math.max(0, ramTotalBytes - os.freemem());
+  return {
+    vcpu,
+    loadAverage1m,
+    cpuLoadPercent: percent(loadAverage1m, vcpu),
+    ramUsedBytes,
+    ramTotalBytes,
+    ramUsedPercent: percent(ramUsedBytes, ramTotalBytes),
+  };
 }
 
 function statusValue(value: unknown): WorkerJob["status"] {
@@ -635,26 +660,23 @@ async function buildExclusiveLane(): Promise<WorkloadLane> {
   );
   const runs = runGroups.flat();
   const activeRuns = runs.filter((run) => run.status === "running");
-  const latestRuns = runGroups.flatMap((group) => group.slice(0, 1));
-  const basis = activeRuns.length > 0 ? activeRuns : latestRuns;
-  const completed = basis.reduce((total, run) => total + readyOutputs(run), 0);
-  const total = basis.reduce((sum, run) => sum + run.params.limit, 0);
+  const completed = activeRuns.reduce((total, run) => total + readyOutputs(run), 0);
+  const total = activeRuns.reduce((sum, run) => sum + run.params.limit, 0);
   const waiting = activeRuns.reduce(
     (sum, run) => sum + Math.max(0, run.params.limit - readyOutputs(run)),
     0,
   );
-  const failed = runs.filter((run) => run.status === "failed").length;
   return {
     id: "exclusive",
     label: "Exclusive / Create",
     href: "/create",
-    status: activeRuns.length > 0 ? "running" : failed > 0 ? "review" : "idle",
+    status: activeRuns.length > 0 ? "running" : "idle",
     progress: percent(completed, total),
     total,
     completed,
     waiting,
     running: activeRuns.length,
-    failed,
+    failed: 0,
     detail:
       activeRuns.length > 0
         ? `${activeRuns.length} exclusive batch run${activeRuns.length === 1 ? "" : "s"} active`
@@ -673,22 +695,23 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
   failed: number;
   active: number;
 }): WorkloadLane {
+  const activeTotal = queueSummary.queued + queueSummary.processing;
   const averageProcessingProgress = jobs
     .filter((job) => job.status === "PROCESSING")
     .reduce((sum, job) => sum + Math.max(0, Math.min(100, Number(job.progress ?? 0))), 0);
-  const activeProgressUnits = queueSummary.completed * 100 + averageProcessingProgress;
-  const totalProgressUnits = Math.max(1, queueSummary.total * 100);
   return {
     id: "remix",
     label: "Remix",
     href: "/create",
-    status: queueSummary.processing > 0 ? "running" : queueSummary.queued > 0 ? "queued" : queueSummary.failed > 0 ? "review" : "idle",
-    progress: Math.round(Math.max(0, Math.min(100, (activeProgressUnits / totalProgressUnits) * 100))),
-    total: queueSummary.total,
-    completed: queueSummary.completed,
+    status: queueSummary.processing > 0 ? "running" : queueSummary.queued > 0 ? "queued" : "idle",
+    progress: queueSummary.processing > 0
+      ? Math.round(Math.max(0, Math.min(100, averageProcessingProgress / Math.max(1, queueSummary.processing))))
+      : 0,
+    total: activeTotal,
+    completed: 0,
     waiting: queueSummary.queued,
     running: queueSummary.processing,
-    failed: queueSummary.failed,
+    failed: 0,
     detail: `${queueSummary.processing} processing, ${queueSummary.queued} queued`,
     updatedAt: latestIso(jobs.map((job) => job.updatedAt ?? job.createdAt)),
   };
@@ -696,9 +719,8 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
 
 function buildProductionLane(productionJobs: ProductionJobLike[], productionWorkerStatus: ProductionWorkerStatus): WorkloadLane {
   const activeJobs = productionJobs.filter((job) => job.status === "running");
-  const basis = activeJobs.length > 0 ? activeJobs : productionJobs.slice(0, 1);
-  const completed = basis.reduce((sum, job) => sum + Number(job.producedCount ?? job.readyToPostCount ?? 0), 0);
-  const total = basis.reduce((sum, job) => sum + Number(job.targetVideos ?? 0), 0);
+  const completed = activeJobs.reduce((sum, job) => sum + Number(job.producedCount ?? job.readyToPostCount ?? 0), 0);
+  const total = activeJobs.reduce((sum, job) => sum + Number(job.targetVideos ?? 0), 0);
   const queuedStages = activeJobs.reduce((sum, job) => {
     const queueDepths = job.queueDepths ?? {};
     return sum + Object.values(queueDepths).reduce((inner, value) => inner + Number(value ?? 0), 0);
@@ -717,7 +739,7 @@ function buildProductionLane(productionJobs: ProductionJobLike[], productionWork
     completed,
     waiting: Math.max(waiting, queuedStages),
     running: activeJobs.length,
-    failed: productionJobs.filter((job) => job.status === "failed").length,
+    failed: 0,
     detail:
       activeJobs.length > 0
         ? `${activeJobs.length} Daily100 run${activeJobs.length === 1 ? "" : "s"} active`
@@ -812,6 +834,7 @@ export async function GET(request: Request) {
         count: productionWorkerStatus.count,
         workers: productionWorkerStatus.workers,
       },
+      system: readSystemMetrics(),
     },
     today: {
       projects: projects.filter((project) => localDateKey(project.createdAt) === today).length,

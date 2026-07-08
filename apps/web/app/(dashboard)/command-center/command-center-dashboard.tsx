@@ -26,6 +26,14 @@ type Overview = {
   health: {
     webApp: { status: HealthStatus; detail: string };
     videoWorker: { status: HealthStatus; detail: string };
+    system?: {
+      vcpu: number;
+      loadAverage1m: number;
+      cpuLoadPercent: number;
+      ramUsedBytes: number;
+      ramTotalBytes: number;
+      ramUsedPercent: number;
+    };
     providerKeys: {
       configured: number;
       total: number;
@@ -193,35 +201,44 @@ function workloadStatusTone(status: "running" | "queued" | "idle" | "review"): s
   return "border-border bg-background text-muted-foreground";
 }
 
+function workloadStatusLabel(status: "running" | "queued" | "idle" | "review"): string {
+  if (status === "review") return "Needs attention";
+  return status;
+}
+
 function laneDetail(
   lane: WorkloadLane,
   t: ReturnType<typeof useT>,
 ): string {
   if (lane.id === "remix") {
-    return t("{running} processing, {waiting} queued, {failed} failed", {
+    return t("{running} running, {waiting} waiting", {
       running: lane.running,
       waiting: lane.waiting,
-      failed: lane.failed,
     });
   }
   if (lane.id === "exclusive") {
     return lane.running > 0
       ? t("{running} exclusive batch runs active", { running: lane.running })
-      : lane.total > 0
-        ? t("No active exclusive batch; latest batches are counted.")
-        : t("No exclusive batch history yet.");
+      : t("No active exclusive batch.");
   }
   return lane.running > 0
     ? t("{running} Daily100 runs active", { running: lane.running })
     : t("{workers} production workers active", {
         workers: lane.detail.match(/^(\d+)/)?.[1] ?? 0,
-      });
+    });
+}
+
+function translatedDetail(detail: string, t: ReturnType<typeof useT>): string {
+  if (detail.startsWith("Reachable at ")) {
+    return t("Reachable at {url}", { url: detail.slice("Reachable at ".length) });
+  }
+  return t(detail);
 }
 
 function normalizeWorkload(overview: Overview): Workload {
-  if (overview.workload) {
-    return overview.workload;
-  }
+  const providedExclusive = overview.workload?.lanes.find((lane) => lane.id === "exclusive");
+  const providedProduction = overview.workload?.lanes.find((lane) => lane.id === "production");
+  const activeRemixTotal = overview.queueSummary.queued + overview.queueSummary.processing;
 
   const productionCompleted = overview.activeProductionJobs.reduce(
     (sum, job) => sum + Number(job.producedCount ?? job.readyToPostCount ?? 0),
@@ -245,15 +262,13 @@ function normalizeWorkload(overview: Overview): Workload {
           ? "running"
           : overview.queueSummary.queued > 0
             ? "queued"
-            : overview.queueSummary.failed > 0
-              ? "review"
-              : "idle",
-      progress: percent(overview.queueSummary.completed, overview.queueSummary.total),
-      total: overview.queueSummary.total,
-      completed: overview.queueSummary.completed,
+            : "idle",
+      progress: 0,
+      total: activeRemixTotal,
+      completed: 0,
       waiting: overview.queueSummary.queued,
       running: overview.queueSummary.processing,
-      failed: overview.queueSummary.failed,
+      failed: 0,
       detail: `${overview.queueSummary.processing} processing, ${overview.queueSummary.queued} queued`,
       updatedAt: overview.generatedAt,
     },
@@ -261,21 +276,21 @@ function normalizeWorkload(overview: Overview): Workload {
       id: "exclusive",
       label: "Exclusive / Create",
       href: "/create",
-      status: "idle",
-      progress: 0,
-      total: 0,
-      completed: 0,
-      waiting: 0,
-      running: 0,
+      status: providedExclusive && providedExclusive.running > 0 ? "running" : "idle",
+      progress: providedExclusive && providedExclusive.running > 0 ? providedExclusive.progress : 0,
+      total: providedExclusive && providedExclusive.running > 0 ? providedExclusive.total : 0,
+      completed: providedExclusive && providedExclusive.running > 0 ? providedExclusive.completed : 0,
+      waiting: providedExclusive && providedExclusive.running > 0 ? providedExclusive.waiting : 0,
+      running: providedExclusive && providedExclusive.running > 0 ? providedExclusive.running : 0,
       failed: 0,
-      detail: "No exclusive batch history",
-      updatedAt: overview.generatedAt,
+      detail: providedExclusive && providedExclusive.running > 0 ? providedExclusive.detail : "No active exclusive batch",
+      updatedAt: providedExclusive?.updatedAt ?? overview.generatedAt,
     },
     {
       id: "production",
       label: "Production / Daily100",
       href: "/production",
-      status: overview.activeProductionJobs.length > 0
+      status: overview.activeProductionJobs.length > 0 || (providedProduction?.running ?? 0) > 0
         ? "running"
         : overview.health.productionWorkers.count > 0
           ? "idle"
@@ -284,8 +299,8 @@ function normalizeWorkload(overview: Overview): Workload {
       total: productionTotal,
       completed: productionCompleted,
       waiting: productionWaiting,
-      running: overview.activeProductionJobs.length,
-      failed: overview.activeProductionJobs.filter((job) => job.status === "failed").length,
+      running: Math.max(overview.activeProductionJobs.length, providedProduction?.running ?? 0),
+      failed: 0,
       detail: `${overview.health.productionWorkers.count} production workers active`,
       updatedAt: overview.activeProductionJobs[0]?.updatedAt ?? overview.generatedAt,
     },
@@ -316,10 +331,12 @@ function normalizeWorkload(overview: Overview): Workload {
 function HealthCard({
   label,
   status,
+  statusLabel,
   detail,
 }: {
   label: string;
   status: HealthStatus;
+  statusLabel?: string;
   detail: string;
 }) {
   const t = useT();
@@ -328,8 +345,8 @@ function HealthCard({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-xs text-muted-foreground">{t(label)}</div>
-          <div className="mt-1 text-sm font-semibold capitalize">{t(status)}</div>
-          <div className="mt-1 truncate text-xs text-muted-foreground">{t(detail)}</div>
+          <div className="mt-1 text-sm font-semibold capitalize">{t(statusLabel ?? status)}</div>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{translatedDetail(detail, t)}</div>
         </div>
         <div className={cn("rounded-full border p-1.5", healthTone(status))}>
           {status === "online" ? (
@@ -373,6 +390,7 @@ function MetricCard({
 
 function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
   const t = useT();
+  const hasActiveWork = lane.total > 0 || lane.running > 0 || lane.waiting > 0;
   return (
     <article className="rounded-lg border border-border bg-background p-4">
       <div className="flex items-start justify-between gap-3">
@@ -381,18 +399,20 @@ function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{laneDetail(lane, t)}</p>
         </div>
         <span className={cn("rounded-md border px-2 py-1 text-[11px] font-semibold", workloadStatusTone(lane.status))}>
-          {t(lane.status)}
+          {t(workloadStatusLabel(lane.status))}
         </span>
       </div>
 
       <div className="mt-4">
         <div className="flex items-end justify-between gap-3">
-          <div className="text-2xl font-semibold">{lane.progress}%</div>
+          <div className="text-2xl font-semibold">{hasActiveWork ? `${lane.progress}%` : t("Idle")}</div>
           <div className="text-xs text-muted-foreground">
-            {t("{completed}/{total} complete", {
-              completed: lane.completed,
-              total: lane.total,
-            })}
+            {hasActiveWork
+              ? t("{completed}/{total} complete", {
+                  completed: lane.completed,
+                  total: lane.total,
+                })
+              : t("No active run")}
           </div>
         </div>
         <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
@@ -432,42 +452,72 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
   const t = useT();
   const workload = normalizeWorkload(overview);
   const overall = workload.overall;
+  const system = overview.health.system;
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h2 className="text-base font-semibold">{t("Workload Overview")}</h2>
+          <h2 className="text-base font-semibold">{t("Active workload")}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {t("Unified queue status for Remix, Exclusive client batches, and Daily100 production.")}
+            {t("Current queue status for Remix, Exclusive client batches, and Daily100 production.")}
           </p>
         </div>
-        <div className={cn("inline-flex w-fit items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold", healthTone(overall.vpsStatus))}>
-          <Server className="h-4 w-4" />
-          {t("VPS {status} · {workers} workers", {
-            status: t(overall.vpsStatus),
-            workers: overall.workerCount,
-          })}
+        <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
+          <div className="rounded-lg border border-border bg-background px-3 py-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+              <Server className="h-4 w-4 text-blue-400" />
+              {t("vCPU load")}
+            </div>
+            <div className="mt-1 text-sm font-semibold">
+              {system
+                ? t("{percent}% · {load}/{vcpu} load", {
+                    percent: system.cpuLoadPercent,
+                    load: system.loadAverage1m.toFixed(2),
+                    vcpu: system.vcpu,
+                  })
+                : t("VPS resource metrics unavailable")}
+            </div>
+          </div>
+          <div className="rounded-lg border border-border bg-background px-3 py-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
+              <Activity className="h-4 w-4 text-blue-400" />
+              {t("RAM used")}
+            </div>
+            <div className="mt-1 text-sm font-semibold">
+              {system
+                ? t("{percent}% · {used}/{total}", {
+                    percent: system.ramUsedPercent,
+                    used: formatBytes(system.ramUsedBytes),
+                    total: formatBytes(system.ramTotalBytes),
+                  })
+                : t("VPS resource metrics unavailable")}
+            </div>
+          </div>
         </div>
       </div>
 
       <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <MetricCard
-          label="Total progress"
-          value={`${overall.progress}%`}
-          detail={t("{completed}/{total} complete", {
-            completed: overall.completed,
-            total: overall.total,
-          })}
+          label="Active progress"
+          value={overall.total > 0 ? `${overall.progress}%` : t("Idle")}
+          detail={
+            overall.total > 0
+              ? t("{completed}/{total} complete", {
+                  completed: overall.completed,
+                  total: overall.total,
+                })
+              : t("No active workload")
+          }
           icon={Activity}
         />
         <MetricCard
-          label="Total completed"
+          label="Finished in active runs"
           value={String(overall.completed)}
-          detail="Finished across all pipelines"
+          detail="Only counts currently active batches"
           icon={CheckCircle2}
         />
         <MetricCard
-          label="Total waiting"
+          label="Waiting in queue"
           value={String(overall.waiting)}
           detail="Queued or not produced yet"
           icon={CircleDashed}
@@ -479,9 +529,9 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
           icon={RefreshCw}
         />
         <MetricCard
-          label="Needs review"
+          label="Blocked now"
           value={String(overall.failed)}
-          detail="Failed or blocked work"
+          detail={overall.failed > 0 ? "Failed or blocked active work" : "No blocked active work"}
           icon={AlertTriangle}
         />
       </div>
@@ -512,6 +562,7 @@ function BarRow({
   detail?: string;
   tone?: "blue" | "green" | "amber" | "red";
 }) {
+  const t = useT();
   const color =
     tone === "green"
       ? "bg-green-500"
@@ -523,7 +574,7 @@ function BarRow({
   return (
     <div className="grid gap-1.5">
       <div className="flex items-center justify-between gap-3 text-xs">
-        <span className="min-w-0 truncate font-medium">{label}</span>
+        <span className="min-w-0 truncate font-medium">{t(label)}</span>
         <span className="shrink-0 text-muted-foreground">{detail ?? value}</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-muted">
@@ -661,6 +712,7 @@ export function CommandCenterDashboard() {
               <HealthCard
                 label="Provider keys"
                 status={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "review"}
+                statusLabel={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "Partial"}
                 detail={t("{configured}/{total} configured", {
                   configured: overview.health.providerKeys.configured,
                   total: overview.health.providerKeys.total,
