@@ -100,6 +100,9 @@ type BatchResult = {
   variantId: string;
   status: "done" | "cached" | "failed";
   gate?: string;
+  repairCandidate?: string;
+  repairScore?: number;
+  repairChain?: string;
   error?: string;
 };
 
@@ -618,7 +621,7 @@ function run(
   });
 }
 
-async function renderMutedWithRetry(
+export async function renderMutedWithRetry(
   mutedPropsPath: string,
   outputPath: string,
   concurrency: number,
@@ -702,7 +705,7 @@ function resolveAudioMixSources(
   return { narrationPaths, musicPath, sfxPaths };
 }
 
-async function buildAudioWav(
+export async function buildAudioWav(
   props: CliRenderProps,
   generatedDir: string,
   wavPath: string,
@@ -737,7 +740,7 @@ type CompositionBrollRow = {
 /** Writes <final>.composition.json — the per-video composition audit that the
  * performance data loop joins against (videoId <-> what the video was made
  * of: broll kinds/timing, first brand appearance, AI/official/meme counts). */
-async function writeCompositionAudit(
+export async function writeCompositionAudit(
   finalPath: string,
   props: CliRenderProps,
   companyId: string,
@@ -833,7 +836,7 @@ async function deliverOutputs(
   await copyFile(cover, path.join(deliverDir, `${scopedId}-cover.png`)).catch(() => {});
 }
 
-async function muxFinalVideo(
+export async function muxFinalVideo(
   mutedVideoPath: string,
   wavPath: string,
   finalPath: string,
@@ -912,7 +915,7 @@ function usage(): string {
     "  node --conditions=react-server --import tsx scripts/cli-render-batch.ts \\",
     "  --xlsx=/path/to/scripts.xlsx [--company=dapital] [--start=1] [--limit=10] \\",
     `  [--base-url=${DEFAULT_BASE_URL}] [--script-mode=soft_ad_short] \\`,
-    "  [--cover=/path/to/cover.png] [--concurrency=3] [--execute]",
+    "  [--cover=/path/to/cover.png] [--concurrency=3] [--auto-repair-gate --repair-rounds=2] [--execute]",
     "",
     "Dry-run by default; pass --execute to generate, render, and mux.",
   ].join("\n");
@@ -929,6 +932,8 @@ type CliArgs = {
   concurrency: number;
   execute: boolean;
   gate: boolean;
+  autoRepairGate: boolean;
+  repairRounds: number;
   deliverDir: string | undefined;
   fanout: number;
 };
@@ -967,6 +972,8 @@ function parseArgs(): CliArgs {
     // Post-render Twelve Labs gate (enforce vetoes retry the item once via
     // the normal failure path); disable with --no-gate for smoke runs.
     gate: !hasFlag("no-gate"),
+    autoRepairGate: hasFlag("auto-repair-gate"),
+    repairRounds: Math.max(1, Math.min(2, Number.parseInt(argValue("repair-rounds") ?? "2", 10) || 2)),
     deliverDir: argValue("deliver-dir") ? path.resolve(argValue("deliver-dir")!) : undefined,
     // Master x variant fan-out: each extra copy renders under variantId-fN.
     // Different variantIds change the TTS audio filenames, which reseed the
@@ -978,6 +985,51 @@ function parseArgs(): CliArgs {
 
 function isCachedRender(finalPath: string): boolean {
   return existsSync(finalPath) && statSync(finalPath).size > MIN_FINAL_RENDER_BYTES;
+}
+
+type RepairChainSummary = {
+  finalPublishCandidate?: string;
+  finalDecision?: string;
+  finalScore?: number;
+  finalStopReason?: string;
+};
+
+async function runDapitalAutoRepair(params: {
+  variantId: string;
+  baseUrl: string;
+  concurrency: number;
+  repairRounds: number;
+}): Promise<{ candidate?: string; score?: number; chainPath?: string; decision?: string; stopReason?: string }> {
+  const result = await run(
+    process.execPath,
+    [
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      "scripts/repair-dapital-render.ts",
+      `--variant=${params.variantId}`,
+      `--max-rounds=${params.repairRounds}`,
+      `--base-url=${params.baseUrl}`,
+      `--concurrency=${params.concurrency}`,
+      "--execute",
+    ],
+    { cwd: WEB_ROOT },
+  );
+  if (result.code !== 0) {
+    throw new Error(`repair chain failed: ${(result.stderr || result.stdout).slice(-400)}`);
+  }
+  const chainPath = result.stdout.match(/repair chain:\s*(.+)/)?.[1]?.trim();
+  if (!chainPath) {
+    throw new Error(`repair chain did not report a summary path: ${result.stdout.slice(-400)}`);
+  }
+  const summary = JSON.parse(await readFile(chainPath, "utf8")) as RepairChainSummary;
+  return {
+    candidate: summary.finalPublishCandidate,
+    score: summary.finalScore,
+    chainPath,
+    decision: summary.finalDecision,
+    stopReason: summary.finalStopReason,
+  };
 }
 
 async function main(): Promise<number> {
@@ -1047,6 +1099,12 @@ async function main(): Promise<number> {
     const variantId = item.variantId;
     const scopedId = getCompanyScopedVariantId(args.company, variantId);
     const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
+    let publishVariantId = variantId;
+    let publishScopedId = scopedId;
+    let publishPath = finalPath;
+    let repairCandidate: string | undefined;
+    let repairScore: number | undefined;
+    let repairChain: string | undefined;
     if (isCachedRender(finalPath)) {
       console.log(`[${item.number}] ${variantId}: already rendered, skip`);
       await deliverOutputs(args.deliverDir, finalPath, scopedId);
@@ -1119,6 +1177,7 @@ async function main(): Promise<number> {
         console.warn(`[${item.number}] composition audit failed: ${error instanceof Error ? error.message : error}`);
       });
       let gateDecision: string | undefined;
+      let gateReport: { decision?: string; status?: string; publishScore?: number } | undefined;
       if (args.gate) {
         // Judge a neutral-background variant instead of the delivered file:
         // Pegasus repeatedly misattributed gameplay background action to the
@@ -1152,6 +1211,7 @@ async function main(): Promise<number> {
             videoPath: gateVideoPath,
             inputProps: props as never,
           });
+          gateReport = report as { decision?: string; status?: string; publishScore?: number };
           if (gateVideoPath !== finalPath) {
             // The gate names its sidecar by replacing `.mp4` with
             // `.twelvelabs-qa.json` (twelveLabsFinalGate.ts). The QA variant is
@@ -1160,7 +1220,7 @@ async function main(): Promise<number> {
             const finalReport = finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
             await copyFile(qaReport, finalReport).catch(() => {});
           }
-          gateDecision = (report as { decision?: string; status?: string }).decision ?? (report as { status?: string }).status;
+          gateDecision = gateReport.decision ?? gateReport.status;
           const verdict = evaluateTwelveLabsGate(report);
           for (const note of verdict.notes.slice(0, 2)) {
             console.log(`[${item.number}] ${note}`);
@@ -1188,10 +1248,46 @@ async function main(): Promise<number> {
           }
         }
       }
+      if (
+        args.autoRepairGate &&
+        args.company === "dapital" &&
+        args.gate &&
+        (gateReport?.decision === "repair" || gateReport?.decision === "fail")
+      ) {
+        console.log(`[${item.number}] auto repair gate ${variantId}: decision=${gateReport.decision} score=${gateReport.publishScore ?? "n/a"}`);
+        const repair = await runDapitalAutoRepair({
+          variantId,
+          baseUrl: args.baseUrl,
+          concurrency: args.concurrency,
+          repairRounds: args.repairRounds,
+        });
+        repairCandidate = repair.candidate;
+        repairScore = repair.score;
+        repairChain = repair.chainPath;
+        if (repairCandidate) {
+          publishVariantId = repairCandidate;
+          publishScopedId = getCompanyScopedVariantId(args.company, publishVariantId);
+          publishPath = generatedPaths.getGeneratedRenderPath(args.company, publishVariantId);
+          gateDecision = repair.decision ?? gateDecision;
+          console.log(
+            `[${item.number}] auto repair accepted ${publishVariantId}: decision=${repair.decision ?? "n/a"} score=${repair.score ?? "n/a"}`,
+          );
+        } else {
+          console.warn(`[${item.number}] auto repair produced no publish candidate; stop=${repair.stopReason ?? "unknown"}`);
+        }
+      }
       await unlink(wavPath).catch(() => {});
-      await deliverOutputs(args.deliverDir, finalPath, scopedId);
-      console.log(`[${item.number}] done ${finalPath} (${statSync(finalPath).size} bytes)`);
-      results.push({ number: item.number, variantId, status: "done", gate: gateDecision });
+      await deliverOutputs(args.deliverDir, publishPath, publishScopedId);
+      console.log(`[${item.number}] done ${publishPath} (${statSync(publishPath).size} bytes)`);
+      results.push({
+        number: item.number,
+        variantId: publishVariantId,
+        status: "done",
+        gate: gateDecision,
+        repairCandidate,
+        repairScore,
+        repairChain,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/vetoed/.test(message) && !item.vetoRetried) {
