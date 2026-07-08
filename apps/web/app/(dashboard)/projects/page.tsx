@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Library } from "lucide-react";
+import { TranslatedText } from "@/components/i18n/translated-text";
 import { ProjectCard } from "@/components/library/project-card";
 import { RenderList } from "@/components/library/render-list";
 import type { LibraryRender } from "@/components/library/render-card";
@@ -174,9 +175,9 @@ export default async function ProjectsPage() {
             <Library className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold">Library</h1>
+            <h1 className="text-xl font-semibold"><TranslatedText value="Library" /></h1>
             <p className="text-xs text-muted-foreground">
-              Local MP4 renders, exports, and review status from completed workflows.
+              <TranslatedText value="Local MP4 renders, exports, and review status from completed workflows." />
             </p>
           </div>
         </div>
@@ -185,9 +186,9 @@ export default async function ProjectsPage() {
 
         <section className="grid min-w-0 gap-3">
           <div>
-            <h2 className="text-sm font-semibold">Projects</h2>
+            <h2 className="text-sm font-semibold"><TranslatedText value="Projects" /></h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Saved project records and generated variants appear here.
+              <TranslatedText value="Saved project records and generated variants appear here." />
             </p>
           </div>
           {projects.map((project) => (
@@ -195,7 +196,7 @@ export default async function ProjectsPage() {
           ))}
           {projects.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-card p-6 text-center text-sm text-muted-foreground">
-              No saved project records yet.
+              <TranslatedText value="No saved project records yet." />
             </div>
           )}
         </section>

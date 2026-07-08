@@ -16,7 +16,7 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
-import { useT, type Translator } from "@/lib/i18n";
+import { useLanguage, useT, type Translator } from "@/lib/i18n";
 
 type ExclusiveClientId = string;
 
@@ -81,10 +81,10 @@ function formatDuration(durationSec: number | null) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-function formatWhen(iso: string) {
+function formatWhen(iso: string, locale?: string) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 function gateBadge(gate: string | null) {
@@ -177,6 +177,8 @@ function genericCopy(clientId: string) {
 
 export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: ExclusiveClientId }) {
   const t = useT();
+  const { lang } = useLanguage();
+  const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   const copy = clientCopy[clientId] ?? genericCopy(clientId);
   const [defaults, setDefaults] = useState<DapitalBatchParams | null>(null);
   const [form, setForm] = useState<DapitalBatchParams | null>(null);
@@ -560,7 +562,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                   {run.params.start}-{run.params.start + run.params.limit - 1}
                 </span>
                 <span className="mt-1 block text-xs text-muted-foreground">
-                  {outputSummary(run, t)} · {formatWhen(run.createdAt)}
+                  {outputSummary(run, t)} · {formatWhen(run.createdAt, dateLocale)}
                 </span>
                 <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
                   <span
@@ -630,7 +632,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             {reports.slice(0, 5).map((report) => (
               <span key={report.file} className="rounded-md border border-border px-2 py-0.5">
                 {t("{time} · {done} ok{failed}", {
-                  time: formatWhen(report.modifiedAt),
+                  time: formatWhen(report.modifiedAt, dateLocale),
                   done: report.done,
                   failed: report.failed > 0 ? t(" / {n} failed", { n: report.failed }) : "",
                 })}
@@ -673,12 +675,12 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                           {render.number !== null ? `#${render.number} ` : ""}{render.label}
                         </span>
                         <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wide ${badge.className}`}>
-                          {badge.text}
+                          {t(badge.text)}
                         </span>
                       </div>
                       <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span>
-                          {[formatDuration(render.durationSec), formatSize(render.sizeBytes), formatWhen(render.modifiedAt)]
+                          {[formatDuration(render.durationSec), formatSize(render.sizeBytes), formatWhen(render.modifiedAt, dateLocale)]
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
@@ -750,7 +752,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
                 <div className="text-xs uppercase text-muted-foreground">{t("Started")}</div>
-                <div className="mt-1 text-sm font-semibold">{formatWhen(activeRun.createdAt)}</div>
+                <div className="mt-1 text-sm font-semibold">{formatWhen(activeRun.createdAt, dateLocale)}</div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
                 <div className="text-xs uppercase text-muted-foreground">{t("Gate")}</div>

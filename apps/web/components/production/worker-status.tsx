@@ -1,5 +1,8 @@
+"use client";
+
 import { CheckCircle2, CircleDashed } from "lucide-react";
 import type { ProductionJobClient } from "@/components/production/production-controls";
+import { useT } from "@/lib/i18n";
 
 export type VideoWorkerStatus = "checking" | "online" | "offline";
 export type ProductionWorkerStatus = {
@@ -101,10 +104,25 @@ export function WorkerStatus({
   videoWorkerStatus?: VideoWorkerStatus;
   productionWorkerStatus?: ProductionWorkerStatus;
 }) {
-  const workers = buildWorkerRows(job ?? null, videoWorkerStatus, productionWorkerStatus);
+  const t = useT();
+  const normalizedProductionWorkerStatus = productionWorkerStatus ?? { count: 0, runtime: "unknown" as const };
+  const workers = buildWorkerRows(job ?? null, videoWorkerStatus, normalizedProductionWorkerStatus);
+  const statusLabel = (status: string) => {
+    const activeMatch = status.match(/^(\d+) active$/);
+    if (activeMatch) return t("{n} active", { n: activeMatch[1] ?? "0" });
+    return t(status);
+  };
+  const detailLabel = (worker: WorkerRow) => {
+    if (worker.name === "Production workers" && normalizedProductionWorkerStatus.count > 0 && normalizedProductionWorkerStatus.runtime !== "json-fallback") {
+      return t("{n} worker process processing Daily100 queue stages.", {
+        n: normalizedProductionWorkerStatus.count,
+      });
+    }
+    return t(worker.detail);
+  };
   return (
     <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold">Daily100 and service workers</h2>
+      <h2 className="text-base font-semibold">{t("Daily100 and service workers")}</h2>
       <div className="mt-4 grid gap-3">
         {workers.map((worker) => {
           const online =
@@ -123,12 +141,12 @@ export function WorkerStatus({
               )}
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold">{worker.name}</h3>
+                  <h3 className="text-sm font-semibold">{t(worker.name)}</h3>
                   <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                    {worker.status}
+                    {statusLabel(worker.status)}
                   </span>
                 </div>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">{worker.detail}</p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">{detailLabel(worker)}</p>
               </div>
             </div>
           );

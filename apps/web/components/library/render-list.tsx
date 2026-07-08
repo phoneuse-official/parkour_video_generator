@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { LibraryFilters } from "@/components/library/library-filters";
 import { type LibraryRender, RenderCard } from "@/components/library/render-card";
+import { useT } from "@/lib/i18n";
 
 const BEST_RENDER_IDS_KEY = "parkourforge.library.bestRenderIds";
 
@@ -22,6 +23,7 @@ function writeBestIds(ids: Set<string>) {
 }
 
 export function RenderList({ renders }: { renders: LibraryRender[] }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [engine, setEngine] = useState<"all" | LibraryRender["engine"]>("all");
   const [bestOnly, setBestOnly] = useState(false);
@@ -79,9 +81,9 @@ export function RenderList({ renders }: { renders: LibraryRender[] }) {
       />
 
       <div>
-        <h2 className="text-sm font-semibold">Renders</h2>
+        <h2 className="text-sm font-semibold">{t("Renders")}</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Finished MP4 files found on disk from Remotion and the Remix video worker.
+          {t("Finished MP4 files found on disk from Remotion and the Remix video worker.")}
         </p>
       </div>
       {filteredRenders.map((render) => (
@@ -94,12 +96,12 @@ export function RenderList({ renders }: { renders: LibraryRender[] }) {
       ))}
       {renders.length === 0 && (
         <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          No renders yet. Create a Studio MP4 or finish a Remix worker job.
+          {t("No renders yet. Create a Studio MP4 or finish a Remix worker job.")}
         </div>
       )}
       {renders.length > 0 && filteredRenders.length === 0 && (
         <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          No disk renders match the current filters.
+          {t("No disk renders match the current filters.")}
         </div>
       )}
     </div>
