@@ -219,6 +219,47 @@ function isTestRuntime(): boolean {
     process.env.NODE_TEST_CONTEXT === "child-v8";
 }
 
+const DAPITAL_EXACT_EVIDENCE_RE =
+  /\b(?:sol|doge|btc|eth|ipo|fed|fomc|cpi|nasdaq|nyse|pre[-\s]?market|after[-\s]?hours|timestamp|stamped|entry|exit|long|short|position|trade card|receipt|pnl|p&l|bell|confetti|headline|earnings|listing)\b/i;
+const DAPITAL_TICKER_MOVE_RE =
+  /\b[A-Z]{2,5}\b.{0,36}\b(?:up|down|popped|dropped|ripped|dumped|ran|moved|printed|hit|went|spiked|fell)\b.{0,24}(?:[+-]?\d+(?:\.\d+)?%|\d+\s*x)\b/i;
+const DAPITAL_NUMERIC_MARKET_RE =
+  /(?:[+-]?\d+(?:\.\d+)?%|\b\d+\s*x\b|\b\d+\s*h\b|\b\d+\s*(?:hours?|hrs?)\b)/i;
+
+export function dapitalNeedsReadableEvidencePanel(text: string): boolean {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return false;
+  return (
+    DAPITAL_TICKER_MOVE_RE.test(normalized) ||
+    (DAPITAL_EXACT_EVIDENCE_RE.test(normalized) && DAPITAL_NUMERIC_MARKET_RE.test(normalized)) ||
+    /\b(?:opening bell|ipo bell|confetti|fed|fomc|trade receipt|timestamped|stamped|verified trader|entry\/exit|entry and exit)\b/i.test(normalized)
+  );
+}
+
+function evidenceTokensForPrompt(text: string): string {
+  const matches = text.match(/\b[A-Z]{2,5}\b|[+-]?\d+(?:\.\d+)?%|\b\d+\s*x\b|\b\d+\s*h\b|\b\d+\s*(?:hours?|hrs?)\b|\b(?:Fed|FOMC|IPO|SOL|DOGE|BTC|ETH|entry|exit|long|short|timestamp|stamped|bell|confetti)\b/gi) ?? [];
+  return Array.from(new Set(matches.map((item) => item.trim()).filter(Boolean))).slice(0, 10).join(", ");
+}
+
+function dapitalAiLabel(kind: "concept" | "evidence" | "hybrid", label: string): string {
+  const prefix =
+    kind === "evidence" ? "AI generated evidence" :
+    kind === "hybrid" ? "AI generated evidence scene" :
+    "AI generated concept";
+  return `${prefix}: ${label}`;
+}
+
+function dapitalCleanBrollText(value: string): string {
+  return value
+    .replace(/\bAI storyboard:\s*/gi, "AI generated: ")
+    .replace(/\bstoryboard:\s*/gi, "")
+    .replace(/\bai-storyboard\b/gi, "ai-generated")
+    .replace(/\bstoryboard\b/gi, "visual")
+    .replace(/\s+\|\s+/g, " | ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function localBeatFramesForSegment(segment: FrameSegment, beats: BeatTimelineBeat[], beat: BeatTimelineBeat): {
   startFrame: number;
   durationFrames: number;
@@ -279,8 +320,30 @@ function dynamicDapitalPrompt(params: {
   segment: FrameSegment;
   scriptContext: string;
   slot: DapitalLibrarySlot;
+  forceEvidence?: boolean;
 }): string {
   const text = params.segment.text.replace(/\s+/g, " ").trim();
+  const evidenceMode = params.forceEvidence || dapitalNeedsReadableEvidencePanel(text);
+  if (evidenceMode) {
+    const tokens = evidenceTokensForPrompt(text);
+    return [
+      "Create a realistic 16:9 B-roll image for this TikTok script moment.",
+      "This must be a readable evidence-style visual, not a generic trading desk.",
+      "",
+      "Script line:",
+      `"${text}"`,
+      "",
+      "Required readable labels from the narration:",
+      tokens || text.slice(0, 120),
+      "",
+      "Surrounding lines:",
+      params.scriptContext,
+      "",
+      "Visual direction:",
+      "Make the main subject match the line literally. If the line names market moves, show a clean trading brief with large readable ticker rows, percent moves, timestamp/entry/exit rows, and one subtle chart panel. If it describes an IPO bell, confetti, Fed moment, receipt, or timestamp, show that scene plus a crisp evidence overlay. Use high-contrast readable text, vertical-video safe crop, and no tiny blurred UI.",
+      "Do not invent unrelated tickers, logos, or guaranteed-profit claims. Do not use placeholder words like storyboard, draft, mockup, sample, lorem, or AI.",
+    ].join("\n");
+  }
   return [
     "Create a realistic 16:9 B-roll image for this TikTok script moment.",
     "",
@@ -296,7 +359,7 @@ function dynamicDapitalPrompt(params: {
     // or a stock chart instead of the scene the line actually paints. Lead
     // with the literal scene; only show charts/UI when the line is about them.
     "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a phone showing 'no results' in a broker app, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
-    "If it needs UI/screen text, keep it relevant and readable. No fake guaranteed-profit claims, no unrelated brand logos.",
+    "If it needs UI/screen text, keep it relevant and readable. No fake guaranteed-profit claims, no unrelated brand logos. Do not use placeholder words like storyboard, draft, mockup, sample, lorem, or AI.",
   ].join("\n");
 }
 
@@ -390,7 +453,7 @@ function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
     "Animate this scene with subtle, realistic cinematic motion: gentle camera push-in or drift,",
     "screen elements and charts moving naturally, ambient life (blinking UI, flowing tickers, people shifting).",
     "Keep every readable element stable and legible. No scene change, no new text.",
-    `Scene context: ${spec.title}`,
+    `Scene context: ${dapitalCleanBrollText(spec.title)}`,
   ].join(" ");
 }
 
@@ -457,7 +520,7 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
     return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
   } catch (error) {
     console.warn(
-      "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
+      "[dapitalBeatBroll] Dynamic AI B-roll generation failed:",
       error instanceof Error ? error.message : String(error),
     );
     if (isDynamicAiBrollTimeout(error)) {
@@ -511,8 +574,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
             url: DAPITAL_STORYBOARD_ASSETS.aiDeadLastInfoChain,
             source: "generated",
             mediaType: "image",
-            title: "AI storyboard: dead last in the info chain",
-            query: "ai-storyboard | dead last info chain",
+            title: dapitalAiLabel("concept", "dead last in the info chain"),
+            query: "ai-generated | dead last info chain",
             anchor: /\bdead|last|chain/i,
             durationFrames: 96,
           },
@@ -523,8 +586,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
               url: DAPITAL_STORYBOARD_ASSETS.aiStewieKoreanStruggle,
               source: "generated",
               mediaType: "image",
-              title: "AI storyboard: Stewie struggle speaking Korean",
-              query: "ai-storyboard | Stewie struggle speaking Korean",
+              title: dapitalAiLabel("concept", "Stewie struggle speaking Korean"),
+              query: "ai-generated | Stewie struggle speaking Korean",
               anchor: /\bkorean|over/i,
               durationFrames: 96,
             },
@@ -535,8 +598,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
             url: DAPITAL_STORYBOARD_ASSETS.marketMeme,
             source: "manual",
             mediaType: "video",
-            title: "storyboard: market already moved",
-            query: "storyboard | already 5x | real market meme",
+            title: "market already moved meme",
+            query: "approved visual | already 5x | real market meme",
             anchor: /\b5x/i,
             durationFrames: 104,
           },
@@ -544,8 +607,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
             url: DAPITAL_STORYBOARD_ASSETS.stewieReaction,
             source: "manual",
             mediaType: "video",
-            title: "storyboard: cooked reaction",
-            query: "storyboard | cooked panic reaction",
+            title: "cooked panic reaction",
+            query: "approved visual | cooked panic reaction",
             anchor: /\bcooked/i,
             durationFrames: 58,
           },
@@ -560,8 +623,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                     url: DAPITAL_STORYBOARD_ASSETS.aiRealTimelineTooLate,
                     source: "generated",
                     mediaType: "image",
-                    title: "AI storyboard: realistic timeline gets the move too late",
-                    query: "ai-storyboard | realistic timeline too late",
+                    title: dapitalAiLabel("concept", "realistic timeline gets the move too late"),
+                    query: "ai-generated | realistic timeline too late",
                     anchor: /\btimeline|hits/i,
                     durationFrames: 86,
                   },
@@ -572,8 +635,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                       url: DAPITAL_STORYBOARD_ASSETS.aiCleanTheSheets,
                       source: "generated",
                       mediaType: "image",
-                      title: "AI storyboard: market already had its fun",
-                      query: "ai-storyboard | market already had its fun clean sheets",
+                      title: dapitalAiLabel("concept", "market already had its fun"),
+                      query: "ai-generated | market already had its fun clean sheets",
                       anchor: /\blag|hours|market/i,
                       durationFrames: 104,
                     },
@@ -584,8 +647,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                           url: DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
                           source: "manual",
                           mediaType: "video",
-                          title: "storyboard: official Dapital app ad",
-                          query: "storyboard | official Dapital ad | product reveal",
+                          title: "official Dapital app ad",
+                          query: "official Dapital ad | product reveal",
                           anchor: /\bdapital|pulls/i,
                           durationFrames: 118,
                         },
@@ -593,8 +656,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                           url: DAPITAL_STORYBOARD_ASSETS.productStaticAccount,
                           source: "manual",
                           mediaType: "video",
-                          title: "storyboard: clear Dapital account UI",
-                          query: "storyboard | official Dapital app UI | account holdings",
+                          title: "clear Dapital account UI",
+                          query: "official Dapital app UI | account holdings",
                           anchor: /\branked|printing|feed/i,
                           durationFrames: 118,
                         },
@@ -605,8 +668,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                             url: DAPITAL_STORYBOARD_ASSETS.productMain,
                             source: "manual",
                             mediaType: "video",
-                            title: "storyboard: from last to first product payoff",
-                            query: "storyboard | Dapital main app UI | last to first payoff",
+                            title: "from last to first product payoff",
+                            query: "Dapital main app UI | last to first payoff",
                             anchor: /\blast|first|bet/i,
                             durationFrames: 74,
                           },
@@ -617,8 +680,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                               url: DAPITAL_STORYBOARD_ASSETS.aiReadableRiskControls,
                               source: "generated",
                               mediaType: "image",
-                              title: "AI storyboard: readable risk controls",
-                              query: "ai-storyboard | readable risk controls stop loss",
+                              title: dapitalAiLabel("evidence", "readable risk controls"),
+                              query: "ai-generated | readable risk controls stop loss",
                               anchor: /\bstops|leverage|guaranteed/i,
                               durationFrames: 82,
                             },
@@ -626,8 +689,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                               url: DAPITAL_STORYBOARD_ASSETS.aiRealRiskControls,
                               source: "generated",
                               mediaType: "image",
-                              title: "AI storyboard: avoid exit liquidity",
-                              query: "ai-storyboard | realistic avoid exit liquidity",
+                              title: dapitalAiLabel("concept", "avoid exit liquidity"),
+                              query: "ai-generated | realistic avoid exit liquidity",
                               anchor: /\bexit|liquidity/i,
                               durationFrames: 68,
                             },
@@ -638,8 +701,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
                                 url: DAPITAL_STORYBOARD_ASSETS.brandLoop,
                                 source: "manual",
                                 mediaType: "video",
-                                title: "storyboard: Dapital CTA",
-                                query: "storyboard | Dapital brand CTA",
+                                title: "official Dapital CTA",
+                                query: "official Dapital brand CTA",
                                 anchor: /\bcomment|trade|hop/i,
                                 durationFrames: 64,
                               },
@@ -658,8 +721,8 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
       sourceDurationSec: undefined,
       source: spec.source,
       mediaType: spec.mediaType,
-      query: spec.query,
-      title: spec.title,
+      query: dapitalCleanBrollText(spec.query),
+      title: dapitalCleanBrollText(spec.title),
       attributionSource: spec.source === "generated" ? "cached_ai_broll" : "dapital_storyboard",
     });
   }
@@ -668,6 +731,23 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
 
 function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: string): AiStoryboardSpec[] {
   const text = segment.text.toLowerCase();
+  if (dapitalNeedsReadableEvidencePanel(segment.text)) {
+    const hybridScene = /\b(?:bell|confetti|courtroom|security cam|cctv|poker|dealer|thanksgiving|gym|package|doorstep|headline|newspaper)\b/i
+      .test(segment.text);
+    return [{
+      title: dapitalAiLabel(hybridScene ? "hybrid" : "evidence", hybridScene ? "script claim with readable proof overlay" : "readable market claim panel"),
+      query: `ai-generated | readable evidence | ${segment.text.slice(0, 90)}`,
+      anchor: /\b[a-z0-9]+\b/i,
+      durationFrames: 108,
+      prompt: dynamicDapitalPrompt({
+        segment,
+        scriptContext,
+        slot: "proof_source",
+        forceEvidence: true,
+      }),
+      dynamic: true,
+    }];
+  }
   if (/\bdead last|info chain|blows up\b/.test(text)) {
     return [];
   }
@@ -676,8 +756,8 @@ function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: strin
   }
   if (/\bkorean|chinese|vietnamese|telegrams|translated\b/.test(text)) {
       return [{
-      title: "AI storyboard: realistic private chats cook first",
-      query: "ai-storyboard | realistic private chat signal desk",
+      title: dapitalAiLabel("concept", "realistic private chats cook first"),
+      query: "ai-generated | realistic private chat signal desk",
       anchor: /\bkorean/i,
       durationFrames: 104,
       assetUrl: DAPITAL_STORYBOARD_ASSETS.aiRealPrivateSignalDesk,
@@ -690,8 +770,8 @@ function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: strin
   }
   if (/\bdon't speak korean|over for me\b/.test(text)) {
     return [{
-      title: "AI storyboard: stuck behind the language wall",
-      query: "ai-storyboard | Stewie struggle speaking Korean",
+      title: dapitalAiLabel("concept", "stuck behind the language wall"),
+      query: "ai-generated | Stewie struggle speaking Korean",
       anchor: /\bkorean|over/i,
       durationFrames: 96,
       assetUrl: DAPITAL_STORYBOARD_ASSETS.aiStewieKoreanStruggle,
@@ -710,8 +790,8 @@ function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: strin
     !/\balready 5x|5x'd|why am i this cooked\b/.test(text)
   ) {
     return [{
-      title: "AI storyboard: fresh realistic Dapital claim visual",
-      query: `ai-storyboard | fresh realistic | ${segment.text.slice(0, 90)}`,
+      title: dapitalAiLabel("concept", "script-specific Dapital claim visual"),
+      query: `ai-generated | fresh realistic | ${segment.text.slice(0, 90)}`,
       anchor: /\b[a-z0-9]+\b/i,
       durationFrames: 96,
       prompt: dynamicDapitalPrompt({
@@ -741,7 +821,7 @@ async function resolveAiStoryboardBrollsForSegment(params: {
       ? await generateDynamicDapitalAiBrollGuarded(
           spec,
           params.seed,
-          `segment ${params.segment.id} ${spec.title}`,
+          `segment ${params.segment.id} ${dapitalCleanBrollText(spec.title)}`,
         )
       : spec.assetUrl
         ? { url: spec.assetUrl, mediaType: "image" as const, sourceDurationSec: undefined }
@@ -756,9 +836,9 @@ async function resolveAiStoryboardBrollsForSegment(params: {
       sourceDurationSec: dynamicResult.sourceDurationSec,
       source: "generated",
       mediaType: dynamicResult.mediaType,
-      query: spec.query,
-      title: spec.title,
-      attributionSource: "cached_ai_broll",
+      query: dapitalCleanBrollText(spec.query),
+      title: dapitalCleanBrollText(spec.title),
+      attributionSource: dapitalNeedsReadableEvidencePanel(params.segment.text) ? "openai_dapital_evidence" : "cached_ai_broll",
     });
   }
   return resolved;
@@ -815,7 +895,7 @@ function sfxTypeForBroll(segment: FrameSegment, broll: FrameBroll): SfxEvent["ty
   if (/\bhook_graphic|5x|cooked\b/.test(descriptor)) return "hit";
   if (/\bexit liquidity|guaranteed|stops?|leverage|risk controls\b/.test(descriptor)) return "card_pop";
   if (/\bofficial|product|ui|dapital|app|holdings|feed|watchlist\b/.test(descriptor)) return "card_pop";
-  if (/\bai storyboard|language|korean|timeline|lag|market already\b/.test(descriptor)) return "whoosh";
+  if (/\bai generated|language|korean|timeline|lag|market already|readable evidence\b/.test(descriptor)) return "whoosh";
   return "card_pop";
 }
 
@@ -903,6 +983,7 @@ function needsAiLanguageConcept(beat: BeatTimelineBeat): boolean {
 
 function needsScriptSpecificAiConcept(beat: BeatTimelineBeat): boolean {
   return needsAiLanguageConcept(beat) ||
+    dapitalNeedsReadableEvidencePanel(beat.spokenText) ||
     /\btimeline|lag|hours|clean the sheets|don't speak korean|over for me\b/i.test(beat.spokenText);
 }
 
@@ -946,6 +1027,7 @@ function selectScriptSpecificAiBeatIds(beats: BeatTimelineBeat[]): Set<string> {
   add((beat) => /\btimeline|lag|hours|clean the sheets\b/i.test(beat.spokenText));
   add((beat) => /\bdead last|info chain|blows up|people tweet|cooked\b/i.test(beat.spokenText));
   add((beat) => /\bmarket|move|already had its fun|showing up\b/i.test(beat.spokenText));
+  add((beat) => dapitalNeedsReadableEvidencePanel(beat.spokenText));
 
   return selected;
 }
@@ -1038,14 +1120,21 @@ async function resolveDapitalAiFallbackForBeat(params: {
     return null;
   }
   const spec: AiStoryboardSpec = {
-    title: "AI fallback: script-specific Dapital B-roll",
+    title: dapitalNeedsReadableEvidencePanel(params.beat.spokenText)
+      ? dapitalAiLabel("evidence", "script-specific Dapital proof visual")
+      : "AI fallback: script-specific Dapital B-roll",
     query: `dapital-approved-library | ai-fallback | ${params.beat.spokenText.slice(0, 90)}`,
     anchor: /\b[a-z0-9]+\b/i,
-    durationFrames: displayFramesForSlot("concept_visual", params.segment.durationInFrames, Math.max(0, params.existing.startFrame)),
+    durationFrames: displayFramesForSlot(
+      dapitalNeedsReadableEvidencePanel(params.beat.spokenText) ? "proof_source" : "concept_visual",
+      params.segment.durationInFrames,
+      Math.max(0, params.existing.startFrame),
+    ),
     prompt: dynamicDapitalPrompt({
       segment: params.segment,
       scriptContext: params.scriptContext,
       slot: params.slot,
+      forceEvidence: dapitalNeedsReadableEvidencePanel(params.beat.spokenText),
     }),
     dynamic: true,
   };
@@ -1072,9 +1161,11 @@ async function resolveDapitalAiFallbackForBeat(params: {
     mediaType: dynamicResult.mediaType,
     sourceDurationSec: dynamicResult.sourceDurationSec,
     query: spec.query,
-    title: spec.title,
+    title: dapitalCleanBrollText(spec.title),
     attributionUrl: undefined,
-    attributionSource: "openai_script_context_fallback",
+    attributionSource: dapitalNeedsReadableEvidencePanel(params.beat.spokenText)
+      ? "openai_dapital_evidence"
+      : "openai_script_context_fallback",
   };
 }
 
@@ -1225,8 +1316,8 @@ export async function applyDapitalGalleryBrollToFrameProps(
         sourceDurationSec: undefined,
         source: "manual",
         mediaType: "video",
-        query: "storyboard | official Dapital ad | first product reveal",
-        title: "storyboard: first Dapital reveal official ad",
+        query: "official Dapital ad | first product reveal",
+        title: "first Dapital reveal official ad",
         attributionSource: "dapital_storyboard",
       };
       usedBrollUrls.add(revealBroll.url);
@@ -1240,12 +1331,12 @@ export async function applyDapitalGalleryBrollToFrameProps(
       continue;
     }
 
-    // The HOOK must come from the user-provided hook library (hook_graphic
-    // manifests), not a weak AI-storyboard image that goes generic when the
-    // relay is degraded. Skip the AI-storyboard candidates for the hook so its
-    // beat resolves from resolveDapitalLibraryBroll(hook_graphic) below.
+    // Plain hooks come from the user-provided hook library (hook_graphic
+    // manifests). Specific market-claim hooks need readable evidence/hybrid
+    // panels, otherwise the gate sees a generic chart against exact narration.
     const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
-    if (!isHookSegment) {
+    const hookNeedsEvidence = isHookSegment && dapitalNeedsReadableEvidencePanel(segment.text);
+    if (!isHookSegment || hookNeedsEvidence) {
       for (const broll of storyboardBrollsForSegment(segment)) {
         if (usedBrollUrls.has(broll.url)) continue;
         usedBrollUrls.add(broll.url);
@@ -1256,7 +1347,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
         segment,
         usedBrollUrls,
         fps: inputProps.fps,
-        seed: `${variantSeed}:${segment.id}:ai-storyboard`,
+        seed: `${variantSeed}:${segment.id}:ai-generated`,
         scriptContext,
       })) {
         resolvedBrolls.push(broll);
@@ -1312,7 +1403,8 @@ export async function applyDapitalGalleryBrollToFrameProps(
       // fallback below draws the claim instead.
       const specificClaim =
         /\brank(?:s|ed|ing)?|receipts?|timestamps?|watchlist|hyperliquid|perps?|post[- ]and[- ]earn|pnl|verified|kioxia|hynix|micron|sandisk|leverage|history\b/i
-          .test(beat.spokenText);
+          .test(beat.spokenText) ||
+        dapitalNeedsReadableEvidencePanel(beat.spokenText);
       const resolved = await resolveDapitalLibraryBroll({
         slot,
         segment: plannedSegmentForBeat(segment, beat, slot),
