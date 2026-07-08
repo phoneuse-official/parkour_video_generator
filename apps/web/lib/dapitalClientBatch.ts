@@ -297,6 +297,7 @@ async function listActiveCliClientBatchRuns(clientId: ExclusiveBatchClientId): P
   const runs: DapitalBatchRun[] = [];
   for (const line of output.split("\n")) {
     if (!line.includes("scripts/cli-render-batch.ts")) continue;
+    if (line.includes("/usr/local/bin/pnpm") || line.includes("/pnpm ")) continue;
     const company = cliFlag(line, "company");
     if (company !== clientId) continue;
     const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
