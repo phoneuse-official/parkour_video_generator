@@ -460,6 +460,9 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
       "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
       error instanceof Error ? error.message : String(error),
     );
+    if (isDynamicAiBrollTimeout(error)) {
+      throw error;
+    }
     return null;
   }
 }
