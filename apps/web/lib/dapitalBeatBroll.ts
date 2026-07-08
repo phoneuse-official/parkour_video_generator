@@ -92,9 +92,13 @@ const PRE_REVEAL_BLOCKED_STORYBOARD_URLS = new Set<string>([
 ]);
 
 function firstDapitalRevealLine(segments: FrameSegment[]): number {
-  for (const segment of segments) {
-    if (/\bdapital\b/i.test(segment.text)) {
-      return segment.lineNumber;
+  // Skip the opening hook: a brand reveal in the first second reads as an ad and
+  // kills the hook (operator rule), and the official ad was firing there whenever
+  // the hook merely name-dropped Dapital. The reveal lands on the first line
+  // AFTER the hook that actually says "dapital" — the genuine product moment.
+  for (let index = 1; index < segments.length; index += 1) {
+    if (/\bdapital\b/i.test(segments[index].text)) {
+      return segments[index].lineNumber;
     }
   }
   return -1;

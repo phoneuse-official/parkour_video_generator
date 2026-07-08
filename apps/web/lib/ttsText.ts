@@ -35,7 +35,7 @@ const KEEP_AS_LETTERS = new Set(["CEO", "CTO", "CFO", "IPO", "PNL", "ETF", "CPI"
  * spelling, TTS gets a phonetic respelling (no spaces → no injected pause). */
 const NAME_PRONUNCIATIONS = new Map<string, string>([
   ["CLUELY", "Cloolee"],
-  ["DAPITAL", "Duh-pital"],
+  ["DAPITAL", "DAP-ih-tull"],
   ["HYPERLIQUID", "Hyper-liquid"],
   ["KIOXIA", "Kee-ox-ee-uh"],
   ["ROBINHOOD", "Robin-hood"],
