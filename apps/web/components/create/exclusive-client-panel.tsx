@@ -9,7 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { DapitalClientPanel } from "@/components/create/dapital-client-panel";
-import { useT } from "@/lib/i18n";
+import { useT, type Translator } from "@/lib/i18n";
 
 type ExclusiveClientId = string;
 
@@ -67,10 +67,12 @@ function ClientCard({
   client,
   selected,
   onSelect,
+  t,
 }: {
   client: ExclusiveClient;
   selected: boolean;
   onSelect: () => void;
+  t: Translator;
 }) {
   return (
     <button
@@ -92,17 +94,17 @@ function ClientCard({
           <div>
             <h3 className="text-sm font-semibold">{client.name}</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {client.status === "production" ? "Production" : "Setup"}
+              {client.status === "production" ? t("Production") : t("Setup")}
             </p>
           </div>
         </div>
         {client.status === "production" && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
       </div>
-      <p className="mt-3 text-sm leading-6 text-muted-foreground">{client.summary}</p>
+      <p className="mt-3 text-sm leading-6 text-muted-foreground">{t(client.summary)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {client.pipeline.slice(0, 2).map((item) => (
           <span key={item} className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
-            {item}
+            {t(item)}
           </span>
         ))}
       </div>
@@ -111,36 +113,37 @@ function ClientCard({
 }
 
 function CluelySetupPanel() {
+  const t = useT();
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div className="flex items-center gap-2">
         <Sparkles className="h-5 w-5 text-sky-400" />
-        <h2 className="text-lg font-semibold">Cluely exclusive profile</h2>
+        <h2 className="text-lg font-semibold">{t("Cluely exclusive profile")}</h2>
       </div>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-        Cluely is registered as an exclusive client, but it should not silently reuse the Dapital batch assumptions. The next step is to attach a Cluely script workbook and lock its own B-roll/CTA rules.
+        {t("Cluely is registered as an exclusive client, but it should not silently reuse the Dapital batch assumptions. The next step is to attach a Cluely script workbook and lock its own B-roll/CTA rules.")}
       </p>
 
       <div className="mt-5 grid gap-4 md:grid-cols-3">
         <div className="rounded-lg border border-border bg-background p-4">
           <MonitorPlay className="h-4 w-4 text-sky-400" />
-          <h3 className="mt-3 text-sm font-semibold">Available now</h3>
+          <h3 className="mt-3 text-sm font-semibold">{t("Available now")}</h3>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Brand playbook, Cluely Peter asset, homepage reference, and existing Cluely script guidance.
+            {t("Brand playbook, Cluely Peter asset, homepage reference, and existing Cluely script guidance.")}
           </p>
         </div>
         <div className="rounded-lg border border-border bg-background p-4">
           <FileSpreadsheet className="h-4 w-4 text-amber-400" />
-          <h3 className="mt-3 text-sm font-semibold">Missing input</h3>
+          <h3 className="mt-3 text-sm font-semibold">{t("Missing input")}</h3>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            A Cluely script workbook or approved ordered script library, equivalent to Dapital&apos;s 60-script file.
+            {t("A Cluely script workbook or approved ordered script library, equivalent to Dapital's 60-script file.")}
           </p>
         </div>
         <div className="rounded-lg border border-border bg-background p-4">
           <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-          <h3 className="mt-3 text-sm font-semibold">How it will run</h3>
+          <h3 className="mt-3 text-sm font-semibold">{t("How it will run")}</h3>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Same exclusive batch shell, but with Cluely-specific hooks, meeting/interview B-roll, CTA, cover, and QA.
+            {t("Same exclusive batch shell, but with Cluely-specific hooks, meeting/interview B-roll, CTA, cover, and QA.")}
           </p>
         </div>
       </div>
@@ -192,6 +195,7 @@ export function ExclusiveClientPanel() {
               client={client}
               selected={selectedClient === client.id}
               onSelect={() => setSelectedClient(client.id)}
+              t={t}
             />
           ))}
         </div>

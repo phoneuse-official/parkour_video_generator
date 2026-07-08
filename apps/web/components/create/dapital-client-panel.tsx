@@ -16,6 +16,7 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
+import { useT, type Translator } from "@/lib/i18n";
 
 type ExclusiveClientId = string;
 
@@ -99,10 +100,10 @@ function statusIcon(status: DapitalBatchRun["status"]) {
   return <Loader2 className="h-4 w-4 animate-spin text-blue-400" />;
 }
 
-function outputSummary(run: DapitalBatchRun | null) {
-  if (!run) return "No active run";
+function outputSummary(run: DapitalBatchRun | null, t: Translator) {
+  if (!run) return t("No active run");
   const ready = run.outputs.filter((output) => output.videoPath).length;
-  return `${ready}/${run.outputs.length} videos ready`;
+  return t("{ready}/{total} videos ready", { ready, total: run.outputs.length });
 }
 
 function readyCount(run: DapitalBatchRun | null) {
@@ -175,6 +176,7 @@ function genericCopy(clientId: string) {
 }
 
 export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: ExclusiveClientId }) {
+  const t = useT();
   const copy = clientCopy[clientId] ?? genericCopy(clientId);
   const [defaults, setDefaults] = useState<DapitalBatchParams | null>(null);
   const [form, setForm] = useState<DapitalBatchParams | null>(null);
@@ -199,16 +201,16 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       const response = await fetch(`/api/clients/${clientId}/renders`, { cache: "no-store" });
       const payload = await response.json();
       if (!response.ok || !payload.ok) {
-        throw new Error(payload.error ?? "Failed to load renders.");
+        throw new Error(payload.error ?? t("Failed to load renders."));
       }
       setRenders(payload.renders ?? []);
       setReports(payload.reports ?? []);
     } catch (fetchError) {
-      setRendersError(fetchError instanceof Error ? fetchError.message : "Failed to load renders.");
+      setRendersError(fetchError instanceof Error ? fetchError.message : t("Failed to load renders."));
     } finally {
       setRendersLoading(false);
     }
-  }, [clientId]);
+  }, [clientId, t]);
 
   useEffect(() => {
     fetchRenders();
@@ -271,9 +273,9 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
 
   const canStart = Boolean(form) && !starting;
   const runTitle = useMemo(() => {
-    if (!activeRun) return "No run selected";
-    return `${activeRun.params.start}-${activeRun.params.start + activeRun.params.limit - 1} · ${activeRun.status}`;
-  }, [activeRun]);
+    if (!activeRun) return t("No run selected");
+    return `${activeRun.params.start}-${activeRun.params.start + activeRun.params.limit - 1} · ${t(activeRun.status)}`;
+  }, [activeRun, t]);
   const activeNumbers = useMemo(() => activeRunNumberSet(activeRun), [activeRun]);
   const activeRunRenders = useMemo(
     () => renders.filter((render) => render.number !== null && activeNumbers.has(render.number)),
@@ -305,7 +307,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       setActiveRunId(payload.run.runId);
       setActiveRun(payload.run);
       setRuns((current) => [payload.run, ...current.filter((run) => run.runId !== payload.run.runId)]);
-      setStartedNotice("Batch started.");
+      setStartedNotice(t("Batch started."));
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : `Failed to start ${copy.name} batch.`);
     } finally {
@@ -319,7 +321,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
 
   if (loading || !form || !defaults) {
     return (
-      <section role="tabpanel" aria-label={`${copy.name} client videos`} className="rounded-lg border border-border bg-card p-5">
+      <section role="tabpanel" aria-label={t("{name} client videos", { name: copy.name })} className="rounded-lg border border-border bg-card p-5">
         {error ? (
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="text-red-400">{error}</span>
@@ -334,13 +336,13 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               }}
               className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
             >
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Loading {copy.name} client controls
+            {t("Loading {name} client controls", { name: copy.name })}
           </div>
         )}
       </section>
@@ -348,7 +350,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   }
 
   return (
-    <section role="tabpanel" aria-label={`${copy.name} client videos`} className="rounded-lg border border-border bg-card p-5">
+    <section role="tabpanel" aria-label={t("{name} client videos", { name: copy.name })} className="rounded-lg border border-border bg-card p-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <div className="flex items-center gap-2">
@@ -357,10 +359,10 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             ) : (
               <Sparkles className="h-5 w-5 text-sky-400" />
             )}
-            <h2 className="text-lg font-semibold">{copy.name} client batch</h2>
+            <h2 className="text-lg font-semibold">{t("{name} client batch", { name: copy.name })}</h2>
           </div>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-            {copy.description}
+            {t(copy.description)}
           </p>
         </div>
         <button
@@ -377,7 +379,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
           className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
-          {refreshing ? "Refreshing…" : "Refresh"}
+          {refreshing ? t("Refreshing...") : t("Refresh")}
         </button>
       </div>
 
@@ -385,7 +387,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         <div className="rounded-lg border border-border bg-background p-3">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
             <Activity className="h-4 w-4 text-blue-400" />
-            Active progress
+            {t("Active progress")}
           </div>
           <div className="mt-2 text-2xl font-semibold">{activeRun ? `${progressPercent(activeRun)}%` : "--"}</div>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
@@ -394,47 +396,51 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               style={{ width: `${progressPercent(activeRun)}%` }}
             />
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">{outputSummary(activeRun)}</p>
+          <p className="mt-2 text-xs text-muted-foreground">{outputSummary(activeRun, t)}</p>
         </div>
         <div className="rounded-lg border border-border bg-background p-3">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
             <ListChecks className="h-4 w-4 text-emerald-400" />
-            Active gate
+            {t("Active gate")}
           </div>
           <div className="mt-2 text-sm">
-            <span className="font-semibold text-emerald-400">{activeGateCounts.pass}</span> pass
+            <span className="font-semibold text-emerald-400">{activeGateCounts.pass}</span> {t("pass")}
             <span className="mx-2 text-muted-foreground">/</span>
-            <span className="font-semibold text-amber-400">{activeGateCounts.repair}</span> repair
+            <span className="font-semibold text-amber-400">{activeGateCounts.repair}</span> {t("repair")}
             <span className="mx-2 text-muted-foreground">/</span>
-            <span className="font-semibold text-red-400">{activeGateCounts.fail}</span> fail
+            <span className="font-semibold text-red-400">{activeGateCounts.fail}</span> {t("fail")}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">{activeGateCounts.unscored} still unscored or no report.</p>
+          <p className="mt-2 text-xs text-muted-foreground">{t("{n} still unscored or no report.", { n: activeGateCounts.unscored })}</p>
         </div>
         <div className="rounded-lg border border-border bg-background p-3">
-          <div className="text-xs font-semibold uppercase text-muted-foreground">Current stage</div>
-          <p className="mt-2 line-clamp-3 text-sm font-medium">{activeRun ? stageFromLog(activeRun.logTail) : "No run selected"}</p>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Current stage")}</div>
+          <p className="mt-2 line-clamp-3 text-sm font-medium">{activeRun ? t(stageFromLog(activeRun.logTail)) : t("No run selected")}</p>
         </div>
         <div className="rounded-lg border border-border bg-background p-3">
-          <div className="text-xs font-semibold uppercase text-muted-foreground">All finished</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("All finished")}</div>
           <div className="mt-2 text-2xl font-semibold">{renders.length}</div>
           <p className="mt-2 text-xs text-muted-foreground">
-            {allGateCounts.pass} pass · {allGateCounts.repair} repair · {allGateCounts.fail} fail
+            {t("{pass} pass · {repair} repair · {fail} fail", {
+              pass: allGateCounts.pass,
+              repair: allGateCounts.repair,
+              fail: allGateCounts.fail,
+            })}
           </p>
         </div>
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="rounded-lg border border-border bg-background p-4">
-          <h3 className="text-sm font-semibold">Batch setup</h3>
+          <h3 className="text-sm font-semibold">{t("Batch setup")}</h3>
 
           <div className="mt-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Batch range</h4>
-              <span className="text-xs text-muted-foreground">Start 1-60</span>
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("Batch range")}</h4>
+              <span className="text-xs text-muted-foreground">{t("Start 1-60")}</span>
             </div>
             <div className="mt-3 grid gap-4 sm:grid-cols-3">
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Start script</span>
+                <span className="mb-2 block font-semibold">{t("Start script")}</span>
                 <input
                   type="number"
                   min={1}
@@ -445,7 +451,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 />
               </label>
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Count</span>
+                <span className="mb-2 block font-semibold">{t("Count")}</span>
                 <input
                   type="number"
                   min={1}
@@ -456,7 +462,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 />
               </label>
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Render workers</span>
+                <span className="mb-2 block font-semibold">{t("Render workers")}</span>
                 <input
                   type="number"
                   min={1}
@@ -468,17 +474,17 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               </label>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              Count is how many scripts to render this batch; render workers is how many videos render in parallel (1-4).
+              {t("Count is how many scripts to render this batch; render workers is how many videos render in parallel (1-4).")}
             </p>
           </div>
 
           <details className="mt-4 rounded-lg border border-border bg-card/40">
             <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Advanced: file paths
+              {t("Advanced: file paths")}
             </summary>
             <div className="grid gap-4 px-3 pb-3">
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Script workbook</span>
+                <span className="mb-2 block font-semibold">{t("Script workbook")}</span>
                 <input
                   value={form.xlsxPath}
                   onChange={(event) => updateForm("xlsxPath", event.target.value)}
@@ -486,7 +492,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 />
               </label>
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Cover image</span>
+                <span className="mb-2 block font-semibold">{t("Cover image")}</span>
                 <input
                   value={form.coverImagePath}
                   onChange={(event) => updateForm("coverImagePath", event.target.value)}
@@ -494,7 +500,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 />
               </label>
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">Output folder</span>
+                <span className="mb-2 block font-semibold">{t("Output folder")}</span>
                 <input
                   value={form.outputDir}
                   onChange={(event) => updateForm("outputDir", event.target.value)}
@@ -512,10 +518,13 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
             >
               {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-              {starting ? "Starting…" : copy.startLabel}
+              {starting ? t("Starting...") : t(copy.startLabel)}
             </button>
             <span className="text-sm text-muted-foreground">
-              Scripts {form.start}-{form.start + form.limit - 1} from the 60-script workbook.
+              {t("Scripts {start}-{end} from the 60-script workbook.", {
+                start: form.start,
+                end: form.start + form.limit - 1,
+              })}
             </span>
           </div>
           {startedNotice && (
@@ -529,12 +538,12 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
 
         <aside className="rounded-lg border border-border bg-background p-4">
           <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold">Runs</h3>
-            <span className="text-xs text-muted-foreground">{runs.length} recent</span>
+            <h3 className="text-sm font-semibold">{t("Runs")}</h3>
+            <span className="text-xs text-muted-foreground">{t("{n} recent", { n: runs.length })}</span>
           </div>
           <div className="mt-3 flex flex-col gap-2">
             {runs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{copy.emptyRuns}</p>
+              <p className="text-sm text-muted-foreground">{t(copy.emptyRuns)}</p>
             ) : runs.map((run) => (
               <button
                 type="button"
@@ -551,7 +560,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                   {run.params.start}-{run.params.start + run.params.limit - 1}
                 </span>
                 <span className="mt-1 block text-xs text-muted-foreground">
-                  {outputSummary(run)} · {formatWhen(run.createdAt)}
+                  {outputSummary(run, t)} · {formatWhen(run.createdAt)}
                 </span>
                 <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
                   <span
@@ -569,9 +578,9 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2">
             <Clapperboard className="h-4 w-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold">Finished videos</h3>
+            <h3 className="text-sm font-semibold">{t("Finished videos")}</h3>
             <span className="text-xs text-muted-foreground">
-              {rendersLoading ? "loading…" : `${renders.length} on the render server`}
+              {rendersLoading ? t("loading...") : t("{n} on the render server", { n: renders.length })}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -586,7 +595,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 showActiveOnly ? "border-blue-500 bg-blue-500/15 text-blue-300" : "border-border hover:bg-muted"
               }`}
             >
-              {showActiveOnly ? "Showing active run" : "Show active run"}
+              {showActiveOnly ? t("Showing active run") : t("Show active run")}
             </button>
             <a
               href={activeDownloadUrl || undefined}
@@ -598,7 +607,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               }`}
             >
               <Archive className="h-3.5 w-3.5" />
-              Download active .tar
+              {t("Download active .tar")}
             </a>
             <a
               href={allDownloadUrl}
@@ -610,17 +619,21 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               }`}
             >
               <Archive className="h-3.5 w-3.5" />
-              Download all .tar
+              {t("Download all .tar")}
             </a>
           </div>
         </div>
 
         {reports.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="font-semibold">Recent batches:</span>
+            <span className="font-semibold">{t("Recent batches:")}</span>
             {reports.slice(0, 5).map((report) => (
               <span key={report.file} className="rounded-md border border-border px-2 py-0.5">
-                {formatWhen(report.modifiedAt)} · {report.done} ok{report.failed > 0 ? ` / ${report.failed} failed` : ""}
+                {t("{time} · {done} ok{failed}", {
+                  time: formatWhen(report.modifiedAt),
+                  done: report.done,
+                  failed: report.failed > 0 ? t(" / {n} failed", { n: report.failed }) : "",
+                })}
               </span>
             ))}
           </div>
@@ -631,13 +644,13 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         ) : rendersLoading ? (
           <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Scanning the render server…
+            {t("Scanning the render server...")}
           </div>
         ) : displayedRenders.length === 0 ? (
           <p className="mt-4 text-sm text-muted-foreground">
             {showActiveOnly
-              ? "No finished videos for the selected active run yet."
-              : "No finished videos yet — start a batch above and they will appear here for preview and download."}
+              ? t("No finished videos for the selected active run yet.")
+              : t("No finished videos yet — start a batch above and they will appear here for preview and download.")}
           </p>
         ) : (
           <>
@@ -675,7 +688,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                           className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 font-semibold hover:bg-muted"
                         >
                           <Download className="h-3 w-3" />
-                          Save
+                          {t("Save")}
                         </a>
                       </div>
                     </div>
@@ -689,7 +702,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 onClick={() => setVisibleRenderCount((count) => count + 12)}
                 className="mt-4 w-full rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
               >
-                Show more ({displayedRenders.length - visibleRenderCount} hidden)
+                {t("Show more ({n} hidden)", { n: displayedRenders.length - visibleRenderCount })}
               </button>
             )}
           </>
@@ -699,7 +712,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       <div className="mt-5 rounded-lg border border-border bg-background p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h3 className="text-sm font-semibold">Active run</h3>
+            <h3 className="text-sm font-semibold">{t("Active run")}</h3>
             <p className="mt-1 text-xs text-muted-foreground">{runTitle}</p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -709,7 +722,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
               >
                 <Archive className="h-3.5 w-3.5" />
-                Download run
+                {t("Download run")}
               </a>
             )}
             {activeRun?.params.outputDir && (
@@ -725,24 +738,28 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
           <>
             <div className="mt-4 grid gap-3 md:grid-cols-4">
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">Ready</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Ready")}</div>
                 <div className="mt-1 text-xl font-semibold">{readyCount(activeRun)}/{activeRun.params.limit}</div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">Status</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Status")}</div>
                 <div className="mt-1 flex items-center gap-2 text-sm font-semibold">
                   {statusIcon(activeRun.status)}
-                  {activeRun.status}
+                  {t(activeRun.status)}
                 </div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">Started</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Started")}</div>
                 <div className="mt-1 text-sm font-semibold">{formatWhen(activeRun.createdAt)}</div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">Gate</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Gate")}</div>
                 <div className="mt-1 text-sm font-semibold">
-                  {activeGateCounts.pass} pass · {activeGateCounts.repair} repair · {activeGateCounts.fail} fail
+                  {t("{pass} pass · {repair} repair · {fail} fail", {
+                    pass: activeGateCounts.pass,
+                    repair: activeGateCounts.repair,
+                    fail: activeGateCounts.fail,
+                  })}
                 </div>
               </div>
             </div>
@@ -755,16 +772,16 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                   }`}
                 >
                   <div className="font-semibold">#{String(output.number).padStart(3, "0")}</div>
-                  <div className="mt-1 text-muted-foreground">{output.videoPath ? formatSize(output.sizeBytes) : "pending"}</div>
+                  <div className="mt-1 text-muted-foreground">{output.videoPath ? formatSize(output.sizeBytes) : t("pending")}</div>
                 </div>
               ))}
             </div>
             <pre className="mt-4 max-h-[360px] overflow-auto rounded-lg border border-border bg-black p-3 text-xs leading-5 text-zinc-200">
-              {activeRun.logTail || "Waiting for batch log..."}
+              {activeRun.logTail || t("Waiting for batch log...")}
             </pre>
           </>
         ) : (
-          <p className="mt-4 text-sm text-muted-foreground">Select or start a run to view progress.</p>
+          <p className="mt-4 text-sm text-muted-foreground">{t("Select or start a run to view progress.")}</p>
         )}
       </div>
     </section>

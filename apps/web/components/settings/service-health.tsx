@@ -1,4 +1,5 @@
 import { CheckCircle2, CircleDashed } from "lucide-react";
+import { TranslatedText } from "@/components/i18n/translated-text";
 import { productionWorkerBaseUrl } from "@/lib/productionWorkerProxy";
 import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
 
@@ -63,7 +64,7 @@ async function checkRemoteHealth(
 function ServiceGrid({ services }: { services: ServiceRow[] }) {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold">Services</h2>
+      <h2 className="text-base font-semibold"><TranslatedText value="Services" /></h2>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         {services.map((service) => {
           const online = service.status === "online";
@@ -75,12 +76,12 @@ function ServiceGrid({ services }: { services: ServiceRow[] }) {
                 ) : (
                   <CircleDashed className="h-4 w-4 text-muted-foreground" />
                 )}
-                <h3 className="text-sm font-semibold">{service.name}</h3>
+                <h3 className="text-sm font-semibold"><TranslatedText value={service.name} /></h3>
                 <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                  {service.status}
+                  <TranslatedText value={service.status} />
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">{service.detail}</p>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground"><TranslatedText value={service.detail} /></p>
             </div>
           );
         })}

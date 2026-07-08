@@ -11,6 +11,7 @@ import {
   type CompanyId,
 } from "@/config/brand";
 import type { QueueEntryDto } from "@/lib/discovery/types";
+import { useT } from "@/lib/i18n";
 
 type QueueResponse = {
   entries: QueueEntryDto[];
@@ -42,6 +43,7 @@ function formatScore(score: number | undefined): string {
 }
 
 export default function DiscoveryPage() {
+  const t = useT();
   const [companyId, setCompanyId] = useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [queue, setQueue] = useState<QueueResponse | null>(null);
   const [queueError, setQueueError] = useState("");
@@ -56,7 +58,7 @@ export default function DiscoveryPage() {
         cache: "no-store",
       });
       if (!res.ok) {
-        throw new Error(`Ideas failed: HTTP ${res.status}`);
+        throw new Error(t("Ideas failed: HTTP {status}", { status: res.status }));
       }
       setQueue((await res.json()) as QueueResponse);
       setQueueError("");
@@ -67,7 +69,7 @@ export default function DiscoveryPage() {
     } finally {
       setBusy((current) => (current === "refresh" ? null : current));
     }
-  }, [companyId]);
+  }, [companyId, t]);
 
   useEffect(() => {
     loadQueue().catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
@@ -97,7 +99,7 @@ export default function DiscoveryPage() {
       });
       const summary = (await res.json().catch(() => ({}))) as ScanResponse;
       if (!res.ok) {
-        throw new Error(summary.error || `Scan failed: HTTP ${res.status}`);
+        throw new Error(summary.error || t("Scan failed: HTTP {status}", { status: res.status }));
       }
       await loadQueue();
       const providerErrors = Object.entries(summary.perPlatform ?? {})
@@ -105,11 +107,15 @@ export default function DiscoveryPage() {
           platform.errors.slice(0, 3).map((error) => `${provider}: ${error}`),
         );
       if ((summary.newCount ?? 0) === 0 && providerErrors.length > 0) {
-        const message = `No ideas found. ${providerErrors.join(" · ")}`;
+        const message = t("No ideas found. {errors}", { errors: providerErrors.join(" · ") });
         setScanMessage(message);
         toast.error(message);
       } else {
-        const message = `${activeCompany.name} ideas refreshed: ${summary.newCount ?? 0} new, ${summary.totalQueued ?? queue?.total ?? 0} queued.`;
+        const message = t("{brand} ideas refreshed: {newCount} new, {queued} queued.", {
+          brand: activeCompany.name,
+          newCount: summary.newCount ?? 0,
+          queued: summary.totalQueued ?? queue?.total ?? 0,
+        });
         setScanMessage(message);
         toast.success(message);
       }
@@ -120,7 +126,7 @@ export default function DiscoveryPage() {
 
   const runRefresh = async () => {
     await loadQueue();
-    toast.success("Ideas loaded.");
+    toast.success(t("Ideas loaded."));
   };
 
   return (
@@ -132,14 +138,14 @@ export default function DiscoveryPage() {
               <Lightbulb className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold">Ideas</h1>
-              <p className="text-xs text-muted-foreground">Idea inbox</p>
+              <h1 className="text-xl font-semibold">{t("Ideas")}</h1>
+              <p className="text-xs text-muted-foreground">{t("Idea inbox")}</p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
             <select
-              aria-label="Company"
+              aria-label={t("Company")}
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
               value={companyId}
               onChange={(event) => setCompanyId(event.target.value as CompanyId)}
@@ -157,7 +163,7 @@ export default function DiscoveryPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Search className="h-4 w-4" />
-              {busy === "scan" ? "Scanning..." : "Scan for ideas"}
+              {busy === "scan" ? t("Scanning...") : t("Scan for ideas")}
             </button>
             <button
               type="button"
@@ -166,31 +172,31 @@ export default function DiscoveryPage() {
               className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshCw className="h-4 w-4" />
-              Refresh
+              {t("Refresh")}
             </button>
           </div>
         </div>
 
         <section className="grid gap-3 md:grid-cols-3">
           <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">Brand</div>
+            <div className="text-xs text-muted-foreground">{t("Brand")}</div>
             <div className="mt-1 text-sm font-semibold">{activeCompany.name}</div>
           </div>
           <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">Ideas</div>
+            <div className="text-xs text-muted-foreground">{t("Ideas")}</div>
             <div className="mt-1 text-sm font-semibold">{queue?.total ?? 0}</div>
           </div>
           <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">Top score</div>
+            <div className="text-xs text-muted-foreground">{t("Top score")}</div>
             <div className="mt-1 text-sm font-semibold">{formatScore(topScore)}</div>
           </div>
         </section>
 
         <section className="rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex flex-col gap-1">
-            <h2 className="text-sm font-semibold">Candidate list</h2>
+            <h2 className="text-sm font-semibold">{t("Candidate list")}</h2>
             <p className="text-xs text-muted-foreground">
-              Review source material, then send the best angle into Create.
+              {t("Review source material, then send the best angle into Create.")}
             </p>
           </div>
 
@@ -211,7 +217,7 @@ export default function DiscoveryPage() {
               </div>
             ) : queueError ? (
               <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
-                Ideas could not load: {queueError}
+                {t("Ideas could not load: {error}", { error: queueError })}
               </div>
             ) : (
               <>
@@ -220,7 +226,9 @@ export default function DiscoveryPage() {
                 ))}
                 {entries.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-                    No ideas in the local queue for {activeCompany.name}. Run a scan after provider keys are configured, or paste an idea in Create.
+                    {t("No ideas in the local queue for {brand}. Run a scan after provider keys are configured, or paste an idea in Create.", {
+                      brand: activeCompany.name,
+                    })}
                   </div>
                 )}
               </>
