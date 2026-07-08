@@ -1,0 +1,13 @@
+[Unit]
+Description=ParkourForge VPS render scheduler tick
+Wants=parkourforge-web.service
+After=parkourforge-web.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/parkourforge
+EnvironmentFile=-/opt/parkourforge/.env.local
+ExecStart=/usr/local/bin/pnpm scheduler:vps -- tick
+Nice=5
+OOMScoreAdjust=700
+
