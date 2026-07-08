@@ -24,6 +24,11 @@ import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
+import {
+  evaluateGrowthProductionQa,
+  growthNonAdGate,
+  type GrowthProductionQaDecision,
+} from "@/lib/growthProductionQa";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { TwelveLabsGateReport } from "@/lib/types";
 import type { GenerateResponse } from "@/lib/types";
@@ -235,6 +240,10 @@ export type AutoProduceResult = {
     publishScore?: number;
     readyToPost?: boolean;
     publishNotes?: string[];
+    growthQa?: Pick<
+      GrowthProductionQaDecision,
+      "status" | "readyToPost" | "publishScore" | "issues" | "repairActions"
+    >;
     renderFps?: number | null;
     renderWarnings?: RenderWarning[];
     posterUrl?: string;
@@ -679,32 +688,6 @@ function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
     title: growthTitleFromSource(source, topic),
     keyword: growthKeywordFromSource(source, topic),
   };
-}
-
-function growthNonAdGate(script: string, companyId: CompanyId): string[] {
-  const company = COMPANY_CONFIGS[companyId];
-  const lower = script.toLowerCase();
-  const bannedTerms = [
-    ...company.mentionAliases,
-    company.discountCode,
-    company.websiteUrl ?? "",
-    "comment below",
-    "dm you",
-    "use code",
-    "discount",
-    "promo",
-    "sign up",
-  ]
-    .map((item) => item.toLowerCase().trim())
-    .filter(Boolean);
-  const issues = bannedTerms
-    .filter((term) => lower.includes(term))
-    .map((term) => `Growth script contains ad or brand term: ${term}`);
-  const speakerLines = script.split(/\r?\n/).filter((line) => /^(Peter|Stewie):\s+\S/i.test(line));
-  if (speakerLines.length < 6) {
-    issues.push("Growth script must have at least 6 Peter/Stewie dialogue lines.");
-  }
-  return [...new Set(issues)];
 }
 
 function buildGrowthRewrite(
@@ -2156,8 +2139,8 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
       // joins that in-flight run (or the sidecar cache) rather than paying for
       // a second analysis. In observe mode the verdict is informational, so
       // the batch loop waits at most 90s and moves on — the analysis keeps
-      // running and lands in the sidecar for the UI. Enforce mode must have
-      // the verdict before deciding readyToPost, so it waits in full.
+      // running and lands in the sidecar for the UI. Enforce mode and Growth
+      // final mode must have the verdict before deciding readyToPost.
       const twelveLabsGateConfig = resolveTwelveLabsGateConfig();
       let twelveLabsGate: TwelveLabsGateReport | null = null;
       if (!isSmokeRender) {
@@ -2167,7 +2150,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           scope: renderScope,
         }).catch(() => null);
         twelveLabsGate =
-          twelveLabsGateConfig.mode === "enforce"
+          twelveLabsGateConfig.mode === "enforce" || isGrowthMode
             ? await gatePromise
             : await Promise.race([
                 gatePromise,
@@ -2178,20 +2161,32 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
               ]);
       }
       const twelveLabsEval = evaluateTwelveLabsGate(twelveLabsGate, twelveLabsGateConfig);
+      const growthQa = isGrowthMode
+        ? evaluateGrowthProductionQa({
+            companyId: options.companyId,
+            renderQuality: isSmokeRender ? "draft" : effectiveRenderQuality,
+            variant,
+            generatePayload: lastGeneratePayload as GenerateResponse,
+            renderPayload: lastRenderPayload,
+            twelveLabsGate,
+          })
+        : null;
       const publishNotes = [
-        ...publishability.publishNotes,
+        ...(isGrowthMode ? [] : publishability.publishNotes),
         ...renderWarnings.map((warning) => warning.message),
         ...qualityNotes,
         ...sopNotes,
         ...twelveLabsEval.notes,
+        ...(growthQa?.notes ?? []),
       ];
       const readyToPost =
         !isSmokeRender &&
-        publishability.readyToPost &&
+        (isGrowthMode ? growthQa?.readyToPost === true : publishability.readyToPost) &&
         renderWarnings.length === 0 &&
         qualityNotes.length === 0 &&
         variant.viralCandidate === true &&
         !twelveLabsEval.veto;
+      const publishScore = growthQa?.publishScore ?? publishability.publishScore;
       if (!isSmokeRender) {
         await jsonFetch(options.baseUrl, "/api/discovery/decision", {
           method: "PATCH",
@@ -2203,9 +2198,18 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
             renderedTitle: variant.title,
             renderedCaption: variant.caption,
             renderedDmTemplate: variant.dmTemplate,
-            publishScore: publishability.publishScore,
+            publishScore,
             readyToPost,
             publishNotes,
+            growthQa: growthQa
+              ? {
+                  status: growthQa.status,
+                  readyToPost: growthQa.readyToPost,
+                  publishScore: growthQa.publishScore,
+                  issues: growthQa.issues,
+                  repairActions: growthQa.repairActions,
+                }
+              : undefined,
             renderFps: lastRenderPayload.fps ?? null,
             renderWarnings,
             posterUrl: lastRenderPayload.posterUrl,
@@ -2267,9 +2271,18 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         title: variant.title,
         caption: variant.caption,
         dmTemplate: variant.dmTemplate,
-        publishScore: publishability.publishScore,
+        publishScore,
         readyToPost,
         publishNotes,
+        growthQa: growthQa
+          ? {
+              status: growthQa.status,
+              readyToPost: growthQa.readyToPost,
+              publishScore: growthQa.publishScore,
+              issues: growthQa.issues,
+              repairActions: growthQa.repairActions,
+            }
+          : undefined,
         renderFps: lastRenderPayload.fps ?? null,
         renderWarnings,
         posterUrl: lastRenderPayload.posterUrl,

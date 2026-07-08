@@ -7,7 +7,7 @@ import { registerRenderedKeyword } from "@/lib/keywordRegistry";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { isSafeVariantId } from "@/lib/variant";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
-import type { QueueStatus } from "@/lib/discovery/types";
+import type { QueueStatus, RenderedPublishMetadata } from "@/lib/discovery/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 export const runtime = "nodejs";
@@ -69,6 +69,66 @@ function isSopComplianceReport(value: unknown): boolean {
   );
 }
 
+function parseGrowthQa(value: unknown): RenderedPublishMetadata["growthQa"] | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const qa = value as {
+    status?: unknown;
+    readyToPost?: unknown;
+    publishScore?: unknown;
+    issues?: unknown;
+    repairActions?: unknown;
+  };
+  if (
+    qa.status !== "pass" &&
+    qa.status !== "repair" &&
+    qa.status !== "manual_review" &&
+    qa.status !== "not_applicable"
+  ) {
+    return undefined;
+  }
+  const status = qa.status;
+  return {
+    status,
+    readyToPost: qa.readyToPost === true,
+    publishScore: typeof qa.publishScore === "number" && Number.isFinite(qa.publishScore)
+      ? qa.publishScore
+      : 0,
+    issues: Array.isArray(qa.issues)
+      ? qa.issues
+          .filter((issue): issue is {
+            type?: unknown;
+            severity?: unknown;
+            message?: unknown;
+            startSec?: unknown;
+            endSec?: unknown;
+            lineNumber?: unknown;
+            suggestedAction?: unknown;
+          } => typeof issue === "object" && issue !== null)
+          .map((issue) => ({
+            type: typeof issue.type === "string" ? issue.type : "manual_review",
+            severity: (
+              issue.severity === "low" || issue.severity === "medium" || issue.severity === "high"
+                ? issue.severity
+                : "medium"
+            ) as "low" | "medium" | "high",
+            message: typeof issue.message === "string" ? issue.message.slice(0, 500) : "",
+            startSec: typeof issue.startSec === "number" && Number.isFinite(issue.startSec) ? issue.startSec : undefined,
+            endSec: typeof issue.endSec === "number" && Number.isFinite(issue.endSec) ? issue.endSec : undefined,
+            lineNumber:
+              typeof issue.lineNumber === "number" && Number.isFinite(issue.lineNumber)
+                ? issue.lineNumber
+                : undefined,
+            suggestedAction: typeof issue.suggestedAction === "string" ? issue.suggestedAction : "manual_review",
+          }))
+      : [],
+    repairActions: Array.isArray(qa.repairActions)
+      ? qa.repairActions.filter((action): action is string => typeof action === "string").slice(0, 12)
+      : [],
+  };
+}
+
 export async function PATCH(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
@@ -97,6 +157,7 @@ export async function PATCH(req: Request) {
     publishScore?: unknown;
     readyToPost?: unknown;
     publishNotes?: unknown;
+    growthQa?: unknown;
     renderFps?: unknown;
     renderWarnings?: unknown;
     posterUrl?: unknown;
@@ -216,6 +277,7 @@ export async function PATCH(req: Request) {
                         (note): note is string => typeof note === "string",
                       )
                     : undefined,
+                growthQa: parseGrowthQa(body.growthQa),
                 renderFps:
                   typeof body.renderFps === "number" || body.renderFps === null
                     ? body.renderFps

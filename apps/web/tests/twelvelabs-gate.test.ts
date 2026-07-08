@@ -152,6 +152,9 @@ describe("gate prompt", () => {
     });
     assert.match(prompt, /non-ad educational Growth content/i);
     assert.match(prompt, /never report cta_missing/i);
+    assert.match(prompt, /account warming, not an ad/i);
+    assert.match(prompt, /standalone knowledge, tips, news context, or practical explanation/i);
+    assert.match(prompt, /evidence or a hybrid evidence overlay/i);
     assert.doesNotMatch(prompt, /Is there a call to action near the end/i);
   });
 
@@ -399,6 +402,57 @@ describe("gate runner", () => {
     });
     assert.equal(second.status, "completed");
     assert.equal(analyzeCalls, 1, "cached sidecar must prevent a second paid analyze call");
+  });
+
+  it("ignores CTA-only issues for non-ad growth explainers", async () => {
+    process.env[budgetKey] = "10000";
+    await isolatedUsageFile();
+    const dir = await mkdtemp(path.join(os.tmpdir(), "tl-gate-growth-cta-"));
+    const videoPath = path.join(dir, "video.mp4");
+    await writeFile(videoPath, Buffer.alloc(4096, 7));
+
+    const report = await runTwelveLabsFinalGate({
+      companyId: "interviewcoder",
+      variantId: "tl-test-growth-cta",
+      videoPath,
+      inputProps: { ...sampleProps(), companyId: "interviewcoder", scriptMode: "technical_explainer" },
+      deps: {
+        buildProxy: async () => ({ base64: "AAAA", proxyBytes: 3 }),
+        analyze: async () => ({
+          data: {
+            publish_score: 88,
+            decision: "fail",
+            summary: "No CTA is visible.",
+            issues: [
+              {
+                start_sec: 40,
+                end_sec: 45,
+                type: "cta_missing",
+                severity: "high",
+                evidence: "The ending has no CTA.",
+                suggested_action: "manual_review",
+              },
+            ],
+            checks: {
+              hook_clear_in_2s: true,
+              script_matches_visuals: true,
+              captions_readable: true,
+              cta_visible: false,
+              brand_safe: true,
+              music_not_overpowering: true,
+              background_not_distracting: true,
+              looks_publish_ready: true,
+            },
+          },
+          rawText: "{}",
+        }),
+      },
+    });
+
+    assert.equal(report.status, "completed");
+    assert.equal(report.decision, "pass");
+    assert.deepEqual(report.issues, []);
+    assert.equal(report.checks?.ctaVisible, true);
   });
 
   it("skips analysis when the daily budget is exhausted", async () => {
