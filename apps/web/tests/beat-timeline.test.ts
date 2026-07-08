@@ -8,7 +8,10 @@ import {
   compileBeatTimelineFromScript,
   DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT,
 } from "../lib/beatTimeline";
-import { applyDapitalGalleryBrollToFrameProps } from "../lib/dapitalBeatBroll";
+import {
+  applyDapitalGalleryBrollToFrameProps,
+  dapitalNeedsReadableEvidencePanel,
+} from "../lib/dapitalBeatBroll";
 import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
 
 function frameSegment(params: {
@@ -109,6 +112,32 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
   assert.ok(brolls.some((broll) => broll.mediaType === "video"));
   assert.ok(brolls.every((broll) =>
     broll.query?.includes("dapital-approved-library") ||
-    broll.query?.includes("storyboard")
+    broll.query?.includes("ai-generated") ||
+    broll.query?.includes("official Dapital") ||
+    broll.query?.includes("approved visual") ||
+    broll.query?.includes("Dapital main app UI")
   ));
+  assert.ok(
+    brolls.every((broll) => !/\bstoryboard\b/i.test(`${broll.title ?? ""} ${broll.query ?? ""}`)),
+    brolls.map((broll) => `${broll.title ?? ""} | ${broll.query ?? ""}`).join("\n"),
+  );
+});
+
+test("classifies exact Dapital market claims as readable evidence visuals", () => {
+  assert.equal(
+    dapitalNeedsReadableEvidencePanel("SOL is up 11%, DOGE is down 8%, and English Twitter still has no idea."),
+    true,
+  );
+  assert.equal(
+    dapitalNeedsReadableEvidencePanel("That SOL long was stamped 14h before Fed."),
+    true,
+  );
+  assert.equal(
+    dapitalNeedsReadableEvidencePanel("An IPO bell and confetti hit before the feed woke up."),
+    true,
+  );
+  assert.equal(
+    dapitalNeedsReadableEvidencePanel("The crowd always shows up after the move is already gone."),
+    false,
+  );
 });
