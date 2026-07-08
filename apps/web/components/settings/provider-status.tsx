@@ -1,10 +1,11 @@
 import { CheckCircle2, CircleDashed } from "lucide-react";
+import { TranslatedText } from "@/components/i18n/translated-text";
 import { hasProviderKey, providerConfigs } from "@/lib/providers/config";
 
 export function ProviderStatus() {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold">Providers</h2>
+      <h2 className="text-base font-semibold"><TranslatedText value="Providers" /></h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {providerConfigs.map((provider) => {
           const present = hasProviderKey(provider.keys);
@@ -18,7 +19,7 @@ export function ProviderStatus() {
                 )}
                 <h3 className="text-sm font-semibold">{provider.name}</h3>
                 <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-                  {present ? "present" : "missing"}
+                  <TranslatedText value={present ? "present" : "missing"} />
                 </span>
               </div>
             </div>
@@ -26,7 +27,7 @@ export function ProviderStatus() {
         })}
       </div>
       <p className="mt-4 text-xs text-muted-foreground">
-        Only presence is shown. Secret values are never rendered.
+        <TranslatedText value="Only presence is shown. Secret values are never rendered." />
       </p>
     </section>
   );

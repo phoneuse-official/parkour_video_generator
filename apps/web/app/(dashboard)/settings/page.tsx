@@ -1,4 +1,5 @@
 import { Settings } from "lucide-react";
+import { TranslatedText } from "@/components/i18n/translated-text";
 import { HardAdLibrary } from "@/components/settings/hard-ad-library";
 import { ProviderStatus } from "@/components/settings/provider-status";
 import { ServiceHealth } from "@/components/settings/service-health";
@@ -27,9 +28,9 @@ export default function SettingsPage() {
             <Settings className="h-4 w-4" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold">Settings</h1>
+            <h1 className="text-2xl font-semibold"><TranslatedText value="Settings" /></h1>
             <p className="text-sm text-muted-foreground">
-              Diagnostics, provider readiness, local paths, and engine setup.
+              <TranslatedText value="Diagnostics, provider readiness, local paths, and engine setup." />
             </p>
           </div>
         </div>
@@ -40,11 +41,11 @@ export default function SettingsPage() {
 
         <section className="grid min-w-0 gap-4 lg:grid-cols-2">
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="text-base font-semibold">Local paths</h2>
+            <h2 className="text-base font-semibold"><TranslatedText value="Local paths" /></h2>
             <div className="mt-4 grid gap-3">
               {localPaths.map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-background p-3">
-                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <div className="text-xs text-muted-foreground"><TranslatedText value={label} /></div>
                   <div className="mt-1 break-all text-sm font-semibold">{value}</div>
                 </div>
               ))}
@@ -52,12 +53,14 @@ export default function SettingsPage() {
           </div>
 
           <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="text-base font-semibold">Backgrounds</h2>
+            <h2 className="text-base font-semibold"><TranslatedText value="Backgrounds" /></h2>
             <div className="mt-4 grid gap-3">
               {backgrounds.map(([label, value]) => (
                 <div key={label} className="rounded-lg bg-background p-3">
-                  <div className="text-xs text-muted-foreground">{label}</div>
-                  <div className="mt-1 break-all text-sm font-semibold">{value}</div>
+                  <div className="text-xs text-muted-foreground"><TranslatedText value={label} /></div>
+                  <div className="mt-1 break-all text-sm font-semibold">
+                    {label === "Status" ? <TranslatedText value={value} /> : value}
+                  </div>
                 </div>
               ))}
             </div>

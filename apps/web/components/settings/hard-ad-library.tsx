@@ -5,10 +5,12 @@ import { Film, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
 
 export function HardAdLibrary() {
+  const t = useT();
   const { hardAds, setConfig } = useAppStore();
   const [file, setFile] = useState<File | null>(null);
   const [label, setLabel] = useState("");
@@ -36,7 +38,7 @@ export function HardAdLibrary() {
 
   const upload = async () => {
     if (!file || !label.trim()) {
-      toast.error("Choose a video and enter an ad name.");
+      toast.error(t("Choose a video and enter an ad name."));
       return;
     }
     setIsUploading(true);
@@ -54,7 +56,7 @@ export function HardAdLibrary() {
       if (inputRef.current) {
         inputRef.current.value = "";
       }
-      toast.success("Hard ad uploaded.");
+      toast.success(t("Hard ad uploaded."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -65,7 +67,9 @@ export function HardAdLibrary() {
   const remove = async (adId: string) => {
     const ad = hardAds.find((item) => item.id === adId);
     const confirmed = window.confirm(
-      `Delete "${ad?.label ?? "this hard ad"}"?\n\nExisting jobs will not be changed, but this clip will no longer be available for new remix variants.`,
+      t('Delete "{label}"?\n\nExisting jobs will not be changed, but this clip will no longer be available for new remix variants.', {
+        label: ad?.label ?? t("this hard ad"),
+      }),
     );
     if (!confirmed) {
       return;
@@ -74,7 +78,7 @@ export function HardAdLibrary() {
     try {
       const payload = await videoWorkerApi.deleteHardAd(adId);
       setConfig({ hardAds: payload.hardAds || [] });
-      toast.success("Hard ad deleted.");
+      toast.success(t("Hard ad deleted."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -85,9 +89,9 @@ export function HardAdLibrary() {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <div>
-        <h2 className="text-base font-semibold">Hard Ad Library</h2>
+        <h2 className="text-base font-semibold">{t("Hard Ad Library")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Upload finished ad clips for Remix variant tail appends.
+          {t("Upload finished ad clips for Remix variant tail appends.")}
         </p>
       </div>
 
@@ -95,7 +99,7 @@ export function HardAdLibrary() {
         <div className="grid gap-4">
           <label className="block">
             <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              Ad Video
+              {t("Ad Video")}
             </span>
             <input
               ref={inputRef}
@@ -108,7 +112,7 @@ export function HardAdLibrary() {
 
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Name</span>
+              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Name")}</span>
               <input
                 type="text"
                 value={label}
@@ -118,7 +122,7 @@ export function HardAdLibrary() {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Brand</span>
+              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Brand")}</span>
               <input
                 type="text"
                 value={brand}
@@ -128,7 +132,7 @@ export function HardAdLibrary() {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Version</span>
+              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Version")}</span>
               <input
                 type="text"
                 value={variant}
@@ -146,7 +150,7 @@ export function HardAdLibrary() {
             className="inline-flex w-fit items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
             {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            Upload Hard Ad
+            {t("Upload Hard Ad")}
           </button>
         </div>
 
@@ -156,7 +160,7 @@ export function HardAdLibrary() {
           ) : (
             <div className="text-center">
               <Film className="mx-auto h-8 w-8 text-muted-foreground/40" />
-              <p className="mt-2 text-xs text-muted-foreground">MP4, MOV, M4V, or WEBM</p>
+              <p className="mt-2 text-xs text-muted-foreground">{t("MP4, MOV, M4V, or WEBM")}</p>
             </div>
           )}
         </div>
@@ -165,7 +169,7 @@ export function HardAdLibrary() {
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         {hardAds.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border bg-background p-8 text-center text-sm text-muted-foreground lg:col-span-2">
-            No hard ads uploaded yet.
+            {t("No hard ads uploaded yet.")}
           </div>
         ) : (
           hardAds.map((ad) => {
@@ -201,7 +205,7 @@ export function HardAdLibrary() {
                         ad.enabled ? "bg-emerald-500/10 text-emerald-400" : "bg-muted text-muted-foreground",
                       )}
                     >
-                      {ad.enabled ? "Enabled" : "Disabled"}
+                      {ad.enabled ? t("Enabled") : t("Disabled")}
                     </span>
                   </div>
                 </div>
@@ -210,7 +214,7 @@ export function HardAdLibrary() {
                   onClick={() => remove(ad.id)}
                   disabled={deletingId === ad.id}
                   className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
-                  aria-label={`Delete ${ad.label}`}
+                  aria-label={t("Delete {label}", { label: ad.label })}
                 >
                   {deletingId === ad.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                 </button>
