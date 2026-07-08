@@ -113,7 +113,7 @@
   },
   "pacing": {
     "interSegmentPauseSec": 0.3,
-    "tailPaddingSec": 0.16
+    "tailPaddingSec": 0.28
   },
   "openingFrameFile": "dapital-peter-stewie-bull.png",
   "bundleAssets": [

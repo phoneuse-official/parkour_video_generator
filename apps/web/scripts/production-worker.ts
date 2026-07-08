@@ -15,6 +15,7 @@ import {
 } from "@/lib/productionQueue";
 import {
   growthKeywordFromSource,
+  growthCompanySourceFit,
   growthSourceTakeaway,
   growthTitleFromSource,
   selectGrowthTopic,
@@ -316,6 +317,13 @@ async function fetchWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const controller = new AbortController();
+    const parentSignal = init.signal;
+    const abortFromParent = () => controller.abort(parentSignal?.reason);
+    if (parentSignal?.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal?.addEventListener("abort", abortFromParent, { once: true });
+    }
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();
     try {
@@ -326,6 +334,7 @@ async function fetchWithRetry(
         await sleep(1000 * (attempt + 1));
       }
     } finally {
+      parentSignal?.removeEventListener("abort", abortFromParent);
       clearTimeout(timeout);
     }
   }
@@ -367,10 +376,12 @@ async function readSseUntilDone<T>(
   const controller = new AbortController();
   let timedOut = false;
   const timeoutMs = options.timeoutMs;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const timeout = timeoutMs && Number.isFinite(timeoutMs) && timeoutMs > 0
     ? setTimeout(() => {
         timedOut = true;
         controller.abort();
+        reader?.cancel("SSE timeout").catch(() => undefined);
       }, timeoutMs)
     : null;
   let response: Response;
@@ -401,7 +412,7 @@ async function readSseUntilDone<T>(
     throw new Error(error);
   }
 
-  const reader = response.body.getReader();
+  reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   try {
@@ -596,13 +607,11 @@ function isUsableSourceCandidate(
   }
   const score = entry.scores.compositeScore[companyId] ?? 0;
   const material = materialRank(entry.scores.materialGrade);
+  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
   if (productionMode === "growth") {
     const growthRank = growthSourceRank(entry, companyId);
-    if (material >= 3 && score >= 25 && growthRank > 0) {
-      return true;
-    }
+    return material >= 3 && score >= 25 && growthRank > 0 && growthCompanySourceFit(companyId, text);
   }
-  const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}`.toLowerCase();
   const hasTechCareerAngle =
     /\b(software|developer|engineer|engineering|coding|code|leetcode|algorithm|interview|onsite|online assessment|oa|recruiter|resume|linkedin|faang|google|amazon|meta|microsoft|apple|openai|anthropic|nvidia|ai|startup|tech|cs\b|computer science|intern|internship|new grad|job search|hiring|layoff|offer|salary negotiation|vibecoding|glassdoor|hacker news)\b/i.test(text);
   const obviousNonTechCareer =
@@ -968,6 +977,11 @@ async function handleSource(task: ProductionTask<WorkerPayloads["source"]>): Pro
       resetQueue: task.payload.resetQueue === true,
     }),
   }, { attempts: 1, timeoutMs: SOURCE_SCAN_TIMEOUT_MS });
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedAfterScan: true });
+    return;
+  }
   const enqueued = await enqueueScriptCandidatesFromQueue(task, job);
   enqueueTask({
     jobId: task.jobId,
@@ -1008,6 +1022,11 @@ async function handleScript(task: ProductionTask<WorkerPayloads["script"]>): Pro
           allowWeakBridge: job.productionMode === "fast",
         }),
       });
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedAfterScript: true });
+    return;
+  }
   if (rewrite.kind === "rejected") {
     const reason =
       rewrite.sourceQuality?.issues?.length
@@ -1076,11 +1095,16 @@ async function handlePrepare(
       sourcePlatform: entry.candidate.platform,
       creativeMode: "diverse",
       scriptMode: scriptModeForProductionMode(job.productionMode),
-      brollMode: job.productionMode === "growth" ? "fast_library" : undefined,
+      brollMode: undefined,
     }, undefined, {
       timeoutMs: GENERATE_SSE_TIMEOUT_MS,
       label: `prepare ${variantId}`,
     });
+    const latestJob = getProductionJob(task.jobId);
+    if (!latestJob || latestJob.status !== "running") {
+      completeTask(task.id, { stoppedAfterGenerate: true, variantId });
+      return;
+    }
     const brollIssues = enableBroll ? brollQualityGate(generatePayload) : [];
     if (job.productionMode === "quality" && brollIssues.length > 0) {
       const message = `Quality B-roll gate failed for ${variantId}: ${brollIssues.slice(0, 3).join(" ")}`;
@@ -1165,6 +1189,11 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
         label: `render ${variantId}`,
       },
     );
+    const latestJob = getProductionJob(task.jobId);
+    if (!latestJob || latestJob.status !== "running") {
+      completeTask(task.id, { stoppedAfterRender: true, variantId });
+      return;
+    }
     enqueueTask({
       jobId: task.jobId,
       stage: "upload",
@@ -1299,7 +1328,7 @@ async function patchRenderedDecision(params: {
 async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Promise<void> {
   const { entry, variant, variantId, generatePayload, renderPayload } = task.payload;
   const job = getProductionJob(task.jobId);
-  if (!job) {
+  if (!job || job.status !== "running") {
     completeTask(task.id);
     return;
   }

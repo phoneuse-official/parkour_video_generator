@@ -92,9 +92,13 @@ const PRE_REVEAL_BLOCKED_STORYBOARD_URLS = new Set<string>([
 ]);
 
 function firstDapitalRevealLine(segments: FrameSegment[]): number {
-  for (const segment of segments) {
-    if (/\bdapital\b/i.test(segment.text)) {
-      return segment.lineNumber;
+  // Skip the opening hook: a brand reveal in the first second reads as an ad and
+  // kills the hook (operator rule), and the official ad was firing there whenever
+  // the hook merely name-dropped Dapital. The reveal lands on the first line
+  // AFTER the hook that actually says "dapital" — the genuine product moment.
+  for (let index = 1; index < segments.length; index += 1) {
+    if (/\bdapital\b/i.test(segments[index].text)) {
+      return segments[index].lineNumber;
     }
   }
   return -1;
@@ -310,6 +314,75 @@ function aiVideoBrollEnabled(): boolean {
   );
 }
 
+function positiveEnvNumber(name: string, fallback: number, min: number): number {
+  const parsed = Number(process.env[name] ?? fallback);
+  return Number.isFinite(parsed) ? Math.max(min, parsed) : fallback;
+}
+
+const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS",
+  165_000,
+  5_000,
+);
+const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD",
+  2,
+  1,
+);
+const DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS = positiveEnvNumber(
+  "DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS",
+  3 * 60_000,
+  15_000,
+);
+
+let consecutiveDynamicAiBrollTimeouts = 0;
+let dynamicAiBrollCooldownUntil = 0;
+
+function dynamicAiBrollCircuitOpen(): boolean {
+  return Date.now() < dynamicAiBrollCooldownUntil;
+}
+
+function noteDynamicAiBrollSuccess(): void {
+  consecutiveDynamicAiBrollTimeouts = 0;
+}
+
+function noteDynamicAiBrollTimeout(label: string): void {
+  consecutiveDynamicAiBrollTimeouts += 1;
+  if (consecutiveDynamicAiBrollTimeouts >= DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD) {
+    dynamicAiBrollCooldownUntil = Date.now() + DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS;
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll relay degraded after ${consecutiveDynamicAiBrollTimeouts} timeouts (${label}); ` +
+        `skipping dynamic AI for ${Math.round(DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS / 1000)}s and using library b-roll`,
+    );
+  }
+}
+
+function isDynamicAiBrollTimeout(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /\b(timeout|timed out|abort|aborted|operation was aborted|saturat|overload|429|socket|terminated)\b/i.test(error.message)
+  );
+}
+
+async function withDynamicAiBrollTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(
+        new Error(
+          `${label} timed out after ${Math.round(DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS / 1000)}s`,
+        ),
+      );
+    }, DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
 /** Motion brief for animating a storyboard still — the still already carries
  * the composition, so the video prompt only directs movement. */
 function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
@@ -385,6 +458,44 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
   } catch (error) {
     console.warn(
       "[dapitalBeatBroll] Dynamic AI storyboard generation failed:",
+      error instanceof Error ? error.message : String(error),
+    );
+    if (isDynamicAiBrollTimeout(error)) {
+      throw error;
+    }
+    return null;
+  }
+}
+
+async function generateDynamicDapitalAiBrollGuarded(
+  spec: AiStoryboardSpec,
+  seed: string,
+  label: string,
+): Promise<DynamicAiBrollResult | null> {
+  if (isTestRuntime()) {
+    return null;
+  }
+  if (dynamicAiBrollCircuitOpen()) {
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll circuit open; using library fallback for ${label}`,
+    );
+    return null;
+  }
+  try {
+    const result = await withDynamicAiBrollTimeout(
+      generateDynamicDapitalAiBroll(spec, seed),
+      `Dapital dynamic AI b-roll (${label})`,
+    );
+    if (result) {
+      noteDynamicAiBrollSuccess();
+    }
+    return result;
+  } catch (error) {
+    if (isDynamicAiBrollTimeout(error)) {
+      noteDynamicAiBrollTimeout(label);
+    }
+    console.warn(
+      `[dapitalBeatBroll] dynamic AI b-roll skipped for ${label}; using library fallback:`,
       error instanceof Error ? error.message : String(error),
     );
     return null;
@@ -627,7 +738,11 @@ async function resolveAiStoryboardBrollsForSegment(params: {
     const endFrame = Math.min(params.segment.durationInFrames, startFrame + spec.durationFrames);
     if (endFrame - startFrame < 10) continue;
     const dynamicResult = spec.dynamic
-      ? await generateDynamicDapitalAiBroll(spec, params.seed)
+      ? await generateDynamicDapitalAiBrollGuarded(
+          spec,
+          params.seed,
+          `segment ${params.segment.id} ${spec.title}`,
+        )
       : spec.assetUrl
         ? { url: spec.assetUrl, mediaType: "image" as const, sourceDurationSec: undefined }
         : null;
@@ -934,7 +1049,11 @@ async function resolveDapitalAiFallbackForBeat(params: {
     }),
     dynamic: true,
   };
-  const dynamicResult = await generateDynamicDapitalAiBroll(spec, params.seed);
+  const dynamicResult = await generateDynamicDapitalAiBrollGuarded(
+    spec,
+    params.seed,
+    `beat ${params.beat.id} ${spec.title}`,
+  );
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {
     return null;
   }
@@ -1121,20 +1240,27 @@ export async function applyDapitalGalleryBrollToFrameProps(
       continue;
     }
 
-    for (const broll of storyboardBrollsForSegment(segment)) {
-      if (usedBrollUrls.has(broll.url)) continue;
-      usedBrollUrls.add(broll.url);
-      resolvedBrolls.push(broll);
-    }
+    // The HOOK must come from the user-provided hook library (hook_graphic
+    // manifests), not a weak AI-storyboard image that goes generic when the
+    // relay is degraded. Skip the AI-storyboard candidates for the hook so its
+    // beat resolves from resolveDapitalLibraryBroll(hook_graphic) below.
+    const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
+    if (!isHookSegment) {
+      for (const broll of storyboardBrollsForSegment(segment)) {
+        if (usedBrollUrls.has(broll.url)) continue;
+        usedBrollUrls.add(broll.url);
+        resolvedBrolls.push(broll);
+      }
 
-    for (const broll of await resolveAiStoryboardBrollsForSegment({
-      segment,
-      usedBrollUrls,
-      fps: inputProps.fps,
-      seed: `${variantSeed}:${segment.id}:ai-storyboard`,
-      scriptContext,
-    })) {
-      resolvedBrolls.push(broll);
+      for (const broll of await resolveAiStoryboardBrollsForSegment({
+        segment,
+        usedBrollUrls,
+        fps: inputProps.fps,
+        seed: `${variantSeed}:${segment.id}:ai-storyboard`,
+        scriptContext,
+      })) {
+        resolvedBrolls.push(broll);
+      }
     }
 
     if (!beats?.length) {

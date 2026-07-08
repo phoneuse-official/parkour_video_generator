@@ -7,6 +7,7 @@ import {
 } from "@/lib/generatedPaths";
 import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import {
+  growthCompanySourceFit,
   growthKeywordFromSource,
   growthSourceTakeaway,
   growthTitleFromSource,
@@ -506,6 +507,7 @@ async function repairGeneratedPropsFromPayload(params: {
   const props = await applyExclusiveBeatPipeline({
     companyId: params.companyId,
     enableBroll: params.enableBroll,
+    scriptMode: params.payload.scriptMode,
     segments: params.payload.segments,
     props: toFrameSegments(params.payload),
   });
@@ -1406,6 +1408,20 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           message: reason,
         });
         return false;
+      }
+      if (isGrowthMode) {
+        const text = `${entry.candidate.title ?? ""}\n${entry.candidate.text}\n${entry.candidate.sourceContext?.query ?? ""}`;
+        if (!growthCompanySourceFit(options.companyId, text)) {
+          const reason = `Growth source does not match ${options.companyId} topic lanes.`;
+          pushSkipped(entry.candidate.id, reason, "source");
+          void emit({
+            stage: "skip",
+            candidateId: entry.candidate.id,
+            title: entry.candidate.title,
+            message: reason,
+          });
+          return false;
+        }
       }
       return productionMode === "fast"
         ? isFastFallbackEligible(entry, options.companyId)

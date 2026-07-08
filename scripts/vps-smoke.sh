@@ -17,6 +17,13 @@ bad()  { FAIL=1; printf 'FAIL  %s\n' "$1"; }
 warn() { WARN_N=$((WARN_N + 1)); printf 'WARN  %s\n' "$1"; }
 
 env_val() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-; }
+unit_env_val() {
+  unit="$1"; key="$2"
+  systemctl show "$unit" -p Environment --value 2>/dev/null \
+    | tr ' ' '\n' \
+    | awk -F= -v k="$key" '$1==k {print substr($0, length(k)+2)}' \
+    | tail -1
+}
 
 # ── 1. systemd units ─────────────────────────────────────────────────────
 # Required core units. NOTE: never `systemctl restart` a list containing a unit
@@ -47,11 +54,16 @@ web_oom=$(systemctl show parkourforge-web -p OOMPolicy --value 2>/dev/null)
 
 # orphaned render processes from killed batches pile up CPU (tsx children +
 # ffmpeg survive a pnpm kill). No render batch running => none should linger.
-if ! systemctl is-active --quiet 'pf-*' 2>/dev/null && ! pgrep -f '[c]li-render-batch' >/dev/null; then
-  orphans=$(pgrep -c -f '[r]emotion|[c]hrome-headless' 2>/dev/null || echo 0)
-  [ "${orphans:-0}" -le 2 ] && ok "no orphaned render procs ($orphans)" \
-    || warn "$orphans orphaned remotion/chrome procs (kill-tree the dead batch)"
-fi
+# A TRUE orphan is a render proc reparented to init (ppid=1) because its batch
+# died — NOT a live render. The production-worker legitimately drives many chrome
+# procs via the web while draining its queue; those have a live parent (next-server)
+# and must not be flagged. So count only ppid==1 remotion/chrome procs.
+orphans=0
+for pid in $(pgrep -f '[r]emotion|[c]hrome-headless' 2>/dev/null); do
+  [ "$(cut -d' ' -f4 /proc/"$pid"/stat 2>/dev/null)" = "1" ] && orphans=$((orphans + 1))
+done
+[ "$orphans" -le 2 ] && ok "no orphaned render procs (ppid=1: $orphans)" \
+  || warn "$orphans render procs reparented to init (kill-tree the dead batch)"
 
 # ── 2. listeners ─────────────────────────────────────────────────────────
 # 3000=web, 8789=video-worker, 8790=projectx, 443=nginx TLS. 8791 belongs to the
@@ -99,6 +111,16 @@ else
   fi
 fi
 
+# Runtime services must use the same generated root as the deploy env. If
+# GENERATED_DIR is missing from systemd, Node falls back to
+# /root/Movies/InterviewPeterTool and production queues split across databases.
+GEN_DIR=$(env_val GENERATED_DIR); GEN_DIR=${GEN_DIR:-/data/parkourforge/generated}
+for unit in parkourforge-web parkourforge-production-worker; do
+  live_gen_dir=$(unit_env_val "$unit" GENERATED_DIR)
+  [ "$live_gen_dir" = "$GEN_DIR" ] && ok "unit $unit GENERATED_DIR=$GEN_DIR" \
+    || bad "unit $unit GENERATED_DIR='$live_gen_dir' (expected $GEN_DIR)"
+done
+
 # ── 6. referenced paths exist / pools non-empty ──────────────────────────
 check_file() { [ -f "$1" ] && ok "$2 exists" || bad "$2 MISSING: $1"; }
 check_pool() { # dir, label, min-count (recursive; -L: pools may be symlinks)
@@ -107,7 +129,6 @@ check_pool() { # dir, label, min-count (recursive; -L: pools may be symlinks)
   else bad "$2 has only $n files (< $3) at $1"; fi
 }
 # GENERATED_DIR already points at the generated/ tree itself
-GEN_DIR=$(env_val GENERATED_DIR); GEN_DIR=${GEN_DIR:-/data/parkourforge/generated}
 check_file "$(env_val DAPITAL_SCRIPT_XLSX)"  "dapital workbook"
 check_file "$(env_val CLUELY_SCRIPT_XLSX)"   "cluely workbook"
 check_file "$(env_val DAPITAL_COVER_IMAGE)"  "dapital cover image"

@@ -260,4 +260,49 @@ describe("Daily100 production queue", () => {
       upload: 0,
     });
   });
+
+  it("cancels running non-render tasks when a sqlite job is stopped", async () => {
+    process.env.GENERATED_DIR = await mkdtemp(path.join(tmpdir(), "parkourforge-production-"));
+
+    const queue = await import(`../lib/productionQueue.ts?stop-running=${Date.now()}`);
+    const job = queue.createDaily100Job({
+      companyId: "interviewcoder",
+      productionMode: "fast",
+      targetVideos: 3,
+      batchSize: 1,
+      scanFirst: true,
+    });
+    const source = queue.claimTask("source", "test-source");
+    assert.equal(source?.stage, "source");
+    for (const stage of ["script", "prepare", "render", "upload"] as const) {
+      queue.enqueueTask({
+        jobId: job.id,
+        stage,
+        payload: {},
+        uniqueKey: `${job.id}:${stage}`,
+      });
+      assert.equal(queue.claimTask(stage, `test-${stage}`)?.stage, stage);
+    }
+
+    queue.requestStopProductionJob(job.id);
+
+    const sqlite = process.getBuiltinModule?.("node:sqlite") as
+      | { DatabaseSync: new (path: string) => { prepare: (sql: string) => { all: (...params: unknown[]) => unknown[] } } }
+      | undefined;
+    assert.ok(sqlite);
+    const db = new sqlite.DatabaseSync(queue.PRODUCTION_SQLITE_PATH);
+    const rows = db.prepare(`
+      SELECT stage, status
+      FROM production_tasks
+      WHERE job_id = ?
+      ORDER BY stage
+    `).all(job.id) as Array<{ stage: string; status: string }>;
+    const statuses = new Map(rows.map((row) => [row.stage, row.status]));
+
+    assert.equal(statuses.get("source"), "cancelled");
+    assert.equal(statuses.get("script"), "cancelled");
+    assert.equal(statuses.get("prepare"), "cancelled");
+    assert.equal(statuses.get("render"), "running");
+    assert.equal(statuses.get("upload"), "cancelled");
+  });
 });

@@ -209,10 +209,16 @@ The web service serves a COMPILED Next build — editing route/lib files does
 nothing until you rebuild. From the Mac repo root:
 
 ```bash
-# 1) sync only the changed files (add --relative + the paths you touched)
-rsync -av -e "ssh -i ~/.ssh/hetzner_parkour_worker" --relative \
-  apps/web/lib/foo.ts services/video-worker/app/bar.py \
-  root@5.161.227.73:/opt/parkourforge/
+# 1) sync source safely. Never copy .env.local or Mac runtime symlinks.
+scripts/sync-vps.sh
+
+# If you must use rsync manually, keep these excludes:
+rsync -az --delete \
+  --exclude '.git' --exclude 'node_modules' --exclude '.next' \
+  --exclude 'apps/web/.next' --exclude 'generated' \
+  --exclude '.env.local' --exclude '*/.runtime' --exclude 'output' \
+  -e "ssh -i ~/.ssh/hetzner_parkour_worker" \
+  ./ root@5.161.227.73:/opt/parkourforge/
 
 # 2) rebuild Next (web routes/lib) — old process keeps serving during build
 ssh -i ~/.ssh/hetzner_parkour_worker root@5.161.227.73 \
@@ -244,11 +250,15 @@ token gate 403/JSON, public download allowlist, fix editor), Next build
 freshness vs sources, and /data headroom. Exit 0 + `SMOKE PASS` or it prints
 `FAIL` lines telling you what to fix. 57 checks as of 2026-07-06.
 
-**Mac-symlink trap (2026-07-06):** the repo rsync copies Mac-side symlinks
-verbatim (e.g. `vendor/proven-video/.runtime` → `/Volumes/Mac SSD/...`); on
-Linux, writes through them silently create a phantom `/Volumes/...` tree on
-the root disk. After any full rsync, re-point such links at `/data` (the
-smoke script FAILs on any symlink targeting `/Volumes/*` or `/Users/*`).
+**Mac-symlink trap (2026-07-06, repeated 2026-07-07):** the repo contains
+Mac-side runtime symlinks (for example `.runtime` paths and `output`). A full
+rsync without excludes copies those symlinks verbatim, and also overwrites the
+VPS-owned `/opt/parkourforge/.env.local`. On Linux, writes through Mac symlinks
+silently create phantom `/Volumes/...` trees on the root disk, while the env
+overwrite drops VPS paths such as `DAPITAL_BROLL_LIBRARY_ROOT`. Always use
+`scripts/sync-vps.sh` or an equivalent rsync with `--exclude '.env.local'`,
+`--exclude '*/.runtime'`, and `--exclude 'output'`. The smoke script FAILs on
+any symlink targeting `/Volumes/*` or `/Users/*`.
 
 ## Verification on first boot
 

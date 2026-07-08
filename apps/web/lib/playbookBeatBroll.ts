@@ -752,6 +752,7 @@ export async function applyPlaybookBrollToFrameProps(
     const spanEnd = next ? absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES : spanStart;
     const spanDurationSec = (spanEnd - spanStart) / fps;
     const spanEligible =
+      !beatConfig.disableCrossLineSpan &&
       spanCandidate &&
       spanClipIsContent &&
       spanCandidate.mediaType === "video" &&
@@ -781,12 +782,32 @@ export async function applyPlaybookBrollToFrameProps(
     }
 
     const requestedCap = panelCapForSegment(playbook, segment, index, brandRegex, index === inputProps.segments.length - 1);
-    // Shrink the count until every window clears the 3s comfort hold (never
-    // below one panel). A higher floor than the old 2.2s keeps panels long
-    // and un-choppy — a line only splits into 2 panels when it runs >= 6s.
+    // Shrink the count until every window clears the comfort hold (never below
+    // one panel). The comfort hold trades density for calm: 90f/3s keeps panels
+    // long (a line only splits at >= 6s) but caps visual density ~15-17/min;
+    // lower it (e.g. 70f/2.3s) so medium lines earn a 2nd panel and density
+    // climbs toward winners' ~24/min, while staying above the 42f/1.4s flicker
+    // floor. Playbook-configurable per brand.
+    const comfortHoldFrames = beatConfig.comfortHoldFrames ?? 90;
     let panelCount = Math.max(1, Math.min(requestedCap, targetBeats.length || 1));
-    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < 90) {
+    while (panelCount > 1 && Math.floor(segment.durationInFrames / panelCount) < comfortHoldFrames) {
       panelCount -= 1;
+    }
+    // Density lever (metric is panel count / min): force long content lines to
+    // split so broll keeps changing — but keep every window within
+    // [minHold, maxHold]. Splitting only down to the 1.4s flicker floor read as
+    // choppy and diluted the per-panel evidence (repair gate); the min-hold
+    // floor keeps panels ~2.5s like winners. The FINAL segment is exempt so the
+    // branded outro/CTA stays one held clip.
+    const maxHoldFrames = beatConfig.maxHoldFrames ?? 0;
+    const minHoldFrames = beatConfig.minHoldFrames ?? 42;
+    const isFinalSegment = index === inputProps.segments.length - 1;
+    if (maxHoldFrames > 0 && !isFinalSegment) {
+      // Most panels that keep every window >= minHold (never go choppier).
+      const capByMinHold = Math.max(1, Math.floor(segment.durationInFrames / minHoldFrames));
+      // Fewest panels that keep every window <= maxHold.
+      const wantForMaxHold = Math.ceil(segment.durationInFrames / maxHoldFrames);
+      panelCount = Math.min(Math.max(panelCount, Math.min(wantForMaxHold, capByMinHold)), capByMinHold);
     }
     // Reuse the clip already fetched for the span probe as the first panel so
     // we don't fetch (and pay for / dedup) twice.

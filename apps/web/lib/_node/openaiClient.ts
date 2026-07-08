@@ -145,7 +145,7 @@ const BROLL_RESPONSES_TIMEOUT_MS = Math.max(
 );
 const IMAGE_GENERATION_TIMEOUT_MS = Math.max(
   10_000,
-  Number(process.env.OPENAI_IMAGE_GENERATION_TIMEOUT_MS ?? 90_000) || 90_000,
+  Number(process.env.OPENAI_IMAGE_GENERATION_TIMEOUT_MS ?? 150_000) || 150_000,
 );
 const IMAGE_EDIT_TIMEOUT_MS = Math.max(
   10_000,

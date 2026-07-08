@@ -247,8 +247,9 @@ const DAPITAL_DEFAULT_CTA_LINE = "Comment TRADE and I'll send you the best way t
 function ensureDapitalFinalCta(
   parsed: InputSegment[],
   companyId: string,
+  scriptMode?: NonNullable<PlannedSegment["scriptMode"]>,
 ): InputSegment[] {
-  if (companyId !== "dapital" || parsed.length === 0) {
+  if (companyId !== "dapital" || scriptMode === "technical_explainer" || parsed.length === 0) {
     return parsed;
   }
   const hasFinalCta = parsed
@@ -1015,11 +1016,12 @@ export async function POST(req: Request) {
   const selectedBrolls = selectedBrollPreflight.selectedBrolls;
   const sourceMedia = normalizeSourceMedia(body.sourceMedia);
   const fastLibraryBroll = isFastLibraryBrollMode(body.brollMode);
+  const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
 
   let parsed: InputSegment[];
   try {
     parsed = parseScript(script);
-    parsed = ensureDapitalFinalCta(parsed, company.id);
+    parsed = ensureDapitalFinalCta(parsed, company.id, requestedScriptMode);
   } catch (error) {
     if (error instanceof ScriptParseError) {
       return NextResponse.json(
@@ -1091,7 +1093,6 @@ export async function POST(req: Request) {
             })
           : undefined;
 
-        const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
         let planned = fastLibraryBroll
           ? buildFastLibraryPlan(parsed, company, requestedScriptMode ?? "technical_explainer")
           : await planSegments(parsed, company, requestedScriptMode);
@@ -1217,7 +1218,9 @@ export async function POST(req: Request) {
                 : resolveSegmentDurationSec(words, segmentPacing);
 
               const selectedBroll = selectedBrolls.get(segment.lineNumber);
-              const skipLegacyExclusiveBroll = company.id === "dapital" || company.id === "cluely";
+              const skipLegacyExclusiveBroll =
+                scriptMode !== "technical_explainer" &&
+                (company.id === "dapital" || company.id === "cluely");
               const brolls = body.enableBroll === false || skipLegacyExclusiveBroll
                 ? []
                 : fastLibraryBroll
@@ -1518,6 +1521,7 @@ export async function POST(req: Request) {
         renderProps = await applyExclusiveBeatPipeline({
           companyId: company.id,
           enableBroll: body.enableBroll !== false,
+          scriptMode,
           segments: planned,
           props: renderProps,
         });
