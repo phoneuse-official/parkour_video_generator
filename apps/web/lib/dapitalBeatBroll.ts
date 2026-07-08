@@ -165,31 +165,12 @@ function displayFramesForSlot(slot: DapitalLibrarySlot, segmentFrames: number, s
   return Math.max(42, Math.min(targetFrames, segmentFrames - startFrame));
 }
 
-// Held brand moment (the comment-CTA) stays one sustained clip — the exclusive
-// playbook engine exempts its CTA/outro the same way.
-function isDapitalHeldCta(segment: FrameSegment): boolean {
-  return /\bcomment trade|hop on|comment alpha|cta\b/i.test(segment.text);
-}
-
-// Visual density lever (ported from the cluely/playbook engine, which locked at
-// a clean ~18/min): a long content line earns more panels so no panel holds
-// longer than ~2.8s (84f), bounded so none drops below ~2.2s (66f). Short lines
-// and the held CTA stay single-panel. Keeps dapital's keyword caps as the floor.
-const DAPITAL_MAX_HOLD_FRAMES = 84;
-const DAPITAL_MIN_HOLD_FRAMES = 66;
-
 function maxBrollsForSegment(segment: FrameSegment): number {
-  if (isDapitalHeldCta(segment)) return 1;
-  let base = 1;
-  if (/\bdapital\b|\branked\b|\bfeed\b|\bsignals\b|\blanguage wall\b/i.test(segment.text)) base = 3;
-  else if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) base = 2;
-  else if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) base = 2;
-  const byMaxHold = Math.ceil(segment.durationInFrames / DAPITAL_MAX_HOLD_FRAMES);
-  // Never allow more panels than keep every even slot >= minHold — caps the
-  // keyword base too, so a short "worthy" line can't demand 3 panels it can only
-  // render as sub-second flicker.
-  const capByMinHold = Math.max(1, Math.floor(segment.durationInFrames / DAPITAL_MIN_HOLD_FRAMES));
-  return Math.min(Math.max(base, byMaxHold), capByMinHold);
+  if (/\bcomment trade|hop on|comment alpha|cta\b/i.test(segment.text)) return 1;
+  if (/\bdapital\b|\branked\b|\bfeed\b|\bsignals\b|\blanguage wall\b/i.test(segment.text)) return 3;
+  if (/\bkorean|chinese|vietnamese|telegram|translated|timeline|lag|hours|guaranteed|stops?|leverage/i.test(segment.text)) return 2;
+  if (/\bdead last|info chain|tweet|cooked|5x|exit liquidity\b/i.test(segment.text)) return 2;
+  return 1;
 }
 
 function wordFrameForAnchor(segment: FrameSegment, anchor: RegExp): number {
@@ -340,7 +321,7 @@ function positiveEnvNumber(name: string, fallback: number, min: number): number 
 
 const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS = positiveEnvNumber(
   "DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_MS",
-  45_000,
+  165_000,
   5_000,
 );
 const DAPITAL_DYNAMIC_AI_BROLL_TIMEOUT_THRESHOLD = positiveEnvNumber(
@@ -786,34 +767,13 @@ function normalizeSegmentBrolls(segment: FrameSegment, brolls: FrameBroll[]): Fr
   const normalized: FrameBroll[] = [];
   let cursor = 0;
   const minGapFrames = 8;
-  // Multi-panel lines divide the segment into EVEN position slots (each
-  // ~2.2-2.8s) rather than honoring each clip's spoken-anchor start. Anchoring
-  // left late clips only a few frames of room, producing sub-second flicker
-  // panels (0.57s minHold, gate flicker warning). Even slotting keeps every
-  // panel above the flicker floor while preserving per-panel content order.
-  const multi = maxCount > 1;
-  const shareFrames = multi
-    ? Math.max(DAPITAL_MIN_HOLD_FRAMES, Math.floor(segment.durationInFrames / maxCount))
-    : segment.durationInFrames;
 
   for (const broll of sorted) {
     if (normalized.length >= maxCount) break;
-    let startFrame: number;
-    let endFrame: number;
-    if (multi) {
-      const slot = normalized.length;
-      startFrame = slot * shareFrames;
-      endFrame = slot === maxCount - 1
-        ? segment.durationInFrames
-        : Math.min(segment.durationInFrames, startFrame + shareFrames - minGapFrames);
-    } else {
-      const originalDuration = Math.max(42, broll.endFrame - broll.startFrame);
-      startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
-      endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
-    }
-    // Drop anything below the 42f/1.4s flicker floor rather than render a
-    // flickering panel (the leftover tail is absorbed by the tail-fill below).
-    if (endFrame - startFrame < 42) {
+    const originalDuration = Math.max(42, broll.endFrame - broll.startFrame);
+    const startFrame = Math.max(broll.startFrame, cursor === 0 ? 0 : cursor + minGapFrames);
+    const endFrame = Math.min(segment.durationInFrames, startFrame + originalDuration);
+    if (endFrame - startFrame < 10) {
       continue;
     }
     normalized.push({
@@ -1277,20 +1237,27 @@ export async function applyDapitalGalleryBrollToFrameProps(
       continue;
     }
 
-    for (const broll of storyboardBrollsForSegment(segment)) {
-      if (usedBrollUrls.has(broll.url)) continue;
-      usedBrollUrls.add(broll.url);
-      resolvedBrolls.push(broll);
-    }
+    // The HOOK must come from the user-provided hook library (hook_graphic
+    // manifests), not a weak AI-storyboard image that goes generic when the
+    // relay is degraded. Skip the AI-storyboard candidates for the hook so its
+    // beat resolves from resolveDapitalLibraryBroll(hook_graphic) below.
+    const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
+    if (!isHookSegment) {
+      for (const broll of storyboardBrollsForSegment(segment)) {
+        if (usedBrollUrls.has(broll.url)) continue;
+        usedBrollUrls.add(broll.url);
+        resolvedBrolls.push(broll);
+      }
 
-    for (const broll of await resolveAiStoryboardBrollsForSegment({
-      segment,
-      usedBrollUrls,
-      fps: inputProps.fps,
-      seed: `${variantSeed}:${segment.id}:ai-storyboard`,
-      scriptContext,
-    })) {
-      resolvedBrolls.push(broll);
+      for (const broll of await resolveAiStoryboardBrollsForSegment({
+        segment,
+        usedBrollUrls,
+        fps: inputProps.fps,
+        seed: `${variantSeed}:${segment.id}:ai-storyboard`,
+        scriptContext,
+      })) {
+        resolvedBrolls.push(broll);
+      }
     }
 
     if (!beats?.length) {

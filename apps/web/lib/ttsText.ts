@@ -35,7 +35,8 @@ const KEEP_AS_LETTERS = new Set(["CEO", "CTO", "CFO", "IPO", "PNL", "ETF", "CPI"
  * spelling, TTS gets a phonetic respelling (no spaces → no injected pause). */
 const NAME_PRONUNCIATIONS = new Map<string, string>([
   ["CLUELY", "Cloolee"],
-  ["DAPITAL", "DAP-ih-tull"],
+  // Dapital reads correctly as-is — a respelling only mangles it ("dupital").
+  // Only add a brand here if the TTS genuinely mispronounces it.
   ["HYPERLIQUID", "Hyper-liquid"],
   ["KIOXIA", "Kee-ox-ee-uh"],
   ["ROBINHOOD", "Robin-hood"],
