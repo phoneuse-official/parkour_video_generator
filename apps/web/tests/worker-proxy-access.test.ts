@@ -93,6 +93,16 @@ describe("worker proxy access control", () => {
     }
   });
 
+  it("allows direct exclusive client batch downloads from the render host", () => {
+    const decision = workerProxyAccessDecision({
+      method: "GET",
+      url: "https://parkourforge.example/api/clients/cluely/renders/download?runId=cluely-20260708T120000-demo",
+      headers: { host: "parkourforge.example" },
+    });
+
+    assert.deepEqual(decision, { allowed: true });
+  });
+
   it("treats localhost, IPv4 loopback, and IPv6 loopback as local boundaries", () => {
     assert.equal(isLoopbackHostname("localhost:3000"), true);
     assert.equal(isLoopbackHostname("127.9.8.7:3000"), true);

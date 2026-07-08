@@ -79,10 +79,11 @@ function hasRemoteWorkerProxy(): boolean {
   return Boolean(process.env.PRODUCTION_WORKER_BASE_URL?.trim());
 }
 
-/** Finished-video download endpoints serve the same artifacts nginx already
- * exposes publicly under /generated/renders — browser download links point
- * at the render host directly (bundles are too big for the Vercel proxy). */
-const PUBLIC_DOWNLOAD_PATH = /^\/api\/worker\/jobs\/(?:[^/]+\/download|download-bundle)$/;
+/** Finished-video download endpoints serve artifacts that are already
+ * operator-visible in the UI. Browser links may point at the render host
+ * directly because multi-video bundles are too big for the Vercel proxy. */
+const PUBLIC_DOWNLOAD_PATH =
+  /^\/api\/(?:worker\/jobs\/(?:[^/]+\/download|download-bundle)|clients\/[a-z0-9_-]+\/renders\/download)$/;
 
 export function workerProxyAccessDecision(
   input: WorkerProxyAccessInput,
