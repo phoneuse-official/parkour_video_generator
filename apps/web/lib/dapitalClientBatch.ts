@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 
 /** Widened to string: any playbook company gets an exclusive batch lane.
  * Legacy literals remain for the two hand-configured clients. */
@@ -40,6 +42,8 @@ export type DapitalBatchRun = {
     sizeBytes?: number;
   }>;
 };
+
+const execFileAsync = promisify(execFile);
 
 // Machine-neutral fallbacks (2026-07-06 audit): the old Mac-path defaults
 // leaked onto the VPS — a phantom "/Volumes/Mac SSD/..." tree was silently
@@ -209,6 +213,14 @@ async function findOutputs(params: DapitalBatchParams): Promise<DapitalBatchRun[
   return outputs;
 }
 
+async function resolveReadableOutputDir(params: DapitalBatchParams): Promise<string> {
+  if (await readdir(params.outputDir).then(() => true).catch(() => false)) {
+    return params.outputDir;
+  }
+  const fallback = defaultClientBatchParams(params.clientId).outputDir;
+  return fallback || params.outputDir;
+}
+
 async function readRunJson(runDir: string): Promise<Omit<DapitalBatchRun, "status" | "logTail" | "outputs">> {
   const raw = await readFile(path.join(runDir, "run.json"), "utf8");
   return JSON.parse(raw) as Omit<DapitalBatchRun, "status" | "logTail" | "outputs">;
@@ -218,18 +230,36 @@ export async function readClientBatchRun(
   clientId: ExclusiveBatchClientId,
   runId: string,
 ): Promise<DapitalBatchRun> {
+  if (runId.startsWith(`${clientId}-cli-`)) {
+    const cliRun = (await listActiveCliClientBatchRuns(clientId)).find((run) => run.runId === runId);
+    if (cliRun) {
+      return cliRun;
+    }
+  }
   const runDir = path.join(batchRoot(clientId), runId);
   const run = await readRunJson(runDir);
-  const exitCode = await readExitCode(run.paths.exitCodePath);
-  const completedAt = await readCompletedAt(run.paths.completedAtPath);
+  const paths = {
+    runDir,
+    logPath: existsSync(run.paths.logPath) ? run.paths.logPath : path.join(runDir, "batch.log"),
+    exitCodePath: existsSync(run.paths.exitCodePath) ? run.paths.exitCodePath : path.join(runDir, "exit-code.txt"),
+    completedAtPath: existsSync(run.paths.completedAtPath) ? run.paths.completedAtPath : path.join(runDir, "completed-at.txt"),
+  };
+  const params = {
+    ...run.params,
+    outputDir: await resolveReadableOutputDir(run.params),
+  };
+  const exitCode = await readExitCode(paths.exitCodePath);
+  const completedAt = await readCompletedAt(paths.completedAtPath);
   const status = exitCode === undefined ? "running" : exitCode === 0 ? "completed" : "failed";
   return {
     ...run,
+    params,
+    paths,
     status,
     exitCode,
     completedAt,
-    logTail: await readTail(run.paths.logPath),
-    outputs: await findOutputs(run.params),
+    logTail: await readTail(paths.logPath),
+    outputs: await findOutputs(params),
   };
 }
 
@@ -237,16 +267,86 @@ export async function readDapitalBatchRun(runId: string): Promise<DapitalBatchRu
   return readClientBatchRun("dapital", runId);
 }
 
+function cliFlag(args: string, name: string): string | undefined {
+  const equals = args.match(new RegExp(`(?:^|\\s)--${name}=([^\\s]+)`));
+  if (equals?.[1]) {
+    return equals[1];
+  }
+  const spaced = args.match(new RegExp(`(?:^|\\s)--${name}\\s+([^\\s]+)`));
+  return spaced?.[1];
+}
+
+function cliFlagNumber(args: string, name: string, fallback: number): number {
+  const value = Number(cliFlag(args, name));
+  return Number.isFinite(value) ? Math.trunc(value) : fallback;
+}
+
+function decodeCliPath(value: string | undefined): string {
+  return value ? value.replace(/\\ /g, " ") : "";
+}
+
+async function listActiveCliClientBatchRuns(clientId: ExclusiveBatchClientId): Promise<DapitalBatchRun[]> {
+  if (process.env.VERCEL) {
+    return [];
+  }
+  const output = await execFileAsync("ps", ["-eo", "pid=,etimes=,args="], { maxBuffer: 1024 * 1024 })
+    .then((result) => result.stdout)
+    .catch(() => "");
+  const defaults = defaultClientBatchParams(clientId);
+  const now = Date.now();
+  const runs: DapitalBatchRun[] = [];
+  for (const line of output.split("\n")) {
+    if (!line.includes("scripts/cli-render-batch.ts")) continue;
+    const company = cliFlag(line, "company");
+    if (company !== clientId) continue;
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const elapsedSec = Number(match[2]);
+    const args = match[3] ?? line;
+    const start = cliFlagNumber(args, "start", defaults.start);
+    const limit = cliFlagNumber(args, "limit", defaults.limit);
+    const params: DapitalBatchParams = {
+      ...defaults,
+      clientId,
+      start,
+      limit,
+      renderConcurrency: cliFlagNumber(args, "concurrency", defaults.renderConcurrency),
+      xlsxPath: decodeCliPath(cliFlag(args, "xlsx")) || defaults.xlsxPath,
+      baseUrl: decodeCliPath(cliFlag(args, "base-url")) || defaults.baseUrl,
+      outputDir: await resolveReadableOutputDir(defaults),
+    };
+    const createdAt = new Date(now - (Number.isFinite(elapsedSec) ? elapsedSec * 1000 : 0)).toISOString();
+    runs.push({
+      runId: `${clientId}-cli-${pid}`,
+      createdAt,
+      status: "running",
+      pid,
+      params,
+      paths: {
+        runDir: "",
+        logPath: "",
+        exitCodePath: "",
+        completedAtPath: "",
+      },
+      logTail: `CLI production batch is running: scripts ${start}-${start + limit - 1}.`,
+      outputs: await findOutputs(params),
+    });
+  }
+  return runs;
+}
+
 export async function listClientBatchRuns(clientId: ExclusiveBatchClientId): Promise<DapitalBatchRun[]> {
   const root = batchRoot(clientId);
   const entries = await readdir(root).catch(() => []);
   const pattern = new RegExp(`^${clientId}-\\d{8}T\\d{6}-[a-z0-9]+$`);
-  const runs = await Promise.all(
+  const storedRuns = await Promise.all(
     entries
       .filter((entry) => pattern.test(entry))
       .map((entry) => readClientBatchRun(clientId, entry).catch(() => null)),
   );
-  return runs
+  const cliRuns = await listActiveCliClientBatchRuns(clientId);
+  return [...cliRuns, ...storedRuns]
     .filter((run): run is DapitalBatchRun => run !== null)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
