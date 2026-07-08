@@ -25,6 +25,11 @@ import {
   writeProductionWorkerHeartbeat,
 } from "@/lib/productionWorkerHeartbeat";
 import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import {
+  evaluateGrowthProductionQa,
+  growthNonAdGate,
+  type GrowthProductionQaDecision,
+} from "@/lib/growthProductionQa";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
@@ -505,32 +510,6 @@ function buildGrowthScript(entry: QueueEntryDto, companyId: CompanyId): {
     title: growthTitleFromSource(source, topic),
     keyword: growthKeywordFromSource(source, topic),
   };
-}
-
-function growthNonAdGate(script: string, companyId: CompanyId): string[] {
-  const company = COMPANY_CONFIGS[companyId];
-  const lower = script.toLowerCase();
-  const bannedTerms = [
-    ...company.mentionAliases,
-    company.discountCode,
-    company.websiteUrl ?? "",
-    "comment below",
-    "dm you",
-    "use code",
-    "discount",
-    "promo",
-    "sign up",
-  ]
-    .map((item) => item.toLowerCase().trim())
-    .filter(Boolean);
-  const issues = bannedTerms
-    .filter((term) => lower.includes(term))
-    .map((term) => `Growth script contains ad or brand term: ${term}`);
-  const speakerLines = script.split(/\r?\n/).filter((line) => /^(Peter|Stewie):\s+\S/i.test(line));
-  if (speakerLines.length < 6) {
-    issues.push("Growth script must have at least 6 Peter/Stewie dialogue lines.");
-  }
-  return [...new Set(issues)];
 }
 
 function buildGrowthRewrite(
@@ -1264,6 +1243,7 @@ async function patchRenderedDecision(params: {
   readyToPost: boolean;
   publishScore: number;
   publishNotes: string[];
+  growthQa?: GrowthProductionQaDecision | null;
   driveMetadata?: Record<string, unknown>;
   publishingQueuedStatus: "not_applicable" | "requested" | "failed";
 }): Promise<boolean> {
@@ -1281,6 +1261,15 @@ async function patchRenderedDecision(params: {
         publishScore: params.publishScore,
         readyToPost: params.readyToPost,
         publishNotes: params.publishNotes,
+        growthQa: params.growthQa
+          ? {
+              status: params.growthQa.status,
+              readyToPost: params.growthQa.readyToPost,
+              publishScore: params.growthQa.publishScore,
+              issues: params.growthQa.issues,
+              repairActions: params.growthQa.repairActions,
+            }
+          : undefined,
         renderFps: params.renderPayload.fps ?? null,
         renderWarnings: params.renderPayload.warnings ?? [],
         posterUrl: params.renderPayload.posterUrl,
@@ -1336,7 +1325,8 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
   const gateNotes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
   const sopNotes = formatSopComplianceNotes(generatePayload.qualityReport?.sopCompliance);
   // Same semantics as autoProduceClient: observe mode annotates and waits at
-  // most 90s, enforce mode waits for the verdict and can veto readyToPost.
+  // most 90s for ad/quality runs. Growth final runs wait for the verdict
+  // because readyToPost requires a completed non-ad semantic gate.
   const twelveLabsGateConfig = resolveTwelveLabsGateConfig();
   let twelveLabsGate: TwelveLabsGateReport | null = null;
   if (renderQuality === "final") {
@@ -1346,7 +1336,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
       scope: "production",
     }).catch(() => null);
     twelveLabsGate =
-      twelveLabsGateConfig.mode === "enforce"
+      twelveLabsGateConfig.mode === "enforce" || job.productionMode === "growth"
         ? await gatePromise
         : await Promise.race([
             gatePromise,
@@ -1357,17 +1347,29 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
           ]);
   }
   const twelveLabsEval = evaluateTwelveLabsGate(twelveLabsGate, twelveLabsGateConfig);
-  const publishNotes = [...gateNotes, ...sopNotes, ...twelveLabsEval.notes];
+  const growthQa = job.productionMode === "growth"
+    ? evaluateGrowthProductionQa({
+        companyId: job.companyId,
+        renderQuality,
+        variant,
+        generatePayload,
+        renderPayload,
+        twelveLabsGate,
+      })
+    : null;
+  const publishNotes = [...gateNotes, ...sopNotes, ...twelveLabsEval.notes, ...(growthQa?.notes ?? [])];
   const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
   const readyToPost =
-    renderQuality === "final" &&
-    gateNotes.length === 0 &&
-    variant.viralCandidate === true &&
-    !twelveLabsEval.veto;
+    job.productionMode === "growth"
+      ? growthQa?.readyToPost === true && variant.viralCandidate === true && !twelveLabsEval.veto
+      : renderQuality === "final" &&
+        gateNotes.length === 0 &&
+        variant.viralCandidate === true &&
+        !twelveLabsEval.veto;
   const shouldCountProduced = renderQuality === "draft" || readyToPost;
   const publishScore = readyToPost
-    ? 90
-    : Math.max(35, 72 - gateNotes.length * 5 - (variant.viralCandidate === true ? 0 : 10));
+    ? (growthQa?.publishScore ?? 90)
+    : (growthQa?.publishScore ?? Math.max(35, 72 - gateNotes.length * 5 - (variant.viralCandidate === true ? 0 : 10)));
   if (!shouldCountProduced) {
     await patchRenderedDecision({
       jobId: task.jobId,
@@ -1380,15 +1382,23 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
       readyToPost: false,
       publishScore,
       publishNotes,
+      growthQa,
       publishingQueuedStatus: "not_applicable",
     });
     appendProductionEvent(task.jobId, {
       stage: "skip",
       candidateId: entry.candidate.id,
       title: entry.candidate.title,
-      message: `${variantId} failed production quality gate and was not counted: ${gateNotes.slice(0, 3).join(" ")}`,
+      message: `${variantId} failed production quality gate and was not counted: ${publishNotes.slice(0, 3).join(" ")}`,
     });
-    completeTask(task.id, { readyToPost: false, qualityRejected: true, notes: gateNotes });
+    completeTask(task.id, {
+      readyToPost: false,
+      qualityRejected: true,
+      notes: publishNotes,
+      growthQa: growthQa
+        ? { status: growthQa.status, repairActions: growthQa.repairActions }
+        : undefined,
+    });
     return;
   }
 
@@ -1403,6 +1413,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     readyToPost,
     publishScore,
     publishNotes,
+    growthQa,
     publishingQueuedStatus: "not_applicable",
   });
 
@@ -1471,6 +1482,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
     readyToPost,
     publishScore,
     publishNotes,
+    growthQa,
     driveMetadata,
     publishingQueuedStatus,
   });

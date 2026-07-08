@@ -107,6 +107,21 @@ export type RenderedPublishMetadata = {
   publishScore?: number;
   readyToPost?: boolean;
   publishNotes?: string[];
+  growthQa?: {
+    status: "pass" | "repair" | "manual_review" | "not_applicable";
+    readyToPost: boolean;
+    publishScore: number;
+    issues: Array<{
+      type: string;
+      severity: "low" | "medium" | "high";
+      message: string;
+      startSec?: number;
+      endSec?: number;
+      lineNumber?: number;
+      suggestedAction: string;
+    }>;
+    repairActions: string[];
+  };
 };
 
 export type RenderedQualityMetadata = {
@@ -254,6 +269,7 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
         publishScore?: number;
         readyToPost?: boolean;
         publishNotes?: string[];
+        growthQa?: RenderedPublishMetadata["growthQa"];
         renderFps?: number | null;
         renderWarnings?: Array<{
           code: string;

@@ -311,6 +311,15 @@ export function buildGatePrompt(params: {
     isNonAdGrowthReview
       ? "4. CTA rule: this is non-ad educational Growth content. Do not require a CTA and never report cta_missing for this video."
       : "4. Is there a call to action near the end? Spoken CTA plus ANY supporting visual (caption, brand card, product clip) counts as present; flag cta_missing only when the ending has no CTA signal at all.",
+    ...(isNonAdGrowthReview
+      ? [
+          "GROWTH CONTENT CONTRACT — this is for account warming, not an ad:",
+          "A. It must feel like standalone knowledge, tips, news context, or practical explanation. If it asks viewers to buy/sign up/DM/use a code, flag brand_mismatch high.",
+          "B. It should not mention the client brand, product site, promo code, pricing offer, or direct conversion path. If it does, flag brand_mismatch high.",
+          "C. For source/news/stat/tip claims, overlay panels must be relevant evidence, readable proof cards, screenshots, tables, or a concept visual that clearly supports the spoken point. Flag unrelated or too-generic panels as broll_mismatch/generic_visual.",
+          "D. A concept visual is acceptable when the line is abstract, but if the line names a concrete event, number, profile, market move, job tactic, meeting situation, or dating/social scenario, prefer evidence or a hybrid evidence overlay.",
+        ]
+      : []),
     "5. Is the video brand-safe (no fake UI, no misleading claims shown on screen)? The gameplay background is exempt unless it contains readable text that contradicts the narration.",
     "6. Is background music present but under the voice, never overpowering it?",
     "7. For background_not_distracting: answer true unless the gameplay background contains readable text or imagery that directly contradicts the narration.",
@@ -656,6 +665,19 @@ async function runGateInner(
     const fps = props.fps ?? DEFAULT_FPS;
     const durationSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
     let coerced = coerceGateReport(result.data, windows);
+    if (props.scriptMode === "technical_explainer") {
+      const filteredIssues = coerced.issues.filter((issue) => issue.type !== "cta_missing" && issue.type !== "cta_unclear");
+      const hadOnlyCtaIssues = coerced.issues.length > 0 && filteredIssues.length === 0;
+      coerced = {
+        ...coerced,
+        decision: hadOnlyCtaIssues ? "pass" : coerced.decision,
+        summary: hadOnlyCtaIssues
+          ? `${coerced.summary} [growth non-ad: ignored CTA-only issues]`
+          : coerced.summary,
+        issues: filteredIssues,
+        checks: coerced.checks ? { ...coerced.checks, ctaVisible: true } : coerced.checks,
+      };
+    }
     // Single-run Pegasus verdicts are noisy at proxy quality (the same video
     // scored 75/repair and 45/fail across runs, once claiming it had no
     // captions). A veto-grade "fail" must survive an independent second
