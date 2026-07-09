@@ -102,8 +102,12 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
   const beatProps = applyBeatTimelineToFrameProps(propsFromTimeline(), timeline);
   const galleryProps = await applyDapitalGalleryBrollToFrameProps(beatProps);
   const brolls = galleryProps.segments.flatMap((segment) => segment.brolls ?? []);
+  const generatedBrolls = brolls.filter((broll) => broll.source === "generated");
+  const manualBrolls = brolls.filter((broll) => broll.source === "manual");
 
   assert.ok(brolls.length >= 8);
+  assert.ok(manualBrolls.length >= generatedBrolls.length);
+  assert.ok(generatedBrolls.length <= 6, `generated broll count ${generatedBrolls.length}`);
   assert.equal(brolls.filter((broll) => broll.url.startsWith("card://")).length, 0);
   assert.equal(
     brolls.filter((broll) => broll.url.includes("/assets/brand-reference/dapital/")).length,
@@ -121,6 +125,27 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
     brolls.every((broll) => !/\bstoryboard\b/i.test(`${broll.title ?? ""} ${broll.query ?? ""}`)),
     brolls.map((broll) => `${broll.title ?? ""} | ${broll.query ?? ""}`).join("\n"),
   );
+});
+
+test("can disable Dapital AI gap-fill while keeping approved library B-roll", async () => {
+  const previousMax = process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER;
+  process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER = "0";
+  try {
+    const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
+    const beatProps = applyBeatTimelineToFrameProps(propsFromTimeline(), timeline);
+    const galleryProps = await applyDapitalGalleryBrollToFrameProps(beatProps);
+    const brolls = galleryProps.segments.flatMap((segment) => segment.brolls ?? []);
+
+    assert.ok(brolls.length >= 6);
+    assert.equal(brolls.filter((broll) => broll.source === "generated").length, 0);
+    assert.ok(brolls.every((broll) => broll.query?.includes("dapital-approved-library") || broll.query?.includes("official Dapital") || broll.query?.includes("approved visual") || broll.query?.includes("Dapital main app UI")));
+  } finally {
+    if (previousMax === undefined) {
+      delete process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER;
+    } else {
+      process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER = previousMax;
+    }
+  }
 });
 
 test("classifies exact Dapital market claims as readable evidence visuals", () => {
