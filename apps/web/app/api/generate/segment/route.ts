@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { companyIdErrorMessage } from "@/config/brand";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { getCharacter } from "@/config/characters";
-import { resolveInterSegmentPauseSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
+import { resolveInterSegmentPauseSec, resolveTailPaddingSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
@@ -273,7 +273,7 @@ export async function PATCH(req: Request) {
     }));
 
     const durationSec = measuredSec !== null
-      ? measuredSec + resolveInterSegmentPauseSec(segmentPacing)
+      ? measuredSec + resolveTailPaddingSec(segmentPacing) + resolveInterSegmentPauseSec(segmentPacing)
       : resolveSegmentDurationSec(words, segmentPacing);
     const broll = await resolveBrollForSegment({
       company,

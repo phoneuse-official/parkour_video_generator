@@ -15,10 +15,14 @@ export function resolveInterSegmentPauseSec(pacing?: SegmentPacing): number {
   return pacing?.interSegmentPauseSec ?? INTER_SEGMENT_PAUSE_SEC;
 }
 
+export function resolveTailPaddingSec(pacing?: SegmentPacing): number {
+  return pacing?.tailPaddingSec ?? TAIL_PADDING_SEC;
+}
+
 export function resolveSegmentDurationSec(
   words: Array<{ end: number }>,
   pacing?: SegmentPacing,
 ): number {
   const lastWordEnd = words[words.length - 1]?.end ?? 0;
-  return lastWordEnd + (pacing?.tailPaddingSec ?? TAIL_PADDING_SEC) + resolveInterSegmentPauseSec(pacing);
+  return lastWordEnd + resolveTailPaddingSec(pacing) + resolveInterSegmentPauseSec(pacing);
 }

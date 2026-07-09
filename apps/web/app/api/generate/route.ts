@@ -11,7 +11,7 @@ import { parseScript, ScriptParseError, normalizeForMatch } from "@/lib/parseScr
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
 import { transcribeWords } from "@/lib/whisper";
 import { getCharacter } from "@/config/characters";
-import { resolveInterSegmentPauseSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
+import { resolveInterSegmentPauseSec, resolveTailPaddingSec, resolveSegmentDurationSec, type SegmentPacing } from "@/lib/audioTiming";
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
@@ -1214,7 +1214,7 @@ export async function POST(req: Request) {
               }));
 
               const durationSec = measuredSec !== null
-                ? measuredSec + resolveInterSegmentPauseSec(segmentPacing)
+                ? measuredSec + resolveTailPaddingSec(segmentPacing) + resolveInterSegmentPauseSec(segmentPacing)
                 : resolveSegmentDurationSec(words, segmentPacing);
 
               const selectedBroll = selectedBrolls.get(segment.lineNumber);

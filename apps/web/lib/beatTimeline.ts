@@ -385,7 +385,12 @@ function beatDurationSec(text: string): number {
 export function compileBeatTimelineFromScript(script: string, options: CompileOptions = {}): BeatTimeline {
   const cta = options.ctaText ?? "Peter: Comment ALPHA if you want the Dapital invite context.";
   const sourceChunks = splitSpeakerScript(script);
-  const chunks = options.appendCta === false ? sourceChunks : [...sourceChunks, ...splitSpeakerScript(cta)];
+  // Don't append a CTA when the script already closes with its own comment-CTA —
+  // v3 scripts end with e.g. "ALPHA's in the comments", and appending the default
+  // CTA on top produced a jarring double-CTA (operator-reported).
+  const scriptHasCta = /\balpha['’]?s?\s+in\s+the\s+comment|comment\s+["'’]?alpha|drop\s+["'’]?alpha|\bhop on\b|comment\s+trade\b/i.test(script);
+  const appendCta = options.appendCta ?? !scriptHasCta;
+  const chunks = appendCta ? [...sourceChunks, ...splitSpeakerScript(cta)] : sourceChunks;
   const beatInputs = chunks.flatMap((chunk) =>
     splitChunkIntoBeats(chunk).map((text) => ({
       speaker: chunk.speaker,
