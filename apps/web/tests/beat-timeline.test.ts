@@ -103,12 +103,17 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
   const galleryProps = await applyDapitalGalleryBrollToFrameProps(beatProps);
   const brolls = galleryProps.segments.flatMap((segment) => segment.brolls ?? []);
   const generatedBrolls = brolls.filter((broll) => broll.source === "generated");
+  const openAiGeneratedBrolls = generatedBrolls.filter((broll) => !broll.url.startsWith("card://"));
   const manualBrolls = brolls.filter((broll) => broll.source === "manual");
 
   assert.ok(brolls.length >= 8);
-  assert.ok(manualBrolls.length >= generatedBrolls.length);
-  assert.ok(generatedBrolls.length <= 6, `generated broll count ${generatedBrolls.length}`);
-  assert.equal(brolls.filter((broll) => broll.url.startsWith("card://")).length, 0);
+  assert.ok(manualBrolls.length >= openAiGeneratedBrolls.length);
+  assert.ok(openAiGeneratedBrolls.length <= 6, `OpenAI generated broll count ${openAiGeneratedBrolls.length}`);
+  assert.ok(
+    brolls
+      .filter((broll) => broll.url.startsWith("card://"))
+      .every((broll) => broll.attributionSource === "dapital_deterministic_evidence_card"),
+  );
   assert.equal(
     brolls.filter((broll) => broll.url.includes("/assets/brand-reference/dapital/")).length,
     0,
@@ -116,6 +121,7 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
   assert.ok(brolls.some((broll) => broll.mediaType === "video"));
   assert.ok(brolls.every((broll) =>
     broll.query?.includes("dapital-approved-library") ||
+    broll.query?.includes("dapital-deterministic-proof-card") ||
     broll.query?.includes("ai-generated") ||
     broll.query?.includes("official Dapital") ||
     broll.query?.includes("approved visual") ||
@@ -137,8 +143,11 @@ test("can disable Dapital AI gap-fill while keeping approved library B-roll", as
     const brolls = galleryProps.segments.flatMap((segment) => segment.brolls ?? []);
 
     assert.ok(brolls.length >= 6);
-    assert.equal(brolls.filter((broll) => broll.source === "generated").length, 0);
-    assert.ok(brolls.every((broll) => broll.query?.includes("dapital-approved-library") || broll.query?.includes("official Dapital") || broll.query?.includes("approved visual") || broll.query?.includes("Dapital main app UI")));
+    assert.equal(
+      brolls.some((broll) => /^openai_/i.test(String(broll.attributionSource ?? ""))),
+      false,
+    );
+    assert.ok(brolls.every((broll) => broll.query?.includes("dapital-approved-library") || broll.query?.includes("dapital-deterministic-proof-card") || broll.query?.includes("official Dapital") || broll.query?.includes("approved visual") || broll.query?.includes("Dapital main app UI")));
   } finally {
     if (previousMax === undefined) {
       delete process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER;
@@ -146,6 +155,68 @@ test("can disable Dapital AI gap-fill while keeping approved library B-roll", as
       process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER = previousMax;
     }
   }
+});
+
+test("uses deterministic proof cards instead of OpenAI images for Dapital receipt evidence gaps", async () => {
+  const segment = frameSegment({
+    lineNumber: 1,
+    speaker: "Peter",
+    text: "So if the receipt does not match the chart, he never took the trade.",
+    durationInFrames: 132,
+  });
+  const props: MainCompositionInputProps = {
+    fps: 30,
+    companyId: "dapital",
+    companyAssetFolder: "public/assets/dapital",
+    background: null,
+    segments: [segment],
+    beatTimeline: {
+      version: "1.0",
+      source: "manual",
+      target: {
+        wpmMin: 150,
+        wpmMax: 180,
+        beatDurationSecMin: 1.2,
+        beatDurationSecMax: 3.4,
+        maxSilentGapSec: 0.22,
+        targetEvidenceCards: [1, 1],
+        targetSfxEvents: [0, 1],
+      },
+      beats: [{
+        id: "beat-proof-receipt",
+        lineNumber: 1,
+        speaker: "Peter",
+        function: "proof",
+        spokenText: segment.text,
+        captionKeywords: ["receipt", "chart"],
+        emphasisWords: ["receipt", "chart"],
+        startSec: 0,
+        durationSec: 4.4,
+        evidenceCard: {
+          type: "source_card",
+          title: "RECEIPT CHECK",
+          lines: ["receipt", "chart"],
+          sourceRequired: true,
+        },
+        sfx: { trigger: "broll_in", type: "card_pop", reason: "test" },
+        audio: {
+          targetWpm: 165,
+          emotion: "matter_of_fact",
+          maxPauseMs: 120,
+          playbackRate: 1,
+        },
+      }],
+    },
+  };
+
+  const galleryProps = await applyDapitalGalleryBrollToFrameProps(props);
+  const brolls = galleryProps.segments.flatMap((item) => item.brolls ?? []);
+  const proofCard = brolls.find((broll) => broll.attributionSource === "dapital_deterministic_evidence_card");
+
+  assert.ok(proofCard, brolls.map((broll) => `${broll.title} | ${broll.query}`).join("\n"));
+  assert.ok(proofCard.url.startsWith("card://"));
+  assert.equal(proofCard.title, "RECEIPT CHECK");
+  assert.equal(brolls.some((broll) => /^openai_/i.test(String(broll.attributionSource ?? ""))), false);
 });
 
 test("classifies exact Dapital market claims as readable evidence visuals", () => {
