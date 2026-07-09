@@ -303,7 +303,7 @@ function placeholderBrollForBeat(
   const layout = localBeatFramesForSegment(segment, beats, beat);
   const startFrame = Math.max(0, Math.min(segment.durationInFrames - 1, layout.startFrame));
   return {
-    url: `card://dapital-placeholder/${beat.id}`,
+    url: `__dapital_timing_placeholder__/${beat.id}`,
     startFrame,
     endFrame: Math.min(
       segment.durationInFrames,
