@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, stat } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rename, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { companyIdErrorMessage } from "@/config/brand";
@@ -639,6 +639,28 @@ async function measureMp3DurationSec(filePath: string): Promise<number | null> {
   }
 }
 
+// Fish/ElevenLabs return the line audio clipped right at the last word — no
+// trailing decay/silence — which reads as the last word being cut off before the
+// next speaker (operator-reported; verified: 0 trailing silence across all lines).
+// Pad a short trailing silence so the tail has room. Called BEFORE measureMp3-
+// DurationSec so the segment duration includes it and timing stays correct.
+async function padMp3TrailingSilence(filePath: string, padSec: number): Promise<void> {
+  if (padSec <= 0) return;
+  try {
+    const tmpPath = `${filePath}.pad.mp3`;
+    await execFileAsync("ffmpeg", [
+      "-v", "error", "-y",
+      "-i", filePath,
+      "-af", `apad=pad_dur=${padSec.toFixed(3)}`,
+      "-c:a", "libmp3lame", "-q:a", "2",
+      tmpPath,
+    ]);
+    await rename(tmpPath, filePath);
+  } catch {
+    // Non-fatal: keep the original audio if padding fails.
+  }
+}
+
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 const GENERATE_CONCURRENCY = 1;
 const PUBLIC_GENERATED_BACKGROUNDS_DIR = path.join(
@@ -1172,6 +1194,9 @@ export async function POST(req: Request) {
                 console.warn(`[generate] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
                 return { index, result: null };
               }
+
+              // Give the clipped last word its tail room before measuring.
+              await padMp3TrailingSilence(filePath, 0.2);
 
               const measuredSec = await measureMp3DurationSec(filePath);
               if (measuredSec === null) {
