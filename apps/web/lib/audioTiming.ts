@@ -1,11 +1,13 @@
-export const TAIL_PADDING_SEC = 0.12;
-export const INTER_SEGMENT_PAUSE_SEC = 0.14;
+export const TAIL_PADDING_SEC = 0.16;
+export const INTER_SEGMENT_PAUSE_SEC = 0.04;
 export const SEGMENT_OVERLAP_FRAMES = 0;
 export const AUDIO_FADE_FRAMES = 1;
 
-/** Per-brand overrides for the silence padded onto each spoken line. Tighter
- * values snap up the Peter/Stewie handoffs (operator: cluely felt slow at the
- * line transitions). Omitted fields fall back to the legacy defaults. */
+/** Per-brand overrides for spoken-line timing.
+ *
+ * tailPaddingSec is written into the MP3 itself so the final word has room to
+ * decay; interSegmentPauseSec is the only extra timeline gap between speakers.
+ * Keep them separate so the anti-cutoff tail does not slow the dialogue down. */
 export type SegmentPacing = {
   interSegmentPauseSec?: number;
   tailPaddingSec?: number;

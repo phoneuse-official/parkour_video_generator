@@ -11,6 +11,7 @@ import { resolveInterSegmentPauseSec, resolveTailPaddingSec, resolveSegmentDurat
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { resolveBrollForSegment } from "@/lib/broll";
 import { synthesizeSpeechDetailed } from "@/lib/elevenlabs";
+import { padMp3TrailingSilence } from "@/lib/_node/audioPadding";
 import {
   GENERATED_AUDIO_DIR,
   ensureGeneratedDirs,
@@ -245,6 +246,9 @@ export async function PATCH(req: Request) {
       continue;
     }
 
+    const tailPaddingSec = resolveTailPaddingSec(segmentPacing);
+    const tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
+
     const measuredSec = await measureMp3DurationSec(filePath);
     if (measuredSec === null) {
       throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
@@ -273,7 +277,7 @@ export async function PATCH(req: Request) {
     }));
 
     const durationSec = measuredSec !== null
-      ? measuredSec + resolveTailPaddingSec(segmentPacing) + resolveInterSegmentPauseSec(segmentPacing)
+      ? measuredSec + (tailPadded ? 0 : tailPaddingSec) + resolveInterSegmentPauseSec(segmentPacing)
       : resolveSegmentDurationSec(words, segmentPacing);
     const broll = await resolveBrollForSegment({
       company,
