@@ -108,12 +108,12 @@
     }
   ],
   "playbackRates": {
-    "stewie": 1.18,
-    "default": 1.12
+    "stewie": 1.1,
+    "default": 1.18
   },
   "pacing": {
-    "interSegmentPauseSec": 0.04,
-    "tailPaddingSec": 0.18
+    "interSegmentPauseSec": 0.02,
+    "tailPaddingSec": 0.28
   },
   "openingFrameFile": "dapital-peter-stewie-bull.png",
   "bundleAssets": [

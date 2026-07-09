@@ -1,5 +1,5 @@
-export const TAIL_PADDING_SEC = 0.16;
-export const INTER_SEGMENT_PAUSE_SEC = 0.04;
+export const TAIL_PADDING_SEC = 0.24;
+export const INTER_SEGMENT_PAUSE_SEC = 0.02;
 export const SEGMENT_OVERLAP_FRAMES = 0;
 export const AUDIO_FADE_FRAMES = 1;
 

@@ -58,8 +58,8 @@ export function exclusiveBeatAudioPlaybackRate(
   speaker: string,
   rates?: Record<string, number>,
 ): number {
-  // Upper half of the reference band (~165-170 WPM): 1.05/1.1 tested as
-  // draggy, the old 1.22/1.3 overshot every reference winner.
+  // Peter carries longer explanation lines, so he runs faster; Stewie's
+  // reactions need more articulation so punchline words do not smear.
   //
   // ⚠️ CAPTION SYNC CONSTRAINT: applyBeatTimelineToFrameProps overrides
   // segment.audioPlaybackRate with THIS value (the playbook rate), but
@@ -69,13 +69,13 @@ export function exclusiveBeatAudioPlaybackRate(
   // plays at the playbook rate while the captions are timed at the default
   // rate → progressive caption drift (incident 2026-07-06: dapital 1.10/1.06
   // desynced). Until toFrameSegments is threaded the playbook rates, any
-  // playbook.playbackRates MUST equal these defaults. Tune pacing via
-  // interSegmentPauseSec, not the rate.
+  // playbook.playbackRates MUST equal these defaults unless toFrameSegments is
+  // also passed those same playbook rates.
   const key = speaker.trim().toLowerCase();
   if (rates) {
-    return rates[key] ?? rates.default ?? (key === "stewie" ? 1.18 : 1.12);
+    return rates[key] ?? rates.default ?? (key === "stewie" ? 1.1 : 1.18);
   }
-  return key === "stewie" ? 1.18 : 1.12;
+  return key === "stewie" ? 1.1 : 1.18;
 }
 
 const MAX_BEAT_SEC = 4.0;
