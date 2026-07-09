@@ -99,7 +99,7 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
     return [
       "Create a realistic cinematic horizontal 16:9 B-roll image for a fast TikTok-style Cluely Peter/Stewie video.",
       "CORE SUBJECT: Cluely's real-time assist in action — a person mid video-call or interview (headphones, laptop) with a SUBTLE translucent floating answer panel glowing at the edge of their screen, as if it just surfaced the perfect thing to say the moment they'd otherwise freeze.",
-      "The overlay reads as a tasteful private assistant hint: a soft glassy card with a couple of short suggested-answer lines, blurred/abstract enough to be unreadable — never real pricing, logos, or specific claims.",
+      "The overlay may include text only if it is sparse, large, crisp, and intentionally readable. Prefer soft glassy blocks, dots, glow bars, or skeleton rows; never create dense fake suggested-answer lines, pricing, logos, specific claims, placeholder words, or garbled text.",
       "Premium blue workspace lighting, confident calm subject, instantly readable at a glance.",
       "Do not include Peter, Stewie, Family Guy characters, brand logos, captions, or subtitles.",
       `Script line: ${spokenText}`,
@@ -111,8 +111,8 @@ function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: 
   return [
     `Create a realistic horizontal 16:9 B-roll image for a fast TikTok-style ${playbook.displayName} Peter/Stewie video.`,
     "The image should be concrete, cinematic, and easy to understand at a glance.",
-    "Do not include Peter, Stewie, Family Guy characters, logos, captions, subtitles, readable text, fake app UI, fake claims, fake pricing, or watermark.",
-    `If screens appear, keep text unreadable or abstract. Do not show anything that makes ${playbook.displayName} look malicious or scammy.`,
+    "Do not include Peter, Stewie, Family Guy characters, unauthorized logos, captions, subtitles, fake claims, fake pricing, watermark, or garbled text.",
+    `If screens appear, readable text is allowed only when it is sparse, large, crisp, and intentionally designed; otherwise use abstract blocks, shapes, or glow. Do not show anything that makes ${playbook.displayName} look malicious or scammy.`,
     `Script line: ${spokenText}`,
     `Nearby context: ${context}`,
     slot.aiBrief ?? "Show a concrete, relevant scene for this line with premium lighting.",

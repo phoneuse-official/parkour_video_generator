@@ -15,7 +15,7 @@
     "revealClipId": "cluely_official_launch_ad__toolbar_live_insights_closeup",
     "revealSlot": "product_bridge",
     "stockMinScore": 140,
-    "maxGeneratedImages": 14,
+    "maxGeneratedImages": 6,
     "minSegmentFrames": 84,
     "comfortHoldFrames": 70,
     "maxHoldFrames": 84,
@@ -42,7 +42,7 @@
         "durationFrames": 180,
         "librarySlot": "cta_card",
         "isProductSlot": true,
-        "aiBrief": "Show a clean Cluely-style brand close concept: premium blue workspace, laptop call setup, subtle assistant glow, space for CTA overlay but no text in the image."
+        "aiBrief": "Show a clean Cluely-style brand close concept: premium blue workspace, laptop call setup, subtle assistant glow, space for CTA overlay. Text is allowed only when sparse, large, crisp, and intentional; no dense fake UI copy or garbled text."
       },
       {
         "name": "product_bridge",
@@ -51,7 +51,7 @@
         "durationFrames": 200,
         "librarySlot": "product_bridge",
         "isProductSlot": true,
-        "aiBrief": "Show Cluely as a tasteful real-time call assistant concept: laptop video call, subtle private prompt panel glow, clean blue premium workspace, no readable UI or claims."
+        "aiBrief": "Show Cluely as a tasteful real-time call assistant concept: laptop video call, subtle private prompt panel glow made mostly of abstract blocks/dots/bars, clean blue premium workspace. Text is allowed only when sparse, large, crisp, and intentional; no dense fake UI copy, fake claims, or garbled text."
       },
       {
         "name": "sales_call",
@@ -67,14 +67,14 @@
         "startAnchor": "interview|question|answer|curveball|panic|freeze",
         "durationFrames": 150,
         "librarySlot": "concept_visual",
-        "aiBrief": "Show a realistic remote job interview: candidate in headphones facing a laptop video call, pausing calmly after a hard question, subtle helpful overlay glow without readable UI."
+        "aiBrief": "Show a realistic remote job interview: candidate in headphones facing a laptop video call, pausing calmly after a hard question, subtle helpful overlay glow. Text is allowed only when sparse, large, crisp, and intentional; no dense fake UI copy or garbled text."
       },
       {
         "name": "meeting_call",
         "keywords": "meeting|client|call|zoom|screen|share|negotiation|manager|performance review",
         "durationFrames": 150,
         "librarySlot": "concept_visual",
-        "aiBrief": "Show a realistic high-pressure meeting or client call: person about to answer while a video-call grid is blurred on screen, subtle real-time assistance glow, premium blue tone."
+        "aiBrief": "Show a realistic high-pressure meeting or client call: person about to answer while a video-call grid is blurred on screen, subtle real-time assistance glow, premium blue tone. Text is allowed only when sparse, large, crisp, and intentional; no dense fake UI copy or garbled text."
       },
       {
         "name": "hook_pressure",
@@ -86,7 +86,7 @@
     ],
     "aiVideo": {
       "enabled": true,
-      "maxPerVideo": 3,
+      "maxPerVideo": 2,
       "durationSec": 5,
       "slots": [
         "sales_call",
