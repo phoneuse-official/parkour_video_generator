@@ -45,6 +45,11 @@ export type DapitalBatchRun = {
 
 const execFileAsync = promisify(execFile);
 
+type ExpectedBatchOutput = {
+  number: number;
+  exactPrefix?: string;
+};
+
 // Machine-neutral fallbacks (2026-07-06 audit): the old Mac-path defaults
 // leaked onto the VPS — a phantom "/Volumes/Mac SSD/..." tree was silently
 // created on the Linux root disk and renders landed outside /data.
@@ -194,17 +199,65 @@ async function readCompletedAt(filePath: string): Promise<string | undefined> {
   }
 }
 
+async function scriptNumbersForParams(params: DapitalBatchParams): Promise<number[]> {
+  return (await expectedOutputsForParams(params)).map((output) => output.number);
+}
+
+function slugifyAngle(value: string, fallback: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 44)
+    .replace(/-+$/, "");
+  return slug || fallback;
+}
+
+function buildVariantId(number: number, angle: string): string {
+  return `xlsx-${String(number).padStart(3, "0")}-${slugifyAngle(angle, `script-${number}`)}`;
+}
+
+async function expectedOutputsForParams(params: DapitalBatchParams): Promise<ExpectedBatchOutput[]> {
+  if (params.xlsxPath.toLowerCase().endsWith(".json")) {
+    try {
+      const parsed = JSON.parse(await readFile(params.xlsxPath, "utf8")) as {
+        scripts?: Array<{ number?: unknown; angle?: unknown; script?: unknown }>;
+      } | Array<{ number?: unknown; angle?: unknown; script?: unknown }>;
+      const rows = Array.isArray(parsed) ? parsed : parsed.scripts ?? [];
+      const outputs = rows
+        .filter((row) => typeof row?.script === "string" && row.script.trim())
+        .map((row, index) => {
+          const number = typeof row.number === "number" ? row.number : Number(row.number);
+          const normalizedNumber = Number.isFinite(number) ? Math.trunc(number) : index + 1;
+          return {
+            number: normalizedNumber,
+            exactPrefix: `${params.clientId}-${buildVariantId(normalizedNumber, String(row.angle ?? ""))}`,
+          };
+        })
+        .filter((output) => output.number >= params.start)
+        .slice(0, params.limit);
+      if (outputs.length > 0) {
+        return outputs;
+      }
+    } catch {
+      // Fall through to the CLI range when the workbook cannot be read.
+    }
+  }
+  return Array.from({ length: params.limit }, (_, index) => ({ number: params.start + index }));
+}
+
 async function findOutputs(params: DapitalBatchParams): Promise<DapitalBatchRun["outputs"]> {
   const outputs: DapitalBatchRun["outputs"] = [];
   const entries = await readdir(params.outputDir).catch(() => []);
-  for (let number = params.start; number < params.start + params.limit; number += 1) {
-    const idPrefix = `${params.clientId}-xlsx-${String(number).padStart(3, "0")}-`;
+  for (const expected of await expectedOutputsForParams(params)) {
+    const numberPrefix = `${params.clientId}-xlsx-${String(expected.number).padStart(3, "0")}-`;
+    const idPrefix = expected.exactPrefix ?? numberPrefix;
     const videoName = entries.find((entry) => entry.startsWith(idPrefix) && entry.endsWith(".mp4"));
     const coverName = entries.find((entry) => entry.startsWith(idPrefix) && /-cover\.(?:png|jpg|jpeg)$/i.test(entry));
     const videoPath = videoName ? path.join(params.outputDir, videoName) : undefined;
     const videoStats = videoPath ? await stat(videoPath).catch(() => null) : null;
     outputs.push({
-      number,
+      number: expected.number,
       videoPath,
       coverPath: coverName ? path.join(params.outputDir, coverName) : undefined,
       sizeBytes: videoStats?.size,
@@ -302,9 +355,10 @@ async function listActiveCliClientBatchRuns(clientId: ExclusiveBatchClientId): P
     if (company !== clientId) continue;
     const match = line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);
     if (!match) continue;
+    const args = match[3] ?? line;
+    if (/\bbash\s+-lc\b|\b\/bin\/bash\b/.test(args)) continue;
     const pid = Number(match[1]);
     const elapsedSec = Number(match[2]);
-    const args = match[3] ?? line;
     const start = cliFlagNumber(args, "start", defaults.start);
     const limit = cliFlagNumber(args, "limit", defaults.limit);
     const params: DapitalBatchParams = {
@@ -318,6 +372,9 @@ async function listActiveCliClientBatchRuns(clientId: ExclusiveBatchClientId): P
       outputDir: await resolveReadableOutputDir(defaults),
     };
     const createdAt = new Date(now - (Number.isFinite(elapsedSec) ? elapsedSec * 1000 : 0)).toISOString();
+    const outputNumbers = await scriptNumbersForParams(params);
+    const firstOutput = outputNumbers[0] ?? start;
+    const lastOutput = outputNumbers.at(-1) ?? (start + limit - 1);
     runs.push({
       runId: `${clientId}-cli-${pid}`,
       createdAt,
@@ -330,7 +387,7 @@ async function listActiveCliClientBatchRuns(clientId: ExclusiveBatchClientId): P
         exitCodePath: "",
         completedAtPath: "",
       },
-      logTail: `CLI production batch is running: scripts ${start}-${start + limit - 1}.`,
+      logTail: `CLI production batch is running: scripts ${firstOutput}-${lastOutput}.`,
       outputs: await findOutputs(params),
     });
   }
