@@ -12,6 +12,7 @@ import type {
   SfxEvent,
   ViralQaReport,
 } from "./types";
+import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhraseGrouping";
 
 const DEFAULT_FPS = 30;
 // Calibrated against the 12 top reference reels (1.7M-6.3M views): winners
@@ -551,6 +552,39 @@ function cleanCaptionWord(text: string): string {
   return cleaned || text;
 }
 
+function captionBeatWidth(words: Array<{ text: string }>): number {
+  return words.reduce((sum, word, index) => {
+    const clean = cleanCaptionWord(word.text);
+    const weight =
+      /\d{4,}|[A-Z]{2,}|\/|\./.test(clean) ? 1.15 :
+      clean.length <= 2 ? 0.7 :
+      1;
+    return sum + clean.length * weight + (index > 0 ? 0.9 : 0);
+  }, 0);
+}
+
+function chunkCaptionWordsForReading<T extends { text: string }>(words: T[]): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  const maxWidth = 24;
+  for (const word of words) {
+    const candidate = [...current, word];
+    if (current.length > 0 && (current.length >= 3 || captionBeatWidth(candidate) > maxWidth)) {
+      chunks.push(current);
+      current = [];
+    }
+    current.push(word);
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return rebalanceReadableCaptionChunks(chunks, {
+    displayWidth: captionBeatWidth,
+    maxDisplayWidth: 30,
+    maxWords: 4,
+  });
+}
+
 function keywordCaptionGroupsForBeat(
   beat: BeatTimelineBeat,
   localStartFrame: number,
@@ -559,13 +593,19 @@ function keywordCaptionGroupsForBeat(
 ): FrameCaptionGroup[] {
   const startFrame = Math.max(0, localStartFrame);
   const timedWords = segmentWords
-    .filter((word) => word.endFrame > startFrame && word.startFrame < startFrame + durationFrames)
+    .filter((word) => {
+      const midpoint = (word.startFrame + word.endFrame) / 2;
+      return midpoint >= startFrame && midpoint < startFrame + durationFrames;
+    })
     .sort((left, right) => left.startFrame - right.startFrame);
   if (timedWords.length > 0) {
     const groups: FrameCaptionGroup[] = [];
-    for (let index = 0; index < timedWords.length; index += 3) {
-      const chunk = timedWords.slice(index, index + 3);
-      const text = chunk.map((word) => cleanCaptionWord(word.text).toUpperCase()).join(" ");
+    for (const chunk of chunkCaptionWordsForReading(timedWords)) {
+      const displayWords = chunk.map((word) => ({
+        ...word,
+        text: cleanCaptionWord(word.text).toUpperCase(),
+      }));
+      const text = formatCaptionText(displayWords);
       const highlighted = /\d|DAPITAL|ALPHA|LAST|FIRST|GUARANTEED|EXIT|SIGNALS|KOREAN|CHINESE|VIETNAMESE|TELEGRAM|HOURS/i.test(text);
       groups.push({
         text,
@@ -597,15 +637,18 @@ function keywordCaptionGroupsForBeat(
   const timedEndFrame = timedWords[timedWords.length - 1]?.endFrame ?? startFrame + durationFrames;
   const safeDurationFrames = Math.max(18, timedEndFrame - timedStartFrame);
   const keywords = beat.captionKeywords.length > 0 ? beat.captionKeywords : words(beat.spokenText).slice(0, 3);
-  const perGroup = keywords.length > 3 ? 2 : Math.max(2, Math.min(3, keywords.length));
+  const keywordChunks = chunkCaptionWordsForReading(
+    keywords.map((text) => ({ text })),
+  );
   const groups: FrameCaptionGroup[] = [];
 
-  for (let index = 0; index < keywords.length; index += perGroup) {
-    const chunk = keywords.slice(index, index + perGroup);
-    const chunkStart = timedStartFrame + Math.round((safeDurationFrames * index) / Math.max(1, keywords.length));
-    const chunkEnd = index + perGroup >= keywords.length
+  let keywordIndex = 0;
+  for (const chunkItems of keywordChunks) {
+    const chunk = chunkItems.map((item) => item.text);
+    const chunkStart = timedStartFrame + Math.round((safeDurationFrames * keywordIndex) / Math.max(1, keywords.length));
+    const chunkEnd = keywordIndex + chunk.length >= keywords.length
       ? timedStartFrame + safeDurationFrames
-      : timedStartFrame + Math.round((safeDurationFrames * (index + perGroup)) / Math.max(1, keywords.length));
+      : timedStartFrame + Math.round((safeDurationFrames * (keywordIndex + chunk.length)) / Math.max(1, keywords.length));
     const chunkWords = chunk.map((token, wordIndex) => ({
       text: token,
       startFrame: chunkStart + wordIndex * Math.max(4, Math.floor((chunkEnd - chunkStart) / Math.max(1, chunk.length))),
@@ -615,14 +658,15 @@ function keywordCaptionGroupsForBeat(
       highlighted: /\d|DAPITAL|ALPHA|LAST|FIRST|GUARANTEED|EXIT|SIGNALS/.test(token),
       highlightColor: /\d|ALPHA|GUARANTEED/.test(token) ? "#FACC15" : "#34D399",
     }));
+    const text = formatCaptionText(chunkWords);
     groups.push({
-      text: chunk.join(" "),
+      text,
       startFrame: chunkStart,
       endFrame: Math.max(chunkStart + 12, chunkEnd),
       words: chunkWords,
       layout: {
-        fontSize: chunk.join(" ").length > 20 ? 74 : 88,
-        lines: [chunk.join(" ")],
+        fontSize: text.length > 20 ? 74 : 88,
+        lines: [text],
         yPercent: 52,
         xPercent: 50,
         maxWidth: 860,
@@ -632,6 +676,7 @@ function keywordCaptionGroupsForBeat(
         animationId: "pop",
       },
     });
+    keywordIndex += chunk.length;
   }
 
   return groups;
@@ -660,6 +705,37 @@ function normalizeCaptionGroupTiming(groups: FrameCaptionGroup[], segmentFrames:
       };
     })
     .filter((group) => group.endFrame > group.startFrame && group.startFrame < segmentFrames);
+}
+
+function rebalanceCaptionGroupsForReading(groups: FrameCaptionGroup[]): FrameCaptionGroup[] {
+  const sorted = [...groups].sort((left, right) => left.startFrame - right.startFrame || left.endFrame - right.endFrame);
+  const chunks = rebalanceReadableCaptionChunks(
+    sorted.map((group) => group.words),
+    {
+      displayWidth: captionBeatWidth,
+      maxDisplayWidth: 30,
+      maxWords: 4,
+    },
+  );
+
+  return chunks.map((chunk) => {
+    const source = sorted.find((group) => group.words.some((word) => word === chunk[0])) ?? sorted[0];
+    const text = formatCaptionText(chunk);
+    return {
+      text,
+      startFrame: chunk[0]?.startFrame ?? source.startFrame,
+      endFrame: Math.max(
+        (chunk[0]?.startFrame ?? source.startFrame) + 10,
+        chunk[chunk.length - 1]?.endFrame ?? source.endFrame,
+      ),
+      words: chunk,
+      layout: {
+        ...source.layout,
+        fontSize: text.length > 20 ? Math.min(source.layout.fontSize, 74) : source.layout.fontSize,
+        lines: [text],
+      },
+    };
+  });
 }
 
 function brollForBeat(
@@ -858,9 +934,13 @@ export function applyBeatTimelineToFrameProps(
       cursorFrame = Math.min(segment.durationInFrames, cursorFrame + durationFrames);
       return layout;
     });
-    const captionGroups = normalizeCaptionGroupTiming(laidOut.flatMap(({ beat, startFrame, durationFrames }) =>
+    const rawCaptionGroups = laidOut.flatMap(({ beat, startFrame, durationFrames }) =>
       keywordCaptionGroupsForBeat(beat, startFrame, durationFrames, segment.words)
-    ), segment.durationInFrames);
+    );
+    const captionGroups = normalizeCaptionGroupTiming(
+      rebalanceCaptionGroupsForReading(rawCaptionGroups),
+      segment.durationInFrames,
+    );
     const brolls = beats
       .map((beat, index) => {
         const layout = laidOut[index];

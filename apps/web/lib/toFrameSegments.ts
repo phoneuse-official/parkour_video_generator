@@ -6,6 +6,7 @@ import type {
   MainCompositionInputProps,
   CreativeVisualStyle,
 } from "./types";
+import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhraseGrouping";
 import { alignCaptionWordsToTimings } from "./ttsText";
 import { exclusiveBeatAudioPlaybackRate, isExclusiveBeatCompany } from "./beatTimeline";
 
@@ -246,6 +247,13 @@ function groupWords(
   }
 
   const minDisplayFrames = 22;
+  const readableChunks = rebalanceReadableCaptionChunks(chunks, {
+    displayWidth: visualWidth,
+    maxDisplayWidth: maxVisualWidth + 4,
+    maxWords: 4,
+  });
+  chunks.splice(0, chunks.length, ...readableChunks);
+
   for (let index = 0; index < chunks.length; index++) {
     const chunk = chunks[index];
     const naturalFrames = chunk[chunk.length - 1].endFrame - chunk[0].startFrame;
@@ -283,21 +291,21 @@ function groupWords(
     );
 
     const lines: string[] = [];
-    let line = "";
+    let lineItems: FrameSegment["words"] = [];
     let lineWidth = 0;
     const maxLineWidth = Math.max(9.4, width / 2 + 1.0);
     for (const item of chunk) {
       const itemWidth = visualWidth([item]);
-      if (line && lineWidth + itemWidth > maxLineWidth && lines.length < 1) {
-        lines.push(line.trim());
-        line = "";
+      if (lineItems.length > 0 && lineWidth + itemWidth > maxLineWidth && lines.length < 1) {
+        lines.push(formatCaptionText(lineItems));
+        lineItems = [];
         lineWidth = 0;
       }
-      line += `${item.text} `;
+      lineItems.push(item);
       lineWidth += itemWidth + 0.75;
     }
-    if (line.trim()) {
-      lines.push(line.trim());
+    if (lineItems.length > 0) {
+      lines.push(formatCaptionText(lineItems));
     }
 
     const preset = options.visualStyle?.captionPreset ?? "bottom-center";
@@ -367,7 +375,7 @@ function groupWords(
         })();
 
     return {
-      text: chunk.map((item) => item.text).join(" "),
+      text: formatCaptionText(chunk),
       startFrame,
       endFrame: Math.max(startFrame + 1, endFrame),
       words: chunk,
