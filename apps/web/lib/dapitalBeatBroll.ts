@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { getCompanyConfig } from "@/config/brand";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
@@ -9,7 +10,7 @@ import { resolveBrollsForSegment } from "@/lib/broll";
 import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
-import { generateImageWithOpenAI } from "@/lib/openai";
+import { generateImageWithOpenAI, generateImageWithOpenAIReferences, type ImageReferenceInput } from "@/lib/openai";
 import { deliveredDurationSec, generateBrollVideoFromImage } from "@/lib/_node/videoGenClient";
 import type {
   BeatTimelineBeat,
@@ -55,6 +56,11 @@ const DAPITAL_STORYBOARD_ASSETS = {
   aiRealRiskControls: "/generated/broll/dapital-ai-real-risk-controls-v01.png",
   aiReadableRiskControls: "/generated/broll/dapital-ai-readable-risk-controls-v01.png",
 } as const;
+
+const DAPITAL_AI_REFERENCE_FILES = [
+  ["assets", "dapital", "Logo_Light.png"],
+  ["assets", "brand-reference", "dapital", "homepage-feed-focus-tight.png"],
+] as const;
 
 type StoryboardBroll = {
   url: string;
@@ -328,20 +334,21 @@ function dynamicDapitalPrompt(params: {
     const tokens = evidenceTokensForPrompt(text);
     return [
       "Create a realistic 16:9 B-roll image for this TikTok script moment.",
-      "This must be a readable evidence-style visual, not a generic trading desk.",
+      "This is an evidence-adjacent visual, but the image model must NOT render readable text.",
       "",
       "Script line:",
       `"${text}"`,
       "",
-      "Required readable labels from the narration:",
+      "Evidence tokens for visual context only; do not draw these tokens as text:",
       tokens || text.slice(0, 120),
       "",
       "Surrounding lines:",
       params.scriptContext,
       "",
       "Visual direction:",
-      "Make the main subject match the line literally. If the line names market moves, show a clean trading brief with large readable ticker rows, percent moves, timestamp/entry/exit rows, and one subtle chart panel. If it describes an IPO bell, confetti, Fed moment, receipt, or timestamp, show that scene plus a crisp evidence overlay. Use high-contrast readable text, vertical-video safe crop, and no tiny blurred UI.",
-      "Do not invent unrelated tickers, logos, or guaranteed-profit claims. Do not use placeholder words like storyboard, draft, mockup, sample, lorem, or AI.",
+      "Make the main subject match the line literally. If the line names market moves, show a clean phone/tablet/desk scene with BLANK panels, colored rows, chart shapes, timestamps represented by abstract blocks, and clear negative space where the app can overlay readable text later.",
+      "Use the provided Dapital logo/reference only for brand visual language. If a logo appears, it must match the reference; otherwise use no logo.",
+      "Strictly no readable text, letters, numbers, ticker symbols, fake UI copy, fake PnL, fake charts with labels, screenshots, watermarks, or placeholder words.",
     ].join("\n");
   }
   return [
@@ -358,8 +365,9 @@ function dynamicDapitalPrompt(params: {
     // The gate repeatedly flags hook images that default to a trader-at-a-desk
     // or a stock chart instead of the scene the line actually paints. Lead
     // with the literal scene; only show charts/UI when the line is about them.
-    "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a phone showing 'no results' in a broker app, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
-    "If it needs UI/screen text, keep it relevant and readable. No fake guaranteed-profit claims, no unrelated brand logos. Do not use placeholder words like storyboard, draft, mockup, sample, lorem, or AI.",
+    "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a blank phone with no readable UI, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
+    "Use the provided Dapital logo/reference only for brand visual language. If a logo appears, it must match the reference; otherwise use no logo.",
+    "Strictly no readable text, letters, numbers, ticker symbols, fake UI copy, fake PnL, fake charts with labels, screenshots, watermarks, or placeholder words.",
   ].join("\n");
 }
 
@@ -368,6 +376,19 @@ type DynamicAiBrollResult = {
   mediaType: "image" | "video";
   sourceDurationSec?: number;
 };
+
+type DynamicAiBudget = {
+  used: number;
+  max: number;
+};
+
+function hasDynamicAiBudget(budget: DynamicAiBudget): boolean {
+  return budget.used < budget.max;
+}
+
+function noteDynamicAiBrollUsed(budget: DynamicAiBudget): void {
+  budget.used += 1;
+}
 
 /** Animation is on by default (operator request 2026-07-05: stop shipping
  * static AI stills when the video model is connected); env kill-switch. */
@@ -400,6 +421,41 @@ const DAPITAL_DYNAMIC_AI_BROLL_COOLDOWN_MS = positiveEnvNumber(
 
 let consecutiveDynamicAiBrollTimeouts = 0;
 let dynamicAiBrollCooldownUntil = 0;
+let dapitalAiReferenceCache: ImageReferenceInput[] | null = null;
+
+function maxDynamicAiBrollsPerRender(totalCandidateSlots: number): number {
+  const hardMax = positiveEnvNumber("DAPITAL_AI_BROLL_MAX_PER_RENDER", 6, 0);
+  const ratio = Math.min(
+    1,
+    Math.max(0, Number(process.env.DAPITAL_AI_BROLL_MAX_RATIO ?? 0.35) || 0.35),
+  );
+  return Math.min(hardMax, Math.floor(Math.max(1, totalCandidateSlots) * ratio));
+}
+
+async function dapitalAiReferenceImages(): Promise<ImageReferenceInput[]> {
+  if (dapitalAiReferenceCache) {
+    return dapitalAiReferenceCache;
+  }
+  const images: ImageReferenceInput[] = [];
+  for (const parts of DAPITAL_AI_REFERENCE_FILES) {
+    const filePath = path.join(process.cwd(), "public", ...parts);
+    try {
+      images.push({
+        bytes: await readFile(filePath),
+        mimeType: "image/png",
+        filename: parts[parts.length - 1] ?? "dapital-reference.png",
+      });
+    } catch (error) {
+      console.warn(
+        "[dapitalBeatBroll] Dapital AI reference image missing:",
+        filePath,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  dapitalAiReferenceCache = images;
+  return images;
+}
 
 function dynamicAiBrollCircuitOpen(): boolean {
   return Date.now() < dynamicAiBrollCooldownUntil;
@@ -509,7 +565,10 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
   }
 
   try {
-    const bytes = await generateImageWithOpenAI(prompt, { size: "1536x1024" });
+    const referenceImages = await dapitalAiReferenceImages();
+    const bytes = referenceImages.length > 0
+      ? await generateImageWithOpenAIReferences({ prompt, images: referenceImages })
+      : await generateImageWithOpenAI(prompt, { size: "1536x1024" });
     await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename });
     const decodeOk = await validateLocalImageFile(filePath);
     if (decodeOk === false) {
@@ -811,9 +870,13 @@ async function resolveAiStoryboardBrollsForSegment(params: {
   fps: number;
   seed: string;
   scriptContext: string;
+  aiBudget: DynamicAiBudget;
 }): Promise<FrameBroll[]> {
   const resolved: FrameBroll[] = [];
   for (const spec of aiStoryboardSpecsForSegment(params.segment, params.scriptContext)) {
+    if (spec.dynamic && !hasDynamicAiBudget(params.aiBudget)) {
+      break;
+    }
     const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, wordFrameForAnchor(params.segment, spec.anchor)));
     const endFrame = Math.min(params.segment.durationInFrames, startFrame + spec.durationFrames);
     if (endFrame - startFrame < 10) continue;
@@ -829,6 +892,9 @@ async function resolveAiStoryboardBrollsForSegment(params: {
     if (!dynamicResult) continue;
     if (params.usedBrollUrls.has(dynamicResult.url)) continue;
     params.usedBrollUrls.add(dynamicResult.url);
+    if (spec.dynamic) {
+      noteDynamicAiBrollUsed(params.aiBudget);
+    }
     resolved.push({
       url: dynamicResult.url,
       startFrame,
@@ -1115,8 +1181,12 @@ async function resolveDapitalAiFallbackForBeat(params: {
   usedBrollUrls: Set<string>;
   seed: string;
   scriptContext: string;
+  aiBudget: DynamicAiBudget;
 }): Promise<FrameBroll | null> {
   if (isTestRuntime()) {
+    return null;
+  }
+  if (!hasDynamicAiBudget(params.aiBudget)) {
     return null;
   }
   const spec: AiStoryboardSpec = {
@@ -1147,6 +1217,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
     return null;
   }
   params.usedBrollUrls.add(dynamicResult.url);
+  noteDynamicAiBrollUsed(params.aiBudget);
   const startFrame = Math.max(0, params.existing.startFrame);
   const endFrame = Math.min(
     params.segment.durationInFrames,
@@ -1277,6 +1348,10 @@ export async function applyDapitalGalleryBrollToFrameProps(
   const beatMap = beatsByLine(inputProps);
   const selectedBeatIds = selectKeyBrollBeats(inputProps.beatTimeline.beats);
   const scriptSpecificAiBeatIds = selectScriptSpecificAiBeatIds(inputProps.beatTimeline.beats);
+  const aiBudget: DynamicAiBudget = {
+    used: 0,
+    max: maxDynamicAiBrollsPerRender(selectedBeatIds.size + inputProps.segments.length),
+  };
   const usedBrollUrls = new Set<string>();
   const variantSeed = variantSeedFromInputProps(inputProps);
   const segments: FrameSegment[] = [];
@@ -1336,9 +1411,13 @@ export async function applyDapitalGalleryBrollToFrameProps(
     // panels, otherwise the gate sees a generic chart against exact narration.
     const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
     const hookNeedsEvidence = isHookSegment && dapitalNeedsReadableEvidencePanel(segment.text);
-    if (!isHookSegment || hookNeedsEvidence) {
+    if ((!isHookSegment || hookNeedsEvidence) && !beats?.length) {
       for (const broll of storyboardBrollsForSegment(segment)) {
         if (usedBrollUrls.has(broll.url)) continue;
+        if (broll.source === "generated") {
+          if (!hasDynamicAiBudget(aiBudget)) continue;
+          noteDynamicAiBrollUsed(aiBudget);
+        }
         usedBrollUrls.add(broll.url);
         resolvedBrolls.push(broll);
       }
@@ -1349,6 +1428,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
         fps: inputProps.fps,
         seed: `${variantSeed}:${segment.id}:ai-generated`,
         scriptContext,
+        aiBudget,
       })) {
         resolvedBrolls.push(broll);
       }
@@ -1376,31 +1456,11 @@ export async function applyDapitalGalleryBrollToFrameProps(
           ? "concept_visual"
           : beatSlot;
       const existing = existingBrolls[index] ?? placeholderBrollForBeat(segment, beats, beat, slot);
-      // Physical/non-product scene beats get an AI image of that scene — the
-      // library only has trading/UI clips, so it would mismatch. Product and
-      // CTA slots keep their real Dapital UI.
+      // Library-first: even physical/script-specific beats should try the
+      // curated Dapital library first. AI only fills real gaps after the
+      // approved library cannot find a sufficiently relevant clip.
       const sceneNeedsAi =
         describesPhysicalScene(beat) && slot !== "product_bridge" && slot !== "cta_card";
-      if ((scriptSpecificAiBeatIds.has(beat.id) && needsScriptSpecificAiConcept(beat)) || sceneNeedsAi) {
-        const aiFallback = await resolveDapitalAiFallbackForBeat({
-          segment,
-          beat,
-          existing,
-          slot,
-          usedBrollUrls,
-          seed: `${variantSeed}:${segment.id}:${beat.id}:script-specific`,
-          scriptContext,
-        });
-        if (aiFallback) {
-          resolvedBrolls.push(aiFallback);
-          continue;
-        }
-      }
-      // A beat that names a specific capability (ranking, receipts,
-      // watchlist names, Hyperliquid, post-and-earn...) must not be covered
-      // by a generic official card — the final gate flags that pairing as
-      // broll_mismatch. Demand real metadata overlap; on miss the AI
-      // fallback below draws the claim instead.
       const specificClaim =
         /\brank(?:s|ed|ing)?|receipts?|timestamps?|watchlist|hyperliquid|perps?|post[- ]and[- ]earn|pnl|verified|kioxia|hynix|micron|sandisk|leverage|history\b/i
           .test(beat.spokenText) ||
@@ -1438,20 +1498,28 @@ export async function applyDapitalGalleryBrollToFrameProps(
         continue;
       }
 
-      // Library came up empty for this beat: generate the best-fitting
-      // visual instead of leaving the claim uncovered (operator rule — a
-      // relevant AI image beats a mismatched or missing one).
-      const aiFallback = await resolveDapitalAiFallbackForBeat({
-        segment,
-        beat,
-        existing,
-        slot,
-        usedBrollUrls,
-        seed: `${variantSeed}:${segment.id}:${beat.id}`,
-        scriptContext,
-      });
-      if (aiFallback) {
-        resolvedBrolls.push(aiFallback);
+      // Library came up empty for this beat. Use AI only as a bounded gap-fill
+      // for genuinely specific scenes/claims; otherwise leave the slot empty
+      // instead of turning the whole render into AI B-roll.
+      if (
+        scriptSpecificAiBeatIds.has(beat.id) ||
+        needsScriptSpecificAiConcept(beat) ||
+        sceneNeedsAi ||
+        specificClaim
+      ) {
+        const aiFallback = await resolveDapitalAiFallbackForBeat({
+          segment,
+          beat,
+          existing,
+          slot,
+          usedBrollUrls,
+          seed: `${variantSeed}:${segment.id}:${beat.id}`,
+          scriptContext,
+          aiBudget,
+        });
+        if (aiFallback) {
+          resolvedBrolls.push(aiFallback);
+        }
       }
     }
 
