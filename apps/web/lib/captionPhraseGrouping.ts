@@ -34,6 +34,7 @@ const TRAILING_BINDERS = new Set([
   "when",
   "where",
   "real",
+  "line",
   "and",
   "or",
   "but",
@@ -107,16 +108,18 @@ export function formatCaptionText<T extends { text: string }>(items: T[]): strin
 export function rebalanceReadableCaptionChunks<T extends { text: string }>(
   rawChunks: T[][],
   options: {
-    displayWidth: (chunk: T[]) => number;
-    maxDisplayWidth: number;
+    displayWidth?: (chunk: T[]) => number;
+    maxDisplayWidth?: number;
     maxWords?: number;
   },
 ): T[][] {
   const chunks = rawChunks.map((chunk) => [...chunk]).filter((chunk) => chunk.length > 0);
   const maxWords = options.maxWords ?? 4;
+  const maxDisplayWidth = options.maxDisplayWidth ?? Number.POSITIVE_INFINITY;
+  const displayWidth = options.displayWidth ?? ((chunk: T[]) => formatCaptionText(chunk).length);
   const fits = (chunk: T[]) =>
     meaningfulCount(chunk) <= maxWords &&
-    options.displayWidth(chunk) <= options.maxDisplayWidth;
+    displayWidth(chunk) <= maxDisplayWidth;
 
   for (let pass = 0; pass < chunks.length * 3; pass++) {
     let changed = false;
