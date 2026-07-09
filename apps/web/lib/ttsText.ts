@@ -34,7 +34,7 @@ const KEEP_AS_LETTERS = new Set(["CEO", "CTO", "CFO", "IPO", "PNL", "ETF", "CPI"
 /** Brand/proper-noun names Fish/ElevenLabs mangles; caption keeps the real
  * spelling, TTS gets a phonetic respelling (no spaces → no injected pause). */
 const NAME_PRONUNCIATIONS = new Map<string, string>([
-  ["CLUELY", "Cloolee"],
+  ["CLUELY", "Cluelee"],
   // Dapital reads correctly as-is — a respelling only mangles it ("dupital").
   // Only add a brand here if the TTS genuinely mispronounces it.
   ["HYPERLIQUID", "Hyper-liquid"],

@@ -346,9 +346,9 @@ function dynamicDapitalPrompt(params: {
       params.scriptContext,
       "",
       "Visual direction:",
-      "Make the main subject match the line literally. If the line names market moves, show a clean phone/tablet/desk scene with BLANK panels, colored rows, chart shapes, timestamps represented by abstract blocks, and clear negative space where the app can overlay readable text later.",
+      "Make the main subject match the line literally. If the line names market moves, show a clean phone/tablet/desk scene with simple visual shapes and clear negative space.",
       "Use the provided Dapital logo/reference only for brand visual language. If a logo appears, it must match the reference; otherwise use no logo.",
-      "Strictly no readable text, letters, numbers, ticker symbols, fake UI copy, fake PnL, fake charts with labels, screenshots, watermarks, or placeholder words.",
+      "Readable text is allowed only when it is sparse, large, crisp, and intentionally designed. Do not invent dense UI copy, tiny labels, ticker symbols, fake PnL, fake trade tables, fake screenshots, watermarks, placeholder words, or garbled text.",
     ].join("\n");
   }
   return [
@@ -365,9 +365,9 @@ function dynamicDapitalPrompt(params: {
     // The gate repeatedly flags hook images that default to a trader-at-a-desk
     // or a stock chart instead of the scene the line actually paints. Lead
     // with the literal scene; only show charts/UI when the line is about them.
-    "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a blank phone with no readable UI, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
+    "If the line names a concrete place, object, or action — a security camera over a desk, a courtroom exhibit, a poker dealer's cut card, a gym barbell, a Thanksgiving toast, a phone, a package on a doorstep — RENDER THAT SCENE literally, photoreal and cinematic, as the main subject. Do NOT fall back to a person at a desk with charts unless the line is literally about that.",
     "Use the provided Dapital logo/reference only for brand visual language. If a logo appears, it must match the reference; otherwise use no logo.",
-    "Strictly no readable text, letters, numbers, ticker symbols, fake UI copy, fake PnL, fake charts with labels, screenshots, watermarks, or placeholder words.",
+    "Readable text is allowed only when it is sparse, large, crisp, and intentionally designed. Do not invent dense UI copy, tiny labels, ticker symbols, fake PnL, fake trade tables, fake screenshots, watermarks, placeholder words, or garbled text.",
   ].join("\n");
 }
 
@@ -791,21 +791,10 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
 function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: string): AiStoryboardSpec[] {
   const text = segment.text.toLowerCase();
   if (dapitalNeedsReadableEvidencePanel(segment.text)) {
-    const hybridScene = /\b(?:bell|confetti|courtroom|security cam|cctv|poker|dealer|thanksgiving|gym|package|doorstep|headline|newspaper)\b/i
-      .test(segment.text);
-    return [{
-      title: dapitalAiLabel(hybridScene ? "hybrid" : "evidence", hybridScene ? "script claim with readable proof overlay" : "readable market claim panel"),
-      query: `ai-generated | readable evidence | ${segment.text.slice(0, 90)}`,
-      anchor: /\b[a-z0-9]+\b/i,
-      durationFrames: 108,
-      prompt: dynamicDapitalPrompt({
-        segment,
-        scriptContext,
-        slot: "proof_source",
-        forceEvidence: true,
-      }),
-      dynamic: true,
-    }];
+    // AI image models cannot be trusted to synthesize readable market proof.
+    // Those beats must resolve from the approved Dapital library/reference
+    // assets; otherwise we would create fake UI with garbled text.
+    return [];
   }
   if (/\bdead last|info chain|blows up\b/.test(text)) {
     return [];
@@ -904,7 +893,7 @@ async function resolveAiStoryboardBrollsForSegment(params: {
       mediaType: dynamicResult.mediaType,
       query: dapitalCleanBrollText(spec.query),
       title: dapitalCleanBrollText(spec.title),
-      attributionSource: dapitalNeedsReadableEvidencePanel(params.segment.text) ? "openai_dapital_evidence" : "cached_ai_broll",
+      attributionSource: "cached_ai_broll",
     });
   }
   return resolved;
@@ -1186,17 +1175,18 @@ async function resolveDapitalAiFallbackForBeat(params: {
   if (isTestRuntime()) {
     return null;
   }
+  if (dapitalNeedsReadableEvidencePanel(params.beat.spokenText)) {
+    return null;
+  }
   if (!hasDynamicAiBudget(params.aiBudget)) {
     return null;
   }
   const spec: AiStoryboardSpec = {
-    title: dapitalNeedsReadableEvidencePanel(params.beat.spokenText)
-      ? dapitalAiLabel("evidence", "script-specific Dapital proof visual")
-      : "AI fallback: script-specific Dapital B-roll",
+    title: "AI fallback: script-specific Dapital B-roll",
     query: `dapital-approved-library | ai-fallback | ${params.beat.spokenText.slice(0, 90)}`,
     anchor: /\b[a-z0-9]+\b/i,
     durationFrames: displayFramesForSlot(
-      dapitalNeedsReadableEvidencePanel(params.beat.spokenText) ? "proof_source" : "concept_visual",
+      "concept_visual",
       params.segment.durationInFrames,
       Math.max(0, params.existing.startFrame),
     ),
@@ -1204,7 +1194,6 @@ async function resolveDapitalAiFallbackForBeat(params: {
       segment: params.segment,
       scriptContext: params.scriptContext,
       slot: params.slot,
-      forceEvidence: dapitalNeedsReadableEvidencePanel(params.beat.spokenText),
     }),
     dynamic: true,
   };
@@ -1234,9 +1223,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
     query: spec.query,
     title: dapitalCleanBrollText(spec.title),
     attributionUrl: undefined,
-    attributionSource: dapitalNeedsReadableEvidencePanel(params.beat.spokenText)
-      ? "openai_dapital_evidence"
-      : "openai_script_context_fallback",
+    attributionSource: "openai_script_context_fallback",
   };
 }
 
@@ -1407,8 +1394,8 @@ export async function applyDapitalGalleryBrollToFrameProps(
     }
 
     // Plain hooks come from the user-provided hook library (hook_graphic
-    // manifests). Specific market-claim hooks need readable evidence/hybrid
-    // panels, otherwise the gate sees a generic chart against exact narration.
+    // manifests). Specific market-claim hooks need approved readable evidence
+    // from the library/reference assets; AI must not synthesize fake proof UI.
     const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
     const hookNeedsEvidence = isHookSegment && dapitalNeedsReadableEvidencePanel(segment.text);
     if ((!isHookSegment || hookNeedsEvidence) && !beats?.length) {
@@ -1461,10 +1448,11 @@ export async function applyDapitalGalleryBrollToFrameProps(
       // approved library cannot find a sufficiently relevant clip.
       const sceneNeedsAi =
         describesPhysicalScene(beat) && slot !== "product_bridge" && slot !== "cta_card";
+      const needsReadableEvidence = dapitalNeedsReadableEvidencePanel(beat.spokenText);
       const specificClaim =
         /\brank(?:s|ed|ing)?|receipts?|timestamps?|watchlist|hyperliquid|perps?|post[- ]and[- ]earn|pnl|verified|kioxia|hynix|micron|sandisk|leverage|history\b/i
           .test(beat.spokenText) ||
-        dapitalNeedsReadableEvidencePanel(beat.spokenText);
+        needsReadableEvidence;
       const resolved = await resolveDapitalLibraryBroll({
         slot,
         segment: plannedSegmentForBeat(segment, beat, slot),
@@ -1502,10 +1490,13 @@ export async function applyDapitalGalleryBrollToFrameProps(
       // for genuinely specific scenes/claims; otherwise leave the slot empty
       // instead of turning the whole render into AI B-roll.
       if (
-        scriptSpecificAiBeatIds.has(beat.id) ||
-        needsScriptSpecificAiConcept(beat) ||
-        sceneNeedsAi ||
-        specificClaim
+        !needsReadableEvidence &&
+        (
+          scriptSpecificAiBeatIds.has(beat.id) ||
+          needsScriptSpecificAiConcept(beat) ||
+          sceneNeedsAi ||
+          specificClaim
+        )
       ) {
         const aiFallback = await resolveDapitalAiFallbackForBeat({
           segment,
