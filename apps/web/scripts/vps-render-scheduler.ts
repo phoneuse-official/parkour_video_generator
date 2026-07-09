@@ -147,6 +147,8 @@ async function status(): Promise<void> {
   console.log(`state: ${vpsSchedulerStatePath()}`);
   console.log(`load: ${snapshot.load1.toFixed(2)} ${snapshot.load5.toFixed(2)} ${snapshot.load15.toFixed(2)}`);
   console.log(`mem: ${snapshot.memAvailableGb.toFixed(1)}GB available / ${snapshot.memTotalGb.toFixed(1)}GB total`);
+  console.log(`disk: ${snapshot.diskAvailableGb.toFixed(1)}GB available / ${snapshot.diskTotalGb.toFixed(1)}GB total (${snapshot.diskUsedPercent}% used)`);
+  console.log(`render pids: ${snapshot.activeRenderPids.join(", ") || "-"}`);
   console.log(`remotion pids: ${snapshot.activeRemotionPids.join(", ") || "-"}`);
   console.log(`exclusive pids: ${snapshot.activeExclusiveBatchPids.join(", ") || "-"}`);
   console.log("");

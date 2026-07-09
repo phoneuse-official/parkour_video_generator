@@ -9,7 +9,10 @@ import {
 
 const policy: VpsSchedulerPolicy = {
   minAvailableMemGb: 12,
-  maxLoad1: 6,
+  minAvailableDiskGb: 30,
+  maxDiskUsedPercent: 82,
+  maxLoad1: 12,
+  maxActiveRenderProcesses: 2,
   maxRunningHeavyTasks: 1,
   blockExclusiveWhileAnyExclusiveRuns: true,
 };
@@ -23,6 +26,10 @@ function snapshot(overrides: Partial<VpsResourceSnapshot> = {}): VpsResourceSnap
     cpuCount: 8,
     memAvailableGb: 16,
     memTotalGb: 32,
+    diskAvailableGb: 120,
+    diskTotalGb: 225,
+    diskUsedPercent: 47,
+    activeRenderPids: [],
     activeRemotionPids: [],
     activeExclusiveBatchPids: [],
     ...overrides,
@@ -37,16 +44,28 @@ describe("VPS render scheduler gate", () => {
     );
   });
 
-  it("blocks render-heavy tasks during active Remotion renders", () => {
+  it("blocks render-heavy tasks when render slots are full", () => {
     const decision = evaluateVpsSchedulerGate(
-      snapshot({ activeRemotionPids: [123, 456] }),
+      snapshot({ activeRenderPids: [123, 456] }),
       policy,
       { kind: "generic", resourceClass: "render-heavy" },
       0,
     );
 
     assert.equal(decision.ok, false);
-    assert.match(decision.reason, /Remotion/);
+    assert.match(decision.reason, /render slots busy/);
+  });
+
+  it("blocks render-heavy tasks when disk is too full", () => {
+    const decision = evaluateVpsSchedulerGate(
+      snapshot({ diskAvailableGb: 12, diskUsedPercent: 94 }),
+      policy,
+      { kind: "generic", resourceClass: "render-heavy" },
+      0,
+    );
+
+    assert.equal(decision.ok, false);
+    assert.match(decision.reason, /available disk|disk used/);
   });
 
   it("blocks exclusive batches while another exclusive CLI batch is active", () => {
@@ -64,7 +83,7 @@ describe("VPS render scheduler gate", () => {
   it("allows light tasks even when render-heavy resources are busy", () => {
     assert.deepEqual(
       evaluateVpsSchedulerGate(
-        snapshot({ memAvailableGb: 4, load1: 10, activeRemotionPids: [123] }),
+        snapshot({ memAvailableGb: 4, load1: 20, diskAvailableGb: 1, activeRenderPids: [123, 456] }),
         policy,
         { kind: "generic", resourceClass: "light" },
         1,

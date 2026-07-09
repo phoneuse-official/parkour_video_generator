@@ -712,6 +712,19 @@ export const ZH_DICT: Record<string, string> = {
   "SOP pass": "SOP 通过",
   "SOP review": "SOP 待审",
   "SOP fail": "SOP 失败",
+  "Operator Assistant": "运行助手",
+  AI: "AI",
+  Rules: "规则",
+  "Reads VPS resources, scheduler holds, and active queues before recommending the next safe action.":
+    "读取 VPS 资源、调度器阻塞原因和当前队列，再建议下一步安全操作。",
+  Analyze: "分析",
+  Scheduler: "调度器",
+  "Recommended actions": "建议操作",
+  Warnings: "警告",
+  "No active warnings.": "暂无活跃警告。",
+  "Analyzing current workload...": "正在分析当前任务负载...",
+  "Operator Assistant could not load: {error}": "运行助手加载失败：{error}",
+  "No analysis yet.": "还没有分析结果。",
 
   // --- Library page ---
   "Local MP4 renders, exports, and review status from completed workflows.":

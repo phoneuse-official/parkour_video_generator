@@ -53,13 +53,20 @@ export type VpsResourceSnapshot = {
   cpuCount: number;
   memAvailableGb: number;
   memTotalGb: number;
+  diskAvailableGb: number;
+  diskTotalGb: number;
+  diskUsedPercent: number;
+  activeRenderPids: number[];
   activeRemotionPids: number[];
   activeExclusiveBatchPids: number[];
 };
 
 export type VpsSchedulerPolicy = {
   minAvailableMemGb: number;
+  minAvailableDiskGb: number;
+  maxDiskUsedPercent: number;
   maxLoad1: number;
+  maxActiveRenderProcesses: number;
   maxRunningHeavyTasks: number;
   blockExclusiveWhileAnyExclusiveRuns: boolean;
 };
@@ -70,7 +77,10 @@ export type VpsSchedulerDecision =
 
 export const DEFAULT_VPS_SCHEDULER_POLICY: VpsSchedulerPolicy = {
   minAvailableMemGb: Number(process.env.VPS_SCHEDULER_MIN_AVAILABLE_GB ?? 12),
-  maxLoad1: Number(process.env.VPS_SCHEDULER_MAX_LOAD1 ?? 6),
+  minAvailableDiskGb: Number(process.env.VPS_SCHEDULER_MIN_AVAILABLE_DISK_GB ?? 30),
+  maxDiskUsedPercent: Number(process.env.VPS_SCHEDULER_MAX_DISK_USED_PERCENT ?? 82),
+  maxLoad1: Number(process.env.VPS_SCHEDULER_MAX_LOAD1 ?? Math.max(8, os.cpus().length * 1.5)),
+  maxActiveRenderProcesses: Number(process.env.VPS_SCHEDULER_MAX_ACTIVE_RENDER_PROCESSES ?? 2),
   maxRunningHeavyTasks: Number(process.env.VPS_SCHEDULER_MAX_HEAVY_TASKS ?? 1),
   blockExclusiveWhileAnyExclusiveRuns: process.env.VPS_SCHEDULER_BLOCK_EXCLUSIVE_BATCHES !== "0",
 };
@@ -178,11 +188,26 @@ export function evaluateVpsSchedulerGate(
       reason: `available RAM ${snapshot.memAvailableGb.toFixed(1)}GB < ${policy.minAvailableMemGb}GB`,
     };
   }
+  if (snapshot.diskAvailableGb < policy.minAvailableDiskGb) {
+    return {
+      ok: false,
+      reason: `available disk ${snapshot.diskAvailableGb.toFixed(1)}GB < ${policy.minAvailableDiskGb}GB`,
+    };
+  }
+  if (snapshot.diskUsedPercent > policy.maxDiskUsedPercent) {
+    return {
+      ok: false,
+      reason: `disk used ${snapshot.diskUsedPercent}% > ${policy.maxDiskUsedPercent}%`,
+    };
+  }
   if (snapshot.load1 > policy.maxLoad1) {
     return { ok: false, reason: `load1 ${snapshot.load1.toFixed(2)} > ${policy.maxLoad1}` };
   }
-  if (snapshot.activeRemotionPids.length > 0) {
-    return { ok: false, reason: `Remotion/ffmpeg already active (${snapshot.activeRemotionPids.length} processes)` };
+  if (snapshot.activeRenderPids.length >= policy.maxActiveRenderProcesses) {
+    return {
+      ok: false,
+      reason: `render slots busy (${snapshot.activeRenderPids.length}/${policy.maxActiveRenderProcesses} processes)`,
+    };
   }
   if (runningManagedHeavyTasks >= policy.maxRunningHeavyTasks) {
     return { ok: false, reason: `managed render-heavy slot is occupied (${runningManagedHeavyTasks})` };
@@ -202,9 +227,17 @@ export async function collectVpsResourceSnapshot(): Promise<VpsResourceSnapshot>
   const meminfo = await readFile("/proc/meminfo", "utf8").catch(() => "");
   const memAvailableKb = Number(meminfo.match(/^MemAvailable:\s+(\d+)/m)?.[1] ?? 0);
   const memTotalKb = Number(meminfo.match(/^MemTotal:\s+(\d+)/m)?.[1] ?? 0);
+  const diskOutput = await execFileAsync("df", ["-Pk", process.env.GENERATED_DIR?.trim() || "/"], { maxBuffer: 256 * 1024 })
+    .then((result) => result.stdout)
+    .catch(() => "");
+  const diskFields = diskOutput.trim().split("\n").at(-1)?.split(/\s+/) ?? [];
+  const diskTotalKb = Number(diskFields[1] ?? 0);
+  const diskAvailableKb = Number(diskFields[3] ?? 0);
+  const diskUsedPercent = Number(String(diskFields[4] ?? "0").replace("%", ""));
   const ps = await execFileAsync("ps", ["-eo", "pid=,args="], { maxBuffer: 2 * 1024 * 1024 })
     .then((result) => result.stdout)
     .catch(() => "");
+  const activeRenderPids: number[] = [];
   const activeRemotionPids: number[] = [];
   const activeExclusiveBatchPids: number[] = [];
   for (const line of ps.split("\n")) {
@@ -218,6 +251,12 @@ export async function collectVpsResourceSnapshot(): Promise<VpsResourceSnapshot>
     ) {
       activeRemotionPids.push(pid);
     }
+    if (
+      /remotion-cli\.js render|pnpm exec remotion render|@remotion\/compositor|chrome-headless-shell/i.test(args) ||
+      (/ffmpeg\b/i.test(args) && /\/data\/parkourforge\/runtime\/video-worker\/jobs|react-motion-render|cli-render-batch/i.test(args))
+    ) {
+      activeRenderPids.push(pid);
+    }
     if (/scripts\/cli-render-batch\.ts/.test(args) && !/\/usr\/local\/bin\/pnpm|\/pnpm /.test(args)) {
       activeExclusiveBatchPids.push(pid);
     }
@@ -230,6 +269,10 @@ export async function collectVpsResourceSnapshot(): Promise<VpsResourceSnapshot>
     cpuCount: os.cpus().length,
     memAvailableGb: memAvailableKb > 0 ? memAvailableKb / 1024 / 1024 : os.freemem() / 1024 / 1024 / 1024,
     memTotalGb: memTotalKb > 0 ? memTotalKb / 1024 / 1024 : os.totalmem() / 1024 / 1024 / 1024,
+    diskAvailableGb: diskAvailableKb > 0 ? diskAvailableKb / 1024 / 1024 : 0,
+    diskTotalGb: diskTotalKb > 0 ? diskTotalKb / 1024 / 1024 : 0,
+    diskUsedPercent: Number.isFinite(diskUsedPercent) ? diskUsedPercent : 0,
+    activeRenderPids,
     activeRemotionPids,
     activeExclusiveBatchPids,
   };

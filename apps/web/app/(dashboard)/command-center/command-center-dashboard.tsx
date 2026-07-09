@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
   BarChart3,
+  Bot,
   CheckCircle2,
   CircleDashed,
   Database,
@@ -145,6 +146,19 @@ type Overview = {
 
 type Workload = NonNullable<Overview["workload"]>;
 type WorkloadLane = Workload["lanes"][number];
+
+type OperatorInsight = {
+  mode: "ai" | "rules";
+  headline: string;
+  summary: string;
+  recommendedActions: string[];
+  warnings: string[];
+  scheduler: {
+    queued: number;
+    running: number;
+    decision: string;
+  };
+};
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -549,6 +563,120 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
   );
 }
 
+function OperatorAssistant({ overview }: { overview: Overview }) {
+  const t = useT();
+  const [insight, setInsight] = useState<OperatorInsight | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const requestedInitial = useRef(false);
+
+  const loadInsight = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch("/api/command-center/operator", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ overview }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setInsight((await response.json()) as OperatorInsight);
+      setError("");
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    } finally {
+      setLoading(false);
+    }
+  }, [overview]);
+
+  useEffect(() => {
+    if (requestedInitial.current) return;
+    requestedInitial.current = true;
+    void loadInsight();
+  }, [loadInsight]);
+
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex min-w-0 gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">
+            <Bot className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold">{t("Operator Assistant")}</h2>
+              {insight && (
+                <span className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                  {insight.mode === "ai" ? t("AI") : t("Rules")}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t("Reads VPS resources, scheduler holds, and active queues before recommending the next safe action.")}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadInsight()}
+          disabled={loading}
+          className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+        >
+          <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+          {t("Analyze")}
+        </button>
+      </div>
+
+      <div className="mt-4 rounded-lg border border-border bg-background p-4">
+        {insight ? (
+          <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
+            <div>
+              <h3 className="text-sm font-semibold">{t(insight.headline)}</h3>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">{t(insight.summary)}</p>
+              <div className="mt-3 rounded-md bg-card px-3 py-2 text-xs text-muted-foreground">
+                {t("Scheduler")}: {insight.scheduler.queued} {t("queued")} / {insight.scheduler.running} {t("running")} ·{" "}
+                {t(insight.scheduler.decision)}
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Recommended actions")}</div>
+                <div className="mt-2 grid gap-2">
+                  {insight.recommendedActions.map((action) => (
+                    <div key={action} className="rounded-md border border-border bg-card px-3 py-2 text-sm">
+                      {t(action)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Warnings")}</div>
+                <div className="mt-2 grid gap-2">
+                  {insight.warnings.length > 0 ? insight.warnings.map((warning) => (
+                    <div key={warning} className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                      {t(warning)}
+                    </div>
+                  )) : (
+                    <div className="rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
+                      {t("No active warnings.")}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="text-sm text-muted-foreground">
+            {loading ? t("Analyzing current workload...") : error ? t("Operator Assistant could not load: {error}", { error }) : t("No analysis yet.")}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function BarRow({
   label,
   value,
@@ -721,6 +849,7 @@ export function CommandCenterDashboard() {
             </section>
 
             <WorkloadOverview overview={overview} />
+            <OperatorAssistant overview={overview} />
 
             <section className="rounded-lg border border-border bg-card p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
