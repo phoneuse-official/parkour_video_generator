@@ -128,6 +128,14 @@ remote-job idea. Vercel hosts the UI; heavy routes proxy to the VPS Next.js:
   (lane count, code max 8) AND `CODEX_VARIANT_PARENT_WORKERS=8` (per-parent
   cap, default 4 — THIS is what limits a single big variant batch). Restart
   `parkourforge-video-worker` to apply; in-flight jobs auto-requeue.
+- Adaptive Remix cap: keep `CODEX_VARIANT_WORKERS=8`, leave
+  `CODEX_VARIANT_ADAPTIVE_CONCURRENCY=1` (default). The worker runs up to
+  `CODEX_VARIANT_SOLO_WORKERS` (default: `CODEX_VARIANT_WORKERS`) when Remix
+  is alone, but drops to `CODEX_VARIANT_SHARED_WORKERS=4` when a heavy
+  external batch is detected (`scripts/cli-render-batch.ts` or
+  `/tmp/cli-render-batch-*`). Override detection with
+  `CODEX_VARIANT_SHARED_BUSY_PATTERNS=pattern1,pattern2`; set
+  `CODEX_VARIANT_ADAPTIVE_CONCURRENCY=0` only for manual fixed concurrency.
 - Env: `GENERATED_DIR=/data/parkourforge` (remapped off the Mac path),
   `WORKER_PROXY_TOKEN` set (activates the receiver gate),
   `PRODUCTION_WORKER_BASE_URL` UNSET for the web service (must run locally,

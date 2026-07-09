@@ -92,6 +92,7 @@ WORKER_THREADS: list[threading.Thread] = []
 STOP_EVENT = threading.Event()
 QUEUE_WAKE_EVENT = threading.Event()
 PROCESS_LOCK = threading.Lock()
+VARIANT_CLAIM_LOCK = threading.Lock()
 ACTIVE_PROCESS_GROUPS: dict[str, set[int]] = {}
 STOP_REQUESTED_JOB_IDS: set[str] = set()
 WORKER_CONTEXT = threading.local()
@@ -102,6 +103,7 @@ LAST_STALE_CLEANUP_AT = 0.0
 STALE_CLEANUP_INTERVAL_SEC = 60.0
 NO_ACTIVE_PROCESS_REQUEUE_AFTER_SEC = 180.0
 SUPPORTS_PROCESS_GROUPS = hasattr(os, "getpgid") and hasattr(os, "killpg")
+VARIANT_BUSY_PROCESS_CACHE: dict[str, Any] = {"checked_at": 0.0, "busy": False}
 
 
 def _remote_worker_mode() -> bool:
@@ -243,6 +245,99 @@ def _env_bool(name: str, default: bool) -> bool:
     if raw is None:
         return default
     return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _variant_busy_process_cache_ttl_sec() -> float:
+    return _env_float("CODEX_VARIANT_BUSY_PROCESS_CACHE_SEC", 3.0, minimum=0.0, maximum=30.0)
+
+
+def _variant_busy_process_patterns() -> tuple[str, ...]:
+    raw = os.getenv("CODEX_VARIANT_SHARED_BUSY_PATTERNS", "")
+    parts = [part.strip() for part in raw.split(",") if part.strip()]
+    if not parts:
+        parts = [
+            "scripts/cli-render-batch.ts",
+            "/tmp/cli-render-batch-",
+        ]
+    return tuple(parts)
+
+
+def _iter_process_cmdlines() -> list[str]:
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return []
+    current_pid = os.getpid()
+    cmdlines: list[str] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if int(entry.name) == current_pid:
+                continue
+            raw = (entry / "cmdline").read_bytes()
+        except Exception:
+            continue
+        if not raw:
+            continue
+        cmdline = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+        if cmdline:
+            cmdlines.append(cmdline)
+    return cmdlines
+
+
+def _external_heavy_render_active() -> bool:
+    if not _env_bool("CODEX_VARIANT_ADAPTIVE_CONCURRENCY", True):
+        return False
+
+    now = time.monotonic()
+    ttl = _variant_busy_process_cache_ttl_sec()
+    try:
+        checked_at = float(VARIANT_BUSY_PROCESS_CACHE.get("checked_at") or 0.0)
+    except Exception:
+        checked_at = 0.0
+    if ttl > 0 and now - checked_at < ttl:
+        return bool(VARIANT_BUSY_PROCESS_CACHE.get("busy"))
+
+    patterns = _variant_busy_process_patterns()
+    busy = any(any(pattern in cmdline for pattern in patterns) for cmdline in _iter_process_cmdlines())
+    VARIANT_BUSY_PROCESS_CACHE["checked_at"] = now
+    VARIANT_BUSY_PROCESS_CACHE["busy"] = busy
+    return busy
+
+
+def _variant_processing_count() -> int:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM jobs
+            WHERE status = 'PROCESSING'
+              AND parent_job_id IS NOT NULL
+              AND COALESCE(project_mode, 'growth') != 'ad'
+            """
+        ).fetchone()
+    return int(row["count"] if row is not None else 0)
+
+
+def _variant_lane_worker_cap() -> int:
+    configured_workers = _env_int("CODEX_VARIANT_WORKERS", 4, minimum=0, maximum=8)
+    solo_workers = _env_int("CODEX_VARIANT_SOLO_WORKERS", configured_workers, minimum=0, maximum=8)
+    shared_workers = _env_int(
+        "CODEX_VARIANT_SHARED_WORKERS",
+        min(4, solo_workers),
+        minimum=0,
+        maximum=8,
+    )
+    if _external_heavy_render_active():
+        return min(solo_workers, shared_workers)
+    return solo_workers
+
+
+def _variant_lane_may_claim() -> bool:
+    cap = _variant_lane_worker_cap()
+    if cap <= 0:
+        return False
+    return _variant_processing_count() < cap
 
 
 def gemini_subtitle_sampling_args() -> list[str]:
@@ -3185,7 +3280,13 @@ def recover_stale_queue_jobs_once() -> None:
 
 def pump_queue_once(lane: str = "any") -> bool:
     recover_stale_queue_jobs_once()
-    claimed_job_id = claim_next_queued_job(lane)
+    if lane == "variant":
+        with VARIANT_CLAIM_LOCK:
+            if not _variant_lane_may_claim():
+                return False
+            claimed_job_id = claim_next_queued_job(lane)
+    else:
+        claimed_job_id = claim_next_queued_job(lane)
     if claimed_job_id is None:
         return False
     process_queued_job(claimed_job_id)
