@@ -116,7 +116,10 @@ function textMentionsCompany(text: string, company: { name: string; mentionAlias
 }
 
 function textLooksLikeCta(text: string): boolean {
-  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
+  // NOTE: `comments?` (not `comment`) — v3 dapital scripts close with "ALPHA's in
+  // the comments" (plural); matching only "comment" missed it, so ensureDapitalFinalCta
+  // appended a SECOND CTA on top (operator-reported double-CTA). "hop on" also counts.
+  return /\b(comments?|dm|send|checklist|template|download|link|hop on)\b/i.test(text) ||
     /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
 }
 
