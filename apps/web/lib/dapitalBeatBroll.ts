@@ -266,6 +266,117 @@ function dapitalCleanBrollText(value: string): string {
     .trim();
 }
 
+function encodeDapitalCardBroll(payload: {
+  kind: "source_receipt" | "playbook_card";
+  eyebrow: string;
+  title: string;
+  lines: string[];
+}): string {
+  return `card://${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+
+function dapitalNeedsDeterministicProofCard(text: string): boolean {
+  return /\b(?:receipt|timestamps?|no timestamp|no trade|verified|profile|entry|exit|position|pnl|p&l|trade card|chart|group chat|text|badge|badges|confetti|streak|streaks|trade count|leaderboard|ranked|ranks|profit|posts drive real trades|paid when|likes pay nothing|counts your taps|counts your money)\b/i
+    .test(text);
+}
+
+function shortProofLine(value: string): string {
+  const cleaned = value
+    .replace(/\s+/g, " ")
+    .replace(/[“”"]/g, "")
+    .trim()
+    .replace(/[.!?]+$/g, "");
+  return cleaned.length > 44 ? `${cleaned.slice(0, 41).trim()}...` : cleaned;
+}
+
+function dapitalProofCardPayload(text: string): {
+  kind: "source_receipt";
+  eyebrow: string;
+  title: string;
+  lines: string[];
+} {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const lower = normalized.toLowerCase();
+  if (/\bgroup chat|text\b/.test(lower) && /\b(?:400|trades?|badge)\b/.test(lower)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "GROUP CHAT RECEIPT",
+      lines: ["400 trades this month", "Badge does not prove profit", "Read 11:58 PM"],
+    };
+  }
+  if (/\bleaderboard|ranked|ranks|profit|pnl|p&l|verified traders?\b/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "VERIFIED PNL FEED",
+      lines: ["Ranked by actual PnL", "Positions are timestamped", "Profit beats loud posts"],
+    };
+  }
+  if (/\bconfetti|streak|badge|trade count|gamif/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "GAMIFICATION TRAP",
+      lines: ["Confetti", "Streak counters", "More trades does not mean profit"],
+    };
+  }
+  if (/\bpaid when|posts drive real trades|likes pay nothing|payout|monetization\b/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "POSTS THAT PAY",
+      lines: ["Real trades drive payouts", "Likes pay nothing", "Performance decides rewards"],
+    };
+  }
+  if (/\bcounts your taps|counts your money|tap count|money\b/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "TAPS VS MONEY",
+      lines: ["Other apps count taps", "Dapital counts PnL", "Money beats badges"],
+    };
+  }
+  if (/\breceipt\b/.test(lower) && /\bchart\b/.test(lower)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "RECEIPT CHECK",
+      lines: ["Timestamp required", "Entry must match chart", "No receipt = no trade"],
+    };
+  }
+  if (/\bno timestamp\b|\bno trade\b|\btimestamp/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "TIMESTAMP TEST",
+      lines: ["Timestamp visible", "Entry and exit logged", "Chart alone is not proof"],
+    };
+  }
+  if (/\bverified|profile\b/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "VERIFIED TRADER",
+      lines: ["Profile verified", "Posts entries first", "History beats hype"],
+    };
+  }
+  if (/\bentry|exit|position|pnl|p&l|trade card\b/i.test(normalized)) {
+    return {
+      kind: "source_receipt",
+      eyebrow: "DAPITAL PROOF",
+      title: "TRADE RECEIPT",
+      lines: ["Entry", "Exit", "PnL and timestamp"],
+    };
+  }
+  return {
+    kind: "source_receipt",
+    eyebrow: "DAPITAL PROOF",
+    title: "PROOF PANEL",
+    lines: ["Check the timestamp", "Match the claim", shortProofLine(normalized)],
+  };
+}
+
 function localBeatFramesForSegment(segment: FrameSegment, beats: BeatTimelineBeat[], beat: BeatTimelineBeat): {
   startFrame: number;
   durationFrames: number;
@@ -316,6 +427,30 @@ function placeholderBrollForBeat(
     title: beat.evidenceCard.title,
     anchorPhrase: beat.captionKeywords.join(" "),
     attributionSource: "beat_timeline_placeholder",
+  };
+}
+
+function deterministicProofCardForSegment(
+  segment: FrameSegment,
+  seedText: string,
+  startFrame = 0,
+): FrameBroll {
+  const payload = dapitalProofCardPayload(seedText);
+  const safeStartFrame = Math.max(0, Math.min(segment.durationInFrames - 1, startFrame));
+  return {
+    url: encodeDapitalCardBroll(payload),
+    startFrame: safeStartFrame,
+    endFrame: Math.min(
+      segment.durationInFrames,
+      safeStartFrame + displayFramesForSlot("proof_source", segment.durationInFrames, safeStartFrame),
+    ),
+    sourceDurationSec: undefined,
+    source: "generated",
+    mediaType: "image",
+    query: `dapital-deterministic-proof-card | ${seedText.slice(0, 90)}`,
+    title: payload.title,
+    anchorPhrase: payload.lines.join(" "),
+    attributionSource: "dapital_deterministic_evidence_card",
   };
 }
 
@@ -790,6 +925,9 @@ function storyboardBrollsForSegment(segment: FrameSegment): FrameBroll[] {
 
 function aiStoryboardSpecsForSegment(segment: FrameSegment, scriptContext: string): AiStoryboardSpec[] {
   const text = segment.text.toLowerCase();
+  if (dapitalNeedsDeterministicProofCard(segment.text)) {
+    return [];
+  }
   if (dapitalNeedsReadableEvidencePanel(segment.text)) {
     const hybridScene = /\b(?:bell|confetti|courtroom|security cam|cctv|poker|dealer|thanksgiving|gym|package|doorstep|headline|newspaper)\b/i
       .test(segment.text);
@@ -1183,6 +1321,23 @@ async function resolveDapitalAiFallbackForBeat(params: {
   scriptContext: string;
   aiBudget: DynamicAiBudget;
 }): Promise<FrameBroll | null> {
+  if (dapitalNeedsDeterministicProofCard(params.beat.spokenText)) {
+    const cardBroll = deterministicProofCardForSegment(
+      params.segment,
+      params.beat.spokenText,
+      params.existing.startFrame,
+    );
+    const cardUrl = cardBroll.url;
+    if (params.usedBrollUrls.has(cardUrl)) {
+      return null;
+    }
+    params.usedBrollUrls.add(cardUrl);
+    return {
+      ...params.existing,
+      ...cardBroll,
+      attributionUrl: undefined,
+    };
+  }
   if (isTestRuntime()) {
     return null;
   }
@@ -1397,7 +1552,19 @@ export async function applyDapitalGalleryBrollToFrameProps(
       };
       usedBrollUrls.add(revealBroll.url);
       hasUsedDapitalRevealAd = true;
-      const normalizedBrolls = normalizeSegmentBrolls(segment, [revealBroll]);
+      const revealBrolls = [revealBroll];
+      if (dapitalNeedsDeterministicProofCard(segment.text)) {
+        const proofStartFrame = Math.min(
+          segment.durationInFrames - 1,
+          startFrame + Math.round((inputProps.fps ?? 30) * 2.15),
+        );
+        const proofCard = deterministicProofCardForSegment(segment, segment.text, proofStartFrame);
+        if (!usedBrollUrls.has(proofCard.url)) {
+          usedBrollUrls.add(proofCard.url);
+          revealBrolls.push(proofCard);
+        }
+      }
+      const normalizedBrolls = normalizeSegmentBrolls(segment, revealBrolls);
       segments.push(repairProductUiCaptions({
         ...segment,
         broll: normalizedBrolls[0] ?? null,
@@ -1422,15 +1589,23 @@ export async function applyDapitalGalleryBrollToFrameProps(
         resolvedBrolls.push(broll);
       }
 
-      for (const broll of await resolveAiStoryboardBrollsForSegment({
-        segment,
-        usedBrollUrls,
-        fps: inputProps.fps,
-        seed: `${variantSeed}:${segment.id}:ai-generated`,
-        scriptContext,
-        aiBudget,
-      })) {
-        resolvedBrolls.push(broll);
+      if (dapitalNeedsDeterministicProofCard(segment.text)) {
+        const cardBroll = deterministicProofCardForSegment(segment, segment.text);
+        if (!usedBrollUrls.has(cardBroll.url)) {
+          usedBrollUrls.add(cardBroll.url);
+          resolvedBrolls.push(cardBroll);
+        }
+      } else {
+        for (const broll of await resolveAiStoryboardBrollsForSegment({
+          segment,
+          usedBrollUrls,
+          fps: inputProps.fps,
+          seed: `${variantSeed}:${segment.id}:ai-generated`,
+          scriptContext,
+          aiBudget,
+        })) {
+          resolvedBrolls.push(broll);
+        }
       }
     }
 
@@ -1456,6 +1631,20 @@ export async function applyDapitalGalleryBrollToFrameProps(
           ? "concept_visual"
           : beatSlot;
       const existing = existingBrolls[index] ?? placeholderBrollForBeat(segment, beats, beat, slot);
+      if (
+        dapitalNeedsDeterministicProofCard(beat.spokenText) &&
+        slot !== "cta_card"
+      ) {
+        const cardBroll = deterministicProofCardForSegment(segment, beat.spokenText, existing.startFrame);
+        if (!usedBrollUrls.has(cardBroll.url)) {
+          usedBrollUrls.add(cardBroll.url);
+          resolvedBrolls.push({
+            ...existing,
+            ...cardBroll,
+          });
+        }
+        continue;
+      }
       // Library-first: even physical/script-specific beats should try the
       // curated Dapital library first. AI only fills real gaps after the
       // approved library cannot find a sufficiently relevant clip.
