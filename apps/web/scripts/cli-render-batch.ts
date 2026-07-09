@@ -51,6 +51,7 @@ function isPlaybookCompanySync(companyId: string): boolean {
 }
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import { computeBrollDensity } from "../lib/brollDensity";
+import { narrationGainForText } from "../lib/ctaAudio";
 import type { MainCompositionInputProps } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
 
@@ -205,8 +206,10 @@ export function buildAudioMixGraph(
       inputArgs.push("-i", narrationPath);
       const rate = segment.audioPlaybackRate ?? 1;
       const atempo = Math.abs(rate - 1) > 1e-6 ? `,atempo=${rate.toFixed(4)}` : "";
+      const gain = narrationGainForText(segment.text);
+      const volume = Math.abs(gain - 1) > 1e-6 ? `,volume=${gain.toFixed(3)}` : "";
       filters.push(
-        `[${inputIndex}:a]${MONO_48K}${atempo},apad,atrim=0:${durationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
+        `[${inputIndex}:a]${MONO_48K}${atempo}${volume},apad,atrim=0:${durationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
       );
     }
     segmentLabels.push(`[${label}]`);

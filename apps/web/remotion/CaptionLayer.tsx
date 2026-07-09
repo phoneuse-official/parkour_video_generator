@@ -36,31 +36,31 @@ const CAPTION_THEMES: Record<
     base: "#FFFF00",
     active: "#FFFFFF",
     highlight: "#EF4444",
-    shadow: "0 6px 12px rgba(0,0,0,0.65)",
+    shadow: "0 3px 7px rgba(0,0,0,0.62)",
   },
   "mint-white": {
     base: "#52FFC7",
     active: "#FFFFFF",
     highlight: "#FACC15",
-    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+    shadow: "0 3px 8px rgba(0,0,0,0.64)",
   },
   "sky-gold": {
     base: "#7DD3FC",
     active: "#FFFFFF",
     highlight: "#FBBF24",
-    shadow: "0 6px 14px rgba(0,0,0,0.7)",
+    shadow: "0 3px 8px rgba(0,0,0,0.64)",
   },
   "pink-lemon": {
     base: "#FB7185",
     active: "#FFF7AD",
     highlight: "#FFFFFF",
-    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+    shadow: "0 3px 8px rgba(0,0,0,0.66)",
   },
   "red-white": {
     base: "#F43F5E",
     active: "#FFFFFF",
     highlight: "#FACC15",
-    shadow: "0 6px 14px rgba(0,0,0,0.72)",
+    shadow: "0 3px 8px rgba(0,0,0,0.66)",
   },
 };
 
@@ -204,8 +204,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
         extrapolateRight: "clamp",
       });
 
-  // Highlighted: multi-color emphasis with the same thick black stroke.
-  // Normal: bright yellow with the same stroke.
+  // Keep the stroke readable without swallowing narrow letters.
   const rawText = activeGroup.text || activeGroup.words.map((word) => word.text).join(" ");
   const textLengthScale = rawText.length > 26 ? 0.82 : rawText.length > 20 ? 0.9 : 0.96;
   const fontSize = Math.min(118, Math.round((activeGroup.layout?.fontSize ?? 92) * textLengthScale));
@@ -251,7 +250,7 @@ export const CaptionLayer: React.FC<{ groups: FrameCaptionGroup[] }> = ({ groups
           fontSize,
           fontWeight: 900,
           color: theme.base,
-          WebkitTextStroke: `${Math.max(5, Math.round(fontSize * 0.075))}px black`,
+          WebkitTextStroke: `${Math.max(3, Math.round(fontSize * 0.045))}px black`,
           textShadow: theme.shadow,
           textTransform: "uppercase",
           letterSpacing: 0,

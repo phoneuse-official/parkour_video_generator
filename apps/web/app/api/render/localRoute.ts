@@ -30,6 +30,7 @@ import {
 import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import { canReuseExistingRender } from "@/lib/renderReuse";
 import { buildDapitalRenderQa } from "@/lib/dapitalRenderQa";
+import { narrationGainForText } from "@/lib/ctaAudio";
 import {
   preflightRenderMedia,
   type RenderMediaPreflightIssue,
@@ -1019,8 +1020,10 @@ async function buildManualNarrationAudio(params: {
     }
     const inputIndex = inputs.length;
     inputs.push(audioPath);
+    const gain = narrationGainForText(segment.text);
+    const volumeFilter = Math.abs(gain - 1) > 1e-6 ? `,volume=${gain.toFixed(3)}` : "";
     filterParts.push(
-      `[${inputIndex}:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono${atempoFilter(segment.audioPlaybackRate)},apad,atrim=0:${segmentDurationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
+      `[${inputIndex}:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono${atempoFilter(segment.audioPlaybackRate)}${volumeFilter},apad,atrim=0:${segmentDurationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
     );
     totalDurationSec += segmentDurationSec;
   }

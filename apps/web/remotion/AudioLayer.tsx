@@ -10,7 +10,8 @@ export const AudioLayer: React.FC<{
   audioUrl: string;
   durationInFrames: number;
   playbackRate?: number;
-}> = ({ audioUrl, durationInFrames, playbackRate = 1 }) => {
+  volumeGain?: number;
+}> = ({ audioUrl, durationInFrames, playbackRate = 1, volumeGain = 1 }) => {
   // audioUrl starts with "/generated/..." and Remotion staticFile expects
   // a root-relative asset path, so strip the leading slash.
   const frame = useCurrentFrame();
@@ -30,5 +31,5 @@ export const AudioLayer: React.FC<{
     },
   );
 
-  return <Audio src={audioSrc} playbackRate={playbackRate} volume={Math.min(1.16, Math.min(fadeIn, fadeOut) * 1.16)} />;
+  return <Audio src={audioSrc} playbackRate={playbackRate} volume={Math.min(1.35, Math.min(fadeIn, fadeOut) * 1.16 * volumeGain)} />;
 };

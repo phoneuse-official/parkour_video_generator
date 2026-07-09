@@ -2,6 +2,7 @@
 import { AbsoluteFill, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
 import type { MainCompositionInputProps } from "@/lib/types";
 import { SEGMENT_OVERLAP_FRAMES } from "@/lib/audioTiming";
+import { narrationGainForText } from "@/lib/ctaAudio";
 import {
   openingFrameAssetPath,
   OPENING_FRAME_DURATION_FRAMES,
@@ -176,6 +177,7 @@ export const MainComposition: React.FC<MainCompositionInputProps> = ({
               audioUrl={seg.audioUrl}
               durationInFrames={seg.durationInFrames}
               playbackRate={seg.audioPlaybackRate}
+              volumeGain={narrationGainForText(seg.text)}
             />
           )}
           {(seg.brolls?.length ? seg.brolls : seg.broll ? [seg.broll] : []).map((broll, brollIndex) => (

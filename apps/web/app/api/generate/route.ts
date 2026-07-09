@@ -16,6 +16,7 @@ import { resolveInterSegmentPauseSec, resolveTailPaddingSec, resolveSegmentDurat
 import { writeSpeechAudioWithVoiceVariation } from "@/lib/audioVoiceVariation";
 import { captionCoverageReport, toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, detectTtsCaptionWarnings, prepareTtsText } from "@/lib/ttsText";
+import { textLooksLikeCallToAction } from "@/lib/ctaAudio";
 import { planSegments } from "@/lib/planner";
 import {
   applyBrollDirector,
@@ -117,11 +118,7 @@ function textMentionsCompany(text: string, company: { name: string; mentionAlias
 }
 
 function textLooksLikeCta(text: string): boolean {
-  // NOTE: `comments?` (not `comment`) — v3 dapital scripts close with "ALPHA's in
-  // the comments" (plural); matching only "comment" missed it, so ensureDapitalFinalCta
-  // appended a SECOND CTA on top (operator-reported double-CTA). "hop on" also counts.
-  return /\b(comments?|dm|send|checklist|template|download|link|hop on)\b/i.test(text) ||
-    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
+  return textLooksLikeCallToAction(text);
 }
 
 function isFastLibraryBrollMode(value: unknown): value is "fast_library" {
@@ -248,6 +245,32 @@ function resolveFastLibraryBroll(
 
 const DAPITAL_DEFAULT_CTA_LINE = "Comment TRADE and I'll send you the best way to hop on.";
 
+function stripRedundantDapitalPostCta(parsed: InputSegment[]): InputSegment[] {
+  const firstTailCtaIndex = parsed.findIndex((segment, index) =>
+    index >= Math.max(0, parsed.length - 4) && textLooksLikeCta(segment.text)
+  );
+  if (firstTailCtaIndex === -1 || firstTailCtaIndex >= parsed.length - 1) {
+    return parsed;
+  }
+  return parsed.map((segment, index) => {
+    if (index <= firstTailCtaIndex) {
+      return segment;
+    }
+    const stripped = segment.text
+      .replace(/^\s*(?:do it|bet|exactly|yeah|yep|alright|fine)[.!?]?\s+/i, "")
+      .trim();
+    if (stripped === segment.text || stripped.length < 8) {
+      return segment;
+    }
+    const speaker = segment.manualSpeaker ?? segment.rawLine.match(/^([A-Za-z0-9_-]+)\s*:/)?.[1] ?? "Peter";
+    return {
+      ...segment,
+      text: stripped,
+      rawLine: `${speaker}: ${stripped}`,
+    };
+  });
+}
+
 function ensureDapitalFinalCta(
   parsed: InputSegment[],
   companyId: string,
@@ -256,15 +279,16 @@ function ensureDapitalFinalCta(
   if (companyId !== "dapital" || scriptMode === "technical_explainer" || parsed.length === 0) {
     return parsed;
   }
-  const hasFinalCta = parsed
-    .slice(Math.max(0, parsed.length - 3))
+  const deduped = stripRedundantDapitalPostCta(parsed);
+  const hasFinalCta = deduped
+    .slice(Math.max(0, deduped.length - 4))
     .some((segment) => textLooksLikeCta(segment.text));
   if (hasFinalCta) {
-    return parsed;
+    return deduped;
   }
-  const lineNumber = Math.max(...parsed.map((segment) => segment.lineNumber), 0) + 1;
+  const lineNumber = Math.max(...deduped.map((segment) => segment.lineNumber), 0) + 1;
   return [
-    ...parsed,
+    ...deduped,
     {
       id: `seg-${String(parsed.length).padStart(3, "0")}`,
       lineNumber,
