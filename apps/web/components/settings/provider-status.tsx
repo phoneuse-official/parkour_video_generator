@@ -1,9 +1,9 @@
 import { AlertTriangle, CheckCircle2, CircleDashed } from "lucide-react";
 import { TranslatedText } from "@/components/i18n/translated-text";
-import { collectProviderHealth } from "@/lib/providers/health";
+import { collectAuthoritativeProviderHealth } from "@/lib/providers/authoritativeHealth";
 
 export async function ProviderStatus() {
-  const providers = await collectProviderHealth();
+  const { rows: providers, source } = await collectAuthoritativeProviderHealth();
   const detailByStatus = {
     healthy: "Live API probe passed.",
     configured: "Credential is present; live probe is not required.",
@@ -15,6 +15,11 @@ export async function ProviderStatus() {
   return (
     <section className="rounded-lg border border-border bg-card p-5">
       <h2 className="text-base font-semibold"><TranslatedText value="Providers" /></h2>
+      {source === "unavailable" && (
+        <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
+          <TranslatedText value="Provider health could not be read from the VPS. Refresh after checking the render host." />
+        </div>
+      )}
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {providers.map((provider) => {
           const healthy = provider.status === "healthy" || provider.status === "configured";
@@ -37,12 +42,20 @@ export async function ProviderStatus() {
               <p className="mt-2 text-xs leading-5 text-muted-foreground">
                 <TranslatedText value={detailByStatus[provider.status]} />
               </p>
+              {(provider.account || provider.plan) && (
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  <TranslatedText
+                    value="Account {account} · plan {plan}"
+                    vars={{ account: provider.account ?? "--", plan: provider.plan ?? "--" }}
+                  />
+                </p>
+              )}
             </div>
           );
         })}
       </div>
       <p className="mt-4 text-xs text-muted-foreground">
-        <TranslatedText value="Provider health is cached. Secret values are never rendered." />
+        <TranslatedText value="Provider health is read from the VPS and cached. Secret values are never rendered." />
       </p>
     </section>
   );

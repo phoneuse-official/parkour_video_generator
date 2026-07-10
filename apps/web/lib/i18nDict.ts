@@ -947,6 +947,11 @@ export const ZH_DICT: Record<string, string> = {
   "No final videos match these filters.": "没有正式成片符合当前筛选条件。",
   "Load more": "加载更多",
   "Provider health is cached. Secret values are never rendered.": "服务健康状态会缓存；密钥内容绝不会显示。",
+  "Provider health is read from the VPS and cached. Secret values are never rendered.":
+    "服务健康状态来自 VPS 并会缓存；密钥内容绝不会显示。",
+  "Provider health could not be read from the VPS. Refresh after checking the render host.":
+    "暂时无法读取 VPS 服务健康状态。请检查渲染主机后刷新。",
+  "Account {account} · plan {plan}": "账号 {account} · 套餐 {plan}",
   healthy: "健康",
   configured: "已配置",
   degraded: "异常",

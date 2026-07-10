@@ -17,6 +17,19 @@ export type ProviderHealthRow = {
 let cache: { expiresAt: number; rows: ProviderHealthRow[] } | null = null;
 const CACHE_MS = 5 * 60 * 1000;
 
+export function providerPlanLabel(value: unknown): string | undefined {
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value).trim() || undefined;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const row = value as Record<string, unknown>;
+  for (const key of ["name", "displayName", "planName", "id", "title"]) {
+    const label = providerPlanLabel(row[key]);
+    if (label) return label;
+  }
+  return undefined;
+}
+
 function classifyHttp(name: string, status: number, body: string): Pick<ProviderHealthRow, "status" | "detail"> {
   const compact = body.replace(/\s+/g, " ").slice(0, 180);
   if (status === 402 || /quota|credit|billing|usage limit/i.test(compact)) {
@@ -52,7 +65,10 @@ async function probeApify(config: ProviderConfig): Promise<ProviderHealthRow> {
   const payload = JSON.parse(body) as { data?: Record<string, unknown> };
   const data = payload.data ?? {};
   const account = String(data.username ?? data.email ?? "").trim() || undefined;
-  const plan = String(data.planName ?? data.plan ?? data.subscriptionPlan ?? "").trim() || undefined;
+  const plan =
+    providerPlanLabel(data.planName) ??
+    providerPlanLabel(data.plan) ??
+    providerPlanLabel(data.subscriptionPlan);
   return {
     name: config.name,
     configured: true,
