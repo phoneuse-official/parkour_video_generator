@@ -20,13 +20,22 @@ if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
 fi
 
 echo "Checking active workloads before deploying $SHA..."
-ACTIVE="$(ssh -i "$SSH_KEY" "$HOST" "curl -fsS --max-time 10 http://127.0.0.1:3000/api/command-center/overview | /opt/pf-venv/bin/python -c 'import json,sys; p=json.load(sys.stdin); w=p.get(\"workload\",{}); print(int(w.get(\"running\",0))+int(w.get(\"waiting\",0)))'" 2>/dev/null || echo unknown)"
+ACTIVE="$(ssh -i "$SSH_KEY" "$HOST" "curl -fsS --max-time 10 http://127.0.0.1:3000/api/command-center/overview | /opt/pf-venv/bin/python -c 'import json,sys; p=json.load(sys.stdin); w=p.get(\"workload\") or {}; o=w.get(\"overall\") or {}; q=p.get(\"queueSummary\") or {}; s=p.get(\"scheduler\") or {}; lanes=w.get(\"lanes\") or []; counts=[int(o.get(\"running\",0))+int(o.get(\"waiting\",0)), int(q.get(\"processing\",0))+int(q.get(\"queued\",0)), int(s.get(\"running\",0))+int(s.get(\"queued\",0))+int(s.get(\"paused\",0)), sum(int(x.get(\"running\",0))+int(x.get(\"waiting\",0)) for x in lanes if isinstance(x,dict)), len(p.get(\"activeProductionJobs\") or [])]; print(max(counts))'" 2>/dev/null || echo unknown)"
 if [ "$ACTIVE" = "unknown" ]; then
   echo "Could not prove the VPS queue is idle; deploy aborted." >&2
   exit 3
 fi
 if [ "$ACTIVE" -gt 0 ] && [ "${PARKOURFORGE_DEPLOY_WITH_ACTIVE_WORK:-0}" != "1" ]; then
   echo "VPS still has $ACTIVE running/waiting items. Let them drain before restart." >&2
+  exit 3
+fi
+ACTIVE_RENDER_PROCESSES="$(ssh -i "$SSH_KEY" "$HOST" "ps -eo args= | grep -E 'cli-render-batch|remotion([^[:alnum:]]|$).*render|(^|/)ffmpeg ' | grep -v '[g]rep -E' | wc -l" 2>/dev/null || echo unknown)"
+if [ "$ACTIVE_RENDER_PROCESSES" = "unknown" ]; then
+  echo "Could not inspect VPS render processes; deploy aborted." >&2
+  exit 3
+fi
+if [ "$ACTIVE_RENDER_PROCESSES" -gt 0 ] && [ "${PARKOURFORGE_DEPLOY_WITH_ACTIVE_WORK:-0}" != "1" ]; then
+  echo "VPS still has $ACTIVE_RENDER_PROCESSES active render processes. Let them finish before restart." >&2
   exit 3
 fi
 
