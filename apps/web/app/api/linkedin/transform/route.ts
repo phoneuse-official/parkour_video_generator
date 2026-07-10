@@ -5,6 +5,7 @@ import {
   transformSocialPost,
   validateSocialTransformRequest,
 } from "@/lib/socialTransform";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import type { ViralRewriteRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -31,7 +32,7 @@ function statusForError(error: unknown): number {
   return message.startsWith("`") ? 400 : 500;
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   let body: ViralRewriteRequest;
   try {
     body = (await req.json()) as ViralRewriteRequest;
@@ -67,3 +68,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = auditedOperatorRoute(handlePost);

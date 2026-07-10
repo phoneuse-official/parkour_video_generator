@@ -1,5 +1,6 @@
-import { POST as sourceExtractPost } from "@/app/api/source/extract/route";
+import { sourceExtractPost } from "@/app/api/source/extract/route";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const POST = sourceExtractPost;
+export const POST = auditedOperatorRoute(sourceExtractPost);

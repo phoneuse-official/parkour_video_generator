@@ -1,0 +1,21 @@
+[Unit]
+Description=Prune allowlisted ParkourForge ephemeral storage
+After=parkourforge-sqlite-backup.service
+ConditionPathExists=/opt/parkourforge-current/scripts/cleanup_vps_storage.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/parkourforge-current
+EnvironmentFile=-/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=GENERATED_DIR=/data/parkourforge/generated
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+Environment=TMPDIR=/data/parkourforge/tmp
+ExecStart=/opt/parkourforge-current/.runtime/python/bin/python /opt/parkourforge-current/scripts/cleanup_vps_storage.py
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=-/data/parkourforge/generated/audio -/data/parkourforge/generated/props -/data/parkourforge/runtime/video-worker/previews -/data/parkourforge/runtime/video-worker/page_captures -/data/parkourforge/runtime/video-worker/page_clips -/data/parkourforge/tmp

@@ -5,6 +5,7 @@ import { fileExists, markDecision, withDiscoveryLock } from "@/lib/discovery/sto
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { registerRenderedKeyword } from "@/lib/keywordRegistry";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { isSafeVariantId } from "@/lib/variant";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import type { QueueStatus, RenderedPublishMetadata } from "@/lib/discovery/types";
@@ -129,7 +130,7 @@ function parseGrowthQa(value: unknown): RenderedPublishMetadata["growthQa"] | un
   };
 }
 
-export async function PATCH(req: Request) {
+async function patch(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -524,3 +525,5 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export const PATCH = auditedOperatorRoute(patch);

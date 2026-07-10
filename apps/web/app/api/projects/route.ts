@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createDraftProjectFromInput } from "@/lib/projects/createProject";
 import { readProjects, upsertProject } from "@/lib/projects/store";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ projects: await readProjects() });
 }
 
-export async function POST(request: Request) {
+async function post(request: Request) {
   const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
   if (proxied) {
     return proxied;
@@ -39,3 +40,5 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ project: await upsertProject(project) }, { status: 201 });
 }
+
+export const POST = auditedOperatorRoute(post);

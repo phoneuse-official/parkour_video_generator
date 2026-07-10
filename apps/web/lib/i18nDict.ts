@@ -268,6 +268,8 @@ export const ZH_DICT: Record<string, string> = {
   "Queued 1 variant.": "已排队 1 个变体。",
   "Queued {n} variants.": "已排队 {n} 个变体。",
   "Preparing download: {filename}": "正在准备下载：{filename}",
+  "Preparing signed preview...": "正在准备安全预览链接……",
+  "The signed Remix download link could not be created.": "无法创建 Remix 安全下载链接。",
   'Clean intermediate/cache files for "{label}"?\n\nDownloadable MP4 files will be kept. Main remixes keep the minimum files needed for creating variants.':
     "清理“{label}”的中间/缓存文件？\n\n可下载的 MP4 文件会保留。主混剪会保留创建变体所需的最少文件。",
   "Cleaned 1 job: {bytes} removed.": "已清理 1 个任务：释放 {bytes}。",
@@ -635,7 +637,12 @@ export const ZH_DICT: Record<string, string> = {
   Disabled: "已禁用",
   "Choose a video and enter an ad name.": "请选择视频并填写广告名称。",
   "Hard ad uploaded.": "硬广已上传。",
+  "Hard ad uploaded, but its video file is unavailable and has been disabled.":
+    "硬广已上传，但视频文件不可用，已自动禁用。",
   "Hard ad deleted.": "硬广已删除。",
+  "Checking hard-ad video files...": "正在检查硬广视频文件……",
+  "File missing · disabled": "文件缺失 · 已禁用",
+  "File check failed · disabled": "文件检查失败 · 已禁用",
   "this hard ad": "这个硬广",
   'Delete "{label}"?\n\nExisting jobs will not be changed, but this clip will no longer be available for new remix variants.':
     "删除“{label}”？\n\n现有任务不会改变，但这个片段将不再用于新的混剪变体。",
@@ -815,6 +822,15 @@ export const ZH_DICT: Record<string, string> = {
   "Open workspace": "打开工作区",
   "Download section": "下载整个主区",
   "Download group": "下载这一组",
+  "QA checking": "正在检查质检状态",
+  "QA unavailable": "质检状态不可用",
+  "QA conflict": "质检记录冲突",
+  "QA not indexed": "未进入权威质检库",
+  "Open authoritative QA details": "打开权威质检详情",
+  "Multiple authoritative artifact rows match this rendered variant.":
+    "该成片变体匹配到多条权威产物记录。",
+  "This rendered variant is not indexed in the authoritative artifact registry.":
+    "该成片变体尚未进入权威产物库。",
   "No videos in this section yet.": "这个主区还没有视频。",
   "Latest": "最近更新",
   "1 video": "1 个视频",

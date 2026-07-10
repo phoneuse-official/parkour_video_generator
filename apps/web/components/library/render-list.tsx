@@ -51,11 +51,16 @@ const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href
 
 type RenderGroup = {
   id: string;
+  groupId: string;
   pipeline: LibraryPipeline;
   title: string;
   renders: LibraryRender[];
   latestAt: string;
 };
+
+type BundleSelection =
+  | { ids: string[] }
+  | { pipeline: LibraryPipeline; groupId: string };
 
 function readBestIds(): Set<string> {
   try {
@@ -77,6 +82,7 @@ function buildGroups(renders: LibraryRender[]): RenderGroup[] {
     } else {
       groups.set(id, {
         id,
+        groupId: render.groupId,
         pipeline: render.pipeline,
         title: render.groupTitle,
         renders: [render],
@@ -181,18 +187,18 @@ export function RenderList() {
     });
   }
 
-  async function downloadBundle(ids: string[], label: string) {
-    if (ids.length === 0) return;
+  async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number) {
+    if ("ids" in selection && selection.ids.length === 0) return;
     setBundling(true);
     try {
       const response = await fetch("/api/library/bundles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids, label }),
+        body: JSON.stringify({ ...selection, label }),
       });
       const payload = await response.json().catch(() => null) as { bundle?: { href?: string; count?: number }; error?: string } | null;
       if (!response.ok || !payload?.bundle?.href) throw new Error(payload?.error || `Bundle failed (HTTP ${response.status}).`);
-      toast.success(t("Bundle ready: {n} videos", { n: payload.bundle.count ?? ids.length }));
+      toast.success(t("Bundle ready: {n} videos", { n: payload.bundle.count ?? expectedCount ?? 0 }));
       window.location.assign(payload.bundle.href);
     } catch (reason) {
       toast.error(
@@ -264,7 +270,7 @@ export function RenderList() {
         <button type="button" onClick={() => void load(true)} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted">
           <RefreshCw className="h-4 w-4" /> {t("Refresh")}
         </button>
-        <button type="button" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle([...selectedIds], "parkourforge-selected")} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400 disabled:opacity-40">
+        <button type="button" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size)} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400 disabled:opacity-40">
           {bundling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
           {t("Download selected ({n})", { n: selectedIds.size })}
         </button>
@@ -307,7 +313,7 @@ export function RenderList() {
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
                     <Link href={PIPELINE_META[group.pipeline].href} className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
-                    <button type="button" disabled={bundling} onClick={() => void downloadBundle(group.renders.map((render) => render.id), group.title)} className="inline-flex h-9 items-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400"><FolderDown className="h-3.5 w-3.5" />{t("Download group")}</button>
+                    <button type="button" disabled={bundling} onClick={() => void downloadBundle({ pipeline: group.pipeline, groupId: group.groupId }, group.title, group.renders.length)} className="inline-flex h-9 items-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400"><FolderDown className="h-3.5 w-3.5" />{t("Download group")}</button>
                   </div>
                 </header>
                 {expanded && (

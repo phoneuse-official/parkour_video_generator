@@ -1,0 +1,43 @@
+[Unit]
+Description=ParkourForge production queue worker
+After=network-online.target parkourforge-web.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/parkourforge-current
+EnvironmentFile=/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=6144
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=OPERATOR_AUTH_BYPASS_LOCAL=0
+Environment=VIDEO_WORKER_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+Environment=CODEX_VIDEO_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=PROJECTX_ROOT_DIR=/opt/parkourforge-current/services/projectX
+Environment=PRODUCTION_WORKER_BASE_URL=http://127.0.0.1:3000
+Environment=PRODUCTION_RENDER_WORKERS=1
+Environment=PRODUCTION_PREPARE_WORKERS=1
+Environment=GENERATED_DIR=/data/parkourforge/generated
+Environment=DAPITAL_BROLL_LIBRARY_ROOT=/data/parkourforge/broll
+Environment=SPEED_MEME_SELECTED_DIR=/data/parkourforge/broll/speed-meme-selected
+Environment=PUBLIC_GENERATED_ORIGIN=https://5.161.227.73.sslip.io
+Environment=NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE=https://5.161.227.73.sslip.io
+Environment=DAPITAL_RENDER_DIR=/data/parkourforge/generated/renders
+Environment=CLUELY_RENDER_DIR=/data/parkourforge/generated/renders
+Environment=DAPITAL_COVER_IMAGE=/opt/parkourforge-current/apps/web/public/assets/opening-frame/dapital-peter-stewie-bull.png
+Environment=CLUELY_COVER_IMAGE=/opt/parkourforge-current/apps/web/public/assets/opening-frame/cluely-peter-stewie-blue.png
+Environment=DAPITAL_SCRIPT_XLSX=/opt/parkourforge-current/apps/web/.local/dapital-scripts-v3.json
+Environment=CLUELY_SCRIPT_XLSX=/opt/parkourforge-current/apps/web/.local/cluely-scripts-v3-client.json
+Environment=TMPDIR=/data/parkourforge/tmp
+ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm production:worker
+Restart=always
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=120
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

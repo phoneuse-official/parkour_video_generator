@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type { VariantCard } from "../app/_components/VariantCardGrid";
 import type { StudioBrollCandidate, StudioVisualSlot } from "../lib/studioBrollTypes";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("Studio B-roll workflow APIs", () => {
   it("plans editable visual slots from the current script", async () => {
@@ -14,7 +23,7 @@ describe("Studio B-roll workflow APIs", () => {
       const response = await route.POST(
         new Request("http://localhost/api/studio/broll/plan", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             script: [
               "Stewie: This GitHub repo is the actual proof.",
@@ -53,7 +62,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           mode: "proof",
           query: "official pricing screenshot",
@@ -97,7 +106,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           script: "Stewie: This official GitHub page is the receipt.",
           includeCandidates: true,
@@ -829,7 +838,7 @@ describe("Studio B-roll workflow APIs", () => {
       const response = await route.POST(
         new Request("http://localhost/api/studio/broll/plan", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             script: "Stewie: This GitHub repo is the receipt.",
             scriptMode: "tool_or_resource",
@@ -942,18 +951,34 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
-  it("uses the SSD speed-meme-selected folder as the hook meme source", async () => {
-    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
-    const candidates = await searchStudioBrollCandidates({
-      mode: "hook_graphic",
-      query: "A company just spent 500 million dollars on AI in one month",
-      fastPrefill: true,
-    });
+  it("uses the configured speed-meme-selected folder as the hook meme source", async () => {
+    const originalDir = process.env.SPEED_MEME_SELECTED_DIR;
+    process.env.SPEED_MEME_SELECTED_DIR = path.join(
+      process.cwd(),
+      "public",
+      "assets",
+      "reactions",
+      "speed-meme-selected",
+    );
+    try {
+      const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+      const candidates = await searchStudioBrollCandidates({
+        mode: "hook_graphic",
+        query: "A company just spent 500 million dollars on AI in one month",
+        fastPrefill: true,
+      });
 
-    assert.ok(candidates.some((candidate) =>
-      candidate.url.startsWith("/assets/reactions/speed-meme-selected/") &&
-      /selected hook meme|hook meme pool/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`),
-    ));
+      assert.ok(candidates.some((candidate) =>
+        candidate.url.startsWith("/assets/reactions/speed-meme-selected/") &&
+        /selected hook meme|hook meme pool/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`),
+      ));
+    } finally {
+      if (originalDir === undefined) {
+        delete process.env.SPEED_MEME_SELECTED_DIR;
+      } else {
+        process.env.SPEED_MEME_SELECTED_DIR = originalDir;
+      }
+    }
   });
 
   it("keeps hook meme prefill empty for the 80 percent generated-hook bucket", async () => {
@@ -1126,7 +1151,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           mode: "stock",
           query: "pricing proof",

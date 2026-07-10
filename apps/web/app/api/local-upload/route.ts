@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { cacheLocalSourceUpload, LocalUploadError } from "@/lib/localUpload";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { isLoopbackHostname } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -31,7 +32,7 @@ function localUploadAccessError(req: Request): string | null {
   return null;
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const accessError = localUploadAccessError(req);
   if (accessError) {
     return NextResponse.json({ error: accessError }, { status: 403 });
@@ -61,3 +62,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = auditedOperatorRoute(handlePost);

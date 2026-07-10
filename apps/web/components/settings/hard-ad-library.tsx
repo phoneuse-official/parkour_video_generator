@@ -1,14 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Film, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
 import { excludePausedBrandHardAds } from "@/lib/activeHardAds";
+import { applyHardAdMediaHealth, type HardAdMediaHealth } from "@/lib/hardAdHealth";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
+import type { HardAd } from "@/types";
+
+function checkHardAds(rows: HardAd[]) {
+  return applyHardAdMediaHealth(
+    excludePausedBrandHardAds(rows),
+    buildBrowserVideoWorkerMediaUrl,
+  );
+}
 
 export function HardAdLibrary() {
   const t = useT();
@@ -19,6 +28,8 @@ export function HardAdLibrary() {
   const [variant, setVariant] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [checkingAds, setCheckingAds] = useState(false);
+  const [healthById, setHealthById] = useState<Record<string, HardAdMediaHealth>>({});
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
 
@@ -30,11 +41,33 @@ export function HardAdLibrary() {
     };
   }, [previewUrl]);
 
+  const updateHardAds = useCallback(async (rows: typeof hardAds) => {
+    setCheckingAds(true);
+    try {
+      const result = await checkHardAds(rows);
+      setHealthById(result.healthById);
+      setConfig({ hardAds: result.hardAds });
+      return result;
+    } finally {
+      setCheckingAds(false);
+    }
+  }, [setConfig]);
+
   useEffect(() => {
-    videoWorkerApi
-      .getHardAds()
-      .then((payload) => setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) }))
-      .catch(() => undefined);
+    let active = true;
+    setCheckingAds(true);
+    videoWorkerApi.getHardAds()
+      .then((payload) => checkHardAds(payload.hardAds || []))
+      .then((result) => {
+        if (!active) return;
+        setHealthById(result.healthById);
+        setConfig({ hardAds: result.hardAds });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setCheckingAds(false);
+      });
+    return () => { active = false; };
   }, [setConfig]);
 
   const upload = async () => {
@@ -49,7 +82,7 @@ export function HardAdLibrary() {
         brand: brand.trim(),
         variant: variant.trim(),
       });
-      setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) });
+      const result = await updateHardAds(payload.hardAds || []);
       setFile(null);
       setLabel("");
       setBrand("");
@@ -57,7 +90,11 @@ export function HardAdLibrary() {
       if (inputRef.current) {
         inputRef.current.value = "";
       }
-      toast.success(t("Hard ad uploaded."));
+      if (result.healthById[payload.hardAd.id] === "available") {
+        toast.success(t("Hard ad uploaded."));
+      } else {
+        toast.error(t("Hard ad uploaded, but its video file is unavailable and has been disabled."));
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -78,7 +115,7 @@ export function HardAdLibrary() {
     setDeletingId(adId);
     try {
       const payload = await videoWorkerApi.deleteHardAd(adId);
-      setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) });
+      await updateHardAds(payload.hardAds || []);
       toast.success(t("Hard ad deleted."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -94,6 +131,7 @@ export function HardAdLibrary() {
         <p className="mt-1 text-sm text-muted-foreground">
           {t("Upload finished ad clips for Remix variant tail appends.")}
         </p>
+        {checkingAds && <p className="mt-1 text-xs text-muted-foreground">{t("Checking hard-ad video files...")}</p>}
       </div>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_280px]">
@@ -175,10 +213,15 @@ export function HardAdLibrary() {
         ) : (
           hardAds.map((ad) => {
             const videoUrl = ad.videoUrl ? buildBrowserVideoWorkerMediaUrl(ad.videoUrl) : "";
+            const mediaHealth = healthById[ad.id];
+            const mediaFailed = mediaHealth === "missing" || mediaHealth === "unavailable";
             return (
-              <div key={ad.id} className="grid grid-cols-[104px_1fr_auto] gap-4 rounded-lg border border-border bg-background p-3">
+              <div key={ad.id} className={cn(
+                "grid grid-cols-[104px_1fr_auto] gap-4 rounded-lg border bg-background p-3",
+                mediaFailed ? "border-red-500/60" : "border-border",
+              )}>
                 <div className="aspect-[9/16] overflow-hidden rounded-lg border border-border bg-black">
-                  {videoUrl ? (
+                  {videoUrl && !mediaFailed ? (
                     <video src={videoUrl} controls className="h-full w-full object-contain" />
                   ) : (
                     <div className="flex h-full items-center justify-center">
@@ -203,10 +246,16 @@ export function HardAdLibrary() {
                     <span
                       className={cn(
                         "rounded px-2 py-1 text-[11px]",
-                        ad.enabled ? "bg-emerald-500/10 text-emerald-400" : "bg-muted text-muted-foreground",
+                        mediaFailed
+                          ? "bg-red-500/10 text-red-300"
+                          : ad.enabled ? "bg-emerald-500/10 text-emerald-400" : "bg-muted text-muted-foreground",
                       )}
                     >
-                      {ad.enabled ? t("Enabled") : t("Disabled")}
+                      {mediaHealth === "missing"
+                        ? t("File missing · disabled")
+                        : mediaHealth === "unavailable"
+                          ? t("File check failed · disabled")
+                          : ad.enabled ? t("Enabled") : t("Disabled")}
                     </span>
                   </div>
                 </div>

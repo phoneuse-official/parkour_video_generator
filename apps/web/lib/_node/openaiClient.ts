@@ -89,6 +89,7 @@ type TextOutputOptions = {
   model?: string;
   maxOutputTokens?: number;
   temperature?: number;
+  timeoutMs?: number;
 };
 
 type VisionFrameInput = {
@@ -589,6 +590,7 @@ export async function openaiText({
   model,
   maxOutputTokens = 3000,
   temperature = 0.7,
+  timeoutMs = RESPONSES_TIMEOUT_MS,
 }: TextOutputOptions): Promise<string> {
   await ensureProviderEnvLoaded();
   model ??= defaultTextModel();
@@ -606,19 +608,42 @@ export async function openaiText({
         },
       ];
 
-  const response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${getOpenAIApiKey()}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      input,
-      max_output_tokens: maxOutputTokens,
-      temperature,
-    }),
-  });
+  const boundedTimeoutMs = Math.max(1_000, Math.min(timeoutMs, RESPONSES_TIMEOUT_MS));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), boundedTimeoutMs);
+  let response: Response;
+  try {
+    response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${getOpenAIApiKey()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        input,
+        max_output_tokens: maxOutputTokens,
+        temperature,
+      }),
+    });
+  } catch (error) {
+    if (isAbortError(error)) {
+      await recordOpenAIUsage({
+        kind: "responses",
+        model,
+        status: "error",
+        schemaName: "text",
+        note: `timeout after ${boundedTimeoutMs}ms`,
+      });
+      throw new Error(
+        `OpenAI Responses API timed out after ${Math.round(boundedTimeoutMs / 1000)}s using ${model} for text.`,
+      );
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!response.ok) {
     const body = await response.text();

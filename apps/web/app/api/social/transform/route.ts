@@ -5,6 +5,7 @@ import {
   transformSocialPost,
   validateSocialTransformRequest,
 } from "@/lib/socialTransform";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ function statusForError(error: unknown): number {
   return message.startsWith("`") ? 400 : 500;
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   let body: unknown;
   try {
     body = await req.json();
@@ -37,3 +38,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: message }, { status: statusForError(error) });
   }
 }
+
+export const POST = auditedOperatorRoute(handlePost);

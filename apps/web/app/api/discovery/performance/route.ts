@@ -4,6 +4,7 @@ import { readPerformance, upsertPerformance } from "@/lib/discovery/store";
 import type { VideoPerformance } from "@/lib/discovery/types";
 import { isCompanyId } from "@/config/brand";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -40,7 +41,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ entries: await readPerformance() });
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -69,3 +70,5 @@ export async function POST(req: Request) {
   });
   return NextResponse.json({ ok: true });
 }
+
+export const POST = auditedOperatorRoute(post);

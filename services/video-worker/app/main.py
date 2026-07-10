@@ -766,6 +766,18 @@ def _has_valid_remote_worker_token(token: str | None) -> bool:
     return bool(candidate and hmac.compare_digest(candidate, expected))
 
 
+def _configured_web_proxy_token() -> str:
+    return os.getenv("WORKER_PROXY_TOKEN", "").strip()
+
+
+def _has_valid_web_proxy_token(token: str | None) -> bool:
+    expected = _configured_web_proxy_token()
+    if not expected:
+        return False
+    candidate = str(token or "").strip()
+    return bool(candidate and hmac.compare_digest(candidate, expected))
+
+
 def _is_loopback_client_host(host: str | None) -> bool:
     if not host:
         return False
@@ -784,8 +796,15 @@ def _is_loopback_client_host(host: str | None) -> bool:
     return bool(ipv4_mapped and ipv4_mapped.is_loopback)
 
 
-def _video_worker_access_denial_reason(path: str, client_host: str | None, worker_token: str | None) -> str | None:
-    if _is_loopback_client_host(client_host):
+def _video_worker_access_denial_reason(
+    path: str,
+    client_host: str | None,
+    worker_token: str | None,
+    web_proxy_token: str | None,
+) -> str | None:
+    # Keep the liveness endpoint usable by local supervision and nginx. It is
+    # deliberately read-only and exposes no job or artifact data.
+    if path == "/api/health":
         return None
     if path.startswith("/api/worker/"):
         if _has_valid_remote_worker_token(worker_token):
@@ -793,6 +812,16 @@ def _video_worker_access_denial_reason(path: str, client_host: str | None, worke
         if _configured_remote_worker_token():
             return "Remote worker API access requires a valid token."
         return "Remote worker API is not configured."
+
+    # On a deployed VPS WORKER_PROXY_TOKEN is configured. From that point on,
+    # even a 127.0.0.1 peer (including nginx) must authenticate: socket source
+    # and Host are routing facts, never authorization signals.
+    if _configured_web_proxy_token():
+        if _has_valid_web_proxy_token(web_proxy_token):
+            return None
+        return "Video worker access requires a valid proxy token."
+    if _is_loopback_client_host(client_host):
+        return None
     return "Remote video worker access is limited to localhost."
 
 
@@ -815,6 +844,7 @@ async def video_worker_access_middleware(request, call_next):
         request.url.path,
         client_host,
         request.headers.get("x-worker-token"),
+        request.headers.get("x-parkourforge-worker-proxy-token"),
     )
     if denial_reason:
         return JSONResponse({"detail": denial_reason}, status_code=403)
@@ -1369,9 +1399,9 @@ def hard_ad_video(ad_id: str):
     ad = get_hard_ad(ad_id)
     if ad is None:
         raise HTTPException(status_code=404, detail="Hard ad not found.")
+    if str(ad.get("health") or "") != "available":
+        raise HTTPException(status_code=404, detail="Hard ad video is missing or unavailable.")
     target = hard_ad_path(ad)
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="Hard ad video missing.")
     return FileResponse(target, filename=target.name)
 
 
@@ -2529,8 +2559,21 @@ def _validated_hard_ad_id(value: str) -> str | None:
     hard_ad = get_hard_ad(hard_ad_id)
     if hard_ad is None:
         raise HTTPException(status_code=400, detail="Selected hard ad was not found.")
-    if not bool(hard_ad.get("enabled", True)):
+    if not bool(hard_ad.get("configuredEnabled", hard_ad.get("enabled", True))):
         raise HTTPException(status_code=400, detail="Selected hard ad is disabled.")
+    health = str(hard_ad.get("health") or "").strip().lower()
+    if health == "missing":
+        raise HTTPException(
+            status_code=400,
+            detail="Selected hard ad is unavailable because its video file is missing.",
+        )
+    if health and health != "available":
+        raise HTTPException(
+            status_code=400,
+            detail="Selected hard ad is unavailable because its video file is unreadable or invalid.",
+        )
+    if not bool(hard_ad.get("enabled", True)):
+        raise HTTPException(status_code=400, detail="Selected hard ad is unavailable.")
     return hard_ad_id
 
 
@@ -2591,6 +2634,7 @@ def _queue_job_payload(
     *,
     variant_index: int = 1,
     variant_count: int = 1,
+    validated_hard_ad_id: str | None = None,
 ) -> dict[str, Any]:
     job_id = f"job_{uuid.uuid4().hex[:8]}"
     mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
@@ -2659,7 +2703,7 @@ def _queue_job_payload(
         "product_url": request.productUrl,
         "target_audience": request.targetAudience,
         "cta_text": request.ctaText,
-        "hard_ad_id": _validated_hard_ad_id(request.hardAdId),
+        "hard_ad_id": validated_hard_ad_id or _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
     }
 
@@ -2674,6 +2718,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     user = _require_user()
     payloads = [
         _queue_job_payload(
@@ -2681,6 +2726,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             request,
             variant_index=variant_index,
             variant_count=variant_count,
+            validated_hard_ad_id=hard_ad_id,
         )
         for video in selected_videos
         for variant_index in range(1, variant_count + 1)

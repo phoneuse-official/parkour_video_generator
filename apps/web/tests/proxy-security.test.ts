@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
+import { NextRequest } from "next/server";
+
+import { OPERATOR_EMAIL_HEADER } from "../lib/operatorAuth";
+import { WORKER_PROXY_TOKEN_HEADER } from "../lib/workerProxyAccess";
+import { config, proxy } from "../proxy";
+
+const ORIGINAL = {
+  NODE_ENV: process.env.NODE_ENV,
+  OPERATOR_AUTH_BYPASS_LOCAL: process.env.OPERATOR_AUTH_BYPASS_LOCAL,
+  OPERATOR_AUTH_SECRET: process.env.OPERATOR_AUTH_SECRET,
+  OPERATOR_EMAIL: process.env.OPERATOR_EMAIL,
+  OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
+  OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  OPERATOR_AUTH_DISABLED: process.env.OPERATOR_AUTH_DISABLED,
+  PRODUCTION_WORKER_BASE_URL: process.env.PRODUCTION_WORKER_BASE_URL,
+  WORKER_PROXY_TOKEN: process.env.WORKER_PROXY_TOKEN,
+};
+
+afterEach(() => {
+  for (const [key, value] of Object.entries(ORIGINAL)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+const event = { waitUntil() {} } as never;
+
+function setEnv(name: string, value: string) {
+  process.env[name] = value;
+}
+
+describe("Next proxy security boundary", () => {
+  it("matches API static assets so the Fix Editor receives session-derived auth", () => {
+    for (const pathname of [
+      "/api/worker/static/fix.js",
+      "/api/worker/static/fix.css",
+      "/api/worker/static/icon.png",
+    ]) {
+      assert.equal(unstable_doesMiddlewareMatch({ config, url: pathname }), true, pathname);
+    }
+    assert.equal(unstable_doesMiddlewareMatch({ config, url: "/public/app.js" }), false);
+  });
+
+  it("always matches generated history MP4 paths before the private route boundary", () => {
+    assert.equal(
+      unstable_doesMiddlewareMatch({
+        config,
+        url: "/generated/history/remix-artifacts/abc123.mp4",
+      }),
+      true,
+    );
+  });
+
+  it("blocks cross-origin login and logout before the public-path bypass", async () => {
+    for (const pathname of ["/api/auth/login", "/api/auth/logout"]) {
+      const response = await proxy(new NextRequest(`https://parkourforge.example${pathname}`, {
+        method: "POST",
+        headers: {
+          origin: "https://attacker.example",
+          "sec-fetch-site": "cross-site",
+        },
+      }), event);
+      assert.equal(response.status, 403);
+    }
+  });
+
+  it("does not honor a localhost auth bypass in production", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_AUTH_BYPASS_LOCAL = "1";
+    process.env.OPERATOR_AUTH_SECRET = "s".repeat(48);
+    process.env.OPERATOR_EMAIL = "operator@example.com";
+    process.env.OPERATOR_PASSWORD = "test-password";
+
+    const response = await proxy(new NextRequest("http://localhost/api/clients"), event);
+    assert.equal(response.status, 401);
+  });
+
+  it("accepts a valid internal token without relying on Host", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    const response = await proxy(new NextRequest("https://forged.example/api/clients", {
+      headers: { "X-ParkourForge-Worker-Proxy-Token": "internal-secret" },
+    }), event);
+    assert.equal(response.status, 200);
+  });
+
+  it("supports explicit open access while preserving write and service-token boundaries", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_AUTH_DISABLED = "1";
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    delete process.env.OPERATOR_AUTH_SECRET;
+    delete process.env.OPERATOR_EMAIL;
+    delete process.env.OPERATOR_PASSWORD;
+    delete process.env.OPERATOR_PASSWORD_HASH;
+    delete process.env.PRODUCTION_WORKER_BASE_URL;
+
+    const page = await proxy(new NextRequest("https://parkourforge.example/command-center"), event);
+    assert.equal(page.status, 200);
+    assert.equal(
+      page.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
+      "internal-secret",
+    );
+    assert.equal(
+      page.headers.get(`x-middleware-request-${OPERATOR_EMAIL_HEADER.toLowerCase()}`),
+      "open-access@parkourforge.local",
+    );
+
+    const loginPage = await proxy(new NextRequest("https://parkourforge.example/login"), event);
+    assert.equal(loginPage.status, 307);
+    assert.equal(new URL(loginPage.headers.get("location")!).pathname, "/command-center");
+
+    const crossOriginWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      method: "POST",
+      headers: {
+        origin: "https://attacker.example",
+        "sec-fetch-site": "cross-site",
+      },
+    }), event);
+    assert.equal(crossOriginWrite.status, 403);
+
+    const sameOriginWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      method: "POST",
+      headers: {
+        origin: "https://parkourforge.example",
+        "sec-fetch-site": "same-origin",
+      },
+    }), event);
+    assert.equal(sameOriginWrite.status, 200);
+    assert.equal(
+      sameOriginWrite.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
+      "internal-secret",
+    );
+  });
+
+  it("requires authentication for old unsigned worker download URLs", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    process.env.OPERATOR_AUTH_SECRET = "s".repeat(48);
+    process.env.OPERATOR_EMAIL = "operator@example.com";
+    process.env.OPERATOR_PASSWORD = "test-password";
+    const response = await proxy(new NextRequest(
+      "https://parkourforge.example/api/worker/jobs/job-1/download",
+    ), event);
+    assert.equal(response.status, 401);
+  });
+
+  it("adds browser security headers to public and protected responses", async () => {
+    const response = await proxy(new NextRequest("https://parkourforge.example/login"), event);
+    const csp = response.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
+  });
+});

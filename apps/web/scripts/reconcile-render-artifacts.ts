@@ -11,10 +11,12 @@ async function main() {
   console.log(JSON.stringify({
     scanned: summary.scanned,
     indexed: summary.indexed,
+    unchanged: summary.unchanged,
     pass: summary.pass,
     repair: summary.repair,
     fail: summary.fail,
     unscored: summary.unscored,
+    superseded: summary.superseded,
     errors: summary.errors,
   }, null, 2));
   process.exitCode = summary.errors.length > 0 ? 1 : 0;

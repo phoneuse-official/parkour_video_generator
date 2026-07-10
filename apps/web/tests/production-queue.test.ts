@@ -3,7 +3,17 @@ import Module from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("Daily100 production queue", () => {
   it("does not start production work when the POST body is invalid JSON", async () => {
@@ -13,6 +23,7 @@ describe("Daily100 production queue", () => {
     const response = await route.POST(
       new Request("http://localhost/api/production/daily100", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: "{",
       }),
     );
@@ -29,6 +40,7 @@ describe("Daily100 production queue", () => {
     const response = await route.POST(
       new Request("http://localhost/api/production/daily100", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: JSON.stringify({ companyId: "levelsfyi" }),
       }),
     );
@@ -61,7 +73,9 @@ describe("Daily100 production queue", () => {
 
     try {
       const route = await import(`../app/api/production/daily100/route.ts?nosqlite=${Date.now()}`);
-      const response = await route.GET(new Request("http://localhost/api/production/daily100"));
+      const response = await route.GET(new Request("http://localhost/api/production/daily100", {
+        headers: internalWorkerProxyHeaders(),
+      }));
       const body = (await response.json()) as { job?: unknown };
 
       assert.equal(response.status, 200);
@@ -139,7 +153,9 @@ describe("Daily100 production queue", () => {
 
     try {
       const route = await import(`../app/api/production/daily100/route.ts?stopped=${Date.now()}`);
-      const response = await route.GET(new Request("http://localhost/api/production/daily100"));
+      const response = await route.GET(new Request("http://localhost/api/production/daily100", {
+        headers: internalWorkerProxyHeaders(),
+      }));
       const body = (await response.json()) as {
         job?: { status?: string; queueDepths?: { source?: number } };
       };

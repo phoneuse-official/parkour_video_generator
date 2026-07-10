@@ -14,6 +14,9 @@ from .variant_visual_profile import profile_hard_ad_mode
 
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
+HARD_AD_HEALTH_AVAILABLE = "available"
+HARD_AD_HEALTH_MISSING = "missing"
+HARD_AD_HEALTH_UNAVAILABLE = "unavailable"
 
 
 def _now_iso() -> str:
@@ -82,14 +85,19 @@ def probe_video(path: Path) -> dict[str, Any]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=15,
         )
         payload = json.loads(result.stdout or "{}")
     except Exception:
+        try:
+            size = path.stat().st_size if path.exists() else 0
+        except OSError:
+            size = 0
         return {
             "durationSec": 0.0,
             "width": 0,
             "height": 0,
-            "size": path.stat().st_size if path.exists() else 0,
+            "size": size,
             "hasAudio": False,
         }
     streams = list(payload.get("streams") or [])
@@ -104,7 +112,10 @@ def probe_video(path: Path) -> dict[str, Any]:
     try:
         size = int(fmt.get("size") or path.stat().st_size)
     except Exception:
-        size = path.stat().st_size if path.exists() else 0
+        try:
+            size = path.stat().st_size if path.exists() else 0
+        except OSError:
+            size = 0
     return {
         "durationSec": round(duration, 3),
         "width": int(video.get("width") or 0),
@@ -120,19 +131,75 @@ def probe_video(path: Path) -> dict[str, Any]:
     }
 
 
+def hard_ad_media_health(ad: dict[str, Any]) -> dict[str, Any]:
+    """Inspect the current media file instead of trusting index metadata.
+
+    The JSON index records operator intent, but files can be removed, truncated,
+    or corrupted independently. Every API projection therefore checks that the
+    selected path is a readable, non-empty regular file with a probeable video
+    stream before it can remain enabled.
+    """
+
+    filename = Path(str(ad.get("filename") or "")).name
+    if not filename or filename in {".", ".."}:
+        return {"health": HARD_AD_HEALTH_MISSING, "healthReason": "filename_missing"}
+
+    path = hard_ad_path(ad)
+    try:
+        if not path.exists():
+            return {"health": HARD_AD_HEALTH_MISSING, "healthReason": "file_missing"}
+        if not path.is_file():
+            return {"health": HARD_AD_HEALTH_UNAVAILABLE, "healthReason": "not_a_file"}
+        size = path.stat().st_size
+        if size <= 0:
+            return {"health": HARD_AD_HEALTH_UNAVAILABLE, "healthReason": "file_empty"}
+        with path.open("rb") as handle:
+            if not handle.read(1):
+                return {"health": HARD_AD_HEALTH_UNAVAILABLE, "healthReason": "file_empty"}
+    except OSError:
+        return {"health": HARD_AD_HEALTH_UNAVAILABLE, "healthReason": "file_unreadable"}
+
+    metadata = probe_video(path)
+    if (
+        float(metadata.get("durationSec") or 0.0) <= 0.0
+        or int(metadata.get("width") or 0) <= 0
+        or int(metadata.get("height") or 0) <= 0
+    ):
+        return {"health": HARD_AD_HEALTH_UNAVAILABLE, "healthReason": "invalid_video"}
+    return {
+        "health": HARD_AD_HEALTH_AVAILABLE,
+        "healthReason": None,
+        "metadata": metadata,
+    }
+
+
 def public_hard_ad(ad: dict[str, Any]) -> dict[str, Any]:
     item = dict(ad)
     ad_id = str(item.get("id") or "")
     if ad_id:
         item["videoUrl"] = f"/api/hard-ads/{ad_id}/video"
+    configured_enabled = bool(item.get("configuredEnabled", item.get("enabled", True)))
+    media_health = hard_ad_media_health(item)
+    health = str(media_health.get("health") or HARD_AD_HEALTH_UNAVAILABLE)
+    item["configuredEnabled"] = configured_enabled
+    item["enabled"] = configured_enabled and health == HARD_AD_HEALTH_AVAILABLE
+    item["health"] = health
+    health_reason = media_health.get("healthReason")
+    if health_reason:
+        item["healthReason"] = str(health_reason)
+    else:
+        item.pop("healthReason", None)
+    metadata = media_health.get("metadata")
+    if isinstance(metadata, dict):
+        item.update(metadata)
     return item
 
 
 def list_hard_ads(*, enabled_only: bool = False) -> list[dict[str, Any]]:
-    ads = _read_index()
+    ads = [public_hard_ad(item) for item in _read_index()]
     if enabled_only:
         ads = [item for item in ads if bool(item.get("enabled", True))]
-    return [public_hard_ad(item) for item in ads]
+    return ads
 
 
 def get_hard_ad(ad_id: str) -> dict[str, Any] | None:

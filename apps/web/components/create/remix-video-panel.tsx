@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 import { useT, type Translator } from "@/lib/i18n";
 import { excludePausedBrandHardAds, isPausedBrandText } from "@/lib/activeHardAds";
+import { applyHardAdMediaHealth } from "@/lib/hardAdHealth";
 import { parseRemixHandoff, REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { cn } from "@/lib/utils";
@@ -581,7 +582,17 @@ function safeDownloadFilename(label: string): string {
     .replace(/[^a-z0-9._-]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, 80);
-  return `${slug || "remix-folder"}.zip`;
+  return `${slug || "remix-folder"}.tar`;
+}
+
+function signedHrefIsFresh(href: string | undefined): href is string {
+  if (!href) return false;
+  try {
+    const expires = Number(new URL(href, "http://localhost").searchParams.get("expires"));
+    return Number.isInteger(expires) && expires > Math.floor(Date.now() / 1000) + 30;
+  } catch {
+    return false;
+  }
 }
 
 function formatBytes(bytes: number): string {
@@ -832,6 +843,7 @@ type CompactRemixJobRowProps = {
   errorExpanded: boolean;
   onSelect: () => void;
   onPreview: () => void;
+  onDownload: () => void;
   onRetry: () => void;
   onStop: () => void;
   onCreateVariants: () => void;
@@ -847,6 +859,7 @@ function CompactRemixJobRow({
   errorExpanded,
   onSelect,
   onPreview,
+  onDownload,
   onRetry,
   onStop,
   onCreateVariants,
@@ -918,13 +931,16 @@ function CompactRemixJobRow({
               >
                 {t("Preview")}
               </button>
-              <a
-                href={videoWorkerApi.downloadJob(job.id)}
+              <button
+                type="button"
+                onClick={onDownload}
+                disabled={disabled}
+                title={disabledReason ?? undefined}
                 className="inline-flex items-center gap-1.5 rounded-md border border-green-500/70 px-2.5 py-1.5 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
               >
                 <Download className="h-3.5 w-3.5" />
                 {t("Download")}
-              </a>
+              </button>
               {showPrimaryCreateVariants && (
                 <button
                   type="button"
@@ -1067,6 +1083,7 @@ export function RemixVideoPanel() {
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
+  const [remixDownloadHrefs, setRemixDownloadHrefs] = useState<Record<string, string>>({});
   const [batchVariantDraft, setBatchVariantDraft] = useState<BatchVariantDraft | null>(null);
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(new Set());
@@ -1125,6 +1142,9 @@ export function RemixVideoPanel() {
             ? t("Complete the ad brief before generating remix videos.")
             : null;
   const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
+  useEffect(() => {
+    if (hardAdId && !enabledHardAds.some((ad) => ad.id === hardAdId)) setHardAdId("");
+  }, [enabledHardAds, hardAdId]);
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
   const allSelectableJobIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
@@ -1184,10 +1204,14 @@ export function RemixVideoPanel() {
           character.description,
         ),
       );
+      const hardAdHealth = await applyHardAdMediaHealth(
+        excludePausedBrandHardAds(arrayValue(data.hardAds).map(normalizeHardAd)),
+        buildBrowserVideoWorkerMediaUrl,
+      );
       setConfig({
         characters: normalizedCharacters,
         subtitleTemplates: arrayValue(data.subtitleTemplates).map(normalizeSubtitleTemplate),
-        hardAds: excludePausedBrandHardAds(arrayValue(data.hardAds).map(normalizeHardAd)),
+        hardAds: hardAdHealth.hardAds,
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");
@@ -1706,25 +1730,84 @@ export function RemixVideoPanel() {
     }
   };
 
-  const downloadJobBundle = (jobIds: string[], label: string, groupId: string) => {
+  const resolveRemixDownloadHref = useCallback(async (jobId: string): Promise<string> => {
+    const cached = remixDownloadHrefs[jobId];
+    if (signedHrefIsFresh(cached)) return cached;
+    const links = await videoWorkerApi.remixDownloadLinks([jobId]);
+    const href = links[jobId];
+    if (!href) throw new Error(t("The signed Remix download link could not be created."));
+    setRemixDownloadHrefs((current) => ({ ...current, [jobId]: href }));
+    return href;
+  }, [remixDownloadHrefs, t]);
+
+  const previewRemixJob = async (jobId: string) => {
+    const busyKey = `preview:${jobId}`;
+    setBusy(busyKey);
+    try {
+      await resolveRemixDownloadHref(jobId);
+      setPreviewJobId(jobId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const downloadRemixJob = async (job: Job) => {
+    const busyKey = `download:${job.id}`;
+    setBusy(busyKey);
+    try {
+      const href = await resolveRemixDownloadHref(job.id);
+      const url = new URL(href, window.location.origin);
+      url.searchParams.set("download", "1");
+      const link = document.createElement("a");
+      link.href = url.toString();
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const downloadJobBundle = async (jobIds: string[], label: string, groupId: string) => {
     if (jobIds.length === 0) {
       return;
     }
     const busyKey = `download-folder:${groupId}`;
     setBusy(busyKey);
     const filename = safeDownloadFilename(label);
-    const link = document.createElement("a");
-    link.href = videoWorkerApi.downloadJobBundle(jobIds, label);
-    link.download = filename;
-    link.target = "_blank";
-    link.rel = "noreferrer";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    toast(t("Preparing download: {filename}", { filename }));
-    window.setTimeout(() => {
+    try {
+      const response = await fetch("/api/library/bundles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: jobIds.map((jobId) => `remix:${jobId}`), label }),
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        error?: string;
+        bundle?: { href?: string };
+      };
+      if (!response.ok || !payload.bundle?.href) {
+        throw new Error(payload.error || `HTTP ${response.status}`);
+      }
+      const link = document.createElement("a");
+      link.href = payload.bundle.href;
+      link.download = filename;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast(t("Preparing download: {filename}", { filename }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
       setBusy(null);
-    }, 1200);
+    }
   };
 
   const cleanupFolderCache = async (jobIds: string[], label: string, groupId: string) => {
@@ -2613,7 +2696,7 @@ export function RemixVideoPanel() {
                             {downloadableJobIds.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => downloadJobBundle(downloadableJobIds, group.title, group.id)}
+                                onClick={() => void downloadJobBundle(downloadableJobIds, group.title, group.id)}
                                 disabled={busy !== null}
                                 className="inline-flex items-center justify-center gap-2 rounded-lg border border-green-500 px-3 py-2 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white disabled:opacity-50"
                               >
@@ -2640,7 +2723,8 @@ export function RemixVideoPanel() {
                                 disabledReason={busyActionReason}
                                 errorExpanded={expandedErrorJobIds.has(job.id)}
                                 onSelect={() => toggleSelectedJob(job.id)}
-                                onPreview={() => setPreviewJobId(job.id)}
+                                onPreview={() => void previewRemixJob(job.id)}
+                                onDownload={() => void downloadRemixJob(job)}
                                 onRetry={() => void runJobAction("retry", () => videoWorkerApi.retryJob(job.id))}
                                 onStop={() => stopJobWithConfirmation(job)}
                                 onCreateVariants={() => openBatchVariantDialog(job)}
@@ -2895,11 +2979,15 @@ export function RemixVideoPanel() {
                 </button>
               </div>
               <div className="grid max-h-[calc(92vh-73px)] place-items-center overflow-auto bg-black p-4">
-                <video
-                  src={videoWorkerApi.downloadJob(previewJob.id)}
-                  controls
-                  className="aspect-[9/16] max-h-[78vh] w-full rounded-lg bg-black object-contain"
-                />
+                {signedHrefIsFresh(remixDownloadHrefs[previewJob.id]) ? (
+                  <video
+                    src={remixDownloadHrefs[previewJob.id]}
+                    controls
+                    className="aspect-[9/16] max-h-[78vh] w-full rounded-lg bg-black object-contain"
+                  />
+                ) : (
+                  <p className="p-6 text-sm text-white/70">{t("Preparing signed preview...")}</p>
+                )}
               </div>
             </section>
           </div>

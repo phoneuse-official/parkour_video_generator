@@ -33,6 +33,7 @@ import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { TwelveLabsGateReport } from "@/lib/types";
 import type { GenerateResponse } from "@/lib/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
 
 export type AutoProduceMode = "fast" | "quality" | "growth";
 type RenderFailureKind = "recoverable" | "unrecoverable";
@@ -365,7 +366,11 @@ async function fetchWithRetry(
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetch(url, {
+        ...init,
+        headers: internalWorkerProxyHeaders(init.headers),
+        signal: controller.signal,
+      });
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {

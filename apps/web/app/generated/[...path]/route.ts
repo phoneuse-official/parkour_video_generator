@@ -131,6 +131,15 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path: fileParts } = await params;
+  // History contains SQLite databases, audit logs, bundle manifests, and
+  // content-addressed Remix authority snapshots. None are public assets;
+  // videos are exposed only through signed /api/library/file/* handlers.
+  if (fileParts[0]?.toLowerCase() === "history") {
+    return Response.json(
+      { error: "Generated history is not publicly accessible." },
+      { status: 404 },
+    );
+  }
   const filePath = resolveGeneratedPath(fileParts);
   const contentType = filePath ? contentTypeFor(filePath) : null;
   if (!filePath || !contentType) {

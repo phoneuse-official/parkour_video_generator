@@ -1,0 +1,11 @@
+[Unit]
+Description=Clean allowlisted ParkourForge ephemeral storage every day
+
+[Timer]
+OnCalendar=*-*-* 04:20:00 UTC
+RandomizedDelaySec=20m
+Persistent=true
+Unit=parkourforge-cleanup.service
+
+[Install]
+WantedBy=timers.target

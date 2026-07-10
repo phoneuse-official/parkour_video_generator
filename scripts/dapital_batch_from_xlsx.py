@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -55,10 +56,15 @@ def read_scripts(xlsx_path: Path, start: int, limit: int) -> list[dict[str, str]
 def read_sse_json(base_url: str, path: str, payload: dict, idle_timeout_sec: int = 1800) -> dict:
     url = base_url.rstrip("/") + path
     data = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    worker_proxy_token = os.getenv("WORKER_PROXY_TOKEN", "").strip()
+    if worker_proxy_token:
+        headers["X-ParkourForge-Worker-Proxy"] = "1"
+        headers["X-ParkourForge-Worker-Proxy-Token"] = worker_proxy_token
     request = urllib.request.Request(
         url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:

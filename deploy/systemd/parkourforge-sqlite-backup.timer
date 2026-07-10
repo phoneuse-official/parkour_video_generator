@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up ParkourForge SQLite databases every day
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+Unit=parkourforge-sqlite-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -23,13 +23,40 @@ describe("video worker API URLs", () => {
     assert.equal(url, "/api/worker/jobs/job_78c8a14a/download?download=1");
   });
 
-  it("builds bundle download URLs for grouped remix jobs", () => {
+  it("never builds cross-origin public worker download URLs", () => {
+    assert.equal(
+      videoWorkerApi.downloadJob("job_main"),
+      "/api/worker/jobs/job_main/download?download=1",
+    );
     const url = videoWorkerApi.downloadJobBundle(["job_main", "job_main_v1"], "0531 main remix");
 
     assert.equal(
       url,
-      "http://localhost:8789/api/jobs/download-bundle?jobIds=job_main%2Cjob_main_v1&label=0531+main+remix&mode=finals",
+      "/api/worker/jobs/download-bundle?jobIds=job_main%2Cjob_main_v1&label=0531+main+remix&mode=finals",
     );
+    assert.equal(videoWorkerApi.fixUi("job_main"), "/api/worker/fix?job=job_main");
+  });
+
+  it("requests short-lived signed Remix links from the same-origin Library API", async () => {
+    const originalFetch = globalThis.fetch;
+    let target = "";
+    let body = "";
+    globalThis.fetch = (async (input, init) => {
+      target = String(input);
+      body = String(init?.body ?? "");
+      return Response.json({
+        ok: true,
+        links: { job_main: "https://worker.example/api/library/file/remix/job_main?expires=1&sig=x" },
+      });
+    }) as typeof fetch;
+    try {
+      const links = await videoWorkerApi.remixDownloadLinks(["job_main"]);
+      assert.equal(target, "/api/library/remix-links");
+      assert.deepEqual(JSON.parse(body), { jobIds: ["job_main"] });
+      assert.match(links.job_main ?? "", /\/api\/library\/file\/remix\/job_main/);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("adds the local proxy header for worker fetch requests", () => {

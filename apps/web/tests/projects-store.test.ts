@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import {
@@ -7,6 +7,15 @@ import {
 } from "../lib/projects/engineAdapters";
 import { createDraftProjectFromInput } from "../lib/projects/createProject";
 import { DEFAULT_PROJECTS_DIR } from "../lib/projects/store";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("project engine adapters", () => {
   it("routes uploaded source videos to the video worker", () => {
@@ -73,6 +82,7 @@ describe("project storage", () => {
     const response = await route.POST(
       new Request("http://localhost/api/projects", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: "{",
       }),
     );

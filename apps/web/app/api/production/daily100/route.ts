@@ -6,6 +6,7 @@ import {
 import type { AutoProduceMode } from "@/lib/autoProduceClient";
 import type { ProductionJob as LegacyProductionJob } from "@/lib/productionJobs";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import {
   enqueueVpsSchedulerTask,
@@ -177,7 +178,7 @@ export async function GET(req: Request) {
   return Response.json({ job });
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, "/api/production/daily100");
   if (proxied) {
     return proxied;
@@ -288,3 +289,5 @@ export async function POST(req: Request) {
   await scheduleProductionRender(job.id);
   return Response.json({ job });
 }
+
+export const POST = auditedOperatorRoute(post);

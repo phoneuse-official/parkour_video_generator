@@ -2,11 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { reconcileRenderArtifacts } from "@/lib/renderArtifactReconciler";
 import {
+  decodeRenderArtifactCursor,
+  encodeRenderArtifactCursor,
+  getRenderArtifactStoreHealth,
   listRenderArtifacts,
   type ArtifactPipeline,
   type ArtifactQaStatus,
 } from "@/lib/renderArtifactStore";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -22,28 +26,44 @@ function qaStatus(value: string | null): ArtifactQaStatus | undefined {
     value === "manual_review" || value === "superseded" ? value : undefined;
 }
 
+function boundedLimit(value: string | null): number {
+  const parsed = Number(value ?? 100);
+  return Number.isFinite(parsed) ? Math.max(1, Math.min(500, Math.trunc(parsed))) : 100;
+}
+
 export async function GET(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, request.nextUrl.pathname);
   if (proxied) return proxied;
   const denied = requireWorkerProxyAuthForLocalFallback(request);
   if (denied) return denied;
+  if (request.nextUrl.searchParams.get("health") === "true") {
+    const health = getRenderArtifactStoreHealth();
+    return NextResponse.json({ ok: health.ok, health }, { status: health.ok ? 200 : 503 });
+  }
   const ready = request.nextUrl.searchParams.get("readyToPost");
-  const artifacts = listRenderArtifacts({
+  const cursor = decodeRenderArtifactCursor(request.nextUrl.searchParams.get("before"));
+  const limit = boundedLimit(request.nextUrl.searchParams.get("limit"));
+  const rows = listRenderArtifacts({
     pipeline: pipeline(request.nextUrl.searchParams.get("pipeline")),
     groupId: request.nextUrl.searchParams.get("groupId") || undefined,
     qaStatus: qaStatus(request.nextUrl.searchParams.get("qaStatus")),
     readyToPost: ready === "true" ? true : ready === "false" ? false : undefined,
-    before: request.nextUrl.searchParams.get("before") || undefined,
-    limit: Number(request.nextUrl.searchParams.get("limit") || 100),
+    before: cursor?.updatedAt,
+    beforeId: cursor?.id || request.nextUrl.searchParams.get("beforeId") || undefined,
+    limit: limit + 1,
   });
+  const hasMore = rows.length > limit;
+  const artifacts = hasMore ? rows.slice(0, limit) : rows;
   return NextResponse.json({
     ok: true,
     artifacts,
-    nextCursor: artifacts.length > 0 ? artifacts.at(-1)?.updatedAt : null,
+    nextCursor: hasMore && artifacts.length > 0
+      ? encodeRenderArtifactCursor(artifacts.at(-1)!)
+      : null,
   });
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, request.nextUrl.pathname);
   if (proxied) return proxied;
   const denied = requireWorkerProxyAuthForLocalFallback(request);
@@ -55,3 +75,5 @@ export async function POST(request: NextRequest) {
   const summary = await reconcileRenderArtifacts();
   return NextResponse.json({ ok: true, summary: { ...summary, artifacts: undefined } });
 }
+
+export const POST = auditedOperatorRoute(post);

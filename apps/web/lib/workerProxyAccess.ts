@@ -1,3 +1,9 @@
+import {
+  isLocalAuthBypassAllowed,
+  isProductionRuntime,
+  isSameOriginWriteAllowed,
+} from "@/lib/operatorAuth";
+
 export const WORKER_PROXY_HEADER = "X-ParkourForge-Worker-Proxy";
 export const WORKER_PROXY_HEADER_VALUE = "1";
 export const WORKER_PROXY_TOKEN_HEADER = "X-ParkourForge-Worker-Proxy-Token";
@@ -59,53 +65,33 @@ export function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
-function sameOrigin(origin: string, allowedOrigins: string[]): boolean {
-  try {
-    return allowedOrigins.includes(new URL(origin).origin);
-  } catch {
-    return false;
-  }
-}
-
-function hasValidWorkerProxyToken(headers: HeaderLookup): boolean {
+export function hasValidWorkerProxyToken(headers: HeaderLookup): boolean {
   const expected = process.env.WORKER_PROXY_TOKEN?.trim();
   if (!expected) {
     return false;
   }
-  return getHeader(headers, WORKER_PROXY_TOKEN_HEADER) === expected;
+  const actual = getHeader(headers, WORKER_PROXY_TOKEN_HEADER);
+  if (actual.length !== expected.length) return false;
+  let difference = 0;
+  for (let index = 0; index < expected.length; index += 1) {
+    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
+  }
+  return difference === 0;
 }
-
-function hasRemoteWorkerProxy(): boolean {
-  return Boolean(process.env.PRODUCTION_WORKER_BASE_URL?.trim());
-}
-
-/** Finished-video download endpoints serve artifacts that are already
- * operator-visible in the UI. Browser links may point at the render host
- * directly because multi-video bundles are too big for the Vercel proxy. */
-const PUBLIC_DOWNLOAD_PATH =
-  /^\/api\/(?:worker\/jobs\/(?:[^/]+\/download|download-bundle)|clients\/[a-z0-9_-]+\/renders\/download)$/;
 
 export function workerProxyAccessDecision(
   input: WorkerProxyAccessInput,
 ): WorkerProxyAccessDecision {
-  const requestUrl = new URL(input.url);
-  const readMethod = input.method.toUpperCase();
-  if ((readMethod === "GET" || readMethod === "HEAD") && PUBLIC_DOWNLOAD_PATH.test(requestUrl.pathname)) {
+  if (hasValidWorkerProxyToken(input.headers)) {
     return { allowed: true };
   }
-  const host = getHeader(input.headers, "host") || requestUrl.host;
-  const isLoopbackRequest = isLoopbackHostname(host);
-  const isTrustedRemoteProxy = hasValidWorkerProxyToken(input.headers);
-  if (!isLoopbackRequest && !isTrustedRemoteProxy && !hasRemoteWorkerProxy()) {
-    return {
-      allowed: false,
-      reason: "Worker proxy is only available from a local host.",
-    };
-  }
-
-  const origin = getHeader(input.headers, "origin");
-  const hostOrigin = `${requestUrl.protocol}//${host}`;
-  if (origin && isLoopbackRequest && !sameOrigin(origin, [requestUrl.origin, hostOrigin])) {
+  if (!isSameOriginWriteAllowed({
+    method: input.method,
+    url: input.url,
+    headers: input.headers instanceof Headers
+      ? input.headers
+      : new Headers(Object.entries(input.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
+  })) {
     return {
       allowed: false,
       reason: "Cross-origin worker proxy requests are blocked.",
@@ -132,32 +118,35 @@ export function workerProxyHeaders(headers?: HeadersInit): Headers {
   return next;
 }
 
-/** Receiver-side gate for the heavy routes (render / render-file / daily100 /
- * workers) when this instance IS the production worker (VPS): a non-loopback
- * caller must present the shared proxy token. Opt-in by env so nothing breaks
- * before both sides are configured:
- *   - PRODUCTION_WORKER_BASE_URL set (Vercel/proxy origin) → never gate here;
- *     the request is forwarded instead, and browsers hitting the Vercel
- *     origin never carry the token.
- *   - WORKER_PROXY_TOKEN unset on the receiver → legacy/unlocked mode (a VPS
- *     without the env keeps working; local dev unaffected).
- *   - Token set on the receiver → non-loopback requests without it get 403.
- * Returns a Response to short-circuit with, or null to continue. */
+/** Headers for trusted server/CLI hops. Browser code must use
+ * workerProxyHeaders() and must never receive the shared token. */
+export function internalWorkerProxyHeaders(headers?: HeadersInit): Headers {
+  const next = workerProxyHeaders(headers);
+  const token = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (token) next.set(WORKER_PROXY_TOKEN_HEADER, token);
+  return next;
+}
+
+/** Route-handler defense in depth for both Vercel and VPS. The Next proxy
+ * injects the shared token only after a valid operator session or internal
+ * hop. Production never treats loopback/Host as authentication. */
 export function requireWorkerProxyAuthForLocalFallback(req: Request): Response | null {
-  if (hasRemoteWorkerProxy()) {
-    return null;
-  }
   const expected = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (!expected) {
-    return null;
-  }
   const requestUrl = new URL(req.url);
-  const host = req.headers.get("host") || requestUrl.host;
-  if (isLoopbackHostname(host)) {
+  if (
+    !isProductionRuntime() &&
+    isLocalAuthBypassAllowed(requestUrl.hostname)
+  ) {
     return null;
   }
-  if (req.headers.get(WORKER_PROXY_TOKEN_HEADER) === expected) {
+  if (expected && hasValidWorkerProxyToken(req.headers)) {
     return null;
+  }
+  if (!expected) {
+    return new Response(
+      JSON.stringify({ error: "Production worker proxy token is not configured." }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    );
   }
   return new Response(
     JSON.stringify({ error: "Production worker requires a valid proxy token." }),

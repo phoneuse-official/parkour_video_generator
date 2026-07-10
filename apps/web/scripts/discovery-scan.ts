@@ -1,4 +1,5 @@
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
 
 function parseProviders(argv: string[]): DiscoveryPlatform[] | undefined {
   const value = argv.find((arg) => arg.startsWith("--providers="))?.split("=")[1];
@@ -22,7 +23,7 @@ async function main() {
     "http://localhost:3000";
   const response = await fetch(new URL("/api/discovery/scan", baseUrl), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       providers: parseProviders(process.argv.slice(2))?.join(","),
       dryRun,

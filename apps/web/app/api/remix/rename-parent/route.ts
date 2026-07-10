@@ -4,6 +4,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -195,7 +196,7 @@ function runPythonRename(dbPath: string, payload: RenameRequest): Promise<{ stat
   });
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
   if (proxied) {
     return proxied;
@@ -208,3 +209,5 @@ export async function POST(request: NextRequest) {
   const result = await runPythonRename(workerDbPath(), payload);
   return NextResponse.json(result.body, { status: result.status });
 }
+
+export const POST = auditedOperatorRoute(post);

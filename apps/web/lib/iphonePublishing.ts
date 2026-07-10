@@ -3,6 +3,7 @@ import "server-only";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { assertDeploymentWritesAllowed } from "@/lib/deploymentWriteGate";
 import { google, type drive_v3, type sheets_v4 } from "googleapis";
 
 import type { CompanyId } from "@/config/brand";
@@ -269,6 +270,10 @@ async function ensureQueueHeader(
 }
 
 export async function ensureIphonePublishingSetup(): Promise<PublishingSetup> {
+  // Setup can create Drive folders/Sheets and persist local state. Protect the
+  // actual side-effect source as well as HTTP wrappers, including legacy GET
+  // shortcuts and any future internal caller.
+  assertDeploymentWritesAllowed();
   const [{ drive, rootFolderId, shareAnyoneWithLink }, sheets, state] = await Promise.all([
     getDriveRuntime(),
     getSheetsClient(),

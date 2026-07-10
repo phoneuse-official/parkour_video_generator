@@ -8,6 +8,7 @@ import {
 } from "@/lib/twelveLabsFinalGate";
 import { isSafeVariantId } from "@/lib/variant";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export async function GET(request: Request): Promise<Response> {
   });
 }
 
-export async function POST(request: Request): Promise<Response> {
+async function post(request: Request): Promise<Response> {
   const proxied = await proxyToProductionWorker(request, new URL(request.url).pathname);
   if (proxied) {
     return proxied;
@@ -78,3 +79,5 @@ export async function POST(request: Request): Promise<Response> {
   });
   return NextResponse.json({ configured: isTwelveLabsConfigured(), report });
 }
+
+export const POST = auditedOperatorRoute(post);

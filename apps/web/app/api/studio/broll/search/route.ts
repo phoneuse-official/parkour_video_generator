@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { searchStudioBrollCandidates } from "@/lib/studioBroll";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -11,7 +12,7 @@ export const maxDuration = 120;
 
 const modes = new Set(["proof", "meme", "hook_graphic", "ai_image", "ai_video"]);
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -43,3 +44,5 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ candidates });
 }
+
+export const POST = auditedOperatorRoute(post);

@@ -1,9 +1,20 @@
 export const OPERATOR_SESSION_COOKIE = "parkourforge_operator";
 export const OPERATOR_EMAIL_HEADER = "X-ParkourForge-Operator-Email";
 export const OPERATOR_NAME_HEADER = "X-ParkourForge-Operator-Name";
+export const OPEN_ACCESS_OPERATOR_EMAIL = "open-access@parkourforge.local";
+export const OPEN_ACCESS_OPERATOR_NAME = "Open Access";
 
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const MIN_SECRET_LENGTH = 32;
+const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_RATE_LIMIT_MAX_FAILURES = 5;
+const LOGIN_RATE_LIMIT_MAX_KEYS = 4096;
+
+type LoginRateLimitBucket = {
+  failures: number[];
+};
+
+const loginRateLimitBuckets = new Map<string, LoginRateLimitBucket>();
 
 export type OperatorSession = {
   email: string;
@@ -19,8 +30,117 @@ export type OperatorAuthConfig = {
   reason?: string;
 };
 
+export type OperatorLoginRateLimitDecision = {
+  allowed: boolean;
+  limit: number;
+  remaining: number;
+  retryAfterSeconds: number;
+};
+
+type RequestBoundaryInput = {
+  method: string;
+  url: string;
+  headers: Pick<Headers, "get">;
+};
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 function env(name: string): string {
   return process.env[name]?.trim() ?? "";
+}
+
+/** Explicit, reversible operator choice. Only the exact value `1` disables
+ * interactive sign-in; other authorization boundaries remain enforced. */
+export function isOperatorAuthDisabled(): boolean {
+  return env("OPERATOR_AUTH_DISABLED") === "1";
+}
+
+export function openAccessOperatorIdentity(): Pick<OperatorSession, "email" | "name"> {
+  return {
+    email: OPEN_ACCESS_OPERATOR_EMAIL,
+    name: OPEN_ACCESS_OPERATOR_NAME,
+  };
+}
+
+function normalizedClientAddress(headers: Pick<Headers, "get">): string {
+  const raw =
+    headers.get("x-vercel-forwarded-for") ||
+    headers.get("x-real-ip") ||
+    headers.get("x-forwarded-for")?.split(",").at(-1) ||
+    "unknown";
+  const normalized = raw.trim().toLowerCase();
+  return /^[a-f0-9:.]{2,64}$/.test(normalized) ? normalized : "unknown";
+}
+
+export function operatorLoginRateLimitKeys(
+  headers: Pick<Headers, "get">,
+  email: string,
+): string[] {
+  const keys = [`ip:${normalizedClientAddress(headers)}`];
+  const normalizedEmail = email.trim().toLowerCase();
+  if (normalizedEmail && normalizedEmail === env("OPERATOR_EMAIL").toLowerCase()) {
+    keys.push(`operator:${normalizedEmail}`);
+  }
+  return keys;
+}
+
+function pruneLoginRateLimitBuckets(now: number) {
+  for (const [key, bucket] of loginRateLimitBuckets) {
+    bucket.failures = bucket.failures.filter((at) => now - at < LOGIN_RATE_LIMIT_WINDOW_MS);
+    if (bucket.failures.length === 0) loginRateLimitBuckets.delete(key);
+  }
+  while (loginRateLimitBuckets.size >= LOGIN_RATE_LIMIT_MAX_KEYS) {
+    const oldest = loginRateLimitBuckets.keys().next().value as string | undefined;
+    if (!oldest) break;
+    loginRateLimitBuckets.delete(oldest);
+  }
+}
+
+export function operatorLoginRateLimitDecision(
+  keys: string[],
+  now = Date.now(),
+): OperatorLoginRateLimitDecision {
+  pruneLoginRateLimitBuckets(now);
+  let highestCount = 0;
+  let retryAfterSeconds = 0;
+  for (const key of keys) {
+    const failures = loginRateLimitBuckets.get(key)?.failures ?? [];
+    highestCount = Math.max(highestCount, failures.length);
+    if (failures.length >= LOGIN_RATE_LIMIT_MAX_FAILURES) {
+      retryAfterSeconds = Math.max(
+        retryAfterSeconds,
+        Math.max(1, Math.ceil((failures[0]! + LOGIN_RATE_LIMIT_WINDOW_MS - now) / 1000)),
+      );
+    }
+  }
+  return {
+    allowed: retryAfterSeconds === 0,
+    limit: LOGIN_RATE_LIMIT_MAX_FAILURES,
+    remaining: Math.max(0, LOGIN_RATE_LIMIT_MAX_FAILURES - highestCount),
+    retryAfterSeconds,
+  };
+}
+
+export function recordOperatorLoginFailure(
+  keys: string[],
+  now = Date.now(),
+): OperatorLoginRateLimitDecision {
+  pruneLoginRateLimitBuckets(now);
+  for (const key of keys) {
+    const bucket = loginRateLimitBuckets.get(key) ?? { failures: [] };
+    bucket.failures.push(now);
+    loginRateLimitBuckets.delete(key);
+    loginRateLimitBuckets.set(key, bucket);
+  }
+  return operatorLoginRateLimitDecision(keys, now);
+}
+
+export function clearOperatorLoginFailures(keys: string[]) {
+  for (const key of keys) loginRateLimitBuckets.delete(key);
+}
+
+export function resetOperatorLoginRateLimitForTests() {
+  loginRateLimitBuckets.clear();
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -77,10 +197,72 @@ export function operatorAuthConfig(): OperatorAuthConfig {
   return { configured: true, email, name };
 }
 
+export function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+}
+
 export function isLocalAuthBypassAllowed(hostname: string): boolean {
-  if (process.env.OPERATOR_AUTH_BYPASS_LOCAL === "0") return false;
+  if (isProductionRuntime() || process.env.OPERATOR_AUTH_BYPASS_LOCAL !== "1") return false;
   const normalized = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+}
+
+function normalizedOrigin(value: string): string | null {
+  const candidate = value.trim();
+  if (!candidate) return null;
+  try {
+    const url = new URL(candidate.includes("://") ? candidate : `https://${candidate}`);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function allowedOperatorOrigins(): Set<string> {
+  const configured = [
+    ...env("OPERATOR_ALLOWED_ORIGINS").split(","),
+    env("NEXT_PUBLIC_APP_ORIGIN"),
+    env("PUBLIC_GENERATED_ORIGIN"),
+    env("NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE"),
+    env("VERCEL_PROJECT_PRODUCTION_URL"),
+    env("VERCEL_URL"),
+  ];
+  return new Set(configured.map(normalizedOrigin).filter((origin): origin is string => Boolean(origin)));
+}
+
+/**
+ * CSRF boundary for browser writes. Production authorization never derives
+ * trust from Host/request.nextUrl: modern browsers supply the unforgeable
+ * Sec-Fetch-Site signal, while older clients must match an explicitly
+ * configured canonical origin. Non-browser internal clients omit both.
+ */
+export function isSameOriginWriteAllowed(input: RequestBoundaryInput): boolean {
+  if (!MUTATING_METHODS.has(input.method.toUpperCase())) return true;
+
+  const fetchSite = (input.headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
+  if (fetchSite === "cross-site") return false;
+  if (fetchSite === "same-origin") return true;
+
+  const origin = normalizedOrigin(input.headers.get("origin") ?? "");
+  if (!origin) {
+    // curl/systemd/CLI requests do not carry browser Origin or Fetch Metadata;
+    // authentication for those requests is the shared internal token.
+    return fetchSite !== "same-site";
+  }
+  if (allowedOperatorOrigins().has(origin)) return true;
+
+  if (!isProductionRuntime()) {
+    try {
+      const requestUrl = new URL(input.url);
+      if (origin === requestUrl.origin && isLocalAuthBypassAllowed(requestUrl.hostname)) return true;
+      const host = input.headers.get("host") ?? "";
+      if (host && origin === `${requestUrl.protocol}//${host}` && isLocalAuthBypassAllowed(host)) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export async function createOperatorSession(config = operatorAuthConfig()): Promise<string> {

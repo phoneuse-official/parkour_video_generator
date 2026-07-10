@@ -1,4 +1,11 @@
-import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
+import {
+  WORKER_PROXY_TOKEN_HEADER,
+  requireWorkerProxyAuthForLocalFallback,
+} from "@/lib/workerProxyAccess";
+import {
+  OPERATOR_AUDIT_ID_HEADER,
+  OPERATOR_AUDIT_STARTED_HEADER,
+} from "@/lib/operatorAuditRemote";
 
 const PRODUCTION_WORKER_BASE_URL = (
   process.env.PRODUCTION_WORKER_BASE_URL ||
@@ -26,6 +33,11 @@ function copyRequestHeaders(headers: Headers): Headers {
   next.delete("connection");
   next.delete("content-length");
   next.delete("accept-encoding");
+  next.delete(WORKER_PROXY_TOKEN_HEADER);
+  // The outer Route Handler owns the one final completion event. Do not let
+  // the VPS copy of the same handler append a second completion for this id.
+  next.delete(OPERATOR_AUDIT_ID_HEADER);
+  next.delete(OPERATOR_AUDIT_STARTED_HEADER);
   // Authenticate the hop to the production worker exactly like the
   // /api/worker/[...path] proxy does — without this, the render/production
   // routes reached the VPS with no shared-secret at all.
@@ -52,6 +64,8 @@ export async function proxyToProductionWorker(
   if (!baseUrl) {
     return null;
   }
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) return denied;
 
   const sourceUrl = new URL(req.url);
   const targetUrl = new URL(pathname, `${baseUrl}/`);
@@ -59,15 +73,26 @@ export async function proxyToProductionWorker(
 
   const method = req.method.toUpperCase();
   const body = method === "GET" || method === "HEAD" ? undefined : req.body;
-  const response = await fetch(targetUrl, {
-    method,
-    headers: copyRequestHeaders(req.headers),
-    body,
-    cache: "no-store",
-    duplex: body ? "half" : undefined,
-    redirect: "manual",
-    signal: req.signal,
-  } as RequestInit & { duplex?: "half" });
+  let response: Response;
+  try {
+    response = await fetch(targetUrl, {
+      method,
+      headers: copyRequestHeaders(req.headers),
+      body,
+      cache: "no-store",
+      duplex: body ? "half" : undefined,
+      redirect: "manual",
+      signal: req.signal,
+    } as RequestInit & { duplex?: "half" });
+  } catch (error) {
+    return new Response(JSON.stringify({
+      error: "Production worker proxy request failed.",
+      detail: error instanceof Error ? error.message : String(error),
+    }), {
+      status: 502,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
 
   return new Response(method === "HEAD" ? null : response.body, {
     status: response.status,

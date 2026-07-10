@@ -48,6 +48,7 @@ import {
 } from "@/lib/backgroundCacheFallback";
 import { updateHistorySelection } from "@/lib/history";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import { preflightStudioMedia } from "@/lib/studioMediaPreflight";
@@ -966,7 +967,7 @@ async function filterSelectedBrollMapForPreview(
   };
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -1587,3 +1588,5 @@ export async function POST(req: Request) {
     },
   });
 }
+
+export const POST = auditedOperatorRoute(post);

@@ -7,6 +7,7 @@ import {
   startDapitalBatchRun,
 } from "@/lib/dapitalClientBatch";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const remote = await proxyIfRemote(request);
   if (remote) {
     return remote;
@@ -61,3 +62,5 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export const POST = auditedOperatorRoute(post);

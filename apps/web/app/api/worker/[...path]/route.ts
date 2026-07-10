@@ -1,7 +1,13 @@
 import {
+  OPERATOR_AUDIT_ID_HEADER,
+  OPERATOR_AUDIT_STARTED_HEADER,
+  auditedOperatorRoute,
+} from "@/lib/operatorAuditRemote";
+import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
   WORKER_PROXY_TOKEN_HEADER,
+  requireWorkerProxyAuthForLocalFallback,
 } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -50,6 +56,12 @@ function copyRequestHeaders(headers: Headers): Headers {
   next.delete("x-forwarded-port");
   next.delete("x-forwarded-proto");
   next.delete("x-real-ip");
+  next.delete(WORKER_PROXY_TOKEN_HEADER);
+  // This Vercel/VPS proxy handler is wrapped on both tiers. The ingress tier
+  // records the final status; stripping its id prevents a duplicate append on
+  // the receiving tier while preserving direct-VPS browser auditing.
+  next.delete(OPERATOR_AUDIT_ID_HEADER);
+  next.delete(OPERATOR_AUDIT_STARTED_HEADER);
   next.set(WORKER_PROXY_HEADER, WORKER_PROXY_HEADER_VALUE);
 
   const token = process.env.WORKER_PROXY_TOKEN?.trim();
@@ -68,12 +80,58 @@ function copyResponseHeaders(headers: Headers): Headers {
   return next;
 }
 
+function targetPath(path: string, pathParts: string[], apiPrefix: string): string {
+  if (apiPrefix === "/api") {
+    if (pathParts.length === 1 && pathParts[0] === "fix") return "/fix";
+    if (pathParts[0] === "static") return `/static/${pathParts.slice(1).join("/")}`;
+  }
+  return `${apiPrefix}/${path}`;
+}
+
+function shouldRewriteWorkerUi(pathParts: string[]): boolean {
+  return (
+    pathParts[0] === "fix" ||
+    pathParts[0] === "static" ||
+    (pathParts[0] === "jobs" && pathParts.at(-1) === "fix-status")
+  );
+}
+
+function rewriteWorkerUiPaths(value: string): string {
+  return value
+    .replace(/(["'`=])\/static\//g, "$1/api/worker/static/")
+    .replace(/\/api\/jobs/g, "/api/worker/jobs")
+    .replace(/\/api\/media-library/g, "/api/worker/media-library");
+}
+
+function addWorkerUiFetchGuard(value: string, pathParts: string[]): string {
+  if (pathParts[0] !== "static" || !pathParts.at(-1)?.endsWith(".js") || value.includes("__parkourforgeWorkerFetchGuard")) {
+    return value;
+  }
+  return `;(() => {
+  if (window.__parkourforgeWorkerFetchGuard) return;
+  window.__parkourforgeWorkerFetchGuard = true;
+  const originalFetch = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const target = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (!target.startsWith("/api/worker/")) return originalFetch(input, init);
+    const headers = new Headers(init.headers || {});
+    headers.set("${WORKER_PROXY_HEADER}", "${WORKER_PROXY_HEADER_VALUE}");
+    return originalFetch(input, { ...init, headers });
+  };
+})();
+${value}`;
+}
+
 async function proxyWorkerRequest(req: Request, context: WorkerRouteContext): Promise<Response> {
+  const denied = requireWorkerProxyAuthForLocalFallback(req);
+  if (denied) return denied;
+
   const { baseUrl, apiPrefix } = workerTargetBase();
   const params = await context.params;
-  const path = (params.path ?? []).map((part) => encodeURIComponent(part)).join("/");
+  const pathParts = params.path ?? [];
+  const path = pathParts.map((part) => encodeURIComponent(part)).join("/");
   const sourceUrl = new URL(req.url);
-  const targetUrl = new URL(`${apiPrefix}/${path}`, `${baseUrl}/`);
+  const targetUrl = new URL(targetPath(path, pathParts, apiPrefix), `${baseUrl}/`);
   targetUrl.search = sourceUrl.search;
 
   const method = req.method.toUpperCase();
@@ -88,10 +146,21 @@ async function proxyWorkerRequest(req: Request, context: WorkerRouteContext): Pr
     signal: req.signal,
   } as RequestInit & { duplex?: "half" });
 
+  const responseHeaders = copyResponseHeaders(response.headers);
+  if (method !== "HEAD" && shouldRewriteWorkerUi(pathParts)) {
+    const text = addWorkerUiFetchGuard(rewriteWorkerUiPaths(await response.text()), pathParts);
+    responseHeaders.set("Content-Length", String(Buffer.byteLength(text)));
+    return new Response(text, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: responseHeaders,
+    });
+  }
+
   return new Response(method === "HEAD" ? null : response.body, {
     status: response.status,
     statusText: response.statusText,
-    headers: copyResponseHeaders(response.headers),
+    headers: responseHeaders,
   });
 }
 
@@ -103,18 +172,7 @@ export function HEAD(req: Request, context: WorkerRouteContext) {
   return proxyWorkerRequest(req, context);
 }
 
-export function POST(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function PUT(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function PATCH(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function DELETE(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
+export const POST = auditedOperatorRoute(proxyWorkerRequest);
+export const PUT = auditedOperatorRoute(proxyWorkerRequest);
+export const PATCH = auditedOperatorRoute(proxyWorkerRequest);
+export const DELETE = auditedOperatorRoute(proxyWorkerRequest);
