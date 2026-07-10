@@ -2,7 +2,7 @@
 # Safe source sync to the ParkourForge VPS.
 #
 # This intentionally does not copy operator env or Mac runtime symlinks. The VPS
-# owns /opt/parkourforge/.env.local and the /data runtime paths.
+# owns /opt/parkourforge/.env.local, .local batch state, and /data runtime paths.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +26,9 @@ rsync -az --delete \
   --exclude 'apps/web/.next' \
   --exclude 'generated' \
   --exclude '.env.local' \
+  --exclude '.local' \
   --exclude '**/.runtime' \
+  --exclude 'services/projectX/runtime' \
   --exclude '/output' \
   --exclude 'tmp' \
   -e "ssh -i $SSH_KEY" \
