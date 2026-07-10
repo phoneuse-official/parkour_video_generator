@@ -4,6 +4,8 @@ import { afterEach, describe, it } from "node:test";
 
 import {
   createOperatorSession,
+  isLocalAuthBypassAllowed,
+  isSameOriginWriteAllowed,
   operatorAuthConfig,
   readCookie,
   verifyOperatorCredentials,
@@ -16,6 +18,9 @@ const ORIGINAL = {
   OPERATOR_NAME: process.env.OPERATOR_NAME,
   OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
   OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  OPERATOR_AUTH_BYPASS_LOCAL: process.env.OPERATOR_AUTH_BYPASS_LOCAL,
+  OPERATOR_ALLOWED_ORIGINS: process.env.OPERATOR_ALLOWED_ORIGINS,
+  NODE_ENV: process.env.NODE_ENV,
 };
 
 afterEach(() => {
@@ -33,6 +38,10 @@ function configure(password = "correct horse battery staple") {
   process.env.OPERATOR_NAME = "Release Operator";
   delete process.env.OPERATOR_PASSWORD;
   process.env.OPERATOR_PASSWORD_HASH = `pbkdf2-sha256$100000$${salt.toString("base64url")}$${digest.toString("base64url")}`;
+}
+
+function setEnv(name: string, value: string) {
+  process.env[name] = value;
 }
 
 describe("operator authentication", () => {
@@ -63,5 +72,57 @@ describe("operator authentication", () => {
   it("reads an exact cookie name", () => {
     assert.equal(readCookie("a=1; parkourforge_operator=abc.def; b=2", "parkourforge_operator"), "abc.def");
     assert.equal(readCookie("parkourforge_operator_extra=no", "parkourforge_operator"), null);
+  });
+
+  it("only permits the localhost auth bypass when explicitly enabled outside production", () => {
+    process.env.OPERATOR_AUTH_BYPASS_LOCAL = "1";
+    setEnv("NODE_ENV", "development");
+    assert.equal(isLocalAuthBypassAllowed("localhost"), true);
+    assert.equal(isLocalAuthBypassAllowed("127.0.0.1"), true);
+    assert.equal(isLocalAuthBypassAllowed("parkourforge.example"), false);
+
+    setEnv("NODE_ENV", "production");
+    assert.equal(isLocalAuthBypassAllowed("localhost"), false);
+
+    setEnv("NODE_ENV", "development");
+    delete process.env.OPERATOR_AUTH_BYPASS_LOCAL;
+    assert.equal(isLocalAuthBypassAllowed("localhost"), false);
+  });
+
+  it("uses Fetch Metadata or configured origins instead of trusting Host for writes", () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_ALLOWED_ORIGINS = "https://parkourforge.example";
+
+    assert.equal(isSameOriginWriteAllowed({
+      method: "POST",
+      url: "https://forged-host.example/api/auth/login",
+      headers: new Headers({
+        origin: "https://parkourforge.example",
+        "sec-fetch-site": "same-origin",
+      }),
+    }), true);
+    assert.equal(isSameOriginWriteAllowed({
+      method: "POST",
+      url: "https://localhost/api/auth/logout",
+      headers: new Headers({
+        origin: "https://attacker.example",
+        "sec-fetch-site": "cross-site",
+      }),
+    }), false);
+    assert.equal(isSameOriginWriteAllowed({
+      method: "POST",
+      url: "https://localhost/api/auth/logout",
+      headers: new Headers({ origin: "https://attacker.example" }),
+    }), false);
+    assert.equal(isSameOriginWriteAllowed({
+      method: "POST",
+      url: "https://localhost/api/auth/logout",
+      headers: new Headers({ origin: "https://parkourforge.example" }),
+    }), true);
+    assert.equal(isSameOriginWriteAllowed({
+      method: "POST",
+      url: "https://localhost/api/internal/task",
+      headers: new Headers(),
+    }), true);
   });
 });

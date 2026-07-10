@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("render file route", () => {
   it("sanitizes download filenames read from render metadata", async () => {
@@ -40,6 +50,7 @@ describe("render file route", () => {
       const response = await route.GET(
         new Request(
           `http://localhost/api/render/file?companyId=interviewcoder&variantId=${variantId}`,
+          { headers: internalWorkerProxyHeaders() },
         ),
       );
 
@@ -61,13 +72,13 @@ describe("render file route", () => {
       const readyResponse = await route.HEAD(
         new Request(
           `http://localhost/api/render/file?companyId=interviewcoder&variantId=${readyVariantId}`,
-          { method: "HEAD" },
+          { method: "HEAD", headers: internalWorkerProxyHeaders() },
         ),
       );
       const emptyResponse = await route.HEAD(
         new Request(
           `http://localhost/api/render/file?companyId=interviewcoder&variantId=${emptyVariantId}`,
-          { method: "HEAD" },
+          { method: "HEAD", headers: internalWorkerProxyHeaders() },
         ),
       );
 

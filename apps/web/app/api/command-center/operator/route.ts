@@ -82,6 +82,9 @@ export async function POST(request: Request) {
       model,
       temperature: 0.2,
       maxOutputTokens: 700,
+      // Leave enough headroom for the VPS proxy and JSON fallback before the
+      // Vercel function's 60-second hard limit.
+      timeoutMs: 42_000,
       system: `You are an operations assistant for a video rendering VPS. Be concise, concrete, and conservative. Never claim a task is running unless the JSON says it is. Return only JSON. Respond in ${language === "zh" ? "Simplified Chinese" : "English"}.`,
       prompt: JSON.stringify({
         instruction: "Return JSON with keys headline, summary, recommendedActions array, warnings array. Explain whether to start, hold, or queue work.",

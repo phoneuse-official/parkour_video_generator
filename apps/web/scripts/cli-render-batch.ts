@@ -46,6 +46,7 @@ import { computeBrollDensity } from "../lib/brollDensity";
 import { narrationGainForText } from "../lib/ctaAudio";
 import type { MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
+import { internalWorkerProxyHeaders } from "../lib/workerProxyAccess";
 
 // musicBed / sfxEvents are written by the beat-pipeline server branch and are
 // not part of MainCompositionInputProps yet, so they are typed locally: the
@@ -483,11 +484,11 @@ async function readSseUntilDone<T>(
       target,
       {
         method: "POST",
-        headers: {
+        headers: Object.fromEntries(internalWorkerProxyHeaders({
           "Content-Type": "application/json",
           Accept: "text/event-stream",
-          "Content-Length": Buffer.byteLength(payload),
-        },
+          "Content-Length": String(Buffer.byteLength(payload)),
+        })),
       },
       (response) => {
         const status = response.statusCode ?? 0;

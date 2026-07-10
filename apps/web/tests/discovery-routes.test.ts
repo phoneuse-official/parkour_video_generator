@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("discovery API routes", () => {
   it("does not start a discovery scan when the POST body is malformed JSON", async () => {
@@ -8,6 +18,7 @@ describe("discovery API routes", () => {
     const response = await route.POST(
       new Request("http://localhost/api/discovery/scan", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: "{not-json",
       }),
     );
@@ -23,6 +34,7 @@ describe("discovery API routes", () => {
     const response = await route.POST(
       new Request("http://localhost/api/discovery/scan", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: JSON.stringify({ companyId: "unknown-brand" }),
       }),
     );
@@ -38,6 +50,7 @@ describe("discovery API routes", () => {
     const response = await route.POST(
       new Request("http://localhost/api/discovery/scan", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: JSON.stringify({ companyId: "luel" }),
       }),
     );
@@ -54,6 +67,7 @@ describe("discovery API routes", () => {
     const response = await route.POST(
       new Request("http://localhost/api/discovery/auto-produce", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: "{not-json",
       }),
     );
@@ -69,6 +83,7 @@ describe("discovery API routes", () => {
     const response = await route.POST(
       new Request("http://localhost/api/discovery/auto-produce", {
         method: "POST",
+        headers: internalWorkerProxyHeaders(),
         body: JSON.stringify({ companyId: "kled" }),
       }),
     );

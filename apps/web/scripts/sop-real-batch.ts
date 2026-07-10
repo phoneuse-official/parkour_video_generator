@@ -6,6 +6,7 @@ import type { CompanyId } from "@/config/brand";
 import { evaluateSopGatePolicy } from "@/lib/sopGatePolicy";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import type { GenerateResponse } from "@/lib/types";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
 
 type SupportedBrandId = Extract<CompanyId, "interviewcoder" | "cluely" | "levelsfyi" | "dapital">;
 
@@ -507,7 +508,7 @@ async function readSseUntilDone<T>(
   try {
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/generate`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
       signal: controller.signal,
     });

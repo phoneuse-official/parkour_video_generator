@@ -5,9 +5,18 @@ After=parkourforge-web.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/parkourforge
+WorkingDirectory=/opt/parkourforge-current
 EnvironmentFile=-/opt/parkourforge/.env.local
-ExecStart=/usr/local/bin/pnpm scheduler:vps -- tick
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+Environment=OPERATOR_AUTH_BYPASS_LOCAL=0
+Environment=GENERATED_DIR=/data/parkourforge/generated
+Environment=VIDEO_WORKER_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+Environment=CODEX_VIDEO_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=PROJECTX_ROOT_DIR=/opt/parkourforge-current/services/projectX
+ExecStart=/opt/parkourforge-current/.runtime/node-bin/pnpm scheduler:vps -- tick
 Nice=5
 OOMScoreAdjust=700
-
+UMask=0027

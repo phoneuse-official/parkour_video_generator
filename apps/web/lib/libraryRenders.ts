@@ -226,8 +226,50 @@ async function workerJobToLibraryRender(job: WorkerJob, byId: Map<string, Worker
     jobId: job.id,
     role: parentJobId || job.variantIndex || job.variant_index ? "variant" : "master",
     gate: null,
-    readyToPost: true,
+    readyToPost: false,
   };
+}
+
+function remixGroupId(job: WorkerJob, byId: Map<string, WorkerJob>): string | null {
+  if (!job.id || job.status !== "COMPLETED" || !(job.finalPath || job.final_path)) return null;
+  return `remix:${rootJob(job, byId).id || job.id}`;
+}
+
+function listAllArtifactIdsForGroup(
+  pipeline: "exclusive" | "production",
+  groupId: string,
+): string[] {
+  const ids: string[] = [];
+  let before: string | undefined;
+  let beforeId: string | undefined;
+  while (true) {
+    const page = listRenderArtifacts({ pipeline, groupId, before, beforeId, limit: 500 });
+    ids.push(...page.filter((artifact) => artifact.qaStatus !== "superseded").map((artifact) => artifact.id));
+    if (page.length < 500) break;
+    const last = page.at(-1);
+    if (!last || (last.updatedAt === before && last.id === beforeId)) break;
+    before = last.updatedAt;
+    beforeId = last.id;
+  }
+  return ids;
+}
+
+/** Resolves a whole Library group on the server so a paged client cannot
+ * accidentally create a partial archive from only the rows it has loaded. */
+export async function listLibraryGroupRenderIds(
+  pipeline: LibraryPipeline,
+  groupId: string,
+): Promise<string[]> {
+  const normalizedGroupId = groupId.trim();
+  if (!normalizedGroupId) return [];
+  if (pipeline === "exclusive" || pipeline === "production") {
+    return listAllArtifactIdsForGroup(pipeline, normalizedGroupId);
+  }
+  const jobs = await fetchWorkerJobs();
+  const byId = new Map(jobs.flatMap((job) => job.id ? [[job.id, job] as const] : []));
+  return Array.from(new Set(jobs
+    .filter((job) => remixGroupId(job, byId) === normalizedGroupId)
+    .flatMap((job) => job.id ? [`remix:${job.id}`] : [])));
 }
 
 function includesQuery(render: LibraryRender, query: string): boolean {
@@ -286,12 +328,14 @@ export async function buildLibraryPage(options: {
     pass: artifactStats.byQaStatus.pass ?? 0,
     repair: (artifactStats.byQaStatus.repair ?? 0) + (artifactStats.byQaStatus.manual_review ?? 0),
     fail: artifactStats.byQaStatus.fail ?? 0,
-    unscored: (artifactStats.byQaStatus.unscored ?? 0) + (artifactStats.byQaStatus.generated ?? 0) + (artifactStats.byQaStatus.gate_running ?? 0),
-    readyToPost: artifactStats.readyToPost + allRemixRows.length,
+    unscored: (artifactStats.byQaStatus.unscored ?? 0) + (artifactStats.byQaStatus.generated ?? 0) +
+      (artifactStats.byQaStatus.gate_running ?? 0) + allRemixRows.length,
+    readyToPost: artifactStats.readyToPost,
   };
   const filtered = allRows
     .filter((render) => isBeforeLibraryCursor(render, cursor))
     .filter((render) => !options.groupId || render.groupId === options.groupId)
+    .filter((render) => !options.gate || render.gate === options.gate)
     .filter((render) => includesQuery(render, options.query?.trim() ?? ""));
   const limit = Math.max(1, Math.min(100, options.limit ?? 36));
   const renders = filtered.slice(0, limit);

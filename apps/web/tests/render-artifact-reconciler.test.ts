@@ -20,17 +20,90 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
   process.env.RENDER_ARTIFACT_DB_PATH = path.join(root, "history", "artifacts.sqlite");
 
   try {
-    const { reconcileRenderArtifacts } = await import("../lib/renderArtifactReconciler");
-    const summary = await reconcileRenderArtifacts();
+    const store = await import("../lib/renderArtifactStore");
+    const preservedPath = path.join(renders, "dapital-xlsx-001-proof.mp4");
+    store.upsertRenderArtifact({
+      id: "exclusive:dapital:runtime-semantic-id",
+      variantId: "xlsx-001-proof",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      parentArtifactId: "exclusive:dapital:runtime-parent",
+      groupId: "exclusive:dapital",
+      title: "Runtime-owned title",
+      filePath: preservedPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 0,
+      metadata: { runtimeOwned: true },
+    });
+    store.markArtifactSuperseded(
+      "exclusive:dapital:runtime-semantic-id",
+      "exclusive:dapital:runtime-repair1",
+    );
 
-    assert.equal(summary.scanned, 3);
-    assert.equal(summary.indexed, 3);
-    assert.equal(summary.artifacts.filter((item) => item.pipeline === "exclusive").length, 1);
-    assert.equal(summary.artifacts.filter((item) => item.pipeline === "production").length, 2);
+    const { reconcileRenderArtifacts } = await import("../lib/renderArtifactReconciler");
+    const first = await reconcileRenderArtifacts();
+
+    assert.equal(first.scanned, 3);
+    assert.equal(first.indexed, 2);
+    assert.equal(first.unchanged, 1);
+    assert.equal(first.artifacts.filter((item) => item.pipeline === "exclusive").length, 1);
+    assert.equal(first.artifacts.filter((item) => item.pipeline === "production").length, 2);
     assert.deepEqual(
-      summary.artifacts.map((item) => `${item.pipeline}:${item.companyId}`).sort(),
+      first.artifacts.map((item) => `${item.pipeline}:${item.companyId}`).sort(),
       ["exclusive:dapital", "production:cluely", "production:interviewcoder"],
     );
+
+    const preserved = store.getRenderArtifact("exclusive:dapital:runtime-semantic-id");
+    assert.equal(preserved?.qaStatus, "superseded");
+    assert.equal(preserved?.parentArtifactId, "exclusive:dapital:runtime-parent");
+    assert.equal(preserved?.supersededBy, "exclusive:dapital:runtime-repair1");
+    assert.deepEqual(preserved?.metadata, { runtimeOwned: true });
+
+    // Reconciliation may have created the path-hash row first. A later runtime
+    // semantic ID must update that same row rather than violate file-path uniqueness.
+    const reverseCompatibilityPath = path.join(renders, "cluely-auto-meeting-tip.mp4");
+    const historical = store.getRenderArtifactByFilePath(reverseCompatibilityPath);
+    assert.ok(historical);
+    const runtime = store.upsertRenderArtifact({
+      id: "production:job-1:cluely-semantic-id",
+      variantId: "auto-meeting-tip",
+      companyId: "cluely",
+      pipeline: "production",
+      role: "repair",
+      parentArtifactId: "production:job-1:parent",
+      groupId: "production:cluely",
+      title: "Runtime repair",
+      filePath: reverseCompatibilityPath,
+      qaStatus: "repair",
+      gateScore: 74,
+      gateDecision: "repair",
+      readyToPost: false,
+      repairRound: 1,
+      metadata: { runtimeOwned: true },
+    });
+    assert.equal(runtime.id, historical.id);
+    assert.equal(store.getRenderArtifact("production:job-1:cluely-semantic-id")?.id, historical.id);
+
+    const timestamps = new Map(
+      store.listRenderArtifacts({ limit: 100 }).map((artifact) => [artifact.id, artifact.updatedAt]),
+    );
+    const second = await reconcileRenderArtifacts();
+    assert.equal(second.scanned, 3);
+    assert.equal(second.indexed, 0);
+    assert.equal(second.unchanged, 3);
+    assert.equal(second.errors.length, 0);
+    assert.equal(store.getRenderArtifact("exclusive:dapital:runtime-semantic-id")?.qaStatus, "superseded");
+    assert.equal(store.getRenderArtifact("production:job-1:cluely-semantic-id")?.qaStatus, "repair");
+    assert.deepEqual(
+      new Map(store.listRenderArtifacts({ limit: 100 }).map((artifact) => [artifact.id, artifact.updatedAt])),
+      timestamps,
+    );
+    assert.equal(store.getRenderArtifactStoreHealth().ok, true);
+    store.closeRenderArtifactStoreForTests();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

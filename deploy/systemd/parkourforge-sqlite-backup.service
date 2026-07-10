@@ -1,0 +1,22 @@
+[Unit]
+Description=Create and verify ParkourForge SQLite online backups
+After=local-fs.target
+ConditionPathExists=/opt/parkourforge-current/scripts/backup_sqlite.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/parkourforge-current
+EnvironmentFile=-/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=GENERATED_DIR=/data/parkourforge/generated
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+Environment=PARKOURFORGE_SQLITE_BACKUP_DIR=/opt/parkourforge-db-backups
+ExecStart=/opt/parkourforge-current/.runtime/python/bin/python /opt/parkourforge-current/scripts/backup_sqlite.py
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/opt/parkourforge-db-backups

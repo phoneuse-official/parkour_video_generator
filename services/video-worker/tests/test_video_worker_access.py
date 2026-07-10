@@ -60,7 +60,7 @@ class VideoWorkerAccessTests(unittest.TestCase):
         client = TestClient(worker_main.app, client=("203.0.113.10", 50000))
 
         with mock.patch.dict(os.environ, {"CODEX_REMOTE_WORKER_TOKEN": "worker-secret"}):
-            response = client.get("/api/health", headers={"X-Worker-Token": "worker-secret"})
+            response = client.get("/api/bootstrap", headers={"X-Worker-Token": "worker-secret"})
 
         self.assertEqual(response.status_code, 403)
         self.assertIn("limited to localhost", response.json()["detail"])
@@ -102,12 +102,37 @@ class VideoWorkerAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertIn("requires a valid token", response.json()["detail"])
 
-    def test_loopback_host_variants_are_allowed_without_token(self) -> None:
-        with mock.patch.dict(os.environ, {"CODEX_REMOTE_WORKER_TOKEN": ""}):
+    def test_loopback_host_variants_are_allowed_without_token_in_local_development(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"CODEX_REMOTE_WORKER_TOKEN": "", "WORKER_PROXY_TOKEN": ""},
+        ):
             for host in ("localhost", "127.0.0.1", "127.3.4.5", "::1", "[::1]"):
                 with self.subTest(host=host):
-                    denial = worker_main._video_worker_access_denial_reason("/api/jobs", host, None)
+                    denial = worker_main._video_worker_access_denial_reason(
+                        "/api/jobs", host, None, None
+                    )
                     self.assertIsNone(denial)
+
+    def test_configured_web_proxy_token_is_required_even_from_loopback(self) -> None:
+        with mock.patch.dict(os.environ, {"WORKER_PROXY_TOKEN": "proxy-secret"}):
+            denial = worker_main._video_worker_access_denial_reason(
+                "/api/jobs", "127.0.0.1", None, None
+            )
+            allowed = worker_main._video_worker_access_denial_reason(
+                "/api/jobs", "127.0.0.1", None, "proxy-secret"
+            )
+
+        self.assertIn("valid proxy token", denial or "")
+        self.assertIsNone(allowed)
+
+    def test_health_remains_available_when_web_proxy_token_is_configured(self) -> None:
+        with mock.patch.dict(os.environ, {"WORKER_PROXY_TOKEN": "proxy-secret"}):
+            denial = worker_main._video_worker_access_denial_reason(
+                "/api/health", "203.0.113.10", None, None
+            )
+
+        self.assertIsNone(denial)
 
 
 if __name__ == "__main__":

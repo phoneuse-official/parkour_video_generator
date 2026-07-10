@@ -51,6 +51,7 @@ import {
 } from "@/lib/renderArtifactStore";
 import type { GenerateResponse, MainCompositionInputProps, ScriptMode, TwelveLabsGateReport } from "@/lib/types";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
 
 type QueueEntryDto = {
   candidate: {
@@ -362,7 +363,11 @@ async function fetchWithRetry(
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetch(url, {
+        ...init,
+        headers: internalWorkerProxyHeaders(init.headers),
+        signal: controller.signal,
+      });
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {

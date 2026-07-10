@@ -5,7 +5,7 @@ import path from "node:path";
 import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import {
   evaluatePublishGate,
-  upsertRenderArtifact,
+  insertRenderArtifactIfMissing,
   type ArtifactPipeline,
   type RenderArtifact,
 } from "@/lib/renderArtifactStore";
@@ -14,10 +14,12 @@ import type { TwelveLabsGateReport } from "@/lib/types";
 type ReconcileSummary = {
   scanned: number;
   indexed: number;
+  unchanged: number;
   pass: number;
   repair: number;
   fail: number;
   unscored: number;
+  superseded: number;
   errors: string[];
   artifacts: RenderArtifact[];
 };
@@ -112,14 +114,14 @@ async function indexFile(params: {
   companyId?: string;
   groupId: string;
   batchId?: string;
-}): Promise<RenderArtifact> {
+}): Promise<{ artifact: RenderArtifact; inserted: boolean }> {
   const info = await stat(params.filePath);
   const file = path.basename(params.filePath);
   const variantId = variantFromFile(file, params.companyId);
   const report = await readGate(params.filePath);
   const gate = evaluatePublishGate(report);
   const repairRound = Number(/-repair(\d+)/i.exec(variantId)?.[1] ?? 0);
-  return upsertRenderArtifact({
+  return insertRenderArtifactIfMissing({
     id: stableId(params.pipeline, params.filePath),
     variantId,
     companyId: params.companyId,
@@ -162,6 +164,8 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
   const errors: string[] = [];
   const seenPaths = new Set<string>();
   let scanned = 0;
+  let indexed = 0;
+  let unchanged = 0;
   for (const [root, hints] of roots) {
     const exclusiveCompanyHint = hints.size === 1 ? [...hints][0] : undefined;
     for (const rawFilePath of await listFinalMp4s(root)) {
@@ -171,7 +175,10 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
       scanned += 1;
       const classification = classifyHistoricalRender(filePath, exclusiveCompanyHint);
       try {
-        artifacts.push(await indexFile({ ...classification, filePath }));
+        const result = await indexFile({ ...classification, filePath });
+        artifacts.push(result.artifact);
+        if (result.inserted) indexed += 1;
+        else unchanged += 1;
       } catch (error) {
         errors.push(`${filePath}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -179,11 +186,13 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
   }
   return {
     scanned,
-    indexed: artifacts.length,
+    indexed,
+    unchanged,
     pass: artifacts.filter((item) => item.qaStatus === "pass").length,
     repair: artifacts.filter((item) => item.qaStatus === "repair").length,
     fail: artifacts.filter((item) => item.qaStatus === "fail").length,
     unscored: artifacts.filter((item) => item.qaStatus === "unscored").length,
+    superseded: artifacts.filter((item) => item.qaStatus === "superseded").length,
     errors,
     artifacts,
   };

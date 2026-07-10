@@ -3,6 +3,7 @@ import {
   isCompanyId,
   type CompanyId,
 } from "../config/brand";
+import { internalWorkerProxyHeaders } from "../lib/workerProxyAccess";
 
 type AutoProduceMode = "fast" | "quality";
 type RenderScope = "production" | "smoke";
@@ -55,7 +56,7 @@ async function readAutoProduceSse(
 ): Promise<AutoProduceResult> {
   const response = await fetch(joinUrl(baseUrl, "/api/discovery/auto-produce"), {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
 

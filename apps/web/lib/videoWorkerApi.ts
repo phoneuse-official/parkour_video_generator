@@ -3,19 +3,11 @@ import { workerProxyHeaders } from "@/lib/workerProxyAccess";
 const DIRECT_VIDEO_WORKER_BASE =
   process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://localhost:8789";
 const WORKER_PROXY_BASE = "/api/worker";
-/** Public origin of the render host (e.g. https://5.161.227.73.sslip.io).
- * Download links and media streams go straight there — piping multi-GB
- * bundles through the Vercel proxy hits function limits, and the old
- * isBrowser:false path baked localhost:8789 into deployed UIs. */
-const PUBLIC_WORKER_ORIGIN =
-  (process.env.NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE || "").trim().replace(/\/+$/, "");
 
 type BuildVideoWorkerUrlOptions = {
   isBrowser?: boolean;
   publicBase?: string;
   download?: boolean;
-  /** href/media URL (no CORS needs): prefer the public render-host origin. */
-  publicDownload?: boolean;
 };
 
 type HardAd = {
@@ -209,9 +201,7 @@ export function buildVideoWorkerUrl(
       : normalizedPath.startsWith("/api/")
         ? normalizedPath.slice("/api".length)
         : normalizedPath;
-    const base = options.publicDownload && PUBLIC_WORKER_ORIGIN
-      ? `${PUBLIC_WORKER_ORIGIN}${WORKER_PROXY_BASE}`
-      : WORKER_PROXY_BASE;
+    const base = WORKER_PROXY_BASE;
     const url = `${base}${proxiedPath}`;
     return options.download ? appendDownloadQuery(url) : url;
   }
@@ -552,21 +542,21 @@ export const videoWorkerApi = {
       body: JSON.stringify({ segments }),
     }),
   fixUi: (jobId: string) =>
-    // The fix editor is worker-served HTML — on deployed UIs link to the
-    // public render host (nginx /fix), never the baked localhost base.
-    `${PUBLIC_WORKER_ORIGIN || normalizeBaseUrl(DIRECT_VIDEO_WORKER_BASE)}/fix?job=${encodeURIComponent(jobId)}`,
+    `/api/worker/fix?job=${encodeURIComponent(jobId)}`,
   downloadJob: (jobId: string) =>
-    buildVideoWorkerUrl(`/api/jobs/${encodeURIComponent(jobId)}/download`, {
-      download: true,
-      publicDownload: true,
-    }),
+    `/api/worker/jobs/${encodeURIComponent(jobId)}/download?download=1`,
   downloadJobBundle: (jobIds: string[], label: string) => {
     const params = new URLSearchParams();
     params.set("jobIds", jobIds.join(","));
     params.set("label", label);
     params.set("mode", "finals");
-    return buildVideoWorkerUrl(`/api/jobs/download-bundle?${params.toString()}`, {
-      publicDownload: true,
-    });
+    return `/api/worker/jobs/download-bundle?${params.toString()}`;
+  },
+  remixDownloadLinks: async (jobIds: string[]) => {
+    const payload = await localJsonRequest<{ ok: boolean; links: Record<string, string> }>(
+      "/api/library/remix-links",
+      { method: "POST", body: JSON.stringify({ jobIds }) },
+    );
+    return payload.links;
   },
 };

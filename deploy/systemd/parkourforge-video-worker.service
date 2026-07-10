@@ -1,0 +1,26 @@
+[Unit]
+Description=ParkourForge Python video worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/parkourforge-current/services/video-worker
+EnvironmentFile=/opt/parkourforge/.env.local
+EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONPATH=/opt/parkourforge-current/services/video-worker
+Environment=VIDEO_WORKER_PORT=8789
+Environment=VIDEO_WORKER_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker
+Environment=CODEX_VIDEO_ROOT_DIR=/opt/parkourforge-current/services/video-worker
+Environment=PROJECTX_ROOT_DIR=/opt/parkourforge-current/services/projectX
+ExecStart=/opt/parkourforge-current/.runtime/python/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8789
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=120
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

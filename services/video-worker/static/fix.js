@@ -5,6 +5,7 @@
 const state = {
   jobId: null,
   job: null,
+  downloadUrl: null,
   duration: 0,
   markedSegments: [],   // [{start, end, issue_type}]
   fixStatus: null,      // null | "processing" | "completed" | "failed"
@@ -43,6 +44,24 @@ async function api(url, options = {}) {
   return json;
 }
 
+async function refreshSignedDownloadUrl() {
+  const payload = await api("/api/library/remix-links", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jobIds: [state.jobId] }),
+  });
+  const href = payload.links && payload.links[state.jobId];
+  if (!href) throw new Error("Signed video link is unavailable");
+  state.downloadUrl = href;
+  return href;
+}
+
+function downloadDispositionUrl(href) {
+  const url = new URL(href, location.origin);
+  url.searchParams.set("download", "1");
+  return url.toString();
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 (async function init() {
   const params = new URLSearchParams(location.search);
@@ -56,12 +75,13 @@ async function api(url, options = {}) {
     // Fetch full job via bootstrap to get title + previewUrl
     const boot = await api("/api/bootstrap");
     state.job = (boot.jobs || []).find(j => j.id === state.jobId) || null;
+    const signedVideoUrl = await refreshSignedDownloadUrl();
     if (state.job) {
       pageTitle.textContent = state.job.title || state.jobId;
-      video.src = state.job.previewUrl || `/api/jobs/${state.jobId}/download`;
+      video.src = signedVideoUrl;
     } else {
       pageTitle.textContent = state.jobId;
-      video.src = `/api/jobs/${state.jobId}/download`;
+      video.src = signedVideoUrl;
     }
 
     // If already fixing, resume polling; if completed/failed, show result but don't lock UI
@@ -381,7 +401,7 @@ function renderStatusBody(fixState) {
     html += `
       <p style="margin-top:12px;color:#22cc66;font-size:13px;">✓ ${escHtml(note)}</p>
       <div class="fix-result-actions">
-        <a class="action-btn" href="${escHtml(fixState.fixed_video_url || `/api/jobs/${state.jobId}/download?download=1`)}" download>Download repaired video</a>
+        <a class="action-btn" href="${escHtml(downloadDispositionUrl(state.downloadUrl))}" download>Download repaired video</a>
         <button class="action-btn primary" id="batchFromFixedBtn" type="button">Create variants from this version</button>
         <button class="action-btn" id="reAnnotateBtn" type="button">Mark more ranges</button>
       </div>
@@ -425,6 +445,7 @@ function startPolling() {
       const payload = await api(`/api/jobs/${state.jobId}/fix-status`);
       const fs = payload.fixState;
       if (!fs) return;
+      if (fs.status === "completed") await refreshSignedDownloadUrl();
       renderStatusBody(fs);
       if (fs.status === "completed" || fs.status === "failed") {
         clearInterval(state.pollTimer);
@@ -432,7 +453,10 @@ function startPolling() {
         state.fixStatus = fs.status;
         if (fs.status === "completed") {
           // Reload video src to show fixed version
-          video.src = `/api/jobs/${state.jobId}/download?ts=${Date.now()}`;
+          const signedVideoUrl = state.downloadUrl;
+          const refreshed = new URL(signedVideoUrl, location.origin);
+          refreshed.searchParams.set("ts", String(Date.now()));
+          video.src = refreshed.toString();
         }
       }
     } catch (e) {

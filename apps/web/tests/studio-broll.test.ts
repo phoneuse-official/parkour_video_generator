@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import type { VariantCard } from "../app/_components/VariantCardGrid";
 import type { StudioBrollCandidate, StudioVisualSlot } from "../lib/studioBrollTypes";
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("Studio B-roll workflow APIs", () => {
   it("plans editable visual slots from the current script", async () => {
@@ -14,7 +23,7 @@ describe("Studio B-roll workflow APIs", () => {
       const response = await route.POST(
         new Request("http://localhost/api/studio/broll/plan", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             script: [
               "Stewie: This GitHub repo is the actual proof.",
@@ -53,7 +62,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           mode: "proof",
           query: "official pricing screenshot",
@@ -97,7 +106,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           script: "Stewie: This official GitHub page is the receipt.",
           includeCandidates: true,
@@ -829,7 +838,7 @@ describe("Studio B-roll workflow APIs", () => {
       const response = await route.POST(
         new Request("http://localhost/api/studio/broll/plan", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             script: "Stewie: This GitHub repo is the receipt.",
             scriptMode: "tool_or_resource",
@@ -1126,7 +1135,7 @@ describe("Studio B-roll workflow APIs", () => {
     const response = await route.POST(
       new Request("http://localhost/api/studio/broll/search", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: internalWorkerProxyHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           mode: "stock",
           query: "pricing proof",

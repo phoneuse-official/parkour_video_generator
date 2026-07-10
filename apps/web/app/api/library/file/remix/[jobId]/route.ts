@@ -39,6 +39,7 @@ export async function GET(request: NextRequest, context: Context) {
   const outputHeaders = new Headers(response.headers);
   outputHeaders.delete("content-encoding");
   outputHeaders.set("Cache-Control", "private, no-store");
-  outputHeaders.set("Content-Disposition", `inline; filename="${jobId.replace(/[^a-zA-Z0-9._-]/g, "-")}.mp4"`);
+  const disposition = request.nextUrl.searchParams.get("download") === "1" ? "attachment" : "inline";
+  outputHeaders.set("Content-Disposition", `${disposition}; filename="${jobId.replace(/[^a-zA-Z0-9._-]/g, "-")}.mp4"`);
   return new Response(response.body, { status: response.status, headers: outputHeaders });
 }

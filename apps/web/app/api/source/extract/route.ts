@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 
 import { extractSocialPost } from "@/lib/socialExtract";
+import { withOperatorAuditCompletion } from "@/lib/operatorAuditRemote";
 import type { LinkedinExtractRequest, LinkedinExtractResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   let body: LinkedinExtractRequest;
   try {
     body = (await req.json()) as LinkedinExtractRequest;
@@ -52,4 +53,8 @@ export async function POST(req: Request) {
       { status: isUserInputIssue ? 400 : 500 },
     );
   }
+}
+
+export async function POST(req: Request) {
+  return withOperatorAuditCompletion(req, () => handlePost(req));
 }

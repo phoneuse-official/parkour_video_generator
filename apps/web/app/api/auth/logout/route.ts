@@ -1,13 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { operatorSessionCookieOptions } from "@/lib/operatorAuth";
+import {
+  OPERATOR_SESSION_COOKIE,
+  isSameOriginWriteAllowed,
+  operatorSessionCookieOptions,
+  verifyOperatorSession,
+} from "@/lib/operatorAuth";
+import { withOperatorAuditCompletion } from "@/lib/operatorAuditRemote";
 
 export async function POST(request: NextRequest) {
-  const response = NextResponse.json({ ok: true });
-  response.cookies.set({
-    ...operatorSessionCookieOptions(request.nextUrl.protocol === "https:"),
-    value: "",
-    maxAge: 0,
+  let auditedOperator = "unauthenticated";
+  return withOperatorAuditCompletion(request, async () => {
+    const session = await verifyOperatorSession(request.cookies.get(OPERATOR_SESSION_COOKIE)?.value);
+    auditedOperator = session?.email || "unauthenticated";
+    if (!isSameOriginWriteAllowed(request)) {
+      return NextResponse.json({ ok: false, error: "Cross-origin write request blocked." }, { status: 403 });
+    }
+    const response = NextResponse.json({ ok: true });
+    response.cookies.set({
+      ...operatorSessionCookieOptions(request.nextUrl.protocol === "https:"),
+      value: "",
+      maxAge: 0,
+    });
+    return response;
+  }, {
+    standaloneOperator: () => auditedOperator,
   });
-  return response;
 }

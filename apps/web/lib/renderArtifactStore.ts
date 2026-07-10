@@ -64,6 +64,29 @@ type SqliteDatabase = {
   close: () => void;
 };
 
+export const RENDER_ARTIFACT_SCHEMA_VERSION = 2;
+
+export type RenderArtifactStoreHealth = {
+  ok: boolean;
+  schemaVersion: number;
+  expectedSchemaVersion: number;
+  integrity: string[];
+  foreignKeyViolations: number;
+  invalidArtifacts: number;
+  duplicateFilePaths: number;
+  danglingAliases: number;
+  missingSchemaObjects: string[];
+};
+
+export type RenderArtifactWriteInput = Omit<
+  RenderArtifact,
+  "sizeBytes" | "gateIssues" | "metadata" | "createdAt" | "updatedAt"
+> & {
+  sizeBytes?: number;
+  gateIssues?: TwelveLabsGateIssue[];
+  metadata?: Record<string, unknown>;
+};
+
 function loadDatabaseSync(): new (filename: string) => SqliteDatabase {
   const sqliteModule = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.("node:sqlite");
   const DatabaseSync =
@@ -78,51 +101,193 @@ export const RENDER_ARTIFACT_DB_PATH =
   process.env.RENDER_ARTIFACT_DB_PATH?.trim() || path.join(GENERATED_HISTORY_DIR, "render-artifacts.sqlite");
 let singleton: SqliteDatabase | null = null;
 
+const CREATE_RENDER_ARTIFACT_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS render_artifacts (
+    id TEXT PRIMARY KEY,
+    variant_id TEXT NOT NULL,
+    company_id TEXT,
+    pipeline TEXT NOT NULL,
+    role TEXT NOT NULL,
+    source_id TEXT,
+    parent_artifact_id TEXT,
+    batch_id TEXT,
+    group_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    href TEXT,
+    cover_path TEXT,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    duration_sec REAL,
+    qa_status TEXT NOT NULL,
+    gate_score INTEGER,
+    gate_decision TEXT,
+    gate_issues_json TEXT NOT NULL DEFAULT '[]',
+    gate_report_path TEXT,
+    ready_to_post INTEGER NOT NULL DEFAULT 0,
+    repair_round INTEGER NOT NULL DEFAULT 0,
+    superseded_by TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(pipeline, file_path),
+    CHECK(ready_to_post = 0 OR (qa_status = 'pass' AND gate_score >= 85))
+  );
+  CREATE INDEX IF NOT EXISTS idx_render_artifacts_pipeline_updated
+    ON render_artifacts(pipeline, updated_at DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_render_artifacts_group
+    ON render_artifacts(pipeline, group_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_render_artifacts_publish
+    ON render_artifacts(ready_to_post, qa_status, updated_at DESC);
+`;
+
+const CREATE_RENDER_ARTIFACT_CONSTRAINTS = `
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_render_artifacts_file_path_unique
+    ON render_artifacts(file_path);
+  CREATE INDEX IF NOT EXISTS idx_render_artifacts_company_variant
+    ON render_artifacts(company_id COLLATE NOCASE, variant_id COLLATE NOCASE, updated_at DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS render_artifact_id_aliases (
+    alias_id TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES render_artifacts(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    CHECK(alias_id <> artifact_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_render_artifact_alias_target
+    ON render_artifact_id_aliases(artifact_id);
+
+  CREATE TRIGGER IF NOT EXISTS trg_render_artifacts_validate_insert
+  BEFORE INSERT ON render_artifacts
+  BEGIN
+    SELECT RAISE(ABORT, 'invalid artifact id') WHERE length(trim(NEW.id)) = 0;
+    SELECT RAISE(ABORT, 'invalid variant id') WHERE length(trim(NEW.variant_id)) = 0;
+    SELECT RAISE(ABORT, 'invalid pipeline')
+      WHERE NEW.pipeline NOT IN ('remix', 'exclusive', 'production');
+    SELECT RAISE(ABORT, 'invalid artifact role')
+      WHERE NEW.role NOT IN ('master', 'variant', 'render', 'repair');
+    SELECT RAISE(ABORT, 'invalid QA status')
+      WHERE NEW.qa_status NOT IN (
+        'generated', 'gate_running', 'unscored', 'pass', 'repair', 'fail',
+        'manual_review', 'superseded'
+      );
+    SELECT RAISE(ABORT, 'invalid file path') WHERE length(trim(NEW.file_path)) = 0;
+    SELECT RAISE(ABORT, 'invalid group id') WHERE length(trim(NEW.group_id)) = 0;
+    SELECT RAISE(ABORT, 'invalid title') WHERE length(trim(NEW.title)) = 0;
+    SELECT RAISE(ABORT, 'invalid size') WHERE NEW.size_bytes < 0;
+    SELECT RAISE(ABORT, 'invalid duration') WHERE NEW.duration_sec IS NOT NULL AND NEW.duration_sec < 0;
+    SELECT RAISE(ABORT, 'invalid repair round') WHERE NEW.repair_round < 0;
+    SELECT RAISE(ABORT, 'invalid gate score')
+      WHERE NEW.gate_score IS NOT NULL AND (NEW.gate_score < 0 OR NEW.gate_score > 100);
+    SELECT RAISE(ABORT, 'invalid gate decision')
+      WHERE NEW.gate_decision IS NOT NULL AND NEW.gate_decision NOT IN ('pass', 'repair', 'fail');
+    SELECT RAISE(ABORT, 'invalid ready flag') WHERE NEW.ready_to_post NOT IN (0, 1);
+    SELECT RAISE(ABORT, 'invalid publish gate')
+      WHERE NEW.ready_to_post = 1
+        AND (NEW.qa_status <> 'pass' OR NEW.gate_score IS NULL OR NEW.gate_score < 85);
+    SELECT RAISE(ABORT, 'superseded artifact cannot be ready')
+      WHERE NEW.qa_status = 'superseded' AND NEW.ready_to_post <> 0;
+    SELECT RAISE(ABORT, 'artifact cannot parent itself')
+      WHERE NEW.parent_artifact_id = NEW.id;
+    SELECT RAISE(ABORT, 'artifact cannot supersede itself')
+      WHERE NEW.superseded_by = NEW.id;
+    SELECT RAISE(ABORT, 'invalid timestamps')
+      WHERE length(trim(NEW.created_at)) = 0 OR length(trim(NEW.updated_at)) = 0;
+    SELECT RAISE(ABORT, 'invalid gate issues JSON')
+      WHERE CASE WHEN json_valid(NEW.gate_issues_json) = 1
+        THEN json_type(NEW.gate_issues_json) <> 'array' ELSE 1 END;
+    SELECT RAISE(ABORT, 'invalid metadata JSON')
+      WHERE CASE WHEN json_valid(NEW.metadata_json) = 1
+        THEN json_type(NEW.metadata_json) <> 'object' ELSE 1 END;
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS trg_render_artifacts_validate_update
+  BEFORE UPDATE ON render_artifacts
+  BEGIN
+    SELECT RAISE(ABORT, 'artifact id is immutable') WHERE NEW.id <> OLD.id;
+    SELECT RAISE(ABORT, 'invalid variant id') WHERE length(trim(NEW.variant_id)) = 0;
+    SELECT RAISE(ABORT, 'invalid pipeline')
+      WHERE NEW.pipeline NOT IN ('remix', 'exclusive', 'production');
+    SELECT RAISE(ABORT, 'invalid artifact role')
+      WHERE NEW.role NOT IN ('master', 'variant', 'render', 'repair');
+    SELECT RAISE(ABORT, 'invalid QA status')
+      WHERE NEW.qa_status NOT IN (
+        'generated', 'gate_running', 'unscored', 'pass', 'repair', 'fail',
+        'manual_review', 'superseded'
+      );
+    SELECT RAISE(ABORT, 'invalid file path') WHERE length(trim(NEW.file_path)) = 0;
+    SELECT RAISE(ABORT, 'invalid group id') WHERE length(trim(NEW.group_id)) = 0;
+    SELECT RAISE(ABORT, 'invalid title') WHERE length(trim(NEW.title)) = 0;
+    SELECT RAISE(ABORT, 'invalid size') WHERE NEW.size_bytes < 0;
+    SELECT RAISE(ABORT, 'invalid duration') WHERE NEW.duration_sec IS NOT NULL AND NEW.duration_sec < 0;
+    SELECT RAISE(ABORT, 'invalid repair round') WHERE NEW.repair_round < 0;
+    SELECT RAISE(ABORT, 'invalid gate score')
+      WHERE NEW.gate_score IS NOT NULL AND (NEW.gate_score < 0 OR NEW.gate_score > 100);
+    SELECT RAISE(ABORT, 'invalid gate decision')
+      WHERE NEW.gate_decision IS NOT NULL AND NEW.gate_decision NOT IN ('pass', 'repair', 'fail');
+    SELECT RAISE(ABORT, 'invalid ready flag') WHERE NEW.ready_to_post NOT IN (0, 1);
+    SELECT RAISE(ABORT, 'invalid publish gate')
+      WHERE NEW.ready_to_post = 1
+        AND (NEW.qa_status <> 'pass' OR NEW.gate_score IS NULL OR NEW.gate_score < 85);
+    SELECT RAISE(ABORT, 'superseded artifact cannot be ready')
+      WHERE NEW.qa_status = 'superseded' AND NEW.ready_to_post <> 0;
+    SELECT RAISE(ABORT, 'artifact cannot parent itself')
+      WHERE NEW.parent_artifact_id = NEW.id;
+    SELECT RAISE(ABORT, 'artifact cannot supersede itself')
+      WHERE NEW.superseded_by = NEW.id;
+    SELECT RAISE(ABORT, 'invalid timestamps')
+      WHERE length(trim(NEW.created_at)) = 0 OR length(trim(NEW.updated_at)) = 0;
+    SELECT RAISE(ABORT, 'invalid gate issues JSON')
+      WHERE CASE WHEN json_valid(NEW.gate_issues_json) = 1
+        THEN json_type(NEW.gate_issues_json) <> 'array' ELSE 1 END;
+    SELECT RAISE(ABORT, 'invalid metadata JSON')
+      WHERE CASE WHEN json_valid(NEW.metadata_json) = 1
+        THEN json_type(NEW.metadata_json) <> 'object' ELSE 1 END;
+  END;
+`;
+
+function schemaVersion(database: SqliteDatabase): number {
+  return Number(database.prepare("PRAGMA user_version").get()?.user_version ?? 0);
+}
+
+function migrate(database: SqliteDatabase): void {
+  const current = schemaVersion(database);
+  if (current > RENDER_ARTIFACT_SCHEMA_VERSION) {
+    throw new Error(
+      `Render artifact schema ${current} is newer than supported version ${RENDER_ARTIFACT_SCHEMA_VERSION}.`,
+    );
+  }
+  const migrations: Array<{ version: number; sql: string }> = [
+    { version: 1, sql: CREATE_RENDER_ARTIFACT_SCHEMA },
+    { version: 2, sql: CREATE_RENDER_ARTIFACT_CONSTRAINTS },
+  ];
+  for (const migration of migrations) {
+    if (migration.version <= current) continue;
+    database.exec("BEGIN IMMEDIATE;");
+    try {
+      database.exec(migration.sql);
+      database.exec(`PRAGMA user_version = ${migration.version};`);
+      database.exec("COMMIT;");
+    } catch (error) {
+      try { database.exec("ROLLBACK;"); } catch { /* Preserve the migration error. */ }
+      throw error;
+    }
+  }
+}
+
 function db(): SqliteDatabase {
   if (singleton) return singleton;
   mkdirSync(path.dirname(RENDER_ARTIFACT_DB_PATH), { recursive: true });
-  singleton = new DatabaseSync(RENDER_ARTIFACT_DB_PATH);
-  singleton.exec("PRAGMA journal_mode = WAL;");
-  singleton.exec("PRAGMA busy_timeout = 5000;");
-  singleton.exec(`
-    CREATE TABLE IF NOT EXISTS render_artifacts (
-      id TEXT PRIMARY KEY,
-      variant_id TEXT NOT NULL,
-      company_id TEXT,
-      pipeline TEXT NOT NULL,
-      role TEXT NOT NULL,
-      source_id TEXT,
-      parent_artifact_id TEXT,
-      batch_id TEXT,
-      group_id TEXT NOT NULL,
-      title TEXT NOT NULL,
-      file_path TEXT NOT NULL,
-      href TEXT,
-      cover_path TEXT,
-      size_bytes INTEGER NOT NULL DEFAULT 0,
-      duration_sec REAL,
-      qa_status TEXT NOT NULL,
-      gate_score INTEGER,
-      gate_decision TEXT,
-      gate_issues_json TEXT NOT NULL DEFAULT '[]',
-      gate_report_path TEXT,
-      ready_to_post INTEGER NOT NULL DEFAULT 0,
-      repair_round INTEGER NOT NULL DEFAULT 0,
-      superseded_by TEXT,
-      metadata_json TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      UNIQUE(pipeline, file_path),
-      CHECK(ready_to_post = 0 OR (qa_status = 'pass' AND gate_score >= 85))
-    );
-    CREATE INDEX IF NOT EXISTS idx_render_artifacts_pipeline_updated
-      ON render_artifacts(pipeline, updated_at DESC, id DESC);
-    CREATE INDEX IF NOT EXISTS idx_render_artifacts_group
-      ON render_artifacts(pipeline, group_id, updated_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_render_artifacts_publish
-      ON render_artifacts(ready_to_post, qa_status, updated_at DESC);
-  `);
-  return singleton;
+  const database = new DatabaseSync(RENDER_ARTIFACT_DB_PATH);
+  try {
+    database.exec("PRAGMA journal_mode = WAL;");
+    database.exec("PRAGMA busy_timeout = 5000;");
+    database.exec("PRAGMA foreign_keys = ON;");
+    migrate(database);
+    singleton = database;
+    return database;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
 }
 
 function parseJson<T>(value: unknown, fallback: T): T {
@@ -192,20 +357,85 @@ export function evaluatePublishGate(
   };
 }
 
-export function upsertRenderArtifact(input: Omit<RenderArtifact, "sizeBytes" | "gateIssues" | "metadata" | "createdAt" | "updatedAt"> & {
-  sizeBytes?: number;
-  gateIssues?: TwelveLabsGateIssue[];
-  metadata?: Record<string, unknown>;
-}): RenderArtifact {
+type MaterializedRenderArtifactInput = RenderArtifactWriteInput & {
+  filePath: string;
+  sizeBytes: number;
+  gateIssues: TwelveLabsGateIssue[];
+  metadata: Record<string, unknown>;
+};
+
+function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderArtifactInput {
   if (input.readyToPost && (input.qaStatus !== "pass" || (input.gateScore ?? 0) < 85)) {
     throw new Error("Invariant violation: readyToPost requires QA pass with score >= 85.");
   }
-  const now = new Date().toISOString();
+  if (!input.filePath?.trim()) throw new Error("Invariant violation: filePath is required.");
+  const filePath = path.resolve(input.filePath);
   let sizeBytes = input.sizeBytes ?? 0;
   if (sizeBytes <= 0) {
-    try { sizeBytes = statSync(input.filePath).size; } catch { sizeBytes = 0; }
+    try { sizeBytes = statSync(filePath).size; } catch { sizeBytes = 0; }
   }
-  db().prepare(`
+  return {
+    ...input,
+    filePath,
+    sizeBytes,
+    gateIssues: input.gateIssues ?? [],
+    metadata: input.metadata ?? {},
+  };
+}
+
+function artifactValues(input: MaterializedRenderArtifactInput, now: string): unknown[] {
+  return [
+    input.id, input.variantId, input.companyId ?? null, input.pipeline, input.role,
+    input.sourceId ?? null, input.parentArtifactId ?? null, input.batchId ?? null,
+    input.groupId, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
+    input.sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
+    input.gateDecision ?? null, JSON.stringify(input.gateIssues), input.gateReportPath ?? null,
+    input.readyToPost ? 1 : 0, input.repairRound, input.supersededBy ?? null,
+    JSON.stringify(input.metadata), now, now,
+  ];
+}
+
+const ARTIFACT_UPDATE_ASSIGNMENTS = `
+  variant_id=excluded.variant_id, company_id=excluded.company_id,
+  pipeline=excluded.pipeline, role=excluded.role, source_id=excluded.source_id,
+  parent_artifact_id=excluded.parent_artifact_id, batch_id=excluded.batch_id,
+  group_id=excluded.group_id, title=excluded.title, file_path=excluded.file_path,
+  href=excluded.href, cover_path=excluded.cover_path, size_bytes=excluded.size_bytes,
+  duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
+  gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
+  gate_issues_json=excluded.gate_issues_json, gate_report_path=excluded.gate_report_path,
+  ready_to_post=excluded.ready_to_post, repair_round=excluded.repair_round,
+  superseded_by=excluded.superseded_by, metadata_json=excluded.metadata_json,
+  updated_at=excluded.updated_at
+`;
+
+const ARTIFACT_CHANGED_PREDICATE = `
+  render_artifacts.variant_id IS NOT excluded.variant_id OR
+  render_artifacts.company_id IS NOT excluded.company_id OR
+  render_artifacts.pipeline IS NOT excluded.pipeline OR
+  render_artifacts.role IS NOT excluded.role OR
+  render_artifacts.source_id IS NOT excluded.source_id OR
+  render_artifacts.parent_artifact_id IS NOT excluded.parent_artifact_id OR
+  render_artifacts.batch_id IS NOT excluded.batch_id OR
+  render_artifacts.group_id IS NOT excluded.group_id OR
+  render_artifacts.title IS NOT excluded.title OR
+  render_artifacts.file_path IS NOT excluded.file_path OR
+  render_artifacts.href IS NOT excluded.href OR
+  render_artifacts.cover_path IS NOT excluded.cover_path OR
+  render_artifacts.size_bytes IS NOT excluded.size_bytes OR
+  render_artifacts.duration_sec IS NOT excluded.duration_sec OR
+  render_artifacts.qa_status IS NOT excluded.qa_status OR
+  render_artifacts.gate_score IS NOT excluded.gate_score OR
+  render_artifacts.gate_decision IS NOT excluded.gate_decision OR
+  render_artifacts.gate_issues_json IS NOT excluded.gate_issues_json OR
+  render_artifacts.gate_report_path IS NOT excluded.gate_report_path OR
+  render_artifacts.ready_to_post IS NOT excluded.ready_to_post OR
+  render_artifacts.repair_round IS NOT excluded.repair_round OR
+  render_artifacts.superseded_by IS NOT excluded.superseded_by OR
+  render_artifacts.metadata_json IS NOT excluded.metadata_json
+`;
+
+const ARTIFACT_INSERT_PREFIX = `
     INSERT INTO render_artifacts (
       id, variant_id, company_id, pipeline, role, source_id, parent_artifact_id,
       batch_id, group_id, title, file_path, href, cover_path, size_bytes,
@@ -213,28 +443,91 @@ export function upsertRenderArtifact(input: Omit<RenderArtifact, "sizeBytes" | "
       gate_report_path, ready_to_post, repair_round, superseded_by,
       metadata_json, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+function directArtifact(id: string): RenderArtifact | null {
+  const row = db().prepare("SELECT * FROM render_artifacts WHERE id = ?").get(id);
+  return row ? rowToArtifact(row) : null;
+}
+
+function aliasTarget(aliasId: string): string | null {
+  const row = db().prepare(
+    "SELECT artifact_id FROM render_artifact_id_aliases WHERE alias_id = ?",
+  ).get(aliasId);
+  return typeof row?.artifact_id === "string" ? row.artifact_id : null;
+}
+
+function registerArtifactAlias(aliasId: string, artifactId: string): void {
+  if (aliasId === artifactId) return;
+  const direct = directArtifact(aliasId);
+  if (direct && direct.id !== artifactId) {
+    throw new Error(`Artifact ID ${aliasId} is already canonical for another file.`);
+  }
+  const existingTarget = aliasTarget(aliasId);
+  if (existingTarget && existingTarget !== artifactId) {
+    throw new Error(`Artifact alias ${aliasId} already resolves to ${existingTarget}.`);
+  }
+  db().prepare(`
+    INSERT INTO render_artifact_id_aliases (alias_id, artifact_id, created_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(alias_id) DO NOTHING
+  `).run(aliasId, artifactId, new Date().toISOString());
+  const persistedTarget = aliasTarget(aliasId);
+  if (persistedTarget !== artifactId) {
+    throw new Error(`Artifact alias ${aliasId} concurrently resolved to ${persistedTarget ?? "nothing"}.`);
+  }
+}
+
+export function upsertRenderArtifact(input: RenderArtifactWriteInput): RenderArtifact {
+  const materialized = materializeInput(input);
+  const existingAlias = aliasTarget(materialized.id);
+  if (existingAlias) {
+    const target = directArtifact(existingAlias);
+    if (!target || target.filePath !== materialized.filePath) {
+      throw new Error(`Artifact alias ${materialized.id} cannot be remapped to another file.`);
+    }
+  }
+  const now = new Date().toISOString();
+  db().prepare(`${ARTIFACT_INSERT_PREFIX}
     ON CONFLICT(id) DO UPDATE SET
-      variant_id=excluded.variant_id, company_id=excluded.company_id,
-      pipeline=excluded.pipeline, role=excluded.role, source_id=excluded.source_id,
-      parent_artifact_id=excluded.parent_artifact_id, batch_id=excluded.batch_id,
-      group_id=excluded.group_id, title=excluded.title, file_path=excluded.file_path,
-      href=excluded.href, cover_path=excluded.cover_path, size_bytes=excluded.size_bytes,
-      duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
-      gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
-      gate_issues_json=excluded.gate_issues_json, gate_report_path=excluded.gate_report_path,
-      ready_to_post=excluded.ready_to_post, repair_round=excluded.repair_round,
-      superseded_by=excluded.superseded_by, metadata_json=excluded.metadata_json,
-      updated_at=excluded.updated_at
-  `).run(
-    input.id, input.variantId, input.companyId ?? null, input.pipeline, input.role,
-    input.sourceId ?? null, input.parentArtifactId ?? null, input.batchId ?? null,
-    input.groupId, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
-    sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
-    input.gateDecision ?? null, JSON.stringify(input.gateIssues ?? []), input.gateReportPath ?? null,
-    input.readyToPost ? 1 : 0, input.repairRound, input.supersededBy ?? null,
-    JSON.stringify(input.metadata ?? {}), now, now,
-  );
-  return getRenderArtifact(input.id)!;
+      ${ARTIFACT_UPDATE_ASSIGNMENTS}
+      WHERE ${ARTIFACT_CHANGED_PREDICATE}
+    ON CONFLICT(file_path) DO UPDATE SET
+      ${ARTIFACT_UPDATE_ASSIGNMENTS}
+      WHERE ${ARTIFACT_CHANGED_PREDICATE}
+  `).run(...artifactValues(materialized, now));
+  const canonical = getRenderArtifactByFilePath(materialized.filePath);
+  if (!canonical) throw new Error(`Render artifact write did not persist ${materialized.filePath}.`);
+  registerArtifactAlias(materialized.id, canonical.id);
+  return canonical;
+}
+
+export function insertRenderArtifactIfMissing(input: RenderArtifactWriteInput): {
+  artifact: RenderArtifact;
+  inserted: boolean;
+} {
+  const materialized = materializeInput(input);
+  const existingByPath = getRenderArtifactByFilePath(materialized.filePath);
+  if (existingByPath) {
+    registerArtifactAlias(materialized.id, existingByPath.id);
+    return { artifact: existingByPath, inserted: false };
+  }
+  const existingById = getRenderArtifact(materialized.id);
+  if (existingById) {
+    if (existingById.filePath !== materialized.filePath) {
+      throw new Error(`Artifact ID ${materialized.id} already belongs to ${existingById.filePath}.`);
+    }
+    return { artifact: existingById, inserted: false };
+  }
+  const now = new Date().toISOString();
+  db().prepare(`${ARTIFACT_INSERT_PREFIX}
+    ON CONFLICT(id) DO NOTHING
+    ON CONFLICT(file_path) DO NOTHING
+  `).run(...artifactValues(materialized, now));
+  const canonical = getRenderArtifactByFilePath(materialized.filePath);
+  if (!canonical) throw new Error(`Render artifact insert conflicted without a matching file: ${materialized.filePath}.`);
+  registerArtifactAlias(materialized.id, canonical.id);
+  return { artifact: canonical, inserted: canonical.id === materialized.id };
 }
 
 export function recordArtifactGate(params: {
@@ -262,8 +555,39 @@ export function recordArtifactGate(params: {
 }
 
 export function getRenderArtifact(id: string): RenderArtifact | null {
-  const row = db().prepare("SELECT * FROM render_artifacts WHERE id = ?").get(id);
+  const direct = directArtifact(id);
+  if (direct) return direct;
+  const target = aliasTarget(id);
+  return target ? directArtifact(target) : null;
+}
+
+export function getRenderArtifactByFilePath(filePath: string): RenderArtifact | null {
+  if (!filePath?.trim()) return null;
+  const resolved = path.resolve(filePath);
+  const row = db().prepare("SELECT * FROM render_artifacts WHERE file_path = ?").get(resolved) ??
+    (resolved === filePath
+      ? undefined
+      : db().prepare("SELECT * FROM render_artifacts WHERE file_path = ?").get(filePath));
   return row ? rowToArtifact(row) : null;
+}
+
+export type RenderArtifactCursor = { updatedAt: string; id?: string };
+
+export function encodeRenderArtifactCursor(artifact: Pick<RenderArtifact, "updatedAt" | "id">): string {
+  return `${artifact.updatedAt}|${encodeURIComponent(artifact.id)}`;
+}
+
+export function decodeRenderArtifactCursor(value?: string | null): RenderArtifactCursor | null {
+  const cursor = value?.trim();
+  if (!cursor) return null;
+  const separator = cursor.indexOf("|");
+  if (separator < 1) return { updatedAt: cursor };
+  try {
+    const id = decodeURIComponent(cursor.slice(separator + 1));
+    return id ? { updatedAt: cursor.slice(0, separator), id } : { updatedAt: cursor.slice(0, separator) };
+  } catch {
+    return { updatedAt: cursor.slice(0, separator) };
+  }
 }
 
 export function listRenderArtifacts(options: {
@@ -294,13 +618,27 @@ export function listRenderArtifacts(options: {
     clauses.push("updated_at < ?");
     values.push(options.before);
   }
-  values.push(Math.max(1, Math.min(500, options.limit ?? 100)));
+  // 501 lets the API fetch one look-ahead row while keeping public pages capped at 500.
+  values.push(Math.max(1, Math.min(501, options.limit ?? 100)));
   return db().prepare(`
     SELECT * FROM render_artifacts
     WHERE ${clauses.join(" AND ")}
     ORDER BY updated_at DESC, id DESC
     LIMIT ?
   `).all(...values).map(rowToArtifact);
+}
+
+/** Exact, unbounded lineage lookup used by authoritative QA projections. */
+export function listRenderArtifactsByVariant(
+  companyId: string,
+  variantId: string,
+): RenderArtifact[] {
+  if (!companyId.trim() || !variantId.trim()) return [];
+  return db().prepare(`
+    SELECT * FROM render_artifacts
+    WHERE company_id = ? COLLATE NOCASE AND variant_id = ? COLLATE NOCASE
+    ORDER BY updated_at DESC, id DESC
+  `).all(companyId, variantId).map(rowToArtifact);
 }
 
 export function getRenderArtifactStats(): {
@@ -333,13 +671,95 @@ export function getRenderArtifactStats(): {
   return result;
 }
 
+export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
+  const database = db();
+  const integrity = database.prepare("PRAGMA integrity_check").all().map((row) =>
+    String(row.integrity_check ?? Object.values(row)[0] ?? "unknown"),
+  );
+  const foreignKeyViolations = database.prepare("PRAGMA foreign_key_check").all().length;
+  const invalidArtifacts = Number(database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM render_artifacts
+    WHERE length(trim(id)) = 0
+       OR length(trim(variant_id)) = 0
+       OR length(trim(file_path)) = 0
+       OR length(trim(group_id)) = 0
+       OR length(trim(title)) = 0
+       OR length(trim(created_at)) = 0
+       OR length(trim(updated_at)) = 0
+       OR pipeline NOT IN ('remix', 'exclusive', 'production')
+       OR role NOT IN ('master', 'variant', 'render', 'repair')
+       OR qa_status NOT IN (
+         'generated', 'gate_running', 'unscored', 'pass', 'repair', 'fail',
+         'manual_review', 'superseded'
+       )
+       OR size_bytes < 0
+       OR (duration_sec IS NOT NULL AND duration_sec < 0)
+       OR repair_round < 0
+       OR (gate_score IS NOT NULL AND (gate_score < 0 OR gate_score > 100))
+       OR (gate_decision IS NOT NULL AND gate_decision NOT IN ('pass', 'repair', 'fail'))
+       OR ready_to_post NOT IN (0, 1)
+       OR (ready_to_post = 1 AND (qa_status <> 'pass' OR gate_score IS NULL OR gate_score < 85))
+       OR (qa_status = 'superseded' AND ready_to_post <> 0)
+       OR parent_artifact_id = id
+       OR superseded_by = id
+       OR CASE WHEN json_valid(gate_issues_json) = 1
+         THEN json_type(gate_issues_json) <> 'array' ELSE 1 END
+       OR CASE WHEN json_valid(metadata_json) = 1
+         THEN json_type(metadata_json) <> 'object' ELSE 1 END
+  `).get()?.count ?? 0);
+  const duplicateFilePaths = Number(database.prepare(`
+    SELECT COUNT(*) AS count FROM (
+      SELECT file_path FROM render_artifacts GROUP BY file_path HAVING COUNT(*) > 1
+    )
+  `).get()?.count ?? 0);
+  const danglingAliases = Number(database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM render_artifact_id_aliases aliases
+    LEFT JOIN render_artifacts artifacts ON artifacts.id = aliases.artifact_id
+    WHERE artifacts.id IS NULL
+  `).get()?.count ?? 0);
+  const expectedSchemaObjects = [
+    "render_artifacts",
+    "render_artifact_id_aliases",
+    "idx_render_artifacts_file_path_unique",
+    "idx_render_artifacts_company_variant",
+    "trg_render_artifacts_validate_insert",
+    "trg_render_artifacts_validate_update",
+  ];
+  const presentSchemaObjects = new Set(database.prepare(`
+    SELECT name FROM sqlite_master
+    WHERE name IN (?, ?, ?, ?, ?, ?)
+  `).all(...expectedSchemaObjects).map((row) => String(row.name)));
+  const missingSchemaObjects = expectedSchemaObjects.filter((name) => !presentSchemaObjects.has(name));
+  const currentVersion = schemaVersion(database);
+  return {
+    ok: currentVersion === RENDER_ARTIFACT_SCHEMA_VERSION &&
+      integrity.length === 1 && integrity[0] === "ok" &&
+      foreignKeyViolations === 0 && invalidArtifacts === 0 &&
+      duplicateFilePaths === 0 && danglingAliases === 0 && missingSchemaObjects.length === 0,
+    schemaVersion: currentVersion,
+    expectedSchemaVersion: RENDER_ARTIFACT_SCHEMA_VERSION,
+    integrity,
+    foreignKeyViolations,
+    invalidArtifacts,
+    duplicateFilePaths,
+    danglingAliases,
+    missingSchemaObjects,
+  };
+}
+
 export function markArtifactSuperseded(id: string, supersededBy: string): RenderArtifact | null {
+  const current = getRenderArtifact(id);
+  if (!current) return null;
+  const successor = getRenderArtifact(supersededBy);
+  const canonicalSuccessorId = successor?.id ?? supersededBy;
   db().prepare(`
     UPDATE render_artifacts
     SET qa_status='superseded', ready_to_post=0, superseded_by=?, updated_at=?
     WHERE id=?
-  `).run(supersededBy, new Date().toISOString(), id);
-  return getRenderArtifact(id);
+  `).run(canonicalSuccessorId, new Date().toISOString(), current.id);
+  return getRenderArtifact(current.id);
 }
 
 export function closeRenderArtifactStoreForTests(): void {

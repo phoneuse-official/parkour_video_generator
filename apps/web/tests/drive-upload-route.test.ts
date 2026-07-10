@@ -2,7 +2,17 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
+
+import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+
+const originalWorkerProxyToken = process.env.WORKER_PROXY_TOKEN;
+
+beforeEach(() => { process.env.WORKER_PROXY_TOKEN = "test-internal-token"; });
+afterEach(() => {
+  if (originalWorkerProxyToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+  else process.env.WORKER_PROXY_TOKEN = originalWorkerProxyToken;
+});
 
 describe("Drive upload route", () => {
   it("returns disabled without requiring discovery queue metadata", async () => {
@@ -22,6 +32,7 @@ describe("Drive upload route", () => {
       const response = await route.POST(
         new Request("http://localhost/api/drive/upload", {
           method: "POST",
+          headers: internalWorkerProxyHeaders(),
           body: JSON.stringify({
             companyId: "interviewcoder",
             variantId: "drive-disabled",
@@ -70,6 +81,7 @@ describe("Drive upload route", () => {
       const response = await route.POST(
         new Request("http://localhost/api/drive/upload", {
           method: "POST",
+          headers: internalWorkerProxyHeaders(),
           body: JSON.stringify({
             companyId: "interviewcoder",
             variantId: "drive-failed",

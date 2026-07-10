@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { NextRequest } from "next/server";
+
+import { proxy } from "../proxy";
+
+const ORIGINAL = {
+  NODE_ENV: process.env.NODE_ENV,
+  OPERATOR_AUTH_BYPASS_LOCAL: process.env.OPERATOR_AUTH_BYPASS_LOCAL,
+  OPERATOR_AUTH_SECRET: process.env.OPERATOR_AUTH_SECRET,
+  OPERATOR_EMAIL: process.env.OPERATOR_EMAIL,
+  OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
+  OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  WORKER_PROXY_TOKEN: process.env.WORKER_PROXY_TOKEN,
+};
+
+afterEach(() => {
+  for (const [key, value] of Object.entries(ORIGINAL)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
+const event = { waitUntil() {} } as never;
+
+function setEnv(name: string, value: string) {
+  process.env[name] = value;
+}
+
+describe("Next proxy security boundary", () => {
+  it("blocks cross-origin login and logout before the public-path bypass", async () => {
+    for (const pathname of ["/api/auth/login", "/api/auth/logout"]) {
+      const response = await proxy(new NextRequest(`https://parkourforge.example${pathname}`, {
+        method: "POST",
+        headers: {
+          origin: "https://attacker.example",
+          "sec-fetch-site": "cross-site",
+        },
+      }), event);
+      assert.equal(response.status, 403);
+    }
+  });
+
+  it("does not honor a localhost auth bypass in production", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_AUTH_BYPASS_LOCAL = "1";
+    process.env.OPERATOR_AUTH_SECRET = "s".repeat(48);
+    process.env.OPERATOR_EMAIL = "operator@example.com";
+    process.env.OPERATOR_PASSWORD = "test-password";
+
+    const response = await proxy(new NextRequest("http://localhost/api/clients"), event);
+    assert.equal(response.status, 401);
+  });
+
+  it("accepts a valid internal token without relying on Host", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    const response = await proxy(new NextRequest("https://forged.example/api/clients", {
+      headers: { "X-ParkourForge-Worker-Proxy-Token": "internal-secret" },
+    }), event);
+    assert.equal(response.status, 200);
+  });
+
+  it("requires authentication for old unsigned worker download URLs", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    process.env.OPERATOR_AUTH_SECRET = "s".repeat(48);
+    process.env.OPERATOR_EMAIL = "operator@example.com";
+    process.env.OPERATOR_PASSWORD = "test-password";
+    const response = await proxy(new NextRequest(
+      "https://parkourforge.example/api/worker/jobs/job-1/download",
+    ), event);
+    assert.equal(response.status, 401);
+  });
+
+  it("adds browser security headers to public and protected responses", async () => {
+    const response = await proxy(new NextRequest("https://parkourforge.example/login"), event);
+    const csp = response.headers.get("content-security-policy") ?? "";
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.equal(response.headers.get("x-frame-options"), "DENY");
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(response.headers.get("referrer-policy"), "same-origin");
+  });
+});
