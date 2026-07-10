@@ -168,4 +168,30 @@ describe("Chinese UI coverage", () => {
     }
     assert.deepEqual(violations, []);
   });
+
+  it("uses beginner-readable Chinese for core operator terminology", () => {
+    const coreKeys = [
+      "Script or remix",
+      "Remix",
+      "Source-video remix",
+      "Web app",
+      "Remix video worker",
+      "Hard Ad Library",
+      "Upload Hard Ad",
+      "Browse finished videos by Remix, Exclusive client batch, and Production output.",
+      "Failed QA",
+      "All QA states",
+      "Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.",
+      "Daily100 and service workers",
+      "Next.js dashboard and API routes are serving this page.",
+      "The video passed SOP and is ready for the next step.",
+      "Choose a URL, idea, or finished script. Studio will turn it into a clean cut and a directed B-roll cut.",
+      "Hook, proof, tension, late product bridge, CTA.",
+    ];
+    const prohibited = /\b(?:remix|worker|studio|hard ad|exclusive|production|qa|sop|b-roll|url|web app|next\.js)\b/i;
+    const violations = coreKeys
+      .map((key) => ({ key, value: ZH_DICT[key] }))
+      .filter(({ value }) => !value || prohibited.test(value));
+    assert.deepEqual(violations, []);
+  });
 });

@@ -17,6 +17,15 @@ type CandidateCardProps = {
 
 type RenderedVideo = NonNullable<NonNullable<QueueEntryDto["renderedVideos"]>[CompanyId]>[number];
 
+const PLATFORM_LABELS: Record<string, string> = {
+  web: "Web source",
+  linkedin: "LinkedIn source",
+  x: "X source",
+  instagram: "Instagram source",
+  youtube: "YouTube source",
+  tiktok: "TikTok source",
+};
+
 function formatScore(score: number | undefined): string {
   if (typeof score !== "number" || Number.isNaN(score)) {
     return "--";
@@ -53,6 +62,10 @@ function mediaLabel(type: string, t: Translator): string {
   return t("Media");
 }
 
+function platformLabel(platform: string, t: Translator): string {
+  return t(PLATFORM_LABELS[platform.toLowerCase()] ?? platform);
+}
+
 function sopLabel(action: SopGateAction | undefined, t: Translator): string {
   if (action === "pass") return t("SOP pass");
   if (action === "warn") return t("SOP warning");
@@ -86,7 +99,7 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
   return (
     <article className="rounded-lg border border-border bg-background p-4">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded bg-muted px-2 py-1 uppercase">{entry.candidate.platform}</span>
+        <span className="rounded bg-muted px-2 py-1">{platformLabel(entry.candidate.platform, t)}</span>
         <span className="rounded bg-muted px-2 py-1">
           {t("Fit score {score}", { score: formatScore(entry.scores.compositeScore[companyId]) })}
         </span>

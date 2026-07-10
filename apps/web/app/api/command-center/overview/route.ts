@@ -611,7 +611,7 @@ function buildRecommendations(params: {
     recommendations.push({
       tone: "warning",
       title: "Remix worker queue is very busy",
-      body: `${params.activeJobs} Remix worker jobs are active. Consider pausing lower-priority folders before starting more variants.`,
+      body: "Many Remix worker jobs are active. Consider pausing lower-priority folders before starting more variants.",
       href: "/remix",
     });
   }
@@ -619,7 +619,7 @@ function buildRecommendations(params: {
     recommendations.push({
       tone: "warning",
       title: "Failed Remix jobs need triage",
-      body: `${params.failedJobs} remix jobs failed. Review the first failure reason before bulk retrying.`,
+      body: "Some remix jobs failed. Review the first failure reason before bulk retrying.",
       href: "/remix",
     });
   }
@@ -627,8 +627,8 @@ function buildRecommendations(params: {
   if (largestBucket && largestBucket.bytes > 8 * 1024 ** 3) {
     recommendations.push({
       tone: "warning",
-      title: `${largestBucket.label} is using the most disk`,
-      body: "Download final MP4s you need, then use Clean cache on completed folders.",
+      title: "Generated files are using significant disk space",
+      body: "Review storage by area, download the final MP4s you need, then clean completed caches.",
       href: "/remix",
     });
   }
@@ -637,7 +637,7 @@ function buildRecommendations(params: {
     recommendations.push({
       tone: "info",
       title: "A completed video folder is large",
-      body: `${largestFolder.title} is the largest completed folder. Clean cache after confirming downloads.`,
+      body: "The largest completed folder can be cleaned after confirming its downloads.",
       href: "/remix",
     });
   }

@@ -288,7 +288,7 @@ export function RenderList() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Layers3 className="h-4 w-4 text-blue-400" />
-                      <h2 className="truncate text-sm font-semibold">{group.title}</h2>
+                      <h2 className="truncate text-sm font-semibold">{t(group.title)}</h2>
                       <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: group.renders.length })}</span>
                       {passCount > 0 && <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
                     </div>
