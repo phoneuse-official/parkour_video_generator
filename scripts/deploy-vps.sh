@@ -4,6 +4,8 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/remote-command.sh
+source "$ROOT/scripts/remote-command.sh"
 SSH_KEY="${PARKOURFORGE_VPS_SSH_KEY:-$HOME/.ssh/hetzner_parkour_worker}"
 HOST="${PARKOURFORGE_VPS_HOST:-root@5.161.227.73}"
 PRODUCTION_ORIGIN="${PARKOURFORGE_PRODUCTION_ORIGIN:-https://parkour-video-generator.vercel.app}"
@@ -204,7 +206,17 @@ REMOTE_UNLOCK_VERIFY
 trap cleanup_local EXIT
 
 remote() {
-  ssh -i "$SSH_KEY" "$HOST" "$@"
+  [ "$#" -gt 0 ] || return 2
+  local remote_command
+  if [ "$#" -eq 1 ]; then
+    # Existing callers deliberately pass a complete remote shell program.
+    remote_command="$1"
+  else
+    # ssh concatenates remote argv into one shell command. Quote each argument
+    # first so empty values, spaces and metacharacters retain their boundaries.
+    remote_command="$(parkourforge_quote_remote_command "$@")"
+  fi
+  ssh -i "$SSH_KEY" "$HOST" "$remote_command"
 }
 
 request_fail_closed_finalizer() {
@@ -1118,7 +1130,30 @@ remote "cd '$STAGE' && export PATH='$STAGE/.runtime/node-bin:/usr/local/sbin:/us
 BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 remote "python3 -c 'import json,sys; p=sys.argv[1]; json.dump({\"sha\":sys.argv[2],\"builtAt\":sys.argv[3],\"syncedAt\":sys.argv[3],\"formatVersion\":2},open(p,\"w\")); open(p,\"a\").write(\"\\n\")' '$STAGE/.release-manifest.json' '$SHA' '$BUILT_AT'"
 
-OLD_TARGET="$(remote "readlink -f '$CURRENT_LINK' 2>/dev/null || printf '%s' /opt/parkourforge")"
+if remote "test -L '$CURRENT_LINK'"; then
+  OLD_TARGET="$(remote "readlink -f '$CURRENT_LINK'")"
+elif remote "test -e '$CURRENT_LINK'"; then
+  echo "Refusing a non-symlink current release path: $CURRENT_LINK" >&2
+  exit 3
+else
+  # First managed release: the legacy tree is active directly and no current
+  # symlink exists yet. `readlink -f` cannot distinguish this case because it
+  # normalizes a missing leaf and exits successfully.
+  OLD_TARGET=/opt/parkourforge
+  remote "test -d '$OLD_TARGET' && test ! -L '$OLD_TARGET'" || {
+    echo "Legacy release root is unavailable: $OLD_TARGET" >&2
+    exit 3
+  }
+fi
+if [ "$OLD_TARGET" != /opt/parkourforge ] \
+  && ! [[ "$OLD_TARGET" =~ ^/opt/parkourforge-releases/[0-9a-f]{40}$ ]]; then
+  echo "Refusing unexpected previous release target: $OLD_TARGET" >&2
+  exit 3
+fi
+remote "test -d '$OLD_TARGET' && test ! -L '$OLD_TARGET'" || {
+  echo "Previous release target is missing or unsafe: $OLD_TARGET" >&2
+  exit 3
+}
 remote bash -s -- "$UNIT_BACKUP" <<'REMOTE_BACKUP_UNITS'
 set -euo pipefail
 backup="$1"

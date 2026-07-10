@@ -583,6 +583,100 @@ activate_release() {
   finalize_activation "$lock" "$token"
 }
 
+restore_previous_release_link() {
+  local current_link="$1" old_target="$2" release="$3" legacy_target="$4"
+  local current_target rollback_link
+  if [ ! -d "$old_target" ] || [ -L "$old_target" ]; then
+    echo "ROLLBACK REFUSED: previous release target is missing or unsafe: '$old_target'" >&2
+    return 1
+  fi
+  if [ -L "$current_link" ]; then
+    current_target=$(readlink -f "$current_link" 2>/dev/null || true)
+    if [ -z "$current_target" ] || [ ! -d "$current_target" ] || [ -L "$current_target" ]; then
+      echo "ROLLBACK REFUSED: current link is broken or unsafe" >&2
+      return 1
+    fi
+  elif [ -e "$current_link" ]; then
+    echo "ROLLBACK REFUSED: current path is not a symlink" >&2
+    return 1
+  else
+    # Before the first managed release there is no current symlink; the legacy
+    # tree remains active directly and no link needs to be created.
+    [ "$old_target" = "$legacy_target" ] || {
+      echo "ROLLBACK REFUSED: current link is missing for non-legacy target '$old_target'" >&2
+      return 1
+    }
+    return 0
+  fi
+
+  if [ "$current_target" = "$release" ]; then
+    rollback_link="$current_link.rollback"
+    if [ -e "$rollback_link" ] || [ -L "$rollback_link" ]; then
+      echo "ROLLBACK REFUSED: rollback link staging path already exists" >&2
+      return 1
+    fi
+    ln -s "$old_target" "$rollback_link"
+    python3 - "$rollback_link" "$current_link" <<'PY'
+import os, sys
+source, destination = sys.argv[1:]
+os.replace(source, destination)
+descriptor = os.open(os.path.dirname(destination), os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+    if [ ! -L "$current_link" ] \
+      || [ "$(readlink -f "$current_link" 2>/dev/null || true)" != "$old_target" ]; then
+      echo "ROLLBACK REFUSED: restored current link does not resolve to '$old_target'" >&2
+      return 1
+    fi
+  elif [ "$current_target" != "$old_target" ]; then
+    echo "ROLLBACK REFUSED: current points to unexpected '$current_target'" >&2
+    return 1
+  fi
+}
+
+self_test_release_link() {
+  local root legacy release other current
+  root=$(mktemp -d)
+  root=$(cd "$root" && pwd -P)
+  SELF_TEST_RELEASE_LINK_ROOT="$root"
+  trap 'rm -rf "$SELF_TEST_RELEASE_LINK_ROOT"' EXIT
+  legacy="$root/legacy"
+  release="$root/releases/$(printf 'a%.0s' {1..40})"
+  other="$root/releases/$(printf 'b%.0s' {1..40})"
+  current="$root/current"
+  mkdir -p "$legacy" "$release" "$other"
+
+  restore_previous_release_link "$current" "$legacy" "$release" "$legacy"
+  [ ! -e "$current" ]
+  [ ! -L "$current" ]
+
+  ln -s "$release" "$current"
+  mkdir "$current.rollback"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  [ "$(readlink -f "$current")" = "$release" ]
+  rmdir "$current.rollback"
+  restore_previous_release_link "$current" "$legacy" "$release" "$legacy"
+  [ -L "$current" ]
+  [ "$(readlink -f "$current")" = "$legacy" ]
+
+  rm -f "$current"; ln -s "$other" "$current"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  rm -f "$current"; touch "$current"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  rm -f "$current"; mkdir "$current"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  rmdir "$current"; ln -s "$root/missing" "$current"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  rm -f "$current"; ln -s "$current" "$current"
+  if restore_previous_release_link "$current" "$legacy" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  rm -f "$current"
+  if restore_previous_release_link "$current" "$other" "$release" "$legacy" 2>/dev/null; then return 1; fi
+  printf '%s\n' "release link self-test passed (missing/switch/stale/regular/broken/self-loop/unexpected)"
+}
+
 rollback_restore() {
   backup="$1"
   old_target="$2"
@@ -644,14 +738,7 @@ rollback_restore() {
     return 1
   fi
 
-  current_target=$(readlink -f "$current_link" 2>/dev/null || true)
-  if [ "$current_target" = "$release" ]; then
-    ln -sfn "$old_target" "$current_link.rollback"
-    mv -Tf "$current_link.rollback" "$current_link"
-  elif [ "$current_target" != "$old_target" ]; then
-    echo "ROLLBACK REFUSED: current points to unexpected '$current_target'" >&2
-    return 1
-  fi
+  restore_previous_release_link "$current_link" "$old_target" "$release" /opt/parkourforge
 
   while IFS="$(printf '\t')" read -r unit _enabled _active; do
     [ -n "$unit" ] || continue
@@ -820,6 +907,7 @@ case "$phase" in
   verify-full) [ "$#" -eq 3 ] || exit 2; verify_full_with_temporary_writers "$@" ;;
   activate-release) [ "$#" -eq 2 ] || exit 2; activate_release "$@" ;;
   rollback-restore) [ "$#" -eq 10 ] || exit 2; rollback_restore "$@" ;;
+  self-test-release-link) [ "$#" -eq 0 ] || exit 2; self_test_release_link ;;
   backup-pre-build|backup-pre-activation|backup-sqlite)
     [ "$#" -eq 1 ] || exit 2
     backup_sqlite "$@"
