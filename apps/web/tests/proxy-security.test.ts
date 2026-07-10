@@ -3,6 +3,8 @@ import { afterEach, describe, it } from "node:test";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 
+import { OPERATOR_EMAIL_HEADER } from "../lib/operatorAuth";
+import { WORKER_PROXY_TOKEN_HEADER } from "../lib/workerProxyAccess";
 import { config, proxy } from "../proxy";
 
 const ORIGINAL = {
@@ -12,6 +14,8 @@ const ORIGINAL = {
   OPERATOR_EMAIL: process.env.OPERATOR_EMAIL,
   OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
   OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  OPERATOR_AUTH_DISABLED: process.env.OPERATOR_AUTH_DISABLED,
+  PRODUCTION_WORKER_BASE_URL: process.env.PRODUCTION_WORKER_BASE_URL,
   WORKER_PROXY_TOKEN: process.env.WORKER_PROXY_TOKEN,
 };
 
@@ -81,6 +85,54 @@ describe("Next proxy security boundary", () => {
       headers: { "X-ParkourForge-Worker-Proxy-Token": "internal-secret" },
     }), event);
     assert.equal(response.status, 200);
+  });
+
+  it("supports explicit open access while preserving write and service-token boundaries", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_AUTH_DISABLED = "1";
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    delete process.env.OPERATOR_AUTH_SECRET;
+    delete process.env.OPERATOR_EMAIL;
+    delete process.env.OPERATOR_PASSWORD;
+    delete process.env.OPERATOR_PASSWORD_HASH;
+    delete process.env.PRODUCTION_WORKER_BASE_URL;
+
+    const page = await proxy(new NextRequest("https://parkourforge.example/command-center"), event);
+    assert.equal(page.status, 200);
+    assert.equal(
+      page.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
+      "internal-secret",
+    );
+    assert.equal(
+      page.headers.get(`x-middleware-request-${OPERATOR_EMAIL_HEADER.toLowerCase()}`),
+      "open-access@parkourforge.local",
+    );
+
+    const loginPage = await proxy(new NextRequest("https://parkourforge.example/login"), event);
+    assert.equal(loginPage.status, 307);
+    assert.equal(new URL(loginPage.headers.get("location")!).pathname, "/command-center");
+
+    const crossOriginWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      method: "POST",
+      headers: {
+        origin: "https://attacker.example",
+        "sec-fetch-site": "cross-site",
+      },
+    }), event);
+    assert.equal(crossOriginWrite.status, 403);
+
+    const sameOriginWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      method: "POST",
+      headers: {
+        origin: "https://parkourforge.example",
+        "sec-fetch-site": "same-origin",
+      },
+    }), event);
+    assert.equal(sameOriginWrite.status, 200);
+    assert.equal(
+      sameOriginWrite.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
+      "internal-secret",
+    );
   });
 
   it("requires authentication for old unsigned worker download URLs", async () => {

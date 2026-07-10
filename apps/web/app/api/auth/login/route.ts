@@ -3,7 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   createOperatorSession,
   clearOperatorLoginFailures,
+  isOperatorAuthDisabled,
   isSameOriginWriteAllowed,
+  openAccessOperatorIdentity,
   operatorLoginRateLimitDecision,
   operatorLoginRateLimitKeys,
   operatorAuthConfig,
@@ -33,6 +35,11 @@ export async function POST(request: NextRequest) {
   return withOperatorAuditCompletion(request, async () => {
     if (!isSameOriginWriteAllowed(request)) {
       return NextResponse.json({ ok: false, error: "Cross-origin write request blocked." }, { status: 403 });
+    }
+    if (isOperatorAuthDisabled()) {
+      const operator = openAccessOperatorIdentity();
+      auditedOperator = operator.email;
+      return NextResponse.json({ ok: true, authenticationRequired: false, operator });
     }
     const config = operatorAuthConfig();
     if (!config.configured) {

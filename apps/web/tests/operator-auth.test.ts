@@ -5,7 +5,9 @@ import { afterEach, describe, it } from "node:test";
 import {
   createOperatorSession,
   isLocalAuthBypassAllowed,
+  isOperatorAuthDisabled,
   isSameOriginWriteAllowed,
+  openAccessOperatorIdentity,
   operatorAuthConfig,
   readCookie,
   verifyOperatorCredentials,
@@ -18,6 +20,7 @@ const ORIGINAL = {
   OPERATOR_NAME: process.env.OPERATOR_NAME,
   OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
   OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  OPERATOR_AUTH_DISABLED: process.env.OPERATOR_AUTH_DISABLED,
   OPERATOR_AUTH_BYPASS_LOCAL: process.env.OPERATOR_AUTH_BYPASS_LOCAL,
   OPERATOR_ALLOWED_ORIGINS: process.env.OPERATOR_ALLOWED_ORIGINS,
   NODE_ENV: process.env.NODE_ENV,
@@ -51,6 +54,19 @@ describe("operator authentication", () => {
     delete process.env.OPERATOR_PASSWORD;
     delete process.env.OPERATOR_PASSWORD_HASH;
     assert.equal(operatorAuthConfig().configured, false);
+  });
+
+  it("only disables interactive authentication for the exact explicit flag", () => {
+    delete process.env.OPERATOR_AUTH_DISABLED;
+    assert.equal(isOperatorAuthDisabled(), false);
+    process.env.OPERATOR_AUTH_DISABLED = "true";
+    assert.equal(isOperatorAuthDisabled(), false);
+    process.env.OPERATOR_AUTH_DISABLED = "1";
+    assert.equal(isOperatorAuthDisabled(), true);
+    assert.deepEqual(openAccessOperatorIdentity(), {
+      email: "open-access@parkourforge.local",
+      name: "Open Access",
+    });
   });
 
   it("verifies the password hash and rejects the wrong password", async () => {

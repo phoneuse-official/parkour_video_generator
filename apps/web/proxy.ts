@@ -5,8 +5,10 @@ import {
   OPERATOR_NAME_HEADER,
   OPERATOR_SESSION_COOKIE,
   isLocalAuthBypassAllowed,
+  isOperatorAuthDisabled,
   isProductionRuntime,
   isSameOriginWriteAllowed,
+  openAccessOperatorIdentity,
   operatorAuthConfig,
   verifyOperatorSession,
 } from "./lib/operatorAuth";
@@ -65,10 +67,36 @@ function writeRemoteAudit(request: NextRequest, event: NextFetchEvent, operator:
   return payload;
 }
 
+function forwardAuthorizedRequest(
+  request: NextRequest,
+  event: NextFetchEvent,
+  operator: { email: string; name: string },
+): NextResponse {
+  const audit = writeRemoteAudit(request, event, operator.email);
+  const headers = new Headers(request.headers);
+  // Never trust identity/token headers supplied by a browser. Rebuild them
+  // after the signed session or explicit open-access mode has been accepted.
+  headers.delete(OPERATOR_EMAIL_HEADER);
+  headers.delete(OPERATOR_NAME_HEADER);
+  headers.delete(WORKER_PROXY_TOKEN_HEADER);
+  headers.delete(OPERATOR_AUDIT_ID_HEADER);
+  headers.delete(OPERATOR_AUDIT_STARTED_HEADER);
+  headers.set(OPERATOR_EMAIL_HEADER, operator.email);
+  headers.set(OPERATOR_NAME_HEADER, operator.name);
+  const token = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (token) headers.set(WORKER_PROXY_TOKEN_HEADER, token);
+  if (audit) {
+    headers.set(OPERATOR_AUDIT_ID_HEADER, audit.id);
+    headers.set(OPERATOR_AUDIT_STARTED_HEADER, audit.at);
+  }
+  return withSecurityHeaders(NextResponse.next({ request: { headers } }));
+}
+
 export async function proxy(request: NextRequest, event: NextFetchEvent) {
   const pathname = request.nextUrl.pathname;
   const internalWorker = hasValidWorkerProxyToken(request.headers);
   const localBypass = isLocalAuthBypassAllowed(request.nextUrl.hostname);
+  const authDisabled = isOperatorAuthDisabled();
 
   if (
     pathname.startsWith("/api/library/file/") &&
@@ -96,8 +124,16 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
     return withSecurityHeaders(NextResponse.json({ error: "Cross-origin write request blocked." }, { status: 403 }));
   }
 
+  if (authDisabled && pathname === "/login") {
+    return withSecurityHeaders(NextResponse.redirect(new URL("/command-center", request.url)));
+  }
+
   if (isPublicPath(pathname) || internalWorker || localBypass) {
     return withSecurityHeaders(NextResponse.next());
+  }
+
+  if (authDisabled) {
+    return forwardAuthorizedRequest(request, event, openAccessOperatorIdentity());
   }
 
   const config = operatorAuthConfig();
@@ -119,25 +155,7 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
     target.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return withSecurityHeaders(NextResponse.redirect(target));
   }
-  const audit = writeRemoteAudit(request, event, session.email);
-  const headers = new Headers(request.headers);
-  // Never trust identity/token headers supplied by a browser. Rebuild them
-  // after the signed session has been verified so Route Handlers can enforce
-  // the same shared-token boundary independently from this proxy.
-  headers.delete(OPERATOR_EMAIL_HEADER);
-  headers.delete(OPERATOR_NAME_HEADER);
-  headers.delete(WORKER_PROXY_TOKEN_HEADER);
-  headers.delete(OPERATOR_AUDIT_ID_HEADER);
-  headers.delete(OPERATOR_AUDIT_STARTED_HEADER);
-  headers.set(OPERATOR_EMAIL_HEADER, session.email);
-  headers.set(OPERATOR_NAME_HEADER, session.name);
-  const token = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (token) headers.set(WORKER_PROXY_TOKEN_HEADER, token);
-  if (audit) {
-    headers.set(OPERATOR_AUDIT_ID_HEADER, audit.id);
-    headers.set(OPERATOR_AUDIT_STARTED_HEADER, audit.at);
-  }
-  return withSecurityHeaders(NextResponse.next({ request: { headers } }));
+  return forwardAuthorizedRequest(request, event, session);
 }
 
 export const config = {

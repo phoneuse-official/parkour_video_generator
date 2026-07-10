@@ -1,6 +1,8 @@
 export const OPERATOR_SESSION_COOKIE = "parkourforge_operator";
 export const OPERATOR_EMAIL_HEADER = "X-ParkourForge-Operator-Email";
 export const OPERATOR_NAME_HEADER = "X-ParkourForge-Operator-Name";
+export const OPEN_ACCESS_OPERATOR_EMAIL = "open-access@parkourforge.local";
+export const OPEN_ACCESS_OPERATOR_NAME = "Open Access";
 
 const SESSION_TTL_SECONDS = 12 * 60 * 60;
 const MIN_SECRET_LENGTH = 32;
@@ -45,6 +47,19 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function env(name: string): string {
   return process.env[name]?.trim() ?? "";
+}
+
+/** Explicit, reversible operator choice. Only the exact value `1` disables
+ * interactive sign-in; other authorization boundaries remain enforced. */
+export function isOperatorAuthDisabled(): boolean {
+  return env("OPERATOR_AUTH_DISABLED") === "1";
+}
+
+export function openAccessOperatorIdentity(): Pick<OperatorSession, "email" | "name"> {
+  return {
+    email: OPEN_ACCESS_OPERATOR_EMAIL,
+    name: OPEN_ACCESS_OPERATOR_NAME,
+  };
 }
 
 function normalizedClientAddress(headers: Pick<Headers, "get">): string {

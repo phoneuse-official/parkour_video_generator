@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 
 import { POST as login } from "../app/api/auth/login/route";
 import { POST as logout } from "../app/api/auth/logout/route";
+import { GET as sessionStatus } from "../app/api/auth/session/route";
 import { resetOperatorLoginRateLimitForTests } from "../lib/operatorAuth";
 
 const ORIGINAL = {
@@ -12,6 +13,7 @@ const ORIGINAL = {
   OPERATOR_NAME: process.env.OPERATOR_NAME,
   OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
   OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
+  OPERATOR_AUTH_DISABLED: process.env.OPERATOR_AUTH_DISABLED,
   PRODUCTION_WORKER_BASE_URL: process.env.PRODUCTION_WORKER_BASE_URL,
   WORKER_PROXY_TOKEN: process.env.WORKER_PROXY_TOKEN,
 };
@@ -22,6 +24,7 @@ beforeEach(() => {
   process.env.OPERATOR_NAME = "Operator";
   process.env.OPERATOR_PASSWORD = "correct-password";
   delete process.env.OPERATOR_PASSWORD_HASH;
+  delete process.env.OPERATOR_AUTH_DISABLED;
   delete process.env.PRODUCTION_WORKER_BASE_URL;
   delete process.env.WORKER_PROXY_TOKEN;
   resetOperatorLoginRateLimitForTests();
@@ -65,6 +68,47 @@ describe("authentication Route Handler security", () => {
     ));
     assert.equal(loginResponse.status, 403);
     assert.equal(logoutResponse.status, 403);
+  });
+
+  it("provides reversible open access without a password or session cookie", async () => {
+    process.env.OPERATOR_AUTH_DISABLED = "1";
+    delete process.env.OPERATOR_AUTH_SECRET;
+    delete process.env.OPERATOR_EMAIL;
+    delete process.env.OPERATOR_PASSWORD;
+
+    const response = await login(loginRequest("unused"));
+    const payload = await response.json() as {
+      authenticationRequired?: boolean;
+      operator?: { email?: string };
+    };
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(payload.authenticationRequired, false);
+    assert.equal(payload.operator?.email, "open-access@parkourforge.local");
+
+    const statusResponse = await sessionStatus(new NextRequest(
+      "https://parkourforge.example/api/auth/session",
+    ));
+    const status = await statusResponse.json() as {
+      authenticationRequired?: boolean;
+      operator?: { email?: string; expiresAt?: number | null };
+    };
+    assert.equal(status.authenticationRequired, false);
+    assert.equal(status.operator?.email, "open-access@parkourforge.local");
+    assert.equal(status.operator?.expiresAt, null);
+
+    const crossOrigin = await login(new NextRequest(
+      "https://parkourforge.example/api/auth/login",
+      {
+        method: "POST",
+        headers: {
+          origin: "https://attacker.example",
+          "sec-fetch-site": "cross-site",
+        },
+        body: "{}",
+      },
+    ));
+    assert.equal(crossOrigin.status, 403);
   });
 
   it("locks repeated credential failures with Retry-After", async () => {
