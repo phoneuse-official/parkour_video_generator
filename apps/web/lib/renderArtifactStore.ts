@@ -273,6 +273,7 @@ export function listRenderArtifacts(options: {
   readyToPost?: boolean;
   query?: string;
   before?: string;
+  beforeId?: string;
   limit?: number;
 } = {}): RenderArtifact[] {
   const clauses: string[] = ["1=1"];
@@ -286,7 +287,13 @@ export function listRenderArtifacts(options: {
     clauses.push("(LOWER(title) LIKE ? OR LOWER(variant_id) LIKE ? OR LOWER(COALESCE(company_id, '')) LIKE ? OR LOWER(COALESCE(batch_id, '')) LIKE ? OR LOWER(group_id) LIKE ?)");
     values.push(query, query, query, query, query);
   }
-  if (options.before) { clauses.push("updated_at < ?"); values.push(options.before); }
+  if (options.before && options.beforeId) {
+    clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))");
+    values.push(options.before, options.before, options.beforeId);
+  } else if (options.before) {
+    clauses.push("updated_at < ?");
+    values.push(options.before);
+  }
   values.push(Math.max(1, Math.min(500, options.limit ?? 100)));
   return db().prepare(`
     SELECT * FROM render_artifacts

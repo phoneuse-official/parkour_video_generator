@@ -47,6 +47,33 @@ describe("Library V2 artifact index", () => {
     assert.deepEqual(rows.map((item) => item.id), ["production:777"]);
   });
 
+  it("paginates every row when timestamps are identical", () => {
+    const sqliteModule = (process as unknown as {
+      getBuiltinModule?: (id: string) => { DatabaseSync?: new (filename: string) => {
+        exec: (sql: string) => void;
+        close: () => void;
+      } };
+    }).getBuiltinModule?.("node:sqlite");
+    const DatabaseSync = sqliteModule?.DatabaseSync;
+    assert.ok(DatabaseSync);
+    const database = new DatabaseSync(process.env.RENDER_ARTIFACT_DB_PATH!);
+    database.exec("UPDATE render_artifacts SET updated_at = '2026-07-09T00:00:00.000Z'");
+    database.close();
+
+    const first = store.listRenderArtifacts({ pipeline: "production", limit: 100 });
+    const last = first.at(-1);
+    assert.ok(last);
+    const second = store.listRenderArtifacts({
+      pipeline: "production",
+      before: last.updatedAt,
+      beforeId: last.id,
+      limit: 100,
+    });
+    assert.equal(first.length, 100);
+    assert.equal(second.length, 100);
+    assert.equal(new Set([...first, ...second].map((item) => item.id)).size, 200);
+  });
+
   it("reports exact pipeline and QA totals", () => {
     const stats = store.getRenderArtifactStats();
     assert.equal(stats.total, 1_000);

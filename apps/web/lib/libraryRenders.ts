@@ -58,6 +58,36 @@ export type LibraryPage = {
   nextCursor: string | null;
 };
 
+type LibraryCursor = {
+  updatedAt: string;
+  id?: string;
+};
+
+function decodeLibraryCursor(value?: string): LibraryCursor | null {
+  const cursor = value?.trim();
+  if (!cursor) return null;
+  const separator = cursor.indexOf("|");
+  if (separator < 1) return { updatedAt: cursor };
+  try {
+    return {
+      updatedAt: cursor.slice(0, separator),
+      id: decodeURIComponent(cursor.slice(separator + 1)),
+    };
+  } catch {
+    return { updatedAt: cursor.slice(0, separator) };
+  }
+}
+
+function encodeLibraryCursor(render: LibraryRender): string {
+  return `${render.updatedAt}|${encodeURIComponent(render.id)}`;
+}
+
+function isBeforeLibraryCursor(render: LibraryRender, cursor: LibraryCursor | null): boolean {
+  if (!cursor) return true;
+  if (render.updatedAt !== cursor.updatedAt) return render.updatedAt < cursor.updatedAt;
+  return cursor.id ? render.id < cursor.id : false;
+}
+
 type WorkerJob = {
   id?: string;
   title?: string;
@@ -219,6 +249,7 @@ export async function buildLibraryPage(options: {
   includeSuperseded?: boolean;
 } = {}): Promise<LibraryPage> {
   const pipeline = options.pipeline ?? "all";
+  const cursor = decodeLibraryCursor(options.before);
   const wantsArtifacts = pipeline === "all" || pipeline === "exclusive" || pipeline === "production";
   const wantsRemix = pipeline === "all" || pipeline === "remix";
   const artifacts = wantsArtifacts
@@ -226,7 +257,8 @@ export async function buildLibraryPage(options: {
         pipeline: pipeline === "exclusive" || pipeline === "production" ? pipeline : undefined,
         qaStatus: options.gate,
         query: options.query,
-        before: options.before,
+        before: cursor?.updatedAt,
+        beforeId: cursor?.id,
         limit: 500,
       }).filter((item) => options.includeSuperseded || item.qaStatus !== "superseded")
     : [];
@@ -258,7 +290,7 @@ export async function buildLibraryPage(options: {
     readyToPost: artifactStats.readyToPost + allRemixRows.length,
   };
   const filtered = allRows
-    .filter((render) => !options.before || render.updatedAt < options.before)
+    .filter((render) => isBeforeLibraryCursor(render, cursor))
     .filter((render) => !options.groupId || render.groupId === options.groupId)
     .filter((render) => includesQuery(render, options.query?.trim() ?? ""));
   const limit = Math.max(1, Math.min(100, options.limit ?? 36));
@@ -266,7 +298,9 @@ export async function buildLibraryPage(options: {
   return {
     renders,
     summary,
-    nextCursor: filtered.length > limit ? renders.at(-1)?.updatedAt ?? null : null,
+    nextCursor: filtered.length > limit && renders.length > 0
+      ? encodeLibraryCursor(renders.at(-1)!)
+      : null,
   };
 }
 
