@@ -27,6 +27,46 @@ attempt=${BASH_REMATCH[1]}
 if [ ! -d "$lock" ] || [ -L "$lock" ]; then exit 1; fi
 if [ ! -f "$lock/token" ] || [ "$(cat "$lock/token" 2>/dev/null)" != "$token" ]; then exit 1; fi
 
+terminal_receipt_complete() {
+  outcome=$(python3 - "$finalizer_receipt" "$token" "$phase" <<'PY'
+import os
+import stat
+import sys
+
+path, token, phase = sys.argv[1:]
+try:
+    metadata = os.lstat(path)
+except OSError:
+    raise SystemExit(1)
+if not stat.S_ISREG(metadata.st_mode):
+    raise SystemExit(1)
+if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
+    raise SystemExit(1)
+if metadata.st_size > 512:
+    raise SystemExit(1)
+try:
+    with open(path, "rb") as handle:
+        content = handle.read()
+except OSError:
+    raise SystemExit(1)
+for candidate in ("phase-success", "fail-closed"):
+    expected = f"token={token}\nphase={phase}\noutcome={candidate}\n".encode()
+    if content == expected:
+        print(candidate, end="")
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+  ) || return 1
+  case "$outcome" in phase-success|fail-closed) return 0 ;; *) return 1 ;; esac
+}
+
+# A terminal receipt proves the original finalizer already completed its own
+# authorization cleanup. Check before touching the mutex so a delayed replay
+# remains side-effect free even while a newer phase holds the deploy lock.
+if terminal_receipt_complete; then
+  exit 0
+fi
+
 write_completion() {
   outcome="$1"
   temporary="$finalizer_receipt.$$"
@@ -57,6 +97,14 @@ if command -v flock >/dev/null 2>&1; then
   fi
 else
   failed=1
+fi
+
+# Recheck after the lock attempt. This covers a duplicate invocation that began
+# before the original finalizer atomically published its terminal receipt.
+# The check is deliberately unconditional: a receipt may appear while flock is
+# waiting even if the 30-second acquisition itself ultimately times out.
+if terminal_receipt_complete; then
+  exit 0
 fi
 
 expected=$(printf 'token=%s\nphase=%s\n' "$token" "$phase")

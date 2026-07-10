@@ -563,7 +563,14 @@ while [ "$attempt" -lt 1200 ]; do
     content=$(cat "$finalizer_receipt")
     expected_success=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$phase")
     expected_closed=$(printf 'token=%s\nphase=%s\noutcome=fail-closed\n' "$token" "$phase")
-    if { [ "$content" = "$expected_success" ] || [ "$content" = "$expected_closed" ]; } \
+    expected_success_size=$((${#expected_success} + 1))
+    expected_closed_size=$((${#expected_closed} + 1))
+    receipt_metadata=$(stat -c '%u:%a:%s' "$finalizer_receipt" 2>/dev/null \
+      || stat -f '%u:%Lp:%z' "$finalizer_receipt" 2>/dev/null) || receipt_metadata=
+    if { { [ "$receipt_metadata" = "0:600:$expected_success_size" ] \
+          && [ "$content" = "$expected_success" ]; } \
+        || { [ "$receipt_metadata" = "0:600:$expected_closed_size" ] \
+          && [ "$content" = "$expected_closed" ]; }; } \
       && { [ "$load_state" = not-found ] \
         || { { [ "$active_state" = inactive ] || [ "$active_state" = failed ]; } \
           && [ "$main_pid" = 0 ]; }; }; then
@@ -612,9 +619,19 @@ attempt_id=${BASH_REMATCH[1]}
 [ "$receipt" = "$lock/active/phase-$phase-$attempt_id.success" ] || exit 2
 [ "$finalizer_receipt" = "$lock/active/phase-$phase-$attempt_id.finalized" ] || exit 2
 if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then exit 1; fi
-[ "$(cat "$receipt")" = "$(printf 'token=%s\nphase=%s\n' "$token" "$phase")" ]
+receipt_expected=$(printf 'token=%s\nphase=%s\n' "$token" "$phase")
+receipt_expected_size=$((${#receipt_expected} + 1))
+receipt_metadata=$(stat -c '%u:%a:%s' "$receipt" 2>/dev/null \
+  || stat -f '%u:%Lp:%z' "$receipt" 2>/dev/null) || exit 1
+[ "$receipt_metadata" = "0:600:$receipt_expected_size" ]
+[ "$(cat "$receipt")" = "$receipt_expected" ]
 if [ ! -f "$finalizer_receipt" ] || [ -L "$finalizer_receipt" ]; then exit 1; fi
-[ "$(cat "$finalizer_receipt")" = "$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$phase")" ]
+finalizer_expected=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$phase")
+finalizer_expected_size=$((${#finalizer_expected} + 1))
+finalizer_metadata=$(stat -c '%u:%a:%s' "$finalizer_receipt" 2>/dev/null \
+  || stat -f '%u:%Lp:%z' "$finalizer_receipt" 2>/dev/null) || exit 1
+[ "$finalizer_metadata" = "0:600:$finalizer_expected_size" ]
+[ "$(cat "$finalizer_receipt")" = "$finalizer_expected" ]
 REMOTE_PHASE_RECEIPT
 }
 
@@ -794,7 +811,28 @@ for environment_file in "$lock/active"/finalizer-"$token"-*.env; do
   [ "$completion" = "$lock/active/phase-$environment_phase-$attempt_id.finalized" ] || exit 1
   finalizer_unit="pfdeploy-finalizer@$instance.service"
   finalizer_records+=("$finalizer_unit|$environment_phase|$completion")
-  systemctl start --no-block "$finalizer_unit" >/dev/null 2>&1 || exit 1
+  terminal_completion=0
+  if [ -f "$completion" ] && [ ! -L "$completion" ]; then
+    content=$(cat "$completion")
+    expected_success=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$environment_phase")
+    expected_closed=$(printf 'token=%s\nphase=%s\noutcome=fail-closed\n' "$token" "$environment_phase")
+    expected_success_size=$((${#expected_success} + 1))
+    expected_closed_size=$((${#expected_closed} + 1))
+    completion_metadata=$(stat -c '%u:%a:%s' "$completion" 2>/dev/null \
+      || stat -f '%u:%Lp:%z' "$completion" 2>/dev/null) || completion_metadata=
+    if { [ "$completion_metadata" = "0:600:$expected_success_size" ] \
+        && [ "$content" = "$expected_success" ]; } \
+      || { [ "$completion_metadata" = "0:600:$expected_closed_size" ] \
+        && [ "$content" = "$expected_closed" ]; }; then
+      terminal_completion=1
+    fi
+  fi
+  # A terminal receipt is the finalizer's durable one-time acknowledgement.
+  # Replaying a historical fail-closed finalizer after a successful rollback
+  # would re-arm recovery and stop the just-restored stack.
+  if [ "$terminal_completion" -ne 1 ]; then
+    systemctl start --no-block "$finalizer_unit" >/dev/null 2>&1 || exit 1
+  fi
 done
 
 finalizers_complete=0
@@ -809,7 +847,14 @@ while [ "$attempt" -lt 1200 ]; do
       content=$(cat "$completion")
       expected_success=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$environment_phase")
       expected_closed=$(printf 'token=%s\nphase=%s\noutcome=fail-closed\n' "$token" "$environment_phase")
-      if { [ "$content" = "$expected_success" ] || [ "$content" = "$expected_closed" ]; } \
+      expected_success_size=$((${#expected_success} + 1))
+      expected_closed_size=$((${#expected_closed} + 1))
+      completion_metadata=$(stat -c '%u:%a:%s' "$completion" 2>/dev/null \
+        || stat -f '%u:%Lp:%z' "$completion" 2>/dev/null) || completion_metadata=
+      if { { [ "$completion_metadata" = "0:600:$expected_success_size" ] \
+            && [ "$content" = "$expected_success" ]; } \
+          || { [ "$completion_metadata" = "0:600:$expected_closed_size" ] \
+            && [ "$content" = "$expected_closed" ]; }; } \
         && { [ "$load_state" = not-found ] \
           || { { [ "$active_state" = inactive ] || [ "$active_state" = failed ]; } \
             && [ "$main_pid" = 0 ]; }; }; then

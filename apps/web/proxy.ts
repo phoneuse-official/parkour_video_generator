@@ -15,6 +15,7 @@ import {
 import {
   WORKER_PROXY_TOKEN_HEADER,
   hasValidWorkerProxyToken,
+  isUnsignedWorkerDownloadPath,
   workerProxyAccessDecision,
 } from "./lib/workerProxyAccess";
 import {
@@ -107,6 +108,13 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
     )
   ) {
     return withSecurityHeaders(NextResponse.next());
+  }
+
+  if (isUnsignedWorkerDownloadPath(pathname) && !internalWorker) {
+    return withSecurityHeaders(NextResponse.json(
+      { error: "Use a signed Library download link." },
+      { status: 403 },
+    ));
   }
 
   if (pathname.startsWith("/api/worker/")) {

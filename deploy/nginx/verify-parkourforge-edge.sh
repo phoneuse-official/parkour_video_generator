@@ -39,6 +39,12 @@ if [ -z "$TOKEN" ] && [ -n "$ENV_FILE" ]; then
   TOKEN=${TOKEN#\"}; TOKEN=${TOKEN%\"}
   TOKEN=${TOKEN#\'}; TOKEN=${TOKEN%\'}
 fi
+AUTH_DISABLED=${OPERATOR_AUTH_DISABLED:-}
+if [ -z "$AUTH_DISABLED" ] && [ -n "$ENV_FILE" ]; then
+  AUTH_DISABLED=$(grep -E '^OPERATOR_AUTH_DISABLED=' "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+  AUTH_DISABLED=${AUTH_DISABLED#\"}; AUTH_DISABLED=${AUTH_DISABLED%\"}
+  AUTH_DISABLED=${AUTH_DISABLED#\'}; AUTH_DISABLED=${AUTH_DISABLED%\'}
+fi
 TMP_HEADERS=$(mktemp)
 trap 'rm -f "$TMP_HEADERS"' EXIT
 
@@ -85,13 +91,40 @@ else
 fi
 
 no_token_code=$(request_code GET "$ORIGIN/api/worker/health")
-case "$no_token_code" in
-  401|403|503) ok "worker proxy rejects unauthenticated request -> $no_token_code" ;;
-  *) bad "worker proxy without token -> $no_token_code (expected 401/403/503)" ;;
+if [ "$AUTH_DISABLED" = "1" ]; then
+  expect_code "worker health without login (explicit open access)" 200 "$no_token_code"
+else
+  case "$no_token_code" in
+    401|403|503) ok "worker proxy rejects unauthenticated request -> $no_token_code" ;;
+    *) bad "worker proxy without token -> $no_token_code (expected 401/403/503)" ;;
+  esac
+fi
+
+# These file-bearing Worker URLs stay internal even while operator login is
+# explicitly disabled. --path-as-is ensures curl does not hide normalization
+# differences that may exist between nginx, Next.js, and the Python Worker.
+expect_code "unsigned worker download" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/download")"
+expect_code "encoded unsigned worker download" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/%64ownload" --path-as-is)"
+expect_code "double-encoded unsigned worker download" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/%2564ownload" --path-as-is)"
+expect_code "encoded unsigned worker download bundle" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/%64ownload-bundle?jobIds=security-probe" --path-as-is)"
+expect_code "double-encoded unsigned worker download bundle" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/%2564ownload-bundle?jobIds=security-probe" --path-as-is)"
+malformed_worker_code=$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/%ZZdownload" --path-as-is)
+case "$malformed_worker_code" in
+  400|403) ok "malformed encoded worker path fails closed -> $malformed_worker_code" ;;
+  *) bad "malformed encoded worker path -> $malformed_worker_code (expected 400/403)" ;;
 esac
+expect_code "unsigned worker work artifact" 403 \
+  "$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/artifacts/plan.json" --path-as-is)"
 
 if [ -n "$TOKEN" ]; then
   expect_code "worker health with internal token" 200 "$(request_code GET "$ORIGIN/api/worker/health" -H "X-ParkourForge-Worker-Proxy-Token: $TOKEN")"
+  expect_code "worker artifact route with internal token reaches Worker" 404 \
+    "$(request_code GET "$ORIGIN/api/worker/jobs/security-probe/artifacts/plan.json" -H "X-ParkourForge-Worker-Proxy-Token: $TOKEN")"
   expect_code "direct /api/jobs remains closed with token" 404 "$(request_code POST "$ORIGIN/api/jobs" -H "X-ParkourForge-Worker-Proxy-Token: $TOKEN" -H 'Content-Type: application/json' --data '{}')"
 else
   echo "WARN WORKER_PROXY_TOKEN unavailable; skipped authenticated internal-hop probe." >&2

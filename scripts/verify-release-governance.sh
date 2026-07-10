@@ -192,6 +192,27 @@ cleanup_end = deploy.index("remote()", cleanup_start)
 cleanup = deploy[cleanup_start:cleanup_end]
 assert "local original_status=$?" in cleanup and 'exit "$final_status"' in cleanup
 assert "REMOTE_UNLOCK_VERIFY" in cleanup
+quiesce_start = deploy.index("quiesce_remote_phases()")
+quiesce_end = deploy.index("count_remote_render_processes()", quiesce_start)
+quiesce = deploy[quiesce_start:quiesce_end]
+terminal_check = quiesce.index("terminal_completion=0")
+conditional_replay = quiesce.index('if [ "$terminal_completion" -ne 1 ]', terminal_check)
+finalizer_start = quiesce.index('systemctl start --no-block "$finalizer_unit"', conditional_replay)
+assert terminal_check < conditional_replay < finalizer_start
+assert "Replaying a historical fail-closed finalizer" in quiesce
+assert quiesce.count("stat -c '%u:%a:%s'") >= 2
+assert quiesce.count('"0:600:$expected_success_size"') >= 2
+assert quiesce.count('"0:600:$expected_closed_size"') >= 2
+await_start = deploy.index("await_guarded_finalizer()")
+await_end = deploy.index("phase_receipt_succeeded()", await_start)
+await_check = deploy[await_start:await_end]
+assert "stat -c '%u:%a:%s'" in await_check
+assert '"0:600:$expected_success_size"' in await_check
+phase_receipt_end = deploy.index("mark_recovery()", receipt_start)
+phase_receipt_check = deploy[receipt_start:phase_receipt_end]
+assert phase_receipt_check.count("stat -c '%u:%a:%s'") >= 2
+assert '"0:600:$receipt_expected_size"' in phase_receipt_check
+assert '"0:600:$finalizer_expected_size"' in phase_receipt_check
 for required in (
     "restore_sqlite_snapshot.py",
     "db:schema:migrate",
@@ -242,6 +263,37 @@ assert "write_completion phase-success" in finalizer
 assert "write_completion fail-closed" in finalizer
 assert '[ ! -e "$lock/recovery-required" ]' in finalizer
 assert "systemctl stop --no-block" in finalizer
+terminal_guard_definition = finalizer.index("terminal_receipt_complete()")
+prelock_terminal_check = finalizer.index("if terminal_receipt_complete; then", terminal_guard_definition)
+lock_attempt = finalizer.index("failed=0", prelock_terminal_check)
+postlock_terminal_check = finalizer.index("if terminal_receipt_complete; then", lock_attempt)
+normal_success_check = finalizer.index("expected=$(printf", postlock_terminal_check)
+service_stop = finalizer.index("systemctl stop --no-block", normal_success_check)
+assert terminal_guard_definition < prelock_terminal_check < lock_attempt
+assert lock_attempt < postlock_terminal_check < normal_success_check < service_stop
+terminal_replay_block = finalizer[terminal_guard_definition:normal_success_check]
+assert 'rm -f "$authorization"' not in terminal_replay_block
+for required in (
+    'metadata.st_uid != os.geteuid()',
+    'stat.S_IMODE(metadata.st_mode) != 0o600',
+    'for candidate in ("phase-success", "fail-closed")',
+    'content == expected',
+):
+    assert required in finalizer, required
+finalizer_test = (root / "scripts/test_vps_deploy_finalizer.py").read_text()
+for required in (
+    "replay-success",
+    "replay-fail-closed-after-rollback",
+    "replay recreated recovery state",
+    "malformed-terminal",
+    "wrong-mode-terminal",
+    "newer phase lease",
+    "newer rollback lease",
+    "replay-lock-timeout",
+    "terminal-during-failed-lock",
+    "PARKOURFORGE_TEST_FLOCK_FAILURE",
+):
+    assert required in finalizer_test, required
 assert "ExecStopPost=" not in deploy
 finalizer_unit = (root / "deploy/systemd/pfdeploy-finalizer@.service").read_text()
 for required in (
@@ -257,6 +309,13 @@ for required in ("Restart=on-failure", "RestartSec=15", "StartLimitBurst=3", "Ti
     assert required in backup_unit, required
 assert "persistent deployment finalizer installed" in smoke
 assert "independent deployment finalizer template loaded" in smoke
+for required in (
+    'env_val OPERATOR_AUTH_DISABLED',
+    "renders API without login -> 200 (explicit open access)",
+    "direct Worker jobs without token -> 403",
+    "unsigned worker download -> 403",
+):
+    assert required in smoke, required
 assert "/etc/systemd/system/parkourforge-.service.d" in phase
 for unit in root.glob("deploy/systemd/parkourforge-*.service"):
     text = unit.read_text()

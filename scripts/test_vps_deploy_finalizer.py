@@ -19,6 +19,11 @@ def run_finalizer(
     receipt_present: bool,
     show_failure: bool = False,
     recovery_present: bool = False,
+    terminal_content: str | None = None,
+    terminal_mode: int = 0o600,
+    authorization_content: str = "stale\n",
+    flock_failure: bool = False,
+    terminal_during_flock: bool = False,
 ) -> tuple[Path, Path, Path, Path]:
     lock = root / "lock"
     active = lock / "active"
@@ -36,9 +41,12 @@ def run_finalizer(
     (lock / "token").write_text(f"{token}\n", encoding="utf-8")
     (lock / "mutex").write_text("", encoding="utf-8")
     (backup / "extra-units.txt").write_text("parkourforge-video-worker-extra-1.service\n", encoding="utf-8")
-    authorization.write_text("stale\n", encoding="utf-8")
+    authorization.write_text(authorization_content, encoding="utf-8")
     if receipt_present:
         receipt.write_text(f"token={token}\nphase={phase}\n", encoding="utf-8")
+    if terminal_content is not None:
+        finalizer_receipt.write_text(terminal_content, encoding="utf-8")
+        finalizer_receipt.chmod(terminal_mode)
     if recovery_present:
         (lock / "recovery-required").write_text(
             f"token={token} phase=earlier result=fail-closed\n",
@@ -58,7 +66,18 @@ def run_finalizer(
     )
     systemctl.chmod(0o755)
     flock = fake_bin / "flock"
-    flock.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    flock.write_text(
+        "#!/bin/sh\n"
+        "if [ \"${PARKOURFORGE_TEST_TERMINAL_DURING_FLOCK:-0}\" = 1 ]; then\n"
+        "  printf 'token=%s\\nphase=%s\\noutcome=phase-success\\n' \\\n"
+        "    \"$PARKOURFORGE_PHASE_TOKEN\" \"$PARKOURFORGE_PHASE_NAME\" \\\n"
+        "    > \"$PARKOURFORGE_PHASE_FINALIZER_RECEIPT\"\n"
+        "  chmod 0600 \"$PARKOURFORGE_PHASE_FINALIZER_RECEIPT\"\n"
+        "fi\n"
+        "[ \"${PARKOURFORGE_TEST_FLOCK_FAILURE:-0}\" != 1 ] || exit 75\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
     flock.chmod(0o755)
     timeout = fake_bin / "timeout"
     timeout.write_text(
@@ -81,6 +100,8 @@ def run_finalizer(
         "PARKOURFORGE_PHASE_AUTHORIZATION": str(authorization),
         "PARKOURFORGE_TEST_SYSTEMCTL_LOG": str(log),
         "PARKOURFORGE_TEST_SHOW_FAILURE": "1" if show_failure else "0",
+        "PARKOURFORGE_TEST_FLOCK_FAILURE": "1" if flock_failure else "0",
+        "PARKOURFORGE_TEST_TERMINAL_DURING_FLOCK": "1" if terminal_during_flock else "0",
     }
     completed = subprocess.run(
         [str(FINALIZER)],
@@ -108,6 +129,21 @@ def main() -> int:
             f"token={'a' * 32}\nphase=test-phase\noutcome=phase-success\n"
         )
 
+        replay_success_root = Path(temporary) / "replay-success"
+        replay_success_root.mkdir()
+        terminal_success = f"token={'a' * 32}\nphase=test-phase\noutcome=phase-success\n"
+        lock, authorization, log, completion = run_finalizer(
+            replay_success_root,
+            receipt_present=False,
+            terminal_content=terminal_success,
+            authorization_content="newer phase lease\n",
+        )
+        assert not (lock / "write-gate").exists()
+        assert not (lock / "recovery-required").exists()
+        assert authorization.read_text(encoding="utf-8") == "newer phase lease\n"
+        assert not log.exists(), "completed success finalizer replay touched systemd"
+        assert completion.read_text(encoding="utf-8") == terminal_success
+
         failure_root = Path(temporary) / "failure"
         failure_root.mkdir()
         lock, authorization, log, completion = run_finalizer(failure_root, receipt_present=False)
@@ -122,6 +158,81 @@ def main() -> int:
         assert completion.read_text(encoding="utf-8") == (
             f"token={'a' * 32}\nphase=test-phase\noutcome=fail-closed\n"
         )
+
+        replay_failure_root = Path(temporary) / "replay-fail-closed-after-rollback"
+        replay_failure_root.mkdir()
+        terminal_failure = f"token={'a' * 32}\nphase=test-phase\noutcome=fail-closed\n"
+        lock, authorization, log, completion = run_finalizer(
+            replay_failure_root,
+            receipt_present=False,
+            terminal_content=terminal_failure,
+            authorization_content="newer rollback lease\n",
+        )
+        assert not (lock / "write-gate").exists(), "replay recreated the cleared write gate"
+        assert not (lock / "recovery-required").exists(), "replay recreated recovery state"
+        assert authorization.read_text(encoding="utf-8") == "newer rollback lease\n"
+        assert not log.exists(), "completed fail-closed finalizer replay stopped restored services"
+        assert completion.read_text(encoding="utf-8") == terminal_failure
+
+        replay_lock_timeout_root = Path(temporary) / "replay-lock-timeout"
+        replay_lock_timeout_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            replay_lock_timeout_root,
+            receipt_present=False,
+            terminal_content=terminal_failure,
+            authorization_content="newer phase holding mutex\n",
+            flock_failure=True,
+        )
+        assert not (lock / "write-gate").exists()
+        assert not (lock / "recovery-required").exists()
+        assert authorization.read_text(encoding="utf-8") == "newer phase holding mutex\n"
+        assert not log.exists(), "terminal replay reached systemd after a lock timeout"
+        assert completion.read_text(encoding="utf-8") == terminal_failure
+
+        terminal_during_lock_root = Path(temporary) / "terminal-during-failed-lock"
+        terminal_during_lock_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            terminal_during_lock_root,
+            receipt_present=False,
+            terminal_during_flock=True,
+            flock_failure=True,
+            authorization_content="newer phase after terminal publication\n",
+        )
+        assert not (lock / "write-gate").exists()
+        assert not (lock / "recovery-required").exists()
+        assert authorization.read_text(encoding="utf-8") == "newer phase after terminal publication\n"
+        assert not log.exists(), "post-lock terminal recheck reached systemd"
+        assert completion.read_text(encoding="utf-8") == terminal_success
+
+        malformed_terminal_root = Path(temporary) / "malformed-terminal"
+        malformed_terminal_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            malformed_terminal_root,
+            receipt_present=False,
+            terminal_content=(
+                f"token={'a' * 32}\nphase=test-phase\noutcome=phase-success\n"
+                "unexpected=true\n"
+            ),
+        )
+        assert (lock / "write-gate").is_file()
+        assert (lock / "recovery-required").is_file()
+        assert not authorization.exists()
+        assert "stop --no-block parkourforge-web.service" in log.read_text(encoding="utf-8")
+        assert completion.read_text(encoding="utf-8") == terminal_failure
+
+        wrong_mode_terminal_root = Path(temporary) / "wrong-mode-terminal"
+        wrong_mode_terminal_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            wrong_mode_terminal_root,
+            receipt_present=False,
+            terminal_content=terminal_success,
+            terminal_mode=0o644,
+        )
+        assert (lock / "write-gate").is_file()
+        assert (lock / "recovery-required").is_file()
+        assert not authorization.exists()
+        assert "stop --no-block parkourforge-web.service" in log.read_text(encoding="utf-8")
+        assert completion.read_text(encoding="utf-8") == terminal_failure
 
         monotonic_root = Path(temporary) / "monotonic-recovery"
         monotonic_root.mkdir()
@@ -150,7 +261,10 @@ def main() -> int:
         assert not authorization.exists()
         assert not completion.exists(), "an unproven stop wrote a completion receipt"
 
-    print("deploy finalizer self-test passed (phase/finalizer receipts and fail-closed stop)")
+    print(
+        "deploy finalizer self-test passed "
+        "(phase/finalizer receipts, replay idempotence, and fail-closed stop)"
+    )
     return 0
 
 
