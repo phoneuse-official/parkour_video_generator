@@ -39,19 +39,21 @@ class RemixPreflightTests(unittest.TestCase):
     def test_preflight_blocks_queue_when_root_provider_env_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            bg = root / "background.mp4"
             script = root / "run_proven_pipeline.py"
             downloader = root / "download_instagram_reel.py"
-            bg.write_bytes(b"fake")
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             missing_env = root / ".env.local"
 
             with (
                 mock.patch.object(worker_main, "ENV_FILE", missing_env, create=True),
-                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(
+                    worker_main,
+                    "background_source_summary",
+                    return_value={"ok": True, "message": "Local test background is available."},
+                ),
                 mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
@@ -65,11 +67,9 @@ class RemixPreflightTests(unittest.TestCase):
     def test_preflight_allows_queue_when_required_local_dependencies_are_ready(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            bg = root / "background.mp4"
             script = root / "run_proven_pipeline.py"
             downloader = root / "download_instagram_reel.py"
             env_file = root / ".env.local"
-            bg.write_bytes(b"fake")
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             env_file.write_text(
@@ -79,9 +79,13 @@ class RemixPreflightTests(unittest.TestCase):
 
             with (
                 mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
-                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(
+                    worker_main,
+                    "background_source_summary",
+                    return_value={"ok": True, "message": "Local test background is available."},
+                ),
                 mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
@@ -94,11 +98,9 @@ class RemixPreflightTests(unittest.TestCase):
     def test_preflight_blocks_two_right_side_peter_variants(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            bg = root / "background.mp4"
             script = root / "run_proven_pipeline.py"
             downloader = root / "download_instagram_reel.py"
             env_file = root / ".env.local"
-            bg.write_bytes(b"fake")
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             env_file.write_text(
@@ -110,9 +112,13 @@ class RemixPreflightTests(unittest.TestCase):
 
             with (
                 mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
-                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(
+                    worker_main,
+                    "background_source_summary",
+                    return_value={"ok": True, "message": "Local test background is available."},
+                ),
                 mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
@@ -125,11 +131,9 @@ class RemixPreflightTests(unittest.TestCase):
     def test_preflight_requires_product_brief_for_soft_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            bg = root / "background.mp4"
             script = root / "run_proven_pipeline.py"
             downloader = root / "download_instagram_reel.py"
             env_file = root / ".env.local"
-            bg.write_bytes(b"fake")
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             env_file.write_text(
@@ -144,9 +148,13 @@ class RemixPreflightTests(unittest.TestCase):
 
             with (
                 mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
-                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(
+                    worker_main,
+                    "background_source_summary",
+                    return_value={"ok": True, "message": "Local test background is available."},
+                ),
                 mock.patch.object(worker_main, "_local_asr_available", return_value=True),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
                 mock.patch.dict(os.environ, {"HEYTOKEN_API_BASE": "", "HEYTOKEN_API_KEY": ""}, clear=False),
@@ -159,11 +167,9 @@ class RemixPreflightTests(unittest.TestCase):
     def test_preflight_blocks_queue_when_local_asr_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            bg = root / "background.mp4"
             script = root / "run_proven_pipeline.py"
             downloader = root / "download_instagram_reel.py"
             env_file = root / ".env.local"
-            bg.write_bytes(b"fake")
             script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             downloader.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
             env_file.write_text(
@@ -173,9 +179,13 @@ class RemixPreflightTests(unittest.TestCase):
 
             with (
                 mock.patch.object(worker_main, "ENV_FILE", env_file, create=True),
-                mock.patch.object(worker_main, "MINECRAFT_BACKGROUNDS", [bg], create=True),
                 mock.patch.object(worker_main, "RUN_PROVEN_PIPELINE", script, create=True),
                 mock.patch.object(worker_main, "DOWNLOAD_INSTAGRAM_REEL", downloader, create=True),
+                mock.patch.object(
+                    worker_main,
+                    "background_source_summary",
+                    return_value={"ok": True, "message": "Local test background is available."},
+                ),
                 mock.patch.object(worker_main, "_local_asr_available", return_value=False),
                 mock.patch.object(worker_main.shutil, "which", return_value="/usr/bin/tool"),
             ):
