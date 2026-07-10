@@ -22,6 +22,42 @@ type ReconcileSummary = {
   artifacts: RenderArtifact[];
 };
 
+export type HistoricalRenderClassification = {
+  pipeline: ArtifactPipeline;
+  companyId?: string;
+  groupId: string;
+};
+
+export function classifyHistoricalRender(
+  filePath: string,
+  exclusiveCompanyHint?: string,
+): HistoricalRenderClassification {
+  const file = path.basename(filePath).toLowerCase();
+  const productionMatch = /^([a-z0-9][a-z0-9_-]*)-auto-/.exec(file);
+  if (productionMatch) {
+    const companyId = productionMatch[1];
+    return { pipeline: "production", companyId, groupId: `production:${companyId}` };
+  }
+  const exclusiveMatch = /^(dapital|cluely)-/.exec(file);
+  if (exclusiveMatch) {
+    const companyId = exclusiveMatch[1];
+    return { pipeline: "exclusive", companyId, groupId: `exclusive:${companyId}` };
+  }
+  if (exclusiveCompanyHint) {
+    return {
+      pipeline: "exclusive",
+      companyId: exclusiveCompanyHint,
+      groupId: `exclusive:${exclusiveCompanyHint}`,
+    };
+  }
+  const companyId = file.split("-")[0] || undefined;
+  return {
+    pipeline: "production",
+    companyId,
+    groupId: `production:${companyId ?? "historical"}`,
+  };
+}
+
 function stableId(pipeline: ArtifactPipeline, filePath: string): string {
   return `${pipeline}:${createHash("sha1").update(path.resolve(filePath)).digest("hex").slice(0, 24)}`;
 }
@@ -34,6 +70,10 @@ function isFinalMp4(name: string): boolean {
     !lower.includes("-muted.mp4") &&
     !lower.includes("-motion.mp4") &&
     !lower.includes(".aivideo");
+}
+
+export function isHistoricalRenderCandidate(filePath: string): boolean {
+  return !path.resolve(filePath).split(path.sep).includes("_smoke") && isFinalMp4(path.basename(filePath));
 }
 
 async function listFinalMp4s(root: string): Promise<string[]> {
@@ -106,26 +146,32 @@ async function indexFile(params: {
 }
 
 export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
-  const locations = [
-    process.env.DAPITAL_RENDER_DIR?.trim()
-      ? { root: process.env.DAPITAL_RENDER_DIR.trim(), pipeline: "exclusive" as const, companyId: "dapital", groupId: "exclusive:dapital" }
-      : null,
-    process.env.CLUELY_RENDER_DIR?.trim()
-      ? { root: process.env.CLUELY_RENDER_DIR.trim(), pipeline: "exclusive" as const, companyId: "cluely", groupId: "exclusive:cluely" }
-      : null,
-    { root: GENERATED_RENDERS_DIR, pipeline: "production" as const, companyId: undefined, groupId: "production:historical" },
-  ].filter((location): location is NonNullable<typeof location> => location !== null);
+  const roots = new Map<string, Set<string>>();
+  const addRoot = (value: string | undefined, exclusiveCompanyHint?: string) => {
+    if (!value?.trim()) return;
+    const root = path.resolve(value.trim());
+    const hints = roots.get(root) ?? new Set<string>();
+    if (exclusiveCompanyHint) hints.add(exclusiveCompanyHint);
+    roots.set(root, hints);
+  };
+  addRoot(process.env.DAPITAL_RENDER_DIR, "dapital");
+  addRoot(process.env.CLUELY_RENDER_DIR, "cluely");
+  addRoot(GENERATED_RENDERS_DIR);
+
   const artifacts: RenderArtifact[] = [];
   const errors: string[] = [];
+  const seenPaths = new Set<string>();
   let scanned = 0;
-  for (const location of locations) {
-    for (const filePath of await listFinalMp4s(location.root)) {
+  for (const [root, hints] of roots) {
+    const exclusiveCompanyHint = hints.size === 1 ? [...hints][0] : undefined;
+    for (const rawFilePath of await listFinalMp4s(root)) {
+      const filePath = path.resolve(rawFilePath);
+      if (seenPaths.has(filePath) || !isHistoricalRenderCandidate(filePath)) continue;
+      seenPaths.add(filePath);
       scanned += 1;
-      const file = path.basename(filePath).toLowerCase();
-      if (location.pipeline === "production" && /^(dapital|cluely)-xlsx-/.test(file)) continue;
-      const companyId = location.companyId ?? (file.split("-")[0] || undefined);
+      const classification = classifyHistoricalRender(filePath, exclusiveCompanyHint);
       try {
-        artifacts.push(await indexFile({ ...location, companyId, filePath }));
+        artifacts.push(await indexFile({ ...classification, filePath }));
       } catch (error) {
         errors.push(`${filePath}: ${error instanceof Error ? error.message : String(error)}`);
       }
