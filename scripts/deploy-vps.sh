@@ -41,17 +41,22 @@ fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BACKUP="/opt/parkourforge-backups/pre-$SHA-$STAMP.tar.gz"
-ssh -i "$SSH_KEY" "$HOST" "mkdir -p /opt/parkourforge-backups && tar -C '$REMOTE_ROOT' -czf '$BACKUP' --exclude=.env.local --exclude=node_modules --exclude=apps/web/.next --exclude=generated --exclude='*/.runtime' --exclude=output ."
+ssh -i "$SSH_KEY" "$HOST" "mkdir -p /opt/parkourforge-backups && tar -C '$REMOTE_ROOT' -czf '$BACKUP' --exclude=.git --exclude=.env.local --exclude=.local --exclude=node_modules --exclude=.venv --exclude=generated --exclude='*/.runtime' --exclude=services/projectX/runtime --exclude=output --exclude=tmp ."
+
+rollback() {
+  local restore_dir="/opt/parkourforge-backups/restore-$SHA-$STAMP"
+  echo "Release failed; restoring source and build backup $BACKUP" >&2
+  ssh -i "$SSH_KEY" "$HOST" "rm -rf '$restore_dir' && mkdir -p '$restore_dir' && tar -C '$restore_dir' -xzf '$BACKUP' && rsync -a --delete --safe-links --exclude=.env.local --exclude=.local --exclude=node_modules --exclude=.venv --exclude=generated --exclude='*/.runtime' --exclude=services/projectX/runtime --exclude=output --exclude=tmp '$restore_dir/' '$REMOTE_ROOT/' && rm -rf '$restore_dir' && if [ -f '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.service' ]; then install -m 0644 '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.service' /etc/systemd/system/parkourforge-render-scheduler.service; fi && if [ -f '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.timer' ]; then install -m 0644 '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.timer' /etc/systemd/system/parkourforge-render-scheduler.timer; fi && systemctl daemon-reload" || true
+  for unit in parkourforge-web parkourforge-production-worker parkourforge-video-worker \
+              parkourforge-projectx parkourforge-render-scheduler.timer; do
+    ssh -i "$SSH_KEY" "$HOST" "systemctl restart '$unit'" || true
+  done
+}
+trap rollback ERR
 
 PARKOURFORGE_VPS_SSH_KEY="$SSH_KEY" \
 PARKOURFORGE_VPS_DEST="$HOST:$REMOTE_ROOT/" \
   "$ROOT/scripts/sync-vps.sh"
-
-rollback() {
-  echo "Release failed; restoring source backup $BACKUP" >&2
-  ssh -i "$SSH_KEY" "$HOST" "tar -C '$REMOTE_ROOT' -xzf '$BACKUP' && systemctl restart parkourforge-web && systemctl restart parkourforge-production-worker" || true
-}
-trap rollback ERR
 
 ssh -i "$SSH_KEY" "$HOST" "cd '$REMOTE_ROOT' && pnpm install --frozen-lockfile && pnpm --filter @parkourforge/web build"
 ssh -i "$SSH_KEY" "$HOST" "install -m 0644 '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.service' /etc/systemd/system/parkourforge-render-scheduler.service && install -m 0644 '$REMOTE_ROOT/deploy/systemd/parkourforge-render-scheduler.timer' /etc/systemd/system/parkourforge-render-scheduler.timer && systemctl daemon-reload && systemctl enable parkourforge-render-scheduler.timer"
@@ -59,11 +64,15 @@ BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ssh -i "$SSH_KEY" "$HOST" "printf '%s\n' '{\"sha\":\"$SHA\",\"builtAt\":\"$BUILT_AT\",\"syncedAt\":\"$BUILT_AT\"}' > '$REMOTE_ROOT/.release-manifest.json'"
 
 # Restart individually. A missing optional unit must never cancel the real restarts.
-ssh -i "$SSH_KEY" "$HOST" "systemctl restart parkourforge-web"
-ssh -i "$SSH_KEY" "$HOST" "systemctl restart parkourforge-production-worker"
-ssh -i "$SSH_KEY" "$HOST" "systemctl restart parkourforge-video-worker"
-ssh -i "$SSH_KEY" "$HOST" "systemctl restart parkourforge-projectx"
-ssh -i "$SSH_KEY" "$HOST" "systemctl restart parkourforge-render-scheduler.timer"
+restart_and_verify() {
+  local unit="$1"
+  ssh -i "$SSH_KEY" "$HOST" "systemctl restart '$unit'; for attempt in \$(seq 1 20); do if systemctl is-active --quiet '$unit'; then sleep 2; systemctl is-active --quiet '$unit' && exit 0; fi; sleep 1; done; systemctl status '$unit' --no-pager -l; exit 1"
+}
+restart_and_verify parkourforge-web
+restart_and_verify parkourforge-production-worker
+restart_and_verify parkourforge-video-worker
+restart_and_verify parkourforge-projectx
+restart_and_verify parkourforge-render-scheduler.timer
 ssh -i "$SSH_KEY" "$HOST" "bash '$REMOTE_ROOT/scripts/vps-smoke.sh'"
 
 trap - ERR

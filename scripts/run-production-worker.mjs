@@ -22,7 +22,8 @@ const child = spawn(
   sqliteNode,
   [
     "--conditions=react-server",
-    path.join(webDir, "node_modules", "tsx", "dist", "cli.mjs"),
+    "--import",
+    "tsx",
     "scripts/production-worker.ts",
     ...process.argv.slice(2),
   ],

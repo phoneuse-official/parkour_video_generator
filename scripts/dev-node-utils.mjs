@@ -54,11 +54,10 @@ export function parseWorkerCount(value, fallback = 3) {
 }
 
 export function buildProductionWorkerConfigs({ count, nodePath, webBaseUrl, webDir }) {
-  const tsxCli = path.join(webDir, "node_modules", "tsx", "dist", "cli.mjs");
   return Array.from({ length: count }, (_, index) => ({
     name: `prod-${index + 1}`,
     command: nodePath,
-    args: ["--conditions=react-server", tsxCli, "scripts/production-worker.ts"],
+    args: ["--conditions=react-server", "--import", "tsx", "scripts/production-worker.ts"],
     cwd: webDir,
     startDelayMs: index * 1500,
     env: {

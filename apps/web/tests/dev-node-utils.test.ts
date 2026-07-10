@@ -31,6 +31,12 @@ describe("dev node utilities", () => {
     assert.equal(configs[0].name, "prod-1");
     assert.equal(configs[0].command, "/usr/local/bin/node");
     assert.equal(configs[0].cwd, "/repo/apps/web");
+    assert.deepEqual(configs[0].args, [
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      "scripts/production-worker.ts",
+    ]);
     assert.equal(configs[0].env.PRODUCTION_WORKER_BASE_URL, "http://127.0.0.1:3000");
     assert.equal(configs[0].startDelayMs, 0);
     assert.equal(configs[1].name, "prod-2");
