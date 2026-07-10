@@ -401,8 +401,17 @@ if [ -n "$PUB" ]; then
   # same TLS vhost, Nginx locations, app auth, and worker proxy policy that will
   # become public at commit.
   c=$(code "$PUB/api/clients/dapital/renders")
-  [ "$c" = "403" ] && ok "renders API without token -> 403 (auth gate armed)" \
-                   || bad "renders API without token -> $c (expected 403)"
+  if [ "$(env_val OPERATOR_AUTH_DISABLED)" = 1 ]; then
+    [ "$c" = "200" ] && ok "renders API without login -> 200 (explicit open access)" \
+                     || bad "renders API without login -> $c (expected 200)"
+  else
+    [ "$c" = "403" ] && ok "renders API without token -> 403 (auth gate armed)" \
+                     || bad "renders API without token -> $c (expected 403)"
+  fi
+  direct_worker_c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+    http://127.0.0.1:8789/api/jobs)
+  [ "$direct_worker_c" = "403" ] && ok "direct Worker jobs without token -> 403" \
+                                  || bad "direct Worker jobs without token -> $direct_worker_c (expected 403)"
   if [ -n "$TOK" ]; then
     c=$(code -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/worker/health")
     body=$(curl_route --max-time 15 -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/clients/dapital/renders")
@@ -417,6 +426,32 @@ if [ -n "$PUB" ]; then
   c=$(code "$PUB/api/worker/jobs/smoke-nonexistent/download")
   [ "$c" = "403" ] && ok "unsigned worker download -> 403" \
                    || bad "unsigned worker download -> $c (expected 403)"
+  c=$(code --path-as-is "$PUB/api/worker/jobs/smoke-nonexistent/%64ownload")
+  [ "$c" = "403" ] && ok "encoded unsigned worker download -> 403" \
+                   || bad "encoded unsigned worker download -> $c (expected 403)"
+  c=$(code --path-as-is "$PUB/api/worker/jobs/smoke-nonexistent/%2564ownload")
+  [ "$c" = "403" ] && ok "double-encoded unsigned worker download -> 403" \
+                   || bad "double-encoded unsigned worker download -> $c (expected 403)"
+  c=$(code --path-as-is "$PUB/api/worker/jobs/%64ownload-bundle?jobIds=smoke-nonexistent")
+  [ "$c" = "403" ] && ok "encoded unsigned worker download bundle -> 403" \
+                   || bad "encoded unsigned worker download bundle -> $c (expected 403)"
+  c=$(code --path-as-is "$PUB/api/worker/jobs/%2564ownload-bundle?jobIds=smoke-nonexistent")
+  [ "$c" = "403" ] && ok "double-encoded unsigned worker download bundle -> 403" \
+                   || bad "double-encoded unsigned worker download bundle -> $c (expected 403)"
+  c=$(code --path-as-is "$PUB/api/worker/jobs/smoke-nonexistent/%ZZdownload")
+  case "$c" in
+    400|403) ok "malformed encoded worker path fails closed -> $c" ;;
+    *) bad "malformed encoded worker path -> $c (expected 400/403)" ;;
+  esac
+  c=$(code --path-as-is "$PUB/api/worker/jobs/smoke-nonexistent/artifacts/plan.json")
+  [ "$c" = "403" ] && ok "unsigned worker work artifact -> 403" \
+                   || bad "unsigned worker work artifact -> $c (expected 403)"
+  if [ -n "$TOK" ]; then
+    c=$(code -H "X-ParkourForge-Worker-Proxy-Token: $TOK" \
+      "$PUB/api/worker/jobs/smoke-nonexistent/artifacts/plan.json")
+    [ "$c" = "404" ] && ok "worker artifact with internal token reaches Worker -> 404" \
+                     || bad "worker artifact with internal token -> $c (expected Worker 404)"
+  fi
   # Direct worker editor/static surfaces stay closed; the UI uses same-origin
   # authenticated rewrites instead.
   c=$(code "$PUB/fix?job=smoke")

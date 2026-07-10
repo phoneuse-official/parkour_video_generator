@@ -7,6 +7,7 @@ import {
   WORKER_PROXY_TOKEN_HEADER,
   internalWorkerProxyHeaders,
   isLoopbackHostname,
+  isUnsignedWorkerDownloadPath,
   requireWorkerProxyAuthForLocalFallback,
   workerProxyAccessDecision,
 } from "../lib/workerProxyAccess";
@@ -29,6 +30,36 @@ function setEnv(name: string, value: string) {
 }
 
 describe("worker proxy access control", () => {
+  it("fails closed for encoded Worker download and artifact routes without matching signed Library routes", () => {
+    for (const pathname of [
+      "/api/worker/jobs/job-1/download",
+      "/api/worker/jobs/download-bundle",
+      "/api/worker/jobs/job-1/artifacts/plan.json",
+      "/api/worker/jobs/job-1/artifacts/nested/frame.png",
+      "/api/worker/jobs/job-1/%64ownload",
+      "/api/worker/jobs/job-1/%2564ownload",
+      "/api/worker/jobs/%64ownload-bundle",
+      "/api/worker/jobs/%2564ownload-bundle",
+      "/api/worker/jobs/%6aob-1/%61rtifacts/log.txt",
+      "/api/worker/%6aobs/job-1/%64ownload",
+      "/api/worker/jobs/job-1/%ZZdownload",
+      "/api/worker/jobs/job-1/%E2%82download",
+    ]) {
+      assert.equal(isUnsignedWorkerDownloadPath(pathname), true, pathname);
+    }
+    for (const pathname of [
+      "/api/worker/jobs/job-1",
+      "/api/worker/jobs/job-1/artifacts",
+      "/api/worker/jobs/job-1/fix-status",
+      "/api/worker/jobs/job-1/download/extra",
+      "/api/worker/jobs/job-1/download-status",
+      "/api/library/file/remix/job-1",
+      "/api/library/file/artifact/production%3Aone",
+    ]) {
+      assert.equal(isUnsignedWorkerDownloadPath(pathname), false, pathname);
+    }
+  });
+
   it("allows local read requests without the write header", () => {
     const decision = workerProxyAccessDecision({
       method: "GET",

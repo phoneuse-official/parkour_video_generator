@@ -59,6 +59,51 @@ else
   failed=1
 fi
 
+# A completed finalizer is terminal for this token-bound phase. The deploy
+# controller normally avoids starting completed finalizers, but this guard also
+# makes the unit itself replay-safe if systemd or cleanup races that check. In
+# particular, a historical fail-closed finalizer must not recreate recovery
+# gates after a successful rollback has cleared them.
+terminal_outcome=
+if [ "$failed" -eq 0 ]; then
+  terminal_outcome=$(python3 - "$finalizer_receipt" "$token" "$phase" <<'PY'
+import os
+import stat
+import sys
+
+path, token, phase = sys.argv[1:]
+try:
+    metadata = os.lstat(path)
+except OSError:
+    raise SystemExit(1)
+if not stat.S_ISREG(metadata.st_mode):
+    raise SystemExit(1)
+if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o600:
+    raise SystemExit(1)
+if metadata.st_size > 512:
+    raise SystemExit(1)
+try:
+    content = open(path, "rb").read()
+except OSError:
+    raise SystemExit(1)
+for outcome in ("phase-success", "fail-closed"):
+    expected = f"token={token}\nphase={phase}\noutcome={outcome}\n".encode()
+    if content == expected:
+        print(outcome, end="")
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+  ) || terminal_outcome=
+fi
+case "$terminal_outcome" in
+  phase-success|fail-closed)
+    # The original finalizer removed its own authorization before publishing
+    # this terminal receipt. Any lease visible during a replay can belong to a
+    # newer phase, so a completed finalizer must be strictly side-effect free.
+    exit 0
+    ;;
+esac
+
 expected=$(printf 'token=%s\nphase=%s\n' "$token" "$phase")
 if [ "$failed" -eq 0 ] \
   && [ -f "$receipt" ] && [ ! -L "$receipt" ] \

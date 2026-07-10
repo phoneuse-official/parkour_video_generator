@@ -4,6 +4,7 @@ import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 
 import { OPERATOR_EMAIL_HEADER } from "../lib/operatorAuth";
+import { signedDownloadQuery } from "../lib/signedDownload";
 import { WORKER_PROXY_TOKEN_HEADER } from "../lib/workerProxyAccess";
 import { config, proxy } from "../proxy";
 
@@ -15,6 +16,7 @@ const ORIGINAL = {
   OPERATOR_PASSWORD: process.env.OPERATOR_PASSWORD,
   OPERATOR_PASSWORD_HASH: process.env.OPERATOR_PASSWORD_HASH,
   OPERATOR_AUTH_DISABLED: process.env.OPERATOR_AUTH_DISABLED,
+  ARTIFACT_DOWNLOAD_SECRET: process.env.ARTIFACT_DOWNLOAD_SECRET,
   PRODUCTION_WORKER_BASE_URL: process.env.PRODUCTION_WORKER_BASE_URL,
   WORKER_PROXY_TOKEN: process.env.WORKER_PROXY_TOKEN,
 };
@@ -133,9 +135,20 @@ describe("Next proxy security boundary", () => {
       sameOriginWrite.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
       "internal-secret",
     );
+
+    const unsignedDownload = await proxy(new NextRequest(
+      "https://parkourforge.example/api/worker/jobs/job-1/download",
+    ), event);
+    assert.equal(unsignedDownload.status, 403);
+
+    const trustedDownload = await proxy(new NextRequest(
+      "https://parkourforge.example/api/worker/jobs/job-1/download",
+      { headers: { [WORKER_PROXY_TOKEN_HEADER]: "internal-secret" } },
+    ), event);
+    assert.equal(trustedDownload.status, 200);
   });
 
-  it("requires authentication for old unsigned worker download URLs", async () => {
+  it("blocks old unsigned worker download URLs before operator authentication", async () => {
     setEnv("NODE_ENV", "production");
     process.env.WORKER_PROXY_TOKEN = "internal-secret";
     process.env.OPERATOR_AUTH_SECRET = "s".repeat(48);
@@ -144,7 +157,40 @@ describe("Next proxy security boundary", () => {
     const response = await proxy(new NextRequest(
       "https://parkourforge.example/api/worker/jobs/job-1/download",
     ), event);
-    assert.equal(response.status, 401);
+    assert.equal(response.status, 403);
+  });
+
+  it("normalizes encoded Worker file paths while preserving trusted internal and signed Library access", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.OPERATOR_AUTH_DISABLED = "1";
+    process.env.WORKER_PROXY_TOKEN = "internal-secret";
+    process.env.ARTIFACT_DOWNLOAD_SECRET = "download-secret-that-is-long-enough-for-hmac";
+
+    for (const pathname of [
+      "/api/worker/jobs/job-1/%64ownload",
+      "/api/worker/jobs/job-1/%2564ownload",
+      "/api/worker/jobs/%64ownload-bundle?jobIds=job-1",
+      "/api/worker/jobs/%2564ownload-bundle?jobIds=job-1",
+      "/api/worker/jobs/job-1/%ZZdownload",
+      "/api/worker/jobs/job-1/artifacts/plan.json",
+      "/api/worker/jobs/job-1/%61rtifacts/nested%2Fframe.png",
+    ]) {
+      const response = await proxy(new NextRequest(`https://parkourforge.example${pathname}`), event);
+      assert.equal(response.status, 403, pathname);
+    }
+
+    const trustedArtifact = await proxy(new NextRequest(
+      "https://parkourforge.example/api/worker/jobs/job-1/artifacts/plan.json",
+      { headers: { [WORKER_PROXY_TOKEN_HEADER]: "internal-secret" } },
+    ), event);
+    assert.equal(trustedArtifact.status, 200);
+
+    const signedPath = "/api/library/file/artifact/production%3Aone";
+    const signedQuery = await signedDownloadQuery(signedPath, 120);
+    const signedLibrary = await proxy(new NextRequest(
+      `https://parkourforge.example${signedPath}?expires=${signedQuery.expires}&sig=${signedQuery.sig}`,
+    ), event);
+    assert.equal(signedLibrary.status, 200);
   });
 
   it("adds browser security headers to public and protected responses", async () => {

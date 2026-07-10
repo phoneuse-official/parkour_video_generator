@@ -79,6 +79,61 @@ export function hasValidWorkerProxyToken(headers: HeaderLookup): boolean {
   return difference === 0;
 }
 
+const UNSIGNED_WORKER_ARTIFACT_PATH =
+  /^\/api\/worker\/jobs\/(?:download-bundle|[^/]+\/(?:download|artifacts\/.+))\/?$/;
+const WORKER_JOBS_NAMESPACE = /^\/api\/worker\/jobs(?:\/|$)/;
+const MAX_PATH_DECODE_ROUNDS = 8;
+
+function decodeWorkerPathOnce(pathname: string): { decoded: string; malformed: boolean } {
+  try {
+    return { decoded: decodeURIComponent(pathname), malformed: false };
+  } catch {
+    // decodeURIComponent is deliberately all-or-nothing. Decode any valid
+    // ASCII escapes as well so an invalid escape cannot hide an encoded jobs
+    // namespace from the fail-closed check below.
+    const decoded = pathname.replace(/%([0-9a-f]{2})/gi, (match, hex: string) => {
+      const codePoint = Number.parseInt(hex, 16);
+      return codePoint <= 0x7f ? String.fromCharCode(codePoint) : match;
+    });
+    return { decoded, malformed: true };
+  }
+}
+
+/** Browser-facing Worker downloads and work-directory artifacts must use the
+ * short-lived signed Library routes. Only an already authenticated internal
+ * service hop may call these legacy Worker endpoints directly. Check every
+ * plausible decoding layer because different HTTP tiers may normalize an
+ * encoded path a different number of times. Malformed or over-encoded paths
+ * inside the jobs namespace fail closed. */
+export function isUnsignedWorkerDownloadPath(pathname: string): boolean {
+  const candidates: string[] = [];
+  let current = pathname;
+  let malformed = false;
+  let decodeLimitReached = false;
+
+  for (let round = 0; round <= MAX_PATH_DECODE_ROUNDS; round += 1) {
+    if (!candidates.includes(current)) candidates.push(current);
+    if (!current.includes("%")) break;
+    if (round === MAX_PATH_DECODE_ROUNDS) {
+      decodeLimitReached = true;
+      break;
+    }
+    const result = decodeWorkerPathOnce(current);
+    malformed ||= result.malformed;
+    if (result.decoded === current) break;
+    current = result.decoded;
+  }
+
+  if (candidates.some((candidate) => UNSIGNED_WORKER_ARTIFACT_PATH.test(candidate))) {
+    return true;
+  }
+
+  return (
+    candidates.some((candidate) => WORKER_JOBS_NAMESPACE.test(candidate)) &&
+    (malformed || decodeLimitReached)
+  );
+}
+
 export function workerProxyAccessDecision(
   input: WorkerProxyAccessInput,
 ): WorkerProxyAccessDecision {
