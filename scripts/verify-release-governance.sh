@@ -70,6 +70,8 @@ assert python == "3.12.13"
 
 runtime_env = root / "deploy/systemd/parkourforge-runtime.env"
 assert runtime_env.is_file()
+ci = (root / ".github/workflows/ci.yml").read_text()
+assert "apt-get install --no-install-recommends --yes ffmpeg" in ci
 deploy = (root / "scripts/deploy-vps.sh").read_text()
 phase = (root / "scripts/vps-deploy-phase.sh").read_text()
 finalizer = (root / "scripts/vps-deploy-finalizer.sh").read_text()
