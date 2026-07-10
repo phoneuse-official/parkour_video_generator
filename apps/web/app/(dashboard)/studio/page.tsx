@@ -36,6 +36,7 @@ import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
 import { expandCreateIdeaToStudioScript } from "@/lib/studioIdeaFallback";
 import { useStudioBroll } from "@/components/studio/use-studio-broll";
 import { useStudioVariants } from "@/components/studio/use-studio-variants";
+import { useT } from "@/lib/i18n";
 
 const SAMPLE_SCRIPT = `Stewie: Free coding resources are useless if you still freeze on the live screen.
 Peter: Wait, so the website gets me ready but the interviewer still cooks me?
@@ -135,6 +136,7 @@ function createIdeaFallbackMessage(error: unknown): string {
 }
 
 export default function StudioPage() {
+  const t = useT();
   const [selectedCompanyId, setSelectedCompanyId] =
     useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [scriptMode, setScriptMode] = useState<ScriptMode>("soft_ad_short");
@@ -617,9 +619,9 @@ export default function StudioPage() {
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold">Create Studio</h1>
+              <h1 className="text-xl font-semibold">{t("Create Studio")}</h1>
               <p className="mt-1 text-xs text-muted-foreground">
-                Build a clean cut and a directed B-roll cut, then render the best MP4.
+                {t("Build a clean cut and a directed B-roll cut, then render the best MP4.")}
               </p>
             </div>
           </div>
@@ -628,15 +630,15 @@ export default function StudioPage() {
             className="inline-flex h-9 w-fit items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to Create
+            {t("Back to Create")}
           </Link>
         </header>
 
         <nav className="grid gap-2 rounded-lg border border-border bg-card p-2 md:grid-cols-3">
           {([
-            { id: "source", label: "1. 素材提供", detail: "URL, script, or idea" },
-            { id: "script", label: "2. 脚本 & B-roll", detail: `${confirmedSlotCount}/${visualSlots.length} B-roll confirmed` },
-            { id: "final", label: "3. 成片", detail: `${readyCount}/2 previews ready` },
+            { id: "source", label: "1. Source", detail: "URL, script, or idea" },
+            { id: "script", label: "2. Script and B-roll", detail: t("{confirmed}/{total} B-roll confirmed", { confirmed: confirmedSlotCount, total: visualSlots.length }) },
+            { id: "final", label: "3. Final videos", detail: t("{ready}/2 previews ready", { ready: readyCount }) },
           ] as const).map((step) => (
             <button
               key={step.id}
@@ -648,9 +650,9 @@ export default function StudioPage() {
                   : "border-transparent bg-background hover:border-border hover:bg-muted"
               }`}
             >
-              <div className="text-sm font-semibold">{step.label}</div>
+              <div className="text-sm font-semibold">{t(step.label)}</div>
               <div className={`mt-1 text-xs ${studioStep === step.id ? "text-blue-100" : "text-muted-foreground"}`}>
-                {step.detail}
+                {t(step.detail)}
               </div>
             </button>
           ))}
@@ -713,9 +715,9 @@ export default function StudioPage() {
         <section className="grid gap-4">
           {variantCards.length === 0 && (
             <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
-              <h2 className="text-lg font-semibold">No final cuts yet</h2>
+              <h2 className="text-lg font-semibold">{t("No final cuts yet")}</h2>
               <p className="mt-2 text-sm text-muted-foreground">
-                Build quality previews from the script page to create the clean and directed B-roll cuts.
+                {t("Build quality previews from the script page to create the clean and directed B-roll cuts.")}
               </p>
               <button
                 type="button"
@@ -723,7 +725,7 @@ export default function StudioPage() {
                 className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
               >
                 <ArrowLeft className="h-4 w-4" />
-                Back to script
+                {t("Back to script")}
               </button>
             </div>
           )}

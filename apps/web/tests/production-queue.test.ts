@@ -257,6 +257,7 @@ describe("Daily100 production queue", () => {
       script: 0,
       prepare: 0,
       render: 0,
+      repair: 0,
       upload: 0,
     });
   });

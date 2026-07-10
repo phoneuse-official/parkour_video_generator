@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CheckCircle2, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, WandSparkles, X } from "lucide-react";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
+import { useLanguage, useT } from "@/lib/i18n";
 import { CandidatePreview } from "./candidate-preview";
 import { autoAttachDecision, bestReadyCandidate } from "./studio-broll-selection";
 import { isRenderableBrollCandidate, selectedRenderableCandidate } from "./studio-utils";
@@ -62,10 +63,12 @@ export function BrollWorkbench({
   onSelectCandidate,
   onSelectSlot,
 }: BrollWorkbenchProps) {
+  const t = useT();
+  const { lang } = useLanguage();
   const [previewFit, setPreviewFit] = useState<"contain" | "cover">("contain");
   const [inspectedCandidateId, setInspectedCandidateId] = useState<string | null>(null);
   const candidateSearchDisabledReason =
-    brollStatus.kind === "loading" ? "Wait for B-roll planning or candidate search to finish." : null;
+    brollStatus.kind === "loading" ? t("Wait for B-roll planning or candidate search to finish.") : null;
   const displayStatus =
     brollStatus.kind === "error" &&
     visualSlots.length > 0 &&
@@ -90,14 +93,14 @@ export function BrollWorkbench({
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold">Visual Slots</h2>
+            <h2 className="text-xl font-semibold">{t("Visual Slots")}</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Choose proof, meme, or generated candidates before building the B-roll cut.
+              {t("Choose proof, meme, or generated candidates before building the B-roll cut.")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
-              {confirmedSlotCount}/{visualSlots.length} confirmed
+              {t("{confirmed}/{total} confirmed", { confirmed: confirmedSlotCount, total: visualSlots.length })}
             </div>
             <button
               type="button"
@@ -107,7 +110,7 @@ export function BrollWorkbench({
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <WandSparkles className="h-3.5 w-3.5" />
-              Auto attach best
+              {t("Auto attach best")}
             </button>
             <button
               type="button"
@@ -117,23 +120,25 @@ export function BrollWorkbench({
               className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:border-border disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Build quality previews
+              {t("Build quality previews")}
             </button>
           </div>
         </div>
         {displayStatus.kind !== "idle" && (
           <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(displayStatus.kind)}`}>
-            {displayStatus.message}
+            {lang === "zh"
+              ? t(displayStatus.kind === "error" ? "B-roll needs attention." : displayStatus.kind === "loading" ? "B-roll is processing." : "B-roll is ready.")
+              : displayStatus.message}
           </p>
         )}
         {attachedSlots.length > 0 && (
           <div className="mb-4 rounded-lg border border-border bg-background p-3">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold">Attached B-roll</h3>
+                <h3 className="text-sm font-semibold">{t("Attached B-roll")}</h3>
               </div>
               <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
-                {attachedSlots.length} attached
+                {t("{count} attached", { count: attachedSlots.length })}
               </span>
             </div>
             <div className="grid gap-3 lg:grid-cols-2">
@@ -159,7 +164,7 @@ export function BrollWorkbench({
                     <div className="mt-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                          Line {slot.lineNumber} · {slot.timingHint}
+                          {t("Line {line}", { line: slot.lineNumber })} · {slot.timingHint}
                         </div>
                         {slot.scriptMode && (
                           <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
@@ -167,11 +172,11 @@ export function BrollWorkbench({
                           </span>
                         )}
                         <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
-                          Auto {Math.round(decision.score)} · {decision.reason}
+                          {t("Auto {score}", { score: Math.round(decision.score) })} · {lang === "zh" ? t("automatic match") : decision.reason}
                         </span>
                         {decision.semanticHits > 0 && (
                           <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-300">
-                            {decision.semanticHits} line match{decision.semanticHits === 1 ? "" : "es"}
+                            {t("{count} line matches", { count: decision.semanticHits })}
                           </span>
                         )}
                       </div>
@@ -212,18 +217,18 @@ export function BrollWorkbench({
                     />
                   ) : (
                     <div className="flex h-44 w-full shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground sm:h-48 sm:w-64">
-                      no pick
+                      {t("no pick")}
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                          Line {slot.lineNumber} · {slot.timingHint}
+                          {t("Line {line}", { line: slot.lineNumber })} · {slot.timingHint}
                         </div>
                         {slot.scriptMode && (
                           <div className="mt-1 text-[11px] font-medium text-muted-foreground">
-                            Mode: {slot.scriptMode}
+                            {t("Mode:")} {slot.scriptMode}
                           </div>
                         )}
                         <p className="mt-1 text-sm font-semibold text-foreground">{slot.scriptText}</p>
@@ -233,7 +238,7 @@ export function BrollWorkbench({
                           ? "bg-green-500/10 text-green-300"
                           : "bg-muted text-muted-foreground"
                       }`}>
-                        {renderableSelected ? "attached" : "needs pick"}
+                        {t(renderableSelected ? "attached" : "needs pick")}
                       </span>
                     </div>
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">{slot.intent}</p>
@@ -243,8 +248,10 @@ export function BrollWorkbench({
                           {selected.title}
                         </div>
                         <div className="mt-1 text-[11px] text-muted-foreground">
-                          Score {Math.round(selected.relevanceScore)}
-                          {selected.memeScore ? ` · Meme ${Math.round(selected.memeScore)}` : ""}
+                          {t("Score {score}", { score: Math.round(selected.relevanceScore) })}
+                          {selected.memeScore
+                            ? t(" · Meme {score}", { score: Math.round(selected.memeScore) })
+                            : ""}
                         </div>
                       </div>
                     )}
@@ -255,7 +262,7 @@ export function BrollWorkbench({
           })}
           {visualSlots.length === 0 && (
             <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
-              Plan B-roll slots after the script is ready.
+              {t("Plan B-roll slots after the script is ready.")}
             </div>
           )}
         </div>
@@ -263,16 +270,16 @@ export function BrollWorkbench({
 
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4">
-          <h2 className="text-xl font-semibold">Candidate Search</h2>
+          <h2 className="text-xl font-semibold">{t("Candidate Search")}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            Proof reduces AI feel, memes carry reaction beats, AI assets fill gaps.
+            {t("Proof reduces AI feel, memes carry reaction beats, AI assets fill gaps.")}
           </p>
         </div>
         {activeSlot ? (
           <>
             <div className="mb-3 rounded-lg bg-background p-3 text-sm">
               <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                Active line
+                {t("Active line")}
               </div>
               <p className="mt-1 font-medium">{activeSlot.scriptText}</p>
             </div>
@@ -288,20 +295,20 @@ export function BrollWorkbench({
                       : "border-border hover:bg-muted"
                   }`}
                 >
-                  {modeLabel(mode)}
+                  {t(modeLabel(mode))}
                 </button>
               ))}
             </div>
             <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
               <label htmlFor="studio-candidate-query" className="sr-only">
-                Candidate search query
+                {t("Candidate search query")}
               </label>
               <input
                 id="studio-candidate-query"
                 value={candidateQuery}
                 onChange={(event) => onCandidateQueryChange(event.target.value)}
                 className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-                placeholder="Search candidates"
+                placeholder={t("Search candidates")}
               />
               <button
                 type="button"
@@ -315,12 +322,12 @@ export function BrollWorkbench({
                 ) : (
                   <Search className="h-4 w-4" />
                 )}
-                {brollStatus.kind === "loading" ? "Searching…" : "Search"}
+                {t(brollStatus.kind === "loading" ? "Searching..." : "Search")}
               </button>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-muted-foreground">
-                {activeSlot.candidates.length} candidate{activeSlot.candidates.length === 1 ? "" : "s"}
+                {t("{count} candidates", { count: activeSlot.candidates.length })}
               </div>
               <div className="inline-flex rounded-lg border border-border bg-background p-1">
                 <button
@@ -331,7 +338,7 @@ export function BrollWorkbench({
                   }`}
                 >
                   <Minimize2 className="h-3.5 w-3.5" />
-                  Fit
+                  {t("Fit")}
                 </button>
                 <button
                   type="button"
@@ -341,7 +348,7 @@ export function BrollWorkbench({
                   }`}
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
-                  Crop preview
+                  {t("Crop preview")}
                 </button>
               </div>
             </div>
@@ -382,11 +389,11 @@ export function BrollWorkbench({
                               ? "bg-green-500/10 text-green-300"
                               : "bg-muted text-muted-foreground"
                           }`}>
-                            Auto {Math.round(decision.score)} · {decision.reason}
+                            {t("Auto {score}", { score: Math.round(decision.score) })} · {lang === "zh" ? t("automatic match") : decision.reason}
                           </span>
                           {isAutoBest && (
                             <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-300">
-                              Auto best
+                              {t("Auto best")}
                             </span>
                           )}
                           {candidate.aiGenerated && (
@@ -396,29 +403,33 @@ export function BrollWorkbench({
                           )}
                           {candidate.status === "provider_required" && (
                             <span className="rounded bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-300">
-                              provider hook
+                              {t("provider hook")}
                             </span>
                           )}
                           {candidate.status === "failed" && (
                             <span className="rounded bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-300">
-                              preview failed
+                              {t("preview failed")}
                             </span>
                           )}
                           {isAttached && (
                             <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
                               <CheckCircle2 className="h-3 w-3" />
-                              attached
+                              {t("attached")}
                             </span>
                           )}
                         </div>
                         <h3 className="mt-2 line-clamp-2 text-sm font-semibold">{candidate.title}</h3>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Score {Math.round(candidate.relevanceScore)}
-                          {candidate.memeScore ? ` · Meme ${Math.round(candidate.memeScore)}` : ""}
-                          {decision.semanticHits > 0 ? ` · ${decision.semanticHits} line match${decision.semanticHits === 1 ? "" : "es"}` : ""}
+                          {t("Score {score}", { score: Math.round(candidate.relevanceScore) })}
+                          {candidate.memeScore
+                            ? t(" · Meme {score}", { score: Math.round(candidate.memeScore) })
+                            : ""}
+                          {decision.semanticHits > 0
+                            ? ` · ${t("{count} line matches", { count: decision.semanticHits })}`
+                            : ""}
                         </p>
                         {candidate.note && (
-                          <p className="mt-1 text-xs leading-5 text-amber-200">{candidate.note}</p>
+                          <p className="mt-1 text-xs leading-5 text-amber-200">{lang === "zh" ? t("Candidate note available.") : candidate.note}</p>
                         )}
                         {candidate.sourceUrl && (
                           <a
@@ -427,7 +438,7 @@ export function BrollWorkbench({
                             rel="noreferrer"
                             className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-300 hover:text-blue-200"
                           >
-                            Source <ExternalLink className="h-3 w-3" />
+                            {t("Source")} <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
@@ -438,7 +449,7 @@ export function BrollWorkbench({
                           className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
                         >
                           <Maximize2 className="h-3.5 w-3.5" />
-                          Inspect
+                          {t("Inspect")}
                         </button>
                         <button
                           type="button"
@@ -458,10 +469,10 @@ export function BrollWorkbench({
                           }`}
                         >
                           {isAttached
-                            ? "Detach"
+                            ? t("Detach")
                             : canAttach
-                              ? "Attach"
-                              : "Unavailable"}
+                              ? t("Attach")
+                              : t("Unavailable")}
                         </button>
                       </div>
                     </div>
@@ -470,14 +481,14 @@ export function BrollWorkbench({
               })}
               {activeSlot.candidates.length === 0 && (
                 <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
-                  Search proof or memes for this line.
+                  {t("Search proof or memes for this line.")}
                 </div>
               )}
             </div>
           </>
         ) : (
           <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
-            Select a visual slot first.
+            {t("Select a visual slot first.")}
           </div>
         )}
       </div>
@@ -492,7 +503,7 @@ export function BrollWorkbench({
             <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                  Line {activeSlot.lineNumber} · {activeSlot.timingHint}
+                  {t("Line {line}", { line: activeSlot.lineNumber })} · {activeSlot.timingHint}
                   {activeSlot.scriptMode ? ` · ${activeSlot.scriptMode}` : ""}
                 </div>
                 <h3 id="studio-broll-inspector-title" className="mt-1 line-clamp-2 text-lg font-semibold">
@@ -509,7 +520,7 @@ export function BrollWorkbench({
                     }`}
                   >
                     <Minimize2 className="h-3.5 w-3.5" />
-                    Fit
+                    {t("Fit")}
                   </button>
                   <button
                     type="button"
@@ -519,13 +530,13 @@ export function BrollWorkbench({
                     }`}
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
-                    Crop preview
+                    {t("Crop preview")}
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={() => setInspectedCandidateId(null)}
-                  aria-label="Close B-roll inspector"
+                  aria-label={t("Close B-roll inspector")}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-foreground hover:bg-muted"
                 >
                   <X className="h-4 w-4" />
@@ -540,8 +551,10 @@ export function BrollWorkbench({
             />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
               <div>
-                Score {Math.round(inspectedCandidate.relevanceScore)}
-                {inspectedCandidate.memeScore ? ` · Meme ${Math.round(inspectedCandidate.memeScore)}` : ""}
+                {t("Score {score}", { score: Math.round(inspectedCandidate.relevanceScore) })}
+                {inspectedCandidate.memeScore
+                  ? t(" · Meme {score}", { score: Math.round(inspectedCandidate.memeScore) })
+                  : ""}
               </div>
               {inspectedCandidate.sourceUrl && (
                 <a
@@ -550,7 +563,7 @@ export function BrollWorkbench({
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 font-semibold text-blue-300 hover:text-blue-200"
                 >
-                  Source <ExternalLink className="h-3 w-3" />
+                  {t("Source")} <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>

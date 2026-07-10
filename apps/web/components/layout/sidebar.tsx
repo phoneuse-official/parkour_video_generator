@@ -14,6 +14,7 @@ import {
   CircleGauge,
   FolderOpen,
   Gauge,
+  LogOut,
   Moon,
   PenTool,
   Plus,
@@ -46,7 +47,7 @@ const navItems = [
   },
   {
     id: "production" as const,
-    label: "Daily100",
+    label: "Production",
     icon: Gauge,
     href: "/production",
     description: "Daily100",
@@ -72,6 +73,11 @@ export function Sidebar() {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const t = useT();
+
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    window.location.assign("/login");
+  };
 
   return (
     <aside className={cn("fixed bottom-0 left-0 z-40 flex h-16 w-full border-t border-border bg-card/95 backdrop-blur transition-all duration-300 md:top-0 md:h-screen md:w-[64px] md:flex-col md:border-r md:border-t-0 md:bg-card", sidebarCollapsed ? "md:w-[64px]" : "md:w-[220px]")}>
@@ -137,20 +143,31 @@ export function Sidebar() {
         <div className={cn("hidden px-2 pb-3 md:block", sidebarCollapsed && "px-1.5")}>
           <div
             className={cn(
-              "flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50 cursor-pointer",
+              "flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50",
               sidebarCollapsed && "justify-center px-0",
             )}
-            title={sidebarCollapsed ? `${user.name} · ${t(user.tier)}` : undefined}
+            title={sidebarCollapsed ? `${user.name === "Creator" ? t("Creator") : user.name} · ${t(user.tier)}` : undefined}
           >
             <div className="w-7 h-7 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-sky-500 flex items-center justify-center text-[10px] font-bold text-white">
               {user.name?.[0] || "U"}
             </div>
             {!sidebarCollapsed && (
               <div className="hidden min-w-0 flex-1 overflow-hidden md:block">
-                <div className="truncate text-[12px] font-medium leading-tight">{user.name}</div>
+                <div className="truncate text-[12px] font-medium leading-tight">
+                  {user.name === "Creator" ? t("Creator") : user.name}
+                </div>
                 <div className="truncate text-[10px] leading-tight text-muted-foreground">{t(user.tier)}</div>
               </div>
             )}
+            <button
+              type="button"
+              onClick={signOut}
+              className={cn("rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground", sidebarCollapsed && "hidden")}
+              title={t("Sign out")}
+              aria-label={t("Sign out")}
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       )}

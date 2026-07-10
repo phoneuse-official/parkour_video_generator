@@ -1,7 +1,6 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { CompanyId } from "@/config/brand";
 import { getCompanyScopedVariantId } from "@/lib/variant";
 
 const DEFAULT_GENERATED_DIR = path.join(

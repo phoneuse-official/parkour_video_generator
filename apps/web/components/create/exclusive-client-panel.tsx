@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   CircleDollarSign,
-  FileSpreadsheet,
   MonitorPlay,
   Sparkles,
 } from "lucide-react";
@@ -109,45 +108,6 @@ function ClientCard({
         ))}
       </div>
     </button>
-  );
-}
-
-function CluelySetupPanel() {
-  const t = useT();
-  return (
-    <section className="rounded-lg border border-border bg-card p-5">
-      <div className="flex items-center gap-2">
-        <Sparkles className="h-5 w-5 text-sky-400" />
-        <h2 className="text-lg font-semibold">{t("Cluely exclusive profile")}</h2>
-      </div>
-      <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-        {t("Cluely is registered as an exclusive client, but it should not silently reuse the Dapital batch assumptions. The next step is to attach a Cluely script workbook and lock its own B-roll/CTA rules.")}
-      </p>
-
-      <div className="mt-5 grid gap-4 md:grid-cols-3">
-        <div className="rounded-lg border border-border bg-background p-4">
-          <MonitorPlay className="h-4 w-4 text-sky-400" />
-          <h3 className="mt-3 text-sm font-semibold">{t("Available now")}</h3>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {t("Brand playbook, Cluely Peter asset, homepage reference, and existing Cluely script guidance.")}
-          </p>
-        </div>
-        <div className="rounded-lg border border-border bg-background p-4">
-          <FileSpreadsheet className="h-4 w-4 text-amber-400" />
-          <h3 className="mt-3 text-sm font-semibold">{t("Missing input")}</h3>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {t("A Cluely script workbook or approved ordered script library, equivalent to Dapital's 60-script file.")}
-          </p>
-        </div>
-        <div className="rounded-lg border border-border bg-background p-4">
-          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-          <h3 className="mt-3 text-sm font-semibold">{t("How it will run")}</h3>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {t("Same exclusive batch shell, but with Cluely-specific hooks, meeting/interview B-roll, CTA, cover, and QA.")}
-          </p>
-        </div>
-      </div>
-    </section>
   );
 }
 

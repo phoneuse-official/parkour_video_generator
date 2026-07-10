@@ -1018,10 +1018,9 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-  const segmentPacing: SegmentPacing | undefined = (() => {
-    const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
-    return loadBrandPlaybook(company.id)?.pacing;
-  })();
+  const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
+  const activeBrandPlaybook = loadBrandPlaybook(company.id);
+  const segmentPacing: SegmentPacing | undefined = activeBrandPlaybook?.pacing;
 
   if (!isSafeVariantId(body.variantId)) {
     return NextResponse.json(
@@ -1503,14 +1502,7 @@ export async function POST(req: Request) {
           visualDiversityScore: visualDiversity.visualDiversityScore,
           visualDiversityWarnings: visualDiversity.visualDiversityWarnings,
         };
-        const preferredSeries = (() => {
-          try {
-            const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
-            return loadBrandPlaybook(company.id)?.backgroundSeries;
-          } catch {
-            return undefined;
-          }
-        })();
+        const preferredSeries = activeBrandPlaybook?.backgroundSeries;
         response.background = useCreativeDiversity && visualProfile
           ? selectRandomBackgroundVideo({
               companyId: company.id,

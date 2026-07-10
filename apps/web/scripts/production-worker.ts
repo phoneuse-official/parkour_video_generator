@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import {
   activeBacklogCount,
   appendProductionEvent,
@@ -24,7 +26,7 @@ import {
   removeProductionWorkerHeartbeat,
   writeProductionWorkerHeartbeat,
 } from "@/lib/productionWorkerHeartbeat";
-import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import type { CompanyId } from "@/config/brand";
 import {
   evaluateGrowthProductionQa,
   growthNonAdGate,
@@ -34,7 +36,20 @@ import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
-import type { GenerateResponse, ScriptMode, TwelveLabsGateReport } from "@/lib/types";
+import {
+  getGeneratedPropsPath,
+  getGeneratedRenderPath,
+  writeGeneratedJsonAtomically,
+} from "@/lib/generatedPaths";
+import { repairGrowthRenderProps, type GrowthRepairPlan } from "@/lib/growthRenderRepair";
+import {
+  evaluatePublishGate,
+  getRenderArtifact,
+  markArtifactSuperseded,
+  recordArtifactGate,
+  upsertRenderArtifact,
+} from "@/lib/renderArtifactStore";
+import type { GenerateResponse, MainCompositionInputProps, ScriptMode, TwelveLabsGateReport } from "@/lib/types";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
 
 type QueueEntryDto = {
@@ -209,6 +224,17 @@ type WorkerPayloads = {
     variantId: string;
     generatePayload: GeneratePayload;
     retriedNoBroll?: boolean;
+    repairRound?: number;
+    parentVariantId?: string;
+    repairPlan?: GrowthRepairPlan;
+  };
+  repair: {
+    entry: QueueEntryDto;
+    variant: ViralVariant;
+    sourceVariantId: string;
+    generatePayload: GeneratePayload;
+    gateReport: TwelveLabsGateReport;
+    round: number;
   };
   upload: {
     entry: QueueEntryDto;
@@ -216,6 +242,9 @@ type WorkerPayloads = {
     variantId: string;
     generatePayload: GeneratePayload;
     renderPayload: RenderDonePayload;
+    repairRound?: number;
+    parentVariantId?: string;
+    repairPlan?: GrowthRepairPlan;
   };
 };
 
@@ -239,6 +268,7 @@ const CONCURRENCY: Record<ProductionStage, number> = {
   script: Number(process.env.PRODUCTION_SCRIPT_WORKERS ?? 1),
   prepare: Number(process.env.PRODUCTION_PREPARE_WORKERS ?? 1),
   render: Number(process.env.PRODUCTION_RENDER_WORKERS ?? 1),
+  repair: Number(process.env.PRODUCTION_REPAIR_WORKERS ?? 1),
   upload: Number(process.env.PRODUCTION_UPLOAD_WORKERS ?? 1),
 };
 
@@ -1116,7 +1146,7 @@ async function handlePrepare(
 }
 
 async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Promise<void> {
-  const { entry, variant, variantId, generatePayload } = task.payload;
+  const { entry, variant, variantId, generatePayload, repairRound, parentVariantId, repairPlan } = task.payload;
   const job = getProductionJob(task.jobId);
   if (!job || job.status !== "running") {
     completeTask(task.id);
@@ -1176,7 +1206,16 @@ async function handleRender(task: ProductionTask<WorkerPayloads["render"]>): Pro
     enqueueTask({
       jobId: task.jobId,
       stage: "upload",
-      payload: { entry, variant, variantId, generatePayload, renderPayload },
+      payload: {
+        entry,
+        variant,
+        variantId,
+        generatePayload,
+        renderPayload,
+        repairRound,
+        parentVariantId,
+        repairPlan,
+      },
       uniqueKey: `${task.jobId}:upload:${variantId}`,
       maxAttempts: 2,
     });
@@ -1314,14 +1353,134 @@ async function patchRenderedDecision(params: {
   }
 }
 
+async function handleRepair(task: ProductionTask<WorkerPayloads["repair"]>): Promise<void> {
+  const { entry, variant, sourceVariantId, generatePayload, gateReport, round } = task.payload;
+  const job = getProductionJob(task.jobId);
+  if (!job || job.status !== "running") {
+    completeTask(task.id);
+    return;
+  }
+  if (round < 1 || round > 2) {
+    skipTask(task.id, `Repair round ${round} is outside the allowed 1-2 range.`);
+    return;
+  }
+  const rootVariantId = sourceVariantId.replace(/-repair\d+$/i, "");
+  const repairVariantId = `${rootVariantId}-repair${round}`;
+  appendProductionEvent(task.jobId, {
+    stage: "repair",
+    candidateId: entry.candidate.id,
+    title: entry.candidate.title,
+    message: `Planning targeted QA repair ${round}/2 for ${sourceVariantId}.`,
+  });
+  const sourceProps = JSON.parse(
+    await readFile(getGeneratedPropsPath(job.companyId, sourceVariantId), "utf8"),
+  ) as MainCompositionInputProps;
+  const repaired = await repairGrowthRenderProps({
+    props: sourceProps,
+    report: gateReport,
+    sourceVariantId,
+    repairVariantId,
+    round,
+  });
+  const latestJob = getProductionJob(task.jobId);
+  if (!latestJob || latestJob.status !== "running") {
+    completeTask(task.id, { stoppedAfterRepairPlanning: true, plan: repaired.plan });
+    return;
+  }
+  if (repaired.applied === 0) {
+    const artifact = getRenderArtifact(`production:${task.jobId}:${sourceVariantId}`);
+    if (artifact) {
+      upsertRenderArtifact({
+        ...artifact,
+        qaStatus: "manual_review",
+        readyToPost: false,
+        metadata: { ...artifact.metadata, repairPlan: repaired.plan, repairStopReason: "no_safe_auto_patch" },
+      });
+    }
+    appendProductionEvent(task.jobId, {
+      stage: "repair",
+      candidateId: entry.candidate.id,
+      title: entry.candidate.title,
+      message: `${sourceVariantId} has no safe automatic props-only repair; sent to manual review.`,
+    });
+    completeTask(task.id, { repairQueued: false, manualReview: true, plan: repaired.plan });
+    return;
+  }
+  await writeGeneratedJsonAtomically(
+    getGeneratedPropsPath(job.companyId, repairVariantId),
+    repaired.props,
+  );
+  await writeGeneratedJsonAtomically(
+    getGeneratedRenderPath(job.companyId, repairVariantId).replace(/\.mp4$/i, ".repair-plan.json"),
+    repaired.plan,
+  );
+  enqueueTask({
+    jobId: task.jobId,
+    stage: "render",
+    payload: {
+      entry,
+      variant,
+      variantId: repairVariantId,
+      generatePayload,
+      repairRound: round,
+      parentVariantId: sourceVariantId,
+      repairPlan: repaired.plan,
+    },
+    uniqueKey: `${task.jobId}:render:${repairVariantId}`,
+    maxAttempts: 8,
+  });
+  appendProductionEvent(task.jobId, {
+    stage: "repair",
+    candidateId: entry.candidate.id,
+    title: entry.candidate.title,
+    message: `${repairVariantId} queued with ${repaired.applied} targeted props patch(es); script and TTS preserved.`,
+  });
+  completeTask(task.id, { repairQueued: true, repairVariantId, plan: repaired.plan });
+}
+
 async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Promise<void> {
-  const { entry, variant, variantId, generatePayload, renderPayload } = task.payload;
+  const {
+    entry,
+    variant,
+    variantId,
+    generatePayload,
+    renderPayload,
+    repairRound = 0,
+    parentVariantId,
+    repairPlan,
+  } = task.payload;
   const job = getProductionJob(task.jobId);
   if (!job || job.status !== "running") {
     completeTask(task.id);
     return;
   }
   const renderQuality = job.renderQuality ?? (job.productionMode === "quality" ? "final" : "draft");
+  const renderPath = getGeneratedRenderPath(job.companyId, variantId);
+  const artifactId = `production:${task.jobId}:${variantId}`;
+  upsertRenderArtifact({
+    id: artifactId,
+    variantId,
+    companyId: job.companyId,
+    pipeline: "production",
+    role: variantId.includes("-repair") ? "repair" : "render",
+    sourceId: entry.candidate.id,
+    parentArtifactId: parentVariantId ? `production:${task.jobId}:${parentVariantId}` : undefined,
+    batchId: task.jobId,
+    groupId: task.jobId,
+    title: variant.title,
+    filePath: renderPath,
+    href: `/api/render/file?companyId=${job.companyId}&variantId=${encodeURIComponent(variantId)}`,
+    qaStatus: renderQuality === "final" ? "gate_running" : "unscored",
+    readyToPost: false,
+    repairRound,
+    metadata: {
+      candidateId: entry.candidate.id,
+      sourceUrl: entry.candidate.url,
+      productionMode: job.productionMode,
+      renderQuality,
+      repairPlan,
+    },
+  });
   const gateNotes = job.productionMode === "quality" ? qualityNotes(generatePayload, renderPayload, variant) : [];
   const sopNotes = formatSopComplianceNotes(generatePayload.qualityReport?.sopCompliance);
   // Same semantics as autoProduceClient: observe mode annotates and waits at
@@ -1347,6 +1506,7 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
           ]);
   }
   const twelveLabsEval = evaluateTwelveLabsGate(twelveLabsGate, twelveLabsGateConfig);
+  const publishGate = evaluatePublishGate(twelveLabsGate);
   const growthQa = job.productionMode === "growth"
     ? evaluateGrowthProductionQa({
         companyId: job.companyId,
@@ -1357,20 +1517,74 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
         twelveLabsGate,
       })
     : null;
-  const publishNotes = [...gateNotes, ...sopNotes, ...twelveLabsEval.notes, ...(growthQa?.notes ?? [])];
+  const publishNotes = [
+    ...gateNotes,
+    ...sopNotes,
+    ...twelveLabsEval.notes,
+    ...publishGate.reasons,
+    ...(growthQa?.notes ?? []),
+  ];
   const resolvedKeyword = renderPayload.keyword ?? variant.keyword;
+  const additionalReadyCondition = job.productionMode === "growth"
+    ? growthQa?.status === "pass" && growthQa.readyToPost === true && variant.viralCandidate === true
+    : renderQuality === "final" && gateNotes.length === 0 && variant.viralCandidate === true;
   const readyToPost =
-    job.productionMode === "growth"
-      ? growthQa?.readyToPost === true && variant.viralCandidate === true && !twelveLabsEval.veto
-      : renderQuality === "final" &&
-        gateNotes.length === 0 &&
-        variant.viralCandidate === true &&
-        !twelveLabsEval.veto;
+    renderQuality === "final" && publishGate.readyToPost && additionalReadyCondition;
+  const gatedArtifact = recordArtifactGate({
+    artifactId,
+    report: twelveLabsGate,
+    additionalReadyCondition,
+    additionalFailureStatus: growthQa?.status === "repair" ? "repair" : "manual_review",
+    metadata: {
+      growthQaStatus: growthQa?.status,
+      publishNotes,
+      viralCandidate: variant.viralCandidate === true,
+    },
+  });
+  if (readyToPost && parentVariantId) {
+    markArtifactSuperseded(`production:${task.jobId}:${parentVariantId}`, artifactId);
+  }
   const shouldCountProduced = renderQuality === "draft" || readyToPost;
   const publishScore = readyToPost
-    ? (growthQa?.publishScore ?? 90)
-    : (growthQa?.publishScore ?? Math.max(35, 72 - gateNotes.length * 5 - (variant.viralCandidate === true ? 0 : 10)));
+    ? (growthQa?.publishScore ?? publishGate.score ?? 90)
+    : (growthQa?.publishScore ?? publishGate.score ?? Math.max(35, 72 - gateNotes.length * 5 - (variant.viralCandidate === true ? 0 : 10)));
   if (!shouldCountProduced) {
+    let repairSourceVariantId = variantId;
+    if (parentVariantId) {
+      const parentArtifactId = `production:${task.jobId}:${parentVariantId}`;
+      const parentArtifact = getRenderArtifact(parentArtifactId);
+      if (
+        parentArtifact &&
+        (gatedArtifact.gateScore ?? -1) <= (parentArtifact.gateScore ?? -1)
+      ) {
+        markArtifactSuperseded(artifactId, parentArtifactId);
+        repairSourceVariantId = parentVariantId;
+        appendProductionEvent(task.jobId, {
+          stage: "repair",
+          candidateId: entry.candidate.id,
+          title: entry.candidate.title,
+          message: `${variantId} did not improve the gate score; rolled back to ${parentVariantId}.`,
+        });
+      }
+    }
+    const repairableIssues = twelveLabsGate?.status === "completed"
+      ? twelveLabsGate.issues.filter((issue) =>
+          issue.type === "broll_mismatch" ||
+          issue.type === "generic_visual" ||
+          issue.type === "hook_weak" ||
+          issue.type === "caption_unreadable" ||
+          issue.type === "caption_blocking" ||
+          issue.suggestedAction === "replace_broll" ||
+          issue.suggestedAction === "adjust_captions",
+        )
+      : [];
+    const nextRepairRound = repairRound + 1;
+    const canAutoRepair =
+      job.productionMode === "growth" &&
+      renderQuality === "final" &&
+      Boolean(twelveLabsGate && twelveLabsGate.status === "completed") &&
+      repairableIssues.length > 0 &&
+      nextRepairRound <= 2;
     await patchRenderedDecision({
       jobId: task.jobId,
       job,
@@ -1385,6 +1599,49 @@ async function handleUpload(task: ProductionTask<WorkerPayloads["upload"]>): Pro
       growthQa,
       publishingQueuedStatus: "not_applicable",
     });
+    if (canAutoRepair && twelveLabsGate) {
+      enqueueTask({
+        jobId: task.jobId,
+        stage: "repair",
+        payload: {
+          entry,
+          variant,
+          sourceVariantId: repairSourceVariantId,
+          generatePayload,
+          gateReport: twelveLabsGate,
+          round: nextRepairRound,
+        },
+        uniqueKey: `${task.jobId}:repair:${variantId}:round${nextRepairRound}`,
+        maxAttempts: 2,
+      });
+      appendProductionEvent(task.jobId, {
+        stage: "repair",
+        candidateId: entry.candidate.id,
+        title: entry.candidate.title,
+        message: `${variantId} queued for targeted repair ${nextRepairRound}/2 (${repairableIssues.length} repairable issue(s)).`,
+      });
+      completeTask(task.id, {
+        readyToPost: false,
+        repairQueued: true,
+        repairRound: nextRepairRound,
+        notes: publishNotes,
+      });
+      return;
+    }
+    if (repairRound >= 2 || repairableIssues.length === 0) {
+      const currentArtifact = getRenderArtifact(artifactId);
+      if (currentArtifact && currentArtifact.qaStatus !== "superseded") {
+        upsertRenderArtifact({
+          ...currentArtifact,
+          qaStatus: "manual_review",
+          readyToPost: false,
+          metadata: {
+            ...currentArtifact.metadata,
+            repairStopReason: repairRound >= 2 ? "max_rounds_reached" : "no_safe_auto_patch",
+          },
+        });
+      }
+    }
     appendProductionEvent(task.jobId, {
       stage: "skip",
       candidateId: entry.candidate.id,
@@ -1507,6 +1764,7 @@ const handlers: {
   script: handleScript,
   prepare: handlePrepare,
   render: handleRender,
+  repair: handleRepair,
   upload: handleUpload,
 };
 
@@ -1557,7 +1815,7 @@ async function main() {
   }
   console.log(
     `[workers] started ${loops.length} workers against ${BASE_URL}. ` +
-      `source=${CONCURRENCY.source} script=${CONCURRENCY.script} prepare=${CONCURRENCY.prepare} render=${CONCURRENCY.render} upload=${CONCURRENCY.upload}`,
+      `source=${CONCURRENCY.source} script=${CONCURRENCY.script} prepare=${CONCURRENCY.prepare} render=${CONCURRENCY.render} repair=${CONCURRENCY.repair} upload=${CONCURRENCY.upload}`,
   );
   try {
     await Promise.all(loops);

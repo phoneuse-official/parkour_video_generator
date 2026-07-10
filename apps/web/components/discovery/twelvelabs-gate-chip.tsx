@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { useLanguage, useT } from "@/lib/i18n";
 import type { TwelveLabsGateReport } from "@/lib/types";
 
 function toneClass(decision: string | undefined): string {
@@ -30,6 +31,8 @@ export function TwelveLabsGateChip({
   companyId: string;
   variantId: string;
 }) {
+  const t = useT();
+  const { lang } = useLanguage();
   const [report, setReport] = useState<TwelveLabsGateReport | null>(null);
   const [configured, setConfigured] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -59,29 +62,33 @@ export function TwelveLabsGateChip({
   if (report.status !== "completed") {
     return (
       <span className="rounded border border-border bg-muted px-2 py-0.5 text-muted-foreground">
-        TL QA pending
+        {t("TL QA pending")}
       </span>
     );
   }
 
   const highCount = report.issues.filter((issue) => issue.severity === "high").length;
+  const decision = report.decision ? t(report.decision) : t("pending");
   return (
     <>
       <button
         type="button"
         onClick={() => setExpanded((value) => !value)}
         className={`rounded border px-2 py-0.5 ${toneClass(report.decision)}`}
-        title={report.summary ?? ""}
+        title={lang === "zh" ? t("Open QA details") : report.summary ?? ""}
       >
-        TL {report.decision} {report.publishScore}
-        {highCount > 0 ? ` · ${highCount} high` : ""}
+        {t("TL {decision} {score}", { decision, score: report.publishScore ?? "--" })}
+        {highCount > 0 ? t(" · {count} high", { count: highCount }) : ""}
       </button>
       {expanded && report.issues.length > 0 && (
         <ul className="mt-1 w-full space-y-1 text-xs leading-5 text-muted-foreground">
           {report.issues.slice(0, 5).map((issue, index) => (
             <li key={`${issue.startSec}-${index}`}>
-              - [{issue.severity}] {issue.startSec.toFixed(1)}-{issue.endSec.toFixed(1)}s
-              {issue.lineNumber !== undefined ? ` (line ${issue.lineNumber})` : ""}: {issue.evidence}
+              - [{t(issue.severity)}] {issue.startSec.toFixed(1)}-{issue.endSec.toFixed(1)}s
+              {issue.lineNumber !== undefined ? t(" (line {line})", { line: issue.lineNumber }) : ""}
+              {lang === "zh"
+                ? `: ${t(issue.type)} · ${t(issue.suggestedAction)}`
+                : `: ${issue.evidence}`}
             </li>
           ))}
         </ul>

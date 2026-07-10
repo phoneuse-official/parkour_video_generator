@@ -5,7 +5,7 @@ import {
   type RenderOutputScope,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
-import { COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
+import type { CompanyId } from "@/config/brand";
 import {
   growthCompanySourceFit,
   growthKeywordFromSource,

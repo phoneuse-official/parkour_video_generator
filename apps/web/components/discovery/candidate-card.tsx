@@ -1,11 +1,18 @@
+"use client";
+
+import Image from "next/image";
 import type { CompanyId } from "@/config/brand";
 import type { QueueEntryDto, SopGateAction } from "@/lib/discovery/types";
+import type { CandidateTranslation } from "@/lib/discovery/candidateTranslation";
+import { useLanguage, useT, type Translator } from "@/lib/i18n";
 import { CandidateActions } from "./candidate-actions";
 import { TwelveLabsGateChip } from "./twelvelabs-gate-chip";
 
 type CandidateCardProps = {
   entry: QueueEntryDto;
   companyId: CompanyId;
+  translation?: CandidateTranslation;
+  translationPending?: boolean;
 };
 
 type RenderedVideo = NonNullable<NonNullable<QueueEntryDto["renderedVideos"]>[CompanyId]>[number];
@@ -24,26 +31,39 @@ function sopToneClass(action: SopGateAction | undefined): string {
   return "border-border bg-muted text-muted-foreground";
 }
 
-function formatSopMeta(video: RenderedVideo): string {
+function formatSopMeta(video: RenderedVideo, t: Translator): string {
   const gate = video.sopGate;
-  if (!gate) return "SOP report not available";
+  if (!gate) return t("SOP report not available");
   const product =
     typeof gate.productPlacementPct === "number"
-      ? `product ${gate.productPlacementPct}%`
-      : "product n/a";
-  const cta = gate.ctaKeyword ? `CTA ${gate.ctaKeyword}` : "CTA n/a";
-  const mode = gate.blockingEnabled ? gate.mode : `${gate.mode}, non-blocking`;
+      ? t("product {percent}%", { percent: gate.productPlacementPct })
+      : t("product n/a");
+  const cta = gate.ctaKeyword ? t("CTA {keyword}", { keyword: gate.ctaKeyword }) : t("CTA n/a");
+  const translatedMode = gate.mode === "enforce" ? t("enforce") : t("observe");
+  const mode = gate.blockingEnabled
+    ? translatedMode
+    : t("{mode}, non-blocking", { mode: translatedMode });
   return `${product} · ${cta} · ${mode}`;
 }
 
-function mediaLabel(type: string): string {
-  if (type === "image") return "Image";
-  if (type === "video") return "Video";
+function mediaLabel(type: string, t: Translator): string {
+  if (type === "image") return t("Image");
+  if (type === "video") return t("Video");
   if (type === "gif") return "GIF";
-  return "Media";
+  return t("Media");
 }
 
-export function CandidateCard({ entry, companyId }: CandidateCardProps) {
+function sopLabel(action: SopGateAction | undefined, t: Translator): string {
+  if (action === "pass") return t("SOP pass");
+  if (action === "warn") return t("SOP warning");
+  if (action === "would_block") return t("SOP would block");
+  if (action === "block") return t("SOP blocked");
+  return t("SOP missing");
+}
+
+export function CandidateCard({ entry, companyId, translation, translationPending = false }: CandidateCardProps) {
+  const t = useT();
+  const { lang } = useLanguage();
   const reason = entry.scores.reasons[companyId]?.trim();
   const bridgePlan = entry.bridgePlans?.[companyId];
   const renderedVideos = entry.renderedVideos?.[companyId] ?? [];
@@ -52,43 +72,51 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
     bridgePlan?.recommendedHook?.trim() ||
     title ||
     entry.candidate.text.split(/[.!?]\s/)[0]?.trim() ||
-    "Untitled idea";
+    t("Untitled idea");
   const sourcePain = bridgePlan?.sourcePain?.trim();
+  const chineseMode = lang === "zh";
+  const displayHook = chineseMode
+    ? translation?.hook || (translationPending ? t("Translating this idea...") : t("Chinese summary unavailable"))
+    : hook;
+  const displaySourcePain = chineseMode
+    ? translation?.sourcePain || translation?.sourceSummary || ""
+    : sourcePain;
+  const displayReason = chineseMode ? translation?.reason || "" : reason;
 
   return (
     <article className="rounded-lg border border-border bg-background p-4">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="rounded bg-muted px-2 py-1 uppercase">{entry.candidate.platform}</span>
         <span className="rounded bg-muted px-2 py-1">
-          Fit score {formatScore(entry.scores.compositeScore[companyId])}
+          {t("Fit score {score}", { score: formatScore(entry.scores.compositeScore[companyId]) })}
         </span>
         {entry.scores.materialGrade && (
           <span className="rounded bg-muted px-2 py-1">
-            Material grade {entry.scores.materialGrade}
+            {t("Material grade {grade}", { grade: entry.scores.materialGrade })}
           </span>
         )}
       </div>
 
-      <h2 className="mt-3 text-base font-semibold leading-6">{hook}</h2>
-      {sourcePain && (
+      <h2 className="mt-3 text-base font-semibold leading-6">{displayHook}</h2>
+      {displaySourcePain && (
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          {sourcePain}
+          {displaySourcePain}
         </p>
       )}
 
-      {reason && (
+      {displayReason && (
         <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2">
           <div className="text-[11px] font-semibold uppercase text-muted-foreground">
-            Why this could work
+            {t("Why this could work")}
           </div>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">{reason}</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">{displayReason}</p>
         </div>
       )}
 
       {entry.candidate.media?.length ? (
         <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2">
           <div className="text-[11px] font-semibold uppercase text-muted-foreground">
-            Source media
+            {t("Source media")}
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
             {entry.candidate.media.slice(0, 4).map((item, index) => {
@@ -102,14 +130,17 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
                   className="group block overflow-hidden rounded-md border border-border bg-background"
                 >
                   {previewUrl ? (
-                    <img
+                    <Image
                       src={previewUrl}
                       alt=""
+                      width={112}
+                      height={80}
+                      unoptimized
                       className="h-20 w-28 object-cover opacity-90 transition group-hover:opacity-100"
                     />
                   ) : (
                     <div className="flex h-20 w-28 items-center justify-center text-xs font-semibold text-muted-foreground">
-                      {mediaLabel(item.type)}
+                      {mediaLabel(item.type, t)}
                     </div>
                   )}
                 </a>
@@ -122,7 +153,7 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
       {renderedVideos.length > 0 && (
         <div className="mt-3 border-t border-border pt-3">
           <div className="text-[11px] font-semibold uppercase text-muted-foreground">
-            Rendered output
+            {t("Rendered output")}
           </div>
           <div className="mt-2 grid gap-2">
             {renderedVideos.map((video) => (
@@ -130,38 +161,45 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono text-muted-foreground">{video.variantId}</span>
                   <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
-                    {video.readyToPost ? "ready" : "rendered"}
+                    {video.readyToPost ? t("ready") : t("rendered")}
                   </span>
                   {typeof video.publishScore === "number" && (
                     <span className="rounded bg-muted px-2 py-0.5 text-muted-foreground">
-                      score {Math.round(video.publishScore)}
+                      {t("score {score}", { score: Math.round(video.publishScore) })}
                     </span>
                   )}
                   <span className={`rounded border px-2 py-0.5 ${sopToneClass(video.sopGate?.action)}`}>
-                    {video.sopGate?.label ?? "SOP missing"}
+                    {sopLabel(video.sopGate?.action, t)}
                   </span>
                   <TwelveLabsGateChip companyId={companyId} variantId={video.variantId} />
                 </div>
                 <div className="mt-2 text-xs leading-5 text-muted-foreground">
-                  {formatSopMeta(video)}
+                  {formatSopMeta(video, t)}
                   {video.sopGate?.reason && video.sopGate.reason !== "No SOP issues." && (
-                    <span> · {video.sopGate.reason}</span>
+                    <span>
+                      {" · "}
+                      {lang === "zh"
+                        ? t("SOP reported an issue. Review QA before publishing.")
+                        : video.sopGate.reason}
+                    </span>
                   )}
                 </div>
                 {video.sopGate?.topIssues.length ? (
                   <ul className="mt-1 space-y-1 text-xs leading-5 text-muted-foreground">
-                    {video.sopGate.topIssues.map((issue) => (
-                      <li key={issue}>- {issue}</li>
-                    ))}
+                    {lang === "zh" ? (
+                      <li>{t("{count} SOP issues require review.", { count: video.sopGate.topIssues.length })}</li>
+                    ) : (
+                      video.sopGate.topIssues.map((issue) => <li key={issue}>- {issue}</li>)
+                    )}
                   </ul>
                 ) : null}
                 <div className="mt-2 flex flex-wrap gap-3 text-xs">
                   <a className="font-semibold text-blue-300 hover:text-blue-200" href={video.renderUrl}>
-                    View video
+                    {t("View video")}
                   </a>
                   {video.postTextUrl && (
                     <a className="font-semibold text-blue-300 hover:text-blue-200" href={video.postTextUrl}>
-                      View post text
+                      {t("View post text")}
                     </a>
                   )}
                 </div>
@@ -173,7 +211,7 @@ export function CandidateCard({ entry, companyId }: CandidateCardProps) {
 
       <details className="mt-3 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
         <summary className="cursor-pointer font-semibold text-foreground">
-          Source details
+          {chineseMode ? t("Original source details (English)") : t("Source details")}
         </summary>
         {title && title !== hook && (
           <p className="mt-3 font-semibold text-foreground">{title}</p>

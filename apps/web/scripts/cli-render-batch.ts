@@ -39,20 +39,12 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
-import { isCompanyId, type CompanyId } from "../config/brand";
-
-function isPlaybookCompanySync(companyId: string): boolean {
-  try {
-    const { isPlaybookCompany } = require("../lib/brandPlaybook") as typeof import("../lib/brandPlaybook");
-    return isPlaybookCompany(companyId);
-  } catch {
-    return false;
-  }
-}
+import { isCompanyId } from "../config/brand";
+import { isPlaybookCompany } from "../lib/brandPlaybook";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import { computeBrollDensity } from "../lib/brollDensity";
 import { narrationGainForText } from "../lib/ctaAudio";
-import type { MainCompositionInputProps } from "../lib/types";
+import type { MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
 
 // musicBed / sfxEvents are written by the beat-pipeline server branch and are
@@ -104,6 +96,9 @@ type BatchResult = {
   repairCandidate?: string;
   repairScore?: number;
   repairChain?: string;
+  qaStatus?: "pass" | "repair" | "fail" | "unscored";
+  gateScore?: number;
+  publishReady?: boolean;
   error?: string;
 };
 
@@ -943,7 +938,7 @@ type CliArgs = {
 
 function parseArgs(): CliArgs {
   const company = argValue("company") ?? "dapital";
-  if (!isCompanyId(company) && !isPlaybookCompanySync(company)) {
+  if (!isCompanyId(company) && !isPlaybookCompany(company)) {
     throw new Error(`Unknown --company=${company}; add a playbook JSON (config/playbooks/) or see config/brand.ts.`);
   }
   const xlsxPath = argValue("xlsx");
@@ -988,6 +983,14 @@ function parseArgs(): CliArgs {
 
 function isCachedRender(finalPath: string): boolean {
   return existsSync(finalPath) && statSync(finalPath).size > MIN_FINAL_RENDER_BYTES;
+}
+
+async function readGateSidecar(finalPath: string): Promise<TwelveLabsGateReport | null> {
+  try {
+    return JSON.parse(await readFile(finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json"), "utf8")) as TwelveLabsGateReport;
+  } catch {
+    return null;
+  }
 }
 
 type RepairChainSummary = {
@@ -1042,6 +1045,7 @@ async function main(): Promise<number> {
   // process.env at module load, and the server's world must win over the
   // compiled-in default.
   const generatedPaths = await import("../lib/generatedPaths");
+  const artifactStore = await import("../lib/renderArtifactStore");
   const scripts = args.xlsxPath.endsWith(".json")
     ? readJsonScripts(await readFile(args.xlsxPath, "utf8"), { start: args.start, limit: args.limit })
     : readXlsxScripts(await readFile(args.xlsxPath), {
@@ -1109,9 +1113,38 @@ async function main(): Promise<number> {
     let repairScore: number | undefined;
     let repairChain: string | undefined;
     if (isCachedRender(finalPath)) {
-      console.log(`[${item.number}] ${variantId}: already rendered, skip`);
+      const cachedReport = await readGateSidecar(finalPath);
+      const cachedGate = artifactStore.evaluatePublishGate(cachedReport);
+      artifactStore.upsertRenderArtifact({
+        id: `exclusive:${args.company}:${variantId}`,
+        variantId,
+        companyId: args.company,
+        pipeline: "exclusive",
+        role: variantId.includes("-repair") ? "repair" : "render",
+        batchId: `${args.company}:${path.basename(args.xlsxPath)}:${args.start}-${args.start + args.limit - 1}`,
+        groupId: `exclusive:${args.company}`,
+        title: item.angle || variantId,
+        filePath: finalPath,
+        qaStatus: cachedGate.status,
+        gateScore: cachedGate.score ?? undefined,
+        gateDecision: cachedReport?.decision,
+        gateIssues: cachedReport?.issues ?? [],
+        gateReportPath: cachedReport ? finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
+        readyToPost: cachedGate.readyToPost,
+        repairRound: Number(/-repair(\d+)/.exec(variantId)?.[1] ?? 0),
+        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+      });
+      console.log(`[${item.number}] ${variantId}: already rendered, qa=${cachedGate.status}, skip`);
       await deliverOutputs(args.deliverDir, finalPath, scopedId);
-      results.push({ number: item.number, variantId, status: "cached" });
+      results.push({
+        number: item.number,
+        variantId,
+        status: "cached",
+        gate: cachedReport?.decision,
+        qaStatus: cachedGate.status,
+        gateScore: cachedGate.score ?? undefined,
+        publishReady: cachedGate.readyToPost,
+      });
       continue;
     }
     const mutedPropsPath = path.join(workDir, `${scopedId}-muted.json`);
@@ -1180,7 +1213,7 @@ async function main(): Promise<number> {
         console.warn(`[${item.number}] composition audit failed: ${error instanceof Error ? error.message : error}`);
       });
       let gateDecision: string | undefined;
-      let gateReport: { decision?: string; status?: string; publishScore?: number } | undefined;
+      let gateReport: TwelveLabsGateReport | undefined;
       if (args.gate) {
         // Judge a neutral-background variant instead of the delivered file:
         // Pegasus repeatedly misattributed gameplay background action to the
@@ -1214,7 +1247,7 @@ async function main(): Promise<number> {
             videoPath: gateVideoPath,
             inputProps: props as never,
           });
-          gateReport = report as { decision?: string; status?: string; publishScore?: number };
+          gateReport = report as TwelveLabsGateReport;
           if (gateVideoPath !== finalPath) {
             // The gate names its sidecar by replacing `.mp4` with
             // `.twelvelabs-qa.json` (twelveLabsFinalGate.ts). The QA variant is
@@ -1251,6 +1284,26 @@ async function main(): Promise<number> {
           }
         }
       }
+      const sourceGate = artifactStore.evaluatePublishGate(gateReport);
+      artifactStore.upsertRenderArtifact({
+        id: `exclusive:${args.company}:${variantId}`,
+        variantId,
+        companyId: args.company,
+        pipeline: "exclusive",
+        role: "render",
+        batchId: `${args.company}:${path.basename(args.xlsxPath)}:${args.start}-${args.start + args.limit - 1}`,
+        groupId: `exclusive:${args.company}`,
+        title: item.angle || variantId,
+        filePath: finalPath,
+        qaStatus: sourceGate.status,
+        gateScore: sourceGate.score ?? undefined,
+        gateDecision: gateReport?.decision,
+        gateIssues: gateReport?.issues ?? [],
+        gateReportPath: gateReport ? finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
+        readyToPost: sourceGate.readyToPost,
+        repairRound: 0,
+        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+      });
       if (
         args.autoRepairGate &&
         args.company === "dapital" &&
@@ -1279,6 +1332,31 @@ async function main(): Promise<number> {
           console.warn(`[${item.number}] auto repair produced no publish candidate; stop=${repair.stopReason ?? "unknown"}`);
         }
       }
+      const publishReport = publishPath === finalPath ? gateReport ?? null : await readGateSidecar(publishPath);
+      const publishGate = artifactStore.evaluatePublishGate(publishReport);
+      artifactStore.upsertRenderArtifact({
+        id: `exclusive:${args.company}:${publishVariantId}`,
+        variantId: publishVariantId,
+        companyId: args.company,
+        pipeline: "exclusive",
+        role: publishVariantId === variantId ? "render" : "repair",
+        parentArtifactId: publishVariantId === variantId ? undefined : `exclusive:${args.company}:${variantId}`,
+        batchId: `${args.company}:${path.basename(args.xlsxPath)}:${args.start}-${args.start + args.limit - 1}`,
+        groupId: `exclusive:${args.company}`,
+        title: item.angle || publishVariantId,
+        filePath: publishPath,
+        qaStatus: publishGate.status,
+        gateScore: publishGate.score ?? undefined,
+        gateDecision: publishReport?.decision,
+        gateIssues: publishReport?.issues ?? [],
+        gateReportPath: publishReport ? publishPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
+        readyToPost: publishGate.readyToPost,
+        repairRound: Number(/-repair(\d+)/.exec(publishVariantId)?.[1] ?? 0),
+        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+      });
+      if (publishVariantId !== variantId) {
+        artifactStore.markArtifactSuperseded(`exclusive:${args.company}:${variantId}`, `exclusive:${args.company}:${publishVariantId}`);
+      }
       await unlink(wavPath).catch(() => {});
       await deliverOutputs(args.deliverDir, publishPath, publishScopedId);
       console.log(`[${item.number}] done ${publishPath} (${statSync(publishPath).size} bytes)`);
@@ -1290,6 +1368,9 @@ async function main(): Promise<number> {
         repairCandidate,
         repairScore,
         repairChain,
+        qaStatus: publishGate.status,
+        gateScore: publishGate.score ?? undefined,
+        publishReady: publishGate.readyToPost,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1322,7 +1403,10 @@ async function main(): Promise<number> {
   await writeFile(reportPath, JSON.stringify({ company: args.company, xlsx: args.xlsxPath, results }, null, 2), "utf8").catch(() => {});
   console.log(`report: ${reportPath}`);
   const succeeded = results.filter((result) => result.status !== "failed").length;
-  console.log(`SUMMARY: ${succeeded} succeeded, ${results.length - succeeded} failed out of ${results.length}`);
+  const publishReady = results.filter((result) => result.publishReady === true).length;
+  const repair = results.filter((result) => result.qaStatus === "repair").length;
+  const unscored = results.filter((result) => result.qaStatus === "unscored").length;
+  console.log(`SUMMARY: ${succeeded} rendered, ${publishReady} publish-ready, ${repair} repair, ${unscored} unscored, ${results.length - succeeded} failed out of ${results.length}`);
   // The exclusive-client batch UI maps exit code 0 -> "completed" and nonzero
   // -> "failed", so only an all-failed batch exits nonzero; partial failures
   // are surfaced by the SUMMARY line in the log.

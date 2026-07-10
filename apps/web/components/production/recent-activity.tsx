@@ -1,71 +1,45 @@
 "use client";
 
 import { Activity, Clock3 } from "lucide-react";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT, type Translator, type UiLanguage } from "@/lib/i18n";
+import { formatActivityRows, type ProductionActivityEvent } from "@/lib/productionActivity";
 
-export type ProductionActivityEvent = {
-  timestamp: string;
-  stage: string;
-  message: string;
-  batch?: number;
-  candidateId?: string;
-  title?: string | null;
-  progress?: number;
-};
-
-export type ActivityRow = {
-  key: string;
-  timeLabel: string;
-  stage: string;
-  message: string;
-  detail: string | null;
-  progressLabel: string | null;
-  sopLabel: string | null;
-};
-
-function formatTime(timestamp: string): string {
-  const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) {
-    return "--:--:--";
-  }
-  return new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date);
+function activityStageLabel(stage: string, t: Translator): string {
+  const labels: Record<string, string> = {
+    scan: "Source discovery",
+    source: "Source discovery",
+    script: "Script generation",
+    prepare: "Render preparation",
+    render: "Video rendering",
+    repair: "QA repair",
+    upload: "Publishing review",
+    skip: "Skipped item",
+    done: "Completed item",
+  };
+  return t(labels[stage.toLowerCase()] ?? "Production event");
 }
 
-export function formatActivityRows(events?: ProductionActivityEvent[]): ActivityRow[] {
-  return [...(events ?? [])]
-    .sort((left, right) => new Date(right.timestamp).getTime() - new Date(left.timestamp).getTime())
-    .slice(0, 24)
-    .map((event, index) => ({
-      key: `${event.timestamp}-${event.stage}-${index}`,
-      timeLabel: formatTime(event.timestamp),
-      stage: event.stage,
-      message: event.message,
-      detail: [
-        event.batch ? `batch ${event.batch}` : "",
-        event.candidateId ? event.candidateId : "",
-      ].filter(Boolean).join(" - ") || null,
-      progressLabel:
-        typeof event.progress === "number"
-          ? `${Math.round(Math.max(0, Math.min(1, event.progress)) * 100)}%`
-          : null,
-      sopLabel: /\bSOP:\s*pass\b/i.test(event.message)
-        ? "SOP pass"
-        : /\bSOP:\s*needs_review\b/i.test(event.message)
-          ? "SOP review"
-          : /\bSOP:\s*fail\b/i.test(event.message)
-            ? "SOP fail"
-            : null,
-    }));
+function activityMessageLabel(message: string, lang: UiLanguage, t: Translator): string {
+  if (lang === "en") return message;
+  if (/\bSOP:\s*pass\b/i.test(message)) return t("The video passed SOP and is ready for the next step.");
+  if (/\bSOP:\s*needs_review\b/i.test(message)) return t("The video needs SOP review before publishing.");
+  if (/\bSOP:\s*fail\b/i.test(message)) return t("The video failed SOP and is blocked from publishing.");
+  if (/\b(fail|failed|error|timeout|timed out)\b/i.test(message)) {
+    return t("This stage failed. Open the task details or server log before retrying.");
+  }
+  if (/\b(skip|skipped)\b/i.test(message)) return t("This item was skipped.");
+  if (/\b(complete|completed|ready|finished|uploaded|prepared)\b/i.test(message)) {
+    return t("This stage completed.");
+  }
+  if (/\b(queue|queued|start|started|running|processing|scanning|generating|rendering)\b/i.test(message)) {
+    return t("This stage is running.");
+  }
+  return t("Production activity recorded.");
 }
 
 export function RecentActivity({ events }: { events?: ProductionActivityEvent[] }) {
   const t = useT();
+  const { lang } = useLanguage();
   const rows = formatActivityRows(events);
 
   return (
@@ -96,12 +70,16 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
                 {row.timeLabel}
               </div>
               <div className="text-xs font-semibold uppercase tracking-wide text-blue-300">
-                {t(row.stage)}
+                {activityStageLabel(row.stage, t)}
               </div>
               <div className="min-w-0">
-                <div className="break-words text-sm leading-5 text-foreground">{t(row.message)}</div>
+                <div className="break-words text-sm leading-5 text-foreground">
+                  {activityMessageLabel(row.message, lang, t)}
+                </div>
                 {row.detail && (
-                  <div className="mt-1 text-xs text-muted-foreground">{row.detail}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    {row.detail.replace(/^batch (\d+)/, (_, batch: string) => t("batch {batch}", { batch }))}
+                  </div>
                 )}
               </div>
               <div className="flex items-center justify-end gap-2">

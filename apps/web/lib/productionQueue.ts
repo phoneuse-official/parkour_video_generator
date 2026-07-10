@@ -5,7 +5,7 @@ import path from "node:path";
 import type { CompanyId } from "@/config/brand";
 import type { AutoProduceMode } from "@/lib/autoProduceClient";
 
-export type ProductionStage = "source" | "script" | "prepare" | "render" | "upload";
+export type ProductionStage = "source" | "script" | "prepare" | "render" | "repair" | "upload";
 export type ProductionTaskStatus =
   | "queued"
   | "running"
@@ -340,6 +340,7 @@ export function createDaily100Job(options: {
   batchSize?: number;
   maxBatches?: number;
   scanFirst?: boolean;
+  renderPaused?: boolean;
 }): ProductionJob {
   const db = openDb();
   const existing = db.prepare(`
@@ -368,12 +369,14 @@ export function createDaily100Job(options: {
       UPDATE production_jobs
       SET production_mode = ?,
           render_quality = ?,
+          render_paused = ?,
           updated_at = ?,
           last_message = ?
       WHERE id = ?
     `).run(
       productionMode,
       renderQuality,
+      boolToInt(options.renderPaused === true),
       timestamp,
       `Daily100 settings updated to compact 55-70s ${modeLabel} mode.`,
       existingId,
@@ -401,10 +404,10 @@ export function createDaily100Job(options: {
     db.prepare(`
       INSERT INTO production_jobs (
         id, kind, status, company_id, production_mode, render_quality,
-        target_videos, batch_size, max_batches, scan_first, stop_requested,
+        target_videos, batch_size, max_batches, scan_first, stop_requested, render_paused,
         started_at, updated_at, last_message, bottleneck_stage
       )
-      VALUES (?, 'daily100', 'running', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'source')
+      VALUES (?, 'daily100', 'running', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'source')
     `).run(
       jobId,
       options.companyId,
@@ -414,6 +417,7 @@ export function createDaily100Job(options: {
       batchSize,
       maxBatches,
       boolToInt(options.scanFirst !== false),
+      boolToInt(options.renderPaused === true),
       timestamp,
       timestamp,
       `Daily100 compact ${modeLabel} job queued for 55-70s videos. Start \`pnpm production:worker\` if workers are not already running.`,
@@ -512,6 +516,7 @@ function summarizeJobRow(db: SqliteDatabase, row: Record<string, unknown>): Prod
         script: 0,
         prepare: 0,
         render: 0,
+        repair: 0,
         upload: 0,
       };
   const events = db.prepare(`
@@ -576,7 +581,7 @@ function summarizeJobRow(db: SqliteDatabase, row: Record<string, unknown>): Prod
     etaMinutes,
     averageRenderMinutes,
     bottleneckStage: typeof row.bottleneck_stage === "string" ? row.bottleneck_stage : "unknown",
-    preparedQueueCount: queueDepths.render + queueDepths.upload,
+    preparedQueueCount: queueDepths.render + queueDepths.repair + queueDepths.upload,
     renderQueueCount: queueDepths.render,
     queueDepths,
     failureSummary,
@@ -595,6 +600,7 @@ function getQueueDepthsForJob(db: SqliteDatabase, jobId: string): ProductionQueu
     script: 0,
     prepare: 0,
     render: 0,
+    repair: 0,
     upload: 0,
   };
   const placeholders = TASK_ACTIVE_STATUSES.map(() => "?").join(",");
@@ -731,14 +737,14 @@ export function claimTask<TPayload>(
       JOIN production_jobs job ON job.id = task.job_id
       WHERE task.stage = ?
         AND job.status = 'running'
-        AND (? != 'render' OR COALESCE(job.render_paused, 0) = 0)
+        AND ((? != 'render' AND ? != 'repair') OR COALESCE(job.render_paused, 0) = 0)
         AND (
           (task.status IN ('queued', 'retrying') AND task.run_after <= ?)
           OR (task.status = 'running' AND task.lease_expires_at IS NOT NULL AND task.lease_expires_at < ?)
         )
       ORDER BY task.sort_key ASC, task.created_at ASC
       LIMIT 1
-    `).get(stage, stage, timestamp, timestamp);
+    `).get(stage, stage, stage, timestamp, timestamp);
     if (!row) {
       db.exec("COMMIT;");
       return null;
@@ -905,7 +911,7 @@ export function activeBacklogCount(jobId: string): number {
   const row = db.prepare(`
     SELECT COUNT(*) AS count
     FROM production_tasks
-    WHERE job_id = ? AND stage IN ('script', 'prepare', 'render', 'upload') AND status IN (${placeholders})
+    WHERE job_id = ? AND stage IN ('script', 'prepare', 'render', 'repair', 'upload') AND status IN (${placeholders})
   `).get(jobId, ...TASK_ACTIVE_STATUSES);
   return Number(row?.count ?? 0);
 }

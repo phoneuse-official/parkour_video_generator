@@ -4,16 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Download, Eye, RotateCcw, Star, X } from "lucide-react";
 import { useLanguage, useT } from "@/lib/i18n";
-
-export type LibraryRender = {
-  id: string;
-  title: string;
-  engine: "remotion" | "worker-ffmpeg";
-  href: string;
-  sizeBytes: number;
-  updatedAt: string;
-  parentJobId?: string;
-};
+import type { LibraryRender } from "@/lib/libraryRenders";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) {
@@ -25,33 +16,70 @@ function formatBytes(bytes: number): string {
 export function RenderCard({
   render,
   best,
+  selected,
   onToggleBest,
+  onToggleSelected,
 }: {
   render: LibraryRender;
   best: boolean;
+  selected: boolean;
   onToggleBest: () => void;
+  onToggleSelected: () => void;
 }) {
   const t = useT();
   const { lang } = useLanguage();
   const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   const [previewOpen, setPreviewOpen] = useState(false);
-  const returnHref = render.engine === "worker-ffmpeg" ? "/create?mode=remix" : "/studio";
-  const returnLabel = render.engine === "worker-ffmpeg" ? "Open Remix" : "Open Studio";
+  const returnHref =
+    render.pipeline === "remix"
+      ? "/create?mode=remix"
+      : render.pipeline === "exclusive"
+        ? `/create?mode=exclusive&client=${render.clientId ?? "dapital"}`
+        : "/production";
+  const returnLabel =
+    render.pipeline === "remix"
+      ? "Open Remix"
+      : render.pipeline === "exclusive"
+        ? "Open Create"
+        : "Open Production";
 
   return (
     <>
       <article className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggleSelected}
+          aria-label={t("Select {title}", { title: render.title })}
+          className="h-4 w-4 shrink-0 accent-blue-500"
+        />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 max-w-full break-all text-sm font-semibold md:line-clamp-1">
               {render.title}
             </h2>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {t(render.engine)}
+              {t(render.sourceLabel)}
             </span>
             <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
-              {t("ready to review")}
+              {t(render.role)}
             </span>
+            {render.gate && (
+              <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                render.gate === "pass"
+                  ? "bg-green-500/10 text-green-400"
+                  : render.gate === "repair" || render.gate === "manual_review"
+                    ? "bg-amber-500/10 text-amber-300"
+                    : render.gate === "fail"
+                      ? "bg-red-500/10 text-red-300"
+                      : "bg-muted text-muted-foreground"
+              }`}>
+                {t(render.gate)}{typeof render.gateScore === "number" ? ` ${render.gateScore}` : ""}
+              </span>
+            )}
+            {render.readyToPost && (
+              <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">{t("publish-ready")}</span>
+            )}
             {best && (
               <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-400">
                 {t("best variant")}
@@ -64,7 +92,8 @@ export function RenderCard({
             )}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {formatBytes(render.sizeBytes)} - {new Date(render.updatedAt).toLocaleString(dateLocale)}
+            {render.sizeBytes > 0 ? formatBytes(render.sizeBytes) : t("size pending")} - {new Date(render.updatedAt).toLocaleString(dateLocale)}
+            {render.number ? ` - ${t("script #{n}", { n: render.number })}` : ""}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">

@@ -5,6 +5,7 @@ import { COMPANY_CONFIGS } from "@/config/brand";
 import { xaiStructuredOutput } from "@/lib/_node/xaiClient";
 import { openaiStructuredOutput } from "@/lib/openai";
 import { appendUsage, countDailyUsage, defaultScores, readBaselines } from "./store";
+import { readPerformanceFeedback, type PerformanceFeedback } from "./performanceFeedback";
 import type { CandidatePost, CandidateScores, DiscoveryConfig } from "./types";
 
 type ScoreResponse = {
@@ -291,6 +292,27 @@ function composite(scores: CandidateScores, config: DiscoveryConfig) {
   return scores;
 }
 
+export function applyPerformanceFeedback(
+  candidate: CandidatePost,
+  scores: CandidateScores,
+  feedback: PerformanceFeedback,
+): CandidateScores {
+  const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
+  for (const companyId of Object.keys(scores.compositeScore) as CompanyId[]) {
+    const learned = feedback.companies[companyId];
+    if (!learned || learned.sampleCount < 10) continue;
+    const platformBonus = (learned.platformLift[candidate.platform] ?? 0) * 5;
+    const termMatches = learned.winningTerms.filter((term) => text.includes(term)).length;
+    const termBonus = Math.min(3, termMatches);
+    const adjustment = Math.max(-5, Math.min(8, platformBonus + termBonus));
+    scores.compositeScore[companyId] = Math.max(0, Math.min(100, scores.compositeScore[companyId] + adjustment));
+    if (Math.abs(adjustment) >= 0.5) {
+      scores.reasons[companyId] = `${scores.reasons[companyId]} Historical publish feedback ${adjustment >= 0 ? "+" : ""}${adjustment.toFixed(1)} (${learned.sampleCount} samples).`;
+    }
+  }
+  return scores;
+}
+
 function applyInterviewCoderFitCaps(candidate: CandidatePost, scores: CandidateScores): CandidateScores {
   const text = `${candidate.title ?? ""} ${candidate.text}`.toLowerCase();
   if (!isInternalWorkplaceOnlyInterviewCoderSource(text)) {
@@ -310,6 +332,7 @@ export async function scoreCandidates(
   config: DiscoveryConfig,
   scanId: string,
 ): Promise<{ scored: Array<{ candidate: CandidatePost; scores: CandidateScores }>; used: number; budgetLimited: boolean }> {
+  const feedback = await readPerformanceFeedback();
   const dailyUsed = await countDailyUsage("score");
   const remaining = Math.max(0, config.maxLlmScoresPerDay - dailyUsed);
   const allowed = Math.min(config.maxLlmScoresPerScan, remaining);
@@ -325,10 +348,10 @@ export async function scoreCandidates(
     if (!selectedIds.has(candidate.id)) {
       scored.push({
         candidate,
-        scores: composite(
+        scores: applyPerformanceFeedback(candidate, composite(
           applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity))),
           config,
-        ),
+        ), feedback),
       });
       continue;
     }
@@ -405,15 +428,19 @@ export async function scoreCandidates(
       }
       scored.push({
         candidate,
-        scores: composite(applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, scores)), config),
+        scores: applyPerformanceFeedback(
+          candidate,
+          composite(applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, scores)), config),
+          feedback,
+        ),
       });
     } catch {
       scored.push({
         candidate,
-        scores: composite(
+        scores: applyPerformanceFeedback(candidate, composite(
           applyInterviewCoderFitCaps(candidate, applySourceVerificationCaps(candidate, heuristicScores(candidate, velocity))),
           config,
-        ),
+        ), feedback),
       });
     }
   }

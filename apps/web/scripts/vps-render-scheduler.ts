@@ -42,6 +42,7 @@ function usage(): string {
     "  vps-render-scheduler tick",
     "  vps-render-scheduler enqueue-exclusive --company=cluely --start=1 --limit=60",
     "  vps-render-scheduler enqueue-command --id=job-id --label='Label' --command='pnpm ...'",
+    "  vps-render-scheduler task --id=job-id --action=pause|resume|cancel|reprioritize [--priority=50]",
     "",
     "The scheduler stores state in GENERATED_DIR/history/vps-render-scheduler.json.",
   ].join("\n");
@@ -106,6 +107,7 @@ async function enqueueExclusive(): Promise<void> {
     label: argValue("label") ?? `${company} exclusive batch ${start}-${start + limit - 1}`,
     kind: "exclusive-batch",
     resourceClass: "render-heavy",
+    resourceUnits: Math.max(1, numberArg("resource-units", 4)),
     priority: numberArg("priority", 50),
     command,
     cwd: WEB_ROOT,
@@ -130,6 +132,7 @@ async function enqueueCommand(): Promise<void> {
     label,
     kind,
     resourceClass,
+    resourceUnits: resourceClass === "light" ? 0 : Math.max(1, numberArg("resource-units", 4)),
     priority: numberArg("priority", 10),
     command,
     cwd: argValue("cwd") ?? REPO_ROOT,
@@ -161,11 +164,28 @@ async function status(): Promise<void> {
 
 async function tick(): Promise<void> {
   const result = await tickVpsRenderScheduler();
-  if (result.startedTask) {
-    console.log(`started ${result.startedTask.id}: ${result.startedTask.label}`);
+  if (result.startedTasks.length > 0) {
+    for (const task of result.startedTasks) {
+      console.log(`started ${task.id}: ${task.label}`);
+    }
     return;
   }
   console.log(`held: ${result.decision}`);
+}
+
+async function updateTask(): Promise<void> {
+  const { updateVpsSchedulerTask } = await import("@/lib/vpsRenderScheduler");
+  const taskId = argValue("id");
+  const action = argValue("action");
+  if (!taskId || !action || !["pause", "resume", "cancel", "reprioritize"].includes(action)) {
+    throw new Error("--id and --action=pause|resume|cancel|reprioritize are required.");
+  }
+  const task = await updateVpsSchedulerTask({
+    taskId,
+    action: action as "pause" | "resume" | "cancel" | "reprioritize",
+    priority: action === "reprioritize" ? numberArg("priority", 0) : undefined,
+  });
+  console.log(`${task.status} ${task.id}: ${task.label}`);
 }
 
 async function main(): Promise<number> {
@@ -185,6 +205,10 @@ async function main(): Promise<number> {
   }
   if (command === "enqueue-command") {
     await enqueueCommand();
+    return 0;
+  }
+  if (command === "task") {
+    await updateTask();
     return 0;
   }
   console.error(usage());

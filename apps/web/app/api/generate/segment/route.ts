@@ -167,10 +167,8 @@ export async function PATCH(req: Request) {
       { status: 400 },
     );
   }
-  const segmentPacing: SegmentPacing | undefined = (() => {
-    const { loadBrandPlaybook } = require("@/lib/brandPlaybook") as typeof import("@/lib/brandPlaybook");
-    return loadBrandPlaybook(company.id)?.pacing;
-  })();
+  const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
+  const segmentPacing: SegmentPacing | undefined = loadBrandPlaybook(company.id)?.pacing;
 
   if (!isSafeVariantId(body.variantId)) {
     return NextResponse.json(

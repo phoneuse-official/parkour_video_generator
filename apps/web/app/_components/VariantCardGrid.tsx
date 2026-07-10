@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { Player } from "@remotion/player";
+import { Play } from "lucide-react";
 
 import { MainComposition } from "@/remotion/MainComposition";
 import { getCompositionDurationFrames } from "@/lib/compositionTiming";
 import type { GenerateResponse, MainCompositionInputProps } from "@/lib/types";
 import type { VideoVariant } from "@/lib/variant";
 import type { CompanyId } from "@/config/brand";
+import { useLanguage, useT, type Translator } from "@/lib/i18n";
 import {
   canGenerateStudioPreview,
   canStartStudioRender,
@@ -59,12 +61,12 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
-function scriptModeLabel(value: string | undefined): string {
-  if (value === "soft_ad_short") return "Soft ad short";
-  if (value === "tool_or_resource") return "Tool/resource";
-  if (value === "technical_explainer") return "Technical explainer";
-  if (value === "fix_tutorial") return "Fix tutorial";
-  return value ?? "Not set";
+function scriptModeLabel(value: string | undefined, t: Translator): string {
+  if (value === "soft_ad_short") return t("Soft ad short");
+  if (value === "tool_or_resource") return t("Tool/resource");
+  if (value === "technical_explainer") return t("Technical explainer");
+  if (value === "fix_tutorial") return t("Fix tutorial");
+  return value ?? t("Not set");
 }
 
 function sopToneClass(status: string | undefined): string {
@@ -85,6 +87,8 @@ export function VariantCardGrid({
   onSendToRemix,
   sendingRemixVariantIds = new Set(),
 }: VariantCardGridProps) {
+  const t = useT();
+  const { lang } = useLanguage();
   const [activeVariantId, setActiveVariantId] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -114,9 +118,9 @@ export function VariantCardGrid({
   return (
     <div className="rounded-lg border border-border bg-card p-5">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-xl font-semibold">Video Variants</h2>
+        <h2 className="text-xl font-semibold">{t("Video Variants")}</h2>
         <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
-          {cards.length} outputs
+          {t("{count} outputs", { count: cards.length })}
         </span>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
@@ -142,14 +146,14 @@ export function VariantCardGrid({
             >
               <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded bg-muted px-2 py-1 font-semibold text-foreground">
-                  {card.variant.title}
+                  {t(card.variant.title)}
                 </span>
                 <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
-                  B-roll: {card.variant.enableBroll ? "on" : "off"}
+                  {t("B-roll: {status}", { status: card.variant.enableBroll ? t("on") : t("off") })}
                 </span>
                 {card.variant.recommended && (
                   <span className="rounded bg-blue-500/10 px-2 py-1 font-semibold text-blue-400">
-                    best script
+                    {t("best script")}
                   </span>
                 )}
               </div>
@@ -158,7 +162,7 @@ export function VariantCardGrid({
                 htmlFor={`${card.variant.id}-script`}
                 className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
               >
-                Editable script
+                {t("Editable script")}
               </label>
               <textarea
                 id={`${card.variant.id}-script`}
@@ -171,7 +175,7 @@ export function VariantCardGrid({
               />
               {scriptEditDisabledReason && (
                 <p className="mb-3 text-xs text-muted-foreground">
-                  Script editing locked: {scriptEditDisabledReason}
+                  {t("Script editing locked: {reason}", { reason: t(scriptEditDisabledReason) })}
                 </p>
               )}
 
@@ -179,31 +183,46 @@ export function VariantCardGrid({
                 <div className="mb-3 rounded-lg border border-border bg-card p-3 text-xs">
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <span className="rounded bg-muted px-2 py-1 font-semibold text-foreground">
-                      Mode: {scriptModeLabel(
+                      {t("Mode: {mode}", { mode: scriptModeLabel(
                         card.preview.response.scriptMode ??
                           card.preview.response.qualityReport?.sopCompliance?.script.scriptMode,
-                      )}
+                        t,
+                      ) })}
                     </span>
                     <span className={`rounded border px-2 py-1 font-semibold ${sopToneClass(card.preview.response.qualityReport?.sopCompliance?.status)}`}>
-                      SOP: {card.preview.response.qualityReport?.sopCompliance?.status ?? "not checked"}
+                      {t("SOP: {status}", {
+                        status: t(card.preview.response.qualityReport?.sopCompliance?.status ?? "not checked"),
+                      })}
                     </span>
                     <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
-                      B-roll slots: {card.preview.response.qualityReport?.sopCompliance?.broll.slots.length ?? 0}
+                      {t("B-roll slots: {count}", {
+                        count: card.preview.response.qualityReport?.sopCompliance?.broll.slots.length ?? 0,
+                      })}
                     </span>
                     {typeof card.preview.response.qualityReport?.visualBeats?.brollQualityScore === "number" && (
                       <span className="rounded bg-muted px-2 py-1 text-muted-foreground">
-                        B-roll score: {card.preview.response.qualityReport.visualBeats.brollQualityScore}
+                        {t("B-roll score: {score}", {
+                          score: card.preview.response.qualityReport.visualBeats.brollQualityScore,
+                        })}
                       </span>
                     )}
                   </div>
                   {card.preview.response.qualityReport?.sopCompliance?.issues[0] && (
                     <p className="text-muted-foreground">
-                      First SOP issue: {card.preview.response.qualityReport.sopCompliance.issues[0].message}
+                      {t("First SOP issue: {issue}", {
+                        issue: lang === "zh"
+                          ? t("Review the SOP details before rendering.")
+                          : card.preview.response.qualityReport.sopCompliance.issues[0].message,
+                      })}
                     </p>
                   )}
                   {card.preview.response.qualityReport?.visualBeats?.brollStyleWarnings?.[0] && (
                     <p className="mt-1 text-muted-foreground">
-                      B-roll warning: {card.preview.response.qualityReport.visualBeats.brollStyleWarnings[0]}
+                      {t("B-roll warning: {warning}", {
+                        warning: lang === "zh"
+                          ? t("Review the B-roll match before rendering.")
+                          : card.preview.response.qualityReport.visualBeats.brollStyleWarnings[0],
+                      })}
                     </p>
                   )}
                 </div>
@@ -215,7 +234,7 @@ export function VariantCardGrid({
                     <div>
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                          Caption
+                          {t("Caption")}
                         </p>
                         <button
                           onClick={() =>
@@ -223,7 +242,7 @@ export function VariantCardGrid({
                           }
                           className="rounded-lg border border-border px-3 py-1 text-xs font-bold text-foreground transition hover:bg-muted"
                         >
-                          {copyValue === `${card.variant.id}-caption` ? "Copied" : "Copy caption"}
+                          {copyValue === `${card.variant.id}-caption` ? t("Copied") : t("Copy caption")}
                         </button>
                       </div>
                       <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 text-xs leading-5 text-muted-foreground">
@@ -235,7 +254,7 @@ export function VariantCardGrid({
                     <div>
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                          DM reply
+                          {t("DM reply")}
                         </p>
                         <button
                           onClick={() =>
@@ -243,7 +262,7 @@ export function VariantCardGrid({
                           }
                           className="rounded-lg border border-border px-3 py-1 text-xs font-bold text-foreground transition hover:bg-muted"
                         >
-                          {copyValue === `${card.variant.id}-dm` ? "Copied" : "Copy DM"}
+                          {copyValue === `${card.variant.id}-dm` ? t("Copied") : t("Copy DM")}
                         </button>
                       </div>
                       <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-card p-3 text-xs leading-5 text-muted-foreground">
@@ -256,8 +275,7 @@ export function VariantCardGrid({
 
               {card.preview.kind === "idle" && (
                 <p className="mb-3 text-xs text-amber-300">
-                  Script changed or not generated yet. Generate preview before
-                  creating the MP4.
+                  {t("Script changed or not generated yet. Generate preview before creating the MP4.")}
                 </p>
               )}
 
@@ -284,19 +302,8 @@ export function VariantCardGrid({
                       onClick={() => setActiveVariantId(card.variant.id)}
                       className="flex h-full w-full items-center justify-center gap-2 bg-card text-muted-foreground transition hover:text-foreground"
                     >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                        className="h-8 w-8 shrink-0"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                      <span className="text-sm">Load preview</span>
+                      <Play className="h-8 w-8 shrink-0" fill="currentColor" />
+                      <span className="text-sm">{t("Load preview")}</span>
                     </button>
                   )
                 ) : card.preview.kind === "loading" ? (
@@ -307,15 +314,15 @@ export function VariantCardGrid({
                         style={{ width: `${Math.round(card.preview.progress * 100)}%` }}
                       />
                     </div>
-                    <span>{card.preview.stage}</span>
+                    <span>{lang === "zh" ? t("Generating preview...") : card.preview.stage}</span>
                   </div>
                 ) : card.preview.kind === "error" ? (
                   <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-red-300">
-                    {card.preview.message}
+                    {lang === "zh" ? t("Preview generation failed. Check the source and retry.") : card.preview.message}
                   </div>
                 ) : (
                   <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm text-muted-foreground">
-                    Preview not generated yet.
+                    {t("Preview not generated yet.")}
                   </div>
                 )}
               </div>
@@ -331,27 +338,27 @@ export function VariantCardGrid({
                   className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {card.preview.kind === "loading"
-                    ? `Generating... ${Math.round(card.preview.progress * 100)}%`
+                    ? t("Generating... {percent}%", { percent: Math.round(card.preview.progress * 100) })
                     : card.preview.kind === "ready"
-                      ? "Regenerate preview"
-                      : "Generate preview"}
+                      ? t("Regenerate preview")
+                      : t("Generate preview")}
                 </button>
                 <button
                   onClick={() => {
-                    if (!window.confirm("Replace the current script with this one?")) {
+                    if (!window.confirm(t("Replace the current script with this one?"))) {
                       return;
                     }
                     onUseScript(card.variant.script);
                   }}
                   className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                 >
-                  Use this script
+                  {t("Use this script")}
                 </button>
                 <button
                   onClick={() => onCopyScript(card.variant.script, card.variant.id)}
                   className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                 >
-                  {copyValue === card.variant.id ? "Copied" : "Copy script"}
+                  {copyValue === card.variant.id ? t("Copied") : t("Copy script")}
                 </button>
                 <button
                   onClick={() => onRender(card.variant.id)}
@@ -360,10 +367,10 @@ export function VariantCardGrid({
                   className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {card.render.kind === "queued"
-                    ? "Queued"
+                    ? t("Queued")
                     : card.render.kind === "rendering"
-                      ? `Creating MP4... ${Math.round(card.render.progress * 100)}%`
-                      : "Create MP4"}
+                      ? t("Creating MP4... {percent}%", { percent: Math.round(card.render.progress * 100) })
+                      : t("Create MP4")}
                 </button>
                 {card.render.kind === "rendered" && (
                   <>
@@ -371,30 +378,30 @@ export function VariantCardGrid({
                       key={`${card.variant.id}-${card.render.at}`}
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&t=${card.render.at}`}
                       download
-                      title="Download the verified MP4 render."
+                      title={t("Download the verified MP4 render.")}
                       className="inline-flex items-center justify-center rounded-lg border border-green-500 px-4 py-2 text-sm font-bold text-green-400 transition hover:bg-green-500 hover:text-white"
                     >
-                      Download video
+                      {t("Download video")}
                     </a>
                     <a
                       href={`/api/render/file?companyId=${companyId}&variantId=${card.variant.id}&format=text&t=${card.render.at}`}
                       download
-                      title="Download the caption and DM reply text generated with this render."
+                      title={t("Download the caption and DM reply text generated with this render.")}
                       className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2 text-sm font-bold text-foreground transition hover:bg-muted"
                     >
-                      Caption/DM file
+                      {t("Caption/DM file")}
                     </a>
                     {onSendToRemix && (
                       <button
                         type="button"
                         onClick={() => onSendToRemix(card.variant.id)}
                         disabled={sendingRemixVariantIds.has(card.variant.id)}
-                        title="Send this rendered MP4 to Remix Variants as a source video."
+                        title={t("Send this rendered MP4 to Remix Variants as a source video.")}
                         className="inline-flex items-center justify-center rounded-lg border border-blue-500 px-4 py-2 text-sm font-bold text-blue-400 transition hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {sendingRemixVariantIds.has(card.variant.id)
-                          ? "Sending..."
-                          : "Send to Remix Variants"}
+                          ? t("Sending...")
+                          : t("Send to Remix Variants")}
                       </button>
                     )}
                   </>
@@ -404,17 +411,17 @@ export function VariantCardGrid({
               {(previewDisabledReason || renderDisabledReason) && (
                 <div className="mt-3 grid gap-2 text-xs text-muted-foreground">
                   {previewDisabledReason && (
-                    <p>Preview: {previewDisabledReason}</p>
+                    <p>{t("Preview: {reason}", { reason: t(previewDisabledReason) })}</p>
                   )}
                   {renderDisabledReason && (
-                    <p>MP4: {renderDisabledReason}</p>
+                    <p>{t("MP4: {reason}", { reason: t(renderDisabledReason) })}</p>
                   )}
                 </div>
               )}
 
               {card.render.kind === "idle" && card.preview.kind === "ready" && (
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Click Create MP4 to generate the final downloadable video.
+                  {t("Click Create MP4 to generate the final downloadable video.")}
                 </p>
               )}
 
@@ -432,37 +439,47 @@ export function VariantCardGrid({
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold">
-                      {card.render.kind === "queued" ? "Waiting for current render" : card.render.stage}
+                      {card.render.kind === "queued"
+                        ? t("Waiting for current render")
+                        : lang === "zh"
+                          ? t("Rendering MP4...")
+                          : card.render.stage}
                     </span>
                     {renderElapsedMs !== null && (
                       <span className="text-blue-200">
-                        elapsed {formatDuration(renderElapsedMs)}
+                        {t("elapsed {duration}", { duration: formatDuration(renderElapsedMs) })}
                       </span>
                     )}
                   </div>
                   <p className="mt-2 text-blue-200/80">
-                    Remotion renders can pause near media-heavy stages; progress is still updating while this panel is visible.
+                    {t("Remotion renders can pause near media-heavy stages; progress is still updating while this panel is visible.")}
                   </p>
                 </div>
               )}
 
               {card.render.kind === "rendered" && (
                 <p className="mt-3 text-xs text-green-400">
-                  Your final video is ready
-                  {card.render.durationMs ? ` after ${formatDuration(card.render.durationMs)}` : ""}.
-                  {" "}Click Download video.
+                  {t("Your final video is ready{duration}. Click Download video.", {
+                    duration: card.render.durationMs
+                      ? t(" after {duration}", { duration: formatDuration(card.render.durationMs) })
+                      : "",
+                  })}
                 </p>
               )}
 
               {card.remixError && (
                 <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm whitespace-pre-wrap text-amber-100">
-                  Send to Remix failed: {card.remixError}
+                  {lang === "zh"
+                    ? t("Send to Remix failed. Review the task details and retry.")
+                    : t("Send to Remix failed: {error}", { error: card.remixError })}
                 </div>
               )}
 
               {card.render.kind === "error" && (
                 <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm whitespace-pre-wrap text-red-200">
-                  {card.render.message}
+                  {lang === "zh"
+                    ? t("MP4 rendering failed. Review the task details and retry.")
+                    : card.render.message}
                 </div>
               )}
             </article>

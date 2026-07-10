@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, Sparkles, WandSparkles } from "lucide-react";
+import { useLanguage, useT } from "@/lib/i18n";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import type { ScriptMode } from "@/lib/types";
 import { BrollWorkbench } from "./broll-workbench";
@@ -72,6 +73,8 @@ export function StudioScriptStep({
   onSelectCandidate,
   onSelectSlot,
 }: ScriptStepProps) {
+  const t = useT();
+  const { lang } = useLanguage();
   const canBuildQualityPreviews = canBuildStudioQualityPreviews({
     visualSlotCount: visualSlots.length,
     confirmedSlotCount,
@@ -79,9 +82,9 @@ export function StudioScriptStep({
   });
   const readiness = studioBrollReadiness({ visualSlots, brollPlanStale });
   const autoAttachDisabledReason = visualSlots.length === 0
-    ? "Plan B-roll slots before auto-attaching picks."
+    ? t("Plan B-roll slots before auto-attaching picks.")
     : brollPlanStale
-      ? "Re-plan B-roll after script edits before auto-attaching picks."
+      ? t("Re-plan B-roll after script edits before auto-attaching picks.")
     : null;
   const buildDisabledReason = canBuildQualityPreviews
     ? null
@@ -89,6 +92,29 @@ export function StudioScriptStep({
   const readinessClass = readiness.tone === "ready"
     ? "border-green-500/30 bg-green-500/10 text-green-200"
     : "border-amber-500/30 bg-amber-500/10 text-amber-100";
+  const missingLines = readiness.missingLineNumbers.slice(0, 5).join(", ");
+  const remainingMissing = Math.max(0, readiness.missingLineNumbers.length - 5);
+  const readinessMessage = readiness.kind === "empty"
+    ? t("Plan B-roll slots before building the clean and directed previews.")
+    : readiness.kind === "stale"
+      ? t("Script changed after B-roll planning. Re-plan B-roll before building the directed cut.")
+      : readiness.kind === "needs_picks"
+        ? t("Attach B-roll picks for lines {lines}{remaining} before building the directed cut.", {
+          lines: missingLines,
+          remaining: remainingMissing > 0 ? t(" +{count} more", { count: remainingMissing }) : "",
+        })
+        : t("Ready to build clean and directed previews with {count} confirmed B-roll picks.", {
+          count: visualSlots.length,
+        });
+  const handoffMessage = handoffStatus.kind === "idle"
+    ? ""
+    : lang === "en"
+      ? handoffStatus.message
+      : handoffStatus.kind === "loading"
+        ? t("Studio request is running.")
+        : handoffStatus.kind === "ready"
+          ? t("Studio request completed.")
+          : t("Studio request failed. Check the current step and retry.");
 
   return (
     <>
@@ -96,7 +122,7 @@ export function StudioScriptStep({
         <div className="rounded-lg border border-border bg-card p-5">
           {handoffStatus.kind !== "idle" && (
             <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${studioStatusClass(handoffStatus.kind)}`}>
-              {handoffStatus.message}
+              {handoffMessage}
             </p>
           )}
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
@@ -106,7 +132,7 @@ export function StudioScriptStep({
                   htmlFor="studio-script-mode-script-step"
                   className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
                 >
-                  Script mode
+                  {t("Script mode")}
                 </label>
                 <select
                   id="studio-script-mode-script-step"
@@ -116,12 +142,12 @@ export function StudioScriptStep({
                 >
                   {STUDIO_SCRIPT_MODE_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      {t(option.label)}
                     </option>
                   ))}
                 </select>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail}
+                  {t(STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail ?? "")}
                 </p>
               </div>
               <div className="mb-2 flex items-center justify-between gap-3">
@@ -129,10 +155,10 @@ export function StudioScriptStep({
                   htmlFor="studio-script"
                   className="block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
                 >
-                  Base script
+                  {t("Base script")}
                 </label>
                 <span className="text-[11px] font-medium text-muted-foreground">
-                  {script.trim().split(/\n+/).filter(Boolean).length} lines
+                  {t("{count} lines", { count: script.trim().split(/\n+/).filter(Boolean).length })}
                 </span>
               </div>
               <textarea
@@ -150,10 +176,10 @@ export function StudioScriptStep({
                   htmlFor="studio-alt-script"
                   className="block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
                 >
-                  Alternate script
+                  {t("Alternate script")}
                 </label>
                 <span className="text-[11px] font-medium text-muted-foreground">
-                  {alternateScript.trim().split(/\n+/).filter(Boolean).length} lines
+                  {t("{count} lines", { count: alternateScript.trim().split(/\n+/).filter(Boolean).length })}
                 </span>
               </div>
               <textarea
@@ -173,7 +199,7 @@ export function StudioScriptStep({
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500"
             >
               <Sparkles className="h-4 w-4" />
-              Re-plan B-roll
+              {t("Re-plan B-roll")}
             </button>
             <button
               type="button"
@@ -183,7 +209,7 @@ export function StudioScriptStep({
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
-              Build quality previews
+              {t("Build quality previews")}
             </button>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -193,7 +219,7 @@ export function StudioScriptStep({
               className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
             >
               <WandSparkles className="h-3.5 w-3.5" />
-              Rewrite text + auto B-roll
+              {t("Rewrite text + auto B-roll")}
             </button>
             <button
               type="button"
@@ -201,7 +227,7 @@ export function StudioScriptStep({
               className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
             >
               <WandSparkles className="h-3.5 w-3.5" />
-              Re-plan + auto attach
+              {t("Re-plan + auto attach")}
             </button>
             <button
               type="button"
@@ -211,18 +237,18 @@ export function StudioScriptStep({
               className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              Auto attach best
+              {t("Auto attach best")}
             </button>
             <button
               type="button"
               onClick={onResetSample}
               className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
             >
-              Reset sample
+              {t("Reset sample")}
             </button>
           </div>
           <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${readinessClass}`}>
-            {readiness.message}
+            {readinessMessage}
           </p>
         </div>
       </section>

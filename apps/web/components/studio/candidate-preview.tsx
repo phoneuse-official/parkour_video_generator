@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import { useT } from "@/lib/i18n";
 import type { StudioBrollCandidate } from "@/lib/studioBrollTypes";
 
 type CandidatePreviewSize = "slot" | "slotWide" | "summary" | "review" | "inspect";
@@ -34,6 +35,7 @@ export function CandidatePreview({
   fit?: CandidatePreviewFit;
   onPreviewError?: () => void;
 }) {
+  const t = useT();
   const initialPreviewUrl = candidate.thumbnailUrl || candidate.url;
   const [previewUrl, setPreviewUrl] = useState(initialPreviewUrl);
   const [hasPreviewError, setHasPreviewError] = useState(false);
@@ -57,7 +59,7 @@ export function CandidatePreview({
         data-preview-size={size}
         className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-lg border border-red-500/40 bg-red-950/40 p-3 text-center text-[11px] font-semibold uppercase tracking-[0.12em] text-red-200`}
       >
-        preview failed
+        {t("preview failed")}
       </div>
     );
   }
@@ -89,7 +91,7 @@ export function CandidatePreview({
         />
         {showCropBadge && (
           <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
-            Crop preview
+            {t("Crop preview")}
           </span>
         )}
       </div>
@@ -110,7 +112,7 @@ export function CandidatePreview({
         />
         {showCropBadge && (
           <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
-            Crop preview
+            {t("Crop preview")}
           </span>
         )}
       </div>
@@ -132,7 +134,7 @@ export function CandidatePreview({
       />
       {showCropBadge && (
         <span className="absolute left-2 top-2 rounded bg-black/75 px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
-          Crop preview
+          {t("Crop preview")}
         </span>
       )}
     </div>

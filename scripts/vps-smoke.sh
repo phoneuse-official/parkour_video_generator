@@ -31,7 +31,7 @@ unit_env_val() {
 # real restart (incident 2026-07-07: a worker code change never went live because
 # the restart list named a non-existent -extra-1 unit).
 for unit in parkourforge-web parkourforge-video-worker parkourforge-projectx \
-            parkourforge-production-worker; do
+            parkourforge-production-worker parkourforge-render-scheduler.timer; do
   if systemctl is-active --quiet "$unit"; then ok "unit $unit active"
   else bad "unit $unit NOT active"; fi
 done
@@ -99,7 +99,8 @@ else
              NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE DAPITAL_BROLL_LIBRARY_ROOT \
              DAPITAL_RENDER_DIR CLUELY_RENDER_DIR DAPITAL_SCRIPT_XLSX \
              CLUELY_SCRIPT_XLSX DAPITAL_COVER_IMAGE CLUELY_COVER_IMAGE \
-             SPEED_MEME_SELECTED_DIR; do
+             SPEED_MEME_SELECTED_DIR OPERATOR_AUTH_SECRET OPERATOR_EMAIL \
+             OPERATOR_PASSWORD_HASH ARTIFACT_DOWNLOAD_SECRET; do
     v=$(env_val "$key")
     [ -n "$v" ] && ok "env $key set" || bad "env $key MISSING in $ENV_FILE"
   done
@@ -110,6 +111,20 @@ else
     ok "PRODUCTION_WORKER_BASE_URL unset for web service"
   fi
 fi
+
+# ── 5b. release identity and critical source parity ───────────────────────
+RELEASE_MANIFEST="$ROOT/.release-manifest.json"
+if [ -f "$RELEASE_MANIFEST" ]; then
+  release_sha=$(/opt/pf-venv/bin/python -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha", ""))' "$RELEASE_MANIFEST" 2>/dev/null)
+  [ -n "$release_sha" ] && [ "$release_sha" != "unknown" ] \
+    && ok "release manifest identifies $release_sha" \
+    || bad "release manifest has no valid sha"
+else
+  bad "release manifest missing: $RELEASE_MANIFEST"
+fi
+[ -f "$ROOT/apps/web/lib/growthProductionQa.ts" ] \
+  && ok "Growth QA source present" \
+  || bad "Growth QA source missing (Vercel/VPS source drift)"
 
 # Runtime services must use the same generated root as the deploy env. If
 # GENERATED_DIR is missing from systemd, Node falls back to
@@ -203,10 +218,21 @@ if [ -f "$BUILD_ID" ]; then
   stale=$(find "$ROOT/apps/web/app" "$ROOT/apps/web/lib" "$ROOT/apps/web/components" \
     -type f \( -name '*.ts' -o -name '*.tsx' \) -newer "$BUILD_ID" 2>/dev/null | head -3)
   if [ -z "$stale" ]; then ok "Next build newer than all app/lib/components sources"
-  else warn "sources newer than Next build (rebuild needed):"; printf '%s\n' "$stale"; fi
+  else bad "sources newer than Next build (rebuild required):"; printf '%s\n' "$stale"; fi
 else
   bad "no Next build at $BUILD_ID"
 fi
+
+version_json=$(curl -fsS --max-time 10 http://127.0.0.1:3000/api/health/version?local=1 2>/dev/null)
+case "$version_json" in
+  *'"sha"'*)
+    route_sha=$(printf '%s' "$version_json" | /opt/pf-venv/bin/python -c 'import json,sys; print(json.load(sys.stdin).get("current",{}).get("sha",""))' 2>/dev/null)
+    [ -n "${release_sha:-}" ] && [ "$route_sha" = "$release_sha" ] \
+      && ok "version API matches release manifest ($route_sha)" \
+      || bad "version API sha '$route_sha' does not match manifest '${release_sha:-missing}'"
+    ;;
+  *) bad "version API did not return release identity" ;;
+esac
 
 # ── 12. disk headroom ────────────────────────────────────────────────────
 pct=$(df --output=pcent /data 2>/dev/null | tail -1 | tr -dc '0-9')

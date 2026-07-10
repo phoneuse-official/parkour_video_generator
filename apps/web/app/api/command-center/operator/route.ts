@@ -41,6 +41,7 @@ type OverviewLike = {
 
 type OperatorPayload = {
   mode: "ai" | "rules";
+  model?: string;
   headline: string;
   summary: string;
   recommendedActions: string[];
@@ -56,7 +57,19 @@ function lane(overview: OverviewLike, id: string) {
   return overview.workload?.lanes?.find((item) => item.id === id);
 }
 
-function buildRulesPayload(overview: OverviewLike, schedulerDecision: string, queued: number, running: number): OperatorPayload {
+function schedulerDecisionForChinese(decision: string): string {
+  if (decision === "ready") return "资源可用";
+  if (decision === "no queued scheduler task" || decision === "no queued task") return "当前没有排队任务";
+  return "VPS 资源门槛暂未满足";
+}
+
+function buildRulesPayload(
+  overview: OverviewLike,
+  schedulerDecision: string,
+  queued: number,
+  running: number,
+  language: "en" | "zh",
+): OperatorPayload {
   const remix = lane(overview, "remix");
   const exclusive = lane(overview, "exclusive");
   const production = lane(overview, "production");
@@ -65,29 +78,35 @@ function buildRulesPayload(overview: OverviewLike, schedulerDecision: string, qu
   const recommendedActions: string[] = [];
 
   if (schedulerDecision !== "ready") {
-    warnings.push(`Scheduler is holding new heavy work: ${schedulerDecision}.`);
+    warnings.push(language === "zh"
+      ? `调度器暂缓启动新的重型任务：${schedulerDecisionForChinese(schedulerDecision)}。`
+      : `Scheduler is holding new heavy work: ${schedulerDecision}.`);
   }
   if ((exclusive?.running ?? 0) === 0 && queued === 0) {
-    recommendedActions.push("Queue exclusive batches through the VPS scheduler instead of starting them directly.");
+    recommendedActions.push(language === "zh" ? "请把 Exclusive 批次加入 VPS 调度队列。" : "Queue exclusive batches through the VPS scheduler instead of starting them directly.");
   }
   if ((production?.running ?? 0) > 0 && productionJob?.lastMessage) {
-    recommendedActions.push(`Watch Production: ${productionJob.lastMessage}`);
+    recommendedActions.push(language === "zh" ? "Production 正在运行，请查看其当前阶段。" : `Watch Production: ${productionJob.lastMessage}`);
   }
   if ((remix?.running ?? 0) >= 6) {
-    recommendedActions.push("Keep Remix at high utilization; only start exclusive work when the scheduler opens a render slot.");
+    recommendedActions.push(language === "zh" ? "保持 Remix 当前利用率；调度器会在资源允许时启动 Exclusive。" : "Keep Remix at high utilization; only start exclusive work when the scheduler opens a render slot.");
   }
   if (recommendedActions.length === 0) {
-    recommendedActions.push("No manual action needed; let the scheduler tick again.");
+    recommendedActions.push(language === "zh" ? "目前不需要人工操作，等待调度器下一轮检查。" : "No manual action needed; let the scheduler tick again.");
   }
 
   return {
     mode: "rules",
-    headline: schedulerDecision === "ready" ? "VPS can accept one queued task" : "VPS is busy; hold heavy launches",
-    summary: [
-      `Remix: ${remix?.running ?? 0} running, ${remix?.waiting ?? 0} waiting.`,
-      `Exclusive: ${exclusive?.running ?? 0} running.`,
-      `Production: ${production?.running ?? 0} running.`,
-    ].join(" "),
+    headline: language === "zh"
+      ? schedulerDecision === "ready" ? "VPS 可以接收排队任务" : "VPS 当前繁忙，暂缓新的重型任务"
+      : schedulerDecision === "ready" ? "VPS can accept one queued task" : "VPS is busy; hold heavy launches",
+    summary: language === "zh"
+      ? `Remix：${remix?.running ?? 0} 个运行中，${remix?.waiting ?? 0} 个等待中。Exclusive：${exclusive?.running ?? 0} 个运行中。Production：${production?.running ?? 0} 个运行中。`
+      : [
+          `Remix: ${remix?.running ?? 0} running, ${remix?.waiting ?? 0} waiting.`,
+          `Exclusive: ${exclusive?.running ?? 0} running.`,
+          `Production: ${production?.running ?? 0} running.`,
+        ].join(" "),
     recommendedActions,
     warnings,
     scheduler: { queued, running, decision: schedulerDecision },
@@ -104,9 +123,11 @@ function stripCodeFence(value: string): string {
 
 export async function POST(request: Request) {
   let overview: OverviewLike = {};
+  let language: "en" | "zh" = "en";
   try {
-    const body = await request.json() as { overview?: OverviewLike };
+    const body = await request.json() as { overview?: OverviewLike; language?: unknown };
     overview = body.overview ?? {};
+    language = body.language === "zh" ? "zh" : "en";
   } catch {
     overview = {};
   }
@@ -125,18 +146,19 @@ export async function POST(request: Request) {
   const schedulerDecision = gate.ok ? "ready" : gate.reason;
   const queued = schedulerState.tasks.filter((task) => task.status === "queued").length;
   const running = schedulerState.tasks.filter((task) => task.status === "running").length;
-  const rulesPayload = buildRulesPayload(overview, schedulerDecision, queued, running);
+  const rulesPayload = buildRulesPayload(overview, schedulerDecision, queued, running, language);
 
   if (!process.env.OPENAI_API_KEY && !process.env.VECTORENGINE_API_KEY) {
-    return NextResponse.json({ ...rulesPayload, snapshot });
+    return NextResponse.json({ ...rulesPayload, model: "rules-v1", snapshot });
   }
 
   try {
+    const model = process.env.OPENAI_OPERATOR_MODEL ?? process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
     const text = await openaiText({
-      model: process.env.OPENAI_OPERATOR_MODEL ?? process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini",
+      model,
       temperature: 0.2,
       maxOutputTokens: 700,
-      system: "You are an operations assistant for a video rendering VPS. Be concise, concrete, and conservative. Never claim a task is running unless the JSON says it is. Return only JSON.",
+      system: `You are an operations assistant for a video rendering VPS. Be concise, concrete, and conservative. Never claim a task is running unless the JSON says it is. Return only JSON. Respond in ${language === "zh" ? "Simplified Chinese" : "English"}.`,
       prompt: JSON.stringify({
         instruction: "Return JSON with keys headline, summary, recommendedActions array, warnings array. Explain whether to start, hold, or queue work.",
         overview,
@@ -168,15 +190,19 @@ export async function POST(request: Request) {
       ...rulesPayload,
       ...parsed,
       mode: "ai",
+      model,
       scheduler: rulesPayload.scheduler,
       snapshot,
     });
   } catch (error) {
     return NextResponse.json({
       ...rulesPayload,
+      model: "rules-v1",
       warnings: [
         ...rulesPayload.warnings,
-        `AI assistant fallback used: ${error instanceof Error ? error.message : String(error)}`,
+        language === "zh"
+          ? "AI 助手暂时不可用，当前显示规则分析结果。"
+          : `AI assistant fallback used: ${error instanceof Error ? error.message : String(error)}`,
       ],
       snapshot,
     });

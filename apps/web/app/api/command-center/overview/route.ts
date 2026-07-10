@@ -15,11 +15,12 @@ import {
   GENERATED_RENDERS_DIR,
   displayGeneratedDir,
 } from "@/lib/generatedPaths";
-import { providerConfigs, hasProviderKey } from "@/lib/providers/config";
+import { collectProviderHealth } from "@/lib/providers/health";
 import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { readProjects } from "@/lib/projects/store";
 import { listClientBatchRuns, type DapitalBatchRun } from "@/lib/dapitalClientBatch";
+import { collectVpsResourceSnapshot, readVpsSchedulerState } from "@/lib/vpsRenderScheduler";
 import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
@@ -120,6 +121,7 @@ const PER_DIRECTORY_FILE_BUDGET = 2_500;
 const CACHE_TTL_MS = 8_000;
 
 let overviewCache: OverviewCache | null = null;
+let previousCpuSample: { idle: number; total: number } | null = null;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -142,15 +144,28 @@ function percent(value: number, total: number): number {
   return Math.max(0, Math.min(100, Math.round((value / total) * 100)));
 }
 
-function readSystemMetrics(): SystemMetrics {
+function readSystemMetrics(resource: Awaited<ReturnType<typeof collectVpsResourceSnapshot>>): SystemMetrics {
   const vcpu = Math.max(1, os.cpus().length);
   const loadAverage1m = Math.max(0, os.loadavg()[0] ?? 0);
-  const ramTotalBytes = os.totalmem();
-  const ramUsedBytes = Math.max(0, ramTotalBytes - os.freemem());
+  const cpuSample = os.cpus().reduce(
+    (sum, cpu) => {
+      const total = Object.values(cpu.times).reduce((inner, value) => inner + value, 0);
+      return { idle: sum.idle + cpu.times.idle, total: sum.total + total };
+    },
+    { idle: 0, total: 0 },
+  );
+  const previous = previousCpuSample;
+  previousCpuSample = cpuSample;
+  const totalDelta = previous ? cpuSample.total - previous.total : 0;
+  const idleDelta = previous ? cpuSample.idle - previous.idle : 0;
+  const measuredCpu = totalDelta > 0 ? Math.round((1 - idleDelta / totalDelta) * 100) : percent(loadAverage1m, vcpu);
+  const ramTotalBytes = Math.round(resource.memTotalGb * 1024 ** 3) || os.totalmem();
+  const ramAvailableBytes = Math.round(resource.memAvailableGb * 1024 ** 3) || os.freemem();
+  const ramUsedBytes = Math.max(0, ramTotalBytes - ramAvailableBytes);
   return {
     vcpu,
     loadAverage1m,
-    cpuLoadPercent: percent(loadAverage1m, vcpu),
+    cpuLoadPercent: Math.max(0, Math.min(100, measuredCpu)),
     ramUsedBytes,
     ramTotalBytes,
     ramUsedPercent: percent(ramUsedBytes, ramTotalBytes),
@@ -659,7 +674,9 @@ async function buildExclusiveLane(): Promise<WorkloadLane> {
     clientIds.map((clientId) => listClientBatchRuns(clientId).catch(() => [])),
   );
   const runs = runGroups.flat();
-  const activeRuns = runs.filter((run) => run.status === "running");
+  const activeRuns = runs.filter((run) => ["queued", "running", "paused"].includes(run.status));
+  const runningRuns = activeRuns.filter((run) => run.status === "running");
+  const queuedRuns = activeRuns.filter((run) => run.status !== "running");
   const completed = activeRuns.reduce((total, run) => total + readyOutputs(run), 0);
   const total = activeRuns.reduce((sum, run) => sum + run.params.limit, 0);
   const waiting = activeRuns.reduce(
@@ -670,16 +687,16 @@ async function buildExclusiveLane(): Promise<WorkloadLane> {
     id: "exclusive",
     label: "Exclusive / Create",
     href: "/create",
-    status: activeRuns.length > 0 ? "running" : "idle",
+    status: runningRuns.length > 0 ? "running" : queuedRuns.length > 0 ? "queued" : "idle",
     progress: percent(completed, total),
     total,
     completed,
     waiting,
-    running: activeRuns.length,
+    running: runningRuns.length,
     failed: 0,
     detail:
       activeRuns.length > 0
-        ? `${activeRuns.length} exclusive batch run${activeRuns.length === 1 ? "" : "s"} active`
+        ? `${runningRuns.length} running, ${queuedRuns.length} queued exclusive batches`
         : runs.length > 0
           ? "No active exclusive batch"
           : "No exclusive batch history",
@@ -695,30 +712,42 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
   failed: number;
   active: number;
 }): WorkloadLane {
-  const activeTotal = queueSummary.queued + queueSummary.processing;
-  const averageProcessingProgress = jobs
+  const activeJobs = jobs.filter((job) => isActiveStatus(job.status));
+  const activeRoots = new Set(activeJobs.map((job) => job.parentJobId || job.id));
+  const groupedJobs = jobs.filter((job) => activeRoots.has(job.parentJobId || job.id));
+  const completed = groupedJobs.filter((job) => job.status === "COMPLETED").length;
+  const failed = groupedJobs.filter((job) => job.status === "FAILED").length;
+  const processingProgress = groupedJobs
     .filter((job) => job.status === "PROCESSING")
-    .reduce((sum, job) => sum + Math.max(0, Math.min(100, Number(job.progress ?? 0))), 0);
+    .reduce((sum, job) => sum + Math.max(0, Math.min(100, Number(job.progress ?? 0))) / 100, 0);
+  const total = groupedJobs.length;
   return {
     id: "remix",
     label: "Remix",
     href: "/create",
     status: queueSummary.processing > 0 ? "running" : queueSummary.queued > 0 ? "queued" : "idle",
-    progress: queueSummary.processing > 0
-      ? Math.round(Math.max(0, Math.min(100, averageProcessingProgress / Math.max(1, queueSummary.processing))))
-      : 0,
-    total: activeTotal,
-    completed: 0,
+    progress: percent(completed + processingProgress, total),
+    total,
+    completed,
     waiting: queueSummary.queued,
     running: queueSummary.processing,
-    failed: 0,
+    failed,
     detail: `${queueSummary.processing} processing, ${queueSummary.queued} queued`,
     updatedAt: latestIso(jobs.map((job) => job.updatedAt ?? job.createdAt)),
   };
 }
 
-function buildProductionLane(productionJobs: ProductionJobLike[], productionWorkerStatus: ProductionWorkerStatus): WorkloadLane {
+function buildProductionLane(
+  productionJobs: ProductionJobLike[],
+  productionWorkerStatus: ProductionWorkerStatus,
+  schedulerTasks: Array<{ kind: string; status: string }>,
+): WorkloadLane {
   const activeJobs = productionJobs.filter((job) => job.status === "running");
+  const productionReservations = schedulerTasks.filter((task) =>
+    task.kind === "growth" && ["queued", "running", "paused"].includes(task.status)
+  );
+  const runningReservations = productionReservations.filter((task) => task.status === "running").length;
+  const queuedReservations = productionReservations.length - runningReservations;
   const completed = activeJobs.reduce((sum, job) => sum + Number(job.producedCount ?? job.readyToPostCount ?? 0), 0);
   const total = activeJobs.reduce((sum, job) => sum + Number(job.targetVideos ?? 0), 0);
   const queuedStages = activeJobs.reduce((sum, job) => {
@@ -733,16 +762,22 @@ function buildProductionLane(productionJobs: ProductionJobLike[], productionWork
     id: "production",
     label: "Production / Daily100",
     href: "/production",
-    status: activeJobs.length > 0 ? "running" : productionWorkerStatus.count > 0 ? "idle" : "review",
+    status: runningReservations > 0
+      ? "running"
+      : activeJobs.length > 0 || queuedReservations > 0
+        ? "queued"
+        : productionWorkerStatus.count > 0 ? "idle" : "review",
     progress: percent(completed, total),
     total,
     completed,
     waiting: Math.max(waiting, queuedStages),
-    running: activeJobs.length,
+    running: runningReservations,
     failed: 0,
     detail:
-      activeJobs.length > 0
-        ? `${activeJobs.length} Daily100 run${activeJobs.length === 1 ? "" : "s"} active`
+      runningReservations > 0
+        ? `${runningReservations} Production render reservation${runningReservations === 1 ? "" : "s"} active`
+        : activeJobs.length > 0
+          ? `${activeJobs.length} Production run${activeJobs.length === 1 ? "" : "s"} queued for render resources`
         : `${productionWorkerStatus.count} production worker${productionWorkerStatus.count === 1 ? "" : "s"} active`,
     updatedAt: latestIso(productionJobs.map((job) => job.updatedAt)),
   };
@@ -771,6 +806,12 @@ export async function GET(request: Request) {
   if (proxied) {
     return proxied;
   }
+  if (process.env.VERCEL && !PRODUCTION_WORKER_BASE_URL) {
+    return NextResponse.json(
+      { error: "PRODUCTION_WORKER_BASE_URL is required so VPS metrics and queues are not read from the Vercel runtime." },
+      { status: 503 },
+    );
+  }
   const denied = requireWorkerProxyAuthForLocalFallback(request);
   if (denied) {
     return denied;
@@ -780,24 +821,35 @@ export async function GET(request: Request) {
     return NextResponse.json(overviewCache.payload);
   }
 
-  const [workerState, productionJobs, productionWorkerStatus, projects, storageBuckets, exclusiveLane] = await Promise.all([
+  const [
+    workerState,
+    productionJobs,
+    productionWorkerStatus,
+    projects,
+    storageBuckets,
+    exclusiveLane,
+    schedulerState,
+    resourceSnapshot,
+    providerRows,
+  ] = await Promise.all([
     loadWorkerState(),
     loadProductionJobs(),
     loadProductionWorkerStatus(),
     readProjects(),
     buildStorageBuckets(),
     buildExclusiveLane(),
+    readVpsSchedulerState(),
+    collectVpsResourceSnapshot(),
+    collectProviderHealth(force),
   ]);
   const jobs = workerState.jobs;
   const today = todayKey();
   const todayJobs = jobs.filter((job) => localDateKey(job.createdAt || job.updatedAt) === today);
   const videoFolders = await buildVideoFolderStorage(jobs);
   const brandActivity = buildBrandActivity(jobs, productionJobs);
-  const providerRows = providerConfigs.map((provider) => ({
-    name: provider.name,
-    configured: hasProviderKey(provider.keys),
-  }));
-  const missingProviderCount = providerRows.filter((provider) => !provider.configured).length;
+  const providerProblemCount = providerRows.filter((provider) =>
+    provider.required && ["missing", "degraded", "exhausted"].includes(provider.status)
+  ).length;
 
   const queueSummary = {
     total: jobs.length,
@@ -811,7 +863,7 @@ export async function GET(request: Request) {
   const workloadLanes = [
     buildRemixLane(jobs, queueSummary),
     exclusiveLane,
-    buildProductionLane(productionJobs, productionWorkerStatus),
+    buildProductionLane(productionJobs, productionWorkerStatus, schedulerState.tasks),
   ];
   const totalScannedBytes =
     storageBuckets.reduce((total, bucket) => total + bucket.bytes, 0) +
@@ -826,15 +878,17 @@ export async function GET(request: Request) {
         detail: workerState.detail,
       },
       providerKeys: {
-        configured: providerRows.length - missingProviderCount,
+        configured: providerRows.filter((provider) => provider.configured).length,
         total: providerRows.length,
         providers: providerRows,
+        healthy: providerRows.filter((provider) => provider.status === "healthy" || provider.status === "configured").length,
+        requiredProblems: providerProblemCount,
       },
       productionWorkers: {
         count: productionWorkerStatus.count,
         workers: productionWorkerStatus.workers,
       },
-      system: readSystemMetrics(),
+      system: readSystemMetrics(resourceSnapshot),
     },
     today: {
       projects: projects.filter((project) => localDateKey(project.createdAt) === today).length,
@@ -846,6 +900,36 @@ export async function GET(request: Request) {
     workload: {
       overall: buildOverallWorkload(workloadLanes, productionWorkerStatus, workerState.online),
       lanes: workloadLanes,
+    },
+    scheduler: {
+      updatedAt: schedulerState.updatedAt,
+      queued: schedulerState.tasks.filter((task) => task.status === "queued").length,
+      running: schedulerState.tasks.filter((task) => task.status === "running").length,
+      paused: schedulerState.tasks.filter((task) => task.status === "paused").length,
+      tasks: schedulerState.tasks
+        .filter((task) => ["queued", "running", "paused", "failed"].includes(task.status))
+        .sort((left, right) => right.priority - left.priority || left.createdAt.localeCompare(right.createdAt))
+        .slice(0, 30)
+        .map((task) => ({
+          id: task.id,
+          label: task.label,
+          kind: task.kind,
+          status: task.status,
+          priority: task.priority,
+          resourceUnits: task.resourceUnits,
+          createdAt: task.createdAt,
+          startedAt: task.startedAt,
+          updatedAt: task.updatedAt,
+          lastError: task.lastError,
+        })),
+      resources: {
+        checkedAt: resourceSnapshot.checkedAt,
+        availableRamGb: resourceSnapshot.memAvailableGb,
+        totalRamGb: resourceSnapshot.memTotalGb,
+        availableDiskGb: resourceSnapshot.diskAvailableGb,
+        diskUsedPercent: resourceSnapshot.diskUsedPercent,
+        activeRenderProcesses: resourceSnapshot.activeRenderPids.length,
+      },
     },
     brandActivity,
     activeProductionJobs,
@@ -861,7 +945,7 @@ export async function GET(request: Request) {
       failedJobs: queueSummary.failed,
       storageBuckets,
       videoFolders,
-      missingProviders: missingProviderCount,
+      missingProviders: providerProblemCount,
     }),
   };
 

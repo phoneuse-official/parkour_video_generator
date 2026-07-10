@@ -634,7 +634,6 @@ Kled helps people upload normal camera-roll content and get paid when AI compani
 export const VISIBLE_COMPANY_CONFIGS: CompanyConfig[] = [
   COMPANY_CONFIGS.interviewcoder,
   COMPANY_CONFIGS.cluely,
-  COMPANY_CONFIGS.levelsfyi,
   COMPANY_CONFIGS.dapital,
 ];
 

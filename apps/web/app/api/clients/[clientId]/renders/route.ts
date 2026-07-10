@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { listRenderArtifacts } from "@/lib/renderArtifactStore";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +33,11 @@ type RenderEntry = {
   sizeBytes: number;
   modifiedAt: string;
   durationSec: number | null;
-  gate: string | null;
+  gate: string;
+  gateScore: number | null;
+  readyToPost: boolean;
+  artifactId: string | null;
+  variantId: string | null;
 };
 
 type BatchReportSummary = {
@@ -66,13 +71,8 @@ async function readSidecarDuration(filePath: string): Promise<number | null> {
   }
 }
 
-async function collectGateVerdicts(
-  clientId: string,
-  reportFiles: string[],
-): Promise<{ verdicts: Map<number, string>; reports: BatchReportSummary[] }> {
-  const verdicts = new Map<number, string>();
+async function collectBatchReports(reportFiles: string[]): Promise<BatchReportSummary[]> {
   const reports: BatchReportSummary[] = [];
-  // Oldest first so newer reports overwrite older verdicts for the same row.
   for (const file of reportFiles) {
     const filePath = path.join(GENERATED_RENDERS_DIR, file);
     try {
@@ -83,11 +83,6 @@ async function collectGateVerdicts(
         stat(filePath),
       ]);
       const results = payload.results ?? [];
-      for (const row of results) {
-        if (typeof row.number === "number" && row.status === "done" && row.gate) {
-          verdicts.set(row.number, row.gate);
-        }
-      }
       reports.push({
         file,
         modifiedAt: info.mtime.toISOString(),
@@ -99,7 +94,7 @@ async function collectGateVerdicts(
     }
   }
   reports.sort((left, right) => right.modifiedAt.localeCompare(left.modifiedAt));
-  return { verdicts, reports: reports.slice(0, 8) };
+  return reports.slice(0, 8);
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -130,7 +125,13 @@ export async function GET(request: NextRequest, context: RouteContext) {
       .filter((file) => !/\.(vetoed|aivideo[\w-]*)\.mp4$/i.test(file) && !file.includes(".mp4."));
     const reportFiles = files.filter((file) => file.startsWith(`batch-report-${clientId}-`) && file.endsWith(".json")).sort();
 
-    const { verdicts, reports } = await collectGateVerdicts(clientId, reportFiles);
+    const reports = await collectBatchReports(reportFiles);
+    const artifactsByFile = new Map<string, ReturnType<typeof listRenderArtifacts>[number]>();
+    for (const artifact of listRenderArtifacts({ pipeline: "exclusive", limit: 500 })) {
+      if (artifact.companyId === clientId && !artifactsByFile.has(path.basename(artifact.filePath))) {
+        artifactsByFile.set(path.basename(artifact.filePath), artifact);
+      }
+    }
 
     const renders: RenderEntry[] = [];
     for (const file of videoFiles) {
@@ -139,6 +140,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
         const info = await stat(filePath);
         const { label, number } = labelFromFile(clientId, file);
         const coverFile = file.replace(/\.mp4$/i, "-cover.png");
+        const artifact = artifactsByFile.get(file);
         renders.push({
           file,
           url: publicRendersUrl(file),
@@ -148,7 +150,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
           sizeBytes: info.size,
           modifiedAt: info.mtime.toISOString(),
           durationSec: await readSidecarDuration(filePath),
-          gate: number !== null ? verdicts.get(number) ?? null : null,
+          gate: artifact?.qaStatus ?? "unscored",
+          gateScore: artifact?.gateScore ?? null,
+          readyToPost: artifact?.readyToPost ?? false,
+          artifactId: artifact?.id ?? null,
+          variantId: artifact?.variantId ?? null,
         });
       } catch {
         // File vanished mid-scan — skip.

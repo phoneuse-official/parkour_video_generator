@@ -7,6 +7,13 @@ import type { AutoProduceMode } from "@/lib/autoProduceClient";
 import type { ProductionJob as LegacyProductionJob } from "@/lib/productionJobs";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
+import {
+  enqueueVpsSchedulerTask,
+  readVpsSchedulerState,
+  shellQuote,
+  tickVpsRenderScheduler,
+  updateVpsSchedulerTask,
+} from "@/lib/vpsRenderScheduler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +28,7 @@ type ProductionJobPayload = Record<string, unknown> & {
     script: number;
     prepare: number;
     render: number;
+    repair: number;
     upload: number;
   };
   lastMessage?: string;
@@ -77,6 +85,41 @@ async function loadFallbackJobsModule(): Promise<ProductionJobsModule> {
   return import("@/lib/productionJobs");
 }
 
+function productionSchedulerTaskId(jobId: string): string {
+  return `growth-${jobId}`;
+}
+
+async function scheduleProductionRender(jobId: string): Promise<void> {
+  const taskId = productionSchedulerTaskId(jobId);
+  await enqueueVpsSchedulerTask({
+    id: taskId,
+    label: `Production render ${jobId}`,
+    kind: "growth",
+    resourceClass: "render-heavy",
+    resourceUnits: 3,
+    priority: 55,
+    command: [
+      "pnpm exec node --conditions=react-server --import tsx scripts/scheduled-production-run.ts",
+      `--job-id=${shellQuote(jobId)}`,
+    ].join(" "),
+    cwd: process.cwd(),
+    uniqueKey: `growth:${jobId}`,
+    maxAttempts: 2,
+  });
+  await tickVpsRenderScheduler();
+}
+
+async function updateProductionSchedulerTask(
+  jobId: string,
+  action: "pause" | "resume" | "cancel",
+): Promise<void> {
+  const taskId = productionSchedulerTaskId(jobId);
+  const state = await readVpsSchedulerState();
+  if (!state.tasks.some((task) => task.id === taskId)) return;
+  await updateVpsSchedulerTask({ taskId, action });
+  if (action === "resume") await tickVpsRenderScheduler();
+}
+
 function adaptLegacyJob(job: LegacyProductionJob | null): ProductionJobPayload | null {
   if (!job) {
     return null;
@@ -92,6 +135,7 @@ function adaptLegacyJob(job: LegacyProductionJob | null): ProductionJobPayload |
       script: 0,
       prepare: job.preparedQueueCount,
       render: job.renderQueueCount,
+      repair: 0,
       upload: 0,
     },
     renderPaused: false,
@@ -212,17 +256,22 @@ export async function POST(req: Request) {
     if (!job) {
       return Response.json({ error: "No production job found." }, { status: 404 });
     }
+    await updateProductionSchedulerTask(job.id, "cancel");
     return Response.json({ job });
   }
 
   if (body.action === "pause-render" || body.action === "resume-render") {
     const job = queue.setProductionRenderPaused(
       typeof body.jobId === "string" ? body.jobId : undefined,
-      body.action === "pause-render",
+      true,
     );
     if (!job) {
       return Response.json({ error: "No production job found." }, { status: 404 });
     }
+    await updateProductionSchedulerTask(
+      job.id,
+      body.action === "pause-render" ? "pause" : "resume",
+    );
     return Response.json({ job });
   }
 
@@ -234,6 +283,8 @@ export async function POST(req: Request) {
     batchSize: parsePositiveInt(body.batchSize, 5, 5),
     maxBatches: parsePositiveInt(body.maxBatches, 28, 80),
     scanFirst: body.scanFirst !== false,
+    renderPaused: true,
   });
+  await scheduleProductionRender(job.id);
   return Response.json({ job });
 }

@@ -35,6 +35,10 @@ export const DISCOVERY_PERFORMANCE_PATH = path.join(
   /*turbopackIgnore: true*/ DISCOVERY_PERFORMANCE_DIR,
   "performance.json",
 );
+export const DISCOVERY_PERFORMANCE_FEEDBACK_PATH = path.join(
+  /*turbopackIgnore: true*/ DISCOVERY_DATA_DIR,
+  "performance-feedback.json",
+);
 
 export function getSeenPath(platform: string): string {
   return path.join(

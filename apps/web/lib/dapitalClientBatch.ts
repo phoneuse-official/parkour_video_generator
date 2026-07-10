@@ -1,9 +1,12 @@
-import { spawn } from "node:child_process";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+
+import { isPlaybookCompany } from "@/lib/brandPlaybook";
+import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
+import { enqueueVpsSchedulerTask, readVpsSchedulerState } from "@/lib/vpsRenderScheduler";
 
 /** Widened to string: any playbook company gets an exclusive batch lane.
  * Legacy literals remain for the two hand-configured clients. */
@@ -23,7 +26,8 @@ export type DapitalBatchParams = {
 export type DapitalBatchRun = {
   runId: string;
   createdAt: string;
-  status: "running" | "completed" | "failed";
+  status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+  schedulerTaskId?: string;
   pid?: number;
   params: DapitalBatchParams;
   paths: {
@@ -53,10 +57,7 @@ type ExpectedBatchOutput = {
 // Machine-neutral fallbacks (2026-07-06 audit): the old Mac-path defaults
 // leaked onto the VPS — a phantom "/Volumes/Mac SSD/..." tree was silently
 // created on the Linux root disk and renders landed outside /data.
-const defaultRendersDir = () => {
-  const { GENERATED_RENDERS_DIR } = require("./generatedPaths") as typeof import("./generatedPaths");
-  return GENERATED_RENDERS_DIR;
-};
+const defaultRendersDir = () => GENERATED_RENDERS_DIR;
 const openingFrameAsset = (file: string) => path.join(process.cwd(), "public", "assets", "opening-frame", file);
 
 const CLIENT_DEFAULTS: Record<string, {
@@ -89,12 +90,7 @@ export function isExclusiveBatchClientId(value: string): value is ExclusiveBatch
   if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(value)) {
     return false; // Path-segment safety: ids feed directory names.
   }
-  try {
-    const { isPlaybookCompany } = require("./brandPlaybook") as typeof import("./brandPlaybook");
-    return isPlaybookCompany(value);
-  } catch {
-    return false;
-  }
+  return isPlaybookCompany(value);
 }
 
 /** Env-driven defaults for playbook companies without a hand-written entry:
@@ -303,7 +299,14 @@ export async function readClientBatchRun(
   };
   const exitCode = await readExitCode(paths.exitCodePath);
   const completedAt = await readCompletedAt(paths.completedAtPath);
-  const status = exitCode === undefined ? "running" : exitCode === 0 ? "completed" : "failed";
+  const schedulerTask = run.schedulerTaskId
+    ? (await readVpsSchedulerState()).tasks.find((task) => task.id === run.schedulerTaskId)
+    : undefined;
+  const status = exitCode === undefined
+    ? schedulerTask?.status === "queued" || schedulerTask?.status === "paused" || schedulerTask?.status === "cancelled" || schedulerTask?.status === "failed"
+      ? schedulerTask.status
+      : "running"
+    : exitCode === 0 ? "completed" : "failed";
   return {
     ...run,
     params,
@@ -461,18 +464,12 @@ export async function startClientBatchRun(params: DapitalBatchParams): Promise<D
     "exit \"$code\"",
   ].join("\n");
 
-  const child = spawn("bash", ["-lc", shellScript], {
-    cwd: root,
-    detached: true,
-    stdio: "ignore",
-  });
-  child.unref();
-
-  const run = {
+  const schedulerTaskId = `exclusive-${runId}`;
+  const run: DapitalBatchRun = {
     runId,
     createdAt,
-    status: "running" as const,
-    pid: child.pid,
+    status: "queued",
+    schedulerTaskId,
     params,
     paths: {
       runDir,
@@ -484,6 +481,18 @@ export async function startClientBatchRun(params: DapitalBatchParams): Promise<D
     outputs: [],
   };
   await writeFile(path.join(runDir, "run.json"), JSON.stringify(run, null, 2));
+  await enqueueVpsSchedulerTask({
+    id: schedulerTaskId,
+    label: `${params.clientId} exclusive batch ${params.start}-${params.start + params.limit - 1}`,
+    kind: "exclusive-batch",
+    resourceClass: "render-heavy",
+    resourceUnits: 4,
+    priority: 70,
+    command: shellScript,
+    cwd: root,
+    uniqueKey: `exclusive:${params.clientId}:${runId}`,
+    maxAttempts: 1,
+  });
   return readClientBatchRun(params.clientId, runId);
 }
 

@@ -5,18 +5,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   Bot,
   CheckCircle2,
   CircleDashed,
   Database,
   HardDrive,
+  Pause,
+  Play,
   RefreshCw,
   Server,
+  XCircle,
 } from "lucide-react";
 
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type HealthStatus = "online" | "offline" | "review";
@@ -38,7 +43,16 @@ type Overview = {
     providerKeys: {
       configured: number;
       total: number;
-      providers: Array<{ name: string; configured: boolean }>;
+      healthy?: number;
+      requiredProblems?: number;
+      providers: Array<{
+        name: string;
+        configured: boolean;
+        required: boolean;
+        status: "healthy" | "configured" | "degraded" | "exhausted" | "missing" | "optional";
+        detail: string;
+        checkedAt: string;
+      }>;
     };
     productionWorkers: {
       count: number;
@@ -142,6 +156,32 @@ type Overview = {
     body: string;
     href: string;
   }>;
+  scheduler?: {
+    updatedAt: string;
+    queued: number;
+    running: number;
+    paused: number;
+    tasks: Array<{
+      id: string;
+      label: string;
+      kind: "exclusive-batch" | "remix" | "growth" | "generic";
+      status: "queued" | "running" | "paused" | "failed";
+      priority: number;
+      resourceUnits: number;
+      createdAt: string;
+      startedAt?: string;
+      updatedAt: string;
+      lastError?: string;
+    }>;
+    resources: {
+      checkedAt: string;
+      availableRamGb: number;
+      totalRamGb: number;
+      availableDiskGb: number;
+      diskUsedPercent: number;
+      activeRenderProcesses: number;
+    };
+  };
 };
 
 type Workload = NonNullable<Overview["workload"]>;
@@ -149,6 +189,7 @@ type WorkloadLane = Workload["lanes"][number];
 
 type OperatorInsight = {
   mode: "ai" | "rules";
+  model?: string;
   headline: string;
   summary: string;
   recommendedActions: string[];
@@ -174,7 +215,7 @@ function formatBytes(bytes: number): string {
   return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`;
 }
 
-function formatTime(value: string | undefined): string {
+function formatTime(value: string | undefined, locale?: string): string {
   if (!value) {
     return "Not checked";
   }
@@ -182,7 +223,7 @@ function formatTime(value: string | undefined): string {
   if (!Number.isFinite(timestamp)) {
     return "Not checked";
   }
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(locale, {
     hour: "numeric",
     minute: "2-digit",
   }).format(new Date(timestamp));
@@ -249,9 +290,35 @@ function translatedDetail(detail: string, t: ReturnType<typeof useT>): string {
   return t(detail);
 }
 
+function schedulerReasonLabel(reason: string, t: ReturnType<typeof useT>): string {
+  const clean = reason.replace(/^held:\s*/, "");
+  const patterns: Array<[RegExp, string, string[]]> = [
+    [/available RAM ([\d.]+)GB < ([\d.]+)GB/, "Available RAM {current}GB is below the {limit}GB reserve.", ["current", "limit"]],
+    [/available disk ([\d.]+)GB < ([\d.]+)GB/, "Available disk {current}GB is below the {limit}GB reserve.", ["current", "limit"]],
+    [/disk used ([\d.]+)% > ([\d.]+)%/, "Disk usage {current}% is above the {limit}% limit.", ["current", "limit"]],
+    [/load1 ([\d.]+) > ([\d.]+)/, "One-minute load {current} is above the {limit} limit.", ["current", "limit"]],
+    [/render slots busy \((\d+)\/(\d+) processes\)/, "Render processes are at {current}/{limit}.", ["current", "limit"]],
+    [/managed render-heavy slot is occupied \((\d+)\)/, "Managed heavy-task slots are full ({current}).", ["current"]],
+    [/managed resource budget is full \((\d+)\+(\d+)\/(\d+)\)/, "Resource budget is full ({current}+{requested}/{limit}).", ["current", "requested", "limit"]],
+    [/exclusive CLI batch already active \(([^)]+)\)/, "An Exclusive batch is already active.", []],
+  ];
+  for (const [pattern, key, names] of patterns) {
+    const match = pattern.exec(clean);
+    if (!match) continue;
+    return t(key, Object.fromEntries(names.map((name, index) => [name, match[index + 1] ?? ""] as const)));
+  }
+  if (clean === "no queued scheduler task" || clean === "no queued task") return t("No queued scheduler task.");
+  if (clean === "ready") return t("Ready");
+  return t(clean);
+}
+
 function normalizeWorkload(overview: Overview): Workload {
-  const providedExclusive = overview.workload?.lanes.find((lane) => lane.id === "exclusive");
-  const providedProduction = overview.workload?.lanes.find((lane) => lane.id === "production");
+  if (overview.workload) {
+    return overview.workload;
+  }
+  const fallbackLanes: WorkloadLane[] = [];
+  const providedExclusive = fallbackLanes.find((lane) => lane.id === "exclusive");
+  const providedProduction = fallbackLanes.find((lane) => lane.id === "production");
   const activeRemixTotal = overview.queueSummary.queued + overview.queueSummary.processing;
 
   const productionCompleted = overview.activeProductionJobs.reduce(
@@ -404,6 +471,7 @@ function MetricCard({
 
 function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
   const t = useT();
+  const { lang } = useLanguage();
   const hasActiveWork = lane.total > 0 || lane.running > 0 || lane.waiting > 0;
   return (
     <article className="rounded-lg border border-border bg-background p-4">
@@ -451,7 +519,9 @@ function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
 
       <div className="mt-4 flex items-center justify-between gap-3">
         <div className="text-xs text-muted-foreground">
-          {lane.updatedAt ? t("Updated {time}", { time: formatTime(lane.updatedAt) }) : t("No recent update")}
+          {lane.updatedAt
+            ? t("Updated {time}", { time: formatTime(lane.updatedAt, lang === "zh" ? "zh-CN" : undefined) })
+            : t("No recent update")}
         </div>
         <Link href={lane.href} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-400 hover:text-blue-300">
           {t("Open")}
@@ -563,12 +633,153 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
   );
 }
 
+function SchedulerQueue({
+  overview,
+  onChanged,
+}: {
+  overview: Overview;
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const scheduler = overview.scheduler;
+  const [busyTaskId, setBusyTaskId] = useState("");
+  const [error, setError] = useState("");
+
+  const updateTask = useCallback(async (
+    taskId: string,
+    action: "pause" | "resume" | "cancel" | "reprioritize",
+    priority?: number,
+  ) => {
+    setBusyTaskId(taskId);
+    setError("");
+    try {
+      const response = await fetch("/api/scheduler", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ taskId, action, priority }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? `HTTP ${response.status}`);
+      await onChanged();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : String(actionError));
+    } finally {
+      setBusyTaskId("");
+    }
+  }, [onChanged]);
+
+  if (!scheduler) return null;
+  return (
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-base font-semibold">{t("VPS scheduler")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("Heavy work is interleaved by priority and live VPS capacity.")}
+          </p>
+        </div>
+        <div className="text-xs text-muted-foreground">
+          {scheduler.running} {t("running")} · {scheduler.queued} {t("queued")} · {scheduler.paused} {t("paused")}
+        </div>
+      </div>
+      <div className="mt-4 grid gap-2">
+        {scheduler.tasks.length > 0 ? scheduler.tasks.map((task) => (
+          <div key={task.id} className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3 lg:flex-row lg:items-center">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-sm font-semibold">{task.label}</span>
+                <span className={cn(
+                  "rounded-md border px-2 py-0.5 text-[11px] font-semibold",
+                  workloadStatusTone(
+                    task.status === "failed" ? "review" : task.status === "paused" ? "idle" : task.status,
+                  ),
+                )}>
+                  {t(task.status)}
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {t("Priority {priority} · {units} resource units", { priority: task.priority, units: task.resourceUnits })}
+              </div>
+              {task.lastError && (
+                <div className="mt-1 truncate text-xs text-amber-300" title={task.lastError}>
+                  {schedulerReasonLabel(task.lastError, t)}
+                </div>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                title={t("Raise priority")}
+                aria-label={t("Raise priority")}
+                disabled={busyTaskId === task.id}
+                onClick={() => void updateTask(task.id, "reprioritize", task.priority + 10)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title={t("Lower priority")}
+                aria-label={t("Lower priority")}
+                disabled={busyTaskId === task.id}
+                onClick={() => void updateTask(task.id, "reprioritize", task.priority - 10)}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+              >
+                <ArrowDown className="h-4 w-4" />
+              </button>
+              {task.status === "paused" || task.status === "failed" ? (
+                <button
+                  type="button"
+                  title={t(task.status === "failed" ? "Retry" : "Resume")}
+                  aria-label={t(task.status === "failed" ? "Retry" : "Resume")}
+                  disabled={busyTaskId === task.id}
+                  onClick={() => void updateTask(task.id, "resume")}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-green-500/30 text-green-300 hover:bg-green-500/10 disabled:opacity-50"
+                >
+                  <Play className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  title={t("Pause")}
+                  aria-label={t("Pause")}
+                  disabled={busyTaskId === task.id}
+                  onClick={() => void updateTask(task.id, "pause")}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+                >
+                  <Pause className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                title={t("Cancel")}
+                aria-label={t("Cancel")}
+                disabled={busyTaskId === task.id}
+                onClick={() => void updateTask(task.id, "cancel")}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-red-500/30 text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+              >
+                <XCircle className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )) : (
+          <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+            {t("No scheduled work.")}
+          </div>
+        )}
+      </div>
+      {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+    </section>
+  );
+}
+
 function OperatorAssistant({ overview }: { overview: Overview }) {
   const t = useT();
+  const { lang } = useLanguage();
   const [insight, setInsight] = useState<OperatorInsight | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const requestedInitial = useRef(false);
+  const requestedLanguage = useRef<string | null>(null);
 
   const loadInsight = useCallback(async () => {
     setLoading(true);
@@ -576,7 +787,7 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
       const response = await fetch("/api/command-center/operator", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ overview }),
+        body: JSON.stringify({ overview, language: lang }),
         cache: "no-store",
       });
       if (!response.ok) {
@@ -589,13 +800,13 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
     } finally {
       setLoading(false);
     }
-  }, [overview]);
+  }, [lang, overview]);
 
   useEffect(() => {
-    if (requestedInitial.current) return;
-    requestedInitial.current = true;
+    if (requestedLanguage.current === lang) return;
+    requestedLanguage.current = lang;
     void loadInsight();
-  }, [loadInsight]);
+  }, [lang, loadInsight]);
 
   return (
     <section className="rounded-lg border border-border bg-card p-5">
@@ -609,7 +820,7 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
               <h2 className="text-base font-semibold">{t("Operator Assistant")}</h2>
               {insight && (
                 <span className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground">
-                  {insight.mode === "ai" ? t("AI") : t("Rules")}
+                  {insight.mode === "ai" ? insight.model ?? t("AI") : t("Rules")}
                 </span>
               )}
             </div>
@@ -637,7 +848,7 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
               <p className="mt-2 text-sm leading-6 text-muted-foreground">{t(insight.summary)}</p>
               <div className="mt-3 rounded-md bg-card px-3 py-2 text-xs text-muted-foreground">
                 {t("Scheduler")}: {insight.scheduler.queued} {t("queued")} / {insight.scheduler.running} {t("running")} ·{" "}
-                {t(insight.scheduler.decision)}
+                {schedulerReasonLabel(insight.scheduler.decision, t)}
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -756,6 +967,7 @@ function LoadingState() {
 
 export function CommandCenterDashboard() {
   const t = useT();
+  const { lang } = useLanguage();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -839,16 +1051,17 @@ export function CommandCenterDashboard() {
               />
               <HealthCard
                 label="Provider keys"
-                status={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "review"}
-                statusLabel={overview.health.providerKeys.configured === overview.health.providerKeys.total ? "online" : "Partial"}
-                detail={t("{configured}/{total} configured", {
-                  configured: overview.health.providerKeys.configured,
+                status={(overview.health.providerKeys.requiredProblems ?? 0) === 0 ? "online" : "review"}
+                statusLabel={(overview.health.providerKeys.requiredProblems ?? 0) === 0 ? "Healthy" : "Needs attention"}
+                detail={t("{configured}/{total} providers healthy or configured", {
+                  configured: overview.health.providerKeys.healthy ?? overview.health.providerKeys.configured,
                   total: overview.health.providerKeys.total,
                 })}
               />
             </section>
 
             <WorkloadOverview overview={overview} />
+            <SchedulerQueue overview={overview} onChanged={() => loadOverview(true)} />
             <OperatorAssistant overview={overview} />
 
             <section className="rounded-lg border border-border bg-card p-5">
@@ -857,7 +1070,7 @@ export function CommandCenterDashboard() {
                   <h2 className="text-base font-semibold">{t("Operations Monitor")}</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {t("Updated {time} from Remix worker jobs, Daily100 state, and local generated files.", {
-                      time: formatTime(overview.generatedAt),
+                      time: formatTime(overview.generatedAt, lang === "zh" ? "zh-CN" : undefined),
                     })}
                   </p>
                 </div>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { formatActivityRows } from "../components/production/recent-activity";
+import { formatActivityRows } from "@/lib/productionActivity";
 
 describe("production recent activity", () => {
   it("shows the newest production events first with readable timestamps", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildWorkerRows } from "../components/production/worker-status";
+import { buildWorkerRows } from "@/lib/productionWorkerRows";
 
 describe("worker status rows", () => {
   it("shows the video worker as online when health check succeeds", () => {

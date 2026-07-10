@@ -258,6 +258,7 @@ def _variant_busy_process_patterns() -> tuple[str, ...]:
         parts = [
             "scripts/cli-render-batch.ts",
             "/tmp/cli-render-batch-",
+            "scripts/scheduled-production-run.ts",
         ]
     return tuple(parts)
 
@@ -320,7 +321,7 @@ def _variant_processing_count() -> int:
 
 
 def _variant_lane_worker_cap() -> int:
-    configured_workers = _env_int("CODEX_VARIANT_WORKERS", 4, minimum=0, maximum=8)
+    configured_workers = _env_int("CODEX_VARIANT_WORKERS", 8, minimum=0, maximum=8)
     solo_workers = _env_int("CODEX_VARIANT_SOLO_WORKERS", configured_workers, minimum=0, maximum=8)
     shared_workers = _env_int(
         "CODEX_VARIANT_SHARED_WORKERS",
@@ -4462,7 +4463,7 @@ def start_worker() -> None:
         return
     ensure_runtime_dirs()
     master_workers = _env_int("CODEX_MASTER_WORKERS", 1, minimum=0, maximum=4)
-    variant_workers = _env_int("CODEX_VARIANT_WORKERS", 4, minimum=0, maximum=8)
+    variant_workers = _env_int("CODEX_VARIANT_WORKERS", 8, minimum=0, maximum=8)
     soft_ad_workers = _env_int("CODEX_SOFT_AD_WORKERS", 1, minimum=0, maximum=4)
     lanes: list[tuple[str, int]] = [
         ("master", master_workers),

@@ -16,6 +16,7 @@ type ServiceRow = {
   name: string;
   status: ServiceStatus;
   detail: string;
+  detailVars?: Record<string, string | number>;
 };
 
 async function fetchHealthResponse(
@@ -81,7 +82,9 @@ function ServiceGrid({ services }: { services: ServiceRow[] }) {
                   <TranslatedText value={service.status} />
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground"><TranslatedText value={service.detail} /></p>
+              <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                <TranslatedText value={service.detail} vars={service.detailVars} />
+              </p>
             </div>
           );
         })}
@@ -114,16 +117,18 @@ export async function ServiceHealth() {
         status: renderHostStatus,
         detail:
           renderHostStatus === "online"
-            ? `Reachable at ${productionBase}/healthz.`
-            : `Offline at ${productionBase}/healthz. Check the VPS and its reverse proxy, then refresh.`,
+            ? "Reachable at {url}."
+            : "Offline at {url}. Check the VPS and its reverse proxy, then refresh.",
+        detailVars: { url: `${productionBase}/healthz` },
       },
       {
         name: "Remix worker",
         status: remixWorkerStatus,
         detail:
           remixWorkerStatus === "online"
-            ? `Reachable at ${productionBase}/api/worker/health.`
-            : `Offline at ${productionBase}/api/worker/health. Check the worker service on the render host, then refresh.`,
+            ? "Reachable at {url}."
+            : "Offline at {url}. Check the worker service on the render host, then refresh.",
+        detailVars: { url: `${productionBase}/api/worker/health` },
       },
     ];
 
@@ -146,20 +151,26 @@ export async function ServiceHealth() {
       status: videoWorkerStatus,
       detail:
         videoWorkerStatus === "online"
-          ? `Reachable at ${VIDEO_WORKER_BASE}.`
+          ? "Reachable at {url}."
           : videoWorkerStatus === "checking"
-            ? `Checking ${VIDEO_WORKER_BASE}/api/health.`
-            : `Offline at ${VIDEO_WORKER_BASE}. Start the video worker, then refresh.`,
+            ? "Checking {url}."
+            : "Offline at {url}. Start the video worker, then refresh.",
+      detailVars: {
+        url: videoWorkerStatus === "checking" ? `${VIDEO_WORKER_BASE}/api/health` : VIDEO_WORKER_BASE,
+      },
     },
     {
       name: "Studio worker",
       status: studioWorkerStatus,
       detail:
         studioWorkerStatus === "online"
-          ? `Reachable at ${STUDIO_WORKER_BASE}.`
+          ? "Reachable at {url}."
           : studioWorkerStatus === "checking"
-            ? `Checking ${STUDIO_WORKER_BASE}/api/health.`
-            : `Setup required at ${STUDIO_WORKER_BASE}. Start the studio worker when this engine is needed.`,
+            ? "Checking {url}."
+            : "Setup required at {url}. Start the studio worker when this engine is needed.",
+      detailVars: {
+        url: studioWorkerStatus === "checking" ? `${STUDIO_WORKER_BASE}/api/health` : STUDIO_WORKER_BASE,
+      },
     },
     {
       name: "Windows worker",

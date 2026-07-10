@@ -1,4 +1,5 @@
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
+import { TranslatedText } from "@/components/i18n/translated-text";
 
 export default function RemixPage() {
   return (
@@ -6,14 +7,13 @@ export default function RemixPage() {
       <div className="mx-auto flex max-w-6xl flex-col gap-5">
         <header className="border-b border-border pb-5">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-400">
-            Minecraft parkour video generator
+            <TranslatedText value="Minecraft parkour video generator" />
           </p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-            Remix a source video
+            <TranslatedText value="Remix a source video" />
           </h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Load a source video, configure the remix, track progress, preview
-            the result, and download the final MP4.
+            <TranslatedText value="Load a source video, configure the remix, track progress, preview the result, and download the final MP4." />
           </p>
         </header>
         <RemixVideoPanel />

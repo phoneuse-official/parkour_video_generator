@@ -5,6 +5,7 @@ import { Film, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { buildBrowserVideoWorkerMediaUrl, videoWorkerApi } from "@/lib/videoWorkerApi";
+import { excludePausedBrandHardAds } from "@/lib/activeHardAds";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/app-store";
@@ -32,7 +33,7 @@ export function HardAdLibrary() {
   useEffect(() => {
     videoWorkerApi
       .getHardAds()
-      .then((payload) => setConfig({ hardAds: payload.hardAds || [] }))
+      .then((payload) => setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) }))
       .catch(() => undefined);
   }, [setConfig]);
 
@@ -48,7 +49,7 @@ export function HardAdLibrary() {
         brand: brand.trim(),
         variant: variant.trim(),
       });
-      setConfig({ hardAds: payload.hardAds || [] });
+      setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) });
       setFile(null);
       setLabel("");
       setBrand("");
@@ -77,7 +78,7 @@ export function HardAdLibrary() {
     setDeletingId(adId);
     try {
       const payload = await videoWorkerApi.deleteHardAd(adId);
-      setConfig({ hardAds: payload.hardAds || [] });
+      setConfig({ hardAds: excludePausedBrandHardAds(payload.hardAds || []) });
       toast.success(t("Hard ad deleted."));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -117,7 +118,7 @@ export function HardAdLibrary() {
                 type="text"
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
-                placeholder="KLED CTA 8s"
+                placeholder={t("CTA clip 8s")}
                 className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
               />
             </label>
@@ -127,7 +128,7 @@ export function HardAdLibrary() {
                 type="text"
                 value={brand}
                 onChange={(event) => setBrand(event.target.value)}
-                placeholder="KLED"
+                placeholder={t("Brand name")}
                 className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
               />
             </label>
@@ -137,7 +138,7 @@ export function HardAdLibrary() {
                 type="text"
                 value={variant}
                 onChange={(event) => setVariant(event.target.value)}
-                placeholder="strong CTA"
+                placeholder={t("Strong CTA")}
                 className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
               />
             </label>

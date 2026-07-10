@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Lightbulb, RefreshCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lightbulb, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { CandidateCard } from "@/components/discovery/candidate-card";
 import {
@@ -11,7 +11,10 @@ import {
   type CompanyId,
 } from "@/config/brand";
 import type { QueueEntryDto } from "@/lib/discovery/types";
-import { useT } from "@/lib/i18n";
+import type { CandidateTranslation, CandidateTranslationInput } from "@/lib/discovery/candidateTranslation";
+import { useLanguage, useT } from "@/lib/i18n";
+
+const CANDIDATES_PER_PAGE = 8;
 
 type QueueResponse = {
   entries: QueueEntryDto[];
@@ -44,11 +47,16 @@ function formatScore(score: number | undefined): string {
 
 export default function DiscoveryPage() {
   const t = useT();
+  const { lang } = useLanguage();
   const [companyId, setCompanyId] = useState<CompanyId>(DEFAULT_COMPANY_ID);
   const [queue, setQueue] = useState<QueueResponse | null>(null);
   const [queueError, setQueueError] = useState("");
   const [scanMessage, setScanMessage] = useState("");
   const [busy, setBusy] = useState<"scan" | "refresh" | null>(null);
+  const [candidatePage, setCandidatePage] = useState(0);
+  const [translations, setTranslations] = useState<Record<string, CandidateTranslation>>({});
+  const [translationBusy, setTranslationBusy] = useState(false);
+  const [translationError, setTranslationError] = useState(false);
   const activeCompany = COMPANY_CONFIGS[companyId];
 
   const loadQueue = useCallback(async () => {
@@ -76,6 +84,11 @@ export default function DiscoveryPage() {
   }, [loadQueue]);
 
   const entries = useMemo(() => queue?.entries ?? [], [queue]);
+  const candidatePageCount = Math.max(1, Math.ceil(entries.length / CANDIDATES_PER_PAGE));
+  const visibleEntries = useMemo(
+    () => entries.slice(candidatePage * CANDIDATES_PER_PAGE, (candidatePage + 1) * CANDIDATES_PER_PAGE),
+    [candidatePage, entries],
+  );
   const initialLoading = queue === null && busy === "refresh" && !queueError;
   const topScore = useMemo(
     () =>
@@ -88,6 +101,85 @@ export default function DiscoveryPage() {
       }, undefined),
     [companyId, entries],
   );
+
+  useEffect(() => {
+    setCandidatePage(0);
+    setTranslations({});
+    setTranslationError(false);
+  }, [companyId]);
+
+  useEffect(() => {
+    if (candidatePage >= candidatePageCount) setCandidatePage(candidatePageCount - 1);
+  }, [candidatePage, candidatePageCount]);
+
+  useEffect(() => {
+    if (lang !== "zh" || visibleEntries.length === 0) {
+      setTranslationBusy(false);
+      setTranslationError(false);
+      return;
+    }
+    const unresolved = visibleEntries.filter(
+      (entry) => !translations[`${companyId}:${entry.candidate.id}`],
+    );
+    if (unresolved.length === 0) {
+      setTranslationBusy(false);
+      setTranslationError(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const translationInputs: CandidateTranslationInput[] = unresolved.map((entry) => {
+      const plan = entry.bridgePlans?.[companyId];
+      const title = entry.candidate.title || entry.candidate.url;
+      const hook =
+        plan?.recommendedHook?.trim() ||
+        title ||
+        entry.candidate.text.split(/[.!?]\s/)[0]?.trim() ||
+        "Untitled idea";
+      return {
+        candidateId: entry.candidate.id,
+        companyId,
+        hook,
+        sourcePain: plan?.sourcePain?.trim() || "",
+        reason: entry.scores.reasons[companyId]?.trim() || "",
+        sourceText: entry.candidate.text,
+      };
+    });
+
+    setTranslationBusy(true);
+    setTranslationError(false);
+    void fetch("/api/discovery/translations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entries: translationInputs }),
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null) as { translations?: CandidateTranslation[] } | null;
+        if (
+          !response.ok ||
+          !Array.isArray(payload?.translations) ||
+          payload.translations.length !== translationInputs.length
+        ) {
+          throw new Error("translation unavailable");
+        }
+        setTranslations((current) => {
+          const next = { ...current };
+          for (const translation of payload.translations!) {
+            next[`${companyId}:${translation.candidateId}`] = translation;
+          }
+          return next;
+        });
+      })
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setTranslationError(true);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTranslationBusy(false);
+      });
+    return () => controller.abort();
+  }, [companyId, lang, translations, visibleEntries]);
 
   const runScan = async () => {
     setBusy("scan");
@@ -221,14 +313,55 @@ export default function DiscoveryPage() {
               </div>
             ) : (
               <>
-                {entries.map((entry) => (
-                  <CandidateCard key={entry.candidate.id} entry={entry} companyId={companyId} />
+                {lang === "zh" && translationBusy && (
+                  <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
+                    {t("Translating candidate summaries...")}
+                  </div>
+                )}
+                {lang === "zh" && translationError && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+                    {t("Chinese summaries could not load. English originals remain available under source details.")}
+                  </div>
+                )}
+                {visibleEntries.map((entry) => (
+                  <CandidateCard
+                    key={entry.candidate.id}
+                    entry={entry}
+                    companyId={companyId}
+                    translation={translations[`${companyId}:${entry.candidate.id}`]}
+                    translationPending={lang === "zh" && translationBusy}
+                  />
                 ))}
                 {entries.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
                     {t("No ideas in the local queue for {brand}. Run a scan after provider keys are configured, or paste an idea in Create.", {
                       brand: activeCompany.name,
                     })}
+                  </div>
+                )}
+                {entries.length > CANDIDATES_PER_PAGE && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                    <button
+                      type="button"
+                      disabled={candidatePage === 0}
+                      onClick={() => setCandidatePage((current) => Math.max(0, current - 1))}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                      {t("Previous page")}
+                    </button>
+                    <span className="text-xs text-muted-foreground">
+                      {t("Page {page} of {pages}", { page: candidatePage + 1, pages: candidatePageCount })}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={candidatePage + 1 >= candidatePageCount}
+                      onClick={() => setCandidatePage((current) => Math.min(candidatePageCount - 1, current + 1))}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {t("Next page")}
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
                   </div>
                 )}
               </>

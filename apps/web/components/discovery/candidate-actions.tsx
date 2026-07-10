@@ -1,7 +1,10 @@
+"use client";
+
 import Link from "next/link";
 import { ArrowRight, ExternalLink } from "lucide-react";
 import type { CompanyId } from "@/config/brand";
 import type { QueueEntryDto } from "@/lib/discovery/types";
+import { useT } from "@/lib/i18n";
 
 type CandidateActionsProps = {
   entry: QueueEntryDto;
@@ -29,6 +32,7 @@ function createIdeaText(entry: QueueEntryDto, companyId: CompanyId): string {
 }
 
 export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
+  const t = useT();
   const params = new URLSearchParams({
     seed: "idea",
     text: createIdeaText(entry, companyId),
@@ -46,7 +50,7 @@ export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
         className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500"
       >
         <ArrowRight className="h-3.5 w-3.5" />
-        Use in Create
+        {t("Use in Create")}
       </Link>
       {entry.candidate.url && (
         <a
@@ -56,7 +60,7 @@ export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
           className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
         >
           <ExternalLink className="h-3.5 w-3.5" />
-          Open source
+          {t("Open source")}
         </a>
       )}
     </div>

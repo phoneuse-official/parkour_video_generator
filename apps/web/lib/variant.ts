@@ -1,4 +1,3 @@
-import type { CompanyId } from "@/config/brand";
 import type { SourceMediaItem } from "@/lib/sourceMedia";
 
 export type VideoVariant = {

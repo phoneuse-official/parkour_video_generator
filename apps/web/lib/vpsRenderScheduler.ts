@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-export type VpsScheduledTaskStatus = "queued" | "running" | "completed" | "failed";
+export type VpsScheduledTaskStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
 export type VpsScheduledTaskKind = "exclusive-batch" | "remix" | "growth" | "generic";
 export type VpsScheduledTaskResourceClass = "render-heavy" | "light";
 
@@ -15,6 +15,7 @@ export type VpsScheduledTask = {
   label: string;
   kind: VpsScheduledTaskKind;
   resourceClass: VpsScheduledTaskResourceClass;
+  resourceUnits: number;
   priority: number;
   command: string;
   cwd: string;
@@ -68,6 +69,8 @@ export type VpsSchedulerPolicy = {
   maxLoad1: number;
   maxActiveRenderProcesses: number;
   maxRunningHeavyTasks: number;
+  maxRunningResourceUnits?: number;
+  maxStartsPerTick?: number;
   blockExclusiveWhileAnyExclusiveRuns: boolean;
 };
 
@@ -76,12 +79,14 @@ export type VpsSchedulerDecision =
   | { ok: false; reason: string };
 
 export const DEFAULT_VPS_SCHEDULER_POLICY: VpsSchedulerPolicy = {
-  minAvailableMemGb: Number(process.env.VPS_SCHEDULER_MIN_AVAILABLE_GB ?? 12),
+  minAvailableMemGb: Number(process.env.VPS_SCHEDULER_MIN_AVAILABLE_GB ?? 8),
   minAvailableDiskGb: Number(process.env.VPS_SCHEDULER_MIN_AVAILABLE_DISK_GB ?? 30),
   maxDiskUsedPercent: Number(process.env.VPS_SCHEDULER_MAX_DISK_USED_PERCENT ?? 82),
-  maxLoad1: Number(process.env.VPS_SCHEDULER_MAX_LOAD1 ?? Math.max(8, os.cpus().length * 1.5)),
-  maxActiveRenderProcesses: Number(process.env.VPS_SCHEDULER_MAX_ACTIVE_RENDER_PROCESSES ?? 2),
-  maxRunningHeavyTasks: Number(process.env.VPS_SCHEDULER_MAX_HEAVY_TASKS ?? 1),
+  maxLoad1: Number(process.env.VPS_SCHEDULER_MAX_LOAD1 ?? Math.max(8, os.cpus().length * 1.4)),
+  maxActiveRenderProcesses: Number(process.env.VPS_SCHEDULER_MAX_ACTIVE_RENDER_PROCESSES ?? 12),
+  maxRunningHeavyTasks: Number(process.env.VPS_SCHEDULER_MAX_HEAVY_TASKS ?? 2),
+  maxRunningResourceUnits: Number(process.env.VPS_SCHEDULER_MAX_RESOURCE_UNITS ?? 8),
+  maxStartsPerTick: Number(process.env.VPS_SCHEDULER_MAX_STARTS_PER_TICK ?? 2),
   blockExclusiveWhileAnyExclusiveRuns: process.env.VPS_SCHEDULER_BLOCK_EXCLUSIVE_BATCHES !== "0",
 };
 
@@ -176,8 +181,9 @@ export async function withVpsSchedulerLock<T>(fn: () => Promise<T>): Promise<T> 
 export function evaluateVpsSchedulerGate(
   snapshot: VpsResourceSnapshot,
   policy: VpsSchedulerPolicy,
-  task: Pick<VpsScheduledTask, "kind" | "resourceClass">,
+  task: Pick<VpsScheduledTask, "kind" | "resourceClass"> & { resourceUnits?: number },
   runningManagedHeavyTasks: number,
+  runningManagedResourceUnits = runningManagedHeavyTasks,
 ): VpsSchedulerDecision {
   if (task.resourceClass === "light") {
     return { ok: true };
@@ -211,6 +217,14 @@ export function evaluateVpsSchedulerGate(
   }
   if (runningManagedHeavyTasks >= policy.maxRunningHeavyTasks) {
     return { ok: false, reason: `managed render-heavy slot is occupied (${runningManagedHeavyTasks})` };
+  }
+  const maxResourceUnits = policy.maxRunningResourceUnits ?? policy.maxRunningHeavyTasks;
+  const requestedResourceUnits = Math.max(1, task.resourceUnits ?? 1);
+  if (runningManagedResourceUnits + requestedResourceUnits > maxResourceUnits) {
+    return {
+      ok: false,
+      reason: `managed resource budget is full (${runningManagedResourceUnits}+${requestedResourceUnits}/${maxResourceUnits})`,
+    };
   }
   if (
     task.kind === "exclusive-batch" &&
@@ -356,15 +370,17 @@ async function startTask(task: VpsScheduledTask): Promise<void> {
 }
 
 export async function enqueueVpsSchedulerTask(
-  input: Omit<VpsScheduledTask, "id" | "status" | "attempts" | "createdAt" | "updatedAt"> & {
+  input: Omit<VpsScheduledTask, "id" | "status" | "attempts" | "createdAt" | "updatedAt" | "resourceUnits"> & {
     id?: string;
+    resourceUnits?: number;
   },
 ): Promise<{ task: VpsScheduledTask; created: boolean }> {
   return withVpsSchedulerLock(async () => {
     const state = await readVpsSchedulerState();
     const existing = input.uniqueKey
       ? state.tasks.find((task) =>
-        task.uniqueKey === input.uniqueKey && (task.status === "queued" || task.status === "running"))
+        task.uniqueKey === input.uniqueKey &&
+        (task.status === "queued" || task.status === "running" || task.status === "paused"))
       : undefined;
     if (existing) {
       return { task: existing, created: false };
@@ -375,6 +391,7 @@ export async function enqueueVpsSchedulerTask(
       label: input.label,
       kind: input.kind,
       resourceClass: input.resourceClass,
+      resourceUnits: input.resourceClass === "light" ? 0 : Math.max(1, Math.min(8, Math.trunc(input.resourceUnits ?? 4))),
       priority: input.priority,
       command: input.command,
       cwd: input.cwd,
@@ -396,39 +413,88 @@ export async function enqueueVpsSchedulerTask(
   });
 }
 
+export function planVpsSchedulerStarts(options: {
+  tasks: VpsScheduledTask[];
+  snapshot: VpsResourceSnapshot;
+  policy: VpsSchedulerPolicy;
+  now?: number;
+}): { startTaskIds: string[]; holds: Array<{ taskId: string; reason: string }> } {
+  let runningHeavy = options.tasks.filter((task) => task.status === "running" && task.resourceClass === "render-heavy").length;
+  let runningUnits = options.tasks
+    .filter((task) => task.status === "running" && task.resourceClass === "render-heavy")
+    .reduce((sum, task) => sum + Math.max(1, task.resourceUnits ?? 1), 0);
+  const maxStarts = Math.max(1, options.policy.maxStartsPerTick ?? 1);
+  const startTaskIds: string[] = [];
+  const holds: Array<{ taskId: string; reason: string }> = [];
+  const now = options.now ?? Date.now();
+  const queued = options.tasks
+    .filter((task) => task.status === "queued")
+    .filter((task) => !task.runAfter || Date.parse(task.runAfter) <= now)
+    .sort((left, right) => right.priority - left.priority || left.createdAt.localeCompare(right.createdAt));
+  for (const task of queued) {
+    const gate = evaluateVpsSchedulerGate(options.snapshot, options.policy, task, runningHeavy, runningUnits);
+    if (!gate.ok) {
+      holds.push({ taskId: task.id, reason: gate.reason });
+      continue;
+    }
+    if (startTaskIds.length >= maxStarts) continue;
+    startTaskIds.push(task.id);
+    if (task.resourceClass === "render-heavy") {
+      runningHeavy += 1;
+      runningUnits += Math.max(1, task.resourceUnits ?? 1);
+    }
+  }
+  return { startTaskIds, holds };
+}
+
 export async function tickVpsRenderScheduler(
   policy: VpsSchedulerPolicy = DEFAULT_VPS_SCHEDULER_POLICY,
-): Promise<{ state: VpsSchedulerState; snapshot: VpsResourceSnapshot; startedTask?: VpsScheduledTask; decision?: string }> {
+): Promise<{
+  state: VpsSchedulerState;
+  snapshot: VpsResourceSnapshot;
+  startedTask?: VpsScheduledTask;
+  startedTasks: VpsScheduledTask[];
+  decisions: Array<{ taskId: string; reason: string }>;
+  decision?: string;
+}> {
   return withVpsSchedulerLock(async () => {
     let state = await refreshRunningTasks(await readVpsSchedulerState());
     const snapshot = await collectVpsResourceSnapshot();
-    const runningManagedHeavyTasks = state.tasks.filter((task) =>
-      task.status === "running" && task.resourceClass === "render-heavy"
-    ).length;
+    const startedTasks: VpsScheduledTask[] = [];
+    const decisions: Array<{ taskId: string; reason: string }> = [];
     const queued = state.tasks
       .filter((task) => task.status === "queued")
       .filter((task) => !task.runAfter || Date.parse(task.runAfter) <= Date.now())
       .sort((left, right) => right.priority - left.priority || left.createdAt.localeCompare(right.createdAt));
+    const plan = planVpsSchedulerStarts({ tasks: state.tasks, snapshot, policy });
+    const plannedStarts = new Set(plan.startTaskIds);
+    const holdByTask = new Map(plan.holds.map((hold) => [hold.taskId, hold.reason]));
     for (const task of queued) {
-      const gate = evaluateVpsSchedulerGate(snapshot, policy, task, runningManagedHeavyTasks);
-      if (!gate.ok) {
-        state = addEvent(state, {
-          level: "info",
-          taskId: task.id,
-          message: `Holding task: ${task.label} (${gate.reason})`,
-        });
-        await writeVpsSchedulerState(state);
-        return { state, snapshot, decision: gate.reason };
+      const holdReason = holdByTask.get(task.id);
+      if (holdReason) {
+        decisions.push({ taskId: task.id, reason: holdReason });
+        const holdMarker = `held: ${holdReason}`;
+        if (task.lastError !== holdMarker) {
+          task.lastError = holdMarker;
+          task.updatedAt = nowIso();
+          state = addEvent(state, {
+            level: "info",
+            taskId: task.id,
+            message: `Holding task: ${task.label} (${holdReason})`,
+          });
+        }
+        continue;
       }
+      if (!plannedStarts.has(task.id)) continue;
       try {
         await startTask(task);
+        task.lastError = undefined;
         state = addEvent(state, {
           level: "info",
           taskId: task.id,
           message: `Started task: ${task.label} as ${task.unitName}`,
         });
-        await writeVpsSchedulerState(state);
-        return { state, snapshot, startedTask: task };
+        startedTasks.push(task);
       } catch (error) {
         task.status = task.attempts + 1 >= task.maxAttempts ? "failed" : "queued";
         task.attempts += 1;
@@ -439,16 +505,82 @@ export async function tickVpsRenderScheduler(
           taskId: task.id,
           message: `Failed to start task: ${task.label} (${task.lastError})`,
         });
-        await writeVpsSchedulerState(state);
-        return { state, snapshot, decision: task.lastError };
+        decisions.push({ taskId: task.id, reason: task.lastError });
       }
     }
+    if (startedTasks.length === 0 && queued.length === 0) {
+      state = addEvent(state, {
+        level: "info",
+        message: "No queued task ready to start.",
+      });
+    }
+    await writeVpsSchedulerState(state);
+    const decision = startedTasks.length > 0
+      ? undefined
+      : decisions[0]?.reason ?? "no queued task";
+    return {
+      state,
+      snapshot,
+      startedTask: startedTasks[0],
+      startedTasks,
+      decisions,
+      decision,
+    };
+  });
+}
+
+export type VpsSchedulerTaskAction = "pause" | "resume" | "cancel" | "reprioritize";
+
+export async function updateVpsSchedulerTask(input: {
+  taskId: string;
+  action: VpsSchedulerTaskAction;
+  priority?: number;
+}): Promise<VpsScheduledTask> {
+  return withVpsSchedulerLock(async () => {
+    let state = await refreshRunningTasks(await readVpsSchedulerState());
+    const task = state.tasks.find((candidate) => candidate.id === input.taskId);
+    if (!task) {
+      throw new Error(`Scheduler task not found: ${input.taskId}`);
+    }
+
+    if (input.action === "reprioritize") {
+      if (!Number.isFinite(input.priority)) {
+        throw new Error("A numeric priority is required.");
+      }
+      task.priority = Math.max(-100, Math.min(100, Math.trunc(input.priority ?? 0)));
+    } else if (input.action === "pause") {
+      if (task.status === "running" && task.unitName) {
+        await execFileAsync("systemctl", ["stop", task.unitName], { maxBuffer: 256 * 1024 });
+      }
+      if (task.status !== "completed" && task.status !== "cancelled") {
+        task.status = "paused";
+      }
+    } else if (input.action === "resume") {
+      if (task.status === "paused" || task.status === "failed") {
+        task.status = "queued";
+        task.unitName = undefined;
+        task.startedAt = undefined;
+        task.finishedAt = undefined;
+        task.lastError = undefined;
+      }
+    } else if (input.action === "cancel") {
+      if (task.status === "running" && task.unitName) {
+        await execFileAsync("systemctl", ["stop", task.unitName], { maxBuffer: 256 * 1024 }).catch(() => undefined);
+      }
+      if (task.status !== "completed") {
+        task.status = "cancelled";
+        task.finishedAt = nowIso();
+      }
+    }
+
+    task.updatedAt = nowIso();
     state = addEvent(state, {
       level: "info",
-      message: "No queued task ready to start.",
+      taskId: task.id,
+      message: `${input.action} task: ${task.label}`,
     });
     await writeVpsSchedulerState(state);
-    return { state, snapshot, decision: "no queued task" };
+    return task;
   });
 }
 

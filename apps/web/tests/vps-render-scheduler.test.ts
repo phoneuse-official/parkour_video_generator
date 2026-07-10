@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   evaluateVpsSchedulerGate,
+  planVpsSchedulerStarts,
+  type VpsScheduledTask,
   type VpsResourceSnapshot,
   type VpsSchedulerPolicy,
 } from "@/lib/vpsRenderScheduler";
@@ -90,5 +92,44 @@ describe("VPS render scheduler gate", () => {
       ),
       { ok: true },
     );
+  });
+
+  it("does not let a held high-priority task block a runnable lower-priority task", () => {
+    const timestamp = "2026-07-08T00:00:00.000Z";
+    const task = (overrides: Partial<VpsScheduledTask>): VpsScheduledTask => ({
+      id: "task", label: "Task", kind: "generic", resourceClass: "render-heavy",
+      resourceUnits: 4, priority: 10, command: "true", cwd: "/tmp", status: "queued",
+      attempts: 0, maxAttempts: 1, createdAt: timestamp, updatedAt: timestamp, ...overrides,
+    });
+    const plan = planVpsSchedulerStarts({
+      tasks: [
+        task({ id: "exclusive", kind: "exclusive-batch", priority: 100 }),
+        task({ id: "light", resourceClass: "light", resourceUnits: 0, priority: 5 }),
+      ],
+      snapshot: snapshot({ activeExclusiveBatchPids: [999] }),
+      policy: { ...policy, maxStartsPerTick: 2 },
+    });
+    assert.deepEqual(plan.startTaskIds, ["light"]);
+    assert.equal(plan.holds[0]?.taskId, "exclusive");
+  });
+
+  it("fills two managed heavy slots when their resource units fit", () => {
+    const timestamp = "2026-07-08T00:00:00.000Z";
+    const base: VpsScheduledTask = {
+      id: "one", label: "One", kind: "growth", resourceClass: "render-heavy",
+      resourceUnits: 3, priority: 50, command: "true", cwd: "/tmp", status: "queued",
+      attempts: 0, maxAttempts: 1, createdAt: timestamp, updatedAt: timestamp,
+    };
+    const plan = planVpsSchedulerStarts({
+      tasks: [base, { ...base, id: "two", kind: "exclusive-batch", resourceUnits: 4, priority: 40 }],
+      snapshot: snapshot(),
+      policy: {
+        ...policy,
+        maxRunningHeavyTasks: 2,
+        maxRunningResourceUnits: 8,
+        maxStartsPerTick: 2,
+      },
+    });
+    assert.deepEqual(plan.startTaskIds, ["one", "two"]);
   });
 });

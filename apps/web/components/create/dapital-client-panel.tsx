@@ -5,6 +5,7 @@ import {
   Activity,
   Archive,
   CheckCircle2,
+  CircleDashed,
   CircleDollarSign,
   Clapperboard,
   Download,
@@ -34,7 +35,7 @@ type DapitalBatchParams = {
 type DapitalBatchRun = {
   runId: string;
   createdAt: string;
-  status: "running" | "completed" | "failed";
+  status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
   pid?: number;
   params: DapitalBatchParams;
   logTail: string;
@@ -57,7 +58,11 @@ type ClientRenderEntry = {
   sizeBytes: number;
   modifiedAt: string;
   durationSec: number | null;
-  gate: string | null;
+  gate: string;
+  gateScore: number | null;
+  readyToPost: boolean;
+  artifactId: string | null;
+  variantId: string | null;
 };
 
 type ClientBatchReport = {
@@ -87,37 +92,48 @@ function formatWhen(iso: string, locale?: string) {
   return date.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function gateBadge(gate: string | null) {
+function gateBadge(gate: string) {
   if (gate === "pass") return { text: "PASS", className: "bg-emerald-500/15 text-emerald-400 border-emerald-500/40" };
   if (gate === "repair") return { text: "REPAIR", className: "bg-amber-500/15 text-amber-400 border-amber-500/40" };
   if (gate === "fail") return { text: "FAIL", className: "bg-red-500/15 text-red-400 border-red-500/40" };
+  if (gate === "manual_review") return { text: "MANUAL REVIEW", className: "bg-amber-500/15 text-amber-300 border-amber-500/40" };
+  if (gate === "superseded") return { text: "SUPERSEDED", className: "bg-muted text-muted-foreground border-border" };
+  if (gate === "gate_running") return { text: "QA RUNNING", className: "bg-blue-500/15 text-blue-300 border-blue-500/40" };
   return { text: "UNSCORED", className: "bg-muted text-muted-foreground border-border" };
 }
 
 function statusIcon(status: DapitalBatchRun["status"]) {
   if (status === "completed") return <CheckCircle2 className="h-4 w-4 text-emerald-400" />;
-  if (status === "failed") return <XCircle className="h-4 w-4 text-red-400" />;
+  if (status === "failed" || status === "cancelled") return <XCircle className="h-4 w-4 text-red-400" />;
+  if (status === "queued" || status === "paused") return <CircleDashed className="h-4 w-4 text-amber-400" />;
   return <Loader2 className="h-4 w-4 animate-spin text-blue-400" />;
 }
 
 function outputSummary(run: DapitalBatchRun | null, t: Translator) {
   if (!run) return t("No active run");
-  const ready = run.outputs.filter((output) => output.videoPath).length;
-  return t("{ready}/{total} videos ready", { ready, total: run.outputs.length });
+  return t("{rendered}/{total} renders complete", {
+    rendered: renderedCount(run),
+    total: run.params.limit,
+  });
 }
 
-function readyCount(run: DapitalBatchRun | null) {
+function renderedCount(run: DapitalBatchRun | null) {
   return run?.outputs.filter((output) => output.videoPath).length ?? 0;
 }
 
 function progressPercent(run: DapitalBatchRun | null) {
   if (!run || run.params.limit <= 0) return 0;
-  return Math.round((readyCount(run) / run.params.limit) * 100);
+  return Math.round((renderedCount(run) / run.params.limit) * 100);
 }
 
-function activeRunNumberSet(run: DapitalBatchRun | null) {
-  if (!run) return new Set<number>();
-  return new Set(Array.from({ length: run.params.limit }, (_, index) => run.params.start + index));
+function outputFileName(filePath: string): string {
+  return filePath.replace(/\\/g, "/").split("/").at(-1) ?? filePath;
+}
+
+function activeRunFileSet(run: DapitalBatchRun | null): Set<string> {
+  return new Set(
+    run?.outputs.flatMap((output) => output.videoPath ? [outputFileName(output.videoPath)] : []) ?? [],
+  );
 }
 
 function stageFromLog(logTail: string) {
@@ -128,16 +144,47 @@ function stageFromLog(logTail: string) {
   return latestStage ?? "Waiting for batch log";
 }
 
+function stageLabel(logTail: string, lang: "en" | "zh", t: Translator): string {
+  const stage = stageFromLog(logTail);
+  if (lang === "en") return stage;
+  if (stage === "Waiting for batch log") return t("Waiting for batch log");
+  if (/Twelve Labs|density QA/i.test(stage)) return t("Running TwelveLabs QA");
+  if (/repair/i.test(stage)) return t("Repairing failed QA");
+  if (/render/i.test(stage)) return t("Rendering video");
+  if (/audio/i.test(stage)) return t("Generating and mixing audio");
+  if (/broll-director|b-?roll/i.test(stage)) return t("Planning and preparing B-roll");
+  if (/generate|planning/i.test(stage)) return t("Generating video assets");
+  if (/done/i.test(stage)) return t("Batch item completed");
+  return t("Batch is running");
+}
+
+function runStageLabel(run: DapitalBatchRun, lang: "en" | "zh", t: Translator): string {
+  if (run.status === "completed") return t("Batch completed");
+  if (run.status === "failed") return t("Batch failed");
+  if (run.status === "cancelled") return t("Batch cancelled");
+  if (run.status === "queued") return t("Waiting for VPS scheduler");
+  if (run.status === "paused") return t("Paused");
+  return stageLabel(run.logTail, lang, t);
+}
+
+function operatorError(message: string, lang: "en" | "zh", t: Translator): string {
+  return lang === "en"
+    ? message
+    : t("Exclusive batch request failed. Check the current stage and server log before retrying.");
+}
+
 function gateCounts(renders: ClientRenderEntry[]) {
   return renders.reduce(
     (counts, render) => {
       if (render.gate === "pass") counts.pass += 1;
       else if (render.gate === "repair") counts.repair += 1;
       else if (render.gate === "fail") counts.fail += 1;
+      else if (render.gate === "manual_review") counts.manualReview += 1;
+      else if (render.gate === "superseded") counts.superseded += 1;
       else counts.unscored += 1;
       return counts;
     },
-    { pass: 0, repair: 0, fail: 0, unscored: 0 },
+    { pass: 0, repair: 0, fail: 0, manualReview: 0, superseded: 0, unscored: 0 },
   );
 }
 
@@ -253,17 +300,17 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
     fetchOverview()
       .catch((fetchError) => setError(fetchError instanceof Error ? fetchError.message : `Failed to load ${copy.name} panel.`))
       .finally(() => setLoading(false));
-  }, [fetchOverview]);
+  }, [copy.name, fetchOverview]);
 
   useEffect(() => {
     if (!activeRunId) return;
     fetchRun(activeRunId).catch((fetchError) => {
       setError(fetchError instanceof Error ? fetchError.message : `Failed to refresh ${copy.name} run.`);
     });
-  }, [activeRunId, fetchRun]);
+  }, [activeRunId, copy.name, fetchRun]);
 
   useEffect(() => {
-    if (!activeRunId || activeRun?.status !== "running") return;
+    if (!activeRunId || ["completed", "failed", "cancelled"].includes(activeRun?.status ?? "")) return;
     const id = window.setInterval(() => {
       fetchRun(activeRunId).catch((fetchError) => {
         setError(fetchError instanceof Error ? fetchError.message : `Failed to refresh ${copy.name} run.`);
@@ -271,21 +318,26 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       void fetchRenders();
     }, 5000);
     return () => window.clearInterval(id);
-  }, [activeRun?.status, activeRunId, fetchRenders, fetchRun]);
+  }, [activeRun?.status, activeRunId, copy.name, fetchRenders, fetchRun]);
 
   const canStart = Boolean(form) && !starting;
   const runTitle = useMemo(() => {
     if (!activeRun) return t("No run selected");
     return `${activeRun.params.start}-${activeRun.params.start + activeRun.params.limit - 1} · ${t(activeRun.status)}`;
   }, [activeRun, t]);
-  const activeNumbers = useMemo(() => activeRunNumberSet(activeRun), [activeRun]);
+  const activeFiles = useMemo(() => activeRunFileSet(activeRun), [activeRun]);
   const activeRunRenders = useMemo(
-    () => renders.filter((render) => render.number !== null && activeNumbers.has(render.number)),
-    [activeNumbers, renders],
+    () => renders.filter((render) => activeFiles.has(render.file)),
+    [activeFiles, renders],
   );
   const displayedRenders = showActiveOnly && activeRun ? activeRunRenders : renders;
   const activeGateCounts = useMemo(() => gateCounts(activeRunRenders), [activeRunRenders]);
   const allGateCounts = useMemo(() => gateCounts(renders), [renders]);
+  const activePublishReady = useMemo(
+    () => activeRunRenders.filter((render) => render.readyToPost).length,
+    [activeRunRenders],
+  );
+  const allPublishReady = useMemo(() => renders.filter((render) => render.readyToPost).length, [renders]);
   const activeDownloadUrl = activeRun
     ? `/api/clients/${clientId}/renders/download?runId=${encodeURIComponent(activeRun.runId)}`
     : "";
@@ -309,7 +361,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       setActiveRunId(payload.run.runId);
       setActiveRun(payload.run);
       setRuns((current) => [payload.run, ...current.filter((run) => run.runId !== payload.run.runId)]);
-      setStartedNotice(t("Batch started."));
+      setStartedNotice(t("Batch queued."));
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : `Failed to start ${copy.name} batch.`);
     } finally {
@@ -326,7 +378,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       <section role="tabpanel" aria-label={t("{name} client videos", { name: copy.name })} className="rounded-lg border border-border bg-card p-5">
         {error ? (
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="text-red-400">{error}</span>
+            <span className="text-red-400">{operatorError(error, lang, t)}</span>
             <button
               type="button"
               onClick={() => {
@@ -412,20 +464,28 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             <span className="mx-2 text-muted-foreground">/</span>
             <span className="font-semibold text-red-400">{activeGateCounts.fail}</span> {t("fail")}
           </div>
-          <p className="mt-2 text-xs text-muted-foreground">{t("{n} still unscored or no report.", { n: activeGateCounts.unscored })}</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            {t("{ready} publish-ready · {review} manual review · {unscored} unscored", {
+              ready: activePublishReady,
+              review: activeGateCounts.manualReview,
+              unscored: activeGateCounts.unscored,
+            })}
+          </p>
         </div>
         <div className="rounded-lg border border-border bg-background p-3">
           <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Current stage")}</div>
-          <p className="mt-2 line-clamp-3 text-sm font-medium">{activeRun ? t(stageFromLog(activeRun.logTail)) : t("No run selected")}</p>
+          <p className="mt-2 line-clamp-3 text-sm font-medium">
+            {activeRun ? runStageLabel(activeRun, lang, t) : t("No run selected")}
+          </p>
         </div>
         <div className="rounded-lg border border-border bg-background p-3">
-          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("All finished")}</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Render files on disk")}</div>
           <div className="mt-2 text-2xl font-semibold">{renders.length}</div>
           <p className="mt-2 text-xs text-muted-foreground">
-            {t("{pass} pass · {repair} repair · {fail} fail", {
-              pass: allGateCounts.pass,
-              repair: allGateCounts.repair,
-              fail: allGateCounts.fail,
+            {t("{ready} publish-ready · {review} manual review · {unscored} unscored", {
+              ready: allPublishReady,
+              review: allGateCounts.manualReview,
+              unscored: allGateCounts.unscored,
             })}
           </p>
         </div>
@@ -535,7 +595,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               {startedNotice}
             </p>
           )}
-          {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+          {error && <p className="mt-3 text-sm text-red-400">{operatorError(error, lang, t)}</p>}
         </div>
 
         <aside className="rounded-lg border border-border bg-background p-4">
@@ -642,7 +702,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         )}
 
         {rendersError ? (
-          <p className="mt-3 text-sm text-red-400">{rendersError}</p>
+          <p className="mt-3 text-sm text-red-400">{operatorError(rendersError, lang, t)}</p>
         ) : rendersLoading ? (
           <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -740,8 +800,8 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
           <>
             <div className="mt-4 grid gap-3 md:grid-cols-4">
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">{t("Ready")}</div>
-                <div className="mt-1 text-xl font-semibold">{readyCount(activeRun)}/{activeRun.params.limit}</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Rendered")}</div>
+                <div className="mt-1 text-xl font-semibold">{renderedCount(activeRun)}/{activeRun.params.limit}</div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
                 <div className="text-xs uppercase text-muted-foreground">{t("Status")}</div>
@@ -778,9 +838,14 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 </div>
               ))}
             </div>
-            <pre className="mt-4 max-h-[360px] overflow-auto rounded-lg border border-border bg-black p-3 text-xs leading-5 text-zinc-200">
-              {activeRun.logTail || t("Waiting for batch log...")}
-            </pre>
+            <details className="mt-4 rounded-lg border border-border bg-card/40">
+              <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold text-muted-foreground">
+                {t("Server log (advanced)")}
+              </summary>
+              <pre className="max-h-[360px] overflow-auto border-t border-border bg-black p-3 text-xs leading-5 text-zinc-200">
+                {activeRun.logTail || t("Waiting for batch log...")}
+              </pre>
+            </details>
           </>
         ) : (
           <p className="mt-4 text-sm text-muted-foreground">{t("Select or start a run to view progress.")}</p>

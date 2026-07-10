@@ -5,13 +5,14 @@ import { AlertTriangle, Pause, Play, RefreshCw, Search, Square, StepForward } fr
 import { toast } from "sonner";
 import type { ProductionWorkerStatus } from "@/components/production/worker-status";
 import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
-import { useT, type Translator } from "@/lib/i18n";
+import { useLanguage, useT, type Translator, type UiLanguage } from "@/lib/i18n";
 
 export type ProductionQueueDepths = {
   source: number;
   script: number;
   prepare: number;
   render: number;
+  repair: number;
   upload: number;
 };
 
@@ -94,12 +95,12 @@ function selectionClass(active: boolean) {
     : "border-border text-foreground hover:bg-muted";
 }
 
-function productionMessageForUi(message: string, t: Translator): string {
+function productionMessageForUi(message: string, t: Translator, lang: UiLanguage): string {
   const trimmed = message.trim();
   const prepareMatch = trimmed.match(/^prepare worker failed:\s*(.+)$/i);
   if (prepareMatch) {
     return t("Prepare worker failed: {detail}", {
-      detail: productionMessageForUi(prepareMatch[1] ?? "", t),
+      detail: productionMessageForUi(prepareMatch[1] ?? "", t, lang),
     });
   }
   const timedOutMatch = trimmed.match(/^(.+?)\s+timed out after\s+(\d+)s\.?$/i);
@@ -109,7 +110,18 @@ function productionMessageForUi(message: string, t: Translator): string {
       seconds: timedOutMatch[2] ?? "",
     });
   }
-  return t(trimmed);
+  const translated = t(trimmed);
+  if (translated !== trimmed || lang === "en") return translated;
+  if (/\b(fail|failed|error|timeout|timed out)\b/i.test(trimmed)) {
+    return t("Production task failed. Review the activity details and retry.");
+  }
+  if (/\b(complete|completed|ready|finished|uploaded|prepared)\b/i.test(trimmed)) {
+    return t("Production task completed.");
+  }
+  if (/\b(queue|queued|start|started|running|processing|scanning|generating|rendering)\b/i.test(trimmed)) {
+    return t("Production task is running.");
+  }
+  return t("Production task status updated.");
 }
 
 export function ProductionControls({
@@ -128,6 +140,7 @@ export function ProductionControls({
   onResumeRender,
 }: ProductionControlsProps) {
   const t = useT();
+  const { lang } = useLanguage();
   const isRunning = job?.status === "running";
   const startLabel = t("Start Daily{n}", { n: settings.targetVideos });
   const settingsDisabledReason = isRunning ? t("Stop the current Daily100 run before changing settings.") : null;
@@ -174,9 +187,11 @@ export function ProductionControls({
         title: t("Production worker status check failed"),
         body: (
           <>
-            {t("Daily100 cannot tell whether production workers are available: {error}", {
-              error: productionWorkerStatus.error ?? "",
-            })}
+            {lang === "zh"
+              ? t("Daily100 cannot confirm production worker availability. Check the server logs.")
+              : t("Daily100 cannot tell whether production workers are available: {error}", {
+                error: productionWorkerStatus.error ?? "",
+              })}
             {" "}{t("Use Refresh after fixing the worker status endpoint or server logs.")}
           </>
         ),
@@ -449,7 +464,7 @@ export function ProductionControls({
             <div className="font-semibold">{t("Daily100 run failed")}</div>
             <p className="mt-1 leading-5 text-red-100/80">
               {job.lastMessage
-                ? productionMessageForUi(job.lastMessage, t)
+                ? productionMessageForUi(job.lastMessage, t, lang)
                 : t("Review the latest Daily100 activity, fix the blocking issue, then start a fresh run.")}
             </p>
           </div>
@@ -457,7 +472,7 @@ export function ProductionControls({
 
         {error && (
           <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
-            {error}
+            {lang === "zh" ? t("Production request failed. Check the current status and retry.") : error}
           </div>
         )}
 
@@ -486,7 +501,7 @@ export function ProductionControls({
 
         {job?.lastMessage && (
           <p className="rounded-lg bg-background p-3 text-sm text-muted-foreground">
-            {productionMessageForUi(job.lastMessage, t)}
+            {productionMessageForUi(job.lastMessage, t, lang)}
           </p>
         )}
       </div>

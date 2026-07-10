@@ -671,11 +671,8 @@ export async function applyPlaybookBrollToFrameProps(
       cursor += seg.durationInFrames;
     }
   }
-  let segmentStartFrames = 0;
   for (let index = 0; index < inputProps.segments.length; index += 1) {
     const segment = inputProps.segments[index];
-    const segmentStartSec = segmentStartFrames / fps;
-    segmentStartFrames += segment.durationInFrames;
     if (coveredBySpan.has(index)) {
       // The previous line's spanning clip already covers this one.
       segments.push({ ...segment, broll: null, brolls: [] });

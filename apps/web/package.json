@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/*.test.ts",
     "backgrounds:upload:supabase": "tsx scripts/upload-supabase-backgrounds.ts",
+    "artifacts:reconcile": "node --conditions=react-server --import tsx scripts/reconcile-render-artifacts.ts",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
   },

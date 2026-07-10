@@ -94,12 +94,12 @@ export function ScriptIntakePanel({
   const canSendToStudio = seedValue.trim().length > 0;
   const sendDisabledReason = canSendToStudio
     ? null
-    : `Paste a ${activeCopy.inputLabel.toLowerCase()} to start.`;
+    : t("Paste a {input} to start.", { input: t(activeCopy.inputLabel).toLowerCase() });
 
   const sendToStudio = () => {
     const text = trimStudioHandoffText(seedValue);
     if (!text) {
-      setHandoffError(`Add a ${activeCopy.inputLabel.toLowerCase()} first.`);
+      setHandoffError(t("Add a {input} first.", { input: t(activeCopy.inputLabel).toLowerCase() }));
       return;
     }
 
@@ -135,7 +135,7 @@ export function ScriptIntakePanel({
       </div>
 
       <fieldset>
-        <legend className="text-sm font-semibold">Required input type</legend>
+        <legend className="text-sm font-semibold">{t("Required input type")}</legend>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           {seedOptions.map((option) => (
             <label
@@ -158,7 +158,7 @@ export function ScriptIntakePanel({
                 className="h-4 w-4 accent-blue-500"
               />
               <option.icon className="h-4 w-4" />
-              <span className="font-medium">{option.label}</span>
+              <span className="font-medium">{t(option.label)}</span>
             </label>
           ))}
         </div>
@@ -168,7 +168,7 @@ export function ScriptIntakePanel({
         htmlFor="script-seed-input"
         className="mb-2 mt-5 block text-sm font-semibold"
       >
-        {activeCopy.inputLabel} <span className="text-red-300">*</span>
+        {t(activeCopy.inputLabel)} <span className="text-red-300">*</span>
       </label>
       {seedType === "script" || seedType === "idea" ? (
         <textarea
@@ -178,7 +178,7 @@ export function ScriptIntakePanel({
             setSeedValue(event.target.value);
             setHandoffError("");
           }}
-          placeholder={activeCopy.placeholder}
+          placeholder={t(activeCopy.placeholder)}
           className="min-h-[220px] w-full resize-y rounded-lg border border-border bg-background px-3 py-3 text-sm leading-6 outline-none focus:border-blue-500"
         />
       ) : (
@@ -189,7 +189,7 @@ export function ScriptIntakePanel({
             setSeedValue(event.target.value);
             setHandoffError("");
           }}
-          placeholder={activeCopy.placeholder}
+          placeholder={t(activeCopy.placeholder)}
           className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
           type="url"
         />
@@ -203,7 +203,7 @@ export function ScriptIntakePanel({
               htmlFor="create-script-mode"
               className="mb-2 block text-sm font-semibold text-foreground"
             >
-              Script mode
+              {t("Script mode")}
             </label>
             <select
               id="create-script-mode"
@@ -213,29 +213,29 @@ export function ScriptIntakePanel({
             >
               {STUDIO_SCRIPT_MODE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {t(option.label)}
                 </option>
               ))}
             </select>
             <p className="mt-2 text-xs text-muted-foreground">
-              {STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail}
+              {t(STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail ?? "")}
             </p>
           </div>
           <div>
-            <span className="font-medium text-foreground">Format:</span>{" "}
-            9:16 Minecraft parkour short
+            <span className="font-medium text-foreground">{t("Format:")}</span>{" "}
+            {t("9:16 Minecraft parkour short")}
           </div>
           <div>
-            <span className="font-medium text-foreground">Output:</span>{" "}
-            clean cut + directed B-roll cut
+            <span className="font-medium text-foreground">{t("Output:")}</span>{" "}
+            {t("clean cut + directed B-roll cut")}
           </div>
           <div>
-            <span className="font-medium text-foreground">Preview:</span>{" "}
-            generated before MP4 export
+            <span className="font-medium text-foreground">{t("Preview:")}</span>{" "}
+            {t("generated before MP4 export")}
           </div>
           <div>
-            <span className="font-medium text-foreground">Download:</span>{" "}
-            final MP4 after render
+            <span className="font-medium text-foreground">{t("Download:")}</span>{" "}
+            {t("final MP4 after render")}
           </div>
         </div>
       </div>
@@ -248,12 +248,12 @@ export function ScriptIntakePanel({
           onClick={sendToStudio}
           className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
         >
-          Send to Studio
+          {t("Send to Studio")}
           <ArrowRight className="h-4 w-4" />
         </button>
         <span className="text-sm text-muted-foreground">
           {canSendToStudio
-            ? "Studio will build the two cuts from this source."
+            ? t("Studio will build the two cuts from this source.")
             : sendDisabledReason}
         </span>
       </div>

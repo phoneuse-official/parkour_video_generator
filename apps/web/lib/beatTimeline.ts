@@ -535,16 +535,6 @@ export function compileBeatTimelineFromSegments(
   };
 }
 
-function absoluteSegmentStarts(segments: FrameSegment[]): Map<number, number> {
-  const starts = new Map<number, number>();
-  let cursor = 0;
-  for (const segment of segments) {
-    starts.set(segment.lineNumber, cursor);
-    cursor += segment.durationInFrames;
-  }
-  return starts;
-}
-
 /** Script dialogue quotes leak into caption words ("'WHAT" on screen) —
  * strip quote punctuation from word EDGES only, so AREN'T/IT'S survive. */
 function cleanCaptionWord(text: string): string {

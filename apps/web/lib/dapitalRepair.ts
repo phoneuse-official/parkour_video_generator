@@ -474,8 +474,14 @@ export function markRepairPlanGate(params: {
   plan: DapitalRepairPlan;
   report: TwelveLabsGateReport;
 }): DapitalRepairPlan {
-  const sourceScore = params.plan.sourceGate?.publishScore ?? -1;
   const repairScore = params.report.publishScore ?? -1;
+  const highIssues = params.report.issues?.filter((issue) => issue.severity === "high") ?? [];
+  const publishReady =
+    params.report.status === "completed" &&
+    params.report.decision === "pass" &&
+    repairScore >= 85 &&
+    params.report.checks?.looksPublishReady === true &&
+    highIssues.length === 0;
   return {
     ...params.plan,
     repairGate: {
@@ -483,6 +489,6 @@ export function markRepairPlanGate(params: {
       publishScore: params.report.publishScore,
       issueCount: params.report.issues?.length ?? 0,
     },
-    accepted: params.report.decision === "pass" || repairScore > sourceScore,
+    accepted: publishReady,
   };
 }

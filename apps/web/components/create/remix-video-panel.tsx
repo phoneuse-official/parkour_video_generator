@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useT, type Translator } from "@/lib/i18n";
+import { excludePausedBrandHardAds, isPausedBrandText } from "@/lib/activeHardAds";
 import { parseRemixHandoff, REMIX_HANDOFF_STORAGE_KEY } from "@/lib/remixHandoff";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
 import { cn } from "@/lib/utils";
@@ -48,7 +49,7 @@ type RemixPreflightResult = Awaited<ReturnType<typeof videoWorkerApi.preflightRe
 const JOB_STATUSES: JobStatus[] = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"];
 const PROJECT_MODES: ProjectMode[] = ["growth", "ad"];
 const SCRIPT_INPUT_MODES: ScriptInputMode[] = ["topic", "script", "reference", "remix"];
-const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|levels|kled|cluely|dapital/i;
+const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|cluely|dapital/i;
 
 function isRecord(value: unknown): value is ApiRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1174,11 +1175,19 @@ export function RemixVideoPanel() {
       setJobs(data.jobs.map(normalizeJob));
     }
     if (Array.isArray(data.characters) || Array.isArray(data.subtitleTemplates) || Array.isArray(data.hardAds)) {
-      const normalizedCharacters = normalizeCharacters(arrayValue(data.characters));
+      const normalizedCharacters = normalizeCharacters(arrayValue(data.characters)).filter(
+        (character) => !isPausedBrandText(
+          character.id,
+          character.label,
+          character.brandName,
+          character.assetPath,
+          character.description,
+        ),
+      );
       setConfig({
         characters: normalizedCharacters,
         subtitleTemplates: arrayValue(data.subtitleTemplates).map(normalizeSubtitleTemplate),
-        hardAds: arrayValue(data.hardAds).map(normalizeHardAd),
+        hardAds: excludePausedBrandHardAds(arrayValue(data.hardAds).map(normalizeHardAd)),
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");

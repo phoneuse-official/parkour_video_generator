@@ -3,10 +3,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { getCompanyConfig } from "@/config/brand";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { cacheToDisk } from "@/lib/_node/mediaDownload";
-import { resolveBrollsForSegment } from "@/lib/broll";
 import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
@@ -144,14 +142,6 @@ function visualTypeForSlot(slot: DapitalLibrarySlot): PlannedBroll["visualType"]
   if (slot === "proof_source") return "proof";
   if (slot === "hook_graphic") return "source_receipt";
   return "data_visual";
-}
-
-function firstMatchingBeat(
-  beats: BeatTimelineBeat[],
-  selected: Set<string>,
-  predicate: (beat: BeatTimelineBeat) => boolean,
-): BeatTimelineBeat | undefined {
-  return beats.find((beat) => !selected.has(beat.id) && predicate(beat));
 }
 
 function selectKeyBrollBeats(beats: BeatTimelineBeat[]): Set<string> {
@@ -1085,81 +1075,6 @@ function selectScriptSpecificAiBeatIds(beats: BeatTimelineBeat[]): Set<string> {
   add((beat) => dapitalNeedsReadableEvidencePanel(beat.spokenText));
 
   return selected;
-}
-
-function cachedAiConceptForBeat(beat: BeatTimelineBeat): { url: string; title: string; query: string } | null {
-  return null;
-}
-
-function cachedAiBrollForBeat(beat: BeatTimelineBeat, existing: FrameBroll): FrameBroll | null {
-  const concept = cachedAiConceptForBeat(beat);
-  if (!concept) return null;
-  return {
-    ...existing,
-    url: concept.url,
-    source: "generated",
-    mediaType: "image",
-    sourceDurationSec: undefined,
-    query: concept.query,
-    title: concept.title,
-    attributionUrl: undefined,
-    attributionSource: "cached_ai_broll",
-  };
-}
-
-async function resolveAiLanguageConceptBroll(params: {
-  segment: FrameSegment;
-  beat: BeatTimelineBeat;
-  existing: FrameBroll;
-  usedBrollUrls: Set<string>;
-  fps: number;
-}): Promise<FrameBroll | null> {
-  const company = getCompanyConfig("dapital");
-  if (!company) return null;
-  const planned = plannedSegmentForBeat(params.segment, params.beat, "concept_visual");
-  const plan = planned.brollPlan;
-  const generated = await resolveBrollsForSegment({
-    company,
-    segment: {
-      ...planned,
-      brollPlan: plan
-        ? {
-            ...plan,
-            sopSlotType: "concept_visual",
-            visualType: "generated",
-            searchQuery: "",
-            reactionQuery: "",
-            generationPrompt:
-              "Horizontal 16:9 cinematic concept image: multilingual crypto trading signals spreading through Korean, Chinese, and Vietnamese private chat communities before reaching English-language traders. Picture-only, no words, no letters, no numbers, no chat bubbles, no app UI, no logos, no readable screens.",
-            visualReason:
-              "The language-group-chat claim has no precise Dapital gallery proof clip, so use a no-text AI concept visual instead of unrelated market footage.",
-          }
-        : null,
-    },
-    words: params.segment.words.map((word) => ({
-      text: word.text,
-      start: word.startFrame / params.fps,
-      end: word.endFrame / params.fps,
-      highlighted: word.highlighted,
-      highlightColor: word.highlightColor,
-    })),
-    durationSec: params.segment.durationInFrames / params.fps,
-    usedBrollUrls: params.usedBrollUrls,
-  });
-  const first = generated.find((broll) => broll.source === "generated") ?? generated[0];
-  if (!first) return null;
-  params.usedBrollUrls.add(first.url);
-  return {
-    ...params.existing,
-    url: first.url,
-    source: first.source,
-    mediaType: first.mediaType,
-    sourceDurationSec: first.sourceDurationSec,
-    query: first.query,
-    title: first.title ?? "AI language-arbitrage concept",
-    attributionUrl: first.attributionUrl,
-    attributionSource: first.attributionSource,
-  };
 }
 
 async function resolveDapitalAiFallbackForBeat(params: {

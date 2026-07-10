@@ -1,29 +1,29 @@
 "use client";
 
 import { Filter } from "lucide-react";
-import type { LibraryRender } from "@/components/library/render-card";
 import { useT } from "@/lib/i18n";
+import type { LibraryPipeline } from "@/lib/libraryRenders";
 
 type LibraryFiltersProps = {
   bestCount: number;
-  engine: "all" | LibraryRender["engine"];
+  pipeline: "all" | LibraryPipeline;
   query: string;
   renderedCount: number;
   showBestOnly: boolean;
   totalCount: number;
-  onEngineChange: (engine: "all" | LibraryRender["engine"]) => void;
+  onPipelineChange: (pipeline: "all" | LibraryPipeline) => void;
   onQueryChange: (query: string) => void;
   onShowBestOnlyChange: (showBestOnly: boolean) => void;
 };
 
 export function LibraryFilters({
   bestCount,
-  engine,
+  pipeline,
   query,
   renderedCount,
   showBestOnly,
   totalCount,
-  onEngineChange,
+  onPipelineChange,
   onQueryChange,
   onShowBestOnlyChange,
 }: LibraryFiltersProps) {
@@ -39,18 +39,19 @@ export function LibraryFilters({
           <input
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
-            placeholder={t("Search filename, engine, or parent job")}
+            placeholder={t("Search filename, batch, brand, or parent job")}
             className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
           />
           <select
-            value={engine}
-            onChange={(event) => onEngineChange(event.target.value as "all" | LibraryRender["engine"])}
+            value={pipeline}
+            onChange={(event) => onPipelineChange(event.target.value as "all" | LibraryPipeline)}
             className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
-            aria-label={t("Render engine")}
+            aria-label={t("Library section")}
           >
-            <option value="all">{t("All engines")}</option>
-            <option value="worker-ffmpeg">{t("Remix worker")}</option>
-            <option value="remotion">{t("Remotion")}</option>
+            <option value="all">{t("All sections")}</option>
+            <option value="remix">{t("Remix")}</option>
+            <option value="exclusive">{t("Exclusive / Create")}</option>
+            <option value="production">{t("Production / Daily100")}</option>
           </select>
           <button
             type="button"
