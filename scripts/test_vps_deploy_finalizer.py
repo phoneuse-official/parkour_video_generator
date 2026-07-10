@@ -189,12 +189,13 @@ def main() -> int:
         assert not log.exists(), "terminal replay reached systemd after a lock timeout"
         assert completion.read_text(encoding="utf-8") == terminal_failure
 
-        terminal_during_lock_root = Path(temporary) / "terminal-during-lock"
+        terminal_during_lock_root = Path(temporary) / "terminal-during-failed-lock"
         terminal_during_lock_root.mkdir()
         lock, authorization, log, completion = run_finalizer(
             terminal_during_lock_root,
             receipt_present=False,
             terminal_during_flock=True,
+            flock_failure=True,
             authorization_content="newer phase after terminal publication\n",
         )
         assert not (lock / "write-gate").exists()

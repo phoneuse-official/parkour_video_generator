@@ -290,7 +290,7 @@ for required in (
     "newer phase lease",
     "newer rollback lease",
     "replay-lock-timeout",
-    "terminal-during-lock",
+    "terminal-during-failed-lock",
     "PARKOURFORGE_TEST_FLOCK_FAILURE",
 ):
     assert required in finalizer_test, required
