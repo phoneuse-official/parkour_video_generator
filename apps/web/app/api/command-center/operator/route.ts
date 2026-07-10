@@ -7,11 +7,16 @@ import {
   type OverviewLike,
 } from "@/lib/operatorAssistant";
 import {
+  productionWorkerBaseUrl,
+  proxyToProductionWorker,
+} from "@/lib/productionWorkerProxy";
+import {
   collectVpsResourceSnapshot,
   evaluateVpsSchedulerGate,
   readVpsSchedulerState,
   DEFAULT_VPS_SCHEDULER_POLICY,
 } from "@/lib/vpsRenderScheduler";
+import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,6 +31,21 @@ function stripCodeFence(value: string): string {
 }
 
 export async function POST(request: Request) {
+  const proxied = await proxyToProductionWorker(request, "/api/command-center/operator");
+  if (proxied) {
+    return proxied;
+  }
+  if (process.env.VERCEL && !productionWorkerBaseUrl()) {
+    return NextResponse.json(
+      { error: "PRODUCTION_WORKER_BASE_URL is required so operator analysis uses VPS resources." },
+      { status: 503 },
+    );
+  }
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
+  if (denied) {
+    return denied;
+  }
+
   let overview: OverviewLike = {};
   let language: "en" | "zh" = "en";
   try {
