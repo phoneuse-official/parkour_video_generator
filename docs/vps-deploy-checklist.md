@@ -88,7 +88,9 @@ in every first Preview build after a runtime change.
    and upgrades the gate to the exact database rollback boundary.
 8. Renames staging to `/opt/parkourforge-releases/<sha>`, installs tracked
    systemd units, and atomically switches `/opt/parkourforge-current`; each
-   mutation runs in a token-scoped `pfdeploy-*` cgroup with `ExecStopPost`.
+   mutation runs in a token-scoped `pfdeploy-*` cgroup. Both `OnSuccess` and
+   `OnFailure` start a separate `pfdeploy-finalizer@` cgroup, so killing or
+   timing out the phase cgroup cannot kill its recovery process.
 9. Explicitly migrates and verifies all four authoritative schemas while every
    writer is stopped. The first activation smoke starts providers and Web only;
    business writes return `503`, and consumers/timers must remain inactive.
@@ -122,9 +124,67 @@ over writes made by a newly started consumer.
 Nginx is a fail-closed security boundary shared by old and new app versions.
 Its installer creates a unique backup and rolls back on command failure,
 `INT`, `TERM`, or `HUP`; the surrounding systemd phase also has a bounded
-runtime and fail-closed `ExecStopPost`. It commits only after `nginx -t` and
-reload both pass. While any deploy marker exists, network clients receive
-`503`; only socket-level loopback probes can bypass the file gate for smoke.
+runtime and an independently restarted finalizer. It commits only after
+`nginx -t` and reload both pass. While any deploy marker exists, network
+clients receive `503`; only socket-level loopback probes can bypass the file
+gate for smoke.
+
+Every guarded attempt has two atomically renamed, parent-directory-fsynced
+receipts. The phase receipt proves its last durable mutation completed; the
+finalizer receipt proves either that it accepted that phase receipt
+(`phase-success`) or that the persistent gates were written and all managed
+services were stopped (`fail-closed`). Empty, partial or mismatched contents
+are always failure. A transport error is accepted as success only when both
+success receipts match the same token, phase and attempt. Rollback and cleanup
+wait for every independent finalizer and never stop or kill a
+`pfdeploy-finalizer@` unit. A durable
+`recovery-required` marker is monotonic: even if a success receipt also exists,
+a restarted finalizer must complete the fail-closed path and cannot downgrade
+that attempt to `phase-success`.
+
+Phase submission and reconnect cleanup share the deployment mutex. Cleanup
+first fsyncs a token-bound `submissions-closed` marker, cancels unfinished
+submission permits, and only then enumerates PID 1. A submitter that already
+owns the mutex must register its transient unit before cleanup can continue;
+one queued behind cleanup must abort. Only `rollback-restore` may cross the
+closed boundary, using one atomically renamed, parent-directory-fsynced permit
+bound to its exact attempt. This
+prevents a disconnected SSH shell from registering a late mutating phase after
+cleanup has declared the transaction quiescent.
+
+Verified SQLite backup phases use the same mutex and a unique attempt unit.
+They conservatively retain the mutex while `systemd-run --wait` captures the
+backup manifest, so a disconnected client cannot enqueue a late backup after
+quiescence. Every transient phase also has an explicit runtime bound.
+Quiescence cross-checks every loaded token-scoped finalizer against its atomic,
+parent-directory-fsynced environment file; a missing/corrupt obligation retains
+the deployment lock for manual recovery instead of being silently ignored.
+
+The controller's `EXIT` trap explicitly preserves the original failure status
+and upgrades an otherwise-successful exit to nonzero when quiescence or remote
+unlock cannot be proved. If quiescence itself fails, it retains the lock and
+submits a separate `cleanup-failure` finalizer with no success receipt, ensuring
+that an independently supervised fail-closed stop is attempted even if the SSH
+controller is disappearing. A second connection verifies that `active`, token,
+owner and submission-closure state are absent before cleanup is reported as
+successful. Failure to remove only an inactive owned stage/release is reported
+as a warning (without weakening the already-proved safety unlock), so disk
+residue cannot remain silent or surprise a retry of the same SHA.
+
+Any quiescence that observes and stops/kills a nonterminal mutation unit records
+`EXTERNAL_RECOVERY_REQUIRED` in the controller. This fact is monotonic even if a
+later systemd query sees the now-dead unit as inactive. Without matching phase
+and finalizer success receipts, intervention permanently forbids automatic
+SQLite/unit restore; rollback itself becoming intervened is retained as an
+incomplete recovery and is never retried over potentially changed databases.
+Dual-success acceptance and submission reopening both acquire the marker mutex
+and require `recovery-required` to be absent. Therefore a concurrent or older
+fail-closed finalizer cannot be raced by a successful attempt into reopening
+the transaction or reporting a false deployment success.
+Every ordinary guarded or backup submission also rejects `recovery-required`
+inside that mutex. This marker is a second monotonic late-submit barrier if an
+SSH/systemd failure prevents quiescence from publishing `submissions-closed`;
+only exact-permit `rollback-restore` may submit while recovery is present.
 
 ## Public VPS boundary
 
@@ -175,6 +235,14 @@ After the new SHA, smoke, and raw-history `404` probe pass:
 5. verify authority/alias counts, signed Range download, and a complete group
    bundle before restarting writers;
 6. run full smoke again.
+
+For the July 2026 history set, the verified maintenance dry run is exactly 25
+repair-lineage updates plus 3 strict-content duplicates. After applying that
+plan and importing 70 Remix outputs, the database stores 419 rows while the
+default Library projection contains 416 active rows: Remix 70, Exclusive 309,
+Production 37. The active QA projection is 100 pass, 86 repair, 230 unscored
+and 100 ready. A result that differs from these numbers must stop the first
+authority activation rather than silently updating this checklist.
 
 The importer preflights every eligible file before one SQLite transaction, so
 an invalid tail item leaves zero database writes and no marker. Do not delete

@@ -64,8 +64,10 @@ read_systemd_unit_state() {
   STATE_ACTIVE=$(printf '%s\n' "$state_properties" | awk -F= '$1 == "ActiveState" { print $2 }')
   STATE_PID=$(printf '%s\n' "$state_properties" | awk -F= '$1 == "MainPID" { print $2 }')
   STATE_ENABLED=$(printf '%s\n' "$state_properties" | awk -F= '$1 == "UnitFileState" { print $2 }')
-  [ -n "$STATE_LOAD" ] && [ -n "$STATE_ACTIVE" ] \
-    || { echo "incomplete systemd state: $state_unit" >&2; return 1; }
+  if [ -z "$STATE_LOAD" ] || [ -z "$STATE_ACTIVE" ]; then
+    echo "incomplete systemd state: $state_unit" >&2
+    return 1
+  fi
   case "$state_unit" in
     *.service) [[ "$STATE_PID" =~ ^[0-9]+$ ]] || { echo "missing service PID state: $state_unit" >&2; return 1; } ;;
     *.timer) STATE_PID=0 ;;
@@ -97,10 +99,10 @@ prepare_runtime() {
       exit 1
     fi
     legacy_web=/opt/parkourforge/apps/web/.local
-    [ -d "$legacy_web" ] && [ ! -L "$legacy_web" ] || {
+    if [ ! -d "$legacy_web" ] || [ -L "$legacy_web" ]; then
       echo "First web-state migration requires a real legacy directory at $legacy_web" >&2
       exit 1
-    }
+    fi
     web_stage=$(mktemp -d "$state_root/.web-local.migrating.XXXXXX")
     chmod 0700 "$web_stage"
     cp -a "$legacy_web/." "$web_stage/"
@@ -135,10 +137,10 @@ PY
       exit 1
     fi
     legacy_projectx=/opt/parkourforge/services/projectX/runtime
-    [ -d "$legacy_projectx" ] && [ ! -L "$legacy_projectx" ] || {
+    if [ ! -d "$legacy_projectx" ] || [ -L "$legacy_projectx" ]; then
       echo "First ProjectX-state migration requires a real legacy directory at $legacy_projectx" >&2
       exit 1
-    }
+    fi
     projectx_stage=$(mktemp -d "$state_root/.projectx.migrating.XXXXXX")
     chmod 0700 "$projectx_stage"
     cp -a "$legacy_projectx/." "$projectx_stage/"
@@ -231,7 +233,7 @@ install_persistent_guard() {
   stage="$1"; backup="$2"
   guard_script="$stage/deploy/systemd/parkourforge-deploy-guard.sh"
   guard_conf="$stage/deploy/systemd/parkourforge-deploy-guard.conf"
-  [ -f "$guard_script" ] && [ -f "$guard_conf" ]
+  if [ ! -f "$guard_script" ] || [ ! -f "$guard_conf" ]; then return 1; fi
   install -d -m 0755 /usr/local/libexec /etc/systemd/system/parkourforge-.service.d
   script_tmp=/usr/local/libexec/.parkourforge-deploy-guard.$$
   conf_tmp=/etc/systemd/system/parkourforge-.service.d/.90-parkourforge-deploy-guard.conf.$$
@@ -278,7 +280,7 @@ arm_gate() {
   exec 9>"$lock/mutex"
   flock -x 9
   [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
-  [ ! -e "$lock/recovery-required" ]
+  if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   atomic_marker "$lock" write-gate "$token" "$sha" maintenance-pending
   fsync_directory "$lock"
 }
@@ -289,7 +291,7 @@ arm_transaction() {
   flock -x 9
   [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
   grep -Fq "token=$token " "$lock/write-gate"
-  [ ! -e "$lock/recovery-required" ]
+  if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   atomic_marker "$lock" transaction-active "$token" "$sha" writers-stopped
   atomic_marker "$lock" write-gate "$token" "$sha" transaction-active
   fsync_directory "$lock"
@@ -331,7 +333,7 @@ PY
 
 finalize_release() {
   stage="$1"; release="$2"; sha="$3"
-  [ ! -e "$release" ] && [ ! -L "$release" ]
+  if [ -e "$release" ] || [ -L "$release" ]; then return 1; fi
   actual=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha", ""))' "$stage/.release-manifest.json")
   [ "$actual" = "$sha" ]
   mv -T -- "$stage" "$release"
@@ -342,7 +344,7 @@ finalize_release() {
 
 switch_current() {
   release="$1"; current="$2"
-  [ -d "$release" ] && [ ! -L "$release" ]
+  if [ ! -d "$release" ] || [ -L "$release" ]; then return 1; fi
   ln -sfn "$release" "$current.next"
   mv -Tf "$current.next" "$current"
   [ "$(readlink -f "$current")" = "$release" ]
@@ -354,7 +356,7 @@ commit_activation() {
   exec 9>"$lock/mutex"
   flock -x 9
   [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
-  [ ! -e "$lock/recovery-required" ]
+  if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   grep -Fq "token=$token " "$lock/transaction-active"
   grep -Fq "token=$token " "$lock/write-gate"
   atomic_marker "$lock" activation-committed "$token" "$sha" precommit-smoke-passed
@@ -372,9 +374,9 @@ finalize_activation() {
   exec 9>"$lock/mutex"
   flock -x 9
   [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
-  [ ! -e "$lock/recovery-required" ]
-  [ ! -e "$lock/transaction-active" ]
-  [ ! -e "$lock/write-gate" ]
+  for marker in recovery-required transaction-active write-gate; do
+    if [ -e "$lock/$marker" ] || [ -L "$lock/$marker" ]; then return 1; fi
+  done
   grep -Fq "token=$token " "$lock/activation-committed"
   rm -f "$lock/activation-committed"
   fsync_directory "$lock"
@@ -448,7 +450,7 @@ maintenance_stop() {
     expected_enabled=$(awk -F '\t' -v target="$unit" '$1 == target { print $2 }' "$backup/unit-states.tsv")
     [ -n "$expected_enabled" ] || { echo "missing captured unit state: $unit" >&2; exit 1; }
     allow_missing=0
-    [ "$expected_enabled" = not-found ] && allow_missing=1
+    if [ "$expected_enabled" = not-found ]; then allow_missing=1; fi
     systemctl stop "$unit" >/dev/null 2>&1 || true
     require_unit_stopped "$unit" "$allow_missing" || { echo "$unit did not stop" >&2; exit 1; }
   }
@@ -500,7 +502,10 @@ start_core() {
 start_writers() {
   lock="$1"
   for marker in transaction-active recovery-required write-gate; do
-    [ ! -e "$lock/$marker" ] || { echo "Refusing to start a direct DB writer while $marker exists." >&2; exit 1; }
+    if [ -e "$lock/$marker" ] || [ -L "$lock/$marker" ]; then
+      echo "Refusing to start a direct DB writer while $marker exists." >&2
+      exit 1
+    fi
   done
   token=${PARKOURFORGE_PHASE_TOKEN:-}
   authorization=${PARKOURFORGE_PHASE_AUTHORIZATION:-/run/parkourforge-deploy-authorized}
@@ -592,7 +597,7 @@ rollback_restore() {
   failed=0
 
   [ "$(cat "$lock/token" 2>/dev/null)" = "$lock_token" ]
-  [ -f "$lock/recovery-required" ]
+  if [ ! -f "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   grep -Fq "token=$lock_token " "$lock/recovery-required"
 
   timers="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer"
@@ -716,8 +721,9 @@ rollback_restore() {
 
   # Authorize only this live supervised rollback PID while the public and boot
   # gates stay armed. A SIGKILL invalidates the PID/starttime lease immediately;
-  # ExecStopPost then stops anything that was already started, and no second DB
-  # restore is ever attempted across that possible write window.
+  # The independent OnSuccess/OnFailure finalizer then stops anything that was
+  # already started, and no second DB restore is ever attempted across that
+  # possible write window.
   authorization=${PARKOURFORGE_PHASE_AUTHORIZATION:-/run/parkourforge-deploy-authorized}
   boot_id=$(cat /proc/sys/kernel/random/boot_id)
   stat_line=$(cat "/proc/$$/stat"); stat_tail=${stat_line##*) }
@@ -774,6 +780,7 @@ rollback_restore() {
   exec 9>"$lock/mutex"
   flock -x 9
   [ "$(cat "$lock/token" 2>/dev/null)" = "$lock_token" ]
+  if [ ! -f "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then return 1; fi
   grep -Fq "token=$lock_token " "$lock/recovery-required"
   rm -f "$lock/recovery-required" "$lock/transaction-active" "$lock/write-gate" "$lock/activation-committed"
   fsync_directory "$lock"

@@ -25,7 +25,8 @@ LOGIN_BODY="$(mktemp)"
 DEPLOY_LOCK=/opt/parkourforge-deploy-lock
 DEPLOY_AUTHORIZATION=/run/parkourforge-deploy-authorized
 PHASE_HELPER=$DEPLOY_LOCK/active/vps-deploy-phase.sh
-PHASE_FINALIZER=$DEPLOY_LOCK/active/vps-deploy-finalizer.sh
+PHASE_FINALIZER=$DEPLOY_LOCK/vps-deploy-finalizer.sh
+PHASE_FINALIZER_TEMPLATE=/etc/systemd/system/pfdeploy-finalizer@.service
 PHASE_GUARD_CONF=$DEPLOY_LOCK/active/parkourforge-deploy-guard.conf
 PHASE_GUARD_SCRIPT=$DEPLOY_LOCK/active/parkourforge-deploy-guard.sh
 PHASE_COUNTER=$DEPLOY_LOCK/active/count_render_processes.py
@@ -46,6 +47,7 @@ PREACTIVATION_REMOTE_SNAPSHOT=""
 PREACTIVATION_MARKER_STATE="unknown"
 REMIX_AUTO_SYNC_MARKER=/data/parkourforge/generated/history/remix-artifacts-sync.enabled
 LAST_GUARDED_PHASE_RECEIPT=""
+LAST_GUARDED_FINALIZER_RECEIPT=""
 LAST_GUARDED_PHASE_NAME=""
 
 cd "$ROOT"
@@ -74,58 +76,130 @@ if ! [[ "$VPS_SERVER_NAME" =~ ^[A-Za-z0-9.-]+$ ]] \
 fi
 
 cleanup_local() {
+  local original_status=$?
+  local final_status=$original_status
+  # EXIT trap return codes do not replace the script status in Bash. Disable
+  # recursion and explicitly exit below so a failed quiesce/unlock can never be
+  # reported as a successful production release.
+  trap - EXIT
   rm -f "$COOKIE_JAR" "$LOGIN_BODY"
   if [ "$LOCK_ACQUIRED" = "1" ]; then
-    cleanup_quiesce_status=0
+    local cleanup_quiesce_status=0
     quiesce_remote_phases 1 || cleanup_quiesce_status=$?
     if [ "$cleanup_quiesce_status" -ne 0 ]; then
       RECOVERY_REQUIRED=1
       mark_recovery "exit-cleanup-quiescence-unproven" >/dev/null 2>&1 || true
+      request_fail_closed_finalizer >/dev/null 2>&1 || true
       # Never remove the token, stable phase helpers, stage, or release while a
       # mutation cgroup required intervention or could not be proven dead.
-      return
+      echo "CRITICAL: deployment cleanup could not prove phase quiescence; the lock is retained and fail-closed recovery was requested." >&2
+      [ "$final_status" -ne 0 ] || final_status=1
+      exit "$final_status"
     fi
   fi
+  if [ "$LOCK_ACQUIRED" = "1" ] \
+    && { [ "$RECOVERY_REQUIRED" = "1" ] || [ "$EXTERNAL_RECOVERY_REQUIRED" = "1" ]; }; then
+    RECOVERY_REQUIRED=1
+    mark_recovery "exit-cleanup-recovery-retained" >/dev/null 2>&1 || true
+    if [ "$EXTERNAL_RECOVERY_REQUIRED" = "1" ]; then
+      request_fail_closed_finalizer >/dev/null 2>&1 || true
+    fi
+    echo "CRITICAL: deployment recovery state is retained; automatic lock/artifact cleanup is forbidden." >&2
+    [ "$final_status" -ne 0 ] || final_status=1
+    exit "$final_status"
+  fi
   if [ "$LOCK_ACQUIRED" = "1" ] && [ "$RECOVERY_REQUIRED" != "1" ]; then
-    ssh -o ConnectTimeout=5 -i "$SSH_KEY" "$HOST" bash -s -- "$STAGE" "$RELEASE" "$SHA" "$CURRENT_LINK" "$DEPLOY_LOCK" "$RELEASE_OWNER" <<'REMOTE_CLEAN_ARTIFACTS' >/dev/null 2>&1 || true
-set -u
-stage="$1"; release="$2"; sha="$3"; current="$4"; lock="$5"; release_owner="$6"
-exec 9>"$lock/mutex" || exit 0
-flock -x 9 || exit 0
-[ ! -e "$lock/transaction-active" ] \
-  && [ ! -e "$lock/recovery-required" ] \
-  && [ ! -e "$lock/write-gate" ] \
-  && [ ! -e "$lock/activation-committed" ] || exit 0
+    local artifact_cleanup_status=0
+    ssh -o ConnectTimeout=5 -i "$SSH_KEY" "$HOST" bash -s -- "$STAGE" "$RELEASE" "$SHA" "$CURRENT_LINK" "$DEPLOY_LOCK" "$RELEASE_OWNER" "$LOCK_TOKEN" <<'REMOTE_CLEAN_ARTIFACTS' >/dev/null 2>&1 || artifact_cleanup_status=$?
+set -euo pipefail
+stage="$1"; release="$2"; sha="$3"; current="$4"; lock="$5"; release_owner="$6"; token="$7"
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+if [ "$(cat "$lock/token" 2>/dev/null)" != "$token" ] \
+  || [ -e "$lock/transaction-active" ] \
+  || [ -e "$lock/recovery-required" ] \
+  || [ -e "$lock/write-gate" ] \
+  || [ -e "$lock/activation-committed" ]; then
+  exit 1
+fi
 rm -rf -- "$stage"
 if [ -d "$release" ] && [ "$(readlink -f "$current" 2>/dev/null)" != "$release" ]; then
   manifest_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha",""))' "$release/.release-manifest.json" 2>/dev/null || true)
   recorded_owner=$(cat "$release/.deploy-owner" 2>/dev/null || true)
-  [ "$manifest_sha" = "$sha" ] && [ "$recorded_owner" = "$release_owner" ] && rm -rf -- "$release"
+  if [ "$manifest_sha" = "$sha" ] && [ "$recorded_owner" = "$release_owner" ]; then
+    rm -rf -- "$release"
+  fi
+fi
+if [ -e "$stage" ] || [ -L "$stage" ]; then exit 1; fi
+if [ -d "$release" ] && [ "$(readlink -f "$current" 2>/dev/null)" != "$release" ]; then
+  [ "$(cat "$release/.deploy-owner" 2>/dev/null || true)" != "$release_owner" ]
 fi
 REMOTE_CLEAN_ARTIFACTS
+    if [ "$artifact_cleanup_status" -ne 0 ]; then
+      echo "WARNING: inactive stage/release cleanup is incomplete; the safety lock will still be handled, but disk cleanup may require follow-up." >&2
+    fi
   fi
   if [ "$LOCK_ACQUIRED" = "1" ] && [ "$RECOVERY_REQUIRED" != "1" ]; then
-    ssh -o ConnectTimeout=5 -i "$SSH_KEY" "$HOST" bash -s -- "$DEPLOY_LOCK" "$LOCK_TOKEN" <<'REMOTE_UNLOCK' >/dev/null 2>&1 || true
-set -u
+    local unlock_status=0
+    ssh -o ConnectTimeout=5 -i "$SSH_KEY" "$HOST" bash -s -- "$DEPLOY_LOCK" "$LOCK_TOKEN" <<'REMOTE_UNLOCK' >/dev/null 2>&1 || unlock_status=$?
+set -euo pipefail
 lock="$1"
 token="$2"
-exec 9>"$lock/mutex" || exit 0
-flock -x 9 || exit 0
-[ ! -e "$lock/transaction-active" ] \
-  && [ ! -e "$lock/recovery-required" ] \
-  && [ ! -e "$lock/write-gate" ] \
-  && [ ! -e "$lock/activation-committed" ] \
-  && [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ] || exit 0
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+if [ -e "$lock/transaction-active" ] \
+  || [ -e "$lock/recovery-required" ] \
+  || [ -e "$lock/write-gate" ] \
+  || [ -e "$lock/activation-committed" ] \
+  || [ "$(cat "$lock/token" 2>/dev/null)" != "$token" ] \
+  || [ ! -f "$lock/submissions-closed" ] \
+  || [ -L "$lock/submissions-closed" ] \
+  || [ "$(cat "$lock/submissions-closed" 2>/dev/null)" != "token=$token" ]; then
+  exit 1
+fi
 rm -f "$lock/active"/phase-*.success \
+  "$lock/active"/phase-*.success.* \
+  "$lock/active"/phase-*.finalized \
+  "$lock/active"/phase-*.finalized.* \
+  "$lock/active"/finalizer-*.env \
+  "$lock/active"/finalizer-*.env.* \
+  "$lock/active"/allow-submission-*.permit \
+  "$lock/active"/allow-submission-*.permit.* \
   "$lock/active/vps-deploy-phase.sh" \
-  "$lock/active/vps-deploy-finalizer.sh" \
   "$lock/active/parkourforge-deploy-guard.conf" \
   "$lock/active/parkourforge-deploy-guard.sh" \
   "$lock/active/count_render_processes.py"
+rmdir "$lock/active"
+rm -f "$lock/submissions-closed" "$lock"/.submissions-closed.*
 rm -f "$lock/token" "$lock/owner" "$lock/recovery-manifest.json" "$lock/activation-committed"
-rmdir "$lock/active" 2>/dev/null || exit 1
+python3 - "$lock" <<'PY'
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
 REMOTE_UNLOCK
+    if ssh -o ConnectTimeout=5 -i "$SSH_KEY" "$HOST" bash -s -- \
+      "$DEPLOY_LOCK" <<'REMOTE_UNLOCK_VERIFY' >/dev/null 2>&1; then
+set -euo pipefail
+lock="$1"
+[ ! -e "$lock/active" ]
+[ ! -e "$lock/token" ]
+[ ! -e "$lock/owner" ]
+[ ! -e "$lock/submissions-closed" ]
+REMOTE_UNLOCK_VERIFY
+      unlock_status=0
+    else
+      unlock_status=1
+    fi
+    if [ "$unlock_status" -ne 0 ]; then
+      echo "CRITICAL: deployment finished but remote lock cleanup is unverified; manual lock inspection is required." >&2
+      [ "$final_status" -ne 0 ] || final_status=1
+    fi
   fi
+  exit "$final_status"
 }
 trap cleanup_local EXIT
 
@@ -133,21 +207,109 @@ remote() {
   ssh -i "$SSH_KEY" "$HOST" "$@"
 }
 
+request_fail_closed_finalizer() {
+  local phase=cleanup-failure
+  local attempt
+  attempt="$(openssl rand -hex 8)"
+  local instance="$LOCK_TOKEN-$phase-$attempt"
+  local unit="pfdeploy-finalizer@$instance.service"
+  local environment_file="$DEPLOY_LOCK/active/finalizer-$instance.env"
+  local receipt="$DEPLOY_LOCK/active/phase-$phase-$attempt.success"
+  local finalizer_receipt="$DEPLOY_LOCK/active/phase-$phase-$attempt.finalized"
+  remote bash -s -- \
+    "$DEPLOY_LOCK" "$LOCK_TOKEN" "$phase" "$instance" "$unit" \
+    "$environment_file" "$receipt" "$finalizer_receipt" "$PHASE_FINALIZER" \
+    "$UNIT_BACKUP" "$DEPLOY_AUTHORIZATION" "$PHASE_GUARD_CONF" "$PHASE_GUARD_SCRIPT" \
+    <<'REMOTE_REQUEST_FAIL_CLOSED_FINALIZER'
+set -euo pipefail
+lock="$1"; token="$2"; phase="$3"; instance="$4"; unit="$5"
+environment_file="$6"; receipt="$7"; finalizer_receipt="$8"; finalizer="$9"
+backup="${10}"; authorization="${11}"; guard_source="${12}"; guard_script="${13}"
+[[ "$token" =~ ^[a-f0-9]{32}$ ]]
+[[ "$instance" =~ ^${token}-${phase}-[a-f0-9]{16}$ ]]
+[ "$unit" = "pfdeploy-finalizer@$instance.service" ]
+[ "$environment_file" = "$lock/active/finalizer-$instance.env" ]
+[ -x "$finalizer" ]
+systemctl cat "$unit" >/dev/null
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+closed="$lock/submissions-closed"
+if [ -e "$closed" ]; then
+  if [ ! -f "$closed" ] || [ -L "$closed" ]; then exit 1; fi
+  [ "$(cat "$closed")" = "token=$token" ]
+else
+  closed_tmp="$lock/.submissions-closed.$$"
+  umask 077
+  printf 'token=%s\n' "$token" > "$closed_tmp"
+  chmod 0600 "$closed_tmp"
+  mv -f "$closed_tmp" "$closed"
+fi
+shopt -s nullglob
+permits=(
+  "$lock/active"/allow-submission-*.permit
+  "$lock/active"/allow-submission-*.permit.*
+)
+if [ "${#permits[@]}" -gt 0 ]; then
+  rm -f -- "${permits[@]}"
+fi
+temporary="$environment_file.$$"
+umask 077
+{
+  printf 'PARKOURFORGE_PHASE_LOCK=%s\n' "$lock"
+  printf 'PARKOURFORGE_PHASE_TOKEN=%s\n' "$token"
+  printf 'PARKOURFORGE_PHASE_NAME=%s\n' "$phase"
+  printf 'PARKOURFORGE_PHASE_RECEIPT=%s\n' "$receipt"
+  printf 'PARKOURFORGE_PHASE_FINALIZER_RECEIPT=%s\n' "$finalizer_receipt"
+  printf 'PARKOURFORGE_PHASE_UNIT_BACKUP=%s\n' "$backup"
+  printf 'PARKOURFORGE_PHASE_AUTHORIZATION=%s\n' "$authorization"
+  printf 'PARKOURFORGE_PHASE_GUARD_SOURCE=%s\n' "$guard_source"
+  printf 'PARKOURFORGE_PHASE_GUARD_SCRIPT=%s\n' "$guard_script"
+} > "$temporary"
+chmod 0600 "$temporary"
+mv -f "$temporary" "$environment_file"
+python3 - "$lock" "$lock/active" <<'PY'
+import os, sys
+for path in sys.argv[1:]:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+PY
+systemctl start --no-block "$unit"
+REMOTE_REQUEST_FAIL_CLOSED_FINALIZER
+}
+
 run_remote_phase() {
   local phase="$1"
   local release_root="$2"
   shift 2
   [[ "$phase" =~ ^[a-z0-9-]+$ ]] || { echo "Unsafe remote phase name: $phase" >&2; return 2; }
-  local unit="$PHASE_UNIT_PREFIX-$phase.service"
-  remote bash -s -- "$unit" "$PHASE_HELPER" "$phase" "$@" <<'REMOTE_RUN_PHASE'
+  local attempt
+  attempt="$(openssl rand -hex 8)"
+  local unit="$PHASE_UNIT_PREFIX-$phase-$attempt.service"
+  remote bash -s -- \
+    "$unit" "$PHASE_HELPER" "$phase" "$DEPLOY_LOCK" "$LOCK_TOKEN" "$@" \
+    <<'REMOTE_RUN_PHASE'
 set -euo pipefail
-unit="$1"; script="$2"; phase="$3"; shift 3
+unit="$1"; script="$2"; phase="$3"; lock="$4"; token="$5"; shift 5
 [ -x "$script" ] || { echo "Remote phase script is missing: $script" >&2; exit 2; }
+# Read-only SQLite backup phases still create remote files. Keep their
+# submission serialized with reconnect cleanup; holding this descriptor through
+# `--wait` is conservative and makes an SSH/client death either leave a unit
+# already visible to PID 1 or no late submitter at all.
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+if [ -e "$lock/submissions-closed" ] || [ -L "$lock/submissions-closed" ]; then exit 1; fi
+if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
 exec systemd-run --quiet --wait --collect --pipe \
   --unit="$unit" \
   --property=Type=exec \
   --property=KillMode=control-group \
   --property=TimeoutStopSec=180 \
+  --property=RuntimeMaxSec=900 \
   -- "$script" "$phase" "$@"
 REMOTE_RUN_PHASE
 }
@@ -161,30 +323,123 @@ run_guarded_remote_phase() {
   attempt="$(openssl rand -hex 8)"
   local unit="$PHASE_UNIT_PREFIX-$phase-$attempt.service"
   local receipt="$DEPLOY_LOCK/active/phase-$phase-$attempt.success"
+  local finalizer_receipt="$DEPLOY_LOCK/active/phase-$phase-$attempt.finalized"
+  local finalizer_instance="$LOCK_TOKEN-$phase-$attempt"
+  local finalizer_unit="pfdeploy-finalizer@$finalizer_instance.service"
+  local finalizer_env="$DEPLOY_LOCK/active/finalizer-$finalizer_instance.env"
+  local submission_permit="$DEPLOY_LOCK/active/allow-submission-$finalizer_instance.permit"
   LAST_GUARDED_PHASE_NAME="$phase"
   LAST_GUARDED_PHASE_RECEIPT="$receipt"
+  LAST_GUARDED_FINALIZER_RECEIPT="$finalizer_receipt"
+  if [ "$phase" = rollback-restore ]; then
+    remote bash -s -- \
+      "$DEPLOY_LOCK" "$LOCK_TOKEN" "$finalizer_instance" "$submission_permit" \
+      <<'REMOTE_AUTHORIZE_ROLLBACK_SUBMISSION'
+set -euo pipefail
+lock="$1"; token="$2"; instance="$3"; permit="$4"
+[[ "$instance" =~ ^${token}-rollback-restore-[a-f0-9]{16}$ ]] || exit 2
+[ "$permit" = "$lock/active/allow-submission-$instance.permit" ] || exit 2
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+if [ ! -f "$lock/submissions-closed" ] || [ -L "$lock/submissions-closed" ]; then exit 1; fi
+[ "$(cat "$lock/submissions-closed")" = "token=$token" ]
+if [ ! -f "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
+temporary="$permit.$$"
+umask 077
+printf 'token=%s\ninstance=%s\n' "$token" "$instance" > "$temporary"
+chmod 0600 "$temporary"
+mv -f "$temporary" "$permit"
+python3 - "$lock/active" <<'PY'
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+REMOTE_AUTHORIZE_ROLLBACK_SUBMISSION
+  fi
   local phase_status=0
   remote bash -s -- \
     "$unit" "$PHASE_HELPER" \
     "$PHASE_FINALIZER" "$phase" \
     "$DEPLOY_LOCK" "$LOCK_TOKEN" "$receipt" "$UNIT_BACKUP" \
     "$DEPLOY_AUTHORIZATION" "$PHASE_GUARD_CONF" "$PHASE_GUARD_SCRIPT" \
+    "$finalizer_instance" "$finalizer_unit" "$finalizer_env" "$finalizer_receipt" \
+    "$submission_permit" \
     "$@" <<'REMOTE_RUN_GUARDED_PHASE' || phase_status=$?
 set -euo pipefail
 unit="$1"; script="$2"; finalizer="$3"; phase="$4"
 lock="$5"; token="$6"; receipt="$7"; backup="$8"; authorization="$9"; guard_source="${10}"; guard_script="${11}"
-shift 11
+finalizer_instance="${12}"; finalizer_unit="${13}"; finalizer_env="${14}"; finalizer_receipt="${15}"
+submission_permit="${16}"
+shift 16
 [ -x "$script" ] || { echo "Remote phase script is missing: $script" >&2; exit 2; }
 [ -x "$finalizer" ] || { echo "Remote phase finalizer is missing: $finalizer" >&2; exit 2; }
-case "$receipt" in "$lock"/active/phase-*.success) ;; *) exit 2 ;; esac
-rm -f "$receipt"
-exec systemd-run --quiet --wait --collect --pipe \
+case "$token" in ""|*[!a-f0-9]*) exit 2 ;; esac
+case "$phase" in ""|*[!a-z0-9-]*) exit 2 ;; esac
+[[ "$finalizer_instance" =~ ^${token}-${phase}-[a-f0-9]{16}$ ]] || exit 2
+attempt=${finalizer_instance##*-}
+[ "$finalizer_unit" = "pfdeploy-finalizer@$finalizer_instance.service" ] || exit 2
+[ "$finalizer_env" = "$lock/active/finalizer-$finalizer_instance.env" ] || exit 2
+[ "$submission_permit" = "$lock/active/allow-submission-$finalizer_instance.permit" ] || exit 2
+[ "$receipt" = "$lock/active/phase-$phase-$attempt.success" ] || exit 2
+[ "$finalizer_receipt" = "$lock/active/phase-$phase-$attempt.finalized" ] || exit 2
+if [ ! -d "$lock/active" ] || [ -L "$lock/active" ]; then exit 2; fi
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ] || exit 2
+systemctl cat "$finalizer_unit" >/dev/null
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+if [ -e "$lock/submissions-closed" ]; then
+  if [ ! -f "$lock/submissions-closed" ] || [ -L "$lock/submissions-closed" ]; then exit 1; fi
+  [ "$(cat "$lock/submissions-closed")" = "token=$token" ]
+  [ "$phase" = rollback-restore ]
+  if [ ! -f "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
+  if [ ! -f "$submission_permit" ] || [ -L "$submission_permit" ]; then exit 1; fi
+  [ "$(cat "$submission_permit")" = "$(printf 'token=%s\ninstance=%s\n' "$token" "$finalizer_instance")" ]
+else
+  if [ -e "$submission_permit" ] || [ -L "$submission_permit" ]; then exit 1; fi
+  [ "$phase" != rollback-restore ]
+  if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
+fi
+# Keep the deploy mutex across env publication and transient-unit registration
+# so a reconnect cannot finalize an attempt that a still-live shell later
+# submits to PID 1.
+rm -f "$receipt" "$finalizer_receipt"
+environment_tmp="$finalizer_env.$$"
+umask 077
+{
+  printf 'PARKOURFORGE_PHASE_LOCK=%s\n' "$lock"
+  printf 'PARKOURFORGE_PHASE_TOKEN=%s\n' "$token"
+  printf 'PARKOURFORGE_PHASE_NAME=%s\n' "$phase"
+  printf 'PARKOURFORGE_PHASE_RECEIPT=%s\n' "$receipt"
+  printf 'PARKOURFORGE_PHASE_FINALIZER_RECEIPT=%s\n' "$finalizer_receipt"
+  printf 'PARKOURFORGE_PHASE_UNIT_BACKUP=%s\n' "$backup"
+  printf 'PARKOURFORGE_PHASE_AUTHORIZATION=%s\n' "$authorization"
+  printf 'PARKOURFORGE_PHASE_GUARD_SOURCE=%s\n' "$guard_source"
+  printf 'PARKOURFORGE_PHASE_GUARD_SCRIPT=%s\n' "$guard_script"
+} > "$environment_tmp"
+chmod 0600 "$environment_tmp"
+mv -f "$environment_tmp" "$finalizer_env"
+python3 - "$lock/active" <<'PY'
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+# `--no-block` returns only after PID 1 has accepted the transient unit.
+systemd-run --quiet --no-block --collect \
   --unit="$unit" \
   --property=Type=exec \
   --property=KillMode=control-group \
   --property=TimeoutStopSec=180 \
   --property=RuntimeMaxSec=900 \
-  --property="ExecStopPost=$finalizer" \
+  --property="OnSuccess=$finalizer_unit" \
+  --property="OnFailure=$finalizer_unit" \
   --setenv="PARKOURFORGE_PHASE_LOCK=$lock" \
   --setenv="PARKOURFORGE_PHASE_TOKEN=$token" \
   --setenv="PARKOURFORGE_PHASE_NAME=$phase" \
@@ -194,28 +449,160 @@ exec systemd-run --quiet --wait --collect --pipe \
   --setenv="PARKOURFORGE_PHASE_GUARD_SOURCE=$guard_source" \
   --setenv="PARKOURFORGE_PHASE_GUARD_SCRIPT=$guard_script" \
   -- "$script" "$phase" "$@"
+rm -f "$submission_permit"
+python3 - "$lock/active" <<'PY'
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+flock -u 9
 REMOTE_RUN_GUARDED_PHASE
+  if [ "$phase_status" -eq 0 ]; then
+    if ! await_guarded_finalizer \
+      "$phase" "$unit" "$finalizer_unit" "$finalizer_receipt"; then
+      phase_status=1
+    elif phase_receipt_succeeded "$phase" "$receipt" "$finalizer_receipt"; then
+      # Normal happy-path phases never closed submission. A permitted rollback
+      # did, and deliberately keeps that closure until EXIT cleanup removes the
+      # transaction generation.
+      return 0
+    else
+      phase_status=1
+    fi
+  fi
   if [ "$phase_status" -ne 0 ]; then
     local quiesce_status=0
     quiesce_remote_phases 1 || quiesce_status=$?
     if { [ "$quiesce_status" -eq 0 ] || [ "$quiesce_status" -eq 3 ]; } \
-      && phase_receipt_succeeded "$phase" "$receipt"; then
+      && phase_receipt_succeeded "$phase" "$receipt" "$finalizer_receipt"; then
+      if [ "$phase" != rollback-restore ]; then
+        reopen_phase_submissions || return "$phase_status"
+      fi
       return 0
+    fi
+    if [ "$quiesce_status" -eq 3 ]; then
+      # Intervention is a monotonic controller fact. A later quiesce will see
+      # the unit already dead and may return 0; never let that erase evidence
+      # that an in-flight mutating cgroup was stopped/killed before dual success
+      # receipts were proved.
+      EXTERNAL_RECOVERY_REQUIRED=1
     fi
     return "$phase_status"
   fi
 }
 
+reopen_phase_submissions() {
+  remote bash -s -- "$DEPLOY_LOCK" "$LOCK_TOKEN" <<'REMOTE_REOPEN_SUBMISSIONS'
+set -euo pipefail
+lock="$1"; token="$2"
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+if [ ! -f "$lock/submissions-closed" ] || [ -L "$lock/submissions-closed" ]; then exit 1; fi
+[ "$(cat "$lock/submissions-closed")" = "token=$token" ]
+if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
+shopt -s nullglob
+permits=(
+  "$lock/active"/allow-submission-*.permit
+  "$lock/active"/allow-submission-*.permit.*
+)
+[ "${#permits[@]}" -eq 0 ]
+rm -f "$lock/submissions-closed"
+python3 - "$lock" <<'PY'
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+REMOTE_REOPEN_SUBMISSIONS
+}
+
+await_guarded_finalizer() {
+  local phase="$1"
+  local phase_unit="$2"
+  local unit="$3"
+  local finalizer_receipt="$4"
+  remote bash -s -- \
+    "$DEPLOY_LOCK" "$LOCK_TOKEN" "$phase" "$phase_unit" "$unit" "$finalizer_receipt" \
+    <<'REMOTE_AWAIT_FINALIZER'
+set -euo pipefail
+lock="$1"; token="$2"; phase="$3"; phase_unit="$4"; unit="$5"; finalizer_receipt="$6"
+case "$phase" in ""|*[!a-z0-9-]*) exit 2 ;; esac
+[[ "$unit" =~ ^pfdeploy-finalizer@${token}-${phase}-([a-f0-9]{16})\.service$ ]] || exit 2
+attempt_id=${BASH_REMATCH[1]}
+[ "$phase_unit" = "pfdeploy-$token-$phase-$attempt_id.service" ] || exit 2
+[ "$finalizer_receipt" = "$lock/active/phase-$phase-$attempt_id.finalized" ] || exit 2
+attempt=0
+while [ "$attempt" -lt 1200 ]; do
+  properties=$(timeout --kill-after=5 15 systemctl show "$unit" \
+    -p LoadState -p ActiveState -p MainPID 2>/dev/null) || {
+      attempt=$((attempt + 1)); sleep 1; continue
+    }
+  load_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "LoadState" { print $2 }')
+  active_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "ActiveState" { print $2 }')
+  main_pid=$(printf '%s\n' "$properties" | awk -F= '$1 == "MainPID" { print $2 }')
+  if [ -z "$load_state" ] || [ -z "$active_state" ] || ! [[ "$main_pid" =~ ^[0-9]+$ ]]; then exit 1; fi
+  if [ -f "$finalizer_receipt" ] && [ ! -L "$finalizer_receipt" ]; then
+    content=$(cat "$finalizer_receipt")
+    expected_success=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$phase")
+    expected_closed=$(printf 'token=%s\nphase=%s\noutcome=fail-closed\n' "$token" "$phase")
+    if { [ "$content" = "$expected_success" ] || [ "$content" = "$expected_closed" ]; } \
+      && { [ "$load_state" = not-found ] \
+        || { { [ "$active_state" = inactive ] || [ "$active_state" = failed ]; } \
+          && [ "$main_pid" = 0 ]; }; }; then
+      exit 0
+    fi
+  fi
+  phase_properties=$(timeout --kill-after=5 15 systemctl show "$phase_unit" \
+    -p LoadState -p ActiveState -p MainPID 2>/dev/null) || {
+      attempt=$((attempt + 1)); sleep 1; continue
+    }
+  phase_load=$(printf '%s\n' "$phase_properties" | awk -F= '$1 == "LoadState" { print $2 }')
+  phase_active=$(printf '%s\n' "$phase_properties" | awk -F= '$1 == "ActiveState" { print $2 }')
+  phase_pid=$(printf '%s\n' "$phase_properties" | awk -F= '$1 == "MainPID" { print $2 }')
+  if [ -z "$phase_load" ] || [ -z "$phase_active" ] || ! [[ "$phase_pid" =~ ^[0-9]+$ ]]; then exit 1; fi
+  if [ "$phase_load" = not-found ] \
+    || { { [ "$phase_active" = inactive ] || [ "$phase_active" = failed ]; } \
+      && [ "$phase_pid" = 0 ]; }; then
+    # OnSuccess/OnFailure normally queued this already. An explicit start after
+    # terminal proof closes the trigger/collect scheduling race idempotently.
+    systemctl start --no-block "$unit" >/dev/null 2>&1 || true
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+echo "Finalizer did not reach a durable terminal receipt: $unit" >&2
+exit 1
+REMOTE_AWAIT_FINALIZER
+}
+
 phase_receipt_succeeded() {
   local phase="$1"
   local receipt="$2"
-  remote bash -s -- "$DEPLOY_LOCK" "$LOCK_TOKEN" "$phase" "$receipt" <<'REMOTE_PHASE_RECEIPT'
+  local finalizer_receipt="$3"
+  remote bash -s -- \
+    "$DEPLOY_LOCK" "$LOCK_TOKEN" "$phase" "$receipt" "$finalizer_receipt" <<'REMOTE_PHASE_RECEIPT'
 set -euo pipefail
-lock="$1"; token="$2"; phase="$3"; receipt="$4"
+lock="$1"; token="$2"; phase="$3"; receipt="$4"; finalizer_receipt="$5"
 case "$phase" in ""|*[!a-z0-9-]*) exit 2 ;; esac
-case "$receipt" in "$lock"/active/phase-"$phase"-*.success) ;; *) exit 2 ;; esac
-[ -f "$receipt" ] && [ ! -L "$receipt" ]
+exec 9>"$lock/mutex"
+flock -x -w 30 9
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ]
+if [ -e "$lock/recovery-required" ] || [ -L "$lock/recovery-required" ]; then exit 1; fi
+receipt_name=${receipt##*/}
+[[ "$receipt_name" =~ ^phase-${phase}-([a-f0-9]{16})\.success$ ]] || exit 2
+attempt_id=${BASH_REMATCH[1]}
+[ "$receipt" = "$lock/active/phase-$phase-$attempt_id.success" ] || exit 2
+[ "$finalizer_receipt" = "$lock/active/phase-$phase-$attempt_id.finalized" ] || exit 2
+if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then exit 1; fi
 [ "$(cat "$receipt")" = "$(printf 'token=%s\nphase=%s\n' "$token" "$phase")" ]
+if [ ! -f "$finalizer_receipt" ] || [ -L "$finalizer_receipt" ]; then exit 1; fi
+[ "$(cat "$finalizer_receipt")" = "$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$phase")" ]
 REMOTE_PHASE_RECEIPT
 }
 
@@ -247,11 +634,54 @@ REMOTE_MARK_RECOVERY
 
 quiesce_remote_phases() {
   local allow_intervention="${1:-0}"
-  remote bash -s -- "$PHASE_UNIT_PREFIX" "$allow_intervention" <<'REMOTE_QUIESCE_PHASES'
+  remote bash -s -- \
+    "$PHASE_UNIT_PREFIX" "$allow_intervention" "$DEPLOY_LOCK" "$LOCK_TOKEN" <<'REMOTE_QUIESCE_PHASES'
 set -euo pipefail
-prefix="$1"; allow_intervention="$2"
+prefix="$1"; allow_intervention="$2"; lock="$3"; token="$4"
 [[ "$prefix" =~ ^pfdeploy-[a-f0-9]{32}$ ]]
+[ "$prefix" = "pfdeploy-$token" ]
 case "$allow_intervention" in 0|1) ;; *) exit 2 ;; esac
+exec 9>"$lock/mutex"
+flock -x -w 30 9 \
+  || { echo "Cannot serialize remote phase quiescence with phase submission." >&2; exit 1; }
+[ "$(cat "$lock/token" 2>/dev/null)" = "$token" ] || exit 1
+
+# Permanently close ordinary submissions for this transaction generation before
+# enumerating PID 1. A submitter already holding the mutex must first register
+# its transient unit; a submitter behind us will observe this marker and abort.
+# Rollback is the sole exception and requires a one-shot, instance-bound permit.
+closed="$lock/submissions-closed"
+if [ -e "$closed" ]; then
+  if [ ! -f "$closed" ] || [ -L "$closed" ]; then
+    echo "Invalid phase-submission closure marker." >&2
+    exit 1
+  fi
+  [ "$(cat "$closed")" = "token=$token" ] \
+    || { echo "Phase-submission closure token mismatch." >&2; exit 1; }
+else
+  closed_tmp="$lock/.submissions-closed.$$"
+  umask 077
+  printf 'token=%s\n' "$token" > "$closed_tmp"
+  chmod 0600 "$closed_tmp"
+  mv -f "$closed_tmp" "$closed"
+fi
+shopt -s nullglob
+submission_permits=(
+  "$lock/active"/allow-submission-*.permit
+  "$lock/active"/allow-submission-*.permit.*
+)
+if [ "${#submission_permits[@]}" -gt 0 ]; then
+  rm -f -- "${submission_permits[@]}"
+fi
+python3 - "$lock" "$lock/active" <<'PY'
+import os, sys
+for path in sys.argv[1:]:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+PY
 list_output=$(systemctl list-units --all --plain --no-legend "$prefix-*.service") \
   || { echo "Cannot query deployment phase units from systemd." >&2; exit 1; }
 mapfile -t units < <(
@@ -261,26 +691,38 @@ mapfile -t units < <(
 )
 read_state() {
   unit="$1"
-  properties=$(systemctl show "$unit" -p LoadState -p ActiveState -p MainPID) \
+  properties=$(timeout --kill-after=5 15 systemctl show "$unit" -p LoadState -p ActiveState -p MainPID) \
     || { echo "Cannot query phase unit: $unit" >&2; return 1; }
   load_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "LoadState" { print $2 }')
   active_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "ActiveState" { print $2 }')
   main_pid=$(printf '%s\n' "$properties" | awk -F= '$1 == "MainPID" { print $2 }')
-  [ -n "$load_state" ] && [ -n "$active_state" ] && [ -n "$main_pid" ] \
-    || { echo "Incomplete systemd state for $unit" >&2; return 1; }
+  if [ -z "$load_state" ] || [ -z "$active_state" ] || [ -z "$main_pid" ]; then
+    echo "Incomplete systemd state for $unit" >&2
+    return 1
+  fi
 }
 intervention=0
 for unit in "${units[@]}"; do
   read_state "$unit" || exit 1
-  case "$active_state" in active|activating|deactivating|reloading) intervention=1 ;; esac
-  systemctl stop "$unit" >/dev/null 2>&1 || true
+  if [ "$load_state" = not-found ]; then
+    if [ "$active_state" != inactive ] || [ "$main_pid" != 0 ]; then
+      intervention=1
+    fi
+  else
+    case "$active_state:$main_pid" in
+      inactive:0|failed:0) ;;
+      *) intervention=1 ;;
+    esac
+  fi
+  timeout --kill-after=5 210 systemctl stop "$unit" >/dev/null 2>&1 || true
 done
 for unit in "${units[@]}"; do
   read_state "$unit" || exit 1
   if [ "$load_state" != "not-found" ] \
     && [ "$active_state" != "inactive" ] && [ "$active_state" != "failed" ]; then
-    systemctl kill --kill-whom=all --signal=KILL "$unit" >/dev/null 2>&1 || true
-    systemctl stop "$unit" >/dev/null 2>&1 || true
+    timeout --kill-after=5 15 systemctl kill --kill-whom=all --signal=KILL "$unit" \
+      >/dev/null 2>&1 || true
+    timeout --kill-after=5 210 systemctl stop "$unit" >/dev/null 2>&1 || true
   fi
 done
 for unit in "${units[@]}"; do
@@ -291,6 +733,94 @@ for unit in "${units[@]}"; do
   [ "$main_pid" = "0" ] || { echo "Remote phase PID remains: $unit pid=$main_pid" >&2; exit 1; }
   systemctl reset-failed "$unit" >/dev/null 2>&1 || true
 done
+flock -u 9
+
+# Every durable per-attempt environment file is an obligation to run one
+# independent finalizer. Explicitly starting it closes the small scheduling
+# race after OnSuccess/OnFailure. The mutex/closure protocol above makes an env
+# record without a registered phase a cancelled submission, so its finalizer
+# must fail closed. Never stop or kill these recovery units.
+shopt -s nullglob
+loaded_finalizer_output=$(systemctl list-units --all --plain --no-legend \
+  "pfdeploy-finalizer@$token-*.service") \
+  || { echo "Cannot enumerate independent deployment finalizers." >&2; exit 1; }
+mapfile -t loaded_finalizers < <(
+  printf '%s\n' "$loaded_finalizer_output" \
+    | awk -v prefix="pfdeploy-finalizer@$token-" \
+      '$1 ~ ("^" prefix) { print $1 }' \
+    | sort -u
+)
+for loaded_finalizer in "${loaded_finalizers[@]}"; do
+  [[ "$loaded_finalizer" =~ ^pfdeploy-finalizer@${token}-[a-z0-9-]+-[a-f0-9]{16}\.service$ ]] || {
+    echo "Invalid token-scoped finalizer unit name: $loaded_finalizer" >&2
+    exit 1
+  }
+  loaded_instance=${loaded_finalizer#pfdeploy-finalizer@}
+  loaded_instance=${loaded_instance%.service}
+  loaded_environment="$lock/active/finalizer-$loaded_instance.env"
+  if [ ! -f "$loaded_environment" ] || [ -L "$loaded_environment" ]; then
+    echo "Loaded deployment finalizer has no durable environment: $loaded_finalizer" >&2
+    exit 1
+  fi
+done
+finalizer_records=()
+for environment_file in "$lock/active"/finalizer-"$token"-*.env; do
+  if [ ! -f "$environment_file" ] || [ -L "$environment_file" ]; then exit 1; fi
+  metadata=$(stat -c '%u:%a' "$environment_file" 2>/dev/null \
+    || stat -f '%u:%Lp' "$environment_file") || exit 1
+  [ "$metadata" = 0:600 ] || exit 1
+  instance=${environment_file##*/finalizer-}
+  instance=${instance%.env}
+  environment_lock=$(awk -F= '$1 == "PARKOURFORGE_PHASE_LOCK" { print substr($0, index($0, "=") + 1) }' "$environment_file")
+  environment_token=$(awk -F= '$1 == "PARKOURFORGE_PHASE_TOKEN" { print substr($0, index($0, "=") + 1) }' "$environment_file")
+  environment_phase=$(awk -F= '$1 == "PARKOURFORGE_PHASE_NAME" { print substr($0, index($0, "=") + 1) }' "$environment_file")
+  completion=$(awk -F= '$1 == "PARKOURFORGE_PHASE_FINALIZER_RECEIPT" { print substr($0, index($0, "=") + 1) }' "$environment_file")
+  if [ "$environment_lock" != "$lock" ] || [ "$environment_token" != "$token" ]; then exit 1; fi
+  case "$environment_phase" in ""|*[!a-z0-9-]*) exit 1 ;; esac
+  [[ "$instance" =~ ^${token}-${environment_phase}-[a-f0-9]{16}$ ]] || exit 1
+  attempt_id=${instance##*-}
+  [ "$completion" = "$lock/active/phase-$environment_phase-$attempt_id.finalized" ] || exit 1
+  finalizer_unit="pfdeploy-finalizer@$instance.service"
+  finalizer_records+=("$finalizer_unit|$environment_phase|$completion")
+  systemctl start --no-block "$finalizer_unit" >/dev/null 2>&1 || exit 1
+done
+
+finalizers_complete=0
+attempt=0
+while [ "$attempt" -lt 1200 ]; do
+  pending=0
+  for record in "${finalizer_records[@]}"; do
+    IFS='|' read -r finalizer_unit environment_phase completion <<< "$record"
+    read_state "$finalizer_unit" || { pending=1; continue; }
+    complete=0
+    if [ -f "$completion" ] && [ ! -L "$completion" ]; then
+      content=$(cat "$completion")
+      expected_success=$(printf 'token=%s\nphase=%s\noutcome=phase-success\n' "$token" "$environment_phase")
+      expected_closed=$(printf 'token=%s\nphase=%s\noutcome=fail-closed\n' "$token" "$environment_phase")
+      if { [ "$content" = "$expected_success" ] || [ "$content" = "$expected_closed" ]; } \
+        && { [ "$load_state" = not-found ] \
+          || { { [ "$active_state" = inactive ] || [ "$active_state" = failed ]; } \
+            && [ "$main_pid" = 0 ]; }; }; then
+        complete=1
+      fi
+    fi
+    if [ "$complete" -ne 1 ]; then
+      pending=1
+      if [ "$load_state" != not-found ] \
+        && { [ "$active_state" = inactive ] || [ "$active_state" = failed ]; } \
+        && [ "$main_pid" = 0 ]; then
+        systemctl start --no-block "$finalizer_unit" >/dev/null 2>&1 || true
+      fi
+    fi
+  done
+  if [ "$pending" -eq 0 ]; then finalizers_complete=1; break; fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+[ "$finalizers_complete" -eq 1 ] || {
+  echo "One or more independent deployment finalizers remain incomplete." >&2
+  exit 1
+}
 if [ "$intervention" -ne 0 ]; then
   if [ "$allow_intervention" != "1" ]; then
     echo "A remote phase required intervention; automatic state/database restore is unsafe." >&2
@@ -417,6 +947,15 @@ if [ -L "$lock" ] || { [ -e "$lock" ] && [ ! -d "$lock" ]; }; then
   exit 74
 fi
 install -d -m 0755 "$lock"
+for stale in \
+  "$lock/token" "$lock/owner" "$lock/submissions-closed" \
+  "$lock/transaction-active" "$lock/recovery-required" "$lock/write-gate" \
+  "$lock/activation-committed" "$lock/recovery-manifest.json"; do
+  if [ -e "$stale" ] || [ -L "$stale" ]; then
+    echo "stale-state:${stale##*/}"
+    exit 74
+  fi
+done
 if ! mkdir "$lock/active" 2>/dev/null; then
   echo "held:$(tr '\n' ' ' < "$lock/owner" 2>/dev/null || echo unknown)"
   exit 73
@@ -501,29 +1040,38 @@ PARKOURFORGE_VPS_SSH_KEY="$SSH_KEY" \
 PARKOURFORGE_VPS_HOST="$HOST" \
 PARKOURFORGE_VPS_STAGE="$STAGE" \
   "$ROOT/scripts/sync-vps.sh"
-remote bash -s -- "$STAGE" "$DEPLOY_LOCK/active" <<'REMOTE_INSTALL_PHASE_HELPERS'
+remote bash -s -- \
+  "$STAGE" "$DEPLOY_LOCK/active" "$DEPLOY_LOCK" "$PHASE_FINALIZER_TEMPLATE" \
+  <<'REMOTE_INSTALL_PHASE_HELPERS'
 set -euo pipefail
-stage="$1"; active="$2"
-[ -d "$active" ] && [ ! -L "$active" ]
+stage="$1"; active="$2"; lock="$3"; finalizer_template="$4"
+if [ ! -d "$active" ] || [ -L "$active" ]; then exit 1; fi
+install -d -m 0755 "${finalizer_template%/*}"
 install_atomic() {
   source="$1"; destination="$2"; mode="$3"
-  temporary="$active/.${destination##*/}.$$"
+  destination_dir=${destination%/*}
+  temporary="$destination_dir/.${destination##*/}.$$"
   install -m "$mode" "$source" "$temporary"
   mv -f "$temporary" "$destination"
 }
 install_atomic "$stage/scripts/vps-deploy-phase.sh" "$active/vps-deploy-phase.sh" 0755
-install_atomic "$stage/scripts/vps-deploy-finalizer.sh" "$active/vps-deploy-finalizer.sh" 0755
+install_atomic "$stage/scripts/vps-deploy-finalizer.sh" "$lock/vps-deploy-finalizer.sh" 0755
+install_atomic "$stage/deploy/systemd/pfdeploy-finalizer@.service" "$finalizer_template" 0644
 install_atomic "$stage/deploy/systemd/parkourforge-deploy-guard.conf" "$active/parkourforge-deploy-guard.conf" 0644
 install_atomic "$stage/deploy/systemd/parkourforge-deploy-guard.sh" "$active/parkourforge-deploy-guard.sh" 0755
 install_atomic "$stage/scripts/count_render_processes.py" "$active/count_render_processes.py" 0755
-python3 - "$active" <<'PY'
+python3 - "$active" "$lock" "${finalizer_template%/*}" <<'PY'
 import os, sys
-descriptor = os.open(sys.argv[1], os.O_RDONLY)
-try:
-    os.fsync(descriptor)
-finally:
-    os.close(descriptor)
+for directory in sys.argv[1:]:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 PY
+systemd-analyze verify "$finalizer_template"
+systemctl daemon-reload
+systemctl cat pfdeploy-finalizer@verification.service >/dev/null
 REMOTE_INSTALL_PHASE_HELPERS
 remote bash -s -- "$STAGE" "$RELEASE_OWNER" <<'REMOTE_MARK_RELEASE_OWNER'
 set -euo pipefail
@@ -587,7 +1135,7 @@ list_extra_units() {
 list_extra_units > "$backup/extra-units.txt"
 units="parkourforge-web.service parkourforge-production-worker.service parkourforge-video-worker.service parkourforge-projectx.service parkourforge-render-scheduler.service parkourforge-render-scheduler.timer parkourforge-sqlite-backup.service parkourforge-sqlite-backup.timer parkourforge-cleanup.service parkourforge-cleanup.timer"
 while IFS= read -r extra; do
-  [ -n "$extra" ] && units="$units $extra"
+  if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"
 : > "$backup/unit-states.tsv"
 for unit in $units; do
@@ -597,16 +1145,20 @@ for unit in $units; do
   active=$(printf '%s\n' "$properties" | awk -F= '$1 == "ActiveState" { print $2 }')
   main_pid=$(printf '%s\n' "$properties" | awk -F= '$1 == "MainPID" { print $2 }')
   enabled=$(printf '%s\n' "$properties" | awk -F= '$1 == "UnitFileState" { print $2 }')
-  [ -n "$load_state" ] && [ -n "$active" ] \
-    || { echo "Incomplete unit state: $unit" >&2; exit 1; }
+  if [ -z "$load_state" ] || [ -z "$active" ]; then
+    echo "Incomplete unit state: $unit" >&2
+    exit 1
+  fi
   case "$unit" in
     *.service) [[ "$main_pid" =~ ^[0-9]+$ ]] || { echo "Missing service PID state: $unit" >&2; exit 1; } ;;
     *.timer) main_pid=0 ;;
     *) exit 1 ;;
   esac
   if [ "$load_state" = not-found ]; then
-    [ "$active" = inactive ] && [ "$main_pid" = 0 ] \
-      || { echo "Invalid explicit not-found state: $unit" >&2; exit 1; }
+    if [ "$active" != inactive ] || [ "$main_pid" != 0 ]; then
+      echo "Invalid explicit not-found state: $unit" >&2
+      exit 1
+    fi
     enabled=not-found
   else
     [ -n "$enabled" ] || { echo "Missing UnitFileState: $unit" >&2; exit 1; }
@@ -621,20 +1173,23 @@ for unit in $units; do
   printf '%s\t%s\t%s\n' "$unit" "$enabled" "$active" >> "$backup/unit-states.tsv"
 done
 for name in parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx parkourforge-render-scheduler parkourforge-sqlite-backup parkourforge-cleanup; do
-  [ -e "/etc/systemd/system/$name.service" ] && cp -a "/etc/systemd/system/$name.service" "$backup/"
-  [ -d "/etc/systemd/system/$name.service.d" ] && cp -a "/etc/systemd/system/$name.service.d" "$backup/"
+  if [ -e "/etc/systemd/system/$name.service" ]; then cp -a "/etc/systemd/system/$name.service" "$backup/"; fi
+  if [ -d "/etc/systemd/system/$name.service.d" ]; then cp -a "/etc/systemd/system/$name.service.d" "$backup/"; fi
 done
 while IFS= read -r extra; do
   [ -n "$extra" ] || continue
-  [ -e "/etc/systemd/system/$extra" ] && cp -a "/etc/systemd/system/$extra" "$backup/"
-  [ -d "/etc/systemd/system/$extra.d" ] && cp -a "/etc/systemd/system/$extra.d" "$backup/"
+  if [ -e "/etc/systemd/system/$extra" ]; then cp -a "/etc/systemd/system/$extra" "$backup/"; fi
+  if [ -d "/etc/systemd/system/$extra.d" ]; then cp -a "/etc/systemd/system/$extra.d" "$backup/"; fi
 done < "$backup/extra-units.txt"
-[ -e /etc/systemd/system/parkourforge-render-scheduler.timer ] \
-  && cp -a /etc/systemd/system/parkourforge-render-scheduler.timer "$backup/"
-[ -e /etc/systemd/system/parkourforge-sqlite-backup.timer ] \
-  && cp -a /etc/systemd/system/parkourforge-sqlite-backup.timer "$backup/"
-[ -e /etc/systemd/system/parkourforge-cleanup.timer ] \
-  && cp -a /etc/systemd/system/parkourforge-cleanup.timer "$backup/"
+if [ -e /etc/systemd/system/parkourforge-render-scheduler.timer ]; then
+  cp -a /etc/systemd/system/parkourforge-render-scheduler.timer "$backup/"
+fi
+if [ -e /etc/systemd/system/parkourforge-sqlite-backup.timer ]; then
+  cp -a /etc/systemd/system/parkourforge-sqlite-backup.timer "$backup/"
+fi
+if [ -e /etc/systemd/system/parkourforge-cleanup.timer ]; then
+  cp -a /etc/systemd/system/parkourforge-cleanup.timer "$backup/"
+fi
 REMOTE_BACKUP_UNITS
 remote "python3 '$STAGE/scripts/verify_systemd_snapshot.py' capture --backup '$UNIT_BACKUP'"
 echo "Systemd rollback backup captured at $UNIT_BACKUP"
@@ -677,7 +1232,7 @@ fi
 
 # Bootstrap one systemd dash-prefix guard in a supervised cgroup. It covers
 # every current/future parkourforge-*.service while deliberately excluding the
-# pfdeploy-* transaction units that must perform recovery.
+# pfdeploy-* transaction and pfdeploy-finalizer@ units that must perform recovery.
 run_guarded_remote_phase install-guard "$STAGE" "$STAGE" "$UNIT_BACKUP"
 
 # Install the cross-version HTTP policy while its marker is still absent, so
@@ -736,7 +1291,7 @@ backup="$1"
 failed=0
 units="parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer parkourforge-production-worker.service parkourforge-render-scheduler.service parkourforge-sqlite-backup.service parkourforge-cleanup.service parkourforge-web.service parkourforge-video-worker.service parkourforge-projectx.service"
 while IFS= read -r extra; do
-  [ -n "$extra" ] && units="$units $extra"
+  if [ -n "$extra" ]; then units="$units $extra"; fi
 done < "$backup/extra-units.txt"
 for unit in $units; do
   systemctl stop "$unit" >/dev/null 2>&1 || true
@@ -778,17 +1333,22 @@ REMOTE_POST_ACTIVATION_FAILURE
       "$PREACTIVATION_REMOTE_SNAPSHOT" "$PREACTIVATION_MARKER_STATE" "$REMIX_AUTO_SYNC_MARKER" \
       "$DEPLOY_LOCK" "$LOCK_TOKEN" || restore_status=$?
 
-    if [ "$restore_status" -ne 0 ]; then
+    if [ "$EXTERNAL_RECOVERY_REQUIRED" = "1" ]; then
+      restore_status=1
+      mark_recovery "rollback-phase-intervention" || true
+    elif [ "$restore_status" -ne 0 ]; then
       # SSH may have vanished while the supervised rollback cgroup was still
       # running. Quiesce it before any human/automatic follow-up; a durable
       # success receipt is the only reason to accept a transport error.
-      if phase_receipt_succeeded rollback-restore "$LAST_GUARDED_PHASE_RECEIPT"; then
+      if phase_receipt_succeeded rollback-restore \
+        "$LAST_GUARDED_PHASE_RECEIPT" "$LAST_GUARDED_FINALIZER_RECEIPT"; then
         restore_status=0
       else
         quiesce_status=0
         quiesce_remote_phases 1 || quiesce_status=$?
         if { [ "$quiesce_status" -eq 0 ] || [ "$quiesce_status" -eq 3 ]; } \
-          && phase_receipt_succeeded rollback-restore "$LAST_GUARDED_PHASE_RECEIPT"; then
+          && phase_receipt_succeeded rollback-restore \
+            "$LAST_GUARDED_PHASE_RECEIPT" "$LAST_GUARDED_FINALIZER_RECEIPT"; then
           restore_status=0
         else
           restore_status=1
@@ -873,8 +1433,8 @@ if ! remote "test -f '/opt/parkourforge-state-backups/$STAMP/REPOINT_COMPLETE' \
 fi
 
 # `mv -T`, manifest verification and parent-directory fsync live in one
-# supervised phase. Its helper/finalizer were copied under the deploy lock, so
-# moving the stage cannot invalidate ExecStopPost.
+# supervised phase. Its helper and persistent independent finalizer were copied
+# under the deploy lock, so moving the stage cannot invalidate recovery.
 run_guarded_remote_phase finalize-release "$STAGE" "$STAGE" "$RELEASE" "$SHA"
 # The edge gate was committed before maintenance. Revalidate it here without
 # rewriting a known-good cross-version boundary.
@@ -1000,8 +1560,9 @@ record_remote_phase "commit-authorities-verified"
 
 # This is the only successful public-open transition. It restarts and verifies
 # the already-smoked writers, then removes activation-committed as its final
-# durable mutation. ExecStopPost re-arms recovery and stops all services if the
-# transition is killed before its token-bound success receipt is durable.
+# durable mutation. The independent OnSuccess/OnFailure finalizer re-arms
+# recovery and stops all services if the transition is killed before its
+# token-bound success receipt is durable.
 run_guarded_remote_phase activate-release "$CURRENT_LINK" "$DEPLOY_LOCK" "$LOCK_TOKEN"
 record_remote_phase "activation-gate-cleared"
 

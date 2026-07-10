@@ -1,42 +1,81 @@
 #!/usr/bin/env bash
-# ExecStopPost fail-closed barrier for every mutating deployment phase.
+# Independent fail-closed barrier for every mutating deployment phase. systemd
+# starts this script in pfdeploy-finalizer@.service through both OnSuccess and
+# OnFailure, so killing the phase cgroup cannot kill its recovery process.
 # A phase writes its token-bound success receipt only after its final durable
-# mutation. If it exits, is killed, or loses its SSH client before that point,
-# systemd runs this script outside the phase cgroup: re-arm the public/write
-# gates first, then stop every ParkourForge state consumer and writer.
+# mutation. The finalizer separately records whether it accepted that receipt
+# or completed the fail-closed stop path.
 set -u
 
 lock=${PARKOURFORGE_PHASE_LOCK:-}
 token=${PARKOURFORGE_PHASE_TOKEN:-}
 phase=${PARKOURFORGE_PHASE_NAME:-}
 receipt=${PARKOURFORGE_PHASE_RECEIPT:-}
+finalizer_receipt=${PARKOURFORGE_PHASE_FINALIZER_RECEIPT:-}
 backup=${PARKOURFORGE_PHASE_UNIT_BACKUP:-}
 authorization=${PARKOURFORGE_PHASE_AUTHORIZATION:-/run/parkourforge-deploy-authorized}
 guard_source=${PARKOURFORGE_PHASE_GUARD_SOURCE:-}
 guard_script=${PARKOURFORGE_PHASE_GUARD_SCRIPT:-}
 
-case "$token" in ""|*[!a-f0-9]*) exit 1 ;; esac
+[[ "$token" =~ ^[a-f0-9]{32}$ ]] || exit 1
 case "$phase" in ""|*[!a-z0-9-]*) exit 1 ;; esac
-case "$receipt" in "$lock"/active/phase-*.success) ;; *) exit 1 ;; esac
-[ -d "$lock" ] && [ ! -L "$lock" ] || exit 1
-[ -f "$lock/token" ] && [ "$(cat "$lock/token" 2>/dev/null)" = "$token" ] || exit 1
+receipt_name=${receipt##*/}
+[[ "$receipt_name" =~ ^phase-${phase}-([a-f0-9]{16})\.success$ ]] || exit 1
+attempt=${BASH_REMATCH[1]}
+[ "$receipt" = "$lock/active/phase-$phase-$attempt.success" ] || exit 1
+[ "$finalizer_receipt" = "$lock/active/phase-$phase-$attempt.finalized" ] || exit 1
+if [ ! -d "$lock" ] || [ -L "$lock" ]; then exit 1; fi
+if [ ! -f "$lock/token" ] || [ "$(cat "$lock/token" 2>/dev/null)" != "$token" ]; then exit 1; fi
 
-expected=$(printf 'token=%s\nphase=%s\n' "$token" "$phase")
-if [ -f "$receipt" ] && [ ! -L "$receipt" ] \
-  && [ "$(cat "$receipt" 2>/dev/null)" = "$expected" ]; then
-  rm -f "$authorization" 2>/dev/null || exit 1
-  exit 0
-fi
+write_completion() {
+  outcome="$1"
+  temporary="$finalizer_receipt.$$"
+  umask 077
+  printf 'token=%s\nphase=%s\noutcome=%s\n' "$token" "$phase" "$outcome" > "$temporary" \
+    || return 1
+  chmod 0600 "$temporary" || return 1
+  mv -f "$temporary" "$finalizer_receipt" || return 1
+  python3 - "$(dirname "$finalizer_receipt")" <<'PY' || return 1
+import os, sys
+descriptor = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+}
 
 failed=0
 mkdir -p "$lock"
 touch "$lock/mutex" || failed=1
 chmod 0600 "$lock/mutex" 2>/dev/null || failed=1
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$lock/mutex"
-  flock -x 9 || failed=1
+  if exec 9>"$lock/mutex"; then
+    flock -x -w 30 9 || failed=1
+  else
+    failed=1
+  fi
 else
   failed=1
+fi
+
+expected=$(printf 'token=%s\nphase=%s\n' "$token" "$phase")
+if [ "$failed" -eq 0 ] \
+  && [ -f "$receipt" ] && [ ! -L "$receipt" ] \
+  && [ "$(cat "$receipt" 2>/dev/null)" = "$expected" ] \
+  && [ ! -e "$lock/recovery-required" ] \
+  && [ ! -L "$lock/recovery-required" ]; then
+  # Success is monotonic only before any recovery barrier exists. This check,
+  # authorization cleanup and the completion rename share the same mutex as
+  # recovery/cleanup. Any failure falls through to the fail-closed path.
+  if rm -f "$authorization" 2>/dev/null \
+    && write_completion phase-success; then
+    exit 0
+  fi
+fi
+
+if [ "$failed" -eq 0 ]; then
+  rm -f "$lock/.write-gate."* "$lock/.recovery-required."* 2>/dev/null || failed=1
 fi
 
 # These writes are monotonic. No failure finalizer ever removes a marker.
@@ -80,7 +119,7 @@ if [ -n "$guard_source" ] || [ -n "$guard_script" ]; then
       && mv -f "$guard_tmp" "$prefix_dir/90-parkourforge-deploy-guard.conf" \
       || failed=1
     rm -f "$guard_tmp" 2>/dev/null || true
-    systemctl daemon-reload || failed=1
+    timeout --kill-after=5 30 systemctl daemon-reload || failed=1
   else
     failed=1
   fi
@@ -92,49 +131,92 @@ if [ -n "$backup" ] && [ -f "$backup/extra-units.txt" ]; then
     case "$extra" in parkourforge-*.service) units="$units $extra" ;; esac
   done < "$backup/extra-units.txt"
 fi
+# Queue every stop before waiting for any one unit. A blocked first service can
+# no longer prevent the remaining writers from receiving their stop request.
 rm -f "$authorization" 2>/dev/null || failed=1
 for unit in $units; do
-  systemctl stop "$unit" >/dev/null 2>&1 || true
+  timeout --kill-after=5 15 systemctl stop --no-block "$unit" >/dev/null 2>&1 || true
 done
-for unit in $units; do
-  properties=$(systemctl show "$unit" -p LoadState -p ActiveState -p MainPID 2>/dev/null) || {
-    echo "FAIL-CLOSED FINALIZER: cannot query $unit" >&2
-    failed=1
-    continue
-  }
+
+read_unit_state() {
+  target_unit="$1"
+  properties=$(timeout --kill-after=5 15 systemctl show "$target_unit" \
+    -p LoadState -p ActiveState -p MainPID 2>/dev/null) || return 1
   load_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "LoadState" { print $2 }')
   active_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "ActiveState" { print $2 }')
   main_pid=$(printf '%s\n' "$properties" | awk -F= '$1 == "MainPID" { print $2 }')
-  if [ -z "$load_state" ] || [ -z "$active_state" ]; then
-    failed=1
-    continue
-  fi
-  case "$unit" in
-    *.service) case "$main_pid" in ""|*[!0-9]*) failed=1; continue ;; esac ;;
+  if [ -z "$load_state" ] || [ -z "$active_state" ]; then return 1; fi
+  case "$target_unit" in
+    *.service) case "$main_pid" in ""|*[!0-9]*) return 1 ;; esac ;;
     *.timer) main_pid=0 ;;
-    *) failed=1; continue ;;
+    *) return 1 ;;
   esac
-  if [ "$load_state" != not-found ] \
-    && { [ "$active_state" != inactive ] && [ "$active_state" != failed ]; }; then
-    systemctl kill --kill-whom=all --signal=KILL "$unit" >/dev/null 2>&1 || true
-    systemctl stop "$unit" >/dev/null 2>&1 || true
-    properties=$(systemctl show "$unit" -p LoadState -p ActiveState -p MainPID 2>/dev/null) || {
-      failed=1
+}
+
+all_stopped=0
+attempt=0
+while [ "$attempt" -lt 60 ]; do
+  remaining=0
+  query_failed=0
+  for unit in $units; do
+    if ! read_unit_state "$unit"; then
+      echo "FAIL-CLOSED FINALIZER: cannot query $unit" >&2
+      query_failed=1
       continue
-    }
-    load_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "LoadState" { print $2 }')
-    active_state=$(printf '%s\n' "$properties" | awk -F= '$1 == "ActiveState" { print $2 }')
-    main_pid=$(printf '%s\n' "$properties" | awk -F= '$1 == "MainPID" { print $2 }')
-    case "$unit" in
-      *.service) case "$main_pid" in ""|*[!0-9]*) failed=1; continue ;; esac ;;
-      *.timer) main_pid=0 ;;
-    esac
-  fi
-  if [ "$load_state" != not-found ]; then
-    case "$active_state:$main_pid" in inactive:0|failed:0) continue ;; esac
-    echo "FAIL-CLOSED FINALIZER: $unit remains load=$load_state active=$active_state pid=$main_pid" >&2
+    fi
+    if [ "$load_state" != not-found ]; then
+      case "$active_state:$main_pid" in inactive:0|failed:0) ;; *) remaining=1 ;; esac
+    fi
+  done
+  if [ "$query_failed" -ne 0 ]; then
     failed=1
+    break
   fi
+  if [ "$remaining" -eq 0 ]; then
+    all_stopped=1
+    break
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
 done
+
+if [ "$all_stopped" -ne 1 ] && [ "$failed" -eq 0 ]; then
+  for unit in $units; do
+    if read_unit_state "$unit" && [ "$load_state" != not-found ]; then
+      case "$active_state:$main_pid" in
+        inactive:0|failed:0) ;;
+        *)
+          timeout --kill-after=5 15 systemctl kill --kill-whom=all --signal=KILL "$unit" \
+            >/dev/null 2>&1 || true
+          timeout --kill-after=5 15 systemctl stop --no-block "$unit" >/dev/null 2>&1 || true
+          ;;
+      esac
+    fi
+  done
+  attempt=0
+  while [ "$attempt" -lt 30 ]; do
+    remaining=0
+    query_failed=0
+    for unit in $units; do
+      if ! read_unit_state "$unit"; then query_failed=1; continue; fi
+      if [ "$load_state" != not-found ]; then
+        case "$active_state:$main_pid" in inactive:0|failed:0) ;; *) remaining=1 ;; esac
+      fi
+    done
+    if [ "$query_failed" -ne 0 ]; then failed=1; break; fi
+    if [ "$remaining" -eq 0 ]; then all_stopped=1; break; fi
+    attempt=$((attempt + 1))
+    sleep 1
+  done
+fi
+
+if [ "$all_stopped" -ne 1 ]; then
+  echo "FAIL-CLOSED FINALIZER: one or more ParkourForge units remain active or unproven" >&2
+  failed=1
+fi
+
+if [ "$failed" -eq 0 ]; then
+  write_completion fail-closed || failed=1
+fi
 
 exit "$failed"

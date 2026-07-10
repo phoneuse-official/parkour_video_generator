@@ -48,6 +48,14 @@ systemctl start parkourforge-sqlite-backup.service
 journalctl -u parkourforge-sqlite-backup.service -n 100 --no-pager
 ```
 
+The oneshot retries a transient failure up to the unit start-limit window
+(`Restart=on-failure`, 15-second delay, three starts per five minutes). Every
+attempt creates a new partial snapshot and publishes it only after all four
+databases and the manifest pass verification; a failed attempt is never
+treated as a usable backup. A 15-minute start timeout converts an abnormal hang
+into the same bounded retry/failure path instead of leaving the daily backup
+permanently active.
+
 Never test restoration by overwriting a live database. Copy one complete
 snapshot into an isolated directory, open each copy read-only, run
 `PRAGMA integrity_check`, and start the relevant service against the isolated

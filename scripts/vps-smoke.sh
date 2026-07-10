@@ -88,6 +88,20 @@ for xunit in $(systemctl list-unit-files 'parkourforge-video-worker-extra-*.serv
   else warn "extra worker $xunit present but not active"; fi
 done
 
+if [ -x /opt/parkourforge-deploy-lock/vps-deploy-finalizer.sh ]; then
+  ok "persistent deployment finalizer installed"
+else
+  bad "persistent deployment finalizer missing"
+fi
+finalizer_definition=$(systemctl cat pfdeploy-finalizer@verification.service 2>/dev/null || true)
+if printf '%s\n' "$finalizer_definition" \
+  | grep -Fq 'EnvironmentFile=/opt/parkourforge-deploy-lock/active/finalizer-%i.env' \
+  && printf '%s\n' "$finalizer_definition" | grep -Fq 'Restart=on-failure'; then
+  ok "independent deployment finalizer template loaded"
+else
+  bad "independent deployment finalizer template missing or stale"
+fi
+
 # web must survive render memory pressure — OOMPolicy=stop made systemd-oomd
 # kill it whenever a remotion render spiked memory, failing every batch with
 # ECONNREFUSED (incident 2026-07-07). It must be 'continue'.
