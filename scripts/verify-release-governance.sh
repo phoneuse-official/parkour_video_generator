@@ -9,6 +9,7 @@ bash -n \
   scripts/sync-vps.sh \
   scripts/vps-smoke.sh \
   scripts/provision-vps-runtime.sh \
+  scripts/remote-command.sh \
   scripts/migrate-vps-backgrounds.sh \
   scripts/vps-deploy-phase.sh \
   scripts/vps-deploy-finalizer.sh \
@@ -29,7 +30,18 @@ python3 scripts/count_render_processes.py --self-test
 python3 scripts/test_deploy_guard.py
 python3 scripts/test_systemd_snapshot.py
 python3 scripts/test_vps_deploy_finalizer.py
+bash scripts/vps-deploy-phase.sh self-test-release-link
 python3 -m unittest services.video-worker.tests.test_sqlite_maintenance
+
+# OpenSSH executes one remote shell command rather than preserving a local
+# argv array. Prove that our quoting layer retains empty middle arguments and
+# does not re-evaluate spaces or shell metacharacters.
+# shellcheck source=scripts/remote-command.sh
+source scripts/remote-command.sh
+remote_probe="$(parkourforge_quote_remote_command \
+  python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' \
+  "" "space value" "semi;colon" '$literal')"
+[ "$(bash -c "$remote_probe")" = '["", "space value", "semi;colon", "$literal"]' ]
 
 safe_sha=918d9488a26a41b29049e6db7f2a14f138e6b916
 PARKOURFORGE_VALIDATE_STAGE_ONLY=1 \
@@ -141,6 +153,9 @@ for required in (
     "FINAL_VERCEL_SHA",
     'recorded_owner=$(cat "$release/.deploy-owner"',
     '"$recorded_owner" = "$release_owner"',
+    'parkourforge_quote_remote_command "$@"',
+    'if remote "test -L \'$CURRENT_LINK\'"',
+    "OLD_TARGET=/opt/parkourforge",
 ):
     assert required in deploy, required
 guarded_start = deploy.index("run_guarded_remote_phase()")
@@ -191,6 +206,8 @@ old_services = phase.index('start_order="parkourforge-video-worker.service')
 rollback_gate_clear = phase.index('rm -f "$lock/recovery-required"', old_services)
 assert restore < old_services < rollback_gate_clear, "rollback must restore and verify old services before clearing its gate"
 assert phase.count('python3 "$restore_helper"') == 1, "rollback must never perform a second DB restore"
+assert 'current link is missing for non-legacy target' in phase
+assert "self-test-release-link" in phase
 build = deploy.index("--filter @parkourforge/web build")
 preactivation = deploy.index('create_verified_backup "pre-activation"')
 prepare_call = deploy.index("\nprepare_runtime_state\n")
