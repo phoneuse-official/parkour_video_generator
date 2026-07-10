@@ -43,4 +43,22 @@ describe("hard-ad media health", () => {
       disabled: "disabled",
     });
   });
+
+  it("preserves authoritative server media failures without probing the browser route", async () => {
+    const probed: string[] = [];
+    const result = await applyHardAdMediaHealth([
+      { id: "server-missing", enabled: false, health: "missing" as const, videoUrl: "/missing" },
+      { id: "server-invalid", enabled: false, health: "unavailable" as const, videoUrl: "/invalid" },
+    ], (value) => value, async (url) => {
+      probed.push(url);
+      return "available";
+    });
+
+    assert.deepEqual(probed, []);
+    assert.deepEqual(result.healthById, {
+      "server-missing": "missing",
+      "server-invalid": "unavailable",
+    });
+    assert.deepEqual(result.hardAds.map((ad) => ad.enabled), [false, false]);
+  });
 });

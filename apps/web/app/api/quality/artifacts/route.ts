@@ -10,6 +10,7 @@ import {
   type ArtifactQaStatus,
 } from "@/lib/renderArtifactStore";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
   });
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, request.nextUrl.pathname);
   if (proxied) return proxied;
   const denied = requireWorkerProxyAuthForLocalFallback(request);
@@ -74,3 +75,5 @@ export async function POST(request: NextRequest) {
   const summary = await reconcileRenderArtifacts();
   return NextResponse.json({ ok: true, summary: { ...summary, artifacts: undefined } });
 }
+
+export const POST = auditedOperatorRoute(post);

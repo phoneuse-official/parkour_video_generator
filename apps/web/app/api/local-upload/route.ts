@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { cacheLocalSourceUpload, LocalUploadError } from "@/lib/localUpload";
-import { withOperatorAuditCompletion } from "@/lib/operatorAuditRemote";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { isLoopbackHostname } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -63,6 +63,4 @@ async function handlePost(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  return withOperatorAuditCompletion(req, () => handlePost(req));
-}
+export const POST = auditedOperatorRoute(handlePost);

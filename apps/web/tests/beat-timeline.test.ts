@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
 
 import {
   applyBeatTimelineToFrameProps,
@@ -8,11 +11,107 @@ import {
   compileBeatTimelineFromScript,
   DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT,
 } from "../lib/beatTimeline";
-import {
-  applyDapitalGalleryBrollToFrameProps,
-  dapitalNeedsReadableEvidencePanel,
-} from "../lib/dapitalBeatBroll";
 import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
+
+const DAPITAL_FIXTURE_MANIFESTS = [
+  "dapital-user-provided-authority-speedclips-v01.yaml",
+  "dapital-user-provided-memes-v01.yaml",
+  "dapital-user-provided-family-guy-memes-v01.yaml",
+  "dapital-secondary-meme-hook-candidates-v01.yaml",
+  "dapital-clean-hook-review-v04.yaml",
+  "dapital-stock-intake-v01.yaml",
+  "dapital-real-market-context-v01.yaml",
+  "clips.yaml",
+  "dapital-official-drive-assets-v01.yaml",
+] as const;
+
+const originalDapitalLibraryRoot = process.env.DAPITAL_BROLL_LIBRARY_ROOT;
+const originalGeneratedDir = process.env.GENERATED_DIR;
+let dapitalFixtureRoot: string | undefined;
+let dapitalBeatBrollModule: Promise<typeof import("../lib/dapitalBeatBroll")> | undefined;
+
+async function loadDapitalBeatBrollFixture(): Promise<typeof import("../lib/dapitalBeatBroll")> {
+  if (dapitalBeatBrollModule) {
+    return dapitalBeatBrollModule;
+  }
+
+  dapitalFixtureRoot = await mkdtemp(path.join(tmpdir(), "parkourforge-dapital-broll-"));
+  const manifestsDir = path.join(dapitalFixtureRoot, "manifests");
+  const clipsDir = path.join(dapitalFixtureRoot, "clips");
+  await Promise.all([
+    mkdir(manifestsDir, { recursive: true }),
+    mkdir(clipsDir, { recursive: true }),
+  ]);
+
+  const searchableScriptText = DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT
+    .replace(/[^a-z0-9]+/gi, " ")
+    .trim();
+  for (const [manifestIndex, manifestName] of DAPITAL_FIXTURE_MANIFESTS.entries()) {
+    const clips = [];
+    for (let clipIndex = 0; clipIndex < 4; clipIndex += 1) {
+      const clipId = `ci_fixture_${manifestIndex}_${clipIndex}`;
+      const localPath = `clips/${clipId}.mp4`;
+      await writeFile(path.join(dapitalFixtureRoot, localPath), Buffer.alloc(64, manifestIndex + clipIndex + 1));
+      clips.push([
+        `- clip_id: ${clipId}`,
+        `  local_path: ${localPath}`,
+        "  creator_handle: trydapital",
+        `  summary: ${searchableScriptText}`,
+        "  group: official_drive_product_workflow",
+        "  slot_types:",
+        "    - hook_graphic",
+        "    - proof_source",
+        "    - concept_visual",
+        "    - reaction_meme",
+        "    - product_bridge",
+        "    - cta_card",
+        "  semantic_tags:",
+        "    - dapital_official",
+        "    - market_context",
+        "    - trading_chart",
+        "    - product_workflow",
+        "    - app_ui",
+        "    - cta",
+        "  asset_intents:",
+        "    - product_ui",
+        "    - screen_recording",
+        "    - trading_dashboard",
+        "    - cta_visual",
+        "  meme_categories:",
+        "    - reaction",
+        "  hook_use_cases:",
+        "    - opening_reaction",
+        "  hook_eligible: true",
+        "  selection_priority: primary_hook",
+        "  width: 1920",
+        "  height: 1080",
+        "  duration_sec: 4",
+      ].join("\n"));
+    }
+    await writeFile(path.join(manifestsDir, manifestName), `${clips.join("\n")}\n`);
+  }
+
+  process.env.DAPITAL_BROLL_LIBRARY_ROOT = dapitalFixtureRoot;
+  process.env.GENERATED_DIR = path.join(dapitalFixtureRoot, "generated");
+  dapitalBeatBrollModule = import("../lib/dapitalBeatBroll");
+  return dapitalBeatBrollModule;
+}
+
+after(async () => {
+  if (originalDapitalLibraryRoot === undefined) {
+    delete process.env.DAPITAL_BROLL_LIBRARY_ROOT;
+  } else {
+    process.env.DAPITAL_BROLL_LIBRARY_ROOT = originalDapitalLibraryRoot;
+  }
+  if (originalGeneratedDir === undefined) {
+    delete process.env.GENERATED_DIR;
+  } else {
+    process.env.GENERATED_DIR = originalGeneratedDir;
+  }
+  if (dapitalFixtureRoot) {
+    await rm(dapitalFixtureRoot, { recursive: true, force: true });
+  }
+});
 
 function frameSegment(params: {
   lineNumber: number;
@@ -98,6 +197,7 @@ test("applies beat timeline to render props with keyword captions, evidence brol
 });
 
 test("replaces Dapital beat fallback visuals with approved gallery B-roll", async () => {
+  const { applyDapitalGalleryBrollToFrameProps } = await loadDapitalBeatBrollFixture();
   const timeline = compileBeatTimelineFromScript(DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT);
   const beatProps = applyBeatTimelineToFrameProps(propsFromTimeline(), timeline);
   const galleryProps = await applyDapitalGalleryBrollToFrameProps(beatProps);
@@ -128,6 +228,7 @@ test("replaces Dapital beat fallback visuals with approved gallery B-roll", asyn
 });
 
 test("can disable Dapital AI gap-fill while keeping approved library B-roll", async () => {
+  const { applyDapitalGalleryBrollToFrameProps } = await loadDapitalBeatBrollFixture();
   const previousMax = process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER;
   process.env.DAPITAL_AI_BROLL_MAX_PER_RENDER = "0";
   try {
@@ -148,7 +249,8 @@ test("can disable Dapital AI gap-fill while keeping approved library B-roll", as
   }
 });
 
-test("classifies exact Dapital market claims as readable evidence visuals", () => {
+test("classifies exact Dapital market claims as readable evidence visuals", async () => {
+  const { dapitalNeedsReadableEvidencePanel } = await loadDapitalBeatBrollFixture();
   assert.equal(
     dapitalNeedsReadableEvidencePanel("SOL is up 11%, DOGE is down 8%, and English Twitter still has no idea."),
     true,

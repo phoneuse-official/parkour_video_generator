@@ -46,6 +46,55 @@ describe("render artifact publish invariants", () => {
     assert.deepEqual(health.integrity, ["ok"]);
   });
 
+  it("keeps additive alias metadata readable and writable by a rollback v2 release", () => {
+    store.upsertRenderArtifact({
+      id: "production:rollback-v2-target",
+      variantId: "rollback-v2-target",
+      pipeline: "production",
+      role: "render",
+      groupId: "rollback-v2",
+      title: "Rollback v2 target",
+      filePath: path.join(root, "rollback-v2.mp4"),
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    const sqliteModule = (process as unknown as {
+      getBuiltinModule?: (id: string) => { DatabaseSync?: new (filename: string) => {
+        exec: (sql: string) => void;
+        prepare: (sql: string) => {
+          get: (...params: unknown[]) => Record<string, unknown> | undefined;
+          all: (...params: unknown[]) => Record<string, unknown>[];
+        };
+        close: () => void;
+      } };
+    }).getBuiltinModule?.("node:sqlite");
+    assert.ok(sqliteModule?.DatabaseSync);
+    const database = new sqliteModule.DatabaseSync(process.env.RENDER_ARTIFACT_DB_PATH!);
+    assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 2);
+    const columns = new Set(database.prepare(
+      "PRAGMA table_info(render_artifact_id_aliases)",
+    ).all().map((row) => String(row.name)));
+    assert.ok(columns.has("source_fingerprint"));
+    assert.ok(columns.has("group_id"));
+    assert.ok(columns.has("group_title"));
+    // Exact legacy v2 insert/read column lists must keep working after the
+    // new release has installed the nullable extension columns.
+    database.exec(`
+      INSERT INTO render_artifact_id_aliases (alias_id, artifact_id, created_at)
+      VALUES ('legacy-v2-alias', 'production:rollback-v2-target', '2026-01-01T00:00:00.000Z')
+    `);
+    assert.equal(
+      database.prepare(`
+        SELECT artifact_id FROM render_artifact_id_aliases WHERE alias_id='legacy-v2-alias'
+      `).get()?.artifact_id,
+      "production:rollback-v2-target",
+    );
+    database.close();
+    assert.equal(store.getRenderArtifact("legacy-v2-alias")?.id, "production:rollback-v2-target");
+    assert.equal(store.getRenderArtifactStoreHealth().schemaVersion, 2);
+  });
+
   it("only passes a completed, high-scoring, publish-ready report", () => {
     assert.equal(store.evaluatePublishGate(report()).readyToPost, true);
     assert.equal(store.evaluatePublishGate(report({ decision: "repair" })).readyToPost, false);

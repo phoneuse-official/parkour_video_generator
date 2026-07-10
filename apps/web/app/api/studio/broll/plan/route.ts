@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { planStudioVisualSlotsDirected, searchStudioBrollCandidates } from "@/lib/studioBroll";
 import type { StudioVisualSlot } from "@/lib/studioBrollTypes";
 import type { StudioCandidateMode } from "@/components/studio/types";
@@ -24,7 +25,7 @@ function primarySearchMode(slot: StudioVisualSlot): StudioCandidateMode {
   return "meme";
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -81,3 +82,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = auditedOperatorRoute(post);

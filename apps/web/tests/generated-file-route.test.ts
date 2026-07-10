@@ -12,7 +12,18 @@ test("generated file route supports byte ranges for seekable media", async () =>
   try {
     await mkdir(path.join(generatedDir, "audio"), { recursive: true });
     await writeFile(path.join(generatedDir, "audio", "sample.mp3"), Buffer.from("0123456789"));
+    await mkdir(path.join(generatedDir, "history", "remix-artifacts"), { recursive: true });
+    await writeFile(
+      path.join(generatedDir, "history", "remix-artifacts", "private.mp4"),
+      Buffer.from("private authority bytes"),
+    );
     const route = await import(`../app/generated/[...path]/route.ts?range=${Date.now()}`);
+
+    const privateHistory = await route.GET(
+      new Request("http://localhost/generated/history/remix-artifacts/private.mp4"),
+      { params: Promise.resolve({ path: ["history", "remix-artifacts", "private.mp4"] }) },
+    );
+    assert.equal(privateHistory.status, 404);
 
     const full = await route.GET(
       new Request("http://localhost/generated/audio/sample.mp3"),
@@ -60,4 +71,4 @@ test("generated file route supports byte ranges for seekable media", async () =>
     }
     await rm(generatedDir, { recursive: true, force: true });
   }
-});
+  });

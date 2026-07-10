@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createLibraryBundle } from "@/lib/libraryBundles";
 import { listLibraryGroupRenderIds, type LibraryPipeline } from "@/lib/libraryRenders";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { signedDownloadUrl } from "@/lib/signedDownload";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -19,7 +20,7 @@ function libraryPipeline(value: unknown): LibraryPipeline | null {
   return value === "remix" || value === "exclusive" || value === "production" ? value : null;
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, request.nextUrl.pathname);
   if (proxied) return proxied;
   const denied = requireWorkerProxyAuthForLocalFallback(request);
@@ -66,3 +67,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

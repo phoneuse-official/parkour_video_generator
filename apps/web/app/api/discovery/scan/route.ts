@@ -11,6 +11,7 @@ import { runDiscoveryScan } from "@/lib/discovery/scan";
 import { DiscoveryLockError, readLastSummary } from "@/lib/discovery/store";
 import type { DiscoveryPlatform } from "@/lib/discovery/types";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -64,7 +65,7 @@ async function readOptionalJson(req: Request): Promise<{
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -106,3 +107,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

@@ -52,7 +52,40 @@ Never test restoration by overwriting a live database. Copy one complete
 snapshot into an isolated directory, open each copy read-only, run
 `PRAGMA integrity_check`, and start the relevant service against the isolated
 path. A production restore requires stopping all writers before atomically
-replacing the selected database.
+replacing the selected database. `scripts/restore_sqlite_snapshot.py` is the
+fail-closed release helper: it re-verifies the complete manifest, stages all
+four files, preserves DB ownership/mode, moves WAL/SHM aside, restores every
+database, re-verifies the live targets, and restores the Remix marker state.
+If any replacement fails it attempts to put every original DB and WAL/SHM file
+back; callers must keep services stopped and retain the recovery lock on any
+non-zero exit.
+
+## Schema migration and health
+
+The release command runs schema migration only after all writers stop and the
+pre-activation snapshot is verified:
+
+```bash
+GENERATED_DIR=/data/parkourforge/generated \
+VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker \
+pnpm --filter @parkourforge/web db:schema:migrate
+```
+
+This initializes the production, publishing, and video-worker schemas, migrates
+`render-artifacts.sqlite` to the tracked schema version, and then requires all
+four databases to pass `integrity_check`, `foreign_key_check`, and required
+table/index/trigger/column checks. A database newer than the code's supported
+render-artifact version is rejected rather than downgraded.
+
+Smoke and reboot checks use the non-mutating command:
+
+```bash
+pnpm --filter @parkourforge/web db:schema:check
+```
+
+Do not replace the release-time migration with a first Library request; lazy
+migration happens outside the rollback boundary and can make an otherwise
+successful deployment fail later.
 
 ## Allowlisted cleanup
 

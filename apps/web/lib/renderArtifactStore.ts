@@ -64,7 +64,20 @@ type SqliteDatabase = {
   close: () => void;
 };
 
+// Keep PRAGMA user_version at 2 until every rollback-capable release can open
+// newer schemas. Alias metadata below is an additive nullable extension that
+// legacy v2 code safely ignores.
 export const RENDER_ARTIFACT_SCHEMA_VERSION = 2;
+
+export type RenderArtifactAlias = {
+  aliasId: string;
+  artifactId: string;
+  sourceFingerprint?: string;
+  groupId?: string;
+  groupTitle?: string;
+  createdAt: string;
+  updatedAt: string;
+};
 
 export type RenderArtifactStoreHealth = {
   ok: boolean;
@@ -273,6 +286,38 @@ function migrate(database: SqliteDatabase): void {
   }
 }
 
+const ROLLBACK_COMPATIBLE_ALIAS_COLUMNS: Array<[string, string]> = [
+  ["source_fingerprint", "TEXT"],
+  ["group_id", "TEXT"],
+  ["group_title", "TEXT"],
+  ["updated_at", "TEXT"],
+];
+
+function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const columns = new Set(database.prepare(
+      "PRAGMA table_info(render_artifact_id_aliases)",
+    ).all().map((row) => String(row.name)));
+    for (const [name, definition] of ROLLBACK_COMPATIBLE_ALIAS_COLUMNS) {
+      if (!columns.has(name)) {
+        database.exec(`ALTER TABLE render_artifact_id_aliases ADD COLUMN ${name} ${definition};`);
+      }
+    }
+    database.exec(`
+      UPDATE render_artifact_id_aliases SET updated_at = created_at WHERE updated_at IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_render_artifact_alias_source
+        ON render_artifact_id_aliases(source_fingerprint);
+      CREATE INDEX IF NOT EXISTS idx_render_artifact_alias_group
+        ON render_artifact_id_aliases(group_id, artifact_id);
+    `);
+    database.exec("COMMIT;");
+  } catch (error) {
+    try { database.exec("ROLLBACK;"); } catch { /* Preserve the extension error. */ }
+    throw error;
+  }
+}
+
 function db(): SqliteDatabase {
   if (singleton) return singleton;
   mkdirSync(path.dirname(RENDER_ARTIFACT_DB_PATH), { recursive: true });
@@ -282,6 +327,7 @@ function db(): SqliteDatabase {
     database.exec("PRAGMA busy_timeout = 5000;");
     database.exec("PRAGMA foreign_keys = ON;");
     migrate(database);
+    ensureRollbackCompatibleExtensions(database);
     singleton = database;
     return database;
   } catch (error) {
@@ -451,10 +497,7 @@ function directArtifact(id: string): RenderArtifact | null {
 }
 
 function aliasTarget(aliasId: string): string | null {
-  const row = db().prepare(
-    "SELECT artifact_id FROM render_artifact_id_aliases WHERE alias_id = ?",
-  ).get(aliasId);
-  return typeof row?.artifact_id === "string" ? row.artifact_id : null;
+  return getRenderArtifactAlias(aliasId)?.artifactId ?? null;
 }
 
 function registerArtifactAlias(aliasId: string, artifactId: string): void {
@@ -468,13 +511,104 @@ function registerArtifactAlias(aliasId: string, artifactId: string): void {
     throw new Error(`Artifact alias ${aliasId} already resolves to ${existingTarget}.`);
   }
   db().prepare(`
-    INSERT INTO render_artifact_id_aliases (alias_id, artifact_id, created_at)
-    VALUES (?, ?, ?)
+    INSERT INTO render_artifact_id_aliases (alias_id, artifact_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?)
     ON CONFLICT(alias_id) DO NOTHING
-  `).run(aliasId, artifactId, new Date().toISOString());
+  `).run(aliasId, artifactId, new Date().toISOString(), new Date().toISOString());
   const persistedTarget = aliasTarget(aliasId);
   if (persistedTarget !== artifactId) {
     throw new Error(`Artifact alias ${aliasId} concurrently resolved to ${persistedTarget ?? "nothing"}.`);
+  }
+}
+
+function rowToAlias(row: Record<string, unknown>): RenderArtifactAlias {
+  return {
+    aliasId: String(row.alias_id),
+    artifactId: String(row.artifact_id),
+    sourceFingerprint: typeof row.source_fingerprint === "string" ? row.source_fingerprint : undefined,
+    groupId: typeof row.group_id === "string" ? row.group_id : undefined,
+    groupTitle: typeof row.group_title === "string" ? row.group_title : undefined,
+    createdAt: String(row.created_at),
+    updatedAt: typeof row.updated_at === "string" ? row.updated_at : String(row.created_at),
+  };
+}
+
+export function getRenderArtifactAlias(aliasId: string): RenderArtifactAlias | null {
+  const row = db().prepare(
+    "SELECT * FROM render_artifact_id_aliases WHERE alias_id = ?",
+  ).get(aliasId);
+  return row ? rowToAlias(row) : null;
+}
+
+export function listRenderArtifactAliases(artifactId: string): RenderArtifactAlias[] {
+  return db().prepare(`
+    SELECT * FROM render_artifact_id_aliases
+    WHERE artifact_id = ?
+    ORDER BY alias_id ASC
+  `).all(artifactId).map(rowToAlias);
+}
+
+export function listRenderArtifactAliasesByGroup(groupId: string): RenderArtifactAlias[] {
+  if (!groupId.trim()) return [];
+  return db().prepare(`
+    SELECT * FROM render_artifact_id_aliases
+    WHERE group_id = ?
+    ORDER BY alias_id ASC
+  `).all(groupId).map(rowToAlias);
+}
+
+/** Explicitly moves a semantic ID to a new immutable version. General artifact
+ * writes keep aliases immutable and cannot call this accidentally. */
+export function repointRenderArtifactAlias(
+  aliasId: string,
+  artifactId: string,
+  options: { sourceFingerprint: string; groupId: string; groupTitle: string },
+): { previousArtifactId?: string; alias: RenderArtifactAlias } {
+  const { sourceFingerprint, groupId, groupTitle } = options;
+  if (!aliasId.trim() || !sourceFingerprint.trim()) throw new Error("Artifact alias and source fingerprint are required.");
+  if (!groupId.trim() || !groupTitle.trim()) throw new Error("Artifact alias group metadata is required.");
+  if (!directArtifact(artifactId)) throw new Error(`Artifact alias target does not exist: ${artifactId}`);
+  const direct = directArtifact(aliasId);
+  if (direct && direct.id !== artifactId) {
+    throw new Error(`Artifact ID ${aliasId} is canonical and cannot be repointed as an alias.`);
+  }
+  const previous = getRenderArtifactAlias(aliasId);
+  const now = new Date().toISOString();
+  db().prepare(`
+    INSERT INTO render_artifact_id_aliases (
+      alias_id, artifact_id, source_fingerprint, group_id, group_title, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(alias_id) DO UPDATE SET
+      artifact_id=excluded.artifact_id,
+      source_fingerprint=excluded.source_fingerprint,
+      group_id=excluded.group_id,
+      group_title=excluded.group_title,
+      updated_at=excluded.updated_at
+    WHERE render_artifact_id_aliases.artifact_id IS NOT excluded.artifact_id
+       OR render_artifact_id_aliases.source_fingerprint IS NOT excluded.source_fingerprint
+       OR render_artifact_id_aliases.group_id IS NOT excluded.group_id
+       OR render_artifact_id_aliases.group_title IS NOT excluded.group_title
+  `).run(aliasId, artifactId, sourceFingerprint, groupId, groupTitle, now, now);
+  const alias = getRenderArtifactAlias(aliasId);
+  if (
+    !alias || alias.artifactId !== artifactId || alias.sourceFingerprint !== sourceFingerprint ||
+    alias.groupId !== groupId || alias.groupTitle !== groupTitle
+  ) {
+    throw new Error(`Artifact alias ${aliasId} did not persist its new target.`);
+  }
+  return { previousArtifactId: previous?.artifactId, alias };
+}
+
+export function withRenderArtifactTransaction<T>(callback: () => T): T {
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const result = callback();
+    database.exec("COMMIT;");
+    return result;
+  } catch (error) {
+    try { database.exec("ROLLBACK;"); } catch { /* Preserve the original write error. */ }
+    throw error;
   }
 }
 
@@ -593,7 +727,9 @@ export function decodeRenderArtifactCursor(value?: string | null): RenderArtifac
 export function listRenderArtifacts(options: {
   pipeline?: ArtifactPipeline;
   groupId?: string;
+  aliasGroupId?: string;
   qaStatus?: ArtifactQaStatus;
+  excludeSuperseded?: boolean;
   readyToPost?: boolean;
   query?: string;
   before?: string;
@@ -604,7 +740,12 @@ export function listRenderArtifacts(options: {
   const values: unknown[] = [];
   if (options.pipeline) { clauses.push("pipeline = ?"); values.push(options.pipeline); }
   if (options.groupId) { clauses.push("group_id = ?"); values.push(options.groupId); }
+  if (options.aliasGroupId) {
+    clauses.push("id IN (SELECT artifact_id FROM render_artifact_id_aliases WHERE group_id = ?)");
+    values.push(options.aliasGroupId);
+  }
   if (options.qaStatus) { clauses.push("qa_status = ?"); values.push(options.qaStatus); }
+  if (options.excludeSuperseded) clauses.push("qa_status != 'superseded'");
   if (options.readyToPost !== undefined) { clauses.push("ready_to_post = ?"); values.push(options.readyToPost ? 1 : 0); }
   if (options.query?.trim()) {
     const query = `%${options.query.trim().toLowerCase()}%`;
@@ -724,14 +865,22 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     "render_artifact_id_aliases",
     "idx_render_artifacts_file_path_unique",
     "idx_render_artifacts_company_variant",
+    "idx_render_artifact_alias_source",
+    "idx_render_artifact_alias_group",
     "trg_render_artifacts_validate_insert",
     "trg_render_artifacts_validate_update",
   ];
   const presentSchemaObjects = new Set(database.prepare(`
     SELECT name FROM sqlite_master
-    WHERE name IN (?, ?, ?, ?, ?, ?)
+    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?)
   `).all(...expectedSchemaObjects).map((row) => String(row.name)));
   const missingSchemaObjects = expectedSchemaObjects.filter((name) => !presentSchemaObjects.has(name));
+  const aliasColumns = new Set(database.prepare(
+    "PRAGMA table_info(render_artifact_id_aliases)",
+  ).all().map((row) => String(row.name)));
+  for (const [column] of ROLLBACK_COMPATIBLE_ALIAS_COLUMNS) {
+    if (!aliasColumns.has(column)) missingSchemaObjects.push(`render_artifact_id_aliases.${column}`);
+  }
   const currentVersion = schemaVersion(database);
   return {
     ok: currentVersion === RENDER_ARTIFACT_SCHEMA_VERSION &&

@@ -5,7 +5,7 @@ import {
   transformSocialPost,
   validateSocialTransformRequest,
 } from "@/lib/socialTransform";
-import { withOperatorAuditCompletion } from "@/lib/operatorAuditRemote";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import type { ViralRewriteRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -69,6 +69,4 @@ async function handlePost(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  return withOperatorAuditCompletion(req, () => handlePost(req));
-}
+export const POST = auditedOperatorRoute(handlePost);

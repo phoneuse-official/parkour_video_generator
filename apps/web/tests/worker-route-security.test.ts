@@ -122,4 +122,53 @@ describe("worker Route Handler boundary", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("audits a worker write once without forwarding the audit id to the VPS tier", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "proxy-secret";
+    process.env.PRODUCTION_WORKER_BASE_URL = "https://worker.example";
+    const route = await import("../app/api/worker/[...path]/route");
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; headers: Headers; body: string }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({
+        url,
+        headers: new Headers(init?.headers),
+        body: init?.body ? await new Response(init.body).text() : "",
+      });
+      return url.endsWith("/api/internal/operator-audit")
+        ? Response.json({ ok: true })
+        : Response.json({ accepted: true }, { status: 202 });
+    }) as typeof fetch;
+    try {
+      const response = await route.POST(
+        new Request("https://app.example/api/worker/jobs", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-ParkourForge-Worker-Proxy-Token": "proxy-secret",
+            "X-ParkourForge-Operator-Email": "operator@example.com",
+            "X-ParkourForge-Audit-Id": "audit-worker-write",
+            "X-ParkourForge-Audit-Started-At": new Date(Date.now() - 10).toISOString(),
+          },
+          body: "{}",
+        }),
+        { params: Promise.resolve({ path: ["jobs"] }) },
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      assert.equal(response.status, 202);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0]?.url, "https://worker.example/api/worker/jobs");
+      assert.equal(calls[0]?.headers.get("X-ParkourForge-Audit-Id"), null);
+      assert.equal(calls[0]?.headers.get("X-ParkourForge-Audit-Started-At"), null);
+      assert.equal(calls[1]?.url, "https://worker.example/api/internal/operator-audit");
+      const audit = JSON.parse(calls[1]?.body ?? "{}") as { id?: string; status?: number };
+      assert.equal(audit.id, "audit-worker-write");
+      assert.equal(audit.status, 202);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

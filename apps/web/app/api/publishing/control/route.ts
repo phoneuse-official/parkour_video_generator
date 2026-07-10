@@ -18,6 +18,7 @@ import {
   type PublishingPlatform,
 } from "@/lib/publishingStore";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { signedDownloadUrl } from "@/lib/signedDownload";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
   });
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const denied = await guard(request);
   if (denied) return denied;
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
@@ -175,3 +176,5 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

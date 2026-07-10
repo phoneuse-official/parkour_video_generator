@@ -4,6 +4,7 @@ type HardAdLike = {
   id: string;
   enabled: boolean;
   videoUrl?: string;
+  health?: Exclude<HardAdMediaHealth, "disabled">;
 };
 
 export async function probeHardAdMedia(
@@ -40,6 +41,9 @@ export async function applyHardAdMediaHealth<T extends HardAdLike>(
   probe: typeof probeHardAdMedia = probeHardAdMedia,
 ): Promise<{ hardAds: T[]; healthById: Record<string, HardAdMediaHealth> }> {
   const checks = await Promise.all(hardAds.map(async (ad) => {
+    if (ad.health === "missing" || ad.health === "unavailable") {
+      return [ad.id, ad.health] as const;
+    }
     if (!ad.enabled) return [ad.id, "disabled"] as const;
     const health = await probe(resolveUrl(ad.videoUrl ?? ""));
     return [ad.id, health] as const;

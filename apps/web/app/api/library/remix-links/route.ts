@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { signedDownloadUrl } from "@/lib/signedDownload";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -19,7 +20,7 @@ function publicOrigin(): string | null {
   }
 }
 
-export async function POST(request: NextRequest) {
+async function post(request: NextRequest) {
   const proxied = await proxyToProductionWorker(request, request.nextUrl.pathname);
   if (proxied) return proxied;
   const denied = requireWorkerProxyAuthForLocalFallback(request);
@@ -51,3 +52,5 @@ export async function POST(request: NextRequest) {
     { headers: { "Cache-Control": "private, no-store" } },
   );
 }
+
+export const POST = auditedOperatorRoute(post);

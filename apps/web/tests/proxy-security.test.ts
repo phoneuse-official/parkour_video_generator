@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 
-import { proxy } from "../proxy";
+import { config, proxy } from "../proxy";
 
 const ORIGINAL = {
   NODE_ENV: process.env.NODE_ENV,
@@ -28,6 +29,27 @@ function setEnv(name: string, value: string) {
 }
 
 describe("Next proxy security boundary", () => {
+  it("matches API static assets so the Fix Editor receives session-derived auth", () => {
+    for (const pathname of [
+      "/api/worker/static/fix.js",
+      "/api/worker/static/fix.css",
+      "/api/worker/static/icon.png",
+    ]) {
+      assert.equal(unstable_doesMiddlewareMatch({ config, url: pathname }), true, pathname);
+    }
+    assert.equal(unstable_doesMiddlewareMatch({ config, url: "/public/app.js" }), false);
+  });
+
+  it("always matches generated history MP4 paths before the private route boundary", () => {
+    assert.equal(
+      unstable_doesMiddlewareMatch({
+        config,
+        url: "/generated/history/remix-artifacts/abc123.mp4",
+      }),
+      true,
+    );
+  });
+
   it("blocks cross-origin login and logout before the public-path bypass", async () => {
     for (const pathname of ["/api/auth/login", "/api/auth/logout"]) {
       const response = await proxy(new NextRequest(`https://parkourforge.example${pathname}`, {

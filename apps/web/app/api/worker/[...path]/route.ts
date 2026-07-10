@@ -1,4 +1,9 @@
 import {
+  OPERATOR_AUDIT_ID_HEADER,
+  OPERATOR_AUDIT_STARTED_HEADER,
+  auditedOperatorRoute,
+} from "@/lib/operatorAuditRemote";
+import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
   WORKER_PROXY_TOKEN_HEADER,
@@ -52,6 +57,11 @@ function copyRequestHeaders(headers: Headers): Headers {
   next.delete("x-forwarded-proto");
   next.delete("x-real-ip");
   next.delete(WORKER_PROXY_TOKEN_HEADER);
+  // This Vercel/VPS proxy handler is wrapped on both tiers. The ingress tier
+  // records the final status; stripping its id prevents a duplicate append on
+  // the receiving tier while preserving direct-VPS browser auditing.
+  next.delete(OPERATOR_AUDIT_ID_HEADER);
+  next.delete(OPERATOR_AUDIT_STARTED_HEADER);
   next.set(WORKER_PROXY_HEADER, WORKER_PROXY_HEADER_VALUE);
 
   const token = process.env.WORKER_PROXY_TOKEN?.trim();
@@ -162,18 +172,7 @@ export function HEAD(req: Request, context: WorkerRouteContext) {
   return proxyWorkerRequest(req, context);
 }
 
-export function POST(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function PUT(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function PATCH(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
-
-export function DELETE(req: Request, context: WorkerRouteContext) {
-  return proxyWorkerRequest(req, context);
-}
+export const POST = auditedOperatorRoute(proxyWorkerRequest);
+export const PUT = auditedOperatorRoute(proxyWorkerRequest);
+export const PATCH = auditedOperatorRoute(proxyWorkerRequest);
+export const DELETE = auditedOperatorRoute(proxyWorkerRequest);

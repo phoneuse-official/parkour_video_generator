@@ -75,6 +75,7 @@ esac
 expect_code "direct POST /api/jobs" 404 "$(request_code POST "$ORIGIN/api/jobs" -H 'Content-Type: application/json' --data '{}')"
 expect_code "direct /fix" 404 "$(request_code GET "$ORIGIN/fix?job=security-probe")"
 expect_code "unsigned /generated/renders" 404 "$(request_code GET "$ORIGIN/generated/renders/security-probe.mp4" -H 'Range: bytes=0-0')"
+expect_code "private /generated/history" 404 "$(request_code GET "$ORIGIN/generated/history/remix-artifacts/security-probe.mp4" -H 'Range: bytes=0-0')"
 
 library_code=$(request_code GET "$ORIGIN/api/library/file/artifact/security-probe?expires=0&sig=invalid")
 if grep -qi '^X-ParkourForge-Route: web' "$TMP_HEADERS" && [ "$library_code" != "404" ]; then

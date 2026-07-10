@@ -19,6 +19,9 @@ type HardAd = {
   originalName?: string;
   videoUrl?: string;
   enabled: boolean;
+  configuredEnabled?: boolean;
+  health?: "available" | "missing" | "unavailable";
+  healthReason?: string;
   durationSec?: number;
   width?: number;
   height?: number;

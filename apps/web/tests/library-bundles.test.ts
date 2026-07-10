@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -12,6 +12,17 @@ process.env.GENERATED_DIR = root;
 process.env.RENDER_ARTIFACT_DB_PATH = path.join(root, "history", "render-artifacts.sqlite");
 process.env.ARTIFACT_DOWNLOAD_SECRET = "library-bundle-test-secret-at-least-24-characters";
 process.env.WORKER_PROXY_TOKEN = workerToken;
+process.env.REMIX_IMPORT_ALLOWED_ROOTS = root;
+process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED = "1";
+
+function fakeMp4(label: string): Buffer {
+  const brand = Buffer.from("isom0000isomiso2", "ascii");
+  const ftyp = Buffer.alloc(8 + brand.length);
+  ftyp.writeUInt32BE(ftyp.length, 0);
+  ftyp.write("ftyp", 4, "ascii");
+  brand.copy(ftyp, 8);
+  return Buffer.concat([ftyp, Buffer.from(label)]);
+}
 
 let store: typeof import("../lib/renderArtifactStore");
 let bundles: typeof import("../lib/libraryBundles");
@@ -75,6 +86,19 @@ describe("Library bundle manifests", () => {
     );
   });
 
+  it("rejects a partial bundle instead of silently omitting a missing file", async () => {
+    await addArtifact("production:partial-good", "group:partial", "Partial good");
+    await addArtifact("production:partial-missing", "group:partial", "Partial missing");
+    await rm(store.getRenderArtifact("production:partial-missing")!.filePath);
+    await assert.rejects(
+      bundles.createLibraryBundle(
+        ["production:partial-good", "production:partial-missing"],
+        "must-be-complete",
+      ),
+      /Bundle is incomplete.*production:partial-missing/,
+    );
+  });
+
   it("removes expired and invalid manifests without touching active manifests", async () => {
     const bundleDir = path.join(root, "history", "library-bundles");
     await mkdir(bundleDir, { recursive: true });
@@ -113,29 +137,69 @@ describe("Library bundle manifests", () => {
     assert.equal(body.bundle?.count, 120);
   });
 
-  it("keeps unindexed Remix rows out of publish-ready and strict QA filters", async () => {
+  it("imports Remix into authority and survives worker-history removal for groups, bundles, and Range", async () => {
     const remixPath = path.join(root, "remix.mp4");
-    await writeFile(remixPath, Buffer.from("remix"));
+    const remixBytes = fakeMp4("remix");
+    await writeFile(remixPath, remixBytes);
     const originalFetch = globalThis.fetch;
+    let workerJobs: Array<Record<string, unknown>> = [{
+      id: "remix-one",
+      title: "Remix one",
+      status: "COMPLETED",
+      finalPath: remixPath,
+      updatedAt: "2030-01-01T00:00:00.000Z",
+    }];
     globalThis.fetch = (async (input: string | URL | Request) => {
       if (String(input).endsWith("/api/bootstrap")) {
-        return Response.json({ jobs: [{
-          id: "remix-one",
-          title: "Remix one",
-          status: "COMPLETED",
-          finalPath: remixPath,
-          updatedAt: "2030-01-01T00:00:00.000Z",
-        }] });
+        return Response.json({ jobs: workerJobs });
       }
       throw new Error(`Unexpected fetch: ${String(input)}`);
     }) as typeof fetch;
     try {
+      const readyBeforeRemixImport = store.getRenderArtifactStats().readyToPost;
       const page = await library.buildLibraryPage({ limit: 100 });
-      const remix = page.renders.find((render) => render.id === "remix:remix-one");
-      assert.equal(remix?.gate, null);
+      const remix = page.renders.find((render) => render.jobId === "remix-one");
+      assert.ok(remix);
+      assert.equal(remix?.gate, "unscored");
       assert.equal(remix?.readyToPost, false);
-      assert.equal(page.summary.readyToPost, 122);
+      assert.equal(page.summary.readyToPost, readyBeforeRemixImport);
       assert.equal(page.summary.unscored, 1);
+      assert.equal(page.summary.byPipeline.remix, 1);
+      const authority = store.getRenderArtifact("remix:remix-one");
+      assert.equal(authority?.pipeline, "remix");
+      assert.equal(authority?.qaStatus, "unscored");
+      assert.equal(authority?.readyToPost, false);
+      assert.equal(authority?.metadata.workerJobId, "remix-one");
+      assert.notEqual(authority?.filePath, remixPath);
+      assert.deepEqual(await readFile(authority!.filePath), remixBytes);
+      const authorityUpdatedAt = authority?.updatedAt;
+      const authorityId = authority!.id;
+
+      // Deleting the worker bootstrap row and its source MP4 must not remove or
+      // degrade the content-addressed authority snapshot.
+      workerJobs = [];
+      await rm(remixPath);
+      const afterHistoryRemoval = await library.buildLibraryPage({ pipeline: "remix", limit: 100 });
+      assert.deepEqual(afterHistoryRemoval.renders.map((render) => render.id), [authorityId]);
+      assert.equal(store.getRenderArtifact("remix:remix-one")?.updatedAt, authorityUpdatedAt);
+      assert.deepEqual(
+        await library.listLibraryGroupRenderIds("remix", "remix:remix-one"),
+        [authorityId],
+      );
+
+      const bundle = await bundles.createLibraryBundle(["remix:remix-one"], "remix-authority");
+      assert.equal(bundle.files.length, 1);
+      assert.equal(bundle.files[0]?.path, authority?.filePath);
+      assert.equal(bundle.files[0]?.qaStatus, "unscored");
+
+      const signedUrl = new URL(remix!.href, "http://localhost");
+      const remixRoute = await import("../app/api/library/file/remix/[jobId]/route");
+      const rangeResponse = await remixRoute.GET(new NextRequest(signedUrl, {
+        headers: { Range: "bytes=4-7" },
+      }), { params: Promise.resolve({ jobId: "remix-one" }) });
+      assert.equal(rangeResponse.status, 206);
+      assert.equal(rangeResponse.headers.get("content-range"), `bytes 4-7/${remixBytes.length}`);
+      assert.equal(Buffer.from(await rangeResponse.arrayBuffer()).toString(), "ftyp");
 
       const passPage = await library.buildLibraryPage({ pipeline: "all", gate: "pass", limit: 100 });
       assert.ok(passPage.renders.length > 0);
@@ -144,5 +208,53 @@ describe("Library bundle manifests", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("filters superseded rows in SQL so more than 500 cannot hide an active artifact", async () => {
+    const groupId = "group:superseded-window";
+    for (let index = 0; index < 501; index += 1) {
+      store.upsertRenderArtifact({
+        id: `production:superseded-window-${index}`,
+        variantId: `superseded-window-${index}`,
+        pipeline: "production",
+        role: "render",
+        groupId,
+        title: `Superseded ${index}`,
+        filePath: path.join(root, "renders", `superseded-window-${index}.mp4`),
+        qaStatus: "superseded",
+        readyToPost: false,
+        repairRound: 0,
+      });
+    }
+    store.upsertRenderArtifact({
+      id: "production:after-superseded-window",
+      variantId: "after-superseded-window",
+      pipeline: "production",
+      role: "render",
+      groupId,
+      title: "Active after superseded window",
+      filePath: path.join(root, "renders", "after-superseded-window.mp4"),
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    const sqliteModule = (process as unknown as {
+      getBuiltinModule?: (id: string) => { DatabaseSync?: new (filename: string) => {
+        exec: (sql: string) => void;
+        close: () => void;
+      } };
+    }).getBuiltinModule?.("node:sqlite");
+    assert.ok(sqliteModule?.DatabaseSync);
+    const database = new sqliteModule.DatabaseSync(process.env.RENDER_ARTIFACT_DB_PATH!);
+    database.exec(`
+      UPDATE render_artifacts
+      SET updated_at='2000-01-01T00:00:00.000Z'
+      WHERE id='production:after-superseded-window'
+    `);
+    database.close();
+
+    const page = await library.buildLibraryPage({ pipeline: "production", groupId, limit: 36 });
+    assert.deepEqual(page.renders.map((render) => render.id), ["production:after-superseded-window"]);
+    assert.equal(page.nextCursor, null);
   });
 });

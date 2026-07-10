@@ -951,18 +951,34 @@ describe("Studio B-roll workflow APIs", () => {
     );
   });
 
-  it("uses the SSD speed-meme-selected folder as the hook meme source", async () => {
-    const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
-    const candidates = await searchStudioBrollCandidates({
-      mode: "hook_graphic",
-      query: "A company just spent 500 million dollars on AI in one month",
-      fastPrefill: true,
-    });
+  it("uses the configured speed-meme-selected folder as the hook meme source", async () => {
+    const originalDir = process.env.SPEED_MEME_SELECTED_DIR;
+    process.env.SPEED_MEME_SELECTED_DIR = path.join(
+      process.cwd(),
+      "public",
+      "assets",
+      "reactions",
+      "speed-meme-selected",
+    );
+    try {
+      const { searchStudioBrollCandidates } = await import("../lib/studioBroll");
+      const candidates = await searchStudioBrollCandidates({
+        mode: "hook_graphic",
+        query: "A company just spent 500 million dollars on AI in one month",
+        fastPrefill: true,
+      });
 
-    assert.ok(candidates.some((candidate) =>
-      candidate.url.startsWith("/assets/reactions/speed-meme-selected/") &&
-      /selected hook meme|hook meme pool/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`),
-    ));
+      assert.ok(candidates.some((candidate) =>
+        candidate.url.startsWith("/assets/reactions/speed-meme-selected/") &&
+        /selected hook meme|hook meme pool/i.test(`${candidate.title} ${candidate.evidenceText ?? ""}`),
+      ));
+    } finally {
+      if (originalDir === undefined) {
+        delete process.env.SPEED_MEME_SELECTED_DIR;
+      } else {
+        process.env.SPEED_MEME_SELECTED_DIR = originalDir;
+      }
+    }
   });
 
   it("keeps hook meme prefill empty for the 80 percent generated-hook bucket", async () => {

@@ -25,18 +25,49 @@ describe("nginx production boundary", () => {
     const jobs = template.indexOf("location ^~ /api/jobs");
     const fix = template.indexOf("location = /fix");
     const renders = template.indexOf("location ^~ /generated/renders/");
+    const history = template.indexOf("location ^~ /generated/history/");
     const api = template.indexOf("location /api/");
     assert.ok(jobs >= 0 && jobs < api);
     assert.ok(fix >= 0 && fix < api);
     assert.ok(renders >= 0 && renders < api);
+    assert.ok(history >= 0 && history < api);
     assert.match(template, /location \^~ \/api\/jobs[\s\S]*?return 404;/);
     assert.match(template, /location \^~ \/generated\/renders\/[\s\S]*?return 404;/);
+    assert.match(template, /location \^~ \/generated\/history\/[\s\S]*?return 404;/);
   });
 
   it("keeps health and signed Library routes on the Next.js origin", () => {
     assert.match(template, /location = \/healthz/);
     assert.match(template, /location \/api\/[\s\S]*?proxy_pass http:\/\/127\.0\.0\.1:3000;/);
     assert.doesNotMatch(template, /location[^\n]*\/api\/library\/file[^\n]*return (?:403|404)/);
+  });
+
+  it("enforces the persistent deployment gate before every public app proxy", () => {
+    for (const location of ["location = /api/auth/login", "location /api/", "location /"]) {
+      const start = template.indexOf(location);
+      assert.ok(start >= 0, location);
+      const nextProxy = template.indexOf("proxy_pass http://127.0.0.1:3000;", start);
+      assert.ok(nextProxy > start, `${location} proxy`);
+      const block = template.slice(start, nextProxy);
+      for (const marker of [
+        "write-gate",
+        "transaction-active",
+        "recovery-required",
+        "activation-committed",
+      ]) {
+        assert.match(block, new RegExp(`if \\(-f /opt/parkourforge-deploy-lock/${marker}\\)`));
+      }
+      assert.match(block, /parkourforge_deploy_probe_local = 1/);
+      assert.match(block, /return 503;/);
+    }
+    const health = template.slice(
+      template.indexOf("location = /healthz"),
+      template.indexOf("location ^~ /api/jobs"),
+    );
+    assert.doesNotMatch(health, /parkourforge-deploy-lock/);
+    assert.match(template, /geo \$parkourforge_deploy_probe_local/);
+    assert.match(template, /127\.0\.0\.1 1;/);
+    assert.match(template, /::1\s+1;/);
   });
 
   it("sets defense-in-depth browser headers at the VPS edge", () => {

@@ -1,0 +1,583 @@
+import "server-only";
+
+import { constants, createReadStream } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { copyFile, lstat, mkdir, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import {
+  assertDeploymentWritesAllowed,
+  deploymentWriteGateMarker,
+} from "@/lib/deploymentWriteGate";
+import { GENERATED_HISTORY_DIR } from "@/lib/generatedPaths";
+import {
+  getRenderArtifact,
+  getRenderArtifactAlias,
+  getRenderArtifactByFilePath,
+  insertRenderArtifactIfMissing,
+  listRenderArtifactAliases,
+  markArtifactSuperseded,
+  repointRenderArtifactAlias,
+  type RenderArtifact,
+  upsertRenderArtifact,
+  withRenderArtifactTransaction,
+} from "@/lib/renderArtifactStore";
+import {
+  WORKER_PROXY_HEADER,
+  WORKER_PROXY_HEADER_VALUE,
+  WORKER_PROXY_TOKEN_HEADER,
+} from "@/lib/workerProxyAccess";
+
+export type RemixWorkerJob = {
+  id?: string;
+  title?: string;
+  status?: string;
+  parentJobId?: string;
+  parent_job_id?: string;
+  variantIndex?: number;
+  variant_index?: number;
+  sourceVideoId?: string;
+  source_video_id?: string;
+  sourceLabel?: string;
+  source_label?: string;
+  sourceRef?: string;
+  source_ref?: string;
+  finalPath?: string;
+  final_path?: string;
+  updatedAt?: string;
+  updated_at?: string;
+  createdAt?: string;
+  created_at?: string;
+};
+
+export type RemixArtifactSyncSummary = {
+  scanned: number;
+  eligible: number;
+  indexed: number;
+  unchanged: number;
+  skipped: number;
+  errors: string[];
+  artifacts: RenderArtifact[];
+};
+
+type InspectedSource = {
+  path: string;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  fingerprint: string;
+};
+
+type AuthoritySnapshot = InspectedSource & {
+  authorityPath: string;
+  contentSha256: string;
+};
+
+const VIDEO_WORKER_BASE = (
+  process.env.VIDEO_WORKER_BASE ||
+  process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE ||
+  "http://127.0.0.1:8789"
+).replace(/\/+$/, "");
+const REMIX_ARTIFACT_DIR = process.env.REMIX_ARTIFACT_DIR?.trim() ||
+  path.join(GENERATED_HISTORY_DIR, "remix-artifacts");
+const REMIX_AUTO_SYNC_MARKER = path.join(GENERATED_HISTORY_DIR, "remix-artifacts-sync.enabled");
+
+function emptySyncSummary(): RemixArtifactSyncSummary {
+  return {
+    scanned: 0,
+    eligible: 0,
+    indexed: 0,
+    unchanged: 0,
+    skipped: 0,
+    errors: [],
+    artifacts: [],
+  };
+}
+
+async function remixAutoSyncEnabled(): Promise<boolean> {
+  const configured = process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED?.trim().toLowerCase();
+  if (configured) return ["1", "true", "yes", "on"].includes(configured);
+  const marker = await lstat(REMIX_AUTO_SYNC_MARKER).catch(() => null);
+  return Boolean(marker?.isFile() && !marker.isSymbolicLink());
+}
+
+export async function enableRemixArtifactAutoSync(): Promise<void> {
+  assertDeploymentWritesAllowed();
+  await mkdir(GENERATED_HISTORY_DIR, { recursive: true, mode: 0o700 });
+  const temporaryPath = `${REMIX_AUTO_SYNC_MARKER}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await writeFile(temporaryPath, JSON.stringify({ enabledAt: new Date().toISOString() }) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    await rename(temporaryPath, REMIX_AUTO_SYNC_MARKER);
+  } finally {
+    await unlink(temporaryPath).catch(() => undefined);
+  }
+}
+
+function workerHeaders(): HeadersInit {
+  const result: Record<string, string> = { [WORKER_PROXY_HEADER]: WORKER_PROXY_HEADER_VALUE };
+  const token = process.env.WORKER_PROXY_TOKEN?.trim();
+  if (token) result[WORKER_PROXY_TOKEN_HEADER] = token;
+  return result;
+}
+
+function stringValue(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function parentJobId(job: RemixWorkerJob): string | undefined {
+  return stringValue(job.parentJobId, job.parent_job_id);
+}
+
+function variantIndex(job: RemixWorkerJob): number | undefined {
+  const value = job.variantIndex ?? job.variant_index;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function rootJob(job: RemixWorkerJob, byId: Map<string, RemixWorkerJob>): RemixWorkerJob {
+  let current = job;
+  const seen = new Set<string>();
+  while (parentJobId(current)) {
+    const parentId = parentJobId(current)!;
+    if (seen.has(parentId)) break;
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    current = parent;
+  }
+  return current;
+}
+
+function lineageDepth(job: RemixWorkerJob, byId: Map<string, RemixWorkerJob>): number {
+  let current = job;
+  let depth = 0;
+  const seen = new Set<string>();
+  while (parentJobId(current)) {
+    const parentId = parentJobId(current)!;
+    if (seen.has(parentId)) break;
+    seen.add(parentId);
+    depth += 1;
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    current = parent;
+  }
+  return depth;
+}
+
+function groupTitle(root: RemixWorkerJob, rootId: string): string {
+  const source = stringValue(
+    root.title,
+    root.sourceLabel,
+    root.source_label,
+    root.sourceRef,
+    root.source_ref,
+    rootId,
+  )!;
+  return source.replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim() || rootId;
+}
+
+export function remixArtifactId(jobId: string): string {
+  return `remix:${jobId}`;
+}
+
+function remixVersionId(contentSha256: string): string {
+  return `remix-version:${contentSha256}`;
+}
+
+function pathInside(candidate: string, root: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
+}
+
+function configuredAllowedRoots(): string[] {
+  const explicit = process.env.REMIX_IMPORT_ALLOWED_ROOTS?.trim();
+  if (explicit) return explicit.split(path.delimiter).map((item) => item.trim()).filter(Boolean);
+  return [
+    process.env.VIDEO_WORKER_RUNTIME_DIR,
+    path.resolve(process.cwd(), "services/video-worker/.runtime"),
+    path.resolve(process.cwd(), "../../services/video-worker/.runtime"),
+  ].filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+async function assertAllowedSource(sourcePath: string): Promise<void> {
+  const roots = configuredAllowedRoots();
+  for (const root of roots) {
+    const resolvedRoot = await realpath(root).catch(() => path.resolve(root));
+    if (pathInside(sourcePath, resolvedRoot)) return;
+  }
+  throw new Error(`Remix output is outside REMIX_IMPORT_ALLOWED_ROOTS: ${sourcePath}`);
+}
+
+async function assertMp4Signature(sourcePath: string): Promise<void> {
+  if (path.extname(sourcePath).toLowerCase() !== ".mp4") {
+    throw new Error(`Remix output must use the .mp4 extension: ${sourcePath}`);
+  }
+  const handle = await open(sourcePath, "r");
+  try {
+    const buffer = Buffer.alloc(4096);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    let offset = 0;
+    let found = false;
+    while (offset + 8 <= bytesRead) {
+      const size = buffer.readUInt32BE(offset);
+      const type = buffer.toString("ascii", offset + 4, offset + 8);
+      if (type === "ftyp") {
+        found = true;
+        break;
+      }
+      if (size < 8 || offset + size > bytesRead) break;
+      offset += size;
+    }
+    if (!found) throw new Error(`Remix output does not contain a valid MP4 ftyp box: ${sourcePath}`);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function inspectSource(workerPath: string): Promise<InspectedSource> {
+  const sourcePath = await realpath(workerPath);
+  await assertAllowedSource(sourcePath);
+  const info = await lstat(sourcePath);
+  if (info.isSymbolicLink() || !info.isFile() || info.size <= 0) {
+    throw new Error(`Remix output is not a non-empty regular file: ${sourcePath}`);
+  }
+  await assertMp4Signature(sourcePath);
+  const fingerprint = createHash("sha256").update([
+    sourcePath,
+    String(info.dev),
+    String(info.ino),
+    String(info.size),
+    String(info.mtimeMs),
+    String(info.ctimeMs),
+  ].join("\0")).digest("hex");
+  return {
+    path: sourcePath,
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    fingerprint,
+  };
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const digest = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) digest.update(chunk);
+  return digest.digest("hex");
+}
+
+async function ensureAuthorityDirectory(): Promise<void> {
+  await mkdir(REMIX_ARTIFACT_DIR, { recursive: true, mode: 0o700 });
+  const info = await lstat(REMIX_ARTIFACT_DIR);
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error(`Remix authority directory must be a real directory: ${REMIX_ARTIFACT_DIR}`);
+  }
+}
+
+async function validateAuthorityFile(
+  targetPath: string,
+  expectedSize: number,
+  expectedSha256?: string,
+): Promise<void> {
+  const info = await lstat(targetPath);
+  if (info.isSymbolicLink() || !info.isFile() || info.size !== expectedSize || info.size <= 0) {
+    throw new Error(`Authority snapshot is missing, symlinked, or has the wrong size: ${targetPath}`);
+  }
+  if (expectedSha256 && await sha256File(targetPath) !== expectedSha256) {
+    throw new Error(`Authority snapshot content hash does not match its filename: ${targetPath}`);
+  }
+}
+
+async function snapshotSource(source: InspectedSource): Promise<AuthoritySnapshot> {
+  await ensureAuthorityDirectory();
+  const contentSha256 = await sha256File(source.path);
+  const authorityPath = path.join(REMIX_ARTIFACT_DIR, `${contentSha256}.mp4`);
+  const existing = await lstat(authorityPath).catch(() => null);
+  if (existing) {
+    await validateAuthorityFile(authorityPath, source.size, contentSha256);
+    return { ...source, authorityPath, contentSha256 };
+  }
+
+  const temporaryPath = `${authorityPath}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    const cloneFlag = typeof constants.COPYFILE_FICLONE === "number" ? constants.COPYFILE_FICLONE : 0;
+    await copyFile(source.path, temporaryPath, constants.COPYFILE_EXCL | cloneFlag);
+    await validateAuthorityFile(temporaryPath, source.size, contentSha256);
+    const afterCopy = await inspectSource(source.path);
+    if (afterCopy.fingerprint !== source.fingerprint) {
+      throw new Error(`Remix output changed while the authority snapshot was being created: ${source.path}`);
+    }
+    // The name is content-addressed. Concurrent writers can safely replace it
+    // only with the same verified bytes, and rename keeps publication atomic.
+    await rename(temporaryPath, authorityPath);
+  } finally {
+    await unlink(temporaryPath).catch(() => undefined);
+  }
+  await validateAuthorityFile(authorityPath, source.size, contentSha256);
+  return { ...source, authorityPath, contentSha256 };
+}
+
+async function validateExistingArtifact(artifact: RenderArtifact): Promise<void> {
+  if (!pathInside(path.resolve(artifact.filePath), path.resolve(REMIX_ARTIFACT_DIR))) {
+    throw new Error(`Remix artifact escaped the authority directory: ${artifact.filePath}`);
+  }
+  // The semantic alias fingerprint already proves the Worker source is
+  // unchanged. Keep refreshes cheap while still rejecting missing, symlinked,
+  // or non-regular authority targets.
+  await validateAuthorityFile(artifact.filePath, artifact.sizeBytes);
+}
+
+function activeRemixAliases(artifactId: string): string[] {
+  return listRenderArtifactAliases(artifactId)
+    .map((item) => item.aliasId)
+    .filter((aliasId) => aliasId.startsWith("remix:"));
+}
+
+/**
+ * Imports completed Remix outputs into immutable content-addressed snapshots.
+ * The stable remix:<jobId> semantic alias moves transactionally between
+ * versions; a changed byte stream always creates/reactivates an unscored row.
+ */
+export async function syncRemixArtifactsFromJobs(
+  jobs: RemixWorkerJob[],
+): Promise<RemixArtifactSyncSummary> {
+  const gateMarker = deploymentWriteGateMarker();
+  if (gateMarker) {
+    return {
+      ...emptySyncSummary(),
+      scanned: jobs.length,
+      skipped: jobs.length,
+      errors: [`deployment write gate active: ${gateMarker}`],
+    };
+  }
+  const byId = new Map(jobs.flatMap((job) => {
+    const id = stringValue(job.id);
+    return id ? [[id, job] as const] : [];
+  }));
+  const snapshots = new Map<string, AuthoritySnapshot>();
+  // Worker bootstrap is newest-first, which commonly puts variants before
+  // their parent. Persist roots first so initial lineage never becomes a
+  // permanently missing parent on the unchanged-fingerprint fast path.
+  const orderedJobs = jobs
+    .map((job, index) => ({ job, index, depth: lineageDepth(job, byId) }))
+    .sort((left, right) =>
+      left.depth - right.depth ||
+      (stringValue(left.job.id) ?? "").localeCompare(stringValue(right.job.id) ?? "") ||
+      left.index - right.index)
+    .map((item) => item.job);
+  const summary: RemixArtifactSyncSummary = {
+    scanned: jobs.length,
+    eligible: 0,
+    indexed: 0,
+    unchanged: 0,
+    skipped: 0,
+    errors: [],
+    artifacts: [],
+  };
+
+  const stagedWrites: Array<{
+    job: RemixWorkerJob;
+    jobId: string;
+    semanticId: string;
+    snapshot: AuthoritySnapshot;
+    parentId?: string;
+    rootId: string;
+    aliasGroupId: string;
+    aliasGroupTitle: string;
+    index?: number;
+    title: string;
+  }> = [];
+
+  // Phase 1 is read-only with respect to SQLite. Snapshot files are
+  // content-addressed and may remain as harmless orphans if any candidate
+  // fails, but a failed preflight can never leave a partial registry import.
+  for (const job of orderedJobs) {
+    const jobId = stringValue(job.id);
+    const finalPath = stringValue(job.finalPath, job.final_path);
+    if (!jobId || job.status !== "COMPLETED" || !finalPath) {
+      summary.skipped += 1;
+      continue;
+    }
+    summary.eligible += 1;
+    try {
+      const semanticId = remixArtifactId(jobId);
+      const source = await inspectSource(finalPath);
+      const currentAlias = getRenderArtifactAlias(semanticId);
+      const root = rootJob(job, byId);
+      const parentId = parentJobId(job);
+      const resolvedRootId = stringValue(root.id);
+      const rootId = resolvedRootId === jobId && parentId ? parentId : resolvedRootId || parentId || jobId;
+      const aliasGroupId = `remix:${rootId}`;
+      const aliasGroupTitle = groupTitle(root, rootId);
+      if (
+        currentAlias?.sourceFingerprint === source.fingerprint &&
+        currentAlias.groupId === aliasGroupId &&
+        currentAlias.groupTitle === aliasGroupTitle
+      ) {
+        const current = getRenderArtifact(semanticId);
+        if (!current || current.pipeline !== "remix") throw new Error(`Remix alias ${semanticId} has no valid target.`);
+        await validateExistingArtifact(current);
+        summary.artifacts.push(current);
+        summary.unchanged += 1;
+        continue;
+      }
+
+      let snapshot = snapshots.get(source.fingerprint);
+      if (!snapshot) {
+        snapshot = await snapshotSource(source);
+        snapshots.set(source.fingerprint, snapshot);
+      }
+      const existingAtPath = getRenderArtifactByFilePath(snapshot.authorityPath);
+      if (existingAtPath && existingAtPath.pipeline !== "remix") {
+        throw new Error(`Authority snapshot is owned by ${existingAtPath.pipeline} artifact ${existingAtPath.id}.`);
+      }
+      const index = variantIndex(job);
+      const title = stringValue(job.title, jobId)!;
+      stagedWrites.push({
+        job,
+        jobId,
+        semanticId,
+        snapshot,
+        parentId,
+        rootId,
+        aliasGroupId,
+        aliasGroupTitle,
+        index,
+        title,
+      });
+    } catch (error) {
+      summary.errors.push(`${jobId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  if (summary.errors.length > 0 || stagedWrites.length === 0) return summary;
+
+  try {
+    const writes = withRenderArtifactTransaction(() => stagedWrites.map((staged) => {
+      const {
+        job,
+        jobId,
+        semanticId,
+        snapshot,
+        parentId,
+        rootId,
+        aliasGroupId,
+        aliasGroupTitle,
+        index,
+        title,
+      } = staged;
+      const previous = getRenderArtifact(semanticId);
+      const parentCurrent = parentId ? getRenderArtifact(remixArtifactId(parentId)) : null;
+      const inserted = insertRenderArtifactIfMissing({
+        id: remixVersionId(snapshot.contentSha256),
+        variantId: jobId,
+        pipeline: "remix",
+        role: previous ? "repair" : parentId || index ? "variant" : "master",
+        sourceId: stringValue(job.sourceVideoId, job.source_video_id, rootId),
+        parentArtifactId: previous?.id ?? parentCurrent?.id,
+        batchId: rootId,
+        groupId: `remix:${rootId}`,
+        title,
+        filePath: snapshot.authorityPath,
+        sizeBytes: snapshot.size,
+        qaStatus: "unscored",
+        readyToPost: false,
+        repairRound: previous ? previous.repairRound + 1 : 0,
+        metadata: {
+          artifactSource: "video-worker",
+          artifactStorage: "content-addressed-cow-snapshot",
+          contentSha256: snapshot.contentSha256,
+          sourceFingerprint: snapshot.fingerprint,
+          workerJobId: jobId,
+          workerFinalPath: snapshot.path,
+          workerFinalSize: snapshot.size,
+          workerFinalMtimeMs: snapshot.mtimeMs,
+          workerFinalCtimeMs: snapshot.ctimeMs,
+          workerRootJobId: rootId,
+          ...(parentId ? { workerParentJobId: parentId } : {}),
+          ...(index ? { workerVariantIndex: index } : {}),
+          ...(previous ? {
+            previousArtifactId: previous.id,
+            previousContentSha256: previous.metadata.contentSha256,
+          } : {}),
+          ...(stringValue(job.createdAt, job.created_at)
+            ? { workerCreatedAt: stringValue(job.createdAt, job.created_at) }
+            : {}),
+          ...(stringValue(job.updatedAt, job.updated_at)
+            ? { workerUpdatedAt: stringValue(job.updatedAt, job.updated_at) }
+            : {}),
+          remixGroupTitle: aliasGroupTitle,
+        },
+      });
+      let current = inserted.artifact;
+      if (current.qaStatus === "superseded") {
+        current = upsertRenderArtifact({
+          ...current,
+          qaStatus: "unscored",
+          gateScore: undefined,
+          gateDecision: undefined,
+          gateIssues: [],
+          gateReportPath: undefined,
+          readyToPost: false,
+          supersededBy: undefined,
+          metadata: { ...current.metadata, reactivatedByWorkerJobId: jobId },
+        });
+      }
+      const repointed = repointRenderArtifactAlias(semanticId, current.id, {
+        sourceFingerprint: snapshot.fingerprint,
+        groupId: aliasGroupId,
+        groupTitle: aliasGroupTitle,
+      });
+      if (repointed.previousArtifactId && repointed.previousArtifactId !== current.id) {
+        if (activeRemixAliases(repointed.previousArtifactId).length === 0) {
+          markArtifactSuperseded(repointed.previousArtifactId, current.id);
+        }
+      }
+      return { artifact: current, inserted: inserted.inserted };
+    }));
+    for (const write of writes) {
+      summary.artifacts.push(write.artifact);
+      if (write.inserted) summary.indexed += 1;
+      else summary.unchanged += 1;
+    }
+  } catch (error) {
+    summary.errors.push(`registry transaction: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return summary;
+}
+
+export async function fetchRemixWorkerJobs(): Promise<RemixWorkerJob[]> {
+  const response = await fetch(`${VIDEO_WORKER_BASE}/api/bootstrap`, {
+    cache: "no-store",
+    headers: workerHeaders(),
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw new Error(`Video worker bootstrap returned HTTP ${response.status}.`);
+  const payload = await response.json() as { jobs?: RemixWorkerJob[] };
+  if (!Array.isArray(payload.jobs)) throw new Error("Video worker bootstrap did not return a jobs array.");
+  return payload.jobs;
+}
+
+export async function syncRemixArtifactsFromWorker(
+  options: { force?: boolean } = {},
+): Promise<RemixArtifactSyncSummary> {
+  const gateMarker = deploymentWriteGateMarker();
+  if (gateMarker) {
+    const summary = emptySyncSummary();
+    summary.errors.push(`deployment write gate active: ${gateMarker}`);
+    return summary;
+  }
+  if (!options.force && !await remixAutoSyncEnabled()) return emptySyncSummary();
+  try {
+    return await syncRemixArtifactsFromJobs(await fetchRemixWorkerJobs());
+  } catch (error) {
+    const summary = emptySyncSummary();
+    summary.errors.push(`worker bootstrap: ${error instanceof Error ? error.message : String(error)}`);
+    return summary;
+  }
+}

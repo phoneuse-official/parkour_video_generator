@@ -4,12 +4,8 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import path from "node:path";
 
 import { GENERATED_HISTORY_DIR } from "@/lib/generatedPaths";
+import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import { getRenderArtifact } from "@/lib/renderArtifactStore";
-import {
-  WORKER_PROXY_HEADER,
-  WORKER_PROXY_HEADER_VALUE,
-  WORKER_PROXY_TOKEN_HEADER,
-} from "@/lib/workerProxyAccess";
 
 export type LibraryBundleFile = {
   id: string;
@@ -43,9 +39,6 @@ const BUNDLE_TTL_MS = 60 * 60 * 1000;
 const MAX_BUNDLE_FILES = 200;
 const TAR_NAME_MAX_BYTES = 100;
 const BUNDLE_MANIFEST_NAME = /^[a-f0-9-]{36}\.json$/i;
-const VIDEO_WORKER_BASE = (
-  process.env.VIDEO_WORKER_BASE || process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE || "http://127.0.0.1:8789"
-).replace(/\/+$/, "");
 
 function safeName(value: string, fallback: string): string {
   const sanitize = (input: string) => input
@@ -115,24 +108,6 @@ export async function cleanupExpiredLibraryBundles(now = Date.now()): Promise<nu
   return removed;
 }
 
-async function workerJobs(): Promise<Array<Record<string, unknown>>> {
-  const headers = new Headers({ [WORKER_PROXY_HEADER]: WORKER_PROXY_HEADER_VALUE });
-  const token = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (token) headers.set(WORKER_PROXY_TOKEN_HEADER, token);
-  try {
-    const response = await fetch(`${VIDEO_WORKER_BASE}/api/bootstrap`, {
-      cache: "no-store",
-      headers,
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return [];
-    const payload = await response.json() as { jobs?: Array<Record<string, unknown>> };
-    return Array.isArray(payload.jobs) ? payload.jobs : [];
-  } catch {
-    return [];
-  }
-}
-
 export async function createLibraryBundle(
   ids: string[],
   label = "parkourforge-videos",
@@ -154,40 +129,13 @@ export async function createLibraryBundle(
   if (requests.length > MAX_BUNDLE_FILES) {
     throw new Error(`A bundle can contain at most ${MAX_BUNDLE_FILES} videos; received ${requests.length}.`);
   }
-  const remixIds = new Set(requests.filter((item) => item.lookupId.startsWith("remix:")).map((item) => item.lookupId.slice(6)));
-  const remixJobs = remixIds.size > 0 ? await workerJobs() : [];
-  const remixById = new Map(remixJobs.flatMap((job) => typeof job.id === "string" ? [[job.id, job] as const] : []));
+  const hasMissingRemix = requests.some((item) =>
+    item.lookupId.startsWith("remix:") && !getRenderArtifact(item.lookupId));
+  if (hasMissingRemix) await syncRemixArtifactsFromWorker();
   const files: LibraryBundleFile[] = [];
   const archiveNames = new Set<string>();
   for (const request of requests) {
     const id = request.lookupId;
-    if (id.startsWith("remix:")) {
-      const jobId = id.slice(6);
-      const job = remixById.get(jobId);
-      const filePath = typeof job?.finalPath === "string"
-        ? job.finalPath
-        : typeof job?.final_path === "string"
-          ? job.final_path
-          : "";
-      if (!filePath) continue;
-      const info = await stat(filePath).catch(() => null);
-      if (!info?.isFile()) continue;
-      const title = typeof job?.title === "string" ? job.title : jobId;
-      const archiveName = stableArchiveName("remix", title, jobId, request.manifestId);
-      if (archiveNames.has(archiveName)) throw new Error(`Bundle archive filename collision: ${archiveName}`);
-      archiveNames.add(archiveName);
-      files.push({
-        id: request.manifestId,
-        path: filePath,
-        archiveName,
-        sizeBytes: info.size,
-        pipeline: "remix",
-        title,
-        readyToPost: false,
-        posting: request.posting,
-      });
-      continue;
-    }
     const artifact = getRenderArtifact(id);
     if (!artifact || artifact.qaStatus === "superseded") continue;
     if (request.posting && !artifact.readyToPost) continue;
@@ -217,6 +165,13 @@ export async function createLibraryBundle(
       readyToPost: artifact.readyToPost,
       posting,
     });
+  }
+  if (files.length !== requests.length) {
+    const packagedIds = new Set(files.map((file) => file.id));
+    const missingIds = requests
+      .filter((request) => !packagedIds.has(request.manifestId))
+      .map((request) => request.lookupId);
+    throw new Error(`Bundle is incomplete; unavailable or ineligible videos: ${missingIds.join(", ")}`);
   }
   if (files.length === 0) throw new Error("No downloadable final videos were selected.");
   assertUniqueArchiveNames(files);

@@ -49,6 +49,7 @@ are not exported into child processes.
 | `/data/parkourforge/assets/backgrounds` | External 25 GB background pool |
 | `/data/parkourforge/generated` | Generated artifacts and authoritative history databases |
 | `/opt/parkourforge-db-backups` | On-host verified SQLite snapshots |
+| `/opt/parkourforge-deploy-lock` | Persistent deploy/recovery state (the directory remains after unlock) |
 | `~/.parkourforge/backups` on the operator Mac | Off-host verified SQLite snapshots |
 
 The release symlinks point to mutable state outside the release tree. This lets
@@ -62,35 +63,68 @@ in every first Preview build after a runtime change.
 
 ## What the release command does
 
-1. Acquires `/run/lock/parkourforge-deploy` with a unique owner token.
+1. Acquires `/opt/parkourforge-deploy-lock/active` with a unique owner token.
+   The parent is persistent across reboot and is also the application write-gate
+   authority.
 2. Verifies Git, Vercel SHA, queue idleness, render idleness, and disk headroom.
 3. Uploads a `git archive` of the exact commit to an isolated staging path.
    Untracked files, `.env.local`, Mac symlinks, and unrelated worktrees cannot
    enter the release.
 4. Provisions checksummed runtimes, installs the frozen pnpm/uv dependency
-   graphs, and builds Next.js inside staging.
+   graphs, and builds Next.js inside staging without `.env.local`, mutable
+   runtime state, generated output, or any live database symlink.
 5. Uses SQLite's online backup API for the four live databases, runs integrity
-   checks, copies the snapshot off-host, and verifies the copy.
-6. Captures prior systemd definitions plus their enabled/active states.
-7. Rechecks idleness, stops timers and services, confirms no render process is
-   left, and finishes one-time external-state migration.
-8. Renames staging to `/opt/parkourforge-releases/<sha>`, transactionally
-   installs the fail-closed Nginx boundary, installs tracked systemd units, and
-   atomically switches `/opt/parkourforge-current`.
-9. Starts providers before consumers, enables the safe backup/cleanup timers,
-   and runs the full VPS smoke suite. After smoke, retention keeps the active
-   release, its predecessor, and three valid immutable releases in total.
+   checks, copies the snapshot off-host, and verifies the copy. It repeats the
+   snapshot after every writer is stopped and records that remote recovery
+   path plus the Remix auto-sync marker state in the release manifest.
+6. Captures prior systemd definitions plus their enabled/active states,
+   including every safely named `parkourforge-video-worker-extra-*.service`.
+   Every systemd query must return a complete structured state. It then installs
+   one permanent `parkourforge-.service.d` `ExecCondition` guard, installs the
+   marker-aware Nginx policy, and only then atomically arms the public/write gate.
+7. Rechecks `origin/main`, Vercel Production SHA, queue/render idleness, stops
+   timers and services in a supervised transient unit, proves each unit is
+   explicitly inactive/failed with PID 0, confirms no render process is left,
+   and upgrades the gate to the exact database rollback boundary.
+8. Renames staging to `/opt/parkourforge-releases/<sha>`, installs tracked
+   systemd units, and atomically switches `/opt/parkourforge-current`; each
+   mutation runs in a token-scoped `pfdeploy-*` cgroup with `ExecStopPost`.
+9. Explicitly migrates and verifies all four authoritative schemas while every
+   writer is stopped. The first activation smoke starts providers and Web only;
+   business writes return `503`, and consumers/timers must remain inactive.
+10. Durably replaces the rollback markers with `activation-committed`, which is
+    still a Nginx/application/systemd gate. A bounded supervised phase starts
+    writers with a boot/PID/starttime lease, runs the writers-active full smoke
+    through a loopback-only Nginx bypass, then stops writers again. After the
+    final Git/Vercel identity check, one last supervised phase restarts and
+    verifies writers and removes `activation-committed` as its final durable
+    mutation. Retention keeps three valid immutable releases in total, including
+    the active release and its predecessor.
 
-Any failure after the maintenance boundary stops new processes, restores the
-old `current` target and exact captured systemd state, and removes only the
-failed release owned by that invocation. If rollback cannot be proven, the
-deploy lock is intentionally retained with a `recovery-required` marker. Do
-not delete that lock until the current target and every captured unit state
-have been inspected and recovered.
+Before the explicit database rollback boundary, a failure first quiesces every
+token-scoped mutation cgroup, restores all four SQLite databases from the
+writers-stopped snapshot, restores the Remix marker, old `current` target and
+exact captured systemd state, and verifies old services while the gate remains
+closed. Only then does that same supervised rollback phase clear the gate. It
+never performs a second snapshot restore after an old service has started.
+If any cgroup, database, unit definition, stop state, or external-state move
+cannot be proven, the lock and `recovery-required` marker remain for manual
+recovery. The guard validates persistent markers plus a boot-specific
+token/PID/starttime lease, so a stale `/run` authorization, lost SSH session,
+or reboot cannot start guarded units mid-transaction.
+
+After activation smoke, database rollback is deliberately disabled before any
+consumer starts. A later failure preserves the migrated database and current
+release, re-arms `recovery-required`, keeps the application write gate closed,
+and stops every managed unit for forward recovery. It never restores a snapshot
+over writes made by a newly started consumer.
 
 Nginx is a fail-closed security boundary shared by old and new app versions.
 Its installer creates a unique backup and rolls back on command failure,
-`INT`, `TERM`, or `HUP`; it commits only after `nginx -t` and reload both pass.
+`INT`, `TERM`, or `HUP`; the surrounding systemd phase also has a bounded
+runtime and fail-closed `ExecStopPost`. It commits only after `nginx -t` and
+reload both pass. While any deploy marker exists, network clients receive
+`503`; only socket-level loopback probes can bypass the file gate for smoke.
 
 ## Public VPS boundary
 
@@ -103,6 +137,8 @@ These legacy public paths are intentionally unavailable:
 - `/api/jobs*` returns `404`;
 - `/fix*` and `/static/*` return `404`;
 - unsigned `/generated/renders*` returns `404`.
+- raw `/generated/history*` returns `404` (including Remix authority MP4s,
+  SQLite, audit, and bundle state).
 
 Operators use authenticated same-origin routes under `/api/worker/*` and
 short-lived signed Library download URLs. Never restore a direct Nginx proxy
@@ -122,6 +158,31 @@ delete only explicitly enumerated ephemeral paths. Never use a broad command
 such as `find /data/parkourforge/generated/history -mtime ... -delete`; the
 history directory contains authoritative SQLite databases, WAL/SHM files,
 audit state, and completed artifacts.
+
+## First Remix authority activation
+
+The first immutable release deliberately does not import Worker history during
+activation or smoke. `generated/history/remix-artifacts-sync.enabled` is
+created only after an explicit all-or-nothing import succeeds.
+
+After the new SHA, smoke, and raw-history `404` probe pass:
+
+1. prove the production queue idle and stop the web, production-worker, and
+   scheduler writers (leave the loopback video worker available);
+2. create and verify a fresh four-database snapshot and copy it off-host;
+3. run `pnpm --dir apps/web artifacts:sync-remix` from the active release;
+4. require the command to report the expected eligible count and `errors: []`;
+5. verify authority/alias counts, signed Range download, and a complete group
+   bundle before restarting writers;
+6. run full smoke again.
+
+The importer preflights every eligible file before one SQLite transaction, so
+an invalid tail item leaves zero database writes and no marker. Do not delete
+or prune video-worker history until a restore rehearsal has proved that the
+pre-import database and marker state can be recovered. A rollback to a release
+that predates Remix authority must restore the recorded pre-import
+`render-artifacts.sqlite`; switching source alone produces duplicate/mislabelled
+Library rows.
 
 ## Verification
 
@@ -171,13 +232,16 @@ else:
 
 ```bash
 ssh -i ~/.ssh/hetzner_parkour_worker root@5.161.227.73 \
-  'cat /run/lock/parkourforge-deploy/owner; \
-   cat /run/lock/parkourforge-deploy/recovery-required; \
+  'cat /opt/parkourforge-deploy-lock/owner; \
+   cat /opt/parkourforge-deploy-lock/recovery-required; \
+   cat /opt/parkourforge-deploy-lock/recovery-manifest.json; \
    readlink -f /opt/parkourforge-current; \
    systemctl --no-pager --failed'
 ```
 
 Use the unit backup path printed by the failed deployment and the verified
-off-host SQLite snapshot. Removing the recovery lock is a manual final step
-only after the active source, service definitions, enablement, activity, and
-smoke result are all consistent.
+off-host SQLite snapshot. The active release manifest records
+`rollback.preActivationSnapshot`, `rollback.remixMarkerState`, and
+`rollback.previousTarget`. Removing the recovery lock is a manual final step
+only after the restored databases, marker state, active source, service
+definitions, enablement, activity, and smoke result are all consistent.

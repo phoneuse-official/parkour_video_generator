@@ -10,6 +10,7 @@ import {
 } from "@/lib/autoProduceClient";
 import type { RenderOutputScope } from "@/lib/generatedPaths";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -91,7 +92,7 @@ async function readOptionalJson(req: Request): Promise<{
   }
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   // Auto-produce runs the full local pipeline (TTS/render/ffmpeg) — on the
   // Vercel origin it must execute on the production worker like /api/render.
   const proxied = await proxyToProductionWorker(req, "/api/discovery/auto-produce");
@@ -180,3 +181,5 @@ export async function POST(req: Request) {
     },
   });
 }
+
+export const POST = auditedOperatorRoute(post);

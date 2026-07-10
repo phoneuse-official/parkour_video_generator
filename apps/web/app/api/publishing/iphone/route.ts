@@ -15,6 +15,7 @@ import {
   type PublishingStatus,
 } from "@/lib/iphonePublishing";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -61,7 +62,7 @@ function parsePositiveInt(value: unknown, fallback: number, max: number): number
   return Math.max(1, Math.min(max, Math.floor(parsed)));
 }
 
-export async function GET(req: NextRequest) {
+async function get(req: NextRequest) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -107,7 +108,9 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: Request) {
+export const GET = auditedOperatorRoute(get);
+
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -191,3 +194,5 @@ export async function POST(req: Request) {
     return NextResponse.json(publishingErrorResponse(error), { status: 500 });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

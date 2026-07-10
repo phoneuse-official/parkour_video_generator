@@ -1,20 +1,18 @@
 import "server-only";
 
-import { stat } from "node:fs/promises";
-
 import { COMPANY_CONFIGS } from "@/config/brand";
+import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import {
+  getRenderArtifact,
   getRenderArtifactStats,
+  listRenderArtifactAliases,
+  listRenderArtifactAliasesByGroup,
   listRenderArtifacts,
   type ArtifactQaStatus,
   type RenderArtifact,
+  type RenderArtifactAlias,
 } from "@/lib/renderArtifactStore";
 import { signedDownloadUrl } from "@/lib/signedDownload";
-import {
-  WORKER_PROXY_HEADER,
-  WORKER_PROXY_HEADER_VALUE,
-  WORKER_PROXY_TOKEN_HEADER,
-} from "@/lib/workerProxyAccess";
 
 export type LibraryPipeline = "remix" | "exclusive" | "production";
 
@@ -88,39 +86,6 @@ function isBeforeLibraryCursor(render: LibraryRender, cursor: LibraryCursor | nu
   return cursor.id ? render.id < cursor.id : false;
 }
 
-type WorkerJob = {
-  id?: string;
-  title?: string;
-  status?: string;
-  parentJobId?: string;
-  parent_job_id?: string;
-  variantIndex?: number;
-  variant_index?: number;
-  sourceLabel?: string;
-  source_label?: string;
-  sourceRef?: string;
-  source_ref?: string;
-  finalPath?: string;
-  final_path?: string;
-  updatedAt?: string;
-  updated_at?: string;
-  createdAt?: string;
-  created_at?: string;
-};
-
-const VIDEO_WORKER_BASE = (
-  process.env.VIDEO_WORKER_BASE ||
-  process.env.NEXT_PUBLIC_VIDEO_WORKER_BASE ||
-  "http://127.0.0.1:8789"
-).replace(/\/+$/, "");
-
-function workerHeaders(): HeadersInit {
-  const result: Record<string, string> = { [WORKER_PROXY_HEADER]: WORKER_PROXY_HEADER_VALUE };
-  const token = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (token) result[WORKER_PROXY_TOKEN_HEADER] = token;
-  return result;
-}
-
 function downloadOrigin(): string | null {
   const raw = process.env.NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE || process.env.PUBLIC_GENERATED_ORIGIN || "";
   try {
@@ -142,25 +107,49 @@ function scriptNumber(variantId: string): number | null {
 }
 
 function artifactGroupTitle(artifact: RenderArtifact): string {
+  if (artifact.pipeline === "remix") {
+    return typeof artifact.metadata.remixGroupTitle === "string" && artifact.metadata.remixGroupTitle.trim()
+      ? artifact.metadata.remixGroupTitle.trim()
+      : artifact.groupId.replace(/^remix:/, "") || "Remix";
+  }
   if (artifact.pipeline === "exclusive") return `${companyLabel(artifact.companyId)} client batches`;
   const mode = typeof artifact.metadata.productionMode === "string" ? artifact.metadata.productionMode : "production";
   return `${companyLabel(artifact.companyId)} ${mode}`;
 }
 
-async function artifactToLibraryRender(artifact: RenderArtifact): Promise<LibraryRender> {
-  const pathname = `/api/library/file/artifact/${encodeURIComponent(artifact.id)}`;
+async function artifactToLibraryRender(
+  artifact: RenderArtifact,
+  groupMembership?: RenderArtifactAlias,
+): Promise<LibraryRender> {
+  const remixAliases = artifact.pipeline === "remix" ? listRenderArtifactAliases(artifact.id) : [];
+  const workerJobId = artifact.pipeline === "remix"
+    ? (groupMembership ? [groupMembership] : remixAliases)
+        .map((alias) => alias.aliasId)
+        .find((aliasId) => aliasId.startsWith("remix:"))
+        ?.slice("remix:".length) ??
+      (typeof artifact.metadata.workerJobId === "string" ? artifact.metadata.workerJobId : undefined)
+    : undefined;
+  const pathname = workerJobId
+    ? `/api/library/file/remix/${encodeURIComponent(workerJobId)}`
+    : `/api/library/file/artifact/${encodeURIComponent(artifact.id)}`;
   return {
     id: artifact.id,
     title: artifact.title,
-    engine: "remotion",
-    pipeline: artifact.pipeline === "exclusive" ? "exclusive" : "production",
-    sourceLabel: companyLabel(artifact.companyId),
-    groupId: artifact.groupId,
-    groupTitle: artifactGroupTitle(artifact),
+    engine: artifact.pipeline === "remix" ? "worker-ffmpeg" : "remotion",
+    pipeline: artifact.pipeline,
+    sourceLabel: artifact.pipeline === "remix" ? "Remix" : companyLabel(artifact.companyId),
+    groupId: groupMembership?.groupId ?? artifact.groupId,
+    groupTitle: groupMembership?.groupTitle ?? artifactGroupTitle(artifact),
     href: await signedDownloadUrl(pathname, downloadOrigin()),
     sizeBytes: artifact.sizeBytes,
     updatedAt: artifact.updatedAt,
-    role: artifact.role === "repair" ? "repair" : "render",
+    parentJobId: artifact.pipeline === "remix" && typeof artifact.metadata.workerParentJobId === "string"
+      ? artifact.metadata.workerParentJobId
+      : undefined,
+    jobId: workerJobId,
+    role: artifact.pipeline === "remix"
+      ? artifact.role === "variant" ? "variant" : artifact.role === "repair" ? "repair" : "master"
+      : artifact.role === "repair" ? "repair" : "render",
     clientId: artifact.pipeline === "exclusive" ? artifact.companyId : undefined,
     number: scriptNumber(artifact.variantId),
     gate: artifact.qaStatus,
@@ -171,80 +160,23 @@ async function artifactToLibraryRender(artifact: RenderArtifact): Promise<Librar
   };
 }
 
-async function fetchWorkerJobs(): Promise<WorkerJob[]> {
-  try {
-    const response = await fetch(`${VIDEO_WORKER_BASE}/api/bootstrap`, {
-      cache: "no-store",
-      headers: workerHeaders(),
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return [];
-    const payload = await response.json() as { jobs?: WorkerJob[] };
-    return Array.isArray(payload.jobs) ? payload.jobs : [];
-  } catch {
-    return [];
-  }
-}
-
-function rootJob(job: WorkerJob, byId: Map<string, WorkerJob>): WorkerJob {
-  let current = job;
-  const seen = new Set<string>();
-  while (current.parentJobId || current.parent_job_id) {
-    const parentId = current.parentJobId || current.parent_job_id;
-    if (!parentId || seen.has(parentId)) break;
-    seen.add(parentId);
-    const parent = byId.get(parentId);
-    if (!parent) break;
-    current = parent;
-  }
-  return current;
-}
-
-async function workerJobToLibraryRender(job: WorkerJob, byId: Map<string, WorkerJob>): Promise<LibraryRender | null> {
-  if (!job.id || job.status !== "COMPLETED") return null;
-  const finalPath = job.finalPath || job.final_path;
-  if (!finalPath) return null;
-  const root = rootJob(job, byId);
-  const rootId = root.id || job.id;
-  const parentJobId = job.parentJobId || job.parent_job_id || undefined;
-  const source = root.title || root.sourceLabel || root.source_label || root.sourceRef || root.source_ref || rootId;
-  let sizeBytes = 0;
-  try { sizeBytes = (await stat(finalPath)).size; } catch { sizeBytes = 0; }
-  const pathname = `/api/library/file/remix/${encodeURIComponent(job.id)}`;
-  return {
-    id: `remix:${job.id}`,
-    title: job.title || job.id,
-    engine: "worker-ffmpeg",
-    pipeline: "remix",
-    sourceLabel: "Remix",
-    groupId: `remix:${rootId}`,
-    groupTitle: String(source).replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim() || rootId,
-    href: await signedDownloadUrl(pathname, downloadOrigin()),
-    sizeBytes,
-    updatedAt: job.updatedAt || job.updated_at || job.createdAt || job.created_at || new Date(0).toISOString(),
-    parentJobId,
-    jobId: job.id,
-    role: parentJobId || job.variantIndex || job.variant_index ? "variant" : "master",
-    gate: null,
-    readyToPost: false,
-  };
-}
-
-function remixGroupId(job: WorkerJob, byId: Map<string, WorkerJob>): string | null {
-  if (!job.id || job.status !== "COMPLETED" || !(job.finalPath || job.final_path)) return null;
-  return `remix:${rootJob(job, byId).id || job.id}`;
-}
-
 function listAllArtifactIdsForGroup(
-  pipeline: "exclusive" | "production",
+  pipeline: LibraryPipeline,
   groupId: string,
 ): string[] {
   const ids: string[] = [];
   let before: string | undefined;
   let beforeId: string | undefined;
   while (true) {
-    const page = listRenderArtifacts({ pipeline, groupId, before, beforeId, limit: 500 });
-    ids.push(...page.filter((artifact) => artifact.qaStatus !== "superseded").map((artifact) => artifact.id));
+    const page = listRenderArtifacts({
+      pipeline,
+      groupId,
+      before,
+      beforeId,
+      limit: 500,
+      excludeSuperseded: true,
+    });
+    ids.push(...page.map((artifact) => artifact.id));
     if (page.length < 500) break;
     const last = page.at(-1);
     if (!last || (last.updatedAt === before && last.id === beforeId)) break;
@@ -262,14 +194,15 @@ export async function listLibraryGroupRenderIds(
 ): Promise<string[]> {
   const normalizedGroupId = groupId.trim();
   if (!normalizedGroupId) return [];
-  if (pipeline === "exclusive" || pipeline === "production") {
-    return listAllArtifactIdsForGroup(pipeline, normalizedGroupId);
+  if (pipeline === "remix") {
+    await syncRemixArtifactsFromWorker();
+    return Array.from(new Set(listRenderArtifactAliasesByGroup(normalizedGroupId)
+      .map((alias) => getRenderArtifact(alias.artifactId))
+      .filter((artifact): artifact is RenderArtifact =>
+        artifact?.pipeline === "remix" && artifact.qaStatus !== "superseded")
+      .map((artifact) => artifact.id)));
   }
-  const jobs = await fetchWorkerJobs();
-  const byId = new Map(jobs.flatMap((job) => job.id ? [[job.id, job] as const] : []));
-  return Array.from(new Set(jobs
-    .filter((job) => remixGroupId(job, byId) === normalizedGroupId)
-    .flatMap((job) => job.id ? [`remix:${job.id}`] : [])));
+  return listAllArtifactIdsForGroup(pipeline, normalizedGroupId);
 }
 
 function includesQuery(render: LibraryRender, query: string): boolean {
@@ -292,36 +225,36 @@ export async function buildLibraryPage(options: {
 } = {}): Promise<LibraryPage> {
   const pipeline = options.pipeline ?? "all";
   const cursor = decodeLibraryCursor(options.before);
-  const wantsArtifacts = pipeline === "all" || pipeline === "exclusive" || pipeline === "production";
-  const wantsRemix = pipeline === "all" || pipeline === "remix";
-  const artifacts = wantsArtifacts
-    ? listRenderArtifacts({
-        pipeline: pipeline === "exclusive" || pipeline === "production" ? pipeline : undefined,
-        qaStatus: options.gate,
-        query: options.query,
-        before: cursor?.updatedAt,
-        beforeId: cursor?.id,
-        limit: 500,
-      }).filter((item) => options.includeSuperseded || item.qaStatus !== "superseded")
-    : [];
-  const artifactRenders = await Promise.all(artifacts.map(artifactToLibraryRender));
-
-  const jobs = await fetchWorkerJobs();
-  const byId = new Map(jobs.flatMap((job) => job.id ? [[job.id, job] as const] : []));
-  const allRemixRows = (await Promise.all(jobs.map((job) => workerJobToLibraryRender(job, byId))))
-    .filter((item): item is LibraryRender => item !== null);
-  const remixRows = wantsRemix ? allRemixRows : [];
-
-  const unique = new Map<string, LibraryRender>();
-  for (const render of [...artifactRenders, ...remixRows]) unique.set(render.id, render);
-  const allRows = Array.from(unique.values()).sort((left, right) =>
+  if (pipeline === "all" || pipeline === "remix") await syncRemixArtifactsFromWorker();
+  const aliasGroupId = options.groupId && (
+    pipeline === "remix" || (pipeline === "all" && options.groupId.startsWith("remix:"))
+  ) ? options.groupId : undefined;
+  const groupMembershipByArtifactId = new Map(
+    aliasGroupId
+      ? listRenderArtifactAliasesByGroup(aliasGroupId).map((alias) => [alias.artifactId, alias] as const)
+      : [],
+  );
+  const artifacts = listRenderArtifacts({
+    pipeline: pipeline === "all" ? undefined : pipeline,
+    groupId: aliasGroupId ? undefined : options.groupId,
+    aliasGroupId,
+    qaStatus: options.gate,
+    excludeSuperseded: !options.includeSuperseded,
+    query: options.query,
+    before: cursor?.updatedAt,
+    beforeId: cursor?.id,
+    limit: 500,
+  });
+  const artifactRenders = await Promise.all(artifacts.map((artifact) =>
+    artifactToLibraryRender(artifact, groupMembershipByArtifactId.get(artifact.id))));
+  const allRows = artifactRenders.sort((left, right) =>
     right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id),
   );
   const artifactStats = getRenderArtifactStats();
   const summary: LibrarySummary = {
-    total: artifactStats.total + allRemixRows.length,
+    total: artifactStats.total,
     byPipeline: {
-      remix: allRemixRows.length,
+      remix: artifactStats.byPipeline.remix,
       exclusive: artifactStats.byPipeline.exclusive,
       production: artifactStats.byPipeline.production,
     },
@@ -329,11 +262,13 @@ export async function buildLibraryPage(options: {
     repair: (artifactStats.byQaStatus.repair ?? 0) + (artifactStats.byQaStatus.manual_review ?? 0),
     fail: artifactStats.byQaStatus.fail ?? 0,
     unscored: (artifactStats.byQaStatus.unscored ?? 0) + (artifactStats.byQaStatus.generated ?? 0) +
-      (artifactStats.byQaStatus.gate_running ?? 0) + allRemixRows.length,
+      (artifactStats.byQaStatus.gate_running ?? 0),
     readyToPost: artifactStats.readyToPost,
   };
   const filtered = allRows
     .filter((render) => isBeforeLibraryCursor(render, cursor))
+    // Keep these guards for callers using a legacy timestamp-only cursor, while
+    // the authoritative query above remains the source of truth.
     .filter((render) => !options.groupId || render.groupId === options.groupId)
     .filter((render) => !options.gate || render.gate === options.gate)
     .filter((render) => includesQuery(render, options.query?.trim() ?? ""));

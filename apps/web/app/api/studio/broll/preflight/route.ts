@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import {
   preflightStudioMedia,
   type StudioMediaPreflightItem,
@@ -36,7 +37,7 @@ function parseItems(value: unknown): StudioMediaPreflightItem[] {
   });
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -56,3 +57,5 @@ export async function POST(req: Request) {
   const result = await preflightStudioMedia(selectedBrolls);
   return NextResponse.json(result, { status: result.ok ? 200 : 422 });
 }
+
+export const POST = auditedOperatorRoute(post);

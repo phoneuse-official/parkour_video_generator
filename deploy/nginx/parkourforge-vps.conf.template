@@ -8,6 +8,15 @@ map $http_upgrade $parkourforge_connection_upgrade {
 
 limit_req_zone $binary_remote_addr zone=parkourforge_login:10m rate=5r/m;
 
+# The deploy gate remains closed to every network client while a loopback-only
+# smoke probe exercises the exact TLS virtual host and route configuration.
+# remote_addr is derived from the socket, not a caller-controlled header.
+geo $parkourforge_deploy_probe_local {
+    default   0;
+    127.0.0.1 1;
+    ::1       1;
+}
+
 # Unknown Host values never reach Next.js. The TLS default needs a certificate
 # so the handshake can complete before nginx evaluates the HTTP Host header.
 server {
@@ -98,8 +107,26 @@ server {
         add_header X-ParkourForge-Blocked unsigned-render always;
         return 404;
     }
+    # generated/history is private state (SQLite, audit, bundle manifests and
+    # immutable Remix authority snapshots). Signed Library handlers read the
+    # files internally; the raw generated tree is never public.
+    location = /generated/history {
+        add_header X-ParkourForge-Blocked private-history always;
+        return 404;
+    }
+    location ^~ /generated/history/ {
+        add_header X-ParkourForge-Blocked private-history always;
+        return 404;
+    }
 
     location = /api/auth/login {
+        set $parkourforge_deploy_gate 0;
+        if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/transaction-active) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/recovery-required) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/activation-committed) { set $parkourforge_deploy_gate 1; }
+        if ($parkourforge_deploy_probe_local = 1) { set $parkourforge_deploy_gate 0; }
+        if ($parkourforge_deploy_gate = 1) { return 503; }
         limit_req zone=parkourforge_login burst=4 nodelay;
         limit_req_status 429;
         add_header X-ParkourForge-Route web always;
@@ -124,6 +151,15 @@ server {
     }
 
     location /api/ {
+        # Cross-version maintenance gate. This remains authoritative even when
+        # rollback serves an older app that does not know the deploy markers.
+        set $parkourforge_deploy_gate 0;
+        if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/transaction-active) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/recovery-required) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/activation-committed) { set $parkourforge_deploy_gate 1; }
+        if ($parkourforge_deploy_probe_local = 1) { set $parkourforge_deploy_gate 0; }
+        if ($parkourforge_deploy_gate = 1) { return 503; }
         add_header X-ParkourForge-Route web always;
         add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' https: ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'" always;
         add_header X-Frame-Options DENY always;
@@ -148,6 +184,13 @@ server {
     }
 
     location / {
+        set $parkourforge_deploy_gate 0;
+        if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/transaction-active) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/recovery-required) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/activation-committed) { set $parkourforge_deploy_gate 1; }
+        if ($parkourforge_deploy_probe_local = 1) { set $parkourforge_deploy_gate 0; }
+        if ($parkourforge_deploy_gate = 1) { return 503; }
         add_header X-ParkourForge-Route web always;
         add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' https: ws: wss:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors 'none'" always;
         add_header X-Frame-Options DENY always;

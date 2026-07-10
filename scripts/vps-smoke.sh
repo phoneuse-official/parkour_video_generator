@@ -14,6 +14,9 @@ else
   ROOT=/opt/parkourforge
 fi
 ENV_FILE="${PARKOURFORGE_ENV:-/opt/parkourforge/.env.local}"
+SMOKE_PHASE="${PARKOURFORGE_SMOKE_PHASE:-full}"
+DEPLOY_SMOKE="${PARKOURFORGE_DEPLOY_SMOKE:-0}"
+case "$SMOKE_PHASE" in activation|full) ;; *) echo "Invalid PARKOURFORGE_SMOKE_PHASE=$SMOKE_PHASE" >&2; exit 2 ;; esac
 if [ -d "$ROOT/.runtime/node-bin" ]; then
   PATH="$ROOT/.runtime/node-bin:$PATH"
 fi
@@ -42,12 +45,41 @@ process_env_val() {
 # that doesn't exist — systemd fails the WHOLE transaction and silently skips the
 # real restart (incident 2026-07-07: a worker code change never went live because
 # the restart list named a non-existent -extra-1 unit).
-for unit in parkourforge-web parkourforge-video-worker parkourforge-projectx \
-            parkourforge-production-worker parkourforge-render-scheduler.timer \
-            parkourforge-sqlite-backup.timer parkourforge-cleanup.timer; do
+for unit in parkourforge-web parkourforge-video-worker parkourforge-projectx; do
   if systemctl is-active --quiet "$unit"; then ok "unit $unit active"
   else bad "unit $unit NOT active"; fi
 done
+writer_units="parkourforge-production-worker parkourforge-render-scheduler.timer parkourforge-sqlite-backup.timer parkourforge-cleanup.timer"
+if [ "$SMOKE_PHASE" = "activation" ]; then
+  for unit in $writer_units; do
+    if systemctl is-active --quiet "$unit"; then bad "activation phase writer $unit unexpectedly active"
+    else ok "activation phase writer $unit inactive"; fi
+  done
+  web_runtime_units="parkourforge-web"
+else
+  for unit in $writer_units; do
+    if systemctl is-active --quiet "$unit"; then ok "unit $unit active"
+    else bad "unit $unit NOT active"; fi
+  done
+  web_runtime_units="parkourforge-web parkourforge-production-worker"
+fi
+if [ "$DEPLOY_SMOKE" = "1" ]; then
+  deploy_lock=/opt/parkourforge-deploy-lock
+  if [ "$SMOKE_PHASE" = "activation" ]; then
+    [ -f "$deploy_lock/write-gate" ] && ok "deploy write gate armed during activation smoke" \
+      || bad "deploy write gate missing during activation smoke"
+    [ -f "$deploy_lock/transaction-active" ] && ok "deploy transaction active during activation smoke" \
+      || bad "deploy transaction marker missing during activation smoke"
+  else
+    [ ! -e "$deploy_lock/write-gate" ] \
+      && [ ! -e "$deploy_lock/transaction-active" ] \
+      && [ -f "$deploy_lock/activation-committed" ] \
+      && ok "write gate committed before full smoke" \
+      || bad "invalid deploy markers for full smoke"
+  fi
+  [ ! -e "$deploy_lock/recovery-required" ] && ok "no recovery marker during smoke" \
+    || bad "recovery marker present during smoke"
+fi
 # Extra video-worker instances are OPTIONAL (scale-out). Only require the ones
 # that actually exist to be active; absence is fine, not a failure.
 for xunit in $(systemctl list-unit-files 'parkourforge-video-worker-extra-*.service' \
@@ -139,6 +171,39 @@ if [ -f "$RELEASE_MANIFEST" ]; then
   [ -n "$release_sha" ] && [ "$release_sha" != "unknown" ] \
     && ok "release manifest identifies $release_sha" \
     || bad "release manifest has no valid sha"
+  rollback_record=$("$PYTHON" -c 'import json,sys; r=json.load(open(sys.argv[1])).get("rollback",{}); print("\t".join(str(r.get(k,"")) for k in ("preActivationSnapshot","remixMarkerState","previousTarget")))' "$RELEASE_MANIFEST" 2>/dev/null)
+  IFS="$(printf '\t')" read -r rollback_snapshot rollback_marker_state rollback_previous <<EOF
+$rollback_record
+EOF
+  if [ -d "${rollback_snapshot:-}" ]; then
+    ok "pre-activation rollback snapshot retained"
+    snapshot_verify=$("$PYTHON" - "$ROOT" "$rollback_snapshot" <<'PY' 2>&1
+import pathlib
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from scripts.restore_sqlite_snapshot import verify_snapshot
+
+manifest, databases = verify_snapshot(pathlib.Path(sys.argv[2]))
+expected = {"render-artifacts", "production", "publishing", "video-worker"}
+if manifest.get("complete") is not True or set(databases) != expected:
+    raise SystemExit(f"incomplete authority set: {sorted(databases)}")
+print("verified")
+PY
+)
+    [ "$snapshot_verify" = "verified" ] \
+      && ok "rollback snapshot manifest, hashes and SQLite integrity verified" \
+      || bad "rollback snapshot verification failed: $snapshot_verify"
+  else
+    bad "pre-activation rollback snapshot missing: ${rollback_snapshot:-unset}"
+  fi
+  case "${rollback_marker_state:-}" in
+    present|absent) ok "rollback records Remix marker state ($rollback_marker_state)" ;;
+    *) bad "rollback has invalid Remix marker state: ${rollback_marker_state:-unset}" ;;
+  esac
+  [ -e "${rollback_previous:-}" ] || [ -L "${rollback_previous:-}" ] \
+    && ok "rollback previous target exists" \
+    || bad "rollback previous target missing: ${rollback_previous:-unset}"
 else
   bad "release manifest missing: $RELEASE_MANIFEST"
 fi
@@ -146,11 +211,49 @@ fi
   && ok "Growth QA source present" \
   || bad "Growth QA source missing (Vercel/VPS source drift)"
 
+# Migration is performed only in deploy's writers-stopped transaction. Smoke
+# uses the read-only mode and proves version, integrity, FK and required schema
+# objects without lazily changing a database after activation.
+schema_status=0
+schema_report=$(cd "$ROOT/apps/web" && \
+  GENERATED_DIR=/data/parkourforge/generated \
+  RENDER_ARTIFACT_DB_PATH=/data/parkourforge/generated/history/render-artifacts.sqlite \
+  PRODUCTION_DB_PATH=/data/parkourforge/generated/history/production.sqlite \
+  PUBLISHING_DB_PATH=/data/parkourforge/generated/history/publishing.sqlite \
+  VIDEO_WORKER_RUNTIME_DIR=/data/parkourforge/runtime/video-worker \
+  VIDEO_WORKER_DB_PATH=/data/parkourforge/runtime/video-worker/codex_video.sqlite \
+  PARKOURFORGE_SCHEMA_VIDEO_WORKER_ROOT="$ROOT/services/video-worker" \
+  "$ROOT/.runtime/node-bin/node" --conditions=react-server --import tsx \
+    scripts/migrate-authoritative-databases.ts --check 2>/dev/null) || schema_status=$?
+schema_verified=$(printf '%s' "$schema_report" | "$PYTHON" -c '
+import json, sys
+try:
+    report = json.load(sys.stdin)
+    rows = report.get("databases", [])
+    expected = {"render-artifacts", "production", "publishing", "video-worker"}
+    assert report.get("ok") is True
+    assert {row.get("name") for row in rows} == expected
+    for row in rows:
+        assert row.get("ok") is True
+        assert row.get("integrity") == ["ok"]
+        assert row.get("foreignKeyViolations") == 0
+        assert row.get("missingSchemaObjects") == []
+    render = next(row for row in rows if row.get("name") == "render-artifacts")
+    assert render.get("userVersion") == 2
+    assert render.get("expectedUserVersion") == 2
+except Exception:
+    raise SystemExit(1)
+print("verified")
+' 2>/dev/null)
+[ "$schema_status" -eq 0 ] && [ "$schema_verified" = "verified" ] \
+  && ok "four authoritative SQLite schemas/integrity/FK verified read-only" \
+  || bad "authoritative SQLite schema health failed (exit=$schema_status)"
+
 # Runtime services must use the same generated root as the deploy env. If
 # GENERATED_DIR is missing from systemd, Node falls back to
 # /root/Movies/InterviewPeterTool and production queues split across databases.
 GEN_DIR=$(env_val GENERATED_DIR); GEN_DIR=${GEN_DIR:-/data/parkourforge/generated}
-for unit in parkourforge-web parkourforge-production-worker; do
+for unit in $web_runtime_units; do
   live_gen_dir=$(process_env_val "$unit" GENERATED_DIR)
   [ "$live_gen_dir" = "$GEN_DIR" ] && ok "unit $unit GENERATED_DIR=$GEN_DIR" \
     || bad "unit $unit GENERATED_DIR='$live_gen_dir' (expected $GEN_DIR)"
@@ -173,7 +276,7 @@ for unit in parkourforge-video-worker parkourforge-projectx; do
     && ok "unit $unit VIDEO_WORKER_ROOT_DIR uses current release" \
     || bad "unit $unit VIDEO_WORKER_ROOT_DIR='$live_root'"
 done
-for unit in parkourforge-web parkourforge-production-worker parkourforge-video-worker parkourforge-projectx; do
+for unit in $web_runtime_units parkourforge-video-worker parkourforge-projectx; do
   live_path=$(process_env_val "$unit" PATH)
   case "$live_path" in
     "$ROOT/.runtime/python/bin:$ROOT/.runtime/node-bin:"*) ok "unit $unit PATH pins release Python and Node" ;;
@@ -263,21 +366,37 @@ PUB=$(env_val NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE)
 PUB=${PUB:-$(env_val PUBLIC_GENERATED_ORIGIN)}
 TOK=$(env_val WORKER_PROXY_TOKEN)
 if [ -n "$PUB" ]; then
-  code() { curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
+  PUB_HOST=$(printf '%s' "$PUB" | "$PYTHON" -c 'import sys,urllib.parse; u=urllib.parse.urlparse(sys.stdin.read()); print(u.hostname or "")')
+  PUB_PORT=$(printf '%s' "$PUB" | "$PYTHON" -c 'import sys,urllib.parse; u=urllib.parse.urlparse(sys.stdin.read()); print(u.port or (443 if u.scheme == "https" else 80))')
+  curl_route() {
+    if [ "$DEPLOY_SMOKE" = "1" ]; then
+      curl -ks --resolve "$PUB_HOST:$PUB_PORT:127.0.0.1" "$@"
+    else
+      curl -ks "$@"
+    fi
+  }
+  code() { curl_route -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
   c=$(code "$PUB/healthz")
   [ "$c" = "200" ] && ok "GET $PUB/healthz -> 200" || bad "GET $PUB/healthz -> $c"
-  # token gate: denied without, JSON with
+  if [ "$DEPLOY_SMOKE" = "1" ]; then
+    public_c=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "$PUB/api/clients/dapital/renders")
+    [ "$public_c" = "503" ] && ok "network client blocked by cross-version deploy gate" \
+                            || bad "network API -> $public_c during deploy smoke (expected 503)"
+  fi
+  # Loopback activation probes bypass only the file gate, then exercise the
+  # same TLS vhost, Nginx locations, app auth, and worker proxy policy that will
+  # become public at commit.
   c=$(code "$PUB/api/clients/dapital/renders")
-  [ "$c" = "403" ] && ok "renders API without token -> 403 (gate armed)" \
+  [ "$c" = "403" ] && ok "renders API without token -> 403 (auth gate armed)" \
                    || bad "renders API without token -> $c (expected 403)"
   if [ -n "$TOK" ]; then
-    body=$(curl -ks --max-time 15 -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/clients/dapital/renders")
+    c=$(code -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/worker/health")
+    body=$(curl_route --max-time 15 -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/clients/dapital/renders")
     case "$body" in
       '{'*'"ok"'*) ok "renders API with token -> JSON" ;;
       '<'*) bad "renders API with token -> HTML (nginx location missing for /api/clients)" ;;
       *) bad "renders API with token -> unexpected body: $(printf '%.80s' "$body")" ;;
     esac
-    c=$(code -H "X-ParkourForge-Worker-Proxy-Token: $TOK" "$PUB/api/worker/health")
     [ "$c" = "200" ] && ok "remix worker health via proxy -> 200" || bad "remix worker health via proxy -> $c"
   fi
   # Finished videos are public only through signed /api/library/file routes.
@@ -290,6 +409,8 @@ if [ -n "$PUB" ]; then
   [ "$c" = "404" ] && ok "direct fix editor -> 404" || bad "direct fix editor -> $c (expected 404)"
   c=$(code "$PUB/generated/renders/")
   [ "$c" = "404" ] && ok "unsigned generated renders -> 404" || bad "unsigned generated renders -> $c (expected 404)"
+  c=$(code "$PUB/generated/history/remix-artifacts/security-probe.mp4")
+  [ "$c" = "404" ] && ok "private generated history -> 404" || bad "private generated history -> $c (expected 404)"
   c=$(code -H 'Host: localhost' "$PUB/api/clients/dapital/renders")
   [ "$c" = "000" ] && ok "forged loopback Host dropped" || bad "forged loopback Host -> $c (expected empty 444)"
 else

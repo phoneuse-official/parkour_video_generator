@@ -7,6 +7,7 @@ import {
 } from "@/lib/productionWorkerLauncher";
 import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const runtime = "nodejs";
@@ -46,7 +47,7 @@ export async function GET(req: Request) {
   });
 }
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, "/api/production/workers");
   if (proxied) {
     return proxied;
@@ -102,3 +103,5 @@ export async function POST(req: Request) {
     );
   }
 }
+
+export const POST = auditedOperatorRoute(post);

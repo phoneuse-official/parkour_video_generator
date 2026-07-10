@@ -23,6 +23,7 @@ import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import { updateHistorySelection } from "@/lib/history";
 import { planSegments } from "@/lib/planner";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import { inferScriptMode } from "@/lib/sopCompliance";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
@@ -131,7 +132,7 @@ function resolveHighlightIndices(
   return highlighted;
 }
 
-export async function PATCH(req: Request) {
+async function patch(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -331,3 +332,5 @@ export async function PATCH(req: Request) {
 
   return NextResponse.json({ script: nextScript, response });
 }
+
+export const PATCH = auditedOperatorRoute(patch);

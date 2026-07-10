@@ -10,6 +10,7 @@ import {
   productionWorkerBaseUrl,
   proxyToProductionWorker,
 } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import {
   collectVpsResourceSnapshot,
   evaluateVpsSchedulerGate,
@@ -30,7 +31,7 @@ function stripCodeFence(value: string): string {
     .trim();
 }
 
-export async function POST(request: Request) {
+async function post(request: Request) {
   const proxied = await proxyToProductionWorker(request, "/api/command-center/operator");
   if (proxied) {
     return proxied;
@@ -135,3 +136,5 @@ export async function POST(request: Request) {
     });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

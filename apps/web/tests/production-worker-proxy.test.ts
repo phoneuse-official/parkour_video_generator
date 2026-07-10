@@ -82,18 +82,15 @@ it("does not turn an unauthenticated production request into an authenticated VP
   }
 });
 
-it("records the final denial when the production hop fails closed", async () => {
+it("leaves denied-request audit completion to the Route Handler wrapper", async () => {
   setEnv("NODE_ENV", "production");
   process.env.PRODUCTION_WORKER_BASE_URL = "https://worker.example/internal";
   process.env.WORKER_PROXY_TOKEN = "proxy-secret";
   const { proxyToProductionWorker } = await import("../lib/productionWorkerProxy");
   const originalFetch = globalThis.fetch;
-  const calls: Array<{ url: string; body: string }> = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    calls.push({
-      url: String(input),
-      body: init?.body ? await new Response(init.body).text() : "",
-    });
+  let called = false;
+  globalThis.fetch = (async () => {
+    called = true;
     return Response.json({ ok: true });
   }) as typeof fetch;
 
@@ -112,28 +109,25 @@ it("records the final denial when the production hop fails closed", async () => 
     );
 
     assert.equal(response?.status, 403);
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0]?.url, "https://worker.example/internal/api/internal/operator-audit");
-    const audit = JSON.parse(calls[0]?.body ?? "{}") as { id?: string; status?: number };
-    assert.equal(audit.id, "audit-denied-hop");
-    assert.equal(audit.status, 403);
+    assert.equal(called, false);
   } finally {
     globalThis.fetch = originalFetch;
     restoreNodeEnv();
   }
 });
 
-it("records the final production response status for the proxy audit id", async () => {
+it("does not duplicate completion when the Route Handler owns final audit", async () => {
   setEnv("NODE_ENV", "production");
   process.env.PRODUCTION_WORKER_BASE_URL = "https://worker.example/internal";
   process.env.WORKER_PROXY_TOKEN = "proxy-secret";
   const { proxyToProductionWorker } = await import("../lib/productionWorkerProxy");
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; body: string }> = [];
+  let forwardedHeaders = new Headers();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, body: init?.body ? await new Response(init.body).text() : "" });
-    if (url.endsWith("/api/internal/operator-audit")) return Response.json({ ok: true });
+    forwardedHeaders = new Headers(init?.headers);
     return Response.json({ accepted: true }, { status: 202 });
   }) as typeof fetch;
 
@@ -154,12 +148,10 @@ it("records the final production response status for the proxy audit id", async 
     );
 
     assert.equal(response?.status, 202);
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1]?.url, "https://worker.example/internal/api/internal/operator-audit");
-    const audit = JSON.parse(calls[1]?.body ?? "{}") as { id?: string; status?: number; durationMs?: number };
-    assert.equal(audit.id, "audit-final-status");
-    assert.equal(audit.status, 202);
-    assert.ok((audit.durationMs ?? -1) >= 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.url, "https://worker.example/api/render");
+    assert.equal(forwardedHeaders.get(OPERATOR_AUDIT_ID_HEADER), null);
+    assert.equal(forwardedHeaders.get(OPERATOR_AUDIT_STARTED_HEADER), null);
   } finally {
     globalThis.fetch = originalFetch;
     restoreNodeEnv();

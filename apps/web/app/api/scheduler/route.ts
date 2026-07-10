@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import {
   collectVpsResourceSnapshot,
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
   return NextResponse.json({ state, snapshot, policy: DEFAULT_VPS_SCHEDULER_POLICY });
 }
 
-export async function POST(request: Request) {
+async function post(request: Request) {
   const denied = await localAccess(request);
   if (denied) return denied;
   let body: {
@@ -63,3 +64,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: message.includes("not found") ? 404 : 409 });
   }
 }
+
+export const POST = auditedOperatorRoute(post);

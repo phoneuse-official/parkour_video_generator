@@ -1399,9 +1399,9 @@ def hard_ad_video(ad_id: str):
     ad = get_hard_ad(ad_id)
     if ad is None:
         raise HTTPException(status_code=404, detail="Hard ad not found.")
+    if str(ad.get("health") or "") != "available":
+        raise HTTPException(status_code=404, detail="Hard ad video is missing or unavailable.")
     target = hard_ad_path(ad)
-    if not target.exists():
-        raise HTTPException(status_code=404, detail="Hard ad video missing.")
     return FileResponse(target, filename=target.name)
 
 
@@ -2559,8 +2559,21 @@ def _validated_hard_ad_id(value: str) -> str | None:
     hard_ad = get_hard_ad(hard_ad_id)
     if hard_ad is None:
         raise HTTPException(status_code=400, detail="Selected hard ad was not found.")
-    if not bool(hard_ad.get("enabled", True)):
+    if not bool(hard_ad.get("configuredEnabled", hard_ad.get("enabled", True))):
         raise HTTPException(status_code=400, detail="Selected hard ad is disabled.")
+    health = str(hard_ad.get("health") or "").strip().lower()
+    if health == "missing":
+        raise HTTPException(
+            status_code=400,
+            detail="Selected hard ad is unavailable because its video file is missing.",
+        )
+    if health and health != "available":
+        raise HTTPException(
+            status_code=400,
+            detail="Selected hard ad is unavailable because its video file is unreadable or invalid.",
+        )
+    if not bool(hard_ad.get("enabled", True)):
+        raise HTTPException(status_code=400, detail="Selected hard ad is unavailable.")
     return hard_ad_id
 
 
@@ -2621,6 +2634,7 @@ def _queue_job_payload(
     *,
     variant_index: int = 1,
     variant_count: int = 1,
+    validated_hard_ad_id: str | None = None,
 ) -> dict[str, Any]:
     job_id = f"job_{uuid.uuid4().hex[:8]}"
     mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
@@ -2689,7 +2703,7 @@ def _queue_job_payload(
         "product_url": request.productUrl,
         "target_audience": request.targetAudience,
         "cta_text": request.ctaText,
-        "hard_ad_id": _validated_hard_ad_id(request.hardAdId),
+        "hard_ad_id": validated_hard_ad_id or _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
     }
 
@@ -2704,6 +2718,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     user = _require_user()
     payloads = [
         _queue_job_payload(
@@ -2711,6 +2726,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
             request,
             variant_index=variant_index,
             variant_count=variant_count,
+            validated_hard_ad_id=hard_ad_id,
         )
         for video in selected_videos
         for variant_index in range(1, variant_count + 1)

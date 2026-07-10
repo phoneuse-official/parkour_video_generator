@@ -10,6 +10,7 @@ import {
 import { getGeneratedRenderPath } from "@/lib/generatedPaths";
 import { uploadRenderedVideoToDrive } from "@/lib/googleDrive";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { isSafeVariantId } from "@/lib/variant";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
@@ -17,7 +18,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
-export async function POST(req: Request) {
+async function post(req: Request) {
   const proxied = await proxyToProductionWorker(req, new URL(req.url).pathname);
   if (proxied) {
     return proxied;
@@ -131,3 +132,5 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ upload });
 }
+
+export const POST = auditedOperatorRoute(post);

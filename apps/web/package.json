@@ -10,7 +10,11 @@
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/*.test.ts",
     "backgrounds:upload:supabase": "tsx scripts/upload-supabase-backgrounds.ts",
+    "db:schema:migrate": "node --conditions=react-server --import tsx scripts/migrate-authoritative-databases.ts",
+    "db:schema:check": "node --conditions=react-server --import tsx scripts/migrate-authoritative-databases.ts --check",
+    "artifacts:maintain": "node --conditions=react-server --import tsx scripts/maintain-render-artifacts.ts",
     "artifacts:reconcile": "node --conditions=react-server --import tsx scripts/reconcile-render-artifacts.ts",
+    "artifacts:sync-remix": "node --conditions=react-server --import tsx scripts/sync-remix-artifacts.ts",
     "studio": "remotion studio remotion/index.ts",
     "render": "remotion render remotion/index.ts Main out.mp4"
   },

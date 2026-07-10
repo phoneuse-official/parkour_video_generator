@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 
 import { extractSocialPost } from "@/lib/socialExtract";
-import { withOperatorAuditCompletion } from "@/lib/operatorAuditRemote";
+import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import type { LinkedinExtractRequest, LinkedinExtractResponse } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function handlePost(req: Request) {
+export async function sourceExtractPost(req: Request) {
   let body: LinkedinExtractRequest;
   try {
     body = (await req.json()) as LinkedinExtractRequest;
@@ -55,6 +55,4 @@ async function handlePost(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
-  return withOperatorAuditCompletion(req, () => handlePost(req));
-}
+export const POST = auditedOperatorRoute(sourceExtractPost);

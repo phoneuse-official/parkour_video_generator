@@ -2,6 +2,10 @@ import { after } from "next/server";
 
 import { OPERATOR_EMAIL_HEADER } from "@/lib/operatorAuth";
 import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
+import {
+  deploymentWriteGateMarker,
+  deploymentWriteGateResponse,
+} from "@/lib/deploymentWriteGate";
 
 export const OPERATOR_AUDIT_ID_HEADER = "X-ParkourForge-Audit-Id";
 export const OPERATOR_AUDIT_STARTED_HEADER = "X-ParkourForge-Audit-Started-At";
@@ -28,6 +32,11 @@ type OperatorAuditCompletionOptions = {
    */
   standaloneOperator?: string | (() => string);
 };
+
+type OperatorRouteHandler<TRequest extends Request, TArgs extends unknown[]> = (
+  request: TRequest,
+  ...args: TArgs
+) => Response | Promise<Response>;
 
 function auditBaseUrl(): string | null {
   const value = process.env.PRODUCTION_WORKER_BASE_URL?.trim().replace(/\/+$/, "");
@@ -103,8 +112,21 @@ export async function postRemoteOperatorAudit(
   timeoutMs = 3_000,
 ): Promise<boolean> {
   const base = auditBaseUrl();
+  if (!base) {
+    if (process.env.PARKOURFORGE_OPERATOR_AUDIT_LOCAL?.trim() !== "1") return false;
+    try {
+      // The VPS web service deliberately leaves PRODUCTION_WORKER_BASE_URL
+      // unset to avoid self-proxying. Its explicitly enabled audit sink writes
+      // to the same authoritative history directory without an HTTP roundtrip.
+      const { appendOperatorAudit } = await import("@/lib/operatorAudit");
+      await appendOperatorAudit(event);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   const token = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (!base || !token) return false;
+  if (!token) return false;
   try {
     const response = await fetch(`${base}/api/internal/operator-audit`, {
       method: "POST",
@@ -121,9 +143,12 @@ export async function postRemoteOperatorAudit(
     return false;
   }
 }
-function queueRemoteOperatorAudit(event: RemoteOperatorAuditEvent): void {
+function queueRemoteOperatorAudit(
+  event: () => RemoteOperatorAuditEvent | null,
+): void {
   const task = async () => {
-    await postRemoteOperatorAudit(event, 2_000);
+    const completed = event();
+    if (completed) await postRemoteOperatorAudit(completed, 2_000);
   };
   try {
     // Route Handlers do not expose NextFetchEvent.waitUntil. `after` keeps the
@@ -155,14 +180,15 @@ export async function withOperatorAuditCompletion<T extends Response>(
       );
 
   const complete = (status: number) => {
-    const event = standaloneStarted
+    // Build the completion inside `after`, not when the Response object is
+    // created, so streaming responses report their actual finished duration.
+    queueRemoteOperatorAudit(() => standaloneStarted
       ? completedStandaloneOperatorAudit(
           standaloneStarted,
           status,
           typeof standaloneOperator === "function" ? standaloneOperator() : standaloneOperator,
         )
-      : completedOperatorAudit(request, status);
-    if (event) queueRemoteOperatorAudit(event);
+      : completedOperatorAudit(request, status));
   };
 
   try {
@@ -173,4 +199,19 @@ export async function withOperatorAuditCompletion<T extends Response>(
     complete(500);
     throw error;
   }
+}
+
+/** Apply final-status auditing to every mutating Route Handler, regardless of
+ * whether it returns a Vercel→VPS proxy response or executes the VPS fallback. */
+export function auditedOperatorRoute<
+  TRequest extends Request,
+  TArgs extends unknown[],
+>(handler: OperatorRouteHandler<TRequest, TArgs>): OperatorRouteHandler<TRequest, TArgs> {
+  return (request, ...args) => withOperatorAuditCompletion(
+    request,
+    () => {
+      const marker = deploymentWriteGateMarker();
+      return marker ? deploymentWriteGateResponse(marker) : handler(request, ...args);
+    },
+  );
 }
