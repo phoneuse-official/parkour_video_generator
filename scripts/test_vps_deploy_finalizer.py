@@ -22,6 +22,8 @@ def run_finalizer(
     terminal_content: str | None = None,
     terminal_mode: int = 0o600,
     authorization_content: str = "stale\n",
+    flock_failure: bool = False,
+    terminal_during_flock: bool = False,
 ) -> tuple[Path, Path, Path, Path]:
     lock = root / "lock"
     active = lock / "active"
@@ -64,7 +66,18 @@ def run_finalizer(
     )
     systemctl.chmod(0o755)
     flock = fake_bin / "flock"
-    flock.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    flock.write_text(
+        "#!/bin/sh\n"
+        "if [ \"${PARKOURFORGE_TEST_TERMINAL_DURING_FLOCK:-0}\" = 1 ]; then\n"
+        "  printf 'token=%s\\nphase=%s\\noutcome=phase-success\\n' \\\n"
+        "    \"$PARKOURFORGE_PHASE_TOKEN\" \"$PARKOURFORGE_PHASE_NAME\" \\\n"
+        "    > \"$PARKOURFORGE_PHASE_FINALIZER_RECEIPT\"\n"
+        "  chmod 0600 \"$PARKOURFORGE_PHASE_FINALIZER_RECEIPT\"\n"
+        "fi\n"
+        "[ \"${PARKOURFORGE_TEST_FLOCK_FAILURE:-0}\" != 1 ] || exit 75\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
     flock.chmod(0o755)
     timeout = fake_bin / "timeout"
     timeout.write_text(
@@ -87,6 +100,8 @@ def run_finalizer(
         "PARKOURFORGE_PHASE_AUTHORIZATION": str(authorization),
         "PARKOURFORGE_TEST_SYSTEMCTL_LOG": str(log),
         "PARKOURFORGE_TEST_SHOW_FAILURE": "1" if show_failure else "0",
+        "PARKOURFORGE_TEST_FLOCK_FAILURE": "1" if flock_failure else "0",
+        "PARKOURFORGE_TEST_TERMINAL_DURING_FLOCK": "1" if terminal_during_flock else "0",
     }
     completed = subprocess.run(
         [str(FINALIZER)],
@@ -158,6 +173,35 @@ def main() -> int:
         assert authorization.read_text(encoding="utf-8") == "newer rollback lease\n"
         assert not log.exists(), "completed fail-closed finalizer replay stopped restored services"
         assert completion.read_text(encoding="utf-8") == terminal_failure
+
+        replay_lock_timeout_root = Path(temporary) / "replay-lock-timeout"
+        replay_lock_timeout_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            replay_lock_timeout_root,
+            receipt_present=False,
+            terminal_content=terminal_failure,
+            authorization_content="newer phase holding mutex\n",
+            flock_failure=True,
+        )
+        assert not (lock / "write-gate").exists()
+        assert not (lock / "recovery-required").exists()
+        assert authorization.read_text(encoding="utf-8") == "newer phase holding mutex\n"
+        assert not log.exists(), "terminal replay reached systemd after a lock timeout"
+        assert completion.read_text(encoding="utf-8") == terminal_failure
+
+        terminal_during_lock_root = Path(temporary) / "terminal-during-lock"
+        terminal_during_lock_root.mkdir()
+        lock, authorization, log, completion = run_finalizer(
+            terminal_during_lock_root,
+            receipt_present=False,
+            terminal_during_flock=True,
+            authorization_content="newer phase after terminal publication\n",
+        )
+        assert not (lock / "write-gate").exists()
+        assert not (lock / "recovery-required").exists()
+        assert authorization.read_text(encoding="utf-8") == "newer phase after terminal publication\n"
+        assert not log.exists(), "post-lock terminal recheck reached systemd"
+        assert completion.read_text(encoding="utf-8") == terminal_success
 
         malformed_terminal_root = Path(temporary) / "malformed-terminal"
         malformed_terminal_root.mkdir()

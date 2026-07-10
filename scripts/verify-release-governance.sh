@@ -263,16 +263,20 @@ assert "write_completion phase-success" in finalizer
 assert "write_completion fail-closed" in finalizer
 assert '[ ! -e "$lock/recovery-required" ]' in finalizer
 assert "systemctl stop --no-block" in finalizer
-terminal_replay_guard = finalizer.index("terminal_outcome=")
-normal_success_check = finalizer.index("expected=$(printf", terminal_replay_guard)
+terminal_guard_definition = finalizer.index("terminal_receipt_complete()")
+prelock_terminal_check = finalizer.index("if terminal_receipt_complete; then", terminal_guard_definition)
+lock_attempt = finalizer.index("failed=0", prelock_terminal_check)
+postlock_terminal_check = finalizer.index("if terminal_receipt_complete; then", lock_attempt)
+normal_success_check = finalizer.index("expected=$(printf", postlock_terminal_check)
 service_stop = finalizer.index("systemctl stop --no-block", normal_success_check)
-assert terminal_replay_guard < normal_success_check < service_stop
-terminal_replay_block = finalizer[terminal_replay_guard:normal_success_check]
+assert terminal_guard_definition < prelock_terminal_check < lock_attempt
+assert lock_attempt < postlock_terminal_check < normal_success_check < service_stop
+terminal_replay_block = finalizer[terminal_guard_definition:normal_success_check]
 assert 'rm -f "$authorization"' not in terminal_replay_block
 for required in (
     'metadata.st_uid != os.geteuid()',
     'stat.S_IMODE(metadata.st_mode) != 0o600',
-    'for outcome in ("phase-success", "fail-closed")',
+    'for candidate in ("phase-success", "fail-closed")',
     'content == expected',
 ):
     assert required in finalizer, required
@@ -285,6 +289,9 @@ for required in (
     "wrong-mode-terminal",
     "newer phase lease",
     "newer rollback lease",
+    "replay-lock-timeout",
+    "terminal-during-lock",
+    "PARKOURFORGE_TEST_FLOCK_FAILURE",
 ):
     assert required in finalizer_test, required
 assert "ExecStopPost=" not in deploy
