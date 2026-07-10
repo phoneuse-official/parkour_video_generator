@@ -45,7 +45,8 @@ root = Path(".")
 package = json.loads((root / "package.json").read_text())
 node = (root / ".node-version").read_text().strip()
 python = (root / ".python-version").read_text().strip()
-assert package["engines"]["node"] == node
+assert package["engines"]["node"] == "24.x"
+assert node == "24.18.0"
 assert package["packageManager"] == "pnpm@10.34.0"
 assert python == "3.12.13"
 
