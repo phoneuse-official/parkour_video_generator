@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
+import { useEffect, useState } from "react";
 import { LanguageToggle } from "@/components/layout/language-toggle";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -73,6 +74,20 @@ export function Sidebar() {
   const pathname = usePathname();
   const { theme, setTheme } = useTheme();
   const t = useT();
+  const [authenticationRequired, setAuthenticationRequired] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/session", { cache: "no-store" })
+      .then(async (response) => response.ok
+        ? response.json() as Promise<{ authenticationRequired?: unknown }>
+        : null)
+      .then((payload) => {
+        if (active) setAuthenticationRequired(payload?.authenticationRequired === true);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const signOut = async () => {
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -159,15 +174,17 @@ export function Sidebar() {
                 <div className="truncate text-[10px] leading-tight text-muted-foreground">{t(user.tier)}</div>
               </div>
             )}
-            <button
-              type="button"
-              onClick={signOut}
-              className={cn("rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground", sidebarCollapsed && "hidden")}
-              title={t("Sign out")}
-              aria-label={t("Sign out")}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+            {authenticationRequired && (
+              <button
+                type="button"
+                onClick={signOut}
+                className={cn("rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground", sidebarCollapsed && "hidden")}
+                title={t("Sign out")}
+                aria-label={t("Sign out")}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       )}
