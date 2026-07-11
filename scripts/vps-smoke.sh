@@ -330,6 +330,31 @@ for unit in parkourforge-video-worker parkourforge-projectx; do
     && ok "unit $unit VIDEO_WORKER_ROOT_DIR uses current release" \
     || bad "unit $unit VIDEO_WORKER_ROOT_DIR='$live_root'"
 done
+worker_video_root=$(process_env_val parkourforge-video-worker CODEX_VIDEO_ROOT_DIR)
+worker_projectx_root=$(process_env_val parkourforge-video-worker PROJECTX_ROOT_DIR)
+worker_runtime_root=$(process_env_val parkourforge-video-worker VIDEO_WORKER_RUNTIME_DIR)
+worker_service_root=$(process_env_val parkourforge-video-worker VIDEO_WORKER_ROOT_DIR)
+child_runtime_roots=$(
+  CODEX_VIDEO_ROOT_DIR="$worker_video_root" \
+  PROJECTX_ROOT_DIR="$worker_projectx_root" \
+  VIDEO_WORKER_RUNTIME_DIR="$worker_runtime_root" \
+  VIDEO_WORKER_ROOT_DIR="$worker_service_root" \
+  PYTHONPATH="$worker_service_root" \
+  "$PYTHON" -c '
+from app.pipeline import child_process_env
+env = child_process_env()
+print("|".join(env.get(key, "") for key in (
+    "CODEX_VIDEO_ROOT_DIR",
+    "PROJECTX_ROOT_DIR",
+    "VIDEO_WORKER_RUNTIME_DIR",
+    "VIDEO_WORKER_ROOT_DIR",
+)))
+' 2>/dev/null
+)
+expected_child_runtime_roots="$ROOT/services/video-worker|$ROOT/services/projectX|/data/parkourforge/runtime/video-worker|$ROOT/services/video-worker"
+[ "$child_runtime_roots" = "$expected_child_runtime_roots" ] \
+  && ok "video worker child processes retain current release/runtime roots" \
+  || bad "video worker child runtime roots are stale: $child_runtime_roots"
 for preview_setting in \
   INSTAGRAM_PREVIEW_MAX_BYTES=262144000 \
   INSTAGRAM_PREVIEW_DAILY_FILL_BYTES=5368709120 \
