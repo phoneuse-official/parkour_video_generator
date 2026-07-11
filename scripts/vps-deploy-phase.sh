@@ -576,7 +576,11 @@ verify_full_with_temporary_writers() {
   # skipped by ConditionPathExists, which otherwise leaves the timer enabled
   # but unproven until the following day.
   systemctl reset-failed parkourforge-sqlite-backup.service >/dev/null 2>&1 || true
-  systemctl start --wait parkourforge-sqlite-backup.service
+  if ! systemctl start --wait parkourforge-sqlite-backup.service; then
+    systemctl status parkourforge-sqlite-backup.service --no-pager -l >&2 || true
+    echo "Installed SQLite backup unit failed to start." >&2
+    exit 1
+  fi
   backup_result=$(systemctl show parkourforge-sqlite-backup.service -p Result --value)
   [ "$backup_result" = success ] || {
     systemctl status parkourforge-sqlite-backup.service --no-pager -l >&2 || true

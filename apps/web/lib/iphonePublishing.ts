@@ -359,7 +359,9 @@ export async function enqueueReadyRenderedVideos(options: {
   const platforms = options.platforms?.length ? options.platforms : DEFAULT_PLATFORMS;
   const limit = Math.max(1, Math.min(200, options.limit ?? 30));
   const queue = await readQueue();
-  const { resolveArtifactQaProjection } = await import("@/lib/artifactQaProjection");
+  const { artifactQaPublishBlockReason, resolveArtifactQaProjection } = await import(
+    "@/lib/artifactQaProjection"
+  );
   const now = new Date().toISOString();
   const tasks: PublishingTask[] = [];
   let skippedExisting = 0;
@@ -374,8 +376,7 @@ export async function enqueueReadyRenderedVideos(options: {
       for (const [variantId, metadata] of Object.entries(variants ?? {})) {
         const qa = resolveArtifactQaProjection(companyId, variantId);
         if (
-          qa.kind !== "authoritative" ||
-          !qa.readyToPost ||
+          artifactQaPublishBlockReason(qa) ||
           metadata.driveUploadStatus !== "uploaded" ||
           !metadata.driveFileId
         ) {
@@ -443,7 +444,7 @@ export async function claimNextPublishingTask(options: {
   const setup = await ensureIphonePublishingSetup();
   const rows = await readTaskRows(setup.spreadsheetId);
   const now = new Date();
-  const candidate = rows
+  const candidates = rows
     .filter((item) => item.task.status === "READY")
     .filter((item) => !options.platform || item.task.platform === options.platform)
     .filter((item) => isDue(item.task.scheduledAt, now))
@@ -451,24 +452,51 @@ export async function claimNextPublishingTask(options: {
       (left, right) =>
         right.task.priority - left.task.priority ||
         left.task.updatedAt.localeCompare(right.task.updatedAt),
-    )[0];
+    );
 
-  if (!candidate) {
+  if (candidates.length === 0) {
     return { task: null, setup };
   }
 
-  const task: PublishingTask = {
-    ...candidate.task,
-    status: "POSTING",
-    error: "",
-    updatedAt: now.toISOString(),
-  };
-  await updateTaskRow({ spreadsheetId: setup.spreadsheetId, rowNumber: candidate.rowNumber, task });
-
+  const { artifactQaPublishBlockReason, resolveArtifactQaProjection } = await import(
+    "@/lib/artifactQaProjection"
+  );
   const { drive } = await getDriveRuntime();
-  await moveFileToFolder(drive, task.driveFileId, setup.folders.Posting).catch(() => undefined);
+  for (const candidate of candidates) {
+    const qa = resolveArtifactQaProjection(candidate.task.companyId, candidate.task.variantId);
+    const blockedReason = artifactQaPublishBlockReason(qa);
+    if (blockedReason) {
+      const rejectedTask: PublishingTask = {
+        ...candidate.task,
+        status: "NEEDS_REVIEW",
+        error: blockedReason,
+        updatedAt: now.toISOString(),
+      };
+      await updateTaskRow({
+        spreadsheetId: setup.spreadsheetId,
+        rowNumber: candidate.rowNumber,
+        task: rejectedTask,
+      });
+      await moveFileToFolder(
+        drive,
+        rejectedTask.driveFileId,
+        setup.folders["Needs Review"],
+      ).catch(() => undefined);
+      continue;
+    }
 
-  return { task, setup };
+    const task: PublishingTask = {
+      ...candidate.task,
+      status: "POSTING",
+      error: "",
+      updatedAt: now.toISOString(),
+    };
+    await updateTaskRow({ spreadsheetId: setup.spreadsheetId, rowNumber: candidate.rowNumber, task });
+    await moveFileToFolder(drive, task.driveFileId, setup.folders.Posting).catch(() => undefined);
+    return { task, setup };
+  }
+
+  return { task: null, setup };
 }
 
 export async function updatePublishingTaskStatus(options: {
