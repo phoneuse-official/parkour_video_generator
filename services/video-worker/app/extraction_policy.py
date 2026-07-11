@@ -4,11 +4,12 @@ from __future__ import annotations
 def must_cut_policy_block() -> str:
     return (
         "Core decision rule: first identify what MUST be cut from the template layer. "
-        "There are only three must-cut classes. "
+        "There are four must-cut classes. "
         "(1) Template background video/gameplay layer: any non-source background footage such as Minecraft, Subway Surfers, parkour, runner gameplay, or any other decorative background video behind or around the real material. "
         "(2) Template subtitle layer: subtitle text, subtitle animation, karaoke highlights, caption bands, or any recurring caption decoration added by the template. "
         "(3) Template overlay character layer: cartoon characters, reaction cutouts, floating heads, facecam circles, meme bubbles, speaker bubbles, or decorative stickers that belong to the template rather than the source material. "
-        "Anything that is NOT clearly one of those three must-cut classes should be treated as true source material and preserved. "
+        "(4) Source-creator self-promotion layer: an Instagram profile page/card or profile B-roll for the source author; an avatar, username/handle, Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card that promotes the source author. This class is never reusable material. Exclude every pixel of a small creator overlay; when a profile card or end card fills the meaningful content area, use full_green for that interval. The configured source creators are @griffins.tech, @technerdpeter, @codewith.peter, @codewithpetergriffin, @fullstackpeter, and @petercodelogic. "
+        "Anything that is NOT clearly one of those four must-cut classes should be treated as true source material and preserved. "
         "Do NOT cut a region merely because it contains text, a white panel, a black panel, UI, screenshots, people, or game-like imagery; cut it only if it clearly belongs to the template layer rather than the source material. "
         "Do NOT use a texture blacklist. Sky, stone, grass, tunnels, HUD-like graphics, subway tracks, or runner scenes are must-cut only when they are part of the template background layer outside the real material."
     )
@@ -17,7 +18,7 @@ def must_cut_policy_block() -> str:
 def preserve_policy_block() -> str:
     return (
         "Preservation rule: once the must-cut layers are excluded, everything else is source material that must stay. "
-        "Source material panels can be ANY size and can sit ANYWHERE in the frame, including edges and corners: small logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. "
+        "Source material panels can be ANY size and can sit ANYWHERE in the frame, including edges and corners: small product logo cards, app icons, brand badges, stickers showing source content, and floating side panels are source material too. A source creator's own profile/follow/handle promotion is the explicit exception and must be cut. "
         "Do not classify a panel as a template sticker or template overlay merely because it is small, floating, or peripheral; it is a must-cut overlay only when it clearly belongs to the template layer rather than the source content. "
         "Box EACH separate source panel as its own region; multiple regions per frame are expected. Do not merge separate panels into one box, and do not skip a panel because it is small or peripheral. If the source video is ITSELF a template-format video (it shows its own burned-in captions, its own cartoon character overlays, or its own gameplay background), those layers are template layer and must be cut: keep only the true content panels above/inside them. Never let a keep box extend past a content panel's edge into surrounding background, captions, or characters — if one box would span both a content panel and such surroundings, tighten the box to the content panel only. "
         "When uncertain, preserve the possible source material and mark the boundary as lower confidence rather than shaving it away."

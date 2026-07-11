@@ -20,6 +20,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 APP_ROOT = PROJECT_ROOT.parents[1]
 CODEX_ROOT = Path(os.getenv("CODEX_VIDEO_ROOT_DIR", APP_ROOT / "services" / "video-worker"))
 FINAL_QA = CODEX_ROOT / "run_full_video_final_qa.py"
+if str(CODEX_ROOT) not in sys.path:
+    sys.path.insert(0, str(CODEX_ROOT))
+
+from app.creator_contamination import (  # noqa: E402
+    normalize_creator_visual_issue_type,
+    text_has_creator_visual_identity_leak,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -447,6 +454,28 @@ def build_gate_result(final_qa_payload: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _text_has_creator_identity_leak(value: object) -> bool:
+    return text_has_creator_visual_identity_leak(value)
+
+
+def qa_has_creator_identity_leak(qa_payload: dict[str, object]) -> bool:
+    if _text_has_creator_identity_leak(qa_payload.get("summary")):
+        return True
+    issues = qa_payload.get("issues")
+    if not isinstance(issues, list):
+        return False
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_").replace(" ", "_")
+        description = str(issue.get("description") or "")
+        if normalize_creator_visual_issue_type(issue_type) or _text_has_creator_identity_leak(
+            f"{issue_type} {description}"
+        ):
+            return True
+    return False
+
+
 def payload_is_fallback(payload: dict[str, object]) -> bool:
     meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
     return bool(
@@ -492,12 +521,24 @@ def constrain_release_gate(
     real_qa_pass = qa_pass and not qa_fallback
     fallback_blocked = (qa_fallback or negative_fallback) and not (dense_passed or real_qa_pass)
     dense_blocked = dense_count > 0 and not real_qa_pass
-    release_ready = bool(gate.get("release_ready")) and not fallback_blocked and not dense_blocked
+    creator_identity_blocked = (
+        bool(gate.get("creator_identity_blocked"))
+        or qa_has_creator_identity_leak(qa_payload)
+        or qa_has_creator_identity_leak(dense_payload or {})
+    )
+    release_ready = (
+        bool(gate.get("release_ready"))
+        and not fallback_blocked
+        and not dense_blocked
+        and not creator_identity_blocked
+    )
     reasons = [str(gate.get("reason") or "").strip()]
     if dense_blocked:
         reasons.append(f"Dense keep-frame audit found {dense_count} issue(s).")
     if fallback_blocked:
         reasons.append("Fallback QA/profile state requires either a clean dense audit or a real final-QA pass.")
+    if creator_identity_blocked:
+        reasons.append("Source-creator identity/profile/follow material remains in the output.")
     return {
         **gate,
         "release_ready": release_ready,
@@ -509,6 +550,7 @@ def constrain_release_gate(
         "negative_profile_fallback": negative_fallback,
         "fallback_blocked": fallback_blocked,
         "dense_keep_blocked": dense_blocked,
+        "creator_identity_blocked": creator_identity_blocked,
     }
 
 
@@ -649,6 +691,14 @@ def write_timeout_blocking_final_qa(final_qa_path: Path, timeout_sec: int, risk_
 
 def forced_delivery_gate(qa_payload: dict[str, object], *, video: Path, plan: Path) -> dict[str, object]:
     gate = build_gate_result(qa_payload)
+    if qa_has_creator_identity_leak(qa_payload):
+        return {
+            **gate,
+            "release_ready": False,
+            "forced_delivery": False,
+            "creator_identity_blocked": True,
+            "reason": "Source-creator identity/profile/follow material remains in the output.",
+        }
     if video.exists() and plan.exists():
         return {
             **gate,

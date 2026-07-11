@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -39,17 +40,109 @@ class HardAdVariantTests(unittest.TestCase):
         self.assertNotIn("gblur", filter_complex)
         self.assertNotIn("overlay=(W-w)/2:(H-h)/2", filter_complex)
 
-    def test_growth_hard_ad_rows_preappend_to_source(self) -> None:
-        self.assertTrue(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": "ad_1"}))
+    def test_append_is_atomic_and_validates_main_plus_ad_duration(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ads_dir = root / "ads"
+            ads_dir.mkdir()
+            main = root / "main.mp4"
+            ad_path = ads_dir / "tail.mp4"
+            output = root / "final.mp4"
+            for path, color, frequency in (
+                (main, "blue", "440"),
+                (ad_path, "red", "660"),
+            ):
+                subprocess.run(
+                    [
+                        "ffmpeg", "-y",
+                        "-f", "lavfi", "-i", f"color=c={color}:s=320x568:r=30:d=0.8",
+                        "-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=0.8",
+                        "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                        str(path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", ads_dir):
+                result = hard_ads.append_hard_ad_to_video(
+                    main_video=main,
+                    ad={"filename": "tail.mp4"},
+                    output_path=output,
+                    variant_profile={"hardAdMode": "original"},
+                )
+
+            metadata = hard_ads.probe_video(result)
+            self.assertEqual(result, output)
+            self.assertTrue(metadata["hasAudio"])
+            self.assertAlmostEqual(float(metadata["durationSec"]), 1.6, delta=0.25)
+            self.assertEqual(list(root.glob(".*.part.mp4")), [])
+
+    def test_failed_append_leaves_an_existing_final_untouched(self) -> None:
+        from app import hard_ads
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            ads_dir = root / "ads"
+            ads_dir.mkdir()
+            main = root / "main.mp4"
+            ad_path = ads_dir / "tail.mp4"
+            output = root / "final.mp4"
+            main.write_bytes(b"main")
+            ad_path.write_bytes(b"ad")
+            output.write_bytes(b"existing-final")
+            metadata = {
+                "durationSec": 4.0,
+                "width": 1080,
+                "height": 1920,
+                "videoCodec": "h264",
+                "pixelFormat": "yuv420p",
+                "audioCodec": "aac",
+                "audioSampleRate": 44100,
+                "audioChannelLayout": "stereo",
+                "fps": 30.0,
+                "hasAudio": True,
+            }
+            failed = subprocess.CompletedProcess([], 1, stdout="", stderr="encode failed")
+            with mock.patch.object(hard_ads, "HARD_ADS_DIR", ads_dir), mock.patch.object(
+                hard_ads, "probe_video", return_value=metadata
+            ), mock.patch.object(
+                hard_ads, "_append_hard_ad_stream_copy", side_effect=RuntimeError("copy failed")
+            ), mock.patch.object(hard_ads.subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, "encode failed"):
+                    hard_ads.append_hard_ad_to_video(
+                        main_video=main,
+                        ad={"filename": "tail.mp4"},
+                        output_path=output,
+                        variant_profile={"hardAdMode": "original"},
+                    )
+
+            self.assertEqual(output.read_bytes(), b"existing-final")
+            self.assertEqual(list(root.glob(".*.part.mp4")), [])
+
+    def test_hard_ads_are_reserved_for_final_stage_append(self) -> None:
+        self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": "ad_1"}))
         self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "ad", "hard_ad_id": "ad_1"}))
         self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": ""}))
 
-    def test_detects_preappended_source_path(self) -> None:
-        source = "/tmp/job_123_source_with_hard_ad.mp4"
+    def test_legacy_preappend_requires_the_exact_worker_generated_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir) / "job_123"
+            source = work_dir / "job_123_source_with_hard_ad.mp4"
+            malicious_name = Path(tmp_dir) / "upload_source_with_hard_ad.mp4"
 
-        self.assertTrue(path_looks_like_hard_ad_source(source))
-        self.assertTrue(row_has_preappended_hard_ad_source({"original_path": source}))
-        self.assertFalse(row_has_preappended_hard_ad_source({"original_path": "/tmp/job_123_original.mp4"}))
+            self.assertTrue(path_looks_like_hard_ad_source(source))
+            self.assertTrue(
+                row_has_preappended_hard_ad_source(
+                    {"id": "job_123", "work_dir": str(work_dir), "original_path": str(source)}
+                )
+            )
+            self.assertFalse(
+                row_has_preappended_hard_ad_source(
+                    {"id": "job_123", "work_dir": str(work_dir), "original_path": str(malicious_name)}
+                )
+            )
 
     def test_local_final_append_skips_preappended_source(self) -> None:
         from app import pipeline
@@ -58,6 +151,8 @@ class HardAdVariantTests(unittest.TestCase):
             work_dir = Path(tmp_dir)
             final_output = work_dir / "final.mp4"
             row = {
+                "id": "job_1",
+                "work_dir": str(work_dir),
                 "project_mode": "growth",
                 "hard_ad_id": "ad_1",
                 "original_path": str(work_dir / "job_1_source_with_hard_ad.mp4"),
@@ -69,12 +164,8 @@ class HardAdVariantTests(unittest.TestCase):
             self.assertEqual(result, final_output)
             append.assert_not_called()
 
-    def test_prepare_remix_source_video_prepends_hard_ad(self) -> None:
+    def test_prepare_remix_source_leaves_hard_ad_for_final_stage(self) -> None:
         from app import pipeline
-
-        def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
-            output_path.write_bytes(b"combined" * 256)
-            return output_path
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir)
@@ -82,15 +173,36 @@ class HardAdVariantTests(unittest.TestCase):
             source.write_bytes(b"source-video")
             row = {"project_mode": "growth", "hard_ad_id": "ad_1"}
 
-            with mock.patch.object(pipeline, "get_hard_ad", return_value={"id": "ad_1"}), mock.patch.object(
-                pipeline, "append_hard_ad_to_video", side_effect=fake_append
-            ) as append, mock.patch.object(pipeline, "update_job") as update_job:
+            with mock.patch.object(
+                pipeline, "normalize_source_video", return_value=source
+            ), mock.patch.object(pipeline, "append_hard_ad_to_video") as append, mock.patch.object(
+                pipeline, "update_job"
+            ) as update_job:
                 result = pipeline.prepare_remix_source_video("job_1", row, source, work_dir)
 
-            self.assertEqual(result.name, "job_1_source_with_hard_ad.mp4")
-            self.assertGreater(result.stat().st_size, 1024)
-            append.assert_called_once()
+            self.assertEqual(result, source)
+            append.assert_not_called()
             update_job.assert_any_call("job_1", {"original_path": str(result)})
+
+    def test_prepare_remix_source_does_not_append_hard_ad_twice(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            source = work_dir / "job_1_source_with_hard_ad.mp4"
+            source.write_bytes(b"already-combined")
+            row = {"project_mode": "growth", "hard_ad_id": "ad_1"}
+
+            with mock.patch.object(pipeline, "append_hard_ad_to_video") as append, mock.patch.object(
+                pipeline, "update_job"
+            ) as update_job:
+                result = pipeline.prepare_remix_source_video("job_1", row, source, work_dir)
+
+            self.assertEqual(result, source)
+            append.assert_not_called()
+            update_job.assert_called_once_with(
+                "job_1", {"original_path": str(source), "work_dir": str(work_dir)}
+            )
 
     def test_server_final_append_skips_preappended_source(self) -> None:
         from app import main as worker_main
@@ -98,6 +210,8 @@ class HardAdVariantTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             final_output = Path(tmp_dir) / "final.mp4"
             row = {
+                "id": "job_1",
+                "work_dir": str(Path(tmp_dir)),
                 "project_mode": "growth",
                 "hard_ad_id": "ad_1",
                 "original_path": str(Path(tmp_dir) / "job_1_source_with_hard_ad.mp4"),
@@ -109,7 +223,7 @@ class HardAdVariantTests(unittest.TestCase):
             self.assertEqual(result, final_output)
             append.assert_not_called()
 
-    def test_server_worker_source_prepend_updates_original_path(self) -> None:
+    def test_server_worker_source_keeps_raw_source_until_final_append(self) -> None:
         from app import main as worker_main
 
         def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
@@ -124,15 +238,85 @@ class HardAdVariantTests(unittest.TestCase):
             row = {"id": "job_1", "work_dir": "", "project_mode": "growth", "hard_ad_id": "ad_1"}
 
             with mock.patch.object(worker_main, "JOBS_DIR", jobs_dir), mock.patch.object(
-                worker_main, "get_hard_ad", return_value={"id": "ad_1"}
-            ), mock.patch.object(worker_main, "append_hard_ad_to_video", side_effect=fake_append), mock.patch.object(
-                worker_main, "update_job"
-            ) as update_job:
+                worker_main, "append_hard_ad_to_video", side_effect=fake_append
+            ) as append, mock.patch.object(worker_main, "update_job") as update_job:
                 result = worker_main._prepare_worker_source_with_hard_ad(row, source)
 
-            self.assertEqual(result, jobs_dir / "job_1" / "job_1_source_with_hard_ad.mp4")
-            self.assertGreater(result.stat().st_size, 1024)
-            update_job.assert_any_call("job_1", {"original_path": str(result), "work_dir": str(jobs_dir / "job_1")})
+            self.assertEqual(result, source)
+            append.assert_not_called()
+            update_job.assert_any_call(
+                "job_1", {"original_path": str(source), "work_dir": str(jobs_dir / "job_1")}
+            )
+
+    def test_final_stage_appends_hard_ad_exactly_once(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            final_output = work_dir / "final.mp4"
+            appended_output = work_dir / "job_1_with_hard_ad.mp4"
+            row = {
+                "id": "job_1",
+                "work_dir": str(work_dir),
+                "project_mode": "growth",
+                "hard_ad_id": "ad_1",
+                "original_path": str(work_dir / "raw_original.mp4"),
+            }
+
+            def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
+                self.assertEqual(main_video, final_output)
+                self.assertEqual(output_path, appended_output)
+                return output_path
+
+            with mock.patch.object(pipeline, "_remote_worker_mode", return_value=False), mock.patch.object(
+                pipeline, "get_hard_ad", return_value={"id": "ad_1"}
+            ), mock.patch.object(pipeline, "append_hard_ad_to_video", side_effect=fake_append) as append, mock.patch.object(
+                pipeline, "update_job"
+            ):
+                result = pipeline._append_hard_ad_if_configured(
+                    "job_1", row, final_output, work_dir
+                )
+
+            self.assertEqual(result, appended_output)
+            append.assert_called_once()
+
+    def test_variant_with_different_ad_does_not_inherit_parent_preappend_marker(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            child_work = root / "child"
+            parent_work = root / "parent"
+            child_work.mkdir()
+            parent_work.mkdir()
+            final_output = child_work / "final.mp4"
+            child = {
+                "id": "child",
+                "parent_job_id": "parent",
+                "work_dir": str(child_work),
+                "hard_ad_id": "ad_2",
+                "original_path": str(child_work / "raw.mp4"),
+            }
+            parent = {
+                "id": "parent",
+                "work_dir": str(parent_work),
+                "hard_ad_id": "ad_1",
+                "original_path": str(parent_work / "parent_source_with_hard_ad.mp4"),
+            }
+
+            with mock.patch.object(pipeline, "_remote_worker_mode", return_value=False), mock.patch.object(
+                pipeline, "get_job_row", return_value=parent
+            ), mock.patch.object(
+                pipeline, "get_hard_ad", return_value={"id": "ad_2"}
+            ), mock.patch.object(
+                pipeline, "append_hard_ad_to_video", return_value=child_work / "child_with_hard_ad.mp4"
+            ) as append, mock.patch.object(pipeline, "update_job"):
+                result = pipeline._append_hard_ad_if_configured(
+                    "child", child, final_output, child_work
+                )
+
+            self.assertEqual(result, child_work / "child_with_hard_ad.mp4")
+            append.assert_called_once()
 
 
 class HardAdHealthTests(unittest.TestCase):
@@ -295,6 +479,39 @@ class HardAdHealthTests(unittest.TestCase):
                     worker_main._validated_hard_ad_id("ad_broken")
                 self.assertEqual(raised.exception.status_code, 400)
                 self.assertIn(expected, str(raised.exception.detail))
+
+
+class HardAdUploadValidationTests(unittest.TestCase):
+    def test_upload_rejects_overlong_or_over_4k_media_and_removes_the_copy(self) -> None:
+        from app import hard_ads
+
+        invalid_metadata = [
+            {"durationSec": 61.0, "width": 1080, "height": 1920, "size": 100},
+            {"durationSec": 8.0, "width": 4320, "height": 7680, "size": 100},
+        ]
+        for metadata in invalid_metadata:
+            with self.subTest(metadata=metadata), tempfile.TemporaryDirectory() as tmp_dir:
+                root = Path(tmp_dir)
+                ads_dir = root / "hard_ads"
+                index = ads_dir / "hard_ads.json"
+                source = root / "source.mp4"
+                source.write_bytes(b"video-bytes")
+                with mock.patch.object(hard_ads, "HARD_ADS_DIR", ads_dir), mock.patch.object(
+                    hard_ads, "HARD_ADS_INDEX", index
+                ), mock.patch.object(hard_ads, "probe_video", return_value=metadata):
+                    with self.assertRaisesRegex(ValueError, "60 seconds|4K"):
+                        hard_ads.create_hard_ad_from_upload(
+                            source_path=source,
+                            original_name="source.mp4",
+                            label="Too large",
+                            brand="",
+                            variant="",
+                        )
+
+                self.assertEqual(
+                    [path.name for path in ads_dir.iterdir() if path.name != "hard_ads.json"],
+                    [],
+                )
 
     def test_video_api_refuses_an_unavailable_index_entry(self) -> None:
         from fastapi import HTTPException

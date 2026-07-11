@@ -11,6 +11,7 @@ import cv2
 
 from app.case_learning import remember_full_video_qa
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
+from app.extraction_policy import must_cut_policy_block
 from app.video_case_loop import (
     chat_completion,
     draw_regions_on_frame,
@@ -175,6 +176,7 @@ def summarize_plan(plan_payload: dict[str, object]) -> list[dict[str, object]]:
 
 
 def build_full_video_qa_prompt(duration: float, plan_summary: list[dict[str, object]]) -> list[dict[str, object]]:
+    must_cut_policy = must_cut_policy_block()
     prompt = (
         "You are the FINAL QA auditor for a full vertical short-video material-extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -184,18 +186,20 @@ def build_full_video_qa_prompt(duration: float, plan_summary: list[dict[str, obj
         "Video 4 is a zoomed lower-band review of the processed output. "
         "Your job is to review the WHOLE timeline and judge whether the processed output is correct. "
         "The processed output is correct only if it preserves the whole true source material and excludes everything else. "
+        f"{must_cut_policy} "
         "Non-material content includes Minecraft/gameplay background, any subtitle text or subtitle animation, cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. "
         "A circle region is valid ONLY when the source material itself is truly circularly masked. "
         "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
+        "Zero-tolerance rule: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains anywhere in the processed output, the result must FAIL. "
         "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
         "Do NOT treat these textures as a global blacklist; if they are genuinely inside the real source material window, they are allowed. Fail only when they clearly belong to the template gameplay/background layer. "
         "Do NOT assume a white or black box is automatically valid source material if surrounding gameplay scenery is still visible. "
         "Use the zoomed lower-band review to inspect subtitle leakage and character leakage carefully. "
         "Do not flag internal UI/text that belongs inside the real source material. "
         "Return strict JSON only with this schema: "
-        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"overall_score":100,"pass":true,"summary":"short","issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"missing_material|background_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","suggested_action":"keep_regions|full_green|adjust_regions","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If the video is acceptable, set pass=true and issues to an empty array. "
         "Only include suggested_regions_keyframes when a region correction is really needed."
     )
@@ -210,6 +214,7 @@ def build_repair_plan_prompt(
     plan_summary: list[dict[str, object]],
     coarse_issues: list[dict[str, object]],
 ) -> list[dict[str, object]]:
+    must_cut_policy = must_cut_policy_block()
     prompt = (
         "You are the precise repair-plan generator for a full vertical short-video extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -223,6 +228,7 @@ def build_repair_plan_prompt(
         "Focus on the intervals that are truly wrong. Split a coarse issue into smaller repair windows when needed. "
         "Only suggest repairs that can be safely applied in one pass. "
         "The true source material must be preserved completely. "
+        f"{must_cut_policy} "
         "The following are NOT allowed inside the kept region unless they truly belong to the source material itself: "
         "Minecraft/gameplay background, template scenery, subtitle text, subtitle animation, cartoon characters, floating heads, reaction bubbles, or template decorations. "
         "Do NOT confuse material-internal text or UI with template subtitles. "
@@ -233,7 +239,7 @@ def build_repair_plan_prompt(
         "For every repair, explicitly judge both background leakage and material preservation. "
         "If your own fix would likely overcrop the material, set safe_to_apply=false. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "Only include issues that truly require a repair. "
         "Use 2 to 4 keyframes when the geometry changes within the repair interval. "
         "When the current region is mostly correct but too tall, shrink only the bottom edge in the corrected keyframes instead of inventing a new unrelated box. "

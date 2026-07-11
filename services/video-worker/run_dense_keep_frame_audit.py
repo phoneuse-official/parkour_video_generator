@@ -9,6 +9,10 @@ from pathlib import Path
 
 from app.case_learning import build_learning_prompt_block, remember_issue_payload
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
+from app.creator_contamination import (
+    normalize_creator_visual_issue_type,
+    text_has_creator_visual_identity_leak,
+)
 from app.extraction_policy import must_cut_policy_block, preserve_policy_block
 from app.video_case_loop import (
     chat_completion,
@@ -73,7 +77,8 @@ def build_dense_keep_audit_prompt(target_time: float, current_row: dict[str, obj
         "(1) did any original-template background video/gameplay layer leak into the kept material region, "
         "(2) did any original-template subtitle text/animated subtitle band leak into the kept material region, "
         "(3) did any original-template cartoon character / reaction head / floating overlay leak into the kept material region, and "
-        "(4) was any true source material cropped away too aggressively. "
+        "(4) did any source-creator profile/follow/handle promotion leak into the kept material region, and "
+        "(5) was any true source material cropped away too aggressively. "
         "Use the original frame as truth for what the real source material is. "
         "Use the processed frame as truth for what is currently being kept. "
         "A repair is valid only if it removes leaked template layers WITHOUT removing true source material. "
@@ -90,7 +95,7 @@ def build_dense_keep_audit_prompt(target_time: float, current_row: dict[str, obj
         "If every plausible trim still risks cutting real material, return that conservative trim anyway and set safe_to_apply=false rather than silently accepting the leak. "
         "A circle region is allowed only when the real source material itself is circularly masked. "
         "Return strict JSON only with this schema: "
-        '{"time_sec":0.0,"score":100,"pass":true,"issues":["short"],"repair":{"needed":false,"issue_type":"background_leak|subtitle_leak|character_leak|overtrimmed|none","action":"keep_regions|full_green|none","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short","material_present":true,"background_present":false,"safe_to_apply":true,"material_integrity_score":100,"background_leak_score":100}}. '
+        '{"time_sec":0.0,"score":100,"pass":true,"issues":["short"],"repair":{"needed":false,"issue_type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed|none","action":"keep_regions|full_green|none","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}],"reason":"short","material_present":true,"background_present":false,"safe_to_apply":true,"material_integrity_score":100,"background_leak_score":100}}. '
         "If no repair is needed, set action to none and regions_norm to an empty array."
     )
     if learning_notes:
@@ -248,6 +253,9 @@ def uncertain_audit_result(target_time: float, *, reason: str, raw_path: Path | 
 
 def normalize_issue_type(value: object) -> str:
     text = str(value or "").strip().lower()
+    creator_issue_type = normalize_creator_visual_issue_type(text)
+    if creator_issue_type:
+        return creator_issue_type
     aliases = {
         "background": "background_leak",
         "background_leak": "background_leak",
@@ -256,6 +264,12 @@ def normalize_issue_type(value: object) -> str:
         "character": "character_leak",
         "character_leak": "character_leak",
         "overlay": "character_leak",
+        "creator": "creator_identity_leak",
+        "creator_leak": "creator_identity_leak",
+        "creator_identity": "creator_identity_leak",
+        "creator_identity_leak": "creator_identity_leak",
+        "profile_leak": "creator_identity_leak",
+        "follow_overlay": "creator_identity_leak",
         "overtrimmed": "overtrimmed",
         "material_cropped": "overtrimmed",
         "cropped": "overtrimmed",
@@ -266,6 +280,8 @@ def normalize_issue_type(value: object) -> str:
 
 def infer_issue_type(issue_texts: list[str], repair_reason: str, background_present: bool) -> str:
     blob = " | ".join([*(str(item) for item in issue_texts), repair_reason]).lower()
+    if text_has_creator_visual_identity_leak(blob):
+        return "creator_identity_leak"
     if "subtitle" in blob:
         return "subtitle_leak"
     if any(token in blob for token in ("character", "overlay", "reaction", "peter", "stewie", "head")):
@@ -297,7 +313,7 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
     background_present = bool(repair.get("background_present", False))
     material_present = bool(repair.get("material_present", suggested_action == "adjust_regions"))
     issue_type = normalize_issue_type(repair.get("issue_type")) or infer_issue_type(list(row.get("issues") or []), str(repair.get("reason") or ""), background_present)
-    severity = "high" if issue_type in {"background_leak", "subtitle_leak", "character_leak"} or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
+    severity = "high" if issue_type in {"background_leak", "subtitle_leak", "character_leak", "creator_identity_leak"} or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
     return {
         "start": round(start, 3),
         "end": round(end, 3),

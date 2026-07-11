@@ -4,6 +4,8 @@ import json
 import re
 import shutil
 import subprocess
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +19,10 @@ VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm"}
 HARD_AD_HEALTH_AVAILABLE = "available"
 HARD_AD_HEALTH_MISSING = "missing"
 HARD_AD_HEALTH_UNAVAILABLE = "unavailable"
+HARD_ADS_LOCK = threading.RLock()
+HARD_AD_MAX_DURATION_SEC = 60.0
+HARD_AD_MAX_DIMENSION = 4096
+HARD_AD_MAX_PIXELS = 4096 * 2160
 
 
 def _now_iso() -> str:
@@ -47,16 +53,24 @@ def _ratio_to_float(value: Any) -> float:
 
 def ensure_hard_ads() -> None:
     HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+    stale_before = time.time() - 6 * 3600
+    for staged in HARD_ADS_DIR.glob(".direct-upload-*.part"):
+        try:
+            if staged.is_file() and staged.stat().st_mtime < stale_before:
+                staged.unlink(missing_ok=True)
+        except OSError:
+            continue
     if not HARD_ADS_INDEX.exists():
         HARD_ADS_INDEX.write_text(json.dumps({"ads": []}, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _read_index() -> list[dict[str, Any]]:
-    ensure_hard_ads()
-    try:
-        payload = json.loads(HARD_ADS_INDEX.read_text(encoding="utf-8"))
-    except Exception:
-        payload = {"ads": []}
+    with HARD_ADS_LOCK:
+        ensure_hard_ads()
+        try:
+            payload = json.loads(HARD_ADS_INDEX.read_text(encoding="utf-8"))
+        except Exception:
+            payload = {"ads": []}
     ads = payload.get("ads") if isinstance(payload, dict) else []
     if not isinstance(ads, list):
         return []
@@ -64,8 +78,11 @@ def _read_index() -> list[dict[str, Any]]:
 
 
 def _write_index(ads: list[dict[str, Any]]) -> None:
-    ensure_hard_ads()
-    HARD_ADS_INDEX.write_text(json.dumps({"ads": ads}, ensure_ascii=False, indent=2), encoding="utf-8")
+    with HARD_ADS_LOCK:
+        ensure_hard_ads()
+        staged = HARD_ADS_INDEX.with_name(f".{HARD_ADS_INDEX.name}.{uuid.uuid4().hex}.tmp")
+        staged.write_text(json.dumps({"ads": ads}, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged.replace(HARD_ADS_INDEX)
 
 
 def probe_video(path: Path) -> dict[str, Any]:
@@ -228,6 +245,17 @@ def path_looks_like_hard_ad_source(path: Path | str | None) -> bool:
     return "_source_with_hard_ad" in name
 
 
+def _row_value(row: Any, snake_key: str, camel_key: str = "") -> str:
+    try:
+        if snake_key in row.keys() and row[snake_key]:
+            return str(row[snake_key]).strip()
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        return str(row.get(snake_key) or (row.get(camel_key) if camel_key else "") or "").strip()
+    return ""
+
+
 def row_hard_ad_id(row: Any) -> str:
     try:
         if "hard_ad_id" in row.keys() and row["hard_ad_id"]:
@@ -251,18 +279,31 @@ def row_project_mode(row: Any) -> str:
 
 
 def should_preappend_hard_ad_to_source(row: Any) -> bool:
-    return row_project_mode(row) == "growth" and bool(row_hard_ad_id(row))
-
-
-def row_has_preappended_hard_ad_source(row: Any) -> bool:
-    try:
-        if "original_path" in row.keys():
-            return path_looks_like_hard_ad_source(row["original_path"])
-    except Exception:
-        pass
-    if isinstance(row, dict):
-        return path_looks_like_hard_ad_source(row.get("original_path") or row.get("originalPath"))
+    # Hard ads are appended only after source sanitization, extraction, visual
+    # QA, subtitles, and composition. This keeps the operator's ad untouched
+    # and prevents source-creator cleanup from cutting an ad CTA.
+    _ = row
     return False
+
+
+def row_has_preappended_hard_ad_source(
+    row: Any,
+    *,
+    job_id: str | None = None,
+    work_dir: Path | str | None = None,
+) -> bool:
+    """Trust only the exact worker-generated legacy path, never a filename substring."""
+    original_value = _row_value(row, "original_path", "originalPath")
+    resolved_job_id = str(job_id or _row_value(row, "id") or "").strip()
+    work_value = str(work_dir or _row_value(row, "work_dir", "workDir") or "").strip()
+    if not original_value or not resolved_job_id or not work_value:
+        return False
+    try:
+        return Path(original_value).resolve() == hard_ad_source_path(
+            resolved_job_id, Path(work_value)
+        ).resolve()
+    except OSError:
+        return False
 
 
 def create_hard_ad_from_upload(
@@ -273,82 +314,102 @@ def create_hard_ad_from_upload(
     brand: str,
     variant: str,
     enabled: bool = True,
+    move_source: bool = False,
 ) -> dict[str, Any]:
-    ensure_hard_ads()
-    suffix = Path(original_name or source_path.name).suffix.lower() or ".mp4"
-    if suffix not in VIDEO_EXTENSIONS:
-        raise ValueError("Upload an MP4, MOV, M4V, or WEBM hard ad video.")
-    ad_id = f"ad_{uuid.uuid4().hex[:8]}"
-    safe_name = _safe_slug(label or Path(original_name).stem or ad_id, ad_id)
-    filename = f"{ad_id}_{safe_name}{suffix}"
-    target = HARD_ADS_DIR / filename
-    shutil.copy2(source_path, target)
-    meta = probe_video(target)
-    if not meta.get("durationSec") or not meta.get("width") or not meta.get("height"):
-        try:
+    with HARD_ADS_LOCK:
+        ensure_hard_ads()
+        suffix = Path(original_name or source_path.name).suffix.lower() or ".mp4"
+        if suffix not in VIDEO_EXTENSIONS:
+            raise ValueError("Upload an MP4, MOV, M4V, or WEBM hard ad video.")
+        ad_id = f"ad_{uuid.uuid4().hex[:8]}"
+        safe_name = _safe_slug(label or Path(original_name).stem or ad_id, ad_id)
+        filename = f"{ad_id}_{safe_name}{suffix}"
+        target = HARD_ADS_DIR / filename
+        if move_source:
+            source_path.replace(target)
+        else:
+            shutil.copy2(source_path, target)
+        meta = probe_video(target)
+        if not meta.get("durationSec") or not meta.get("width") or not meta.get("height"):
+            try:
+                target.unlink(missing_ok=True)
+            except Exception:
+                pass
+            raise ValueError("Upload a valid hard ad video.")
+        duration_sec = float(meta.get("durationSec") or 0.0)
+        width = int(meta.get("width") or 0)
+        height = int(meta.get("height") or 0)
+        if duration_sec > HARD_AD_MAX_DURATION_SEC:
             target.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise ValueError("Upload a valid hard ad video.")
-    now = _now_iso()
-    item = {
-        "id": ad_id,
-        "label": str(label or Path(original_name).stem or "Hard Ad").strip(),
-        "brand": str(brand or "").strip(),
-        "variant": str(variant or "").strip(),
-        "filename": filename,
-        "originalName": original_name,
-        "enabled": bool(enabled),
-        "createdAt": now,
-        "updatedAt": now,
-        **meta,
-    }
-    ads = [existing for existing in _read_index() if str(existing.get("id") or "") != ad_id]
-    ads.insert(0, item)
-    _write_index(ads)
-    return public_hard_ad(item)
+            raise ValueError("Hard ad videos must be 60 seconds or shorter.")
+        if (
+            width > HARD_AD_MAX_DIMENSION
+            or height > HARD_AD_MAX_DIMENSION
+            or width * height > HARD_AD_MAX_PIXELS
+        ):
+            target.unlink(missing_ok=True)
+            raise ValueError("Hard ad videos must not exceed 4K resolution.")
+        now = _now_iso()
+        item = {
+            "id": ad_id,
+            "label": str(label or Path(original_name).stem or "Hard Ad").strip(),
+            "brand": str(brand or "").strip(),
+            "variant": str(variant or "").strip(),
+            "filename": filename,
+            "originalName": original_name,
+            "enabled": bool(enabled),
+            "createdAt": now,
+            "updatedAt": now,
+            **meta,
+        }
+        ads = [existing for existing in _read_index() if str(existing.get("id") or "") != ad_id]
+        ads.insert(0, item)
+        _write_index(ads)
+        return public_hard_ad(item)
 
 
 def update_hard_ad(ad_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-    ads = _read_index()
-    next_ads: list[dict[str, Any]] = []
-    updated: dict[str, Any] | None = None
-    for item in ads:
-        if str(item.get("id") or "") != str(ad_id or ""):
-            next_ads.append(item)
-            continue
-        next_item = dict(item)
-        for key in ["label", "brand", "variant"]:
-            if key in patch:
-                next_item[key] = str(patch.get(key) or "").strip()
-        if "enabled" in patch:
-            next_item["enabled"] = bool(patch.get("enabled"))
-        next_item["updatedAt"] = _now_iso()
-        updated = next_item
-        next_ads.append(next_item)
-    if updated is None:
-        return None
-    _write_index(next_ads)
-    return public_hard_ad(updated)
+    with HARD_ADS_LOCK:
+        ads = _read_index()
+        next_ads: list[dict[str, Any]] = []
+        updated: dict[str, Any] | None = None
+        for item in ads:
+            if str(item.get("id") or "") != str(ad_id or ""):
+                next_ads.append(item)
+                continue
+            next_item = dict(item)
+            for key in ["label", "brand", "variant"]:
+                if key in patch:
+                    next_item[key] = str(patch.get(key) or "").strip()
+            if "enabled" in patch:
+                next_item["enabled"] = bool(patch.get("enabled"))
+            next_item["updatedAt"] = _now_iso()
+            updated = next_item
+            next_ads.append(next_item)
+        if updated is None:
+            return None
+        _write_index(next_ads)
+        return public_hard_ad(updated)
 
 
 def delete_hard_ad(ad_id: str) -> bool:
-    ads = _read_index()
-    kept: list[dict[str, Any]] = []
-    removed: dict[str, Any] | None = None
-    for item in ads:
-        if str(item.get("id") or "") == str(ad_id or ""):
-            removed = item
-            continue
-        kept.append(item)
-    if removed is None:
-        return False
-    try:
-        hard_ad_path(removed).unlink(missing_ok=True)
-    except Exception:
-        pass
-    _write_index(kept)
-    return True
+    with HARD_ADS_LOCK:
+        ads = _read_index()
+        kept: list[dict[str, Any]] = []
+        removed: dict[str, Any] | None = None
+        for item in ads:
+            if str(item.get("id") or "") == str(ad_id or ""):
+                removed = item
+                continue
+            kept.append(item)
+        if removed is None:
+            return False
+        try:
+            hard_ad_path(removed).unlink(missing_ok=True)
+        except Exception:
+            pass
+        _write_index(kept)
+        return True
 
 
 def _append_audio_input(command: list[str], duration: float) -> int:
@@ -486,53 +547,80 @@ def append_hard_ad_to_video(
         raise RuntimeError(f"Hard ad video is missing: {ad_path}")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    staged_output = output_path.with_name(
+        f".{output_path.stem}.{uuid.uuid4().hex}.part{output_path.suffix or '.mp4'}"
+    )
     main_meta = probe_video(main_video)
     ad_meta = probe_video(ad_path)
     hard_ad_mode = profile_hard_ad_mode(variant_profile)
-    if hard_ad_mode == "original" and _hard_ad_stream_copy_compatible(main_meta, ad_meta):
-        try:
-            return _append_hard_ad_stream_copy(main_video, ad_path, output_path)
-        except Exception:
+    try:
+        stream_copy_done = False
+        if hard_ad_mode == "original" and _hard_ad_stream_copy_compatible(main_meta, ad_meta):
             try:
-                output_path.unlink(missing_ok=True)
+                _append_hard_ad_stream_copy(main_video, ad_path, staged_output)
+                stream_copy_done = True
             except Exception:
-                pass
+                staged_output.unlink(missing_ok=True)
 
-    command = ["ffmpeg", "-y", "-i", str(main_video), "-i", str(ad_path)]
+        if not stream_copy_done:
+            command = ["ffmpeg", "-y", "-i", str(main_video), "-i", str(ad_path)]
 
-    main_audio = "0:a" if main_meta.get("hasAudio") else None
-    ad_audio = "1:a" if ad_meta.get("hasAudio") else None
-    if main_audio is None:
-        main_audio = f"{_append_audio_input(command, float(main_meta.get('durationSec') or 0.0))}:a"
-    if ad_audio is None:
-        ad_audio = f"{_append_audio_input(command, float(ad_meta.get('durationSec') or 0.0))}:a"
+            main_audio = "0:a" if main_meta.get("hasAudio") else None
+            ad_audio = "1:a" if ad_meta.get("hasAudio") else None
+            if main_audio is None:
+                main_audio = f"{_append_audio_input(command, float(main_meta.get('durationSec') or 0.0))}:a"
+            if ad_audio is None:
+                ad_audio = f"{_append_audio_input(command, float(ad_meta.get('durationSec') or 0.0))}:a"
 
-    filter_complex = build_hard_ad_filter_complex(main_audio, ad_audio, hard_ad_mode)
-    command.extend(
-        [
-            "-filter_complex",
-            filter_complex,
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "160k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-        ]
-    )
-    result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "").strip()
-        raise RuntimeError(f"Hard ad append failed: {detail[-1200:]}")
-    return output_path
+            filter_complex = build_hard_ad_filter_complex(main_audio, ad_audio, hard_ad_mode)
+            command.extend(
+                [
+                    "-filter_complex",
+                    filter_complex,
+                    "-map",
+                    "[v]",
+                    "-map",
+                    "[a]",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "20",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-movflags",
+                    "+faststart",
+                    str(staged_output),
+                ]
+            )
+            result = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise RuntimeError(f"Hard ad append failed: {detail[-1200:]}")
+
+        if not staged_output.exists() or staged_output.stat().st_size <= 1024:
+            raise RuntimeError("Hard ad append did not produce a complete video.")
+        output_meta = probe_video(staged_output)
+        expected_duration = float(main_meta.get("durationSec") or 0.0) + float(
+            ad_meta.get("durationSec") or 0.0
+        )
+        actual_duration = float(output_meta.get("durationSec") or 0.0)
+        duration_tolerance = max(1.0, expected_duration * 0.03)
+        if (
+            expected_duration <= 0.0
+            or actual_duration <= 0.0
+            or abs(actual_duration - expected_duration) > duration_tolerance
+            or int(output_meta.get("width") or 0) <= 0
+            or int(output_meta.get("height") or 0) <= 0
+            or not bool(output_meta.get("hasAudio"))
+        ):
+            raise RuntimeError(
+                "Hard ad append validation failed: output duration/audio/video does not match the main plus ad inputs."
+            )
+        staged_output.replace(output_path)
+        return output_path
+    finally:
+        staged_output.unlink(missing_ok=True)

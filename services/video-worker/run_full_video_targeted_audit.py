@@ -127,7 +127,8 @@ def build_targeted_audit_prompt(duration: float, plan_payload: dict[str, object]
         "(1) Template background video/gameplay from the original template was mistakenly included inside the kept material region. "
         "(2) Template subtitle text or subtitle animation leaked into the kept material region. "
         "(3) Template cartoon characters, floating heads, or reaction overlays leaked into the kept material region. "
-        "(4) The true source material was overtrimmed or cropped too tightly, especially white screens/cards/panels with text. "
+        "(4) A source-creator profile card/B-roll, avatar/handle plus Follow button, follow badge, social-handle watermark, link-in-bio prompt, or creator end card leaked into the kept material region. "
+        "(5) The true source material was overtrimmed or cropped too tightly, especially white screens/cards/panels with text. "
         "For problem type (1), use a reverse test: ask whether any kept pixels still belong to the same template background video layer that exists outside the extraction region in the original template. "
         "If the kept region visually continues the original template background layer from outside the box, that is a leak and must be flagged. "
         "Typical leakage signs include any recurring background video textures or motion that clearly belong to the template layer rather than the source material. "
@@ -147,7 +148,7 @@ def build_targeted_audit_prompt(duration: float, plan_payload: dict[str, object]
         "Only use suggested_action=full_green when there is truly no real material in that interval. "
         "Prefer concrete repair suggestions over commentary. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|overtrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|overtrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "If no such problems exist, return issues as an empty array."
     )
     if learning_notes:
@@ -195,7 +196,7 @@ def build_repair_plan_prompt(
         "Use full_green only when there is truly no meaningful source material anywhere in this focused interval. "
         "Set safe_to_apply=false if your proposed fix would likely overcrop the material. "
         "Return strict JSON only with this schema: "
-        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
+        '{"issues":[{"start":0.0,"end":0.0,"severity":"high|medium|low","type":"background_leak|subtitle_leak|character_leak|creator_identity_leak|wrong_region|overtrimmed|undertrimmed","description":"short","material_present":true,"background_present":true,"material_integrity_score":100,"background_leak_score":100,"safe_to_apply":true,"suggested_action":"adjust_regions|full_green","suggested_regions_keyframes":[{"t":0.0,"regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}]}. '
         "Only include repairs that are truly needed inside this focused interval."
     )
     content = [

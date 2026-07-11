@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import socket
@@ -19,7 +20,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV_PATH = ROOT / ".env.worker"
-VERSION = "2026-05-24.1"
+VERSION = "2026-07-10.1"
 
 
 def load_env(path: Path) -> dict[str, str]:
@@ -79,6 +80,8 @@ TOKEN = env_value("PARKOURFORGE_WORKER_TOKEN")
 WORKER_ID = env_value("PARKOURFORGE_WORKER_ID") or f"{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 LANE = env_value("PARKOURFORGE_WORKER_LANE", "any")
 POLL_SECONDS = env_int("PARKOURFORGE_POLL_SECONDS", 5)
+COMPLETE_TIMEOUT_SECONDS = env_int("PARKOURFORGE_COMPLETE_TIMEOUT_SEC", 900)
+REMOTE_COMPLETION_RECEIPT_NAME = "remote_completion_receipt.json"
 
 
 def log(message: str) -> None:
@@ -94,7 +97,13 @@ def api_url(path: str) -> str:
     return f"{API_BASE}{normalized}"
 
 
-def request_json(method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def request_json(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    timeout_sec: int = 60,
+) -> dict[str, Any]:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         api_url(path),
@@ -106,7 +115,7 @@ def request_json(method: str, path: str, payload: dict[str, Any] | None = None) 
             "X-Worker-Token": TOKEN,
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as response:
+    with urllib.request.urlopen(req, timeout=max(1, int(timeout_sec))) as response:
         body = response.read().decode("utf-8")
     return json.loads(body) if body else {}
 
@@ -188,6 +197,43 @@ def upload_file(job_id: str, kind: str, path: Path, relative_path: str | None = 
         return json.loads(response.read().decode("utf-8"))
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_completion_receipt(job_id: str, work_dir: Path, final_path: Path) -> Path:
+    if not final_path.exists() or not final_path.is_file():
+        raise RuntimeError("Cannot write completion receipt: final video is missing")
+    duration_sec = float(p.ffprobe_duration(str(final_path)))
+    if duration_sec <= 0.0:
+        raise RuntimeError("Cannot write completion receipt: final video has no valid duration")
+    creator_commit = work_dir / "creator_contamination_commit.json"
+    payload = {
+        "version": 1,
+        "jobId": str(job_id),
+        "workerId": WORKER_ID,
+        "finalFile": final_path.name,
+        "finalBytes": final_path.stat().st_size,
+        "finalSha256": sha256_file(final_path),
+        "finalDurationSec": round(duration_sec, 6),
+        "creatorCommitFile": creator_commit.name if creator_commit.exists() else None,
+        "creatorCommitSha256": sha256_file(creator_commit) if creator_commit.exists() else None,
+        "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    receipt = work_dir / REMOTE_COMPLETION_RECEIPT_NAME
+    staged = receipt.with_name(f".{receipt.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        staged.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        staged.replace(receipt)
+    finally:
+        staged.unlink(missing_ok=True)
+    return receipt
+
+
 def zip_work_dir(job_id: str, work_dir: Path) -> Path:
     target = RUNTIME_DIR / "bundles" / f"{job_id}_bundle.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -240,11 +286,23 @@ def delete_local_job_records(job_id: str) -> None:
 
 
 def find_original(work_dir: Path) -> Path | None:
+    sanitized = sorted(
+        work_dir.glob("**/*_creator_sanitized.mp4"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    if sanitized:
+        return sanitized[0]
     matches = sorted(work_dir.glob("**/*_original.mp4"), key=lambda item: item.stat().st_mtime, reverse=True)
     return matches[0] if matches else None
 
 
-def mirror_source_original(job: dict[str, Any], source_original_url: str) -> Path | None:
+def mirror_source_original(
+    job: dict[str, Any],
+    source_original_url: str,
+    *,
+    preappended_hard_ad: bool = False,
+) -> Path | None:
     if not source_original_url:
         return None
     job_id = str(job["id"])
@@ -252,11 +310,16 @@ def mirror_source_original(job: dict[str, Any], source_original_url: str) -> Pat
     source_ref = str(job.get("source_ref") or "")
     seed = str(job.get("poster_seed") or job.get("source_video_id") or job_id)
     stem = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in seed).strip("_") or job_id
-    target_dir = p.JOBS_DIR / job_id / "source_download"
+    has_preappended_hard_ad = bool(preappended_hard_ad)
+    target_dir = p.JOBS_DIR / job_id if has_preappended_hard_ad else p.JOBS_DIR / job_id / "source_download"
     suffix = Path(urllib.parse.urlparse(source_ref).path).suffix if source_type == "upload" else ".mp4"
     if suffix.lower() not in {".mp4", ".mov", ".m4v"}:
         suffix = ".mp4"
-    target = target_dir / f"{stem}_original{suffix}"
+    target = (
+        target_dir / f"{job_id}_source_with_hard_ad.mp4"
+        if has_preappended_hard_ad
+        else target_dir / f"{stem}_original{suffix}"
+    )
     if not target.exists() or target.stat().st_size <= 0:
         download_file(source_original_url, target)
     return target
@@ -291,6 +354,7 @@ def prepare_local_job(
     parent: dict[str, Any] | None,
     parent_bundle_url: str,
     source_original_url: str = "",
+    source_original_preappended_hard_ad: bool = False,
 ) -> None:
     init_db()
     job_id = str(job["id"])
@@ -319,7 +383,11 @@ def prepare_local_job(
             parent_payload["final_path"] = str(parent_final)
         insert_job(parent_payload)
 
-    source_original = mirror_source_original(job, source_original_url)
+    source_original = mirror_source_original(
+        job,
+        source_original_url,
+        preappended_hard_ad=source_original_preappended_hard_ad,
+    )
     mirror_uploaded_source(job)
     local_payload = as_insert_payload(job)
     local_payload["status"] = "QUEUED"
@@ -371,9 +439,16 @@ def run_claimed_job(claim: dict[str, Any]) -> None:
     parent = claim.get("parentJob")
     parent_bundle_url = str(claim.get("parentBundleUrl") or "")
     source_original_url = str(claim.get("sourceOriginalUrl") or "")
+    source_original_preappended_hard_ad = bool(claim.get("sourceOriginalPreappendedHardAd"))
     job_id = str(job["id"])
     log(f"claimed {job_id}: {job.get('title')}")
-    prepare_local_job(job, parent, parent_bundle_url, source_original_url)
+    prepare_local_job(
+        job,
+        parent,
+        parent_bundle_url,
+        source_original_url,
+        source_original_preappended_hard_ad,
+    )
 
     stop_event = threading.Event()
     reporter = threading.Thread(target=heartbeat_loop, args=(job_id, stop_event), daemon=True)
@@ -391,6 +466,7 @@ def run_claimed_job(claim: dict[str, Any]) -> None:
 
     final = Path(str(row["final_path"]))
     work_dir = Path(str(row["work_dir"] or p.JOBS_DIR / job_id))
+    write_completion_receipt(job_id, work_dir, final)
     final_upload = upload_file(job_id, "final", final, final.name)
     bundle = zip_work_dir(job_id, work_dir)
     bundle_upload = upload_file(job_id, "bundle", bundle, f"{job_id}_bundle.zip")
@@ -403,6 +479,7 @@ def run_claimed_job(claim: dict[str, Any]) -> None:
             "bundleUploadPath": bundle_upload["serverPath"],
             "phase": row["phase"] or "Ready to review",
         },
+        timeout_sec=COMPLETE_TIMEOUT_SECONDS,
     )
     log(f"completed {job_id}")
 

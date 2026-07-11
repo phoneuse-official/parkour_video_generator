@@ -143,6 +143,7 @@ export function HardAdLibrary() {
             <input
               ref={inputRef}
               type="file"
+              disabled={isUploading}
               accept="video/mp4,video/quicktime,video/x-m4v,video/webm"
               onChange={(event) => setFile(event.target.files?.[0] || null)}
               className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:text-foreground"
@@ -154,6 +155,7 @@ export function HardAdLibrary() {
               <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Name")}</span>
               <input
                 type="text"
+                disabled={isUploading}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
                 placeholder={t("CTA clip 8s")}
@@ -164,6 +166,7 @@ export function HardAdLibrary() {
               <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Brand")}</span>
               <input
                 type="text"
+                disabled={isUploading}
                 value={brand}
                 onChange={(event) => setBrand(event.target.value)}
                 placeholder={t("Brand name")}
@@ -174,6 +177,7 @@ export function HardAdLibrary() {
               <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Version")}</span>
               <input
                 type="text"
+                disabled={isUploading}
                 value={variant}
                 onChange={(event) => setVariant(event.target.value)}
                 placeholder={t("Strong CTA")}

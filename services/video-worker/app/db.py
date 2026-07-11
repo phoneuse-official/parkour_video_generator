@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -12,6 +13,7 @@ from .config import CREDIT_PACKS, DB_PATH, DEFAULT_USER, RUNTIME_DIR
 
 
 DB_LOCK = threading.RLock()
+INSTAGRAM_MEDIA_PATH_RE = re.compile(r"/(?:reels?|p|tv)/([^/?#]+)/?")
 
 
 def _env_int(name: str, default: int, minimum: int = 0, maximum: int = 64) -> int:
@@ -112,8 +114,57 @@ def init_db() -> None:
 	              target_audience TEXT,
 	              cta_text TEXT,
 	              editor_state_json TEXT,
-	              hard_ad_id TEXT
+	              hard_ad_id TEXT,
+                  remix_source_key TEXT,
+                  source_identity_json TEXT,
+                  contamination_manifest_path TEXT
 	            );
+
+            CREATE TABLE IF NOT EXISTS direct_upload_tickets (
+              jti TEXT PRIMARY KEY,
+              scope TEXT NOT NULL,
+              expires_at INTEGER NOT NULL,
+              claimed_at TEXT NOT NULL,
+              file_bytes INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS remix_source_catalog (
+              source_key TEXT PRIMARY KEY,
+              shortcode TEXT NOT NULL,
+              author_handle TEXT NOT NULL,
+              source_url TEXT NOT NULL,
+              preview_url TEXT,
+              video_url TEXT,
+              caption TEXT,
+              posted_at TEXT,
+              duration_sec REAL NOT NULL DEFAULT 0,
+              plays INTEGER NOT NULL DEFAULT 0,
+              views INTEGER NOT NULL DEFAULT 0,
+              likes INTEGER NOT NULL DEFAULT 0,
+              comments INTEGER NOT NULL DEFAULT 0,
+              discovered_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              raw_json TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS remix_source_claims (
+              source_key TEXT PRIMARY KEY,
+              root_job_id TEXT NOT NULL,
+              claimed_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS remix_source_refresh_state (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              last_started_at TEXT,
+              last_completed_at TEXT,
+              next_allowed_epoch INTEGER NOT NULL DEFAULT 0,
+              attempt_day TEXT NOT NULL DEFAULT '',
+              attempts_today INTEGER NOT NULL DEFAULT 0,
+              last_error TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS remix_source_catalog_rank_idx
+              ON remix_source_catalog(plays DESC, views DESC, comments DESC, likes DESC);
 	            """
 	        )
 
@@ -133,9 +184,20 @@ def init_db() -> None:
             ("variant_index", "INTEGER"),
             ("fix_state_json", "TEXT"),
             ("resume_attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("remix_source_key", "TEXT"),
+            ("source_identity_json", "TEXT"),
+            ("contamination_manifest_path", "TEXT"),
         ]:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
+
+        upload_columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(direct_upload_tickets)").fetchall()
+        }
+        if "file_bytes" not in upload_columns:
+            conn.execute(
+                "ALTER TABLE direct_upload_tickets ADD COLUMN file_bytes INTEGER NOT NULL DEFAULT 0"
+            )
 
         row = conn.execute("SELECT id FROM workspace_user LIMIT 1").fetchone()
         if not row:
@@ -157,7 +219,6 @@ def init_db() -> None:
                     DEFAULT_USER["renewal_label"],
                 ),
             )
-
         txn = conn.execute("SELECT id FROM transactions LIMIT 1").fetchone()
         if not txn:
             conn.execute(
@@ -167,6 +228,391 @@ def init_db() -> None:
                 """,
                 ("txn_demo_topup", "topup", "Initial wallet load", DEFAULT_USER["credits"], "$29", now_label()),
             )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO remix_source_refresh_state (
+              id, next_allowed_epoch, attempt_day, attempts_today
+            ) VALUES (1, 0, '', 0)
+            """
+        )
+
+
+class DirectUploadQuotaError(RuntimeError):
+    pass
+
+
+def claim_direct_upload_ticket(
+    jti: str,
+    scope: str,
+    expires_at: int,
+    *,
+    now_epoch: int,
+    file_bytes: int = 1,
+) -> bool:
+    """Atomically consume a signed direct-upload ticket exactly once."""
+    clean_jti = str(jti or "").strip()
+    clean_scope = str(scope or "").strip()
+    if not clean_jti or not clean_scope or int(expires_at) < int(now_epoch):
+        return False
+    upload_bytes = max(1, int(file_bytes))
+    max_daily_attempts = _env_int("HARD_AD_UPLOAD_MAX_DAILY_ATTEMPTS", 10, 1, 1000)
+    max_daily_bytes = _env_int(
+        "HARD_AD_UPLOAD_MAX_DAILY_BYTES", 2_000_000_000, 1, 100_000_000_000
+    )
+    day_start = datetime.fromtimestamp(int(now_epoch), timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ).isoformat(timespec="seconds").replace("+00:00", "Z")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM direct_upload_tickets WHERE expires_at < ?", (int(now_epoch) - 7 * 86400,))
+        usage = conn.execute(
+            """
+            SELECT COUNT(*) AS attempts, COALESCE(SUM(file_bytes), 0) AS bytes
+            FROM direct_upload_tickets
+            WHERE claimed_at >= ?
+            """,
+            (day_start,),
+        ).fetchone()
+        if (
+            int(usage["attempts"] or 0) >= max_daily_attempts
+            or int(usage["bytes"] or 0) + upload_bytes > max_daily_bytes
+        ):
+            raise DirectUploadQuotaError("Daily hard-ad upload safety quota is exhausted.")
+        try:
+            conn.execute(
+                """
+                INSERT INTO direct_upload_tickets (jti, scope, expires_at, claimed_at, file_bytes)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (clean_jti, clean_scope, int(expires_at), now_iso(), upload_bytes),
+            )
+        except sqlite3.IntegrityError:
+            return False
+    return True
+
+
+class InsufficientCreditsError(RuntimeError):
+    pass
+
+
+class RemixSourceAlreadyClaimedError(RuntimeError):
+    def __init__(self, source_keys: list[str]):
+        self.source_keys = source_keys
+        super().__init__("Remix source was already queued or used: " + ", ".join(source_keys))
+
+
+def upsert_remix_source_catalog(items: list[dict[str, Any]]) -> int:
+    """Persist normalized discovery results without disturbing one-time usage claims."""
+    if not items:
+        return 0
+    now = now_iso()
+    changed = 0
+    with connect() as conn:
+        for item in items:
+            source_key = str(item.get("sourceKey") or item.get("source_key") or "").strip()
+            shortcode = str(item.get("shortcode") or "").strip()
+            author_handle = str(item.get("authorHandle") or item.get("author_handle") or "").strip().lstrip("@").lower()
+            source_url = str(item.get("sourceUrl") or item.get("sourceRef") or item.get("source_url") or "").strip()
+            if not source_key or not shortcode or not author_handle or not source_url:
+                continue
+            metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
+            discovered_at = str(item.get("discoveredAt") or item.get("discovered_at") or now)
+            conn.execute(
+                """
+                INSERT INTO remix_source_catalog (
+                  source_key, shortcode, author_handle, source_url, preview_url, video_url,
+                  caption, posted_at, duration_sec, plays, views, likes, comments,
+                  discovered_at, updated_at, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_key) DO UPDATE SET
+                  shortcode = excluded.shortcode,
+                  author_handle = excluded.author_handle,
+                  source_url = excluded.source_url,
+                  preview_url = excluded.preview_url,
+                  video_url = excluded.video_url,
+                  caption = excluded.caption,
+                  posted_at = excluded.posted_at,
+                  duration_sec = excluded.duration_sec,
+                  plays = excluded.plays,
+                  views = excluded.views,
+                  likes = excluded.likes,
+                  comments = excluded.comments,
+                  updated_at = excluded.updated_at,
+                  raw_json = excluded.raw_json
+                """,
+                (
+                    source_key,
+                    shortcode,
+                    author_handle,
+                    source_url,
+                    # Store only a real image URL here. ``previewUrl`` is the
+                    # internal on-demand Reel video endpoint; projecting it as
+                    # posterUrl would make a 30-card grid download 30 MP4s into
+                    # <img> elements.
+                    str(
+                        item.get("posterUrl")
+                        or item.get("poster_url")
+                        or item.get("thumbnailUrl")
+                        or item.get("thumbnail_url")
+                        or item.get("displayUrl")
+                        or item.get("display_url")
+                        or ""
+                    ),
+                    str(item.get("videoUrl") or item.get("video_url") or ""),
+                    str(item.get("caption") or item.get("title") or "")[:4000],
+                    str(item.get("publishedAt") or item.get("postedAt") or item.get("posted_at") or ""),
+                    max(0.0, float(item.get("durationSec") or item.get("duration_sec") or 0.0)),
+                    max(0, int(metrics.get("plays") or item.get("plays") or item.get("primaryMetric") or 0)),
+                    max(0, int(metrics.get("views") or item.get("views") or 0)),
+                    max(0, int(metrics.get("likes") or item.get("likes") or 0)),
+                    max(0, int(metrics.get("comments") or item.get("comments") or 0)),
+                    discovered_at,
+                    now,
+                    json.dumps(item, ensure_ascii=False),
+                ),
+            )
+            changed += 1
+    return changed
+
+
+def list_available_remix_sources(limit: int = 24) -> list[dict[str, Any]]:
+    bounded_limit = min(100, max(1, int(limit)))
+    used_keys = used_remix_source_keys()
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT *
+            FROM remix_source_catalog
+            ORDER BY MAX(plays, views) DESC, comments DESC, likes DESC, posted_at DESC
+            """,
+        ).fetchall()
+    available_rows = [
+        row for row in rows if str(row["source_key"] or "") not in used_keys
+    ]
+    # Reserve each available author's strongest Reel before filling the rest
+    # by global rank. Otherwise one very large account can occupy all Top 30
+    # UI slots and make the configured six-account discovery look incomplete.
+    first_by_author: dict[str, sqlite3.Row] = {}
+    for row in available_rows:
+        author = str(row["author_handle"] or "").strip().lower()
+        if author and author not in first_by_author:
+            first_by_author[author] = row
+    selected_keys = {
+        str(row["source_key"] or "")
+        for row in list(first_by_author.values())[:bounded_limit]
+    }
+    for row in available_rows:
+        if len(selected_keys) >= bounded_limit:
+            break
+        selected_keys.add(str(row["source_key"] or ""))
+    selected_rows = [
+        row for row in available_rows if str(row["source_key"] or "") in selected_keys
+    ]
+    sources: list[dict[str, Any]] = []
+    for row in selected_rows:
+        try:
+            raw = json.loads(row["raw_json"] or "{}")
+        except Exception:
+            raw = {}
+        forbidden_terms = raw.get("forbiddenCreatorTerms") if isinstance(raw, dict) else None
+        if not isinstance(forbidden_terms, list):
+            forbidden_terms = [row["author_handle"]]
+        primary_metric = max(int(row["plays"] or 0), int(row["views"] or 0))
+        sources.append(
+            {
+                "id": f"remix_{row['shortcode']}",
+                "shortcode": row["shortcode"],
+                "caption": row["caption"] or "",
+                "posterUrl": row["preview_url"] or "",
+                "previewUrl": f"/api/instagram-preview/{row['shortcode']}",
+                "sourceType": "video",
+                "sourceLabel": f"@{row['author_handle']}",
+                "sourceRef": row["source_url"],
+                "durationSec": float(row["duration_sec"] or 0.0),
+                "durationLabel": _duration_label(float(row["duration_sec"] or 0.0)),
+                "publishedAt": row["posted_at"] or "",
+                "sourceKey": row["source_key"],
+                "authorHandle": row["author_handle"],
+                "forbiddenCreatorTerms": [str(value) for value in forbidden_terms if str(value).strip()],
+                "plays": int(row["plays"] or 0),
+                "views": int(row["views"] or 0),
+                "likes": int(row["likes"] or 0),
+                "comments": int(row["comments"] or 0),
+                "primaryMetric": primary_metric,
+                "autoDiscovered": True,
+                "catalogUpdatedAt": row["updated_at"],
+            }
+        )
+    return sources
+
+
+def remix_source_catalog_summary() -> dict[str, Any]:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT COUNT(*) AS total, MAX(updated_at) AS updated_at
+            FROM remix_source_catalog
+            """
+        ).fetchone()
+        claimed = conn.execute("SELECT COUNT(*) AS total FROM remix_source_claims").fetchone()
+    return {
+        "total": int(row["total"] if row else 0),
+        "claimed": int(claimed["total"] if claimed else 0),
+        "lastRefreshedAt": row["updated_at"] if row else None,
+    }
+
+
+def used_remix_source_keys() -> set[str]:
+    """Return every Reel already claimed or present in historical/manual jobs."""
+    keys: set[str] = set()
+    with connect() as conn:
+        for row in conn.execute("SELECT source_key FROM remix_source_claims").fetchall():
+            value = str(row["source_key"] or "").strip()
+            if value:
+                keys.add(value)
+        rows = conn.execute("SELECT remix_source_key, source_ref FROM jobs").fetchall()
+    for row in rows:
+        stored = str(row["remix_source_key"] or "").strip()
+        if stored:
+            keys.add(stored)
+        match = INSTAGRAM_MEDIA_PATH_RE.search(str(row["source_ref"] or ""))
+        if match:
+            keys.add(f"instagram:{match.group(1)}")
+    return keys
+
+
+def remix_source_catalog_entry_for_key(source_key: str) -> dict[str, Any] | None:
+    """Return an unused authoritative catalog identity for an automatic source."""
+
+    clean_key = str(source_key or "").strip()
+    if not clean_key:
+        return None
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                """
+                SELECT source_key, shortcode, author_handle, source_url
+                FROM remix_source_catalog
+                WHERE source_key = ?
+                """,
+                (clean_key,),
+            ).fetchone()
+    except sqlite3.OperationalError:
+        # A partially initialized process has no authority to vouch for an
+        # automatic source. Manual intake will fall back to the safe six-handle
+        # cleanup policy, while automatic intake is rejected by its caller.
+        return None
+    if row is None or clean_key in used_remix_source_keys():
+        return None
+    return {
+        "sourceKey": str(row["source_key"] or "").strip(),
+        "shortcode": str(row["shortcode"] or "").strip(),
+        "authorHandle": str(row["author_handle"] or "").strip(),
+        "sourceUrl": str(row["source_url"] or "").strip(),
+    }
+
+
+def remix_source_author_for_key(source_key: str) -> str:
+    """Compatibility helper for callers that only need the catalog author."""
+
+    entry = remix_source_catalog_entry_for_key(source_key)
+    return str(entry.get("authorHandle") or "").strip() if entry else ""
+
+
+def remix_source_refresh_summary() -> dict[str, Any]:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM remix_source_refresh_state WHERE id = 1").fetchone()
+    if row is None:
+        return {
+            "lastStartedAt": None,
+            "lastCompletedAt": None,
+            "nextAllowedAt": None,
+            "attemptsToday": 0,
+            "attemptDay": "",
+            "lastError": None,
+        }
+    next_epoch = int(row["next_allowed_epoch"] or 0)
+    next_allowed = (
+        datetime.fromtimestamp(next_epoch, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        if next_epoch > 0
+        else None
+    )
+    return {
+        "lastStartedAt": row["last_started_at"],
+        "lastCompletedAt": row["last_completed_at"],
+        "nextAllowedAt": next_allowed,
+        "attemptsToday": int(row["attempts_today"] or 0),
+        "attemptDay": str(row["attempt_day"] or ""),
+        "lastError": row["last_error"],
+    }
+
+
+def begin_remix_source_refresh_attempt(
+    *,
+    now_epoch: int,
+    retry_after_seconds: int,
+    max_attempts_per_day: int,
+) -> bool:
+    """Persistently reserve one paid discovery attempt before starting Apify."""
+    now_value = int(now_epoch)
+    day = datetime.fromtimestamp(now_value, timezone.utc).date().isoformat()
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO remix_source_refresh_state (
+              id, next_allowed_epoch, attempt_day, attempts_today
+            ) VALUES (1, 0, '', 0)
+            """
+        )
+        row = conn.execute("SELECT * FROM remix_source_refresh_state WHERE id = 1").fetchone()
+        if row is None:
+            return False
+        attempts = int(row["attempts_today"] or 0) if str(row["attempt_day"] or "") == day else 0
+        if now_value < int(row["next_allowed_epoch"] or 0) or attempts >= max(1, int(max_attempts_per_day)):
+            return False
+        conn.execute(
+            """
+            UPDATE remix_source_refresh_state
+            SET last_started_at = ?, next_allowed_epoch = ?, attempt_day = ?,
+                attempts_today = ?, last_error = NULL
+            WHERE id = 1
+            """,
+            (
+                datetime.fromtimestamp(now_value, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+                now_value + max(60, int(retry_after_seconds)),
+                day,
+                attempts + 1,
+            ),
+        )
+    return True
+
+
+def finish_remix_source_refresh_attempt(
+    *,
+    now_epoch: int,
+    next_attempt_seconds: int,
+    error: str | None,
+) -> None:
+    now_value = int(now_epoch)
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE remix_source_refresh_state
+            SET last_completed_at = ?, next_allowed_epoch = ?, last_error = ?
+            WHERE id = 1
+            """,
+            (
+                datetime.fromtimestamp(now_value, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+                now_value + max(60, int(next_attempt_seconds)),
+                str(error or "").strip() or None,
+            ),
+        )
+
+
+def _duration_label(duration_sec: float) -> str:
+    total = max(0, round(float(duration_sec or 0.0)))
+    return f"{total // 60:02d}:{total % 60:02d}" if total else "00:40"
 
 
 def row_to_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -236,6 +682,17 @@ def row_to_job(row: sqlite3.Row) -> dict[str, Any]:
         "parentJobId": row["parent_job_id"] if "parent_job_id" in row.keys() else None,
         "variantIndex": row["variant_index"] if "variant_index" in row.keys() else None,
         "fixState": json.loads(row["fix_state_json"]) if ("fix_state_json" in row.keys() and row["fix_state_json"]) else None,
+        "remixSourceKey": row["remix_source_key"] if "remix_source_key" in row.keys() else None,
+        "sourceIdentity": (
+            json.loads(row["source_identity_json"])
+            if "source_identity_json" in row.keys() and row["source_identity_json"]
+            else None
+        ),
+        "contaminationManifestPath": (
+            row["contamination_manifest_path"]
+            if "contamination_manifest_path" in row.keys()
+            else None
+        ),
     }
 
 
@@ -262,59 +719,40 @@ def get_job_row(job_id: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
 
+JOB_INSERT_SQL = """
+    INSERT INTO jobs (
+      id, source_video_id, title, status, phase, progress, created_at, updated_at, duration_label,
+      source_type, source_label, poster_seed, source_ref, preview_url, credits_cost,
+      selected_character_ids, subtitle_template_id, subtitle_position, resolution, output_label,
+      original_path, work_dir, final_path, error_message, credits_refunded,
+      project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url,
+      target_audience, cta_text, editor_state_json, hard_ad_id, parent_job_id, variant_index,
+      remix_source_key, source_identity_json, contamination_manifest_path
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _job_insert_params(payload: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        payload["id"], payload["source_video_id"], payload["title"], payload["status"],
+        payload["phase"], payload["progress"], payload["created_at"], payload["updated_at"],
+        payload["duration_label"], payload["source_type"], payload["source_label"], payload["poster_seed"],
+        payload.get("source_ref"), payload.get("preview_url"), payload["credits_cost"],
+        payload["selected_character_ids"], payload["subtitle_template_id"], payload["subtitle_position"],
+        payload["resolution"], payload["output_label"], payload.get("original_path"), payload.get("work_dir"),
+        payload.get("final_path"), payload.get("error_message"), payload.get("credits_refunded", 0),
+        payload.get("project_mode", "growth"), payload.get("video_style_id", "educational"),
+        payload.get("script_input_mode", "topic"), payload.get("product_name"), payload.get("product_summary"),
+        payload.get("product_url"), payload.get("target_audience"), payload.get("cta_text"),
+        payload.get("editor_state_json"), payload.get("hard_ad_id"), payload.get("parent_job_id"),
+        payload.get("variant_index"), payload.get("remix_source_key"), payload.get("source_identity_json"),
+        payload.get("contamination_manifest_path"),
+    )
+
+
 def insert_job(payload: dict[str, Any]) -> None:
     with connect() as conn:
-        conn.execute(
-            """
-            INSERT INTO jobs (
-              id, source_video_id, title, status, phase, progress, created_at, updated_at, duration_label,
-              source_type, source_label, poster_seed, source_ref, preview_url, credits_cost,
-              selected_character_ids, subtitle_template_id, subtitle_position, resolution, output_label,
-	              original_path, work_dir, final_path, error_message, credits_refunded,
-	              project_mode, video_style_id, script_input_mode, product_name, product_summary, product_url, target_audience, cta_text, editor_state_json,
-	              hard_ad_id, parent_job_id, variant_index
-	            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload["id"],
-                payload["source_video_id"],
-                payload["title"],
-                payload["status"],
-                payload["phase"],
-                payload["progress"],
-                payload["created_at"],
-                payload["updated_at"],
-                payload["duration_label"],
-                payload["source_type"],
-                payload["source_label"],
-                payload["poster_seed"],
-                payload.get("source_ref"),
-                payload.get("preview_url"),
-                payload["credits_cost"],
-                payload["selected_character_ids"],
-                payload["subtitle_template_id"],
-                payload["subtitle_position"],
-                payload["resolution"],
-                payload["output_label"],
-                payload.get("original_path"),
-                payload.get("work_dir"),
-                payload.get("final_path"),
-                payload.get("error_message"),
-                payload.get("credits_refunded", 0),
-                payload.get("project_mode", "growth"),
-                payload.get("video_style_id", "educational"),
-                payload.get("script_input_mode", "topic"),
-                payload.get("product_name"),
-                payload.get("product_summary"),
-                payload.get("product_url"),
-                payload.get("target_audience"),
-                payload.get("cta_text"),
-                payload.get("editor_state_json"),
-                payload.get("hard_ad_id"),
-                payload.get("parent_job_id"),
-                payload.get("variant_index"),
-            ),
-        )
+        conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
 
 
 def update_job(job_id: str, patch: dict[str, Any]) -> None:
@@ -333,7 +771,8 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
 	                final_path = ?, error_message = ?, credits_refunded = ?, project_mode = ?, video_style_id = ?,
 	                script_input_mode = ?, product_name = ?, product_summary = ?, product_url = ?, target_audience = ?, cta_text = ?, editor_state_json = ?,
 	                hard_ad_id = ?, parent_job_id = ?, variant_index = ?, fix_state_json = ?,
-	                resume_attempts = ?
+	                resume_attempts = ?, remix_source_key = ?, source_identity_json = ?,
+                    contamination_manifest_path = ?
             WHERE id = ?
             """,
             (
@@ -367,6 +806,9 @@ def update_job(job_id: str, patch: dict[str, Any]) -> None:
                 next_row.get("variant_index"),
                 next_row.get("fix_state_json"),
                 next_row.get("resume_attempts", 0),
+                next_row.get("remix_source_key"),
+                next_row.get("source_identity_json"),
+                next_row.get("contamination_manifest_path"),
                 job_id,
             ),
         )
@@ -524,6 +966,75 @@ def insert_transaction(item: dict[str, Any]) -> None:
                 item["created_at"],
             ),
         )
+
+
+def create_jobs_with_debits(payloads: list[dict[str, Any]]) -> int:
+    """Atomically claim auto-discovered sources, debit credits, and create jobs.
+
+    Multiple variants from one selected source share a single source claim. A
+    later request for that Reel fails before credits are touched.
+    """
+    if not payloads:
+        raise ValueError("At least one job payload is required.")
+    total_cost = sum(max(0, int(item.get("credits_cost") or 0)) for item in payloads)
+    claim_roots: dict[str, str] = {}
+    for payload in payloads:
+        source_key = str(payload.get("remix_source_key") or "").strip()
+        if source_key and source_key not in claim_roots:
+            claim_roots[source_key] = str(payload["id"])
+
+    with connect() as conn:
+        # Serialize the balance read with the source claims and debit. Without
+        # an immediate transaction, two requests for different Reels can both
+        # observe the same pre-debit balance and overspend it.
+        conn.execute("BEGIN IMMEDIATE")
+        user = conn.execute("SELECT id, credits FROM workspace_user LIMIT 1").fetchone()
+        if user is None or int(user["credits"] or 0) < total_cost:
+            raise InsufficientCreditsError("Not enough credits for the selected videos.")
+
+        duplicate_keys: list[str] = []
+        prior_job_keys: set[str] = set()
+        for prior in conn.execute("SELECT remix_source_key, source_ref FROM jobs").fetchall():
+            stored_key = str(prior["remix_source_key"] or "").strip()
+            if stored_key:
+                prior_job_keys.add(stored_key)
+            match = INSTAGRAM_MEDIA_PATH_RE.search(str(prior["source_ref"] or ""))
+            if match:
+                prior_job_keys.add(f"instagram:{match.group(1)}")
+        for source_key, root_job_id in claim_roots.items():
+            if source_key in prior_job_keys:
+                duplicate_keys.append(source_key)
+                continue
+            try:
+                conn.execute(
+                    "INSERT INTO remix_source_claims (source_key, root_job_id, claimed_at) VALUES (?, ?, ?)",
+                    (source_key, root_job_id, now_iso()),
+                )
+            except sqlite3.IntegrityError:
+                duplicate_keys.append(source_key)
+        if duplicate_keys:
+            raise RemixSourceAlreadyClaimedError(duplicate_keys)
+
+        next_credits = int(user["credits"]) - total_cost
+        conn.execute("UPDATE workspace_user SET credits = ? WHERE id = ?", (next_credits, user["id"]))
+        created_label = now_label()
+        for payload in payloads:
+            conn.execute(JOB_INSERT_SQL, _job_insert_params(payload))
+            conn.execute(
+                """
+                INSERT INTO transactions (id, kind, label, credits_delta, amount_label, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"txn_{payload['id']}",
+                    "debit",
+                    f"Queued render: {str(payload['title'])[:48]}",
+                    -int(payload["credits_cost"]),
+                    f"{payload['credits_cost']} credits",
+                    created_label,
+                ),
+            )
+    return next_credits
 
 
 def estimate_credits_for_video(video: dict[str, Any]) -> int:

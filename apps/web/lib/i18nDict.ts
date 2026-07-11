@@ -228,6 +228,20 @@ export const ZH_DICT: Record<string, string> = {
   "Loaded {n} rendered videos from Studio.": "已从制作工作室加载 {n} 个渲染视频。",
   "Studio render loaded for Remix variants.": "已加载制作工作室渲染结果，可用于混剪变体。",
   "Loading source video...": "正在加载源视频...",
+  "Loading popular source videos...": "正在加载高播放量素材...",
+  "Refreshing popular source videos...": "正在刷新高播放量素材...",
+  "Finding high-play Reels from 6 trusted creators...": "正在从 6 位优质作者中查找高播放量 Reels...",
+  "Source discovery is taking longer than expected. It will continue in the background.":
+    "素材发现耗时比预期更长，任务会在后台继续运行。",
+  "No unused high-play Reels are available yet. Refresh to try again.":
+    "暂时没有未使用的高播放量 Reels，请刷新后重试。",
+  "Loaded {n} popular Reels; {failed} creator profiles could not be refreshed.":
+    "已加载 {n} 个热门 Reels；有 {failed} 个作者主页刷新失败。",
+  "Loaded {n} unused high-play Reels from the trusted creator list.":
+    "已从优质作者列表加载 {n} 个未使用的高播放量 Reels。",
+  "Finding sources...": "正在查找素材...",
+  "Refresh popular sources": "刷新热门素材",
+  "{count} plays": "{count} 次播放",
   "No source videos were found for that URL.": "该网址未找到任何源视频。",
   "Loaded 1 source video.": "已加载 1 个源视频。",
   "Loaded {n} source videos.": "已加载 {n} 个源视频。",

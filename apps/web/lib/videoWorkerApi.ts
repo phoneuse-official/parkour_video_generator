@@ -30,6 +30,35 @@ type HardAd = {
   updatedAt?: string;
 };
 
+type HardAdUploadResponse = {
+  ok: boolean;
+  hardAd: HardAd;
+  hardAds: HardAd[];
+};
+
+type HardAdUploadTicket = {
+  ok: boolean;
+  uploadUrl: string;
+  token: string;
+  expiresAt: string;
+};
+
+type RemixSourceCatalogResponse = {
+  ok: boolean;
+  sources: unknown[];
+  profiles: string[];
+  refreshing: boolean;
+  started?: boolean;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  error?: string | null;
+  errorsByAuthor?: Record<string, string>;
+  fetchedCount?: number;
+  sourceCount?: number;
+  catalogStale?: boolean;
+  catalog?: { total?: number; claimed?: number; lastRefreshedAt?: string | null };
+};
+
 type VideoJob = {
   id: string;
   title: string;
@@ -169,27 +198,6 @@ async function uploadFileTo(
   return body;
 }
 
-async function uploadFormTo(
-  path: string,
-  form: FormData,
-  headers?: HeadersInit,
-): Promise<unknown> {
-  const res = await fetch(path, {
-    method: "POST",
-    headers,
-    body: form,
-  });
-  const body = await readResponseBody(res);
-  if (!res.ok) {
-    throw new UploadRequestError(
-      responseErrorMessage(body, res.status, "Upload failed"),
-      res.status,
-      allowsLocalUploadFallback(body, res.status, responseErrorMessage(body, res.status, "Upload failed")),
-    );
-  }
-  return body;
-}
-
 export function buildVideoWorkerUrl(
   path: string,
   options: BuildVideoWorkerUrlOptions = {},
@@ -279,6 +287,12 @@ export const videoWorkerApi = {
     }>("/api/remix/preflight", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  getRemixSources: (limit = 24) =>
+    request<RemixSourceCatalogResponse>(`/api/remix/sources?limit=${Math.max(1, Math.min(100, Math.round(limit)))}`),
+  refreshRemixSources: (limit = 24) =>
+    request<RemixSourceCatalogResponse>(`/api/remix/sources/refresh?limit=${Math.max(1, Math.min(100, Math.round(limit)))}`, {
+      method: "POST",
     }),
   parseInstagram: (value: string) =>
     request<unknown>("/api/intake", {
@@ -482,27 +496,47 @@ export const videoWorkerApi = {
     file: File,
     metadata: { label: string; brand?: string; variant?: string },
   ) => {
-    const form = new FormData();
-    form.append("file", file);
-    form.append("label", metadata.label);
-    form.append("brand", metadata.brand || "");
-    form.append("variant", metadata.variant || "");
+    const contentType = file.type || "application/octet-stream";
+    const ticket = await localJsonRequest<HardAdUploadTicket>("/api/uploads/hard-ad-ticket", {
+      method: "POST",
+      body: JSON.stringify({
+        fileName: file.name,
+        contentType,
+        fileBytes: file.size,
+        label: metadata.label,
+        brand: metadata.brand || "",
+        variant: metadata.variant || "",
+      }),
+    });
+
+    let response: Response;
     try {
-      return await uploadFormTo(
-        buildVideoWorkerUrl("/api/hard-ads/upload", { isBrowser: false }),
-        form,
-      ) as { ok: boolean; hardAd: HardAd; hardAds: HardAd[] };
+      response = await fetch(ticket.uploadUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${ticket.token}`,
+          "Content-Type": contentType,
+        },
+        body: file,
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
     } catch (error) {
-      if (error instanceof UploadRequestError && !error.fallbackAllowed) {
-        throw error;
-      }
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Direct hard-ad upload could not reach the video server. The video was not sent through Vercel. ${detail}`);
     }
 
-    return uploadFormTo(
-      buildVideoWorkerUrl("/api/hard-ads/upload"),
-      form,
-      workerProxyHeaders(),
-    ) as Promise<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>;
+    const body = await readResponseBody(response);
+    if (!response.ok) {
+      throw new UploadRequestError(
+        responseErrorMessage(body, response.status, "Direct hard-ad upload failed"),
+        response.status,
+        false,
+      );
+    }
+    return body as HardAdUploadResponse;
   },
   updateHardAd: (adId: string, patch: Partial<Pick<HardAd, "label" | "brand" | "variant" | "enabled">>) =>
     request<{ ok: boolean; hardAd: HardAd; hardAds: HardAd[] }>(`/api/hard-ads/${encodeURIComponent(adId)}`, {

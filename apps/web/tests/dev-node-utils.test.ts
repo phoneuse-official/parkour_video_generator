@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   buildProductionWorkerConfigs,
   buildRootEnv,
+  fillBlankEnvValues,
   isSqliteCapableVersion,
   parseDotEnvText,
   parseNodeMajorMinor,
@@ -74,5 +75,18 @@ describe("dev node utilities", () => {
     assert.equal(childEnv.VIDEO_WORKER_BASE, "http://root-worker");
     assert.equal(childEnv.PRODUCTION_WORKER_BASE_URL, "http://127.0.0.1:3000");
     assert.equal(childEnv.KEEP_ME, "base");
+  });
+
+  it("fills copied-template blanks without overriding real root values", () => {
+    const rootEnv = {
+      HARD_AD_UPLOAD_TICKET_SECRET: "",
+      HARD_AD_UPLOAD_ALLOWED_ORIGINS: "https://configured.example",
+    };
+    fillBlankEnvValues(rootEnv, {
+      HARD_AD_UPLOAD_TICKET_SECRET: "generated-secret",
+      HARD_AD_UPLOAD_ALLOWED_ORIGINS: "http://localhost:3000",
+    });
+    assert.equal(rootEnv.HARD_AD_UPLOAD_TICKET_SECRET, "generated-secret");
+    assert.equal(rootEnv.HARD_AD_UPLOAD_ALLOWED_ORIGINS, "https://configured.example");
   });
 });

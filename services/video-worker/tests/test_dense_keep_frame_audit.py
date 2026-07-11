@@ -34,6 +34,116 @@ def keep_rect(time_sec: float) -> dict[str, object]:
 
 
 class DenseKeepFrameAuditTests(unittest.TestCase):
+    def test_creator_identity_issue_survives_dense_normalization_and_is_high_severity(self) -> None:
+        self.assertEqual(
+            dense_audit.normalize_issue_type("creator_identity_leak"),
+            "creator_identity_leak",
+        )
+        self.assertEqual(
+            dense_audit.infer_issue_type(
+                ["Instagram profile card and Follow button remain visible"],
+                "",
+                False,
+            ),
+            "creator_identity_leak",
+        )
+        issue = dense_audit.build_issue_from_audit(
+            {
+                "time_sec": 4.0,
+                "issues": ["creator promotion remains"],
+                "repair": {
+                    "needed": True,
+                    "issue_type": "creator_identity_leak",
+                    "action": "full_green",
+                    "regions_norm": [],
+                    "reason": "source creator profile card",
+                    "background_present": False,
+                    "material_present": False,
+                },
+            },
+            10.0,
+            0.1,
+        )
+        self.assertIsNotNone(issue)
+        assert issue is not None
+        self.assertEqual(issue["type"], "creator_identity_leak")
+        self.assertEqual(issue["severity"], "high")
+
+    def test_dense_creator_detection_uses_the_same_exact_visual_signals(self) -> None:
+        for issue_type in (
+            "watermark",
+            "username",
+            "follow_overlay",
+            "follow_icon",
+            "subscribe",
+            "profile_page",
+            "profile_broll",
+            "self_promo",
+        ):
+            with self.subTest(issue_type=issue_type):
+                self.assertEqual(
+                    dense_audit.normalize_issue_type(issue_type),
+                    "creator_identity_leak",
+                )
+                self.assertEqual(
+                    summarize_dense.normalize_issue_type(issue_type),
+                    "creator_identity_leak",
+                )
+
+        positive_descriptions = (
+            "@griffins.tech is visible",
+            "creator watermark remains",
+            "Instagram username remains visible",
+            "Follow icon remains",
+            "Subscribe overlay remains",
+            "source creator profile page remains",
+            "creator self-promo remains",
+        )
+        for description in positive_descriptions:
+            with self.subTest(description=description):
+                self.assertEqual(
+                    dense_audit.infer_issue_type([description], "", False),
+                    "creator_identity_leak",
+                )
+                self.assertEqual(
+                    summarize_dense.infer_issue_type([description], "", False),
+                    "creator_identity_leak",
+                )
+
+    def test_dense_creator_detection_does_not_reclassify_ordinary_content(self) -> None:
+        ordinary = "Follow these steps in the app's username and profile settings"
+        self.assertEqual(
+            dense_audit.infer_issue_type([ordinary], "", False),
+            "overtrimmed",
+        )
+        self.assertEqual(
+            summarize_dense.infer_issue_type([ordinary], "", False),
+            "overtrimmed",
+        )
+
+    def test_dense_summary_preserves_creator_identity_type(self) -> None:
+        row = summarize_dense.normalize_audit_payload(
+            {
+                "time_sec": 2.0,
+                "issues": ["Instagram profile card remains"],
+                "repair": {
+                    "needed": True,
+                    "issue_type": "creator_identity_leak",
+                    "action": "full_green",
+                    "reason": "Follow button remains",
+                    "background_present": False,
+                },
+            },
+            Path("fixture.txt"),
+            1080,
+            1920,
+        )
+        issue = summarize_dense.build_issue_from_audit(row, 10.0, 0.1)
+        self.assertIsNotNone(issue)
+        assert issue is not None
+        self.assertEqual(issue["type"], "creator_identity_leak")
+        self.assertEqual(issue["severity"], "high")
+
     def test_dense_keep_sampling_adds_tail_probe_for_long_keep_interval(self) -> None:
         rows = [full_green(56.0), keep_rect(60.0), full_green(64.0), full_green(69.567)]
 

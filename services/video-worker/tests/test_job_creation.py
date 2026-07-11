@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 WORKER_ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +19,7 @@ from app.main import (  # noqa: E402
     _queue_job_payload,
     _renamed_job_title_for_parent,
     _variant_selected_character_ids,
+    create_batch_variants,
 )
 
 
@@ -169,6 +172,203 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(second["subtitle_position"], "center")
         self.assertEqual(second["video_style_id"], "educational")
 
+    def test_auto_discovered_source_persists_claim_and_exact_creator_identity(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        with mock.patch(
+            "app.main.remix_source_catalog_entry_for_key",
+            return_value={
+                "sourceKey": "instagram:REEL123",
+                "shortcode": "REEL123",
+                "authorHandle": "griffins.tech",
+                "sourceUrl": "https://www.instagram.com/reel/REEL123/",
+            },
+        ):
+            payload = _queue_job_payload(
+                {
+                    "id": "instagram_REEL123",
+                    "title": "Popular Reel",
+                    "sourceType": "profile",
+                    "sourceLabel": "@griffins.tech",
+                    "sourceRef": "https://www.instagram.com/reel/REEL123/",
+                    "sourceKey": "instagram:REEL123",
+                    "authorHandle": "griffins.tech",
+                    "autoDiscovered": True,
+                },
+                request,
+            )
+
+        self.assertEqual(payload["remix_source_key"], "instagram:REEL123")
+        identity = json.loads(payload["source_identity_json"])
+        self.assertEqual(identity["handles"], ["griffins.tech"])
+        self.assertIn("griffins tech", identity["forbiddenCreatorTerms"])
+        self.assertNotIn("peter", identity["forbiddenCreatorTerms"])
+
+    def test_auto_discovered_source_rejects_trusted_but_wrong_catalog_author(self) -> None:
+        from fastapi import HTTPException
+
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        with mock.patch(
+            "app.main.remix_source_catalog_entry_for_key",
+            return_value={
+                "sourceKey": "instagram:REEL123",
+                "shortcode": "REEL123",
+                "authorHandle": "griffins.tech",
+                "sourceUrl": "https://www.instagram.com/reel/REEL123/",
+            },
+        ), self.assertRaises(HTTPException):
+            _queue_job_payload(
+                {
+                    "id": "instagram_REEL123",
+                    "sourceRef": "https://www.instagram.com/reel/REEL123/",
+                    "sourceKey": "instagram:REEL123",
+                    "authorHandle": "technerdpeter",
+                    "autoDiscovered": True,
+                },
+                request,
+            )
+
+    def test_auto_discovered_source_rejects_a_trusted_author_when_catalog_key_is_absent(self) -> None:
+        from fastapi import HTTPException
+
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        with mock.patch(
+            "app.main.remix_source_catalog_entry_for_key", return_value=None
+        ), self.assertRaises(HTTPException):
+            _queue_job_payload(
+                {
+                    "id": "instagram_SPOOF123",
+                    "sourceRef": "https://www.instagram.com/reel/SPOOF123/",
+                    "sourceKey": "instagram:SPOOF123",
+                    "authorHandle": "griffins.tech",
+                    "autoDiscovered": True,
+                },
+                request,
+            )
+
+    def test_plain_peter_source_never_creates_creator_identity_metadata(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        payload = _queue_job_payload(
+            {
+                "id": "manual",
+                "title": "Peter tutorial",
+                "sourceType": "video",
+                "sourceLabel": "Manual",
+                "sourceRef": "https://example.com/video.mp4",
+                "authorHandle": "peter",
+            },
+            request,
+        )
+
+        self.assertIsNone(payload["remix_source_key"])
+        self.assertIsNone(payload["source_identity_json"])
+
+    def test_manual_trusted_profile_label_still_enables_creator_cleanup(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        payload = _queue_job_payload(
+            {
+                "id": "manual_profile_reel",
+                "title": "Manual trusted profile Reel",
+                "sourceType": "profile",
+                "sourceLabel": "@technerdpeter",
+                "sourceRef": "https://www.instagram.com/reel/MANUAL123/",
+            },
+            request,
+        )
+
+        self.assertEqual(payload["remix_source_key"], "instagram:MANUAL123")
+        identity = json.loads(payload["source_identity_json"])
+        self.assertEqual(identity["handles"], ["technerdpeter"])
+        self.assertIn("tech nerd peter", identity["forbiddenCreatorTerms"])
+
+    def test_manual_uncatalogued_instagram_reel_uses_all_safe_creator_aliases(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        with mock.patch(
+            "app.main.remix_source_catalog_entry_for_key", return_value=None
+        ):
+            payload = _queue_job_payload(
+                {
+                    "id": "manual_uncatalogued",
+                    "title": "Manually pasted Reel",
+                    "sourceType": "video",
+                    "sourceLabel": "Instagram Reel",
+                    "sourceRef": "https://www.instagram.com/reel/UNKNOWN123/",
+                },
+                request,
+            )
+
+        self.assertEqual(payload["remix_source_key"], "instagram:UNKNOWN123")
+        identity = json.loads(payload["source_identity_json"])
+        self.assertEqual(len(identity["handles"]), 6)
+        self.assertIn("griffins.tech", identity["handles"])
+        self.assertIn("full stack peter", identity["forbiddenCreatorTerms"])
+        self.assertNotIn("peter", identity["forbiddenCreatorTerms"])
+        self.assertNotIn("griffin", identity["forbiddenCreatorTerms"])
+
+    def test_manual_catalogued_reel_rejects_a_different_trusted_author_label(self) -> None:
+        from fastapi import HTTPException
+
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="safe",
+            scriptInputMode="remix",
+        )
+        with mock.patch(
+            "app.main.remix_source_catalog_entry_for_key",
+            return_value={
+                "sourceKey": "instagram:KNOWN123",
+                "shortcode": "KNOWN123",
+                "authorHandle": "griffins.tech",
+                "sourceUrl": "https://www.instagram.com/reel/KNOWN123/",
+            },
+        ), self.assertRaises(HTTPException):
+            _queue_job_payload(
+                {
+                    "id": "manual_known",
+                    "sourceType": "profile",
+                    "sourceLabel": "@technerdpeter",
+                    "sourceRef": "https://www.instagram.com/reel/KNOWN123/",
+                },
+                request,
+            )
+
     def test_batch_variants_prefer_request_characters_when_valid(self) -> None:
         available = {
             "stewie_clean": {"id": "stewie_clean", "slot": "left"},
@@ -200,6 +400,72 @@ class JobCreationTests(unittest.TestCase):
         self.assertEqual(
             _batch_variant_base_character_ids(row, request, available),
             ["stewie_nano", "peter_kled"],
+        )
+
+    def test_batch_variants_inherit_creator_identity_and_source_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            case_video = work_dir / "case.mp4"
+            case_plan = work_dir / "plan.json"
+            case_video.write_bytes(b"video")
+            case_plan.write_text("{}", encoding="utf-8")
+            identity = json.dumps({"handles": ["griffins.tech"]})
+            row = {
+                "id": "parent",
+                "status": "COMPLETED",
+                "project_mode": "growth",
+                "work_dir": str(work_dir),
+                "source_video_id": "source",
+                "title": "Parent",
+                "duration_label": "00:30",
+                "source_type": "profile",
+                "source_label": "@griffins.tech",
+                "poster_seed": "seed",
+                "source_ref": "https://www.instagram.com/reel/REEL123/",
+                "preview_url": None,
+                "selected_character_ids": json.dumps(["stewie_clean", "peter_clean"]),
+                "subtitle_template_id": "signal-yellow",
+                "subtitle_position": "bottom",
+                "resolution": "1080x1920",
+                "original_path": str(case_video),
+                "video_style_id": "educational",
+                "script_input_mode": "remix",
+                "product_name": None,
+                "product_summary": None,
+                "product_url": None,
+                "target_audience": None,
+                "cta_text": None,
+                "editor_state_json": None,
+                "remix_source_key": "instagram:REEL123",
+                "source_identity_json": identity,
+                "contamination_manifest_path": str(work_dir / "creator_contamination_manifest.json"),
+            }
+            inserted: list[dict[str, object]] = []
+            request = BatchVariantsRequest(count=1, selectedCharacterIds=[])
+
+            with (
+                mock.patch("app.main.get_job_row", return_value=row),
+                mock.patch("app.main.resolve_batch_case_artifacts", return_value=(case_video, case_plan, None)),
+                mock.patch(
+                    "app.main._all_character_options",
+                    return_value=[
+                        {"id": "stewie_clean", "slot": "left"},
+                        {"id": "peter_clean", "slot": "right"},
+                    ],
+                ),
+                mock.patch("app.main.list_jobs", return_value=[]),
+                mock.patch("app.main.insert_job", side_effect=inserted.append),
+                mock.patch("app.main.trigger_queue"),
+            ):
+                result = create_batch_variants("parent", request)
+
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(len(inserted), 1)
+        self.assertEqual(inserted[0]["remix_source_key"], "instagram:REEL123")
+        self.assertEqual(inserted[0]["source_identity_json"], identity)
+        self.assertEqual(
+            inserted[0]["contamination_manifest_path"],
+            str(work_dir / "creator_contamination_manifest.json"),
         )
 
 

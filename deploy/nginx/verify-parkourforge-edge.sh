@@ -31,6 +31,16 @@ fi
 if [ -n "$ENV_FILE" ]; then
   [ -f "$ENV_FILE" ] || { echo "Missing env file: $ENV_FILE" >&2; exit 2; }
 fi
+env_file_value() {
+  local key=$1
+  local value=""
+  if [ -n "$ENV_FILE" ]; then
+    value=$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-)
+    value=${value#\"}; value=${value%\"}
+    value=${value#\'}; value=${value%\'}
+  fi
+  printf '%s' "$value"
+}
 TOKEN=${WORKER_PROXY_TOKEN:-}
 if [ -z "$TOKEN" ] && [ -n "$ENV_FILE" ]; then
   # EnvironmentFile syntax is not shell syntax: password hashes may contain
@@ -45,6 +55,12 @@ if [ -z "$AUTH_DISABLED" ] && [ -n "$ENV_FILE" ]; then
   AUTH_DISABLED=${AUTH_DISABLED#\"}; AUTH_DISABLED=${AUTH_DISABLED%\"}
   AUTH_DISABLED=${AUTH_DISABLED#\'}; AUTH_DISABLED=${AUTH_DISABLED%\'}
 fi
+UPLOAD_ALLOWED_ORIGINS=${HARD_AD_UPLOAD_ALLOWED_ORIGINS:-}
+if [ -z "$UPLOAD_ALLOWED_ORIGINS" ]; then
+  UPLOAD_ALLOWED_ORIGINS=$(env_file_value HARD_AD_UPLOAD_ALLOWED_ORIGINS)
+fi
+UPLOAD_ORIGIN=${UPLOAD_ALLOWED_ORIGINS%%,*}
+UPLOAD_ORIGIN=$(printf '%s' "$UPLOAD_ORIGIN" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
 TMP_HEADERS=$(mktemp)
 trap 'rm -f "$TMP_HEADERS"' EXIT
 
@@ -82,6 +98,41 @@ expect_code "direct POST /api/jobs" 404 "$(request_code POST "$ORIGIN/api/jobs" 
 expect_code "direct /fix" 404 "$(request_code GET "$ORIGIN/fix?job=security-probe")"
 expect_code "unsigned /generated/renders" 404 "$(request_code GET "$ORIGIN/generated/renders/security-probe.mp4" -H 'Range: bytes=0-0')"
 expect_code "private /generated/history" 404 "$(request_code GET "$ORIGIN/generated/history/remix-artifacts/security-probe.mp4" -H 'Range: bytes=0-0')"
+
+if [ -n "$UPLOAD_ORIGIN" ]; then
+  upload_preflight_code=$(request_code OPTIONS "$ORIGIN/api/direct-upload/hard-ad" \
+    -H "Origin: $UPLOAD_ORIGIN" \
+    -H 'Access-Control-Request-Method: PUT' \
+    -H 'Access-Control-Request-Headers: authorization,content-type')
+  expect_code "hard-ad direct upload preflight" 204 "$upload_preflight_code"
+  if grep -Fqi "Access-Control-Allow-Origin: $UPLOAD_ORIGIN" "$TMP_HEADERS"; then
+    ok "hard-ad direct upload reflects only configured origin"
+  else
+    bad "hard-ad direct upload omitted configured CORS origin"
+  fi
+
+  expect_code "hard-ad direct upload rejects unconfigured origin" 403 \
+    "$(request_code OPTIONS "$ORIGIN/api/direct-upload/hard-ad" \
+      -H 'Origin: https://attacker.invalid' \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type')"
+  if grep -qi '^Access-Control-Allow-Origin:' "$TMP_HEADERS"; then
+    bad "hard-ad direct upload exposed CORS headers to unconfigured origin"
+  else
+    ok "hard-ad direct upload withholds CORS from unconfigured origin"
+  fi
+
+  expect_code "hard-ad direct PUT requires a signed bearer ticket" 401 \
+    "$(request_code PUT "$ORIGIN/api/direct-upload/hard-ad" \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Content-Type: video/mp4' \
+      -H 'X-ParkourForge-Worker-Proxy-Token: forged-browser-token' \
+      --data-binary 'x')"
+  expect_code "hard-ad direct endpoint rejects non-PUT methods" 405 \
+    "$(request_code GET "$ORIGIN/api/direct-upload/hard-ad" -H "Origin: $UPLOAD_ORIGIN")"
+else
+  bad "HARD_AD_UPLOAD_ALLOWED_ORIGINS unavailable; direct-upload CORS was not verified"
+fi
 
 library_code=$(request_code GET "$ORIGIN/api/library/file/artifact/security-probe?expires=0&sig=invalid")
 if grep -qi '^X-ParkourForge-Route: web' "$TMP_HEADERS" && [ "$library_code" != "404" ]; then

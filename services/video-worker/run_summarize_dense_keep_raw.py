@@ -7,7 +7,53 @@ import json
 import re
 from pathlib import Path
 
+from app.creator_contamination import (
+    normalize_creator_visual_issue_type,
+    text_has_creator_visual_identity_leak,
+)
 from app.video_case_loop import extract_json, normalize_regions, video_duration
+
+
+def normalize_issue_type(value: object) -> str:
+    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    creator_issue_type = normalize_creator_visual_issue_type(text)
+    if creator_issue_type:
+        return creator_issue_type
+    aliases = {
+        "background": "background_leak",
+        "background_leak": "background_leak",
+        "subtitle": "subtitle_leak",
+        "subtitle_leak": "subtitle_leak",
+        "character": "character_leak",
+        "character_leak": "character_leak",
+        "overlay": "character_leak",
+        "creator": "creator_identity_leak",
+        "creator_leak": "creator_identity_leak",
+        "creator_identity": "creator_identity_leak",
+        "creator_identity_leak": "creator_identity_leak",
+        "profile_leak": "creator_identity_leak",
+        "follow_overlay": "creator_identity_leak",
+        "overtrimmed": "overtrimmed",
+        "material_cropped": "overtrimmed",
+        "cropped": "overtrimmed",
+        "none": "none",
+    }
+    return aliases.get(text, "")
+
+
+def infer_issue_type(issue_texts: list[str], repair_reason: str, background_present: bool) -> str:
+    blob = " | ".join([*(str(item) for item in issue_texts), repair_reason]).lower()
+    if text_has_creator_visual_identity_leak(blob):
+        return "creator_identity_leak"
+    if "subtitle" in blob:
+        return "subtitle_leak"
+    if any(token in blob for token in ("character", "overlay", "reaction", "peter", "stewie", "head")):
+        return "character_leak"
+    if any(token in blob for token in ("background", "minecraft", "gameplay")):
+        return "background_leak"
+    if any(token in blob for token in ("crop", "cropped", "overtrim", "material")):
+        return "overtrimmed"
+    return "background_leak" if background_present else "overtrimmed"
 
 
 def parse_args() -> argparse.Namespace:
@@ -65,6 +111,11 @@ def normalize_audit_payload(payload: dict[str, object], path: Path, width: int, 
     needed = bool(repair.get("needed")) and (
         action == "full_green" or (action == "keep_regions" and bool(regions))
     )
+    issue_type = normalize_issue_type(repair.get("issue_type")) or infer_issue_type(
+        [str(item) for item in payload.get("issues", [])],
+        str(repair.get("reason") or ""),
+        bool(repair.get("background_present", False)),
+    )
     return {
         "time_sec": round(float(payload.get("time_sec", 0.0) or 0.0), 3),
         "score": float(payload.get("score", 0.0) or 0.0),
@@ -72,6 +123,7 @@ def normalize_audit_payload(payload: dict[str, object], path: Path, width: int, 
         "issues": [str(item) for item in payload.get("issues", []) if str(item).strip()],
         "repair": {
             "needed": needed,
+            "issue_type": issue_type if needed else "none",
             "action": action if needed else "none",
             "regions_norm": regions if needed and action == "keep_regions" else [],
             "reason": str(repair.get("reason") or ""),
@@ -155,8 +207,12 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
     description = "; ".join(row.get("issues") or []) or str(repair.get("reason") or "dense keep-frame audit")
     background_present = bool(repair.get("background_present", False))
     material_present = bool(repair.get("material_present", suggested_action == "adjust_regions"))
-    severity = "high" if background_present or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
-    issue_type = "background_leak" if background_present else "overtrimmed"
+    issue_type = normalize_issue_type(repair.get("issue_type")) or infer_issue_type(
+        [str(item) for item in row.get("issues", [])],
+        str(repair.get("reason") or ""),
+        background_present,
+    )
+    severity = "high" if issue_type in {"background_leak", "subtitle_leak", "character_leak", "creator_identity_leak"} or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
     return {
         "start": round(start, 3),
         "end": round(end, 3),

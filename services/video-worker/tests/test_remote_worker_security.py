@@ -62,6 +62,8 @@ class RemoteWorkerSecurityTests(unittest.TestCase):
                 extracted = worker_main._extract_worker_bundle("job_123", bundle)
 
             self.assertEqual((extracted / "output.txt").read_bytes(), b"1234")
+            self.assertFalse((jobs_dir / "job_123").exists())
+            self.assertIn(".job_123.remote-staging-", extracted.name)
 
     def test_extract_worker_bundle_rejects_uncompressed_size_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -78,7 +80,8 @@ class RemoteWorkerSecurityTests(unittest.TestCase):
                 worker_main._extract_worker_bundle("job_123", bundle)
 
             self.assertEqual(raised.exception.status_code, 413)
-            self.assertEqual(list((jobs_dir / "job_123").iterdir()), [])
+            self.assertFalse((jobs_dir / "job_123").exists())
+            self.assertEqual(list(jobs_dir.glob(".job_123.remote-staging-*")), [])
 
     def test_extract_worker_bundle_rejects_file_count_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -96,7 +99,8 @@ class RemoteWorkerSecurityTests(unittest.TestCase):
                 worker_main._extract_worker_bundle("job_123", bundle)
 
             self.assertEqual(raised.exception.status_code, 413)
-            self.assertEqual(list((jobs_dir / "job_123").iterdir()), [])
+            self.assertFalse((jobs_dir / "job_123").exists())
+            self.assertEqual(list(jobs_dir.glob(".job_123.remote-staging-*")), [])
 
     def test_public_job_bundle_uses_project_and_job_subdirectories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

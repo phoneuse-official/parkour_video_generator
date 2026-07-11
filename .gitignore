@@ -20,6 +20,7 @@ apps/web/public/generated
 apps/web/public/generated/*
 services/video-worker/.runtime
 services/video-worker/runtime
+.worker-runtime/
 services/projectX/runtime
 vendor/proven-video/.runtime
 vendor/replicate/.env

@@ -19,6 +19,10 @@ PRESERVED_COMPLETED_METADATA_SUFFIXES = (
 )
 PRESERVED_BATCH_MASTER_NAMES = (
     "subtitle_track.json",
+    "subtitle_track.creator_source.json",
+    "subtitle_track.creator_sanitized.json",
+    "creator_contamination_manifest.json",
+    "creator_contamination_commit.json",
     "speaker_track.json",
     "speaker_track.confirmed.json",
 )
@@ -195,7 +199,7 @@ def _cleanup_directory_preserving_final(
     preserve_dirs = preserve_dirs or set()
 
     final_inside_path = _inside(final_path, path)
-    if not final_inside_path:
+    if not final_inside_path and not preserve_files and not preserve_dirs:
         result["bytesRemoved"] += _path_size(path)
         result["dirsRemoved"] += 1
         if not dry_run:

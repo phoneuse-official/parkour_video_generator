@@ -6,8 +6,6 @@ map $http_upgrade $parkourforge_connection_upgrade {
     ''      close;
 }
 
-limit_req_zone $binary_remote_addr zone=parkourforge_login:10m rate=5r/m;
-
 # The deploy gate remains closed to every network client while a loopback-only
 # smoke probe exercises the exact TLS virtual host and route configuration.
 # remote_addr is derived from the socket, not a caller-controlled header.
@@ -16,6 +14,18 @@ geo $parkourforge_deploy_probe_local {
     127.0.0.1 1;
     ::1       1;
 }
+
+# Empty limit keys are not accounted by nginx. This keeps repeated loopback
+# deploy/smoke probes deterministic without creating a spoofable HTTP-header
+# bypass for internet clients.
+map $parkourforge_deploy_probe_local $parkourforge_upload_limit_key {
+    1       "";
+    default $binary_remote_addr;
+}
+
+limit_req_zone $binary_remote_addr zone=parkourforge_login:10m rate=5r/m;
+limit_req_zone $parkourforge_upload_limit_key zone=parkourforge_upload_rate:10m rate=1r/m;
+limit_conn_zone $parkourforge_upload_limit_key zone=parkourforge_upload:10m;
 
 # Unknown Host values never reach Next.js. The TLS default needs a certificate
 # so the handshake can complete before nginx evaluates the HTTP Host header.
@@ -117,6 +127,48 @@ server {
     location ^~ /generated/history/ {
         add_header X-ParkourForge-Blocked private-history always;
         return 404;
+    }
+
+    # The one public write path that intentionally bypasses Next.js. Browsers
+    # receive a short-lived, single-use ticket from the same-origin Vercel
+    # ticket issuer, then PUT the raw video body here. The Python endpoint
+    # validates that ticket before reading the stream; every other Worker path
+    # remains private.
+    location = /api/direct-upload/hard-ad {
+        set $parkourforge_deploy_gate 0;
+        if (-f /opt/parkourforge-deploy-lock/write-gate) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/transaction-active) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/recovery-required) { set $parkourforge_deploy_gate 1; }
+        if (-f /opt/parkourforge-deploy-lock/activation-committed) { set $parkourforge_deploy_gate 1; }
+        if ($parkourforge_deploy_probe_local = 1) { set $parkourforge_deploy_gate 0; }
+        if ($parkourforge_deploy_gate = 1) { return 503; }
+
+        client_max_body_size 1000m;
+        client_body_timeout 3600s;
+        # A small public burst absorbs browser preflight/retry races; sustained
+        # uploads remain capped at one request per minute per IP. Loopback
+        # deploy probes use the non-spoofable empty limit key defined above.
+        limit_req zone=parkourforge_upload_rate burst=5 nodelay;
+        limit_req_status 429;
+        limit_conn parkourforge_upload 2;
+        limit_conn_status 429;
+        proxy_pass http://127.0.0.1:8789;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Worker-Token "";
+        proxy_set_header X-ParkourForge-Worker-Proxy-Token "";
+        proxy_set_header X-Middleware-Subrequest "";
+        proxy_set_header X-ParkourForge-Operator-Email "";
+        proxy_set_header X-ParkourForge-Operator-Name "";
     }
 
     location = /api/auth/login {

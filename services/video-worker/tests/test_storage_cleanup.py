@@ -35,6 +35,10 @@ class StorageCleanupTests(unittest.TestCase):
             report = write_file(run_dir / "job_parent_v1_precise_report.json", b"{}")
             negative_profile = write_file(run_dir / "job_parent_negative_profile.json", b"{}")
             subtitle_track = write_file(work_dir / "subtitle_track.json", b'{"segments":[]}')
+            source_track = write_file(work_dir / "subtitle_track.creator_source.json", b'{"segments":[]}')
+            sanitized_track = write_file(work_dir / "subtitle_track.creator_sanitized.json", b'{"segments":[]}')
+            contamination_manifest = write_file(work_dir / "creator_contamination_manifest.json", b"{}")
+            contamination_commit = write_file(work_dir / "creator_contamination_commit.json", b"{}")
             speaker_track = write_file(work_dir / "speaker_track.json", b"{}")
             subtitle_frame = write_file(work_dir / "subtitle_frames" / "frame_001.png")
             junk = write_file(run_dir / "dense_keep_raw" / "sample_001.txt", b"cache")
@@ -68,6 +72,10 @@ class StorageCleanupTests(unittest.TestCase):
                 report,
                 negative_profile,
                 subtitle_track,
+                source_track,
+                sanitized_track,
+                contamination_manifest,
+                contamination_commit,
                 speaker_track,
                 subtitle_frame,
             ):
@@ -109,6 +117,43 @@ class StorageCleanupTests(unittest.TestCase):
             self.assertFalse(original_path.exists())
             self.assertFalse(case_video.exists())
             self.assertFalse(subtitle_track.exists())
+
+    def test_remote_final_outside_work_dir_still_preserves_master_commit_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            jobs_dir = tmp / "jobs"
+            remote_dir = tmp / "remote_worker_uploads"
+            work_dir = jobs_dir / "job_remote_parent"
+            final_path = write_file(remote_dir / "job_remote_parent" / "final.mp4")
+            original_path = write_file(work_dir / "job_remote_parent_creator_sanitized.mp4")
+            commit = write_file(work_dir / "creator_contamination_commit.json", b"{}")
+            manifest = write_file(work_dir / "creator_contamination_manifest.json", b"{}")
+            sanitized_track = write_file(
+                work_dir / "subtitle_track.creator_sanitized.json", b'{"segments":[]}'
+            )
+            junk = write_file(work_dir / "temporary-cache.bin", b"cache")
+            row = {
+                "id": "job_remote_parent",
+                "status": "COMPLETED",
+                "project_mode": "growth",
+                "parent_job_id": "",
+                "updated_at": "2026-06-01T00:00:00Z",
+                "work_dir": str(work_dir),
+                "final_path": str(final_path),
+                "original_path": str(original_path),
+            }
+
+            with (
+                mock.patch.object(storage_cleanup, "JOBS_DIR", jobs_dir),
+                mock.patch.object(storage_cleanup, "REMOTE_WORKER_UPLOADS_DIR", remote_dir),
+                mock.patch.object(storage_cleanup, "_child_status_counts", return_value={}),
+            ):
+                result = storage_cleanup.cleanup_completed_job_cache(row, ignore_root_grace=True)
+
+            self.assertTrue(result["ok"])
+            for preserved in (original_path, commit, manifest, sanitized_track):
+                self.assertTrue(preserved.exists(), preserved)
+            self.assertFalse(junk.exists())
 
     def test_cleanup_after_job_completed_is_manual_by_default(self) -> None:
         with (

@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - the authoritative server runs on Linux.
+    fcntl = None
+
 import json
+import hashlib
 import hmac
+import math
 import importlib.util
 import ipaddress
 import os
@@ -13,15 +20,19 @@ import subprocess
 import sys
 import base64
 import socket
+import time
 import zipfile
 import urllib.error
+import urllib.parse
 import urllib.request
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .ad_copy import build_soft_ad_seed
@@ -50,9 +61,16 @@ from .config import (
 )
 from .backgrounds import background_source_summary, supabase_background_index_cache_payload
 from .db import (
+    begin_remix_source_refresh_attempt,
+    DirectUploadQuotaError,
+    InsufficientCreditsError,
+    RemixSourceAlreadyClaimedError,
+    claim_direct_upload_ticket,
     claim_next_queued_job,
+    create_jobs_with_debits,
     delete_job,
     estimate_credits_for_video,
+    finish_remix_source_refresh_attempt,
     get_job_row,
     get_user,
     init_db,
@@ -62,10 +80,22 @@ from .db import (
     now_iso,
     list_jobs,
     list_transactions,
+    list_available_remix_sources,
     now_label,
+    remix_source_catalog_summary,
+    remix_source_catalog_entry_for_key,
+    remix_source_refresh_summary,
     top_up_wallet,
     update_job,
     update_user_credits,
+    upsert_remix_source_catalog,
+    used_remix_source_keys,
+)
+from .direct_upload import (
+    DirectUploadTicketError,
+    HARD_AD_DIRECT_UPLOAD_PATH,
+    HARD_AD_UPLOAD_SCOPE,
+    verify_hard_ad_upload_ticket,
 )
 from .hard_ads import (
     append_hard_ad_to_video,
@@ -78,14 +108,20 @@ from .hard_ads import (
     list_hard_ads,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
-    should_preappend_hard_ad_to_source,
     update_hard_ad,
 )
 from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
 from .job_completion import handle_job_completed
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
-from .pipeline import ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, start_worker, stop_job, trigger_queue
+from .remix_sources import (
+    REMIX_INSTAGRAM_SOURCE_HANDLES,
+    discover_ranked_remix_sources,
+    forbidden_creator_terms,
+    instagram_source_key,
+    normalize_instagram_handle,
+)
+from .pipeline import committed_creator_sanitized_source, creator_sanitization_preappended_hard_ad, ffprobe_duration, render_batch_variant_job, render_soft_ad_job, resumable_subtitle_base_video_for_row, resolve_batch_case_artifacts, resume_subtitle_render_job, run_fix_segments_job, source_identity_handles, start_worker, stop_job, trigger_queue
 from .schemas import (
     BatchVariantsRequest,
     EditorStateRequest,
@@ -152,7 +188,18 @@ SCRIPT_INPUT_OPTIONS = [
 ]
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
+REMIX_SOURCE_REFRESH_STATE_LOCK = threading.Lock()
+REMIX_SOURCE_REFRESH_STATE: dict[str, Any] = {
+    "refreshing": False,
+    "startedAt": None,
+    "completedAt": None,
+    "error": None,
+    "errorsByAuthor": {},
+    "fetchedCount": 0,
+    "sourceCount": 0,
+}
 LOCAL_CORS_ORIGIN_REGEX = r"^https?://(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$"
+DIRECT_UPLOAD_ALLOWED_ORIGINS_ENV = "HARD_AD_UPLOAD_ALLOWED_ORIGINS"
 SOURCE_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
 SOURCE_UPLOAD_MAX_BYTES = 1_000_000_000
 SOURCE_UPLOAD_CHUNK_BYTES = 1024 * 1024
@@ -163,12 +210,17 @@ MEDIA_LIBRARY_UPLOAD_MAX_BYTES = 500_000_000
 MEDIA_LIBRARY_UPLOAD_CHUNK_BYTES = 1024 * 1024
 HARD_AD_UPLOAD_ALLOWED_SUFFIXES = {".mp4", ".mov", ".m4v", ".webm"}
 HARD_AD_UPLOAD_MAX_BYTES = 1_000_000_000
-HARD_AD_UPLOAD_CHUNK_BYTES = 1024 * 1024
 CHARACTER_UPLOAD_ALLOWED_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 CHARACTER_UPLOAD_MAX_BYTES = 25_000_000
 CHARACTER_UPLOAD_CHUNK_BYTES = 1024 * 1024
 MAX_WORKER_BUNDLE_FILES = 2_000
 MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES = 2_000_000_000
+REMOTE_COMPLETION_RECEIPT_NAME = "remote_completion_receipt.json"
+REMOTE_COMPLETION_RECEIPT_VERSION = 1
+REMOTE_FINALIZE_PHASE = "Remote finalize"
+REMOTE_FINALIZE_STALE_SEC = 30 * 60
+REMOTE_FINALIZE_LOCKS_GUARD = threading.Lock()
+REMOTE_FINALIZE_LOCKS: dict[str, threading.Lock] = {}
 MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES = _env_int(
     "MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES",
     12_000_000_000,
@@ -177,6 +229,56 @@ MAX_PUBLIC_JOB_BUNDLE_UNCOMPRESSED_BYTES = _env_int(
 )
 MAX_PUBLIC_JOB_BUNDLE_JOBS = 100
 JOB_BUNDLE_ALLOWED_SUFFIXES = {".json", ".mp4", ".mov", ".txt", ".srt", ".jpg", ".jpeg", ".png", ".ass"}
+
+
+def _normalized_http_origin(value: str | None) -> str:
+    try:
+        parsed = urllib.parse.urlsplit(str(value or "").strip())
+    except Exception:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    default_port = 80 if parsed.scheme == "http" else 443
+    try:
+        port = parsed.port
+    except ValueError:
+        return ""
+    host = parsed.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    authority = host if not port or port == default_port else f"{host}:{port}"
+    return f"{parsed.scheme}://{authority}"
+
+
+def _direct_upload_allowed_origin(value: str | None) -> str:
+    origin = _normalized_http_origin(value)
+    if not origin:
+        return ""
+    configured = {
+        normalized
+        for item in os.getenv(DIRECT_UPLOAD_ALLOWED_ORIGINS_ENV, "").split(",")
+        if (normalized := _normalized_http_origin(item))
+    }
+    if origin in configured:
+        return origin
+    return ""
+
+
+def _direct_upload_cors_headers(origin: str, *, preflight: bool = False) -> dict[str, str]:
+    headers = {
+        "Access-Control-Allow-Origin": origin,
+        "Cache-Control": "no-store",
+        "Vary": "Origin",
+    }
+    if preflight:
+        headers.update(
+            {
+                "Access-Control-Allow-Headers": "Authorization, Content-Type",
+                "Access-Control-Allow-Methods": "PUT, OPTIONS",
+                "Access-Control-Max-Age": "300",
+            }
+        )
+    return headers
 
 
 VOICE_PROFILE_IDS = {
@@ -300,33 +402,6 @@ def _hard_ad_upload_suffix(filename: str | None) -> str:
     if suffix not in HARD_AD_UPLOAD_ALLOWED_SUFFIXES:
         raise HTTPException(status_code=400, detail="Upload an MP4, MOV, M4V, or WEBM hard ad video.")
     return suffix
-
-
-def _copy_hard_ad_upload(file: UploadFile, target_path: Path) -> int:
-    total = 0
-    try:
-        with target_path.open("wb") as output:
-            while True:
-                chunk = file.file.read(HARD_AD_UPLOAD_CHUNK_BYTES)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > HARD_AD_UPLOAD_MAX_BYTES:
-                    raise HTTPException(status_code=413, detail="Uploaded hard ad video is too large.")
-                output.write(chunk)
-    except Exception:
-        try:
-            target_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise
-    if total <= 0:
-        try:
-            target_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise HTTPException(status_code=400, detail="Uploaded hard ad video is empty.")
-    return total
 
 
 def _character_upload_suffix(filename: str | None) -> str:
@@ -839,6 +914,99 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.middleware("http")
 async def video_worker_access_middleware(request, call_next):
+    if request.url.path == HARD_AD_DIRECT_UPLOAD_PATH:
+        origin = _direct_upload_allowed_origin(request.headers.get("origin"))
+        if not origin:
+            return JSONResponse(
+                {"error": "Hard-ad direct upload origin is not allowed."},
+                status_code=403,
+                headers={"Cache-Control": "no-store", "Vary": "Origin"},
+            )
+
+        if request.method.upper() == "OPTIONS":
+            requested_method = request.headers.get("access-control-request-method", "").upper()
+            requested_headers = {
+                item.strip().lower()
+                for item in request.headers.get("access-control-request-headers", "").split(",")
+                if item.strip()
+            }
+            if requested_method != "PUT" or "authorization" not in requested_headers or not requested_headers.issubset(
+                {"authorization", "content-type"}
+            ):
+                return JSONResponse(
+                    {"error": "Hard-ad direct upload preflight is invalid."},
+                    status_code=403,
+                    headers=_direct_upload_cors_headers(origin),
+                )
+            return Response(status_code=204, headers=_direct_upload_cors_headers(origin, preflight=True))
+
+        if request.method.upper() != "PUT":
+            return JSONResponse(
+                {"error": "Hard-ad direct upload requires PUT."},
+                status_code=405,
+                headers={**_direct_upload_cors_headers(origin), "Allow": "PUT, OPTIONS"},
+            )
+
+        raw_content_length = request.headers.get("content-length", "").strip()
+        try:
+            content_length = int(raw_content_length)
+        except (TypeError, ValueError):
+            content_length = None
+        try:
+            claims = verify_hard_ad_upload_ticket(
+                request.headers.get("authorization", ""),
+                request_origin=origin,
+                content_type=request.headers.get("content-type", ""),
+                content_length=content_length,
+            )
+        except DirectUploadTicketError as exc:
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=401,
+                headers=_direct_upload_cors_headers(origin),
+            )
+
+        required_bytes = int(claims["fileBytes"])
+        HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
+        disk_reserve_bytes = _env_int(
+            "HARD_AD_UPLOAD_MIN_FREE_DISK_BYTES",
+            10_000_000_000,
+            0,
+            1_000_000_000_000,
+        )
+        if int(shutil.disk_usage(HARD_ADS_DIR).free) < required_bytes + disk_reserve_bytes:
+            return JSONResponse(
+                {"error": "Hard-ad upload is unavailable because the video server disk reserve is low."},
+                status_code=507,
+                headers=_direct_upload_cors_headers(origin),
+            )
+        try:
+            claimed = claim_direct_upload_ticket(
+                str(claims["jti"]),
+                HARD_AD_UPLOAD_SCOPE,
+                int(claims["exp"]),
+                now_epoch=int(time.time()),
+                file_bytes=required_bytes,
+            )
+        except DirectUploadQuotaError:
+            return JSONResponse(
+                {"error": "The daily hard-ad upload safety quota has been reached."},
+                status_code=429,
+                headers={**_direct_upload_cors_headers(origin), "Retry-After": "3600"},
+            )
+        if not claimed:
+            return JSONResponse(
+                {"error": "Hard-ad upload ticket has already been used."},
+                status_code=409,
+                headers=_direct_upload_cors_headers(origin),
+            )
+
+        request.state.hard_ad_upload_claims = claims
+        response = await call_next(request)
+        for name, value in _direct_upload_cors_headers(origin).items():
+            response.headers[name] = value
+        return response
+
     client_host = request.client.host if request.client else None
     denial_reason = _video_worker_access_denial_reason(
         request.url.path,
@@ -893,6 +1061,149 @@ def editor_page() -> str:
 @app.get("/api/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
+
+
+def _remix_source_refresh_snapshot() -> dict[str, Any]:
+    persistent = remix_source_refresh_summary()
+    with REMIX_SOURCE_REFRESH_STATE_LOCK:
+        snapshot = dict(REMIX_SOURCE_REFRESH_STATE)
+    snapshot["startedAt"] = snapshot.get("startedAt") or persistent.get("lastStartedAt")
+    snapshot["completedAt"] = snapshot.get("completedAt") or persistent.get("lastCompletedAt")
+    snapshot["nextAllowedAt"] = persistent.get("nextAllowedAt")
+    snapshot["attemptsToday"] = persistent.get("attemptsToday", 0)
+    raw_error = snapshot.get("error") or persistent.get("lastError")
+    snapshot["error"] = (
+        "Source discovery failed and will retry after the protected cooldown."
+        if raw_error
+        else None
+    )
+    raw_errors_by_author = snapshot.get("errorsByAuthor")
+    if isinstance(raw_errors_by_author, dict):
+        snapshot["errorsByAuthor"] = {
+            str(key): "refresh_failed" for key in raw_errors_by_author
+        }
+    return snapshot
+
+
+def _remix_source_catalog_is_stale(summary: dict[str, Any]) -> bool:
+    if int(summary.get("total") or 0) <= 0:
+        return True
+    raw = str(summary.get("lastRefreshedAt") or "").strip()
+    if not raw:
+        return True
+    try:
+        refreshed_at = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        age_seconds = (datetime.now(timezone.utc) - refreshed_at.astimezone(timezone.utc)).total_seconds()
+    except Exception:
+        return True
+    refresh_hours = _env_int("REMIX_SOURCE_REFRESH_HOURS", 24, 1, 24 * 30)
+    return age_seconds >= refresh_hours * 3600
+
+
+def _run_remix_source_refresh() -> None:
+    try:
+        result = discover_ranked_remix_sources(
+            fetch_limit_per_author=_env_int("REMIX_SOURCE_FETCH_LIMIT_PER_AUTHOR", 60, 1, 200),
+            per_author_limit=_env_int("REMIX_SOURCE_TOP_PER_AUTHOR", 10, 1, 30),
+            minimum_primary_metric=_env_int("REMIX_SOURCE_MIN_VIEWS", 30_000, 0, 2_000_000_000),
+            global_limit=_env_int("REMIX_SOURCE_CATALOG_LIMIT", 60, 1, 120),
+            used_source_keys=used_remix_source_keys(),
+        )
+        source_rows = [dict(item) for item in result.get("sources") or [] if isinstance(item, dict)]
+        if int(result.get("fetchedCount") or 0) <= 0:
+            errors = dict(result.get("errors") or {})
+            detail = "; ".join(str(value) for value in errors.values() if str(value).strip())
+            raise RuntimeError(detail or "Instagram discovery returned no Reel records.")
+        if int(result.get("normalizedCount") or 0) <= 0:
+            raise RuntimeError("Instagram discovery returned records in an unsupported format.")
+        upsert_remix_source_catalog(source_rows)
+        finish_remix_source_refresh_attempt(
+            now_epoch=int(time.time()),
+            next_attempt_seconds=_env_int("REMIX_SOURCE_REFRESH_HOURS", 24, 1, 24 * 30) * 3600,
+            error=None,
+        )
+        with REMIX_SOURCE_REFRESH_STATE_LOCK:
+            REMIX_SOURCE_REFRESH_STATE.update(
+                {
+                    "refreshing": False,
+                    "completedAt": now_iso(),
+                    "error": None,
+                    "errorsByAuthor": dict(result.get("errors") or {}),
+                    "fetchedCount": int(result.get("fetchedCount") or 0),
+                    "sourceCount": len(source_rows),
+                }
+            )
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        finish_remix_source_refresh_attempt(
+            now_epoch=int(time.time()),
+            next_attempt_seconds=_env_int("REMIX_SOURCE_REFRESH_FAILURE_RETRY_MINUTES", 60, 5, 24 * 60) * 60,
+            error=error,
+        )
+        with REMIX_SOURCE_REFRESH_STATE_LOCK:
+            REMIX_SOURCE_REFRESH_STATE.update(
+                {
+                    "refreshing": False,
+                    "completedAt": now_iso(),
+                    "error": error,
+                }
+            )
+
+
+def _start_remix_source_refresh() -> bool:
+    with REMIX_SOURCE_REFRESH_STATE_LOCK:
+        if bool(REMIX_SOURCE_REFRESH_STATE.get("refreshing")):
+            return False
+        reserved = begin_remix_source_refresh_attempt(
+            now_epoch=int(time.time()),
+            retry_after_seconds=_env_int(
+                "REMIX_SOURCE_REFRESH_FAILURE_RETRY_MINUTES", 60, 5, 24 * 60
+            ) * 60,
+            max_attempts_per_day=_env_int("REMIX_SOURCE_MAX_PAID_RUNS_PER_DAY", 2, 1, 6),
+        )
+        if not reserved:
+            return False
+        REMIX_SOURCE_REFRESH_STATE.update(
+            {
+                "refreshing": True,
+                "startedAt": now_iso(),
+                "completedAt": None,
+                "error": None,
+                "errorsByAuthor": {},
+                "fetchedCount": 0,
+                "sourceCount": 0,
+            }
+        )
+    threading.Thread(target=_run_remix_source_refresh, name="remix-source-refresh", daemon=True).start()
+    return True
+
+
+def _remix_source_response(limit: int, *, auto_refresh: bool) -> dict[str, Any]:
+    # GET is cache-only. Paid Apify work is started exclusively by the POST
+    # route, which is protected by a persistent cooldown and daily run budget.
+    _ = auto_refresh
+    catalog_summary = remix_source_catalog_summary()
+    return {
+        "ok": True,
+        "sources": list_available_remix_sources(limit),
+        "profiles": [f"https://www.instagram.com/{handle}/" for handle in REMIX_INSTAGRAM_SOURCE_HANDLES],
+        "catalog": catalog_summary,
+        "catalogStale": _remix_source_catalog_is_stale(catalog_summary),
+        **_remix_source_refresh_snapshot(),
+    }
+
+
+@app.get("/api/remix/sources")
+def remix_source_catalog(limit: int = Query(24, ge=1, le=100), autoRefresh: bool = Query(False)) -> dict[str, Any]:
+    return _remix_source_response(limit, auto_refresh=autoRefresh)
+
+
+@app.post("/api/remix/sources/refresh")
+def refresh_remix_source_catalog(limit: int = Query(24, ge=1, le=100)) -> JSONResponse:
+    started = _start_remix_source_refresh()
+    payload = _remix_source_response(limit, auto_refresh=False)
+    payload["started"] = started
+    return JSONResponse(payload, status_code=202 if started else 200)
 
 
 def _preflight_check(check_id: str, label: str, ok: bool, required: bool, message: str) -> dict[str, Any]:
@@ -1102,6 +1413,11 @@ def worker_claim(
         "parentJob": parent,
         "parentBundleUrl": parent_bundle_url,
         "sourceOriginalUrl": source_original_url,
+        "sourceOriginalPreappendedHardAd": row_has_preappended_hard_ad_source(
+            row,
+            job_id=job_id,
+            work_dir=str(row["work_dir"] or "") if row is not None and "work_dir" in row.keys() else "",
+        ),
     }
 
 
@@ -1204,58 +1520,163 @@ def worker_job_complete(
     x_worker_token: str = Header(default="", alias="X-Worker-Token"),
 ) -> dict[str, Any]:
     _require_worker_token(x_worker_token)
-    row = get_job_row(job_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Job not found.")
-    final_path = _worker_uploaded_path(
-        job_id,
-        "final",
-        request.finalUploadPath,
-        missing_detail="Uploaded final video is missing.",
-    )
-    bundle_path = (
-        _worker_uploaded_path(
-            job_id,
-            "bundle",
-            request.bundleUploadPath,
-            missing_detail="Uploaded bundle is missing.",
-        )
-        if request.bundleUploadPath
-        else None
-    )
-    work_dir = None
-    if bundle_path is not None:
-        work_dir = _extract_worker_bundle(job_id, bundle_path)
-    final_for_job = final_path
-    try:
-        final_for_job = _append_hard_ad_for_job(job_id, row, final_path)
-    except Exception as exc:
+    with _remote_finalize_guard(job_id):
+        row = get_job_row(job_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if str(_worker_row_value(row, "status", "")) == "COMPLETED":
+            return {"ok": True, "idempotent": True, "job": row_to_job(row)}
+        if _remote_finalize_is_recent(row):
+            raise HTTPException(status_code=409, detail="Remote job finalization is already in progress.")
+
         update_job(
             job_id,
             {
-                "status": "FAILED",
-                "phase": "Hard Ad Failed",
+                "status": "PROCESSING",
+                "phase": REMOTE_FINALIZE_PHASE,
                 "progress": 99,
-                "final_path": str(final_path),
-                "work_dir": str(work_dir) if work_dir else row["work_dir"],
-                "error_message": str(exc)[:4000],
+                "error_message": None,
+                "final_path": None,
+                "preview_url": None,
             },
         )
-        raise HTTPException(status_code=500, detail=f"Hard ad append failed: {exc}") from exc
-    update_job(
-        job_id,
-        {
-            "status": "COMPLETED",
-            "phase": request.phase or "Ready to review",
-            "progress": 100,
-            "final_path": str(final_for_job),
-            "work_dir": str(work_dir) if work_dir else row["work_dir"],
-            "preview_url": f"/api/jobs/{job_id}/download",
-            "error_message": None,
-        },
-    )
-    handle_job_completed(job_id)
-    return {"ok": True, "job": row_to_job(get_job_row(job_id))}
+        staging_dir: Path | None = None
+        failure_phase = "Remote finalize validation failed"
+        try:
+            final_path = _worker_uploaded_path(
+                job_id,
+                "final",
+                request.finalUploadPath,
+                missing_detail="Uploaded final video is missing.",
+            )
+            if not request.bundleUploadPath:
+                raise HTTPException(status_code=400, detail="Uploaded worker bundle is required for completion.")
+            bundle_path = _worker_uploaded_path(
+                job_id,
+                "bundle",
+                request.bundleUploadPath,
+                missing_detail="Uploaded bundle is missing.",
+            )
+            staging_dir = _extract_worker_bundle(job_id, bundle_path)
+            _, uploaded_probe = _validate_remote_completion_receipt(
+                job_id=job_id,
+                worker_id=request.workerId,
+                work_dir=staging_dir,
+                final_path=final_path,
+            )
+
+            central_original_value = str(_worker_row_value(row, "original_path", "") or "").strip()
+            central_original = Path(central_original_value) if central_original_value else None
+            original_for_job = committed_creator_sanitized_source(
+                job_id,
+                staging_dir,
+                unchanged_source=central_original,
+            )
+            manifest_candidate = staging_dir / "creator_contamination_manifest.json"
+            contamination_manifest_for_job = manifest_candidate if manifest_candidate.exists() else None
+            row_for_completion: Any = dict(row)
+            row_for_completion["work_dir"] = str(staging_dir)
+            if original_for_job is not None:
+                row_for_completion["original_path"] = str(original_for_job)
+
+            parent_job_id = str(_worker_row_value(row, "parent_job_id", "") or "")
+            raw_source_identity = _worker_row_value(row, "source_identity_json", None)
+            source_identity_declared = bool(
+                raw_source_identity
+                and (not isinstance(raw_source_identity, str) or raw_source_identity.strip())
+            )
+            resolved_source_handles = source_identity_handles(row)
+            protected_source_identity = source_identity_declared and not parent_job_id
+            if protected_source_identity and not resolved_source_handles:
+                failure_phase = "Creator identity cleanup verification failed"
+                raise HTTPException(
+                    status_code=409,
+                    detail="Remote job has invalid source-creator identity metadata.",
+                )
+            if protected_source_identity and original_for_job is None:
+                failure_phase = "Creator identity cleanup verification failed"
+                raise HTTPException(
+                    status_code=409,
+                    detail="Remote worker bundle is missing a valid creator-cleanup commit.",
+                )
+            if protected_source_identity and original_for_job is not None:
+                try:
+                    original_for_job.resolve().relative_to(staging_dir.resolve())
+                except ValueError as exc:
+                    failure_phase = "Creator identity cleanup verification failed"
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Remote creator-cleanup commit does not include its validated source video.",
+                    ) from exc
+            if original_for_job is None and parent_job_id:
+                parent_row = get_job_row(parent_job_id)
+                parent_original_value = str(_worker_row_value(parent_row, "original_path", "") or "") if parent_row else ""
+                if parent_original_value:
+                    parent_original = Path(parent_original_value)
+                    if parent_original.exists():
+                        original_for_job = parent_original
+
+            failure_phase = "Hard Ad Failed" if row_hard_ad_id(row_for_completion) else "Remote finalize failed"
+            final_for_job = _append_hard_ad_for_job(job_id, row_for_completion, final_path)
+            failure_phase = "Remote finalize validation failed"
+            _validate_remote_finalized_output(
+                final_for_job,
+                uploaded_final_path=final_path,
+                uploaded_probe=uploaded_probe,
+                row=row_for_completion,
+            )
+
+            original_relative: Path | None = None
+            manifest_relative: Path | None = None
+            if original_for_job is not None:
+                try:
+                    original_relative = original_for_job.resolve().relative_to(staging_dir.resolve())
+                except ValueError:
+                    original_relative = None
+            if contamination_manifest_for_job is not None:
+                manifest_relative = contamination_manifest_for_job.relative_to(staging_dir)
+
+            update_job(job_id, {"phase": f"{REMOTE_FINALIZE_PHASE} promotion", "progress": 99})
+            canonical_work_dir = _promote_worker_bundle(job_id, staging_dir)
+            staging_dir = None
+            if original_relative is not None:
+                original_for_job = canonical_work_dir / original_relative
+            if manifest_relative is not None:
+                contamination_manifest_for_job = canonical_work_dir / manifest_relative
+
+            completion_patch: dict[str, Any] = {
+                "status": "COMPLETED",
+                "phase": request.phase or "Ready to review",
+                "progress": 100,
+                "final_path": str(final_for_job),
+                "work_dir": str(canonical_work_dir),
+                "preview_url": f"/api/jobs/{job_id}/download",
+                "error_message": None,
+            }
+            if original_for_job is not None:
+                completion_patch["original_path"] = str(original_for_job)
+            if contamination_manifest_for_job is not None:
+                completion_patch["contamination_manifest_path"] = str(contamination_manifest_for_job)
+            update_job(job_id, completion_patch)
+            handle_job_completed(job_id)
+            return {"ok": True, "idempotent": False, "job": row_to_job(get_job_row(job_id))}
+        except HTTPException as exc:
+            _mark_remote_finalize_failed(
+                job_id,
+                phase=failure_phase,
+                error=str(exc.detail),
+            )
+            raise
+        except Exception as exc:
+            _mark_remote_finalize_failed(
+                job_id,
+                phase=failure_phase,
+                error=str(exc).strip() or "Remote finalize failed",
+            )
+            raise HTTPException(status_code=500, detail=f"Remote finalize failed: {exc}") from exc
+        finally:
+            if staging_dir is not None:
+                shutil.rmtree(staging_dir, ignore_errors=True)
 
 
 @app.post("/api/worker/jobs/{job_id}/fail")
@@ -1265,8 +1686,13 @@ def worker_job_fail(
     x_worker_token: str = Header(default="", alias="X-Worker-Token"),
 ) -> dict[str, Any]:
     _require_worker_token(x_worker_token)
-    if get_job_row(job_id) is None:
+    row = get_job_row(job_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Job not found.")
+    status = str(_worker_row_value(row, "status", ""))
+    phase = str(_worker_row_value(row, "phase", ""))
+    if status in {"COMPLETED", "FAILED"} or _remote_finalize_phase_is_protected(phase):
+        return {"ok": True, "ignored": True, "status": status, "phase": phase}
     update_job(
         job_id,
         {
@@ -1275,7 +1701,7 @@ def worker_job_fail(
             "error_message": request.error[:4000],
         },
     )
-    return {"ok": True}
+    return {"ok": True, "ignored": False}
 
 
 @app.get("/api/bootstrap")
@@ -1405,34 +1831,72 @@ def hard_ad_video(ad_id: str):
     return FileResponse(target, filename=target.name)
 
 
-@app.post("/api/hard-ads/upload")
-async def upload_hard_ad(
-    file: UploadFile = File(...),
-    label: str = Form(default=""),
-    brand: str = Form(default=""),
-    variant: str = Form(default=""),
-) -> dict[str, Any]:
-    suffix = _hard_ad_upload_suffix(file.filename)
+@app.put(HARD_AD_DIRECT_UPLOAD_PATH)
+async def direct_upload_hard_ad(request: Request) -> dict[str, Any]:
+    claims = getattr(request.state, "hard_ad_upload_claims", None)
+    if not isinstance(claims, dict):
+        raise HTTPException(status_code=401, detail="Hard-ad upload ticket was not verified.")
+
+    original_name = str(claims.get("fileName") or "")
+    suffix = _hard_ad_upload_suffix(original_name)
+    expected_bytes = int(claims.get("fileBytes") or 0)
+    if expected_bytes <= 0 or expected_bytes > HARD_AD_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Hard-ad upload size is invalid.")
+
     HARD_ADS_DIR.mkdir(parents=True, exist_ok=True)
-    temp_path = HARD_ADS_DIR / f"_upload_{uuid.uuid4().hex}{suffix}"
+    staged_path = HARD_ADS_DIR / f".direct-upload-{claims['jti']}{suffix}.part"
+    total = 0
     try:
-        _copy_hard_ad_upload(file, temp_path)
+        with staged_path.open("xb") as output:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > expected_bytes or total > HARD_AD_UPLOAD_MAX_BYTES:
+                    raise HTTPException(status_code=413, detail="Uploaded hard ad video is too large.")
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+
+        if total != expected_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded hard ad video size does not match its ticket.",
+            )
+
         ad = create_hard_ad_from_upload(
-            source_path=temp_path,
-            original_name=file.filename or temp_path.name,
-            label=label,
-            brand=brand,
-            variant=variant,
+            source_path=staged_path,
+            original_name=original_name,
+            label=str(claims.get("label") or ""),
+            brand=str(claims.get("brand") or ""),
+            variant=str(claims.get("variant") or ""),
             enabled=True,
+            move_source=True,
         )
+        return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=507, detail="Hard-ad upload could not be stored.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Hard-ad upload failed while processing the video.") from exc
     finally:
         try:
-            temp_path.unlink(missing_ok=True)
+            staged_path.unlink(missing_ok=True)
         except Exception:
             pass
-    return {"ok": True, "hardAd": ad, "hardAds": list_hard_ads()}
+
+
+@app.post("/api/hard-ads/upload")
+async def legacy_hard_ad_upload_disabled() -> None:
+    # Never parse a legacy multipart body: it bypassed the signed ticket,
+    # persistent quota, disk reserve, and exact Nginx rate-limited upload seam.
+    raise HTTPException(
+        status_code=410,
+        detail="Legacy hard-ad upload is disabled. Request a direct-upload ticket first.",
+    )
 
 
 @app.patch("/api/hard-ads/{ad_id}")
@@ -2121,16 +2585,271 @@ def _worker_uploaded_path(job_id: str, kind: str, value: str, *, missing_detail:
     return candidate
 
 
-def _looks_like_hard_ad_output(path: Path) -> bool:
-    name = path.name.lower()
-    return "_with_hard_ad" in name or "_hard_ad_" in name
+def _worker_row_value(row: Any, key: str, default: Any = None) -> Any:
+    try:
+        if key in row.keys():
+            value = row[key]
+            return default if value is None else value
+    except Exception:
+        pass
+    if isinstance(row, dict):
+        value = row.get(key, default)
+        return default if value is None else value
+    return default
+
+
+def _remote_finalize_lock(job_id: str) -> threading.Lock:
+    with REMOTE_FINALIZE_LOCKS_GUARD:
+        lock = REMOTE_FINALIZE_LOCKS.get(job_id)
+        if lock is None:
+            lock = threading.Lock()
+            REMOTE_FINALIZE_LOCKS[job_id] = lock
+        return lock
+
+
+@contextmanager
+def _remote_finalize_guard(job_id: str):
+    thread_lock = _remote_finalize_lock(job_id)
+    with thread_lock:
+        fd: int | None = None
+        try:
+            if fcntl is not None:
+                lock_dir = JOBS_DIR / ".remote-finalize-locks"
+                lock_dir.mkdir(parents=True, exist_ok=True)
+                lock_path = lock_dir / f"{_safe_slug(job_id, 'job')}.lock"
+                fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
+
+
+def _remote_finalize_phase_is_protected(value: Any) -> bool:
+    phase = str(value or "").strip()
+    return phase == "Appending Hard Ad" or phase.startswith(REMOTE_FINALIZE_PHASE)
+
+
+def _remote_finalize_is_recent(row: Any) -> bool:
+    if str(_worker_row_value(row, "status", "")) != "PROCESSING":
+        return False
+    if not _remote_finalize_phase_is_protected(_worker_row_value(row, "phase", "")):
+        return False
+    raw_updated_at = str(_worker_row_value(row, "updated_at", "") or "").strip()
+    if not raw_updated_at:
+        return True
+    try:
+        normalized = raw_updated_at[:-1] + "+00:00" if raw_updated_at.endswith("Z") else raw_updated_at
+        updated_at = datetime.fromisoformat(normalized)
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        age_sec = (datetime.now(timezone.utc) - updated_at.astimezone(timezone.utc)).total_seconds()
+    except Exception:
+        return True
+    return age_sec < REMOTE_FINALIZE_STALE_SEC
+
+
+def _sha256_worker_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _probe_remote_final_video(path: Path) -> dict[str, Any]:
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=codec_type,width,height,duration:format=duration",
+                "-of",
+                "json",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Uploaded final video could not be probed.") from exc
+    if result.returncode != 0:
+        raise HTTPException(status_code=422, detail="Uploaded final video is not a playable video.")
+    try:
+        payload = json.loads(result.stdout or "{}")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Uploaded final video returned invalid probe data.") from exc
+    streams = [item for item in list(payload.get("streams") or []) if isinstance(item, dict)]
+    video = next((item for item in streams if str(item.get("codec_type") or "") == "video"), None)
+    if video is None or int(video.get("width") or 0) <= 0 or int(video.get("height") or 0) <= 0:
+        raise HTTPException(status_code=422, detail="Uploaded final file has no playable video stream.")
+    raw_duration = (payload.get("format") or {}).get("duration") or video.get("duration")
+    try:
+        duration = float(raw_duration or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Uploaded final video has no valid duration.") from exc
+    if not math.isfinite(duration) or duration <= 0.0:
+        raise HTTPException(status_code=422, detail="Uploaded final video has no valid duration.")
+    return {
+        "durationSec": duration,
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+    }
+
+
+def _validate_remote_completion_receipt(
+    *,
+    job_id: str,
+    worker_id: str,
+    work_dir: Path,
+    final_path: Path,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    receipt_path = work_dir / REMOTE_COMPLETION_RECEIPT_NAME
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=409, detail="Remote worker bundle is missing its completion receipt.") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt is invalid.") from exc
+    if not isinstance(receipt, dict):
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt is invalid.")
+    if int(receipt.get("version") or 0) != REMOTE_COMPLETION_RECEIPT_VERSION:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt version is unsupported.")
+    if str(receipt.get("jobId") or "") != str(job_id):
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt belongs to another job.")
+    if str(receipt.get("workerId") or "") != str(worker_id):
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt belongs to another worker.")
+    if Path(str(receipt.get("finalFile") or "")).name != final_path.name:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt names a different final video.")
+    try:
+        expected_bytes = int(receipt.get("finalBytes"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt has invalid final bytes.") from exc
+    if expected_bytes < 1024 or final_path.stat().st_size != expected_bytes:
+        raise HTTPException(status_code=409, detail="Uploaded final video size does not match its completion receipt.")
+    expected_sha = str(receipt.get("finalSha256") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt has an invalid final hash.")
+    actual_sha = _sha256_worker_file(final_path)
+    if not hmac.compare_digest(actual_sha, expected_sha):
+        raise HTTPException(status_code=409, detail="Uploaded final video hash does not match its completion receipt.")
+
+    commit_path = work_dir / "creator_contamination_commit.json"
+    receipt_commit_sha = str(receipt.get("creatorCommitSha256") or "").strip().lower()
+    receipt_commit_file = str(receipt.get("creatorCommitFile") or "").strip()
+    if commit_path.exists():
+        if receipt_commit_file != commit_path.name or not re.fullmatch(r"[0-9a-f]{64}", receipt_commit_sha):
+            raise HTTPException(status_code=409, detail="Completion receipt is not bound to its creator-cleanup commit.")
+        if not hmac.compare_digest(_sha256_worker_file(commit_path), receipt_commit_sha):
+            raise HTTPException(status_code=409, detail="Creator-cleanup commit hash does not match the completion receipt.")
+    elif receipt_commit_sha or receipt_commit_file:
+        raise HTTPException(status_code=409, detail="Completion receipt references a missing creator-cleanup commit.")
+
+    probe = _probe_remote_final_video(final_path)
+    try:
+        expected_duration = float(receipt.get("finalDurationSec") or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt has an invalid duration.") from exc
+    if not math.isfinite(expected_duration) or expected_duration <= 0.0:
+        raise HTTPException(status_code=409, detail="Remote worker completion receipt has an invalid duration.")
+    actual_duration = float(probe["durationSec"])
+    if abs(actual_duration - expected_duration) > max(0.5, expected_duration * 0.02):
+        raise HTTPException(status_code=409, detail="Uploaded final video duration does not match its completion receipt.")
+    return receipt, probe
+
+
+def _validate_remote_finalized_output(
+    final_path: Path,
+    *,
+    uploaded_final_path: Path,
+    uploaded_probe: dict[str, Any],
+    row: Any,
+) -> dict[str, Any]:
+    if final_path.resolve() == uploaded_final_path.resolve():
+        return uploaded_probe
+    probe = _probe_remote_final_video(final_path)
+    uploaded_duration = float(uploaded_probe.get("durationSec") or 0.0)
+    hard_ad = get_hard_ad(row_hard_ad_id(row))
+    hard_ad_duration = float((hard_ad or {}).get("durationSec") or 0.0)
+    if hard_ad_duration > 0.0:
+        expected_duration = uploaded_duration + hard_ad_duration
+        if abs(float(probe["durationSec"]) - expected_duration) > max(1.0, expected_duration * 0.03):
+            raise HTTPException(status_code=422, detail="Final video duration does not include the complete hard ad.")
+    elif float(probe["durationSec"]) + 0.5 < uploaded_duration:
+        raise HTTPException(status_code=422, detail="Finalized remote video is shorter than the uploaded render.")
+    return probe
+
+
+def _mark_remote_finalize_failed(
+    job_id: str,
+    *,
+    phase: str,
+    error: str,
+) -> None:
+    current = get_job_row(job_id)
+    if current is None or str(_worker_row_value(current, "status", "")) == "COMPLETED":
+        return
+    patch: dict[str, Any] = {
+        "status": "FAILED",
+        "phase": phase,
+        "progress": min(99, max(0, int(_worker_row_value(current, "progress", 0) or 0))),
+        "error_message": str(error or "Remote finalize failed")[:4000],
+    }
+    update_job(job_id, patch)
 
 
 def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
-    if should_preappend_hard_ad_to_source(row) and row_has_preappended_hard_ad_source(row):
-        return final_path
+    row_work_dir = Path(str(row["work_dir"] or "")) if "work_dir" in row.keys() and row["work_dir"] else None
+    unchanged_value = row["original_path"] if "original_path" in row.keys() else None
+    unchanged_source = Path(str(unchanged_value)) if str(unchanged_value or "").strip() else None
     hard_ad_id = row_hard_ad_id(row)
-    if not hard_ad_id or _looks_like_hard_ad_output(final_path):
+    already_preappended = row_has_preappended_hard_ad_source(
+        row,
+        job_id=job_id,
+        work_dir=row_work_dir,
+    ) or (
+        row_work_dir is not None
+        and creator_sanitization_preappended_hard_ad(
+            job_id,
+            row_work_dir,
+            unchanged_source=unchanged_source,
+        )
+    )
+    parent_job_id = str(row["parent_job_id"] or "") if "parent_job_id" in row.keys() else ""
+    if not already_preappended and parent_job_id and hard_ad_id:
+        parent_row = get_job_row(parent_job_id)
+        if parent_row is not None and row_hard_ad_id(parent_row) == hard_ad_id:
+            parent_work_value = str(parent_row["work_dir"] or "") if "work_dir" in parent_row.keys() else ""
+            parent_work_dir = Path(parent_work_value) if parent_work_value else None
+            parent_original_value = str(parent_row["original_path"] or "") if "original_path" in parent_row.keys() else ""
+            parent_original = Path(parent_original_value) if parent_original_value else None
+            already_preappended = bool(
+                parent_work_dir
+                and (
+                    row_has_preappended_hard_ad_source(
+                        parent_row,
+                        job_id=parent_job_id,
+                        work_dir=parent_work_dir,
+                    )
+                    or creator_sanitization_preappended_hard_ad(
+                        parent_job_id,
+                        parent_work_dir,
+                        unchanged_source=parent_original,
+                    )
+                )
+            )
+    if already_preappended:
+        return final_path
+    if not hard_ad_id:
         return final_path
     hard_ad = get_hard_ad(hard_ad_id)
     if hard_ad is None:
@@ -2199,37 +2918,16 @@ def _worker_job_work_dir(row) -> Path:
 
 def _prepare_worker_source_with_hard_ad(row, source_path: Path) -> Path:
     job_id = str(row["id"])
-    if not should_preappend_hard_ad_to_source(row):
-        update_job(job_id, {"original_path": str(source_path)})
-        return source_path
-
     work_dir = _worker_job_work_dir(row)
-    output_path = hard_ad_source_path(job_id, work_dir)
+    legacy_output = hard_ad_source_path(job_id, work_dir)
     try:
-        if source_path.resolve() == output_path.resolve():
-            update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
-            return output_path
+        if source_path.resolve() == legacy_output.resolve():
+            update_job(job_id, {"original_path": str(source_path), "work_dir": str(work_dir)})
+            return source_path
     except OSError:
         pass
-    if output_path.exists() and output_path.stat().st_size > 1024:
-        update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
-        return output_path
-
-    hard_ad_id = row_hard_ad_id(row)
-    hard_ad = get_hard_ad(hard_ad_id)
-    if hard_ad is None:
-        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
-    update_job(job_id, {"phase": "Source Hard Ad Prepend", "progress": 7, "work_dir": str(work_dir)})
-    append_hard_ad_to_video(
-        main_video=source_path,
-        ad=hard_ad,
-        output_path=output_path,
-        variant_profile=None,
-    )
-    if not output_path.exists() or output_path.stat().st_size < 1024:
-        raise RuntimeError("Failed to prepend hard ad to source video.")
-    update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
-    return output_path
+    update_job(job_id, {"original_path": str(source_path), "work_dir": str(work_dir)})
+    return source_path
 
 
 def _ensure_worker_source_original(row) -> Path | None:
@@ -2477,26 +3175,57 @@ def _write_public_job_bundle(
 
 
 def _extract_worker_bundle(job_id: str, bundle_path: Path) -> Path:
-    target_dir = JOBS_DIR / job_id
-    target_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(bundle_path) as archive:
-        file_count = 0
-        total_size = 0
-        target_root = target_dir.resolve()
-        for member in archive.infolist():
-            member_path = (target_dir / member.filename).resolve()
-            if target_root not in member_path.parents and member_path != target_root:
-                raise HTTPException(status_code=400, detail="Invalid bundle path.")
-            if member.is_dir():
-                continue
-            file_count += 1
-            if file_count > MAX_WORKER_BUNDLE_FILES:
-                raise HTTPException(status_code=413, detail="Worker bundle contains too many files.")
-            total_size += int(member.file_size or 0)
-            if total_size > MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES:
-                raise HTTPException(status_code=413, detail="Worker bundle is too large.")
-        archive.extractall(target_dir)
-    return target_dir
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", str(job_id or "")):
+        raise HTTPException(status_code=400, detail="Invalid worker job id.")
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    staging_dir = JOBS_DIR / f".{job_id}.remote-staging-{uuid.uuid4().hex}"
+    staging_dir.mkdir(parents=False, exist_ok=False)
+    try:
+        with zipfile.ZipFile(bundle_path) as archive:
+            file_count = 0
+            total_size = 0
+            target_root = staging_dir.resolve()
+            for member in archive.infolist():
+                member_path = (staging_dir / member.filename).resolve()
+                if target_root not in member_path.parents and member_path != target_root:
+                    raise HTTPException(status_code=400, detail="Invalid bundle path.")
+                if member.is_dir():
+                    continue
+                file_count += 1
+                if file_count > MAX_WORKER_BUNDLE_FILES:
+                    raise HTTPException(status_code=413, detail="Worker bundle contains too many files.")
+                total_size += int(member.file_size or 0)
+                if total_size > MAX_WORKER_BUNDLE_UNCOMPRESSED_BYTES:
+                    raise HTTPException(status_code=413, detail="Worker bundle is too large.")
+            archive.extractall(staging_dir)
+        return staging_dir
+    except Exception:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+
+def _promote_worker_bundle(job_id: str, staging_dir: Path) -> Path:
+    jobs_root = JOBS_DIR.resolve()
+    staging = staging_dir.resolve()
+    if staging.parent != jobs_root or not staging.name.startswith(f".{job_id}.remote-staging-"):
+        raise HTTPException(status_code=400, detail="Invalid worker staging directory.")
+    canonical = JOBS_DIR / job_id
+    backup = JOBS_DIR / f".{job_id}.remote-backup-{uuid.uuid4().hex}"
+    had_canonical = canonical.exists() or canonical.is_symlink()
+    if had_canonical:
+        canonical.replace(backup)
+    try:
+        staging_dir.replace(canonical)
+    except Exception:
+        if had_canonical and backup.exists() and not canonical.exists():
+            backup.replace(canonical)
+        raise
+    if backup.exists() or backup.is_symlink():
+        if backup.is_dir() and not backup.is_symlink():
+            shutil.rmtree(backup, ignore_errors=True)
+        else:
+            backup.unlink(missing_ok=True)
+    return canonical
 
 
 def _variant_selected_character_ids(
@@ -2628,6 +3357,97 @@ def _unique_job_ids(values: list[str], required_job_id: str) -> list[str]:
     return job_ids
 
 
+def _remix_source_metadata(video: dict[str, Any]) -> tuple[str | None, str | None]:
+    # Profile intake already labels rows as @username. Preserve the same
+    # creator-safety policy for manually loaded items from the six trusted
+    # profiles, not only for items returned by automatic discovery.
+    supplied_author_handle = normalize_instagram_handle(
+        video.get("authorHandle")
+        or video.get("author_handle")
+        or video.get("sourceLabel")
+        or video.get("source_label")
+    )
+    source_ref_key = instagram_source_key(video.get("sourceRef") or video.get("source_ref"))
+    if video.get("autoDiscovered") is True:
+        supplied_key = instagram_source_key(video.get("sourceKey") or video.get("source_key"))
+        catalog_entry = remix_source_catalog_entry_for_key(supplied_key) if supplied_key else None
+        catalog_author = normalize_instagram_handle(
+            catalog_entry.get("authorHandle") if catalog_entry else None
+        )
+        catalog_source_key = instagram_source_key(
+            catalog_entry.get("sourceUrl") if catalog_entry else None
+        )
+        if (
+            not catalog_entry
+            or catalog_author not in REMIX_INSTAGRAM_SOURCE_HANDLES
+            or not supplied_key
+            or supplied_key != source_ref_key
+            or catalog_source_key != supplied_key
+            or supplied_author_handle != catalog_author
+        ):
+            raise HTTPException(status_code=400, detail="Automatic Remix source identity does not match its Reel URL.")
+        identity = json.dumps(
+            {
+                "authorHandle": catalog_author,
+                "handles": [catalog_author],
+                "forbiddenCreatorTerms": forbidden_creator_terms(catalog_author),
+            },
+            ensure_ascii=False,
+        )
+        return supplied_key, identity
+
+    author_handle = supplied_author_handle
+    if source_ref_key:
+        catalog_entry = remix_source_catalog_entry_for_key(source_ref_key)
+        catalog_author = normalize_instagram_handle(
+            catalog_entry.get("authorHandle") if catalog_entry else None
+        )
+        if catalog_author in REMIX_INSTAGRAM_SOURCE_HANDLES:
+            if (
+                supplied_author_handle in REMIX_INSTAGRAM_SOURCE_HANDLES
+                and supplied_author_handle != catalog_author
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Remix source identity does not match its catalog Reel URL.",
+                )
+            author_handle = catalog_author
+    trusted_author = author_handle in REMIX_INSTAGRAM_SOURCE_HANDLES
+    identity: str | None = None
+    if trusted_author:
+        identity = json.dumps(
+            {
+                "authorHandle": author_handle,
+                "handles": [author_handle],
+                "forbiddenCreatorTerms": forbidden_creator_terms(author_handle),
+            },
+            ensure_ascii=False,
+        )
+    elif source_ref_key:
+        # A manually pasted Reel may predate the discovery catalog. Apply the
+        # safe, high-specificity aliases for all configured source accounts so
+        # manual intake cannot bypass creator-profile/CTA cleanup. The alias
+        # lists deliberately exclude ambiguous bare names such as Peter.
+        all_terms = list(
+            dict.fromkeys(
+                term
+                for handle in REMIX_INSTAGRAM_SOURCE_HANDLES
+                for term in forbidden_creator_terms(handle)
+            )
+        )
+        identity = json.dumps(
+            {
+                "authorHandle": None,
+                "handles": list(REMIX_INSTAGRAM_SOURCE_HANDLES),
+                "forbiddenCreatorTerms": all_terms,
+            },
+            ensure_ascii=False,
+        )
+    # Manual Instagram inputs also receive a stable key, so future automatic
+    # discovery cannot reuse a Reel that the operator already queued by URL.
+    return source_ref_key or None, identity
+
+
 def _queue_job_payload(
     video: dict[str, Any],
     request: JobCreateRequest,
@@ -2669,6 +3489,7 @@ def _queue_job_payload(
         if variant_count > 1
         else subtitle_position
     )
+    remix_source_key, source_identity_json = _remix_source_metadata(video)
     return {
         "id": job_id,
         "source_video_id": base_source_id if variant_count <= 1 else f"{base_source_id}_v{variant_index}",
@@ -2705,6 +3526,8 @@ def _queue_job_payload(
         "cta_text": request.ctaText,
         "hard_ad_id": validated_hard_ad_id or _validated_hard_ad_id(request.hardAdId),
         "variant_index": variant_index if variant_count > 1 else None,
+        "remix_source_key": remix_source_key,
+        "source_identity_json": source_identity_json,
     }
 
 
@@ -2718,8 +3541,15 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
+    selected_source_keys = [
+        key
+        for video in selected_videos
+        if (key := instagram_source_key(video.get("sourceKey") or video.get("source_key")))
+        or (key := instagram_source_key(video.get("sourceRef") or video.get("source_ref")))
+    ]
+    if len(selected_source_keys) != len(set(selected_source_keys)):
+        raise HTTPException(status_code=400, detail="Each automatically discovered Reel can only be selected once.")
     hard_ad_id = _validated_hard_ad_id(request.hardAdId)
-    user = _require_user()
     payloads = [
         _queue_job_payload(
             video,
@@ -2731,23 +3561,15 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
         for video in selected_videos
         for variant_index in range(1, variant_count + 1)
     ]
-    total_cost = sum(int(item["credits_cost"]) for item in payloads)
-    if int(user["credits"]) < total_cost:
-        raise HTTPException(status_code=400, detail="Not enough credits for the selected videos.")
-
-    update_user_credits(int(user["credits"]) - total_cost)
-    for payload in payloads:
-        insert_job(payload)
-        insert_transaction(
-            {
-                "id": f"txn_{payload['id']}",
-                "kind": "debit",
-                "label": f"Queued render: {payload['title'][:48]}",
-                "credits_delta": -int(payload["credits_cost"]),
-                "amount_label": f"{payload['credits_cost']} credits",
-                "created_at": now_label(),
-            }
-        )
+    try:
+        create_jobs_with_debits(payloads)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RemixSourceAlreadyClaimedError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="This automatically discovered Reel was already queued or used. Refresh sources to pick a new one.",
+        ) from exc
     trigger_queue()
     return {"ok": True, "jobs": list_jobs(), "user": get_user(), "transactions": list_transactions()}
 
@@ -3237,6 +4059,13 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "hard_ad_id": hard_ad_id,
                 "parent_job_id": job_id,
                 "variant_index": variant_index,
+                "remix_source_key": row["remix_source_key"] if "remix_source_key" in row.keys() else None,
+                "source_identity_json": row["source_identity_json"] if "source_identity_json" in row.keys() else None,
+                "contamination_manifest_path": (
+                    row["contamination_manifest_path"]
+                    if "contamination_manifest_path" in row.keys()
+                    else None
+                ),
             }
         )
         created_ids.append(variant_id)

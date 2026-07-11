@@ -76,6 +76,25 @@ describe("video worker API URLs", () => {
     );
   });
 
+  it("loads and refreshes automatic Remix sources through worker API routes", async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string }> = [];
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ url: String(input), method: String(init?.method ?? "GET") });
+      return Response.json({ ok: true, sources: [], profiles: [], refreshing: false });
+    }) as typeof fetch;
+    try {
+      await videoWorkerApi.getRemixSources(30);
+      await videoWorkerApi.refreshRemixSources(30);
+      assert.deepEqual(calls, [
+        { url: "http://localhost:8789/api/remix/sources?limit=30", method: "GET" },
+        { url: "http://localhost:8789/api/remix/sources/refresh?limit=30", method: "POST" },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("uses worker JSON error messages for failed uploads", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () =>
@@ -152,6 +171,113 @@ describe("video worker API URLs", () => {
         () => videoWorkerApi.uploadVideo(new File(["fake"], "clip.mp4", { type: "video/mp4" })),
         /Upload failed with HTTP 500/,
       );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("uploads hard ads with a small ticket request followed by a raw direct PUT", async () => {
+    const originalFetch = globalThis.fetch;
+    const file = new File(["hard-ad-bytes"], "cta.mp4", { type: "video/mp4" });
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ url: String(input), init });
+      if (calls.length === 1) {
+        return Response.json({
+          ok: true,
+          uploadUrl: "https://video.example/api/direct-upload/hard-ad",
+          token: "signed-ticket",
+          expiresAt: "2026-07-11T00:00:00Z",
+        });
+      }
+      return Response.json({
+        ok: true,
+        hardAd: { id: "ad_direct", label: "CTA", enabled: true },
+        hardAds: [{ id: "ad_direct", label: "CTA", enabled: true }],
+      });
+    }) as typeof fetch;
+
+    try {
+      const result = await videoWorkerApi.uploadHardAd(file, {
+        label: "CTA",
+        brand: "Brand",
+        variant: "v1",
+      });
+
+      assert.equal(result.hardAd.id, "ad_direct");
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0]?.url, "/api/uploads/hard-ad-ticket");
+      assert.equal(calls[0]?.init?.method, "POST");
+      assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+        fileName: "cta.mp4",
+        contentType: "video/mp4",
+        fileBytes: file.size,
+        label: "CTA",
+        brand: "Brand",
+        variant: "v1",
+      });
+      assert.equal(calls[1]?.url, "https://video.example/api/direct-upload/hard-ad");
+      assert.equal(calls[1]?.init?.method, "PUT");
+      assert.equal(calls[1]?.init?.body, file);
+      assert.equal(new Headers(calls[1]?.init?.headers).get("Authorization"), "Bearer signed-ticket");
+      assert.equal(new Headers(calls[1]?.init?.headers).get("Content-Type"), "video/mp4");
+      assert.equal(calls[1]?.init?.credentials, "omit");
+      assert.equal(calls.some((call) => call.url.includes("/api/worker/hard-ads/upload")), false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("never falls back through Vercel when a direct hard-ad PUT fails", async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      calls.push(String(input));
+      if (calls.length === 1) {
+        return Response.json({
+          ok: true,
+          uploadUrl: "https://video.example/api/direct-upload/hard-ad",
+          token: "signed-ticket",
+          expiresAt: "2026-07-11T00:00:00Z",
+        });
+      }
+      return Response.json({ error: "Hard-ad upload ticket has already been used." }, { status: 409 });
+    }) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () => videoWorkerApi.uploadHardAd(
+          new File(["hard-ad"], "cta.mp4", { type: "video/mp4" }),
+          { label: "CTA" },
+        ),
+        /already been used/,
+      );
+      assert.deepEqual(calls, [
+        "/api/uploads/hard-ad-ticket",
+        "https://video.example/api/direct-upload/hard-ad",
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("does not send the file anywhere when hard-ad ticket issuance fails", async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (input) => {
+      calls.push(String(input));
+      return Response.json({ error: "Direct upload target is not configured." }, { status: 503 });
+    }) as typeof fetch;
+
+    try {
+      await assert.rejects(
+        () => videoWorkerApi.uploadHardAd(
+          new File(["hard-ad"], "cta.mp4", { type: "video/mp4" }),
+          { label: "CTA" },
+        ),
+        /Direct upload target is not configured/,
+      );
+      assert.deepEqual(calls, ["/api/uploads/hard-ad-ticket"]);
     } finally {
       globalThis.fetch = originalFetch;
     }
