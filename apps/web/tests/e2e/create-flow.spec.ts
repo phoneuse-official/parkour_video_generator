@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("create page consolidates creation into script and remix tabs", async ({ page }) => {
   await page.goto("/create");
-  await expect(page.getByRole("tab", { name: /^Remix$/i })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /^Script or URL$/i })).toBeVisible();
-  await page.getByRole("tab", { name: /^Script or URL$/i }).click();
+  await expect(page.getByRole("tab", { name: /Remix Existing Videos/i })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Create from Script/i })).toBeVisible();
+  await page.getByRole("tab", { name: /Create from Script/i }).click();
   await expect(page.getByText("Required input type")).toBeVisible();
   await expect(page.getByRole("radio", { name: /Topic/i })).toHaveCount(0);
   await expect(page.getByRole("radio").nth(0)).toHaveAccessibleName(/From URL/i);
@@ -22,7 +22,7 @@ test("create page consolidates creation into script and remix tabs", async ({ pa
   await expect(page.getByText("Manual script")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Create draft/i })).toHaveCount(0);
   await expect(page.getByText(/Draft saved/i)).toHaveCount(0);
-  await page.getByRole("tab", { name: /^Remix$/i }).click();
+  await page.getByRole("tab", { name: /Remix Existing Videos/i }).click();
   await expect(page.getByRole("heading", { name: /Add source video/i })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Choose characters/i })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Preview and export/i })).toBeVisible();
@@ -258,10 +258,32 @@ test("remix URL intake can queue a worker job with default character tracks", as
             voiceId: "",
             description: "",
           },
+          {
+            id: "peter_interviewcoder",
+            label: "InterviewCoder Peter",
+            slot: "right",
+            assetPath: "/assets/peter-interviewcoder.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        hardAds: [{
+          id: "ad_interviewcoder",
+          label: "InterviewCoder CTA",
+          brand: "InterviewCoder",
+          variant: "Strong CTA",
+          enabled: true,
+          health: "available",
+          videoUrl: "/api/hard-ads/ad_interviewcoder/video",
+        }],
       }),
     });
+  });
+
+  await page.route("**/api/worker/hard-ads/ad_interviewcoder/video", async (route) => {
+    await route.fulfill({ status: 206, contentType: "video/mp4", body: Buffer.from([0]) });
   });
 
   await page.route("**/api/worker/intake", async (route) => {
@@ -327,12 +349,13 @@ test("remix URL intake can queue a worker job with default character tracks", as
             sourceType: "video",
             sourceLabel: "Instagram video",
             sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
-            selectedCharacterIds: ["stewie_clean", "peter_clean"],
+            selectedCharacterIds: ["stewie_clean", "peter_interviewcoder"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
             resolution: "1080x1920",
             projectMode: "growth",
             scriptInputMode: "remix",
+            hardAdId: "ad_interviewcoder",
           },
         ],
       }),
@@ -368,7 +391,8 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await expect.poll(() => preflightRequests.length, { timeout: 5_000 }).toBe(1);
   await expect.poll(() => jobRequests.length, { timeout: 5_000 }).toBe(1);
   expect(preflightRequests[0]?.variantCount).toBe(4);
-  expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_clean"]);
+  expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_interviewcoder"]);
+  expect(jobRequests[0]?.hardAdId).toBe("ad_interviewcoder");
   expect(jobRequests[0]?.variantCount).toBe(4);
   expect(jobRequests[0]?.variationStrategy).toBe("balanced");
   await expect(page.getByText("Queued 4 remix videos.")).toBeVisible();
@@ -449,9 +473,9 @@ test("remix upload adds and selects a local source video", async ({ page }) => {
   );
   finishUpload();
   await expect(page.getByText("Uploaded 1 local video from clip.mp4.")).toBeVisible();
-  const sourceCard = page.locator("label").filter({ hasText: "Uploaded source" });
-  await expect(sourceCard).toBeVisible();
-  await expect(sourceCard.getByRole("checkbox")).toBeChecked();
+  const sourceCheckbox = page.getByRole("checkbox", { name: "Select Uploaded source" });
+  await expect(sourceCheckbox).toBeVisible();
+  await expect(sourceCheckbox).toBeChecked();
 });
 
 test("remix upload shows readable text for non-JSON server failures", async ({ page }) => {
@@ -512,6 +536,14 @@ test("remix upload shows readable text for non-JSON server failures", async ({ p
 });
 
 test("remix completed job preview opens in-place as a dialog", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 832 });
+  const previewHref = `/assets/reactions/s09-giphy-i-need-this-crying-gif.mp4?expires=${Math.floor(Date.now() / 1000) + 600}&sig=test`;
+  await page.route("**/api/library/remix-links", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({ ok: true, links: { job_preview_test: previewHref } }),
+    });
+  });
   await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
       contentType: "application/json",
@@ -520,7 +552,7 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
         jobs: [
           {
             id: "job_preview_test",
-            title: "Completed source variant",
+            title: "Completed source variant with a deliberately long caption that wraps across multiple lines without clipping the native video progress controls",
             status: "COMPLETED",
             phase: "Ready to review",
             progress: 100,
@@ -570,11 +602,22 @@ test("remix completed job preview opens in-place as a dialog", async ({ page }) 
 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
   await expect(dialog).toBeVisible();
-  await expect(dialog.locator("video")).toHaveAttribute("src", /job_preview_test\/download/);
+  await expect(dialog.locator("video")).toHaveAttribute("src", /s09-giphy-i-need-this-crying-gif\.mp4/);
+  const sectionBox = await dialog.locator("section").boundingBox();
+  const videoBox = await dialog.locator("video").boundingBox();
+  expect(sectionBox).not.toBeNull();
+  expect(videoBox).not.toBeNull();
+  expect((videoBox?.y ?? 0) + (videoBox?.height ?? 0)).toBeLessThanOrEqual(
+    (sectionBox?.y ?? 0) + (sectionBox?.height ?? 0),
+  );
 });
 
 test("remix preflight failure stops queueing before worker jobs are created", async ({ page }) => {
   let jobRequests = 0;
+
+  await page.route("**/api/worker/hard-ads/ad_interviewcoder/video", async (route) => {
+    await route.fulfill({ status: 206, contentType: "video/mp4", body: Buffer.from([0]) });
+  });
 
   await page.route("**/api/worker/bootstrap", async (route) => {
     await route.fulfill({
@@ -601,8 +644,26 @@ test("remix preflight failure stops queueing before worker jobs are created", as
             voiceId: "",
             description: "",
           },
+          {
+            id: "peter_interviewcoder",
+            label: "InterviewCoder Peter",
+            slot: "right",
+            assetPath: "/assets/peter-interviewcoder.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
         ],
         subtitleTemplates: [{ id: "signal-yellow", label: "Signal Yellow", category: "static" }],
+        hardAds: [{
+          id: "ad_interviewcoder",
+          label: "InterviewCoder CTA",
+          brand: "InterviewCoder",
+          variant: "Strong CTA",
+          enabled: true,
+          health: "available",
+          videoUrl: "/api/hard-ads/ad_interviewcoder/video",
+        }],
       }),
     });
   });

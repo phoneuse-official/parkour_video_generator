@@ -194,6 +194,7 @@ SCRIPT_INPUT_OPTIONS = [
     {"id": "topic", "name": "Topic"},
     {"id": "script", "name": "Script"},
 ]
+REQUIRED_REMIX_PETER_ID = "peter_interviewcoder"
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
 REMIX_SOURCE_REFRESH_STATE_LOCK = threading.Lock()
@@ -1256,6 +1257,15 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
     right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
     valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
+    interviewcoder_peter_ready = valid_character_pair and REQUIRED_REMIX_PETER_ID in valid_character_ids
+    hard_ad_ready = False
+    hard_ad_message = "An enabled InterviewCoder hard ad is required for Remix videos."
+    try:
+        _validated_interviewcoder_hard_ad_id(request.hardAdId)
+        hard_ad_ready = True
+        hard_ad_message = "The enabled InterviewCoder hard ad will be appended to the Remix video."
+    except HTTPException as exc:
+        hard_ad_message = str(exc.detail)
     backgrounds = background_source_summary()
     wants_soft_ad = str(request.projectMode or "growth") == "ad"
     has_soft_ad_brief = bool(
@@ -1279,6 +1289,22 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             "One left character track and one Peter appearance are selected."
             if valid_character_pair
             else "Select one left character track and one Peter appearance.",
+        ),
+        _preflight_check(
+            "interviewcoder-peter",
+            "InterviewCoder Peter",
+            interviewcoder_peter_ready,
+            True,
+            "InterviewCoder Peter is selected for the right track."
+            if interviewcoder_peter_ready
+            else "InterviewCoder Peter is required for Remix videos.",
+        ),
+        _preflight_check(
+            "interviewcoder-hard-ad",
+            "InterviewCoder hard ad",
+            hard_ad_ready,
+            True,
+            hard_ad_message,
         ),
         _preflight_check(
             "soft-ad-brief",
@@ -3343,6 +3369,56 @@ def _validated_hard_ad_id(value: str) -> str | None:
     return hard_ad_id
 
 
+def _is_interviewcoder_hard_ad(hard_ad: dict[str, Any] | None) -> bool:
+    if not hard_ad:
+        return False
+    text = " ".join(
+        str(hard_ad.get(key) or "")
+        for key in ("label", "brand", "variant")
+    )
+    return "interviewcoder" in re.sub(r"[\s._-]+", "", text).lower()
+
+
+def _validated_interviewcoder_hard_ad_id(value: str) -> str:
+    hard_ad_id = _validated_hard_ad_id(value)
+    if not hard_ad_id:
+        raise HTTPException(
+            status_code=400,
+            detail="An enabled InterviewCoder hard ad is required for Remix videos.",
+        )
+    if not _is_interviewcoder_hard_ad(get_hard_ad(hard_ad_id)):
+        raise HTTPException(
+            status_code=400,
+            detail="The selected hard ad must belong to InterviewCoder.",
+        )
+    return hard_ad_id
+
+
+def _validated_interviewcoder_character_ids(
+    character_ids: list[str],
+    available_characters: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    available = available_characters or {
+        str(item["id"]): item for item in _all_character_options()
+    }
+    valid = _valid_character_pair(character_ids, available)
+    if not valid:
+        raise HTTPException(
+            status_code=400,
+            detail="Select one left character track and one Peter appearance.",
+        )
+    left_id = next(
+        (item for item in valid if available[item].get("slot") == "left"),
+        "",
+    )
+    if REQUIRED_REMIX_PETER_ID not in valid:
+        raise HTTPException(
+            status_code=400,
+            detail="InterviewCoder Peter is required for Remix videos.",
+        )
+    return [left_id, REQUIRED_REMIX_PETER_ID]
+
+
 def _normalized_parent_title(value: str) -> str:
     title = re.sub(r"\s+", " ", str(value or "")).strip()
     if not title:
@@ -3573,8 +3649,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     selected_videos = [item for item in request.sourceVideos if bool(item.get("selected"))]
     if not selected_videos:
         raise HTTPException(status_code=400, detail="Select at least one video.")
-    if len(request.selectedCharacterIds) != 2:
-        raise HTTPException(status_code=400, detail="Pick the two character tracks first.")
+    request.selectedCharacterIds = _validated_interviewcoder_character_ids(request.selectedCharacterIds)
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
@@ -3586,7 +3661,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     ]
     if len(selected_source_keys) != len(set(selected_source_keys)):
         raise HTTPException(status_code=400, detail="Each automatically discovered Reel can only be selected once.")
-    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
+    hard_ad_id = _validated_interviewcoder_hard_ad_id(request.hardAdId)
     payloads = [
         _queue_job_payload(
             video,
@@ -4032,9 +4107,13 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     count = max(1, min(100, int(request.count)))
     base_subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
     base_subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
-    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
+    hard_ad_id = _validated_interviewcoder_hard_ad_id(request.hardAdId)
     available_characters = {item["id"]: item for item in _all_character_options()}
     base_selected_character_ids = _batch_variant_base_character_ids(row, request, available_characters)
+    base_selected_character_ids = _validated_interviewcoder_character_ids(
+        base_selected_character_ids,
+        available_characters,
+    )
     created_ids: list[str] = []
     existing_variant_indexes: list[int] = []
     for existing in list_jobs():
