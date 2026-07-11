@@ -20,6 +20,17 @@ export type ArtifactQaProjection = {
   message?: string;
 };
 
+export function artifactQaPublishBlockReason(projection: ArtifactQaProjection): string | null {
+  if (projection.kind !== "authoritative") {
+    return projection.message ?? "Authoritative artifact QA is unavailable.";
+  }
+  if (!projection.readyToPost || projection.qaStatus !== "pass") {
+    const score = typeof projection.gateScore === "number" ? `, score ${projection.gateScore}` : "";
+    return `Authoritative artifact QA is ${projection.qaStatus ?? "unscored"}${score}; publishing is blocked.`;
+  }
+  return null;
+}
+
 function sameIdentifier(left: string | undefined, right: string): boolean {
   return left?.trim().toLowerCase() === right.trim().toLowerCase();
 }

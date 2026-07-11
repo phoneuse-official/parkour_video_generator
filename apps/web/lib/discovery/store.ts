@@ -480,9 +480,9 @@ export function queueEntryToDto(entry: QueueEntry): DiscoveryQueueResponse["entr
         driveFolderId: metadata?.driveFolderId,
         driveUploadedAt: metadata?.driveUploadedAt,
         driveUploadError: metadata?.driveUploadError,
-        publishScore: metadata?.publishScore,
-        readyToPost: metadata?.readyToPost,
-        publishNotes: metadata?.publishNotes,
+        // Legacy queue QA is an execution cache and can drift from the
+        // authoritative artifact registry. Ideas reads QA through the
+        // artifact-projection endpoint instead of exposing these stale fields.
         renderFps: metadata?.renderFps,
         renderWarnings: metadata?.renderWarnings,
         posterUrl: metadata?.posterUrl,

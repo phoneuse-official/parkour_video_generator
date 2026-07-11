@@ -307,6 +307,10 @@ for required in (
 backup_unit = (root / "deploy/systemd/parkourforge-sqlite-backup.service").read_text()
 for required in ("Restart=on-failure", "RestartSec=15", "StartLimitBurst=3", "TimeoutStartSec=15min"):
     assert required in backup_unit, required
+
+phase_helper = (root / "scripts/vps-deploy-phase.sh").read_text()
+assert "systemctl start --wait parkourforge-sqlite-backup.service" in phase_helper
+assert 'backup_result=$(systemctl show parkourforge-sqlite-backup.service -p Result --value)' in phase_helper
 assert "persistent deployment finalizer installed" in smoke
 assert "independent deployment finalizer template loaded" in smoke
 for required in (

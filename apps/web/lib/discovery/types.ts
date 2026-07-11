@@ -245,7 +245,7 @@ export type QueueEntry = {
   updatedAt: string;
 };
 
-export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
+export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles" | "renderedMetadata"> & {
   candidate: Omit<CandidatePost, "raw">;
   renderedVariantIds?: Partial<Record<CompanyId, string[]>>;
   renderUrls?: Partial<Record<CompanyId, Record<string, string>>>;
@@ -266,10 +266,6 @@ export type QueueEntryDto = Omit<QueueEntry, "candidate" | "renderedFiles"> & {
         driveFolderId?: string;
         driveUploadedAt?: string;
         driveUploadError?: string;
-        publishScore?: number;
-        readyToPost?: boolean;
-        publishNotes?: string[];
-        growthQa?: RenderedPublishMetadata["growthQa"];
         renderFps?: number | null;
         renderWarnings?: Array<{
           code: string;

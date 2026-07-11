@@ -10,6 +10,8 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
   await mkdir(path.join(renders, "_smoke"), { recursive: true });
   await Promise.all([
     writeFile(path.join(renders, "dapital-xlsx-001-proof.mp4"), "video"),
+    writeFile(path.join(renders, "dapital-xlsx-001-proof-repair1.mp4"), "repair-one"),
+    writeFile(path.join(renders, "dapital-xlsx-001-proof-repair1-repair2.mp4"), "repair-two"),
     writeFile(path.join(renders, "cluely-auto-meeting-tip.mp4"), "video"),
     writeFile(path.join(renders, "interviewcoder-auto-system-design.mp4"), "video"),
     writeFile(path.join(renders, "_smoke", "dapital-xlsx-002-smoke.mp4"), "video"),
@@ -47,15 +49,32 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
     const { reconcileRenderArtifacts } = await import("../lib/renderArtifactReconciler");
     const first = await reconcileRenderArtifacts();
 
-    assert.equal(first.scanned, 3);
-    assert.equal(first.indexed, 2);
+    assert.equal(first.scanned, 5);
+    assert.equal(first.indexed, 4);
     assert.equal(first.unchanged, 1);
-    assert.equal(first.artifacts.filter((item) => item.pipeline === "exclusive").length, 1);
+    assert.equal(first.artifacts.filter((item) => item.pipeline === "exclusive").length, 3);
     assert.equal(first.artifacts.filter((item) => item.pipeline === "production").length, 2);
     assert.deepEqual(
       first.artifacts.map((item) => `${item.pipeline}:${item.companyId}`).sort(),
-      ["exclusive:dapital", "production:cluely", "production:interviewcoder"],
+      [
+        "exclusive:dapital",
+        "exclusive:dapital",
+        "exclusive:dapital",
+        "production:cluely",
+        "production:interviewcoder",
+      ],
     );
+
+    const repairOne = store.getRenderArtifactByFilePath(
+      path.join(renders, "dapital-xlsx-001-proof-repair1.mp4"),
+    );
+    const repairTwo = store.getRenderArtifactByFilePath(
+      path.join(renders, "dapital-xlsx-001-proof-repair1-repair2.mp4"),
+    );
+    assert.equal(repairOne?.repairRound, 1);
+    assert.equal(repairOne?.parentArtifactId, "exclusive:dapital:runtime-semantic-id");
+    assert.equal(repairTwo?.repairRound, 2);
+    assert.equal(repairTwo?.parentArtifactId, repairOne?.id);
 
     const preserved = store.getRenderArtifact("exclusive:dapital:runtime-semantic-id");
     assert.equal(preserved?.qaStatus, "superseded");
@@ -92,9 +111,9 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
       store.listRenderArtifacts({ limit: 100 }).map((artifact) => [artifact.id, artifact.updatedAt]),
     );
     const second = await reconcileRenderArtifacts();
-    assert.equal(second.scanned, 3);
+    assert.equal(second.scanned, 5);
     assert.equal(second.indexed, 0);
-    assert.equal(second.unchanged, 3);
+    assert.equal(second.unchanged, 5);
     assert.equal(second.errors.length, 0);
     assert.equal(store.getRenderArtifact("exclusive:dapital:runtime-semantic-id")?.qaStatus, "superseded");
     assert.equal(store.getRenderArtifact("production:job-1:cluely-semantic-id")?.qaStatus, "repair");

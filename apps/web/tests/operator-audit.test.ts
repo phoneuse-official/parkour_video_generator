@@ -186,6 +186,56 @@ test("explicit VPS local audit sink persists into the configured generated histo
   assert.equal(event.durationMs, 125);
 });
 
+test("Vercel audit diagnostics proxy to the authoritative VPS sink", async () => {
+  const routeUrl = pathToFileURL(
+    path.resolve(import.meta.dirname, "../app/api/internal/operator-audit/route.ts"),
+  ).href;
+  const script = `
+    const tokenHeader = "X-ParkourForge-Worker-Proxy-Token";
+    const calls = [];
+    globalThis.fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: String(init?.method || "GET"),
+        token: new Headers(init?.headers).get(tokenHeader),
+      });
+      return Response.json({ ok: true, events: [{ id: "authoritative-audit", status: 400 }] });
+    };
+    const { NextRequest } = await import("next/server");
+    const route = await import(${JSON.stringify(routeUrl)});
+    const response = await route.GET(new NextRequest(
+      "https://app.example/api/internal/operator-audit?limit=5",
+      { headers: { [tokenHeader]: "test-worker-token" } },
+    ));
+    const payload = await response.json();
+    if (response.status !== 200 || payload.events?.[0]?.id !== "authoritative-audit") {
+      throw new Error("audit diagnostics did not return the VPS response");
+    }
+    if (calls.length !== 1 || calls[0].url !== "https://worker.example/api/internal/operator-audit?limit=5") {
+      throw new Error("audit diagnostics did not target the authoritative VPS route");
+    }
+    if (calls[0].token !== "test-worker-token") {
+      throw new Error("audit diagnostics omitted the internal worker token");
+    }
+  `;
+  await execFileAsync(process.execPath, [
+    "--conditions=react-server",
+    "--import",
+    "tsx",
+    "--input-type=module",
+    "--eval",
+    script,
+  ], {
+    cwd: path.resolve(import.meta.dirname, ".."),
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PRODUCTION_WORKER_BASE_URL: "https://worker.example",
+      WORKER_PROXY_TOKEN: "test-worker-token",
+    },
+  });
+});
+
 test("audited VPS business writes fail closed while any durable deployment marker exists", async (t) => {
   const lockDir = await mkdtemp(path.join(os.tmpdir(), "parkourforge-write-gate-"));
   t.after(() => rm(lockDir, { recursive: true, force: true }));

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { selectArtifactQaProjection } from "@/lib/artifactQaProjection";
+import {
+  artifactQaPublishBlockReason,
+  selectArtifactQaProjection,
+} from "@/lib/artifactQaProjection";
 import type { RenderArtifact } from "@/lib/renderArtifactStore";
 
 function artifact(overrides: Partial<RenderArtifact> = {}): RenderArtifact {
@@ -56,5 +59,23 @@ describe("Ideas authoritative artifact projection", () => {
     assert.equal(missing.readyToPost, false);
     assert.equal(inconsistent.kind, "authoritative");
     assert.equal(inconsistent.readyToPost, false);
+  });
+
+  it("blocks publishing claims unless authority is still a strict pass", () => {
+    const ready = selectArtifactQaProjection(
+      [artifact({ qaStatus: "pass", gateScore: 92, readyToPost: true })],
+      "dapital",
+      "idea-one",
+    );
+    const downgraded = selectArtifactQaProjection(
+      [artifact({ qaStatus: "repair", gateScore: 72, readyToPost: false })],
+      "dapital",
+      "idea-one",
+    );
+    const missing = selectArtifactQaProjection([], "dapital", "idea-one");
+
+    assert.equal(artifactQaPublishBlockReason(ready), null);
+    assert.match(artifactQaPublishBlockReason(downgraded) ?? "", /repair, score 72/);
+    assert.match(artifactQaPublishBlockReason(missing) ?? "", /not indexed/i);
   });
 });
