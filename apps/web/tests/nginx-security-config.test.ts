@@ -42,11 +42,37 @@ describe("nginx production boundary", () => {
     assert.doesNotMatch(template, /location[^\n]*\/api\/library\/file[^\n]*return (?:403|404)/);
   });
 
+  it("exposes only the exact ticketed hard-ad upload path to the Python worker", () => {
+    const direct = template.indexOf("location = /api/direct-upload/hard-ad");
+    const api = template.indexOf("location /api/");
+    assert.ok(direct >= 0 && direct < api);
+    const block = template.slice(direct, api);
+    assert.match(block, /client_max_body_size 1000m;/);
+    assert.match(template, /map \$parkourforge_deploy_probe_local \$parkourforge_upload_limit_key/);
+    assert.match(template, /1\s+"";/);
+    assert.match(template, /limit_conn_zone \$parkourforge_upload_limit_key zone=parkourforge_upload/);
+    assert.match(template, /limit_req_zone \$parkourforge_upload_limit_key zone=parkourforge_upload_rate:10m rate=1r\/m;/);
+    assert.match(block, /limit_req zone=parkourforge_upload_rate burst=5 nodelay;/);
+    assert.match(block, /limit_conn parkourforge_upload 2;/);
+    assert.match(block, /limit_conn_status 429;/);
+    assert.match(block, /proxy_pass http:\/\/127\.0\.0\.1:8789;/);
+    assert.match(block, /proxy_request_buffering off;/);
+    assert.match(block, /proxy_set_header Authorization \$http_authorization;/);
+    assert.match(block, /proxy_set_header X-Worker-Token "";/);
+    assert.match(block, /proxy_set_header X-ParkourForge-Worker-Proxy-Token "";/);
+    assert.doesNotMatch(template, /location \^~ \/api\/direct-upload/);
+  });
+
   it("enforces the persistent deployment gate before every public app proxy", () => {
-    for (const location of ["location = /api/auth/login", "location /api/", "location /"]) {
+    for (const [location, upstream] of [
+      ["location = /api/direct-upload/hard-ad", "proxy_pass http://127.0.0.1:8789;"],
+      ["location = /api/auth/login", "proxy_pass http://127.0.0.1:3000;"],
+      ["location /api/", "proxy_pass http://127.0.0.1:3000;"],
+      ["location /", "proxy_pass http://127.0.0.1:3000;"],
+    ]) {
       const start = template.indexOf(location);
       assert.ok(start >= 0, location);
-      const nextProxy = template.indexOf("proxy_pass http://127.0.0.1:3000;", start);
+      const nextProxy = template.indexOf(upstream, start);
       assert.ok(nextProxy > start, `${location} proxy`);
       const block = template.slice(start, nextProxy);
       for (const marker of [

@@ -11,6 +11,15 @@ export type SourceVideo = {
   durationSec?: number;
   timestamp?: string;
   publishedAt?: string;
+  sourceKey?: string;
+  authorHandle?: string;
+  forbiddenCreatorTerms?: string[];
+  autoDiscovered?: boolean;
+  primaryMetric?: number;
+  plays?: number;
+  views?: number;
+  likes?: number;
+  comments?: number;
 };
 
 export type HardAd = {

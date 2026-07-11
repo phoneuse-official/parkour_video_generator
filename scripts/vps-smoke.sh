@@ -16,6 +16,7 @@ fi
 ENV_FILE="${PARKOURFORGE_ENV:-/opt/parkourforge/.env.local}"
 SMOKE_PHASE="${PARKOURFORGE_SMOKE_PHASE:-full}"
 DEPLOY_SMOKE="${PARKOURFORGE_DEPLOY_SMOKE:-0}"
+PRODUCTION_ORIGIN="${PARKOURFORGE_PRODUCTION_ORIGIN:-https://parkour-video-generator.vercel.app}"
 case "$SMOKE_PHASE" in activation|full) ;; *) echo "Invalid PARKOURFORGE_SMOKE_PHASE=$SMOKE_PHASE" >&2; exit 2 ;; esac
 if [ -d "$ROOT/.runtime/node-bin" ]; then
   PATH="$ROOT/.runtime/node-bin:$PATH"
@@ -25,6 +26,8 @@ PYTHON="$ROOT/.runtime/python/bin/python"
 FAIL=0
 PASS_N=0
 WARN_N=0
+upload_allowed_origins=""
+upload_ticket_secret=""
 
 ok()   { PASS_N=$((PASS_N + 1)); printf 'PASS  %s\n' "$1"; }
 bad()  { FAIL=1; printf 'FAIL  %s\n' "$1"; }
@@ -166,9 +169,46 @@ else
              DAPITAL_RENDER_DIR CLUELY_RENDER_DIR DAPITAL_SCRIPT_XLSX \
              CLUELY_SCRIPT_XLSX DAPITAL_COVER_IMAGE CLUELY_COVER_IMAGE \
              SPEED_MEME_SELECTED_DIR OPERATOR_AUTH_SECRET OPERATOR_EMAIL \
-             OPERATOR_PASSWORD_HASH ARTIFACT_DOWNLOAD_SECRET; do
+             OPERATOR_PASSWORD_HASH ARTIFACT_DOWNLOAD_SECRET \
+             HARD_AD_UPLOAD_TICKET_SECRET HARD_AD_UPLOAD_ALLOWED_ORIGINS; do
     v=$(env_val "$key")
     [ -n "$v" ] && ok "env $key set" || bad "env $key MISSING in $ENV_FILE"
+  done
+  upload_ticket_secret=$(env_val HARD_AD_UPLOAD_TICKET_SECRET)
+  [ "${#upload_ticket_secret}" -ge 32 ] \
+    && ok "hard-ad upload ticket secret meets minimum length" \
+    || bad "HARD_AD_UPLOAD_TICKET_SECRET must be at least 32 characters"
+  upload_allowed_origins=$(env_val HARD_AD_UPLOAD_ALLOWED_ORIGINS)
+  normalized_upload_origins=$(printf '%s' "$upload_allowed_origins" | tr -d '[:space:]')
+  case ",$normalized_upload_origins," in
+    *",$PRODUCTION_ORIGIN,"*)
+      ok "hard-ad upload CORS includes the canonical production origin"
+      ;;
+    *)
+      bad "HARD_AD_UPLOAD_ALLOWED_ORIGINS must include $PRODUCTION_ORIGIN"
+      ;;
+  esac
+  public_worker_base=$(env_val NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE)
+  case "$public_worker_base" in
+    https://localhost*|https://127.0.0.1*|https://\[::1\]*)
+      bad "NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE points to loopback: $public_worker_base"
+      ;;
+    https://*)
+      ok "NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE is a public HTTPS origin"
+      ;;
+    *)
+      bad "NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE must be the public HTTPS VPS origin"
+      ;;
+  esac
+  for unit in parkourforge-web parkourforge-video-worker; do
+    live_upload_secret=$(process_env_val "$unit" HARD_AD_UPLOAD_TICKET_SECRET)
+    live_upload_origins=$(process_env_val "$unit" HARD_AD_UPLOAD_ALLOWED_ORIGINS)
+    [ "$live_upload_secret" = "$upload_ticket_secret" ] && [ "${#live_upload_secret}" -ge 32 ] \
+      && ok "unit $unit shares the hard-ad upload ticket secret" \
+      || bad "unit $unit hard-ad upload ticket secret is missing or differs"
+    [ "$live_upload_origins" = "$upload_allowed_origins" ] && [ -n "$live_upload_origins" ] \
+      && ok "unit $unit shares the hard-ad upload CORS origins" \
+      || bad "unit $unit hard-ad upload CORS origins are missing or differ"
   done
   # web must execute locally, never self-proxy (checklist rule)
   if [ -n "$(env_val PRODUCTION_WORKER_BASE_URL)" ]; then
@@ -392,6 +432,46 @@ if [ -n "$PUB" ]; then
   code() { curl_route -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
   c=$(code "$PUB/healthz")
   [ "$c" = "200" ] && ok "GET $PUB/healthz -> 200" || bad "GET $PUB/healthz -> $c"
+  UPLOAD_ORIGIN=${upload_allowed_origins%%,*}
+  UPLOAD_ORIGIN=$(printf '%s' "$UPLOAD_ORIGIN" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
+  if [ -n "$UPLOAD_ORIGIN" ]; then
+    c=$(code -X OPTIONS \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type' \
+      "$PUB/api/direct-upload/hard-ad")
+    [ "$c" = "204" ] && ok "hard-ad direct upload CORS preflight -> 204" \
+                     || bad "hard-ad direct upload CORS preflight -> $c (expected 204)"
+    upload_cors_headers=$(curl_route -D - -o /dev/null --max-time 10 -X OPTIONS \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type' \
+      "$PUB/api/direct-upload/hard-ad")
+    printf '%s\n' "$upload_cors_headers" | grep -Fqi "Access-Control-Allow-Origin: $UPLOAD_ORIGIN" \
+      && ok "hard-ad direct upload reflects configured origin" \
+      || bad "hard-ad direct upload omitted configured CORS origin"
+
+    c=$(code -X OPTIONS \
+      -H 'Origin: https://attacker.invalid' \
+      -H 'Access-Control-Request-Method: PUT' \
+      -H 'Access-Control-Request-Headers: authorization,content-type' \
+      "$PUB/api/direct-upload/hard-ad")
+    [ "$c" = "403" ] && ok "hard-ad direct upload rejects unconfigured origin -> 403" \
+                     || bad "hard-ad direct upload unconfigured origin -> $c (expected 403)"
+    c=$(code -X PUT \
+      -H "Origin: $UPLOAD_ORIGIN" \
+      -H 'Content-Type: video/mp4' \
+      -H 'X-ParkourForge-Worker-Proxy-Token: forged-browser-token' \
+      --data-binary 'x' \
+      "$PUB/api/direct-upload/hard-ad")
+    [ "$c" = "401" ] && ok "hard-ad direct PUT requires signed bearer ticket -> 401" \
+                     || bad "hard-ad direct PUT without ticket -> $c (expected 401)"
+    c=$(code -H "Origin: $UPLOAD_ORIGIN" "$PUB/api/direct-upload/hard-ad")
+    [ "$c" = "405" ] && ok "hard-ad direct endpoint is PUT-only -> 405" \
+                     || bad "hard-ad direct endpoint GET -> $c (expected 405)"
+  else
+    bad "hard-ad direct-upload CORS origin unavailable"
+  fi
   if [ "$DEPLOY_SMOKE" = "1" ]; then
     public_c=$(curl -ks -o /dev/null -w '%{http_code}' --max-time 10 "$PUB/api/clients/dapital/renders")
     [ "$public_c" = "503" ] && ok "network client blocked by cross-version deploy gate" \

@@ -128,6 +128,7 @@ function scriptInputModeValue(value: unknown): ScriptInputMode {
 
 function normalizeSourceVideo(raw: unknown): SourceVideo {
   const source = asRecord(raw);
+  const metrics = asRecord(source.metrics);
   return {
     id: stringValue(source.id ?? source.shortcode, `source_${Date.now()}`),
     shortcode: optionalString(source.shortcode),
@@ -141,7 +142,59 @@ function normalizeSourceVideo(raw: unknown): SourceVideo {
     durationSec: numberValue(field(source, "durationSec", "duration_sec")),
     timestamp: stringValue(source.timestamp, new Date().toISOString()),
     publishedAt: stringValue(field(source, "publishedAt", "published_at")),
+    sourceKey: optionalString(field(source, "sourceKey", "source_key")),
+    authorHandle: optionalString(field(source, "authorHandle", "author_handle")),
+    forbiddenCreatorTerms: stringArray(field(source, "forbiddenCreatorTerms", "forbidden_creator_terms")),
+    autoDiscovered: Boolean(field(source, "autoDiscovered", "auto_discovered")),
+    primaryMetric: optionalNumber(field(source, "primaryMetric", "primary_metric")),
+    plays: optionalNumber(source.plays ?? metrics.plays),
+    views: optionalNumber(source.views ?? metrics.views),
+    likes: optionalNumber(source.likes ?? metrics.likes),
+    comments: optionalNumber(source.comments ?? metrics.comments),
   };
+}
+
+function sourceVideoIdentity(video: SourceVideo): string {
+  const reelMatch = video.sourceRef?.match(/\/(?:reels?|p|tv)\/([^/?#]+)/i);
+  return video.sourceKey || (reelMatch?.[1] ? `instagram:${reelMatch[1]}` : "") || video.sourceRef || video.id;
+}
+
+function mergeSourceVideos(existing: SourceVideo[], incoming: SourceVideo[]): SourceVideo[] {
+  const merged = new Map(existing.map((video) => [sourceVideoIdentity(video), video]));
+  for (const video of incoming) {
+    const key = sourceVideoIdentity(video);
+    merged.set(key, { ...merged.get(key), ...video });
+  }
+  return [...merged.values()];
+}
+
+function replaceAutomaticSourceVideos(existing: SourceVideo[], incoming: SourceVideo[]): SourceVideo[] {
+  return mergeSourceVideos(
+    existing.filter((video) => !video.autoDiscovered),
+    incoming,
+  );
+}
+
+function compactMetric(value: number | undefined): string {
+  if (!value || value < 1) return "";
+  return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+}
+
+function defaultPopularSourceIds(videos: SourceVideo[], limit = 6): string[] {
+  const selected: SourceVideo[] = [];
+  const authors = new Set<string>();
+  for (const video of videos) {
+    const author = video.authorHandle?.toLowerCase();
+    if (!author || authors.has(author)) continue;
+    authors.add(author);
+    selected.push(video);
+    if (selected.length >= limit) break;
+  }
+  for (const video of videos) {
+    if (selected.length >= limit) break;
+    if (!selected.some((item) => item.id === video.id)) selected.push(video);
+  }
+  return selected.map((video) => video.id);
 }
 
 function normalizeCharacters(raw: unknown[]): Character[] {
@@ -611,7 +664,7 @@ function formatBytes(bytes: number): string {
 
 function isLikelyImageUrl(url: string): boolean {
   const cleanUrl = url.split(/[?#]/)[0]?.toLowerCase() ?? "";
-  return /\.(avif|gif|jpe?g|png|webp)$/.test(cleanUrl) || cleanUrl.includes("/instagram-preview/");
+  return /\.(avif|gif|jpe?g|png|webp)$/.test(cleanUrl);
 }
 
 function videoThumbnailSrc(url: string): string {
@@ -628,7 +681,9 @@ type SourceVideoThumbnailProps = {
 
 function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
   const imageUrl = video.posterUrl || (video.previewUrl && isLikelyImageUrl(video.previewUrl) ? video.previewUrl : "");
-  const videoUrl = imageUrl ? "" : video.previewUrl ?? "";
+  // Automatic discovery can return a Reel without a CDN poster. Do not turn
+  // a 30-card catalog view into 30 implicit full-video downloads.
+  const videoUrl = imageUrl || video.autoDiscovered ? "" : video.previewUrl ?? "";
 
   return (
     <div
@@ -1099,7 +1154,18 @@ export function RemixVideoPanel() {
     tone: "info" | "success" | "error";
     message: string;
   } | null>(null);
+  const [sourceDiscovery, setSourceDiscovery] = useState<{
+    refreshing: boolean;
+    message: string;
+    tone: "info" | "success" | "error";
+  }>({
+    refreshing: false,
+    message: t("Loading popular source videos..."),
+    tone: "info",
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sourceDiscoveryRunIdRef = useRef(0);
+  const sourceDiscoverySleepCancelRef = useRef<(() => void) | null>(null);
 
   const activeJobs = useMemo(
     () => jobs.filter((job) => job.status === "QUEUED" || job.status === "PROCESSING"),
@@ -1189,6 +1255,110 @@ export function RemixVideoPanel() {
     busyActionReason ??
     (selectedDeleteCount === 0 ? t("Select completed, failed, queued, or stopped Remix jobs before deleting.") : null);
 
+  const loadPopularSources = useCallback(async (forceRefresh = false) => {
+    const runId = sourceDiscoveryRunIdRef.current + 1;
+    sourceDiscoveryRunIdRef.current = runId;
+    sourceDiscoverySleepCancelRef.current?.();
+    setSourceDiscovery({
+      refreshing: true,
+      tone: "info",
+      message: forceRefresh ? t("Refreshing popular source videos...") : t("Loading popular source videos..."),
+    });
+    try {
+      let payload = forceRefresh
+        ? await videoWorkerApi.refreshRemixSources(30)
+        : await videoWorkerApi.getRemixSources(30);
+      if (sourceDiscoveryRunIdRef.current !== runId) return;
+      if (
+        !forceRefresh
+        && !payload.refreshing
+        && (payload.catalogStale === true || arrayValue(payload.sources).length === 0)
+      ) {
+        // The paid network action is explicit POST and is persistently capped
+        // by the Worker; GET remains a cache-only operation.
+        payload = await videoWorkerApi.refreshRemixSources(30);
+        if (sourceDiscoveryRunIdRef.current !== runId) return;
+      }
+      let discovered: SourceVideo[] = [];
+      for (let attempt = 0; attempt < 120; attempt += 1) {
+        if (sourceDiscoveryRunIdRef.current !== runId) return;
+        discovered = arrayValue(payload.sources).map(normalizeSourceVideo);
+        if (discovered.length > 0) {
+          const current = useAppStore.getState().sourceVideos;
+          const nextVideos = replaceAutomaticSourceVideos(current, discovered);
+          const availableIds = new Set(nextVideos.map((video) => video.id));
+          setSourceVideos(nextVideos);
+          setSelectedVideoIds((selected) => {
+            const retained = new Set([...selected].filter((id) => availableIds.has(id)));
+            if (retained.size > 0) return retained;
+            return new Set(defaultPopularSourceIds(discovered, 6));
+          });
+        }
+        if (!payload.refreshing) break;
+        setSourceDiscovery({
+          refreshing: true,
+          tone: "info",
+          message: t("Finding high-play Reels from 6 trusted creators..."),
+        });
+        await new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            sourceDiscoverySleepCancelRef.current = null;
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 3_000);
+          sourceDiscoverySleepCancelRef.current = () => {
+            window.clearTimeout(timer);
+            finish();
+          };
+        });
+        if (sourceDiscoveryRunIdRef.current !== runId) return;
+        payload = await videoWorkerApi.getRemixSources(30);
+        if (sourceDiscoveryRunIdRef.current !== runId) return;
+      }
+      if (sourceDiscoveryRunIdRef.current !== runId) return;
+      if (payload.refreshing) {
+        throw new Error(t("Source discovery is taking longer than expected. It will continue in the background."));
+      }
+      if (payload.error) {
+        throw new Error(payload.error);
+      }
+      if (discovered.length === 0) {
+        const current = useAppStore.getState().sourceVideos;
+        const nextVideos = replaceAutomaticSourceVideos(current, []);
+        const availableIds = new Set(nextVideos.map((video) => video.id));
+        setSourceVideos(nextVideos);
+        setSelectedVideoIds((selected) => new Set([...selected].filter((id) => availableIds.has(id))));
+        setSourceDiscovery({
+          refreshing: false,
+          tone: "error",
+          message: t("No unused high-play Reels are available yet. Refresh to try again."),
+        });
+        return;
+      }
+      const failedAuthors = Object.keys(payload.errorsByAuthor ?? {}).length;
+      setSourceDiscovery({
+        refreshing: false,
+        tone: failedAuthors > 0 ? "info" : "success",
+        message: failedAuthors > 0
+          ? t("Loaded {n} popular Reels; {failed} creator profiles could not be refreshed.", {
+              n: discovered.length,
+              failed: failedAuthors,
+            })
+          : t("Loaded {n} unused high-play Reels from the trusted creator list.", { n: discovered.length }),
+      });
+    } catch (error) {
+      if (sourceDiscoveryRunIdRef.current !== runId) return;
+      setSourceDiscovery({
+        refreshing: false,
+        tone: "error",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }, [setSourceVideos, t]);
+
   const refreshBootstrap = useCallback(async () => {
     const data = await videoWorkerApi.bootstrap();
     if (Array.isArray(data.jobs)) {
@@ -1228,6 +1398,14 @@ export function RemixVideoPanel() {
       toast.error(error instanceof Error ? error.message : String(error));
     });
   }, [refreshBootstrap]);
+
+  useEffect(() => {
+    void loadPopularSources(false);
+    return () => {
+      sourceDiscoveryRunIdRef.current += 1;
+      sourceDiscoverySleepCancelRef.current?.();
+    };
+  }, [loadPopularSources]);
 
   useEffect(() => {
     const handoff = parseRemixHandoff(
@@ -1374,7 +1552,7 @@ export function RemixVideoPanel() {
       if (videos.length === 0) {
         throw new Error(t("Upload finished, but no source video was returned."));
       }
-      setSourceVideos([...sourceVideos, ...videos]);
+      setSourceVideos(mergeSourceVideos(useAppStore.getState().sourceVideos, videos));
       setSelectedVideoIds((current) => new Set([...current, ...videos.map((video) => video.id)]));
       setUploadStatus({
         tone: "success",
@@ -1445,6 +1623,12 @@ export function RemixVideoPanel() {
       }
       const payload = await videoWorkerApi.createJobs(requestPayload);
       setJobs(arrayValue(payload.jobs).map(normalizeJob));
+      const queuedSourceIds = new Set(selected.map((video) => video.id));
+      setSourceVideos(
+        useAppStore.getState().sourceVideos.filter((video) => !queuedSourceIds.has(video.id)),
+      );
+      setSelectedVideoIds(new Set());
+      await loadPopularSources(false);
       toast.success(
         queuedVariantTotal === 1
           ? t("Queued 1 remix video.")
@@ -1969,6 +2153,30 @@ export function RemixVideoPanel() {
                   {sourceStatus.message}
                 </div>
               )}
+              <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <div
+                  role={sourceDiscovery.tone === "error" ? "alert" : "status"}
+                  className={cn(
+                    "min-w-0 text-xs leading-5",
+                    sourceDiscovery.tone === "error"
+                      ? "text-red-300"
+                      : sourceDiscovery.tone === "success"
+                        ? "text-green-300"
+                        : "text-muted-foreground",
+                  )}
+                >
+                  {sourceDiscovery.message}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadPopularSources(true)}
+                  disabled={sourceDiscovery.refreshing || busy !== null}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", sourceDiscovery.refreshing && "animate-spin")} />
+                  {sourceDiscovery.refreshing ? t("Finding sources...") : t("Refresh popular sources")}
+                </button>
+              </div>
               <div className="mt-3">
                 <input
                   ref={fileInputRef}
@@ -2041,6 +2249,9 @@ export function RemixVideoPanel() {
                         <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
                           <span>{video.sourceLabel || video.sourceType}</span>
                           {video.durationLabel && <span>{video.durationLabel}</span>}
+                          {video.autoDiscovered && video.primaryMetric ? (
+                            <span>{t("{count} plays", { count: compactMetric(video.primaryMetric) })}</span>
+                          ) : null}
                         </div>
                         {video.sourceRef && (
                           <div className="mt-1 truncate text-[11px] text-muted-foreground/80">

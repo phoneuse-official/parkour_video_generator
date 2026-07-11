@@ -164,6 +164,17 @@ export function normalizeSourceVideo(raw: unknown): SourceVideo {
     durationSec: typeof source.durationSec === "number" ? source.durationSec : undefined,
     timestamp: typeof source.timestamp === "string" ? source.timestamp : undefined,
     publishedAt: typeof source.publishedAt === "string" ? source.publishedAt : undefined,
+    sourceKey: typeof source.sourceKey === "string" ? source.sourceKey : undefined,
+    authorHandle: typeof source.authorHandle === "string" ? source.authorHandle : undefined,
+    forbiddenCreatorTerms: Array.isArray(source.forbiddenCreatorTerms)
+      ? source.forbiddenCreatorTerms.filter((item): item is string => typeof item === "string" && item.length > 0)
+      : undefined,
+    autoDiscovered: source.autoDiscovered === true,
+    primaryMetric: typeof source.primaryMetric === "number" ? source.primaryMetric : undefined,
+    plays: typeof source.plays === "number" ? source.plays : undefined,
+    views: typeof source.views === "number" ? source.views : undefined,
+    likes: typeof source.likes === "number" ? source.likes : undefined,
+    comments: typeof source.comments === "number" ? source.comments : undefined,
   };
 }
 

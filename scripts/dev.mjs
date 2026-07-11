@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 
 import { execSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import {
   buildRootEnv,
   buildProductionWorkerConfigs,
   findSqliteNode,
+  fillBlankEnvValues,
   loadRootEnvFiles,
   parseWorkerCount,
 } from "./dev-node-utils.mjs";
@@ -20,6 +22,20 @@ const workerPort = Number(process.env.VIDEO_WORKER_PORT || 8789);
 const webDir = path.join(repoRoot, "apps", "web");
 const sqliteNode = findSqliteNode();
 const productionWorkerCount = parseWorkerCount(process.env.PARKOURFORGE_PRODUCTION_WORKERS ?? "3");
+process.env.HARD_AD_UPLOAD_TICKET_SECRET ||= randomBytes(32).toString("hex");
+process.env.HARD_AD_UPLOAD_ALLOWED_ORIGINS ||= [
+  `http://127.0.0.1:${webPort}`,
+  `http://localhost:${webPort}`,
+].join(",");
+process.env.NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE ||= `http://127.0.0.1:${workerPort}`;
+// buildRootEnv intentionally lets root env files win. Mirror generated
+// fallbacks into that layer as well so copied templates with blank values do
+// not erase the per-session dev credentials during spawn.
+fillBlankEnvValues(rootEnv, {
+  HARD_AD_UPLOAD_TICKET_SECRET: process.env.HARD_AD_UPLOAD_TICKET_SECRET,
+  HARD_AD_UPLOAD_ALLOWED_ORIGINS: process.env.HARD_AD_UPLOAD_ALLOWED_ORIGINS,
+  NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE: process.env.NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE,
+});
 
 function freePort(port) {
   try {

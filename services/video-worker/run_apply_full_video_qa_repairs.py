@@ -294,7 +294,7 @@ def main() -> int:
         issue_start = float(issue.get("start", 0.0))
         issue_end = float(issue.get("end", issue_start))
         issue_type = str(issue.get("type") or "").strip().lower()
-        hard_negative_leak = issue_type in {"subtitle_leak", "character_leak"}
+        hard_negative_leak = issue_type in {"subtitle_leak", "character_leak", "creator_identity_leak"}
         reviewer_authoritative = reviewer_has_final_regions(issue)
         suggested_action = str(issue.get("suggested_action") or "").strip()
         suggested_keyframes = issue.get("suggested_regions_keyframes") or []

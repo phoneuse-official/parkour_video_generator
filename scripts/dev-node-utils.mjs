@@ -108,3 +108,12 @@ export function buildRootEnv({ baseEnv = process.env, rootEnv = {}, processEnv =
     ...rootEnv,
   };
 }
+
+export function fillBlankEnvValues(target = {}, fallback = {}) {
+  for (const [key, value] of Object.entries(fallback)) {
+    if (!String(target[key] ?? "").trim() && String(value ?? "").trim()) {
+      target[key] = value;
+    }
+  }
+  return target;
+}

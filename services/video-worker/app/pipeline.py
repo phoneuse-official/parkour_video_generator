@@ -50,6 +50,16 @@ from .config import (
     RUN_PROVEN_PIPELINE,
     UPLOADS_DIR,
 )
+from .creator_contamination import (
+    SOURCE_AUTHOR_HANDLES,
+    CreatorContaminationError,
+    assert_segments_have_no_forbidden_source_author_mentions,
+    build_creator_contamination_manifest,
+    complement_timeline_spans,
+    filter_and_remap_segments,
+    normalize_creator_visual_issue_type,
+    text_has_creator_visual_identity_leak,
+)
 from .backgrounds import (
     ensure_minecraft_background_candidate,
     minecraft_background_candidates,
@@ -62,7 +72,6 @@ from .hard_ads import (
     hard_ad_source_path,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
-    should_preappend_hard_ad_to_source,
 )
 from .green_screen_qa import (
     detect_green_contamination,
@@ -173,6 +182,24 @@ def _maybe_rewrite_subtitle_track_for_variant(
     )
 
 
+def _batch_variant_creator_handles(row: Any, parent_row: Any) -> list[str]:
+    return source_identity_handles(row) or source_identity_handles(parent_row)
+
+
+def _assert_batch_variant_creator_subtitle_payload(
+    row: Any,
+    parent_row: Any,
+    payload: dict[str, Any],
+) -> None:
+    handles = _batch_variant_creator_handles(row, parent_row)
+    if handles:
+        assert_segments_have_no_forbidden_source_author_mentions(
+            payload.get("segments") or [],
+            handles=handles,
+            context="batch variant subtitle track",
+        )
+
+
 def _write_variant_uniqueness_report_safe(
     *,
     job_id: str,
@@ -202,11 +229,45 @@ def _write_variant_uniqueness_report_safe(
 
 
 def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir: Path, variant_profile: dict[str, Any] | None = None) -> Path:
+    original_value = _row_value(row, "original_path", "")
+    unchanged_source = Path(str(original_value)) if str(original_value or "").strip() else None
     if _remote_worker_mode():
         return final_output
-    if should_preappend_hard_ad_to_source(row) and row_has_preappended_hard_ad_source(row):
-        return final_output
     hard_ad_id = row_hard_ad_id(row)
+    already_preappended = row_has_preappended_hard_ad_source(
+        row, job_id=job_id, work_dir=work_dir
+    ) or creator_sanitization_preappended_hard_ad(
+        job_id,
+        work_dir,
+        unchanged_source=unchanged_source,
+    )
+    parent_job_id = str(_row_value(row, "parent_job_id", "") or "").strip()
+    if not already_preappended and parent_job_id:
+        parent_row = get_job_row(parent_job_id)
+        if parent_row is not None:
+            parent_work_value = str(_row_value(parent_row, "work_dir", "") or "").strip()
+            parent_work_dir = Path(parent_work_value) if parent_work_value else None
+            parent_original_value = str(_row_value(parent_row, "original_path", "") or "").strip()
+            parent_original = Path(parent_original_value) if parent_original_value else None
+            already_preappended = bool(
+                parent_work_dir
+                and hard_ad_id
+                and row_hard_ad_id(parent_row) == hard_ad_id
+                and (
+                    row_has_preappended_hard_ad_source(
+                        parent_row,
+                        job_id=parent_job_id,
+                        work_dir=parent_work_dir,
+                    )
+                    or creator_sanitization_preappended_hard_ad(
+                        parent_job_id,
+                        parent_work_dir,
+                        unchanged_source=parent_original,
+                    )
+                )
+            )
+    if already_preappended:
+        return final_output
     if not hard_ad_id:
         return final_output
     hard_ad = get_hard_ad(hard_ad_id)
@@ -945,6 +1006,147 @@ def subtitle_track_path_for_job(work_dir: Path) -> Path:
     return work_dir / "subtitle_track.json"
 
 
+def creator_contamination_manifest_path(work_dir: Path) -> Path:
+    return work_dir / "creator_contamination_manifest.json"
+
+
+def creator_contamination_commit_path(work_dir: Path) -> Path:
+    return work_dir / "creator_contamination_commit.json"
+
+
+def creator_source_subtitle_backup_path(work_dir: Path) -> Path:
+    return work_dir / "subtitle_track.creator_source.json"
+
+
+def creator_sanitized_subtitle_track_path(work_dir: Path) -> Path:
+    return work_dir / "subtitle_track.creator_sanitized.json"
+
+
+def creator_sanitized_video_path(job_id: str, original_path: Path, work_dir: Path) -> Path:
+    _ = original_path
+    return work_dir / f"{job_id}_creator_sanitized.mp4"
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with staged.open("xb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    _atomic_write_bytes(path, json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def committed_creator_sanitized_source(
+    job_id: str,
+    work_dir: Path,
+    *,
+    unchanged_source: Path | None = None,
+) -> Path | None:
+    """Return only a sanitizer output backed by the final commit marker."""
+    commit_path = creator_contamination_commit_path(work_dir)
+    if not commit_path.exists():
+        return None
+    try:
+        commit = json.loads(commit_path.read_text(encoding="utf-8") or "{}")
+        if (
+            commit.get("status") != "committed"
+            or int(commit.get("version") or 0) != 1
+            or str(commit.get("jobId") or "") != str(job_id)
+        ):
+            return None
+        manifest = work_dir / Path(str(commit.get("manifestFile") or "")).name
+        sanitized_track = work_dir / Path(str(commit.get("subtitleTrackFile") or "")).name
+        if not manifest.exists() or not sanitized_track.exists():
+            return None
+        if _sha256_file(manifest) != str(commit.get("manifestSha256") or ""):
+            return None
+        if _sha256_file(sanitized_track) != str(commit.get("subtitleTrackSha256") or ""):
+            return None
+        manifest_payload = json.loads(manifest.read_text(encoding="utf-8") or "{}")
+        if bool(manifest_payload.get("sourcePreappendedHardAd")) != bool(
+            commit.get("sourcePreappendedHardAd")
+        ):
+            return None
+        video_file = str(commit.get("videoFile") or "").strip()
+        if video_file:
+            relative_video = Path(video_file)
+            if relative_video.is_absolute():
+                return None
+            video_candidate = work_dir / relative_video
+            video = video_candidate.resolve()
+            try:
+                video.relative_to(work_dir.resolve())
+            except ValueError:
+                return None
+            if not video.exists() or not video.is_file():
+                return None
+            if video.stat().st_size != int(commit.get("videoBytes") or -1):
+                return None
+            if _sha256_file(video) != str(commit.get("videoSha256") or ""):
+                return None
+            duration = _safe_video_duration(video)
+            expected_duration = float(commit.get("videoDurationSec") or 0.0)
+            if duration <= 0.0 or abs(duration - expected_duration) > max(0.5, expected_duration * 0.02):
+                return None
+            return video_candidate
+        if not bool(commit.get("sourceUnchanged")):
+            return None
+        # A local source can live outside the work directory. Remote workers
+        # always commit their prepared/normalized source as videoFile so the
+        # server validates bundle bytes instead of comparing a different raw
+        # VPS download byte-for-byte.
+        if not unchanged_source or not unchanged_source.exists() or not unchanged_source.is_file():
+            return None
+        if unchanged_source.stat().st_size != int(commit.get("sourceBytes") or -1):
+            return None
+        if _sha256_file(unchanged_source) != str(commit.get("sourceSha256") or ""):
+            return None
+        duration = _safe_video_duration(unchanged_source)
+        expected_duration = float(commit.get("sourceDurationSec") or 0.0)
+        if duration <= 0.0 or abs(duration - expected_duration) > max(0.5, expected_duration * 0.02):
+            return None
+        return unchanged_source
+    except Exception:
+        return None
+
+
+def creator_sanitization_preappended_hard_ad(
+    job_id: str,
+    work_dir: Path,
+    *,
+    unchanged_source: Path | None = None,
+) -> bool:
+    if committed_creator_sanitized_source(
+        job_id,
+        work_dir,
+        unchanged_source=unchanged_source,
+    ) is None:
+        return False
+    try:
+        payload = json.loads(
+            creator_contamination_commit_path(work_dir).read_text(encoding="utf-8") or "{}"
+        )
+    except Exception:
+        return False
+    return bool(payload.get("status") == "committed" and payload.get("sourcePreappendedHardAd"))
+
+
 def _row_value(row: Any, key: str, default: Any = None) -> Any:
     try:
         return row[key]
@@ -984,10 +1186,31 @@ def resumable_subtitle_base_video_for_row(row: Any, work_dir: Path | None) -> Pa
         return None
     if str(_row_value(row, "subtitle_position") or "bottom") == "none":
         return None
-    if not _subtitle_track_has_segments(subtitle_track_path_for_job(work_dir)):
+    track_path = subtitle_track_path_for_job(work_dir)
+    if not _subtitle_track_has_segments(track_path):
         return None
 
     job_id = str(_row_value(row, "id") or "")
+    if source_identity_handles(row):
+        original_value = str(_row_value(row, "original_path") or "").strip()
+        original_path = Path(original_value) if original_value else None
+        committed_source = committed_creator_sanitized_source(
+            job_id,
+            work_dir,
+            unchanged_source=original_path,
+        )
+        if committed_source is None:
+            return None
+        try:
+            commit = json.loads(
+                creator_contamination_commit_path(work_dir).read_text(encoding="utf-8") or "{}"
+            )
+            if _sha256_file(track_path) != str(commit.get("subtitleTrackSha256") or ""):
+                return None
+            if original_path is None or original_path.resolve() != committed_source.resolve():
+                return None
+        except Exception:
+            return None
     candidates: list[Path] = []
     final_path = str(_row_value(row, "final_path") or "")
     if final_path:
@@ -997,6 +1220,12 @@ def resumable_subtitle_base_video_for_row(row: Any, work_dir: Path | None) -> Pa
 
     for candidate in candidates:
         if candidate.exists() and candidate.name.endswith("_base_web.mp4"):
+            if source_identity_handles(row):
+                try:
+                    if candidate.stat().st_mtime_ns < creator_contamination_commit_path(work_dir).stat().st_mtime_ns:
+                        continue
+                except OSError:
+                    continue
             return candidate
     return None
 
@@ -1640,6 +1869,298 @@ def probe_video_stream(path: str) -> tuple[str, str]:
     return codec, pix_fmt
 
 
+def source_identity_handles(row: Any) -> list[str]:
+    raw = _row_value(row, "source_identity_json")
+    if not raw:
+        return []
+    try:
+        payload = json.loads(str(raw)) if isinstance(raw, str) else dict(raw)
+    except Exception:
+        return list(SOURCE_AUTHOR_HANDLES)
+    values: list[Any] = []
+    if isinstance(payload, dict):
+        values.extend(payload.get("handles") if isinstance(payload.get("handles"), list) else [])
+        values.append(payload.get("authorHandle") or payload.get("author_handle"))
+    allowed = set(SOURCE_AUTHOR_HANDLES)
+    handles: list[str] = []
+    for value in values:
+        handle = str(value or "").strip().lower().lstrip("@")
+        if handle in allowed and handle not in handles:
+            handles.append(handle)
+    # Nonempty but malformed/unknown identity metadata must not silently turn
+    # creator cleanup off. Fall back to all six high-specificity handles; that
+    # set intentionally excludes ambiguous bare names such as Peter/Griffin.
+    return handles or list(SOURCE_AUTHOR_HANDLES)
+
+
+def _creator_analysis_end(row: Any, original_path: Path, duration_sec: float) -> float:
+    job_id = str(_row_value(row, "id") or "")
+    work_dir = str(_row_value(row, "work_dir") or "")
+    if not row_has_preappended_hard_ad_source(row, job_id=job_id, work_dir=work_dir):
+        return duration_sec
+    hard_ad = get_hard_ad(row_hard_ad_id(row))
+    hard_ad_duration = float((hard_ad or {}).get("durationSec") or 0.0)
+    if hard_ad_duration <= 0.0 or hard_ad_duration >= duration_sec:
+        raise CreatorContaminationError(
+            "Legacy pre-appended hard-ad duration is unavailable; refusing source cleanup to protect the ad."
+        )
+    return max(0.0, duration_sec - hard_ad_duration)
+
+
+def _segments_before_time(segments: list[dict[str, Any]], end_sec: float) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for segment in segments:
+        try:
+            start = float(segment.get("start", segment.get("startSec")))
+            end = float(segment.get("end", segment.get("endSec")))
+        except (TypeError, ValueError):
+            continue
+        if end <= start or start >= end_sec:
+            continue
+        row = dict(segment)
+        row["start"] = max(0.0, start)
+        row["end"] = min(end, end_sec)
+        rows.append(row)
+    return rows
+
+
+def _cut_video_timeline(
+    input_path: Path,
+    output_path: Path,
+    keep_intervals: list[dict[str, float]],
+) -> None:
+    if not keep_intervals:
+        raise CreatorContaminationError("Creator cleanup would remove the entire source video.")
+    has_audio = ffprobe_has_audio(input_path)
+    count = len(keep_intervals)
+    filters: list[str] = []
+    video_inputs: list[str] = []
+    audio_inputs: list[str] = []
+    if count > 1:
+        filters.append("[0:v]split=" + str(count) + "".join(f"[vsrc{index}]" for index in range(count)))
+        if has_audio:
+            filters.append("[0:a]asplit=" + str(count) + "".join(f"[asrc{index}]" for index in range(count)))
+    for index, interval in enumerate(keep_intervals):
+        start = float(interval["start"])
+        end = float(interval["end"])
+        video_source = f"vsrc{index}" if count > 1 else "0:v"
+        filters.append(
+            f"[{video_source}]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]"
+        )
+        video_inputs.append(f"[v{index}]")
+        if has_audio:
+            audio_source = f"asrc{index}" if count > 1 else "0:a"
+            filters.append(
+                f"[{audio_source}]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{index}]"
+            )
+            audio_inputs.append(f"[a{index}]")
+    if has_audio:
+        filters.append("".join(value for pair in zip(video_inputs, audio_inputs) for value in pair) + f"concat=n={count}:v=1:a=1[vout][aout]")
+    else:
+        filters.append("".join(video_inputs) + f"concat=n={count}:v=1:a=0[vout]")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    staged_output = output_path.with_name(
+        f".{output_path.stem}.{uuid.uuid4().hex}.part{output_path.suffix or '.mp4'}"
+    )
+    command = [
+        "ffmpeg", "-y", "-i", str(input_path), "-filter_complex", ";".join(filters),
+        "-map", "[vout]",
+    ]
+    if has_audio:
+        command.extend(["-map", "[aout]"])
+    command.extend(
+        [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(staged_output),
+        ]
+    )
+    try:
+        run_process(command, on_heartbeat=lambda: None)
+        if not staged_output.exists() or staged_output.stat().st_size < 1024:
+            raise CreatorContaminationError("Creator cleanup did not produce a valid source video.")
+        staged_output.replace(output_path)
+    finally:
+        staged_output.unlink(missing_ok=True)
+
+
+def _invalidate_downstream_after_creator_cut(job_id: str, work_dir: Path) -> None:
+    """Remove every cache whose timeline was derived from the uncut source."""
+    shutil.rmtree(work_dir / "proven_runtime" / job_id, ignore_errors=True)
+    for directory_name in ("subtitle_frames", "background_mosaic_chunks"):
+        shutil.rmtree(work_dir / directory_name, ignore_errors=True)
+    exact_names = {
+        "speaker_track.json",
+        "speaker_track.confirmed.json",
+        "speaker_review_source.mp4",
+        "speaker_review_source.json",
+        f"{job_id}_base_web.mp4",
+        f"{job_id}_final.mp4",
+        f"{job_id}_minecraft_bg_segment.mp4",
+        f"{job_id}_compose_debug.json",
+        f"{job_id}_compose_validation.json",
+        f"{job_id}_background_mosaic.mp4",
+        f"{job_id}_background_recipe.json",
+    }
+    for candidate in work_dir.iterdir():
+        if not candidate.is_file():
+            continue
+        if candidate.name in exact_names or (
+            candidate.name.startswith(f"{job_id}_")
+            and ("subtitled" in candidate.name or "with_hard_ad" in candidate.name)
+        ):
+            candidate.unlink(missing_ok=True)
+
+
+def sanitize_creator_contamination(job_id: str, row: Any, original_path: Path, work_dir: Path) -> Path:
+    handles = source_identity_handles(row)
+    if not handles:
+        return original_path
+    track_path = subtitle_track_path_for_job(work_dir)
+    manifest_path = creator_contamination_manifest_path(work_dir)
+    commit_path = creator_contamination_commit_path(work_dir)
+    sanitized_path = creator_sanitized_video_path(job_id, original_path, work_dir)
+    sanitized_track_path = creator_sanitized_subtitle_track_path(work_dir)
+    source_track_backup = creator_source_subtitle_backup_path(work_dir)
+
+    committed_source = committed_creator_sanitized_source(
+        job_id,
+        work_dir,
+        unchanged_source=original_path,
+    )
+    if committed_source is not None:
+        update_job(
+            job_id,
+            {
+                "original_path": str(committed_source),
+                "contamination_manifest_path": str(manifest_path),
+            },
+        )
+        return committed_source
+    if commit_path.exists():
+        raise CreatorContaminationError(
+            "Creator cleanup commit marker is invalid; refusing to reuse mismatched video/text artifacts."
+        )
+    try:
+        if original_path.resolve() == sanitized_path.resolve():
+            raise CreatorContaminationError(
+                "Creator-cleaned source has no valid commit marker; refusing a second destructive cleanup."
+            )
+    except OSError:
+        pass
+
+    # Recover the raw ASR track after an interrupted multi-file commit, then
+    # discard every uncommitted output. The final marker is written last.
+    if source_track_backup.exists():
+        _atomic_write_bytes(track_path, source_track_backup.read_bytes())
+    for incomplete in (sanitized_path, sanitized_track_path, manifest_path):
+        incomplete.unlink(missing_ok=True)
+
+    if not _subtitle_track_has_segments(track_path):
+        ensured = ensure_subtitle_track(job_id, row, work_dir)
+        if ensured is not None:
+            track_path = ensured
+    if not _subtitle_track_has_segments(track_path):
+        raise CreatorContaminationError(
+            "Creator identity cleanup requires a verified ASR/subtitle track; source was not rendered."
+        )
+    try:
+        track_payload = json.loads(track_path.read_text(encoding="utf-8") or "{}")
+    except Exception as exc:
+        raise CreatorContaminationError("Creator identity cleanup could not read the ASR track.") from exc
+    segments = [dict(item) for item in track_payload.get("segments") or [] if isinstance(item, dict)]
+    duration_sec = _safe_video_duration(original_path)
+    if duration_sec <= 0.0:
+        raise CreatorContaminationError("Creator identity cleanup could not read the source duration.")
+    analysis_end = _creator_analysis_end(row, original_path, duration_sec)
+    analysis_segments = _segments_before_time(segments, analysis_end)
+    source_preappended_hard_ad = row_has_preappended_hard_ad_source(
+        row,
+        job_id=job_id,
+        work_dir=work_dir,
+    )
+    manifest = build_creator_contamination_manifest(
+        analysis_segments,
+        handles=handles,
+        duration_sec=analysis_end,
+    )
+    manifest["sourceVideo"] = str(original_path)
+    manifest["sourceDurationSec"] = round(duration_sec, 3)
+    manifest["analysisEndSec"] = round(analysis_end, 3)
+    manifest["sourcePreappendedHardAd"] = source_preappended_hard_ad
+    cut_spans = list(manifest.get("dropTimelineSpans") or [])
+
+    final_source_path = original_path
+    if cut_spans:
+        keep_intervals = complement_timeline_spans(duration_sec, cut_spans, min_duration_sec=0.04)
+        update_job(job_id, {"phase": "Creator identity cleanup", "progress": 8})
+        _cut_video_timeline(original_path, sanitized_path, keep_intervals)
+        expected_duration = duration_sec - sum(float(span["end"]) - float(span["start"]) for span in cut_spans)
+        actual_duration = _safe_video_duration(sanitized_path)
+        if actual_duration <= 0.0 or abs(actual_duration - expected_duration) > max(0.8, expected_duration * 0.025):
+            sanitized_path.unlink(missing_ok=True)
+            raise CreatorContaminationError(
+                f"Creator cleanup duration check failed: expected {expected_duration:.2f}s, got {actual_duration:.2f}s."
+            )
+        final_source_path = sanitized_path
+        track_payload["segments"] = filter_and_remap_segments(segments, cut_spans)
+        for key in ("framesDir", "frames_dir", "frameDir", "frame_dir"):
+            track_payload.pop(key, None)
+        for segment in track_payload["segments"]:
+            for key in ("frame", "framePath", "frame_path", "image", "imagePath", "image_path"):
+                segment.pop(key, None)
+        manifest["sanitizedVideo"] = str(sanitized_path)
+        manifest["sanitizedDurationSec"] = round(actual_duration, 3)
+        manifest["keptTimelineSpans"] = keep_intervals
+
+    assert_segments_have_no_forbidden_source_author_mentions(
+        track_payload.get("segments") or [],
+        handles=handles,
+        context="sanitized subtitle track",
+    )
+
+    # Prepare immutable source/remapped track snapshots first. Replace the
+    # canonical track only after video validation; commit marker is last.
+    _atomic_write_bytes(source_track_backup, track_path.read_bytes())
+    _atomic_write_json(sanitized_track_path, track_payload)
+    _atomic_write_json(manifest_path, manifest)
+    _atomic_write_json(track_path, track_payload)
+    if cut_spans:
+        _invalidate_downstream_after_creator_cut(job_id, work_dir)
+    try:
+        committed_video_file = final_source_path.resolve().relative_to(work_dir.resolve()).as_posix()
+    except ValueError:
+        committed_video_file = ""
+    commit_payload = {
+        "version": 1,
+        "status": "committed",
+        "jobId": job_id,
+        "sourceUnchanged": not bool(cut_spans),
+        "sourcePreappendedHardAd": source_preappended_hard_ad,
+        "sourceBytes": original_path.stat().st_size,
+        "sourceDurationSec": round(duration_sec, 3),
+        "sourceSha256": _sha256_file(original_path),
+        "videoFile": committed_video_file,
+        "videoBytes": final_source_path.stat().st_size if committed_video_file else 0,
+        "videoDurationSec": round(_safe_video_duration(final_source_path), 3) if committed_video_file else 0.0,
+        "videoSha256": _sha256_file(final_source_path) if committed_video_file else "",
+        "subtitleTrackFile": sanitized_track_path.name,
+        "subtitleTrackSha256": _sha256_file(sanitized_track_path),
+        "manifestFile": manifest_path.name,
+        "manifestSha256": _sha256_file(manifest_path),
+        "committedAt": now_iso(),
+    }
+    _atomic_write_json(commit_path, commit_payload)
+    update_job(
+        job_id,
+        {
+            "original_path": str(final_source_path),
+            "contamination_manifest_path": str(manifest_path),
+        },
+    )
+    return final_source_path
+
+
 def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
     """Transcode the source to H.264/yuv420p so the OpenCV-based steps can decode it.
 
@@ -1709,32 +2230,13 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
 
 
 def prepare_remix_source_video(job_id: str, row, source: Path, work_dir: Path) -> Path:
-    if should_preappend_hard_ad_to_source(row):
-        output_path = hard_ad_source_path(job_id, work_dir)
-        try:
-            if source.resolve() == output_path.resolve():
-                update_job(job_id, {"original_path": str(output_path)})
-                return output_path
-        except OSError:
-            pass
-        if output_path.exists() and output_path.stat().st_size > 1024:
-            update_job(job_id, {"original_path": str(output_path)})
-            return output_path
-        hard_ad_id = row_hard_ad_id(row)
-        hard_ad = get_hard_ad(hard_ad_id)
-        if hard_ad is None:
-            raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
-        update_job(job_id, {"phase": "Source Hard Ad Prepend", "progress": 7})
-        append_hard_ad_to_video(
-            main_video=source,
-            ad=hard_ad,
-            output_path=output_path,
-            variant_profile=None,
-        )
-        if not output_path.exists() or output_path.stat().st_size < 1024:
-            raise RuntimeError("Failed to prepend hard ad to source video.")
-        update_job(job_id, {"original_path": str(output_path)})
-        return output_path
+    legacy_output = hard_ad_source_path(job_id, work_dir)
+    try:
+        if source.resolve() == legacy_output.resolve():
+            update_job(job_id, {"original_path": str(source), "work_dir": str(work_dir)})
+            return source
+    except OSError:
+        pass
 
     normalized_path = normalize_source_video(job_id, source, work_dir)
     update_job(job_id, {"original_path": str(normalized_path)})
@@ -1747,8 +2249,33 @@ def ensure_local_original(
     work_dir: Path,
     on_heartbeat: Callable[[], None] | None = None,
 ) -> Path:
+    existing_original = Path(
+        str(_row_value(row, "original_path") or work_dir / f"{job_id}_original.mp4")
+    )
+    if source_identity_handles(row):
+        committed_source = committed_creator_sanitized_source(
+            job_id,
+            work_dir,
+            unchanged_source=existing_original,
+        )
+        if committed_source is not None:
+            update_job(job_id, {"original_path": str(committed_source)})
+            return committed_source
+        expected_sanitized = creator_sanitized_video_path(job_id, existing_original, work_dir)
+        try:
+            original_is_uncommitted_sanitized = existing_original.resolve() == expected_sanitized.resolve()
+        except OSError:
+            original_is_uncommitted_sanitized = False
+        if original_is_uncommitted_sanitized:
+            raise CreatorContaminationError(
+                "Creator-cleaned source is missing a valid commit marker; refusing unsafe retry."
+            )
     preappended_source = hard_ad_source_path(job_id, work_dir)
-    if should_preappend_hard_ad_to_source(row) and preappended_source.exists() and preappended_source.stat().st_size > 1024:
+    if (
+        row_has_preappended_hard_ad_source(row, job_id=job_id, work_dir=work_dir)
+        and preappended_source.exists()
+        and preappended_source.stat().st_size > 1024
+    ):
         update_job(job_id, {"original_path": str(preappended_source)})
         return preappended_source
 
@@ -2414,6 +2941,30 @@ def apply_final_negative_profile_clamp_to_plan(
     return 0, "negative-profile final clamp ok (no repairs)", payload
 
 
+def _text_has_creator_identity_leak(value: Any) -> bool:
+    return text_has_creator_visual_identity_leak(value)
+
+
+def final_qa_has_creator_identity_leak(qa_payload: Any) -> bool:
+    if not isinstance(qa_payload, dict):
+        return False
+    if _text_has_creator_identity_leak(qa_payload.get("summary")):
+        return True
+    issues = qa_payload.get("issues")
+    if not isinstance(issues, list):
+        return False
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        issue_type = str(issue.get("type") or "").strip().casefold().replace("-", "_").replace(" ", "_")
+        description = str(issue.get("description") or "")
+        if normalize_creator_visual_issue_type(issue_type) or _text_has_creator_identity_leak(
+            f"{issue_type} {description}"
+        ):
+            return True
+    return False
+
+
 def run_proven_extract(
     job_id: str,
     original_path: Path,
@@ -2516,6 +3067,24 @@ def run_proven_extract(
         "release_ready": bool(final_qa_summary.get("pass")),
         "reason": str(final_qa_summary.get("summary") or "").strip(),
     }
+    creator_identity_blocked = final_qa_has_creator_identity_leak(final_qa_summary) or bool(
+        gate_result.get("creator_identity_blocked")
+    )
+    if creator_identity_blocked:
+        reason = "Source-creator profile, handle, Follow prompt, or creator end card remains in visual QA."
+        report_payload["gate_result"] = {
+            **dict(gate_result),
+            "release_ready": False,
+            "forced_delivery": False,
+            "creator_identity_blocked": True,
+            "reason": reason,
+        }
+        try:
+            report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+        raise CreatorContaminationError(reason)
+
     qa_warning = ""
     if not bool(gate_result.get("release_ready")):
         issues = list(final_qa_summary.get("issues") or [])
@@ -2636,6 +3205,13 @@ def render_subtitles(
     )
 
     payload = json.loads(track_path.read_text(encoding="utf-8"))
+    handles = source_identity_handles(row)
+    if handles:
+        assert_segments_have_no_forbidden_source_author_mentions(
+            payload.get("segments") or [],
+            handles=handles,
+            context="final subtitle track",
+        )
     if not payload.get("segments"):
         return base_video_path
 
@@ -2898,6 +3474,15 @@ def process_queued_job(job_id: str) -> None:
             row,
             work_dir,
             on_heartbeat=lambda: _advance_job_progress(job_id, 8, 1, "Source Download"),
+        )
+        refreshed_source_row = get_job_row(job_id)
+        if refreshed_source_row is None:
+            raise RuntimeError("Job disappeared during source preparation.")
+        original_path = sanitize_creator_contamination(
+            job_id,
+            refreshed_source_row,
+            original_path,
+            work_dir,
         )
         extract_summary = run_proven_extract(
             job_id,
@@ -4279,6 +4864,33 @@ def render_batch_variant_job(variant_job_id: str) -> None:
     parent_speaker_track = speaker_track_path_for_job(parent_work_dir)
 
     try:
+        protected_handles = _batch_variant_creator_handles(row, parent_row)
+        if protected_handles:
+            parent_original_value = str(parent_row["original_path"] or "")
+            parent_original = Path(parent_original_value) if parent_original_value else None
+            if committed_creator_sanitized_source(
+                str(parent_job_id),
+                parent_work_dir,
+                unchanged_source=parent_original,
+            ) is None:
+                raise CreatorContaminationError(
+                    "Batch variant parent is missing a valid creator-cleanup commit."
+                )
+            try:
+                creator_commit = json.loads(
+                    creator_contamination_commit_path(parent_work_dir).read_text(encoding="utf-8") or "{}"
+                )
+            except Exception as exc:
+                raise CreatorContaminationError(
+                    "Batch variant parent creator-cleanup commit is unreadable."
+                ) from exc
+            if not parent_track.exists() or _sha256_file(parent_track) != str(
+                creator_commit.get("subtitleTrackSha256") or ""
+            ):
+                raise CreatorContaminationError(
+                    "Batch variant parent subtitle track does not match its creator-cleanup commit."
+                )
+
         compose_args = [
             sys.executable,
             str(COMPOSE_WITH_MINECRAFT),
@@ -4352,6 +4964,7 @@ def render_batch_variant_job(variant_job_id: str) -> None:
             )
 
             payload = json.loads(variant_track.read_text(encoding="utf-8"))
+            _assert_batch_variant_creator_subtitle_payload(row, parent_row, payload)
             parent_frames = subtitle_frames_dir_for_job(parent_work_dir)
             if parent_frames.exists() and _subtitle_payload_references_frames(payload):
                 variant_frames = subtitle_frames_dir_for_job(work_dir)
@@ -4522,6 +5135,19 @@ def _resolve_job_artifacts(job_id: str):
 
     work_dir = Path(str(row["work_dir"] or ""))
     original_path = Path(str(row["original_path"] or "")) if row["original_path"] else None
+    if work_dir.exists():
+        committed_original = committed_creator_sanitized_source(
+            job_id,
+            work_dir,
+            unchanged_source=original_path,
+        )
+        if committed_original is not None:
+            original_path = committed_original
+        elif source_identity_handles(row):
+            # Fix Editor must never fall back to the raw/pre-cleanup source for
+            # a protected Remix job when its sanitizer commit is missing or
+            # damaged.
+            return None, None, None, None, work_dir
 
     case_video: Path | None = None
     case_plan: Path | None = None
@@ -4595,6 +5221,7 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
 
     # Step 1: Run targeted audit on each segment window
     all_audit_issues: list[dict] = []
+    audit_errors: list[str] = []
     for i, seg in enumerate(segments):
         seg_states[i]["status"] = "auditing"
         _update_fix_state(job_id, {"segments": seg_states, "progress": 5 + int(i / len(segments) * 40)})
@@ -4626,9 +5253,21 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
                 seg_states[i]["issues_found"] = len(issues)
         except Exception as exc:
             seg_states[i]["error"] = str(exc)[:200]
+            audit_errors.append(str(exc)[:400])
         seg_states[i]["status"] = "done"
 
     _update_fix_state(job_id, {"segments": seg_states, "progress": 50})
+
+    protected_handles = source_identity_handles(row)
+    if protected_handles and audit_errors:
+        _update_fix_state(
+            job_id,
+            {
+                "status": "failed",
+                "error": "Creator-safety audit failed; fixed output was not released.",
+            },
+        )
+        return
 
     if not all_audit_issues:
         if not force_recompose:
@@ -4655,9 +5294,29 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
             repair_args.extend(["--negative-profile", str(negative_profile)])
 
         try:
-            run_process(repair_args)
+            repair_stdout = run_process(repair_args)
         except Exception as exc:
             _update_fix_state(job_id, {"status": "failed", "error": f"Repair failed: {exc}"})
+            return
+
+        creator_issues = [
+            issue
+            for issue in all_audit_issues
+            if final_qa_has_creator_identity_leak({"issues": [issue]})
+        ]
+        try:
+            repair_result = json.loads(repair_stdout or "{}")
+            changed_segments = int(repair_result.get("changed_segments") or 0)
+        except Exception:
+            changed_segments = 0
+        if creator_issues and changed_segments <= 0:
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": "Creator identity repair made no verified plan change; fixed output was blocked.",
+                },
+            )
             return
 
         _update_fix_state(job_id, {"progress": 60})
@@ -4687,6 +5346,51 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
         fixed_case_video = case_video
         repaired_plan_path = case_plan
         _update_fix_state(job_id, {"progress": 75})
+
+    # A creator repair is not accepted merely because a plan file changed.
+    # Re-audit the complete repaired extraction before recomposition; provider
+    # failures and any remaining creator identity/profile/follow issue fail
+    # closed for protected Remix sources.
+    if protected_handles:
+        verification_dir = fix_dir / "creator_verification"
+        verification_dir.mkdir(parents=True, exist_ok=True)
+        verification_args = [
+            sys.executable,
+            str(RUN_FULL_VIDEO_TARGETED_AUDIT),
+            "--original", str(original_path),
+            "--plan", str(repaired_plan_path),
+            "--processed", str(fixed_case_video),
+            "--work-dir", str(verification_dir),
+            "--start", "0.000",
+            "--end", f"{_safe_video_duration(fixed_case_video):.3f}",
+        ]
+        if negative_profile and negative_profile.exists():
+            verification_args.extend(["--negative-profile", str(negative_profile)])
+        try:
+            verification_stdout = run_process(verification_args)
+            verification_payload = json.loads(verification_stdout or "{}")
+            verification_path = Path(str(verification_payload.get("audit") or ""))
+            if not verification_path.exists():
+                raise RuntimeError("creator verification report was not produced")
+            verification_qa = json.loads(verification_path.read_text(encoding="utf-8") or "{}")
+        except Exception as exc:
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": f"Creator-safety verification failed: {str(exc)[:300]}",
+                },
+            )
+            return
+        if final_qa_has_creator_identity_leak(verification_qa):
+            _update_fix_state(
+                job_id,
+                {
+                    "status": "failed",
+                    "error": "Creator profile, handle, Follow prompt, or watermark remains after repair.",
+                },
+            )
+            return
 
     # Step 4: Re-compose with same Minecraft background (same seed → same clip)
     variant_profile = variant_visual_profile_for_row(job_id, row)
@@ -4757,6 +5461,24 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
     final_output = base_web
 
     if parent_track.exists() and subtitle_position != "none":
+        try:
+            parent_payload = json.loads(parent_track.read_text(encoding="utf-8") or "{}")
+            if protected_handles:
+                commit = json.loads(
+                    creator_contamination_commit_path(work_dir).read_text(encoding="utf-8") or "{}"
+                )
+                if _sha256_file(parent_track) != str(commit.get("subtitleTrackSha256") or ""):
+                    raise CreatorContaminationError(
+                        "Fix subtitle track does not match the committed creator-cleaned timeline."
+                    )
+                assert_segments_have_no_forbidden_source_author_mentions(
+                    parent_payload.get("segments") or [],
+                    handles=protected_handles,
+                    context="fixed subtitle track",
+                )
+        except Exception as exc:
+            _update_fix_state(job_id, {"status": "failed", "error": f"Subtitle safety check failed: {exc}"})
+            return
         fix_track = fix_dir / "subtitle_track.json"
         import shutil as _shutil
         _shutil.copy2(str(parent_track), str(fix_track))
@@ -4778,12 +5500,26 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
                     "--template", template_id,
                     "--position", subtitle_position,
                 ])
-                if subtitled.exists():
-                    final_output = subtitled
-        except Exception:
-            pass  # subtitle burn failure is non-fatal, use base_web
+                if not subtitled.exists():
+                    raise RuntimeError("fixed subtitle output was not produced")
+                final_output = subtitled
+        except Exception as exc:
+            _update_fix_state(job_id, {"status": "failed", "error": f"Subtitle burn failed: {exc}"})
+            return
 
     _update_fix_state(job_id, {"progress": 97})
+
+    try:
+        final_output = _append_hard_ad_if_configured(
+            job_id,
+            get_job_row(job_id) or row,
+            final_output,
+            work_dir,
+            variant_profile,
+        )
+    except Exception as exc:
+        _update_fix_state(job_id, {"status": "failed", "error": f"Hard Ad append failed: {exc}"})
+        return
 
     # Step 7: Save annotation for future learning
     try:

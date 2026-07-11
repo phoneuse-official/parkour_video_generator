@@ -65,6 +65,118 @@ class V1PreciseGateTests(unittest.TestCase):
             self.assertFalse(gate["fallback_blocked"])
             self.assertTrue(gate["dense_audit_passed"])
 
+    def test_forced_delivery_never_overrides_creator_identity_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "video.mp4"
+            plan = Path(tmp_dir) / "plan.json"
+            video.write_bytes(b"video")
+            plan.write_text("{}", encoding="utf-8")
+
+            gate = precise_v1.forced_delivery_gate(
+                {
+                    "pass": False,
+                    "summary": "Creator profile remains",
+                    "issues": [{"type": "creator_identity_leak", "severity": "high"}],
+                },
+                video=video,
+                plan=plan,
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertFalse(gate["forced_delivery"])
+            self.assertTrue(gate["creator_identity_blocked"])
+
+    def test_constrained_gate_blocks_creator_identity_even_with_real_qa_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            negative_profile = Path(tmp_dir) / "negative_profile.json"
+            negative_profile.write_text("{}", encoding="utf-8")
+            gate = precise_v1.constrain_release_gate(
+                {"release_ready": True, "reason": "inconsistent pass"},
+                qa_payload={
+                    "pass": True,
+                    "issues": [{"type": "creator-identity-leak"}],
+                },
+                negative_profile_path=negative_profile,
+                dense_payload={"flagged_count": 0, "issues": []},
+                selected_version="v4",
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertTrue(gate["creator_identity_blocked"])
+
+    def test_dense_creator_identity_leak_blocks_even_when_final_qa_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            negative_profile = Path(tmp_dir) / "negative_profile.json"
+            negative_profile.write_text("{}", encoding="utf-8")
+            gate = precise_v1.constrain_release_gate(
+                {"release_ready": True, "reason": "final QA passed"},
+                qa_payload={"pass": True, "issues": []},
+                negative_profile_path=negative_profile,
+                dense_payload={
+                    "flagged_count": 1,
+                    "issues": [
+                        {
+                            "type": "background_leak",
+                            "description": "Source creator profile and Follow button remain visible.",
+                        }
+                    ],
+                },
+                selected_version="v4",
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertTrue(gate["creator_identity_blocked"])
+
+    def test_forced_delivery_blocks_instagram_follow_summary_without_typed_issues(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            video = Path(tmp_dir) / "video.mp4"
+            plan = Path(tmp_dir) / "plan.json"
+            video.write_bytes(b"video")
+            plan.write_text("{}", encoding="utf-8")
+            gate = precise_v1.forced_delivery_gate(
+                {
+                    "pass": False,
+                    "summary": "Instagram profile card and Follow button remain visible.",
+                    "issues": [],
+                },
+                video=video,
+                plan=plan,
+            )
+
+            self.assertFalse(gate["release_ready"])
+            self.assertTrue(gate["creator_identity_blocked"])
+
+    def test_vendor_gate_uses_shared_creator_visual_signal_policy(self) -> None:
+        for issue_type in ("watermark", "follow_overlay", "follow_icon", "profile_broll"):
+            with self.subTest(issue_type=issue_type):
+                self.assertTrue(
+                    precise_v1.qa_has_creator_identity_leak(
+                        {"pass": True, "issues": [{"type": issue_type}]}
+                    )
+                )
+
+        for payload in (
+            {
+                "pass": True,
+                "issues": [
+                    {"type": "other", "description": "@griffins.tech is visible"}
+                ],
+            },
+            {"pass": True, "summary": "creator watermark remains", "issues": []},
+        ):
+            with self.subTest(payload=payload):
+                self.assertTrue(precise_v1.qa_has_creator_identity_leak(payload))
+
+        self.assertFalse(
+            precise_v1.qa_has_creator_identity_leak(
+                {
+                    "pass": True,
+                    "summary": "The product username field is preserved",
+                    "issues": [],
+                }
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
