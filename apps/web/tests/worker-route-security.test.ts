@@ -67,6 +67,44 @@ describe("worker Route Handler boundary", () => {
     }
   });
 
+  it("preserves byte ranges while streaming a source-video preview", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "proxy-secret";
+    process.env.VIDEO_WORKER_BASE = "http://127.0.0.1:8789";
+    const route = await import("../app/api/worker/[...path]/route");
+    const originalFetch = globalThis.fetch;
+    let forwardedRange = "";
+    globalThis.fetch = (async (_input, init) => {
+      forwardedRange = new Headers(init?.headers).get("range") ?? "";
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206,
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": "bytes 0-3/100",
+          "Content-Type": "video/mp4",
+        },
+      });
+    }) as typeof fetch;
+    try {
+      const response = await route.GET(
+        new Request("https://app.example/api/worker/instagram-preview/REEL123", {
+          headers: {
+            Range: "bytes=0-3",
+            "X-ParkourForge-Worker-Proxy-Token": "proxy-secret",
+          },
+        }),
+        { params: Promise.resolve({ path: ["instagram-preview", "REEL123"] }) },
+      );
+      assert.equal(forwardedRange, "bytes=0-3");
+      assert.equal(response.status, 206);
+      assert.equal(response.headers.get("accept-ranges"), "bytes");
+      assert.equal(response.headers.get("content-range"), "bytes 0-3/100");
+      assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [1, 2, 3, 4]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("proxies and rewrites the authenticated Fix Editor under /api/worker", async () => {
     setEnv("NODE_ENV", "production");
     process.env.WORKER_PROXY_TOKEN = "proxy-secret";

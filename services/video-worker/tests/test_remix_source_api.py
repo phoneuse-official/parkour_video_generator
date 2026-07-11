@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -74,6 +75,49 @@ class RemixSourceApiTests(unittest.TestCase):
         self.assertTrue(payload["catalogStale"])
         self.assertEqual(payload["sources"][0]["sourceKey"], "instagram:OLD1")
         start.assert_not_called()
+
+    def test_preview_busy_fails_fast_with_retry_after(self) -> None:
+        with mock.patch.dict(os.environ, {"WORKER_PROXY_TOKEN": ""}), mock.patch.object(
+            worker_main,
+            "ensure_instagram_preview_file",
+            side_effect=worker_main.InstagramPreviewBusyError("busy"),
+        ) as ensure:
+            response = self.client.get("/api/instagram-preview/REEL123")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.headers.get("retry-after"), "3")
+        self.assertNotIn("busy", response.text)
+        ensure.assert_called_once_with("REEL123", wait_for_cache=False)
+
+    def test_preview_supports_ranges_and_same_origin_resource_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            preview = Path(temp_dir) / "REEL123.mp4"
+            preview.write_bytes(b"\x00\x00\x00\x18ftypisom" + (b"x" * 4096))
+            with mock.patch.dict(os.environ, {"WORKER_PROXY_TOKEN": ""}), mock.patch.object(
+                worker_main,
+                "ensure_instagram_preview_file",
+                return_value=preview,
+            ):
+                response = self.client.get(
+                    "/api/instagram-preview/REEL123",
+                    headers={"Range": "bytes=0-1023"},
+                )
+
+        self.assertEqual(response.status_code, 206)
+        self.assertEqual(len(response.content), 1024)
+        self.assertEqual(response.headers.get("accept-ranges"), "bytes")
+        self.assertEqual(response.headers.get("content-range"), "bytes 0-1023/4108")
+        self.assertEqual(response.headers.get("cross-origin-resource-policy"), "same-origin")
+
+    def test_preview_rejects_invalid_shortcode_without_filling_cache(self) -> None:
+        with mock.patch.dict(os.environ, {"WORKER_PROXY_TOKEN": ""}), mock.patch.object(
+            worker_main,
+            "ensure_instagram_preview_file",
+        ) as ensure:
+            response = self.client.get("/api/instagram-preview/bad!")
+
+        self.assertEqual(response.status_code, 400)
+        ensure.assert_not_called()
 
 
 if __name__ == "__main__":

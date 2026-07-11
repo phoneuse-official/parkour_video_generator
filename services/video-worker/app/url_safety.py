@@ -49,10 +49,26 @@ def validate_public_http_url(url: str) -> str:
 class _PublicUrlRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         validate_public_http_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is None:
+            return None
+        old_origin = urllib.parse.urlsplit(req.full_url)
+        new_origin = urllib.parse.urlsplit(newurl)
+        if (old_origin.scheme, old_origin.hostname, old_origin.port) != (
+            new_origin.scheme,
+            new_origin.hostname,
+            new_origin.port,
+        ):
+            # urllib otherwise copies unredirected headers such as Cookie to
+            # an unrelated redirect target. External fetchers may carry
+            # provider session cookies, so strip all credential-bearing
+            # headers whenever the origin changes.
+            for name in ("Authorization", "Cookie", "Proxy-Authorization"):
+                redirected.remove_header(name)
+        return redirected
 
 
-def open_public_url(request: urllib.request.Request, *, timeout: int):
+def open_public_url(request: urllib.request.Request, *, timeout: float):
     validate_public_http_url(request.full_url)
     opener = urllib.request.build_opener(_PublicUrlRedirectHandler)
     response = opener.open(request, timeout=timeout)
