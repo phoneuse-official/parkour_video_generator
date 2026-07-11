@@ -52,6 +52,16 @@ const JOB_STATUSES: JobStatus[] = ["QUEUED", "PROCESSING", "COMPLETED", "FAILED"
 const PROJECT_MODES: ProjectMode[] = ["growth", "ad"];
 const SCRIPT_INPUT_MODES: ScriptInputMode[] = ["topic", "script", "reference", "remix"];
 const TEXT_PRESERVING_RIGHT_CHARACTER_PATTERN = /interviewcoder|cluely|dapital/i;
+const REQUIRED_REMIX_PETER_ID = "peter_interviewcoder";
+
+function isInterviewCoderHardAd(ad: HardAd): boolean {
+  return [ad.label, ad.brand, ad.variant]
+    .filter(Boolean)
+    .join(" ")
+    .replace(/[\s._-]+/g, "")
+    .toLowerCase()
+    .includes("interviewcoder");
+}
 
 function isRecord(value: unknown): value is ApiRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1147,7 +1157,6 @@ export function RemixVideoPanel() {
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(new Set());
   const [variantCount, setVariantCount] = useState(1);
   const [variationStrategy, setVariationStrategy] = useState<"balanced" | "same-settings">("balanced");
-  const [hardAdId, setHardAdId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -1196,11 +1205,15 @@ export function RemixVideoPanel() {
     [characters],
   );
   const peterCharacters = useMemo(
-    () => characters.filter((character) => character.slot === "right"),
+    () => characters.filter(
+      (character) => character.slot === "right" && character.id === REQUIRED_REMIX_PETER_ID,
+    ),
     [characters],
   );
   const selectedLeftCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "left") ?? "";
-  const selectedPeterCharacterId = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? "";
+  const selectedPeterCharacterId = selectedCharacterIds.includes(REQUIRED_REMIX_PETER_ID)
+    ? REQUIRED_REMIX_PETER_ID
+    : "";
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
   const remixBusyDisabledReason = busy !== null ? t("Wait for the current Remix action to finish.") : null;
@@ -1213,20 +1226,23 @@ export function RemixVideoPanel() {
   const softAdBriefReady =
     projectMode !== "ad" ||
     Boolean(adBrief.productName.trim() && (adBrief.productSummary.trim() || adBrief.productUrl.trim()));
+  const enabledHardAds = useMemo(
+    () => hardAds.filter((ad) => ad.enabled && isInterviewCoderHardAd(ad)),
+    [hardAds],
+  );
+  const hardAdId = enabledHardAds[0]?.id ?? "";
   const queueDisabledReason =
     remixBusyDisabledReason
       ? remixBusyDisabledReason
       : selectedSourceCount === 0
         ? t("Load or upload at least one source video before generating remix videos.")
         : !selectedLeftCharacterId || !selectedPeterCharacterId
-          ? t("Choose both character tracks before generating remix videos.")
-          : !softAdBriefReady
-            ? t("Complete the ad brief before generating remix videos.")
-            : null;
-  const enabledHardAds = useMemo(() => hardAds.filter((ad) => ad.enabled), [hardAds]);
-  useEffect(() => {
-    if (hardAdId && !enabledHardAds.some((ad) => ad.id === hardAdId)) setHardAdId("");
-  }, [enabledHardAds, hardAdId]);
+          ? t("InterviewCoder Peter is required for Remix videos.")
+          : !hardAdId
+            ? t("An enabled InterviewCoder hard ad is required for Remix videos.")
+            : !softAdBriefReady
+              ? t("Complete the ad brief before generating remix videos.")
+              : null;
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(() => buildRemixJobDayGroups(jobGroups), [jobGroups]);
   const allSelectableJobIds = useMemo(() => jobs.map((job) => job.id), [jobs]);
@@ -1401,7 +1417,7 @@ export function RemixVideoPanel() {
       });
       if (selectedCharacterIds.length === 0) {
         const left = normalizedCharacters.find((character) => character.slot === "left");
-        const right = normalizedCharacters.find((character) => character.slot === "right");
+        const right = normalizedCharacters.find((character) => character.id === REQUIRED_REMIX_PETER_ID);
         if (left && right) {
           setSelectedCharacterIds([left.id, right.id]);
         }
@@ -1450,7 +1466,7 @@ export function RemixVideoPanel() {
       return;
     }
     const left = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "left") ?? leftCharacters[0]?.id ?? "";
-    const right = selectedCharacterIds.find((id) => characterById.get(id)?.slot === "right") ?? peterCharacters[0]?.id ?? "";
+    const right = peterCharacters[0]?.id ?? "";
     const next = [left, right].filter(Boolean);
     if (next.length > 0 && next.join("|") !== selectedCharacterIds.join("|")) {
       setSelectedCharacterIds(next);
@@ -1596,13 +1612,15 @@ export function RemixVideoPanel() {
       return;
     }
     const left = character.slot === "left" ? characterId : selectedLeftCharacterId || leftCharacters[0]?.id || "";
-    const right = character.slot === "right" ? characterId : selectedPeterCharacterId || peterCharacters[0]?.id || "";
+    const right = character.slot === "right"
+      ? REQUIRED_REMIX_PETER_ID
+      : selectedPeterCharacterId || peterCharacters[0]?.id || "";
     setSelectedCharacterIds([left, right].filter(Boolean));
   };
 
   const createJobs = async () => {
-    if (selectedVideoIds.size === 0 || !selectedLeftCharacterId || !selectedPeterCharacterId) {
-      toast.error(t("Select at least one source video and one Peter appearance."));
+    if (selectedVideoIds.size === 0 || !selectedLeftCharacterId || !selectedPeterCharacterId || !hardAdId) {
+      toast.error(t("Select a source video and make sure the InterviewCoder Remix preset is available."));
       return;
     }
     setBusy("queue");
@@ -1887,8 +1905,7 @@ export function RemixVideoPanel() {
   const openBatchVariantDialog = (job: Job) => {
     const leftCharacterId =
       selectedCharacterForSlot(job, "left") || selectedLeftCharacterId || leftCharacters[0]?.id || "";
-    const peterCharacterId =
-      selectedCharacterForSlot(job, "right") || selectedPeterCharacterId || peterCharacters[0]?.id || "";
+    const peterCharacterId = peterCharacters[0]?.id ?? "";
     setBatchVariantDraft({
       jobId: job.id,
       title: job.title,
@@ -1897,7 +1914,7 @@ export function RemixVideoPanel() {
       peterCharacterId,
       subtitleTemplateId: job.subtitleTemplateId || subtitleTemplateId,
       subtitlePosition: job.subtitlePosition || subtitlePosition,
-      hardAdId: job.hardAdId || hardAdId || "",
+      hardAdId,
     });
   };
 
@@ -1906,8 +1923,8 @@ export function RemixVideoPanel() {
       return;
     }
     const draft = batchVariantDraft;
-    if (!draft.leftCharacterId || !draft.peterCharacterId) {
-      toast.error(t("Pick one left track and one Peter appearance."));
+    if (!draft.leftCharacterId || draft.peterCharacterId !== REQUIRED_REMIX_PETER_ID || !draft.hardAdId) {
+      toast.error(t("The InterviewCoder Peter and hard ad preset is required."));
       return;
     }
     const count = Math.max(1, Math.min(100, Number(draft.count || 1)));
@@ -2479,35 +2496,15 @@ export function RemixVideoPanel() {
                   <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                     {t("Tail Hard Ad")}
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => setHardAdId("")}
-                      className={cn(
-                        "rounded-lg border px-3 py-3 text-left transition",
-                        !hardAdId
-                          ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                          : "border-border hover:bg-muted",
-                      )}
-                    >
-                      <span className="block text-sm font-semibold">{t("No Ad")}</span>
-                      <span className="mt-1 block text-xs text-muted-foreground">{t("Keep the remix variant only")}</span>
-                    </button>
+                  <div className="grid gap-2">
                     {enabledHardAds.map((ad) => {
                       const adDetail = [ad.brand, ad.variant, `${(ad.durationSec || 0).toFixed(1)}s`]
                         .filter(Boolean)
                         .join(" · ");
                       return (
-                        <button
+                        <div
                           key={ad.id}
-                          type="button"
-                          onClick={() => setHardAdId(ad.id)}
-                          className={cn(
-                            "rounded-lg border px-3 py-3 text-left transition",
-                            hardAdId === ad.id
-                              ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                              : "border-border hover:bg-muted",
-                          )}
+                          className="rounded-lg border border-blue-500 bg-blue-500/10 px-3 py-3 text-left text-blue-300"
                         >
                           <span className="block truncate text-sm font-semibold" title={ad.label}>
                             {ad.label}
@@ -2515,13 +2512,13 @@ export function RemixVideoPanel() {
                           <span className="mt-1 line-clamp-2 text-xs text-muted-foreground" title={adDetail}>
                             {adDetail}
                           </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
                   {enabledHardAds.length === 0 && (
                     <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                      {t("Upload hard ads in Settings to include them in the remix source.")}
+                      {t("Upload and enable an InterviewCoder hard ad in Settings before creating Remix videos.")}
                     </div>
                   )}
                 </div>
@@ -3106,11 +3103,7 @@ export function RemixVideoPanel() {
                   </span>
                   <select
                     value={batchVariantDraft.peterCharacterId}
-                    onChange={(event) =>
-                      setBatchVariantDraft((current) =>
-                        current ? { ...current, peterCharacterId: event.target.value } : current,
-                      )
-                    }
+                    disabled
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                   >
                     {peterCharacters.map((character) => (
@@ -3127,14 +3120,9 @@ export function RemixVideoPanel() {
                   </span>
                   <select
                     value={batchVariantDraft.hardAdId}
-                    onChange={(event) =>
-                      setBatchVariantDraft((current) =>
-                        current ? { ...current, hardAdId: event.target.value } : current,
-                      )
-                    }
+                    disabled
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
                   >
-                    <option value="">{t("No Ad")}</option>
                     {enabledHardAds.map((ad) => (
                       <option key={ad.id} value={ad.id}>
                         {[ad.label, ad.brand, ad.variant].filter(Boolean).join(" - ")}
@@ -3198,7 +3186,12 @@ export function RemixVideoPanel() {
                 <button
                   type="button"
                   onClick={() => void createBatchVariantsFromDraft()}
-                  disabled={busy !== null || !batchVariantDraft.leftCharacterId || !batchVariantDraft.peterCharacterId}
+                  disabled={
+                    busy !== null ||
+                    !batchVariantDraft.leftCharacterId ||
+                    batchVariantDraft.peterCharacterId !== REQUIRED_REMIX_PETER_ID ||
+                    !batchVariantDraft.hardAdId
+                  }
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
                   <Send className="h-4 w-4" />
@@ -3226,15 +3219,15 @@ export function RemixVideoPanel() {
             onClick={() => setPreviewJobId(null)}
           >
             <section
-              className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-lg border border-border bg-card shadow-2xl"
+              className="grid h-[92dvh] max-h-[92dvh] w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border border-border bg-card shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-border px-5 py-4">
-                <div>
+                <div className="min-w-0">
                   <h2 id="remix-preview-title" className="text-base font-semibold">
                     {t("Preview remix output")}
                   </h2>
-                  <p className="mt-1 text-xs text-muted-foreground">{previewJob.title}</p>
+                  <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{previewJob.title}</p>
                 </div>
                 <button
                   type="button"
@@ -3245,12 +3238,14 @@ export function RemixVideoPanel() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="grid max-h-[calc(92vh-73px)] place-items-center overflow-auto bg-black p-4">
+              <div className="grid min-h-0 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden bg-black p-4">
                 {signedHrefIsFresh(remixDownloadHrefs[previewJob.id]) ? (
                   <video
                     src={remixDownloadHrefs[previewJob.id]}
                     controls
-                    className="aspect-[9/16] max-h-[78vh] w-full rounded-lg bg-black object-contain"
+                    playsInline
+                    preload="metadata"
+                    className="h-full min-h-0 w-full rounded-lg bg-black object-contain"
                   />
                 ) : (
                   <p className="p-6 text-sm text-white/70">{t("Preparing signed preview...")}</p>

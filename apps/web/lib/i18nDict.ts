@@ -135,6 +135,8 @@ export const ZH_DICT: Record<string, string> = {
   "Keep the remix variant only": "仅保留混剪变体",
   "Upload hard ads in Settings to include them in the remix source.":
     "在“设置”中上传硬广后即可加入混剪素材。",
+  "Upload and enable an InterviewCoder hard ad in Settings before creating Remix videos.":
+    "创建混剪视频前，请先在“设置”中上传并启用 InterviewCoder 片尾硬广。",
   "Variants per source": "每个源视频的变体数",
   "{n} total": "共 {n} 个",
   "Remix setup ready": "混剪配置就绪",
@@ -213,6 +215,10 @@ export const ZH_DICT: Record<string, string> = {
     "生成混剪视频前，请至少加载或上传一个源视频。",
   "Choose both character tracks before generating remix videos.":
     "生成混剪视频前，请先选好两条角色轨道。",
+  "InterviewCoder Peter is required for Remix videos.":
+    "混剪视频必须使用 InterviewCoder Peter。",
+  "An enabled InterviewCoder hard ad is required for Remix videos.":
+    "混剪视频必须追加已启用的 InterviewCoder 片尾硬广。",
   "Complete the ad brief before generating remix videos.":
     "生成混剪视频前，请先填写广告简报。",
   "No Remix jobs are available to select yet.": "暂时没有可选择的混剪任务。",
@@ -266,6 +272,8 @@ export const ZH_DICT: Record<string, string> = {
   "Uploaded {name}": "已上传 {name}",
   "Select at least one source video and one Peter appearance.":
     "请至少选择一个源视频和一个 Peter 形象。",
+  "Select a source video and make sure the InterviewCoder Remix preset is available.":
+    "请选择源视频，并确认 InterviewCoder 混剪预设可用。",
   "Remix setup needs attention before queueing.": "排队前需要先处理混剪配置问题。",
   "Queued 1 remix video.": "已排队 1 个混剪视频。",
   "Queued {n} remix videos.": "已排队 {n} 个混剪视频。",
@@ -291,6 +299,8 @@ export const ZH_DICT: Record<string, string> = {
   "Renamed parent for 1 job.": "已为 1 个任务重命名父级。",
   "Renamed parent for {n} jobs.": "已为 {n} 个任务重命名父级。",
   "Pick one left track and one Peter appearance.": "请选择一个左侧角色和一个 Peter 形象。",
+  "The InterviewCoder Peter and hard ad preset is required.":
+    "必须使用 InterviewCoder Peter 和片尾硬广预设。",
   "Queued 1 variant.": "已排队 1 个变体。",
   "Queued {n} variants.": "已排队 {n} 个变体。",
   "Preparing download: {filename}": "正在准备下载：{filename}",

@@ -18,12 +18,68 @@ from app.main import (  # noqa: E402
     _normalized_parent_title,
     _queue_job_payload,
     _renamed_job_title_for_parent,
+    _validated_interviewcoder_character_ids,
+    _validated_interviewcoder_hard_ad_id,
     _variant_selected_character_ids,
     create_batch_variants,
 )
 
 
 class JobCreationTests(unittest.TestCase):
+    def test_interviewcoder_remix_preset_rejects_wrong_peter_and_hard_ad(self) -> None:
+        from fastapi import HTTPException
+
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "peter_clean": {"id": "peter_clean", "slot": "right"},
+            "peter_interviewcoder": {"id": "peter_interviewcoder", "slot": "right"},
+        }
+        with self.assertRaises(HTTPException):
+            _validated_interviewcoder_character_ids(
+                ["stewie_clean", "peter_clean"],
+                available,
+            )
+        with mock.patch(
+            "app.main.get_hard_ad",
+            return_value={
+                "id": "ad_other",
+                "label": "Other CTA",
+                "brand": "Other",
+                "enabled": True,
+                "configuredEnabled": True,
+                "health": "available",
+            },
+        ), self.assertRaises(HTTPException):
+            _validated_interviewcoder_hard_ad_id("ad_other")
+
+    def test_interviewcoder_remix_preset_accepts_required_assets(self) -> None:
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "peter_interviewcoder": {"id": "peter_interviewcoder", "slot": "right"},
+        }
+        self.assertEqual(
+            _validated_interviewcoder_character_ids(
+                ["stewie_clean", "peter_interviewcoder"],
+                available,
+            ),
+            ["stewie_clean", "peter_interviewcoder"],
+        )
+        with mock.patch(
+            "app.main.get_hard_ad",
+            return_value={
+                "id": "ad_interviewcoder",
+                "label": "InterviewCoder CTA",
+                "brand": "InterviewCoder",
+                "enabled": True,
+                "configuredEnabled": True,
+                "health": "available",
+            },
+        ):
+            self.assertEqual(
+                _validated_interviewcoder_hard_ad_id("ad_interviewcoder"),
+                "ad_interviewcoder",
+            )
+
     def test_parent_rename_helpers_normalize_and_variant_titles(self) -> None:
         self.assertEqual(_normalized_parent_title("  New\nParent   Name  "), "New Parent Name")
         self.assertEqual(
@@ -423,7 +479,7 @@ class JobCreationTests(unittest.TestCase):
                 "poster_seed": "seed",
                 "source_ref": "https://www.instagram.com/reel/REEL123/",
                 "preview_url": None,
-                "selected_character_ids": json.dumps(["stewie_clean", "peter_clean"]),
+                "selected_character_ids": json.dumps(["stewie_clean", "peter_interviewcoder"]),
                 "subtitle_template_id": "signal-yellow",
                 "subtitle_position": "bottom",
                 "resolution": "1080x1920",
@@ -441,7 +497,11 @@ class JobCreationTests(unittest.TestCase):
                 "contamination_manifest_path": str(work_dir / "creator_contamination_manifest.json"),
             }
             inserted: list[dict[str, object]] = []
-            request = BatchVariantsRequest(count=1, selectedCharacterIds=[])
+            request = BatchVariantsRequest(
+                count=1,
+                selectedCharacterIds=["stewie_clean", "peter_interviewcoder"],
+                hardAdId="ad_interviewcoder",
+            )
 
             with (
                 mock.patch("app.main.get_job_row", return_value=row),
@@ -450,8 +510,19 @@ class JobCreationTests(unittest.TestCase):
                     "app.main._all_character_options",
                     return_value=[
                         {"id": "stewie_clean", "slot": "left"},
-                        {"id": "peter_clean", "slot": "right"},
+                        {"id": "peter_interviewcoder", "slot": "right"},
                     ],
+                ),
+                mock.patch(
+                    "app.main.get_hard_ad",
+                    return_value={
+                        "id": "ad_interviewcoder",
+                        "label": "InterviewCoder CTA",
+                        "brand": "InterviewCoder",
+                        "enabled": True,
+                        "configuredEnabled": True,
+                        "health": "available",
+                    },
                 ),
                 mock.patch("app.main.list_jobs", return_value=[]),
                 mock.patch("app.main.insert_job", side_effect=inserted.append),

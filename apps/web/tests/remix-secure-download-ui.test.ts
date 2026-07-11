@@ -24,4 +24,18 @@ describe("Create Remix secure downloads", () => {
     assert.match(fixEditor, /\/api\/library\/remix-links/);
     assert.doesNotMatch(fixEditor, /video\.src\s*=\s*`\/api\/jobs/);
   });
+
+  it("locks new Remix work to the InterviewCoder preset", () => {
+    assert.match(panel, /REQUIRED_REMIX_PETER_ID = "peter_interviewcoder"/);
+    assert.match(panel, /isInterviewCoderHardAd/);
+    assert.match(panel, /An enabled InterviewCoder hard ad is required for Remix videos/);
+    assert.doesNotMatch(panel, /t\("No Ad"\)/);
+  });
+
+  it("keeps the native video controls inside the preview dialog", () => {
+    assert.match(panel, /grid-rows-\[auto_minmax\(0,1fr\)\]/);
+    assert.match(panel, /grid-rows-\[minmax\(0,1fr\)\]/);
+    assert.match(panel, /playsInline/);
+    assert.doesNotMatch(panel, /max-h-\[calc\(92vh-73px\)\]/);
+  });
 });
