@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { NextRequest } from "next/server";
 
@@ -53,6 +55,15 @@ function loginRequest(password: string, headers: HeadersInit = {}) {
 }
 
 describe("authentication Route Handler security", () => {
+  it("hides the sign-out control while open access is active", async () => {
+    const source = await readFile(
+      path.resolve(import.meta.dirname, "../components/layout/sidebar.tsx"),
+      "utf8",
+    );
+    assert.match(source, /fetch\("\/api\/auth\/session"/);
+    assert.match(source, /authenticationRequired && \(/);
+  });
+
   it("blocks cross-origin login and logout even when Next proxy is bypassed", async () => {
     const headers = {
       origin: "https://attacker.example",
