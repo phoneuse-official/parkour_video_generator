@@ -330,6 +330,19 @@ for unit in parkourforge-video-worker parkourforge-projectx; do
     && ok "unit $unit VIDEO_WORKER_ROOT_DIR uses current release" \
     || bad "unit $unit VIDEO_WORKER_ROOT_DIR='$live_root'"
 done
+for preview_setting in \
+  INSTAGRAM_PREVIEW_MAX_BYTES=262144000 \
+  INSTAGRAM_PREVIEW_DAILY_FILL_BYTES=5368709120 \
+  INSTAGRAM_PREVIEW_MIN_FREE_BYTES=10737418240 \
+  INSTAGRAM_PREVIEW_DOWNLOAD_TIMEOUT_SEC=300 \
+  INSTAGRAM_PREVIEW_DOWNLOAD_CONCURRENCY=2; do
+  preview_key=${preview_setting%%=*}
+  preview_expected=${preview_setting#*=}
+  preview_actual=$(process_env_val parkourforge-video-worker "$preview_key")
+  [ "$preview_actual" = "$preview_expected" ] \
+    && ok "video worker $preview_key=$preview_expected" \
+    || bad "video worker $preview_key='$preview_actual' (expected $preview_expected)"
+done
 for unit in $web_runtime_units parkourforge-video-worker parkourforge-projectx; do
   live_path=$(process_env_val "$unit" PATH)
   case "$live_path" in

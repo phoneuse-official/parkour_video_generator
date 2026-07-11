@@ -110,7 +110,15 @@ from .hard_ads import (
     row_has_preappended_hard_ad_source,
     update_hard_ad,
 )
-from .intake import ensure_instagram_preview_file, fetch_instagram_profile_videos, parse_instagram_input, single_video_from_url
+from .intake import (
+    InstagramPreviewBusyError,
+    InstagramPreviewError,
+    ensure_instagram_preview_file,
+    fetch_instagram_profile_videos,
+    parse_instagram_input,
+    single_video_from_url,
+    validate_instagram_shortcode,
+)
 from .job_completion import handle_job_completed
 from .media_library import ensure_media_library, list_media_library_assets, media_library_asset_from_file
 from .page_capture import PageCaptureError, capture_page_screenshot, render_page_clip
@@ -2526,10 +2534,39 @@ def page_clip_file(filename: str):
 @app.get("/api/instagram-preview/{shortcode}")
 def instagram_preview(shortcode: str):
     try:
-        target = ensure_instagram_preview_file(shortcode)
+        clean_shortcode = validate_instagram_shortcode(shortcode)
+    except InstagramPreviewError as exc:
+        raise HTTPException(status_code=400, detail="Instagram preview shortcode is invalid.") from exc
+    try:
+        # Public UI previews must never park AnyIO's shared sync thread pool
+        # behind a long cache fill. Trusted worker source preparation keeps
+        # the default blocking/single-flight behavior so production jobs reuse
+        # an in-progress preview instead of being marked failed.
+        target = ensure_instagram_preview_file(clean_shortcode, wait_for_cache=False)
+    except InstagramPreviewBusyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Instagram preview is being prepared. Try again shortly.",
+            headers={"Retry-After": "3"},
+        ) from exc
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return FileResponse(target)
+        print(
+            f"[instagram-preview] {type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="Instagram preview is unavailable. Try again later.",
+        ) from exc
+    return FileResponse(
+        target,
+        media_type="video/mp4",
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _require_user() -> dict[str, Any]:
@@ -4117,4 +4154,8 @@ def fix_status(job_id: str) -> dict[str, Any]:
 
 @app.exception_handler(HTTPException)
 def http_exception_handler(_, exc: HTTPException):
-    return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.detail},
+        headers=exc.headers,
+    )

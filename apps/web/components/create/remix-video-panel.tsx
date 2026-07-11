@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { SourceVideoPreviewDialog } from "@/components/create/source-video-preview-dialog";
 import { useT, type Translator } from "@/lib/i18n";
 import { excludePausedBrandHardAds, isPausedBrandText } from "@/lib/activeHardAds";
 import { applyHardAdMediaHealth } from "@/lib/hardAdHealth";
@@ -677,18 +678,25 @@ function videoThumbnailSrc(url: string): string {
 type SourceVideoThumbnailProps = {
   video: SourceVideo;
   selected: boolean;
+  previewLabel: string;
+  onPreview: (trigger: HTMLButtonElement) => void;
 };
 
-function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
+function SourceVideoThumbnail({ video, selected, previewLabel, onPreview }: SourceVideoThumbnailProps) {
   const imageUrl = video.posterUrl || (video.previewUrl && isLikelyImageUrl(video.previewUrl) ? video.previewUrl : "");
   // Automatic discovery can return a Reel without a CDN poster. Do not turn
   // a 30-card catalog view into 30 implicit full-video downloads.
   const videoUrl = imageUrl || video.autoDiscovered ? "" : video.previewUrl ?? "";
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={(event) => onPreview(event.currentTarget)}
+      disabled={!video.previewUrl}
+      aria-label={previewLabel}
+      title={previewLabel}
       className={cn(
-        "relative h-24 w-16 shrink-0 overflow-hidden rounded-md border bg-muted/40",
+        "group/preview relative h-24 w-16 shrink-0 overflow-hidden rounded-md border bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-default",
         selected ? "border-blue-500/70" : "border-border/80",
       )}
     >
@@ -715,10 +723,17 @@ function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
           <FileVideo className="h-5 w-5" />
         </div>
       )}
+      {video.previewUrl ? (
+        <span className="absolute inset-0 grid place-items-center bg-black/0 transition group-hover/preview:bg-black/30 group-focus-visible/preview:bg-black/30">
+          <span className="grid h-8 w-8 place-items-center rounded-full border border-white/40 bg-black/65 text-white shadow-lg transition group-hover/preview:scale-105">
+            <Play className="ml-0.5 h-4 w-4 fill-current" />
+          </span>
+        </span>
+      ) : null}
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-5 text-[10px] font-semibold uppercase leading-none text-white/85">
         {video.sourceType}
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -1136,6 +1151,7 @@ export function RemixVideoPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [previewSourceVideoId, setPreviewSourceVideoId] = useState<string | null>(null);
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [remixDownloadHrefs, setRemixDownloadHrefs] = useState<Record<string, string>>({});
   const [batchVariantDraft, setBatchVariantDraft] = useState<BatchVariantDraft | null>(null);
@@ -1163,6 +1179,7 @@ export function RemixVideoPanel() {
     tone: "info",
   });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sourcePreviewTriggerRef = useRef<HTMLButtonElement>(null);
   const sourceDiscoveryRunIdRef = useRef(0);
   const sourceDiscoverySleepCancelRef = useRef<(() => void) | null>(null);
 
@@ -2058,6 +2075,17 @@ export function RemixVideoPanel() {
   };
 
   const previewJob = jobs.find((job) => job.id === previewJobId);
+  const previewSourceVideo = sourceVideos.find((video) => video.id === previewSourceVideoId) ?? null;
+
+  const openSourcePreview = (videoId: string, trigger: HTMLButtonElement) => {
+    sourcePreviewTriggerRef.current = trigger;
+    setPreviewSourceVideoId(videoId);
+  };
+
+  const closeSourcePreview = () => {
+    setPreviewSourceVideoId(null);
+    window.requestAnimationFrame(() => sourcePreviewTriggerRef.current?.focus());
+  };
 
   const toggleErrorDetails = (jobId: string) => {
     setExpandedErrorJobIds((current) => {
@@ -2219,8 +2247,9 @@ export function RemixVideoPanel() {
               <div className="mt-4 grid max-h-[340px] gap-2 overflow-auto pr-1">
                 {sourceVideos.map((video) => {
                   const selected = selectedVideoIds.has(video.id);
+                  const sourceTitle = video.caption || video.sourceLabel || t("Source video");
                   return (
-                    <label
+                    <div
                       key={video.id}
                       className={cn(
                         "group flex min-w-0 items-center gap-3 rounded-lg border bg-background p-2.5 transition",
@@ -2229,18 +2258,28 @@ export function RemixVideoPanel() {
                           : "border-border hover:border-muted-foreground/40 hover:bg-muted/40",
                       )}
                     >
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4 shrink-0"
-                        checked={selected}
-                        onChange={(event) => {
-                          const next = new Set(selectedVideoIds);
-                          if (event.target.checked) next.add(video.id);
-                          else next.delete(video.id);
-                          setSelectedVideoIds(next);
-                        }}
+                      <label
+                        className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted focus-within:ring-2 focus-within:ring-blue-500"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          aria-label={t("Select {title}", { title: sourceTitle })}
+                          checked={selected}
+                          onChange={(event) => {
+                            const next = new Set(selectedVideoIds);
+                            if (event.target.checked) next.add(video.id);
+                            else next.delete(video.id);
+                            setSelectedVideoIds(next);
+                          }}
+                        />
+                      </label>
+                      <SourceVideoThumbnail
+                        video={video}
+                        selected={selected}
+                        previewLabel={t("Preview {title}", { title: sourceTitle })}
+                        onPreview={(trigger) => openSourcePreview(video.id, trigger)}
                       />
-                      <SourceVideoThumbnail video={video} selected={selected} />
                       <div className="min-w-0 flex-1">
                         <div className="line-clamp-2 text-sm font-semibold leading-5">
                           {video.caption || video.sourceLabel}
@@ -2257,8 +2296,18 @@ export function RemixVideoPanel() {
                             {video.sourceRef}
                           </div>
                         )}
+                        {video.previewUrl ? (
+                          <button
+                            type="button"
+                            onClick={(event) => openSourcePreview(video.id, event.currentTarget)}
+                            className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            {t("Preview source")}
+                          </button>
+                        ) : null}
                       </div>
-                    </label>
+                    </div>
                   );
                 })}
                 {sourceVideos.length === 0 && (
@@ -3159,6 +3208,14 @@ export function RemixVideoPanel() {
             </section>
           </div>
         )}
+
+        {previewSourceVideo ? (
+          <SourceVideoPreviewDialog
+            key={previewSourceVideo.id}
+            video={previewSourceVideo}
+            onClose={closeSourcePreview}
+          />
+        ) : null}
 
         {previewJob && (
           <div
