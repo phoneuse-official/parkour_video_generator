@@ -359,6 +359,7 @@ export async function enqueueReadyRenderedVideos(options: {
   const platforms = options.platforms?.length ? options.platforms : DEFAULT_PLATFORMS;
   const limit = Math.max(1, Math.min(200, options.limit ?? 30));
   const queue = await readQueue();
+  const { resolveArtifactQaProjection } = await import("@/lib/artifactQaProjection");
   const now = new Date().toISOString();
   const tasks: PublishingTask[] = [];
   let skippedExisting = 0;
@@ -371,8 +372,10 @@ export async function enqueueReadyRenderedVideos(options: {
         continue;
       }
       for (const [variantId, metadata] of Object.entries(variants ?? {})) {
+        const qa = resolveArtifactQaProjection(companyId, variantId);
         if (
-          !metadata.readyToPost ||
+          qa.kind !== "authoritative" ||
+          !qa.readyToPost ||
           metadata.driveUploadStatus !== "uploaded" ||
           !metadata.driveFileId
         ) {
@@ -393,7 +396,7 @@ export async function enqueueReadyRenderedVideos(options: {
             caption,
             hashtags: extractHashtags(caption),
             status: "READY",
-            priority: metadata.publishScore ?? 0,
+            priority: qa.gateScore ?? 0,
             scheduledAt: "",
             postedUrl: "",
             error: "",

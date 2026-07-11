@@ -55,7 +55,7 @@ before(async () => {
   library = await import("../lib/libraryRenders");
   await addArtifact("production:same-a", "group:same-title", "Same title");
   await addArtifact("production:same-b", "group:same-title", "Same title");
-  for (let index = 0; index < 120; index += 1) {
+  for (let index = 0; index < 291; index += 1) {
     await addArtifact(`production:large-${index}`, "group:large", `Large ${index}`);
   }
 });
@@ -79,10 +79,10 @@ describe("Library bundle manifests", () => {
     assert.ok(firstNames.every((name) => /--[a-f0-9]{16}\.mp4$/.test(name)));
   });
 
-  it("rejects over 200 videos instead of truncating the request", async () => {
+  it("rejects over 500 videos instead of truncating the request", async () => {
     await assert.rejects(
-      bundles.createLibraryBundle(Array.from({ length: 201 }, (_, index) => `production:${index}`)),
-      /at most 200 videos; received 201/,
+      bundles.createLibraryBundle(Array.from({ length: 501 }, (_, index) => `production:${index}`)),
+      /at most 500 videos; received 501/,
     );
   });
 
@@ -121,7 +121,7 @@ describe("Library bundle manifests", () => {
 
   it("resolves and packages the complete server-side group beyond the 36-row UI page", async () => {
     const ids = await library.listLibraryGroupRenderIds("production", "group:large");
-    assert.equal(ids.length, 120);
+    assert.equal(ids.length, 291);
 
     const route = await import("../app/api/library/bundles/route");
     const response = await route.POST(new NextRequest("http://localhost/api/library/bundles", {
@@ -134,7 +134,7 @@ describe("Library bundle manifests", () => {
     }));
     const body = await response.json() as { bundle?: { count?: number }; error?: string };
     assert.equal(response.status, 200, body.error);
-    assert.equal(body.bundle?.count, 120);
+    assert.equal(body.bundle?.count, 291);
   });
 
   it("imports Remix into authority and survives worker-history removal for groups, bundles, and Range", async () => {

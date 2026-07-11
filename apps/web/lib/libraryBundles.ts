@@ -36,7 +36,10 @@ export type LibraryBundleManifest = {
 
 const BUNDLE_DIR = path.join(GENERATED_HISTORY_DIR, "library-bundles");
 const BUNDLE_TTL_MS = 60 * 60 * 1000;
-const MAX_BUNDLE_FILES = 200;
+// The largest historical client group currently contains 291 videos. Keep a
+// hard ceiling, but size it so the Library's server-resolved "download group"
+// action remains usable instead of presenting a button that always fails.
+const MAX_BUNDLE_FILES = 500;
 const TAR_NAME_MAX_BYTES = 100;
 const BUNDLE_MANIFEST_NAME = /^[a-f0-9-]{36}\.json$/i;
 

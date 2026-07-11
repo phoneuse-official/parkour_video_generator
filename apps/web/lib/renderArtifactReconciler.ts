@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
+import { parseTrailingRepairSuffix } from "@/lib/renderArtifactMaintenance";
 import {
   evaluatePublishGate,
   insertRenderArtifactIfMissing,
@@ -22,6 +23,13 @@ type ReconcileSummary = {
   superseded: number;
   errors: string[];
   artifacts: RenderArtifact[];
+};
+
+type HistoricalRenderCandidate = HistoricalRenderClassification & {
+  filePath: string;
+  variantId: string;
+  baseVariantId: string;
+  repairRound: number;
 };
 
 export type HistoricalRenderClassification = {
@@ -114,22 +122,23 @@ async function indexFile(params: {
   companyId?: string;
   groupId: string;
   batchId?: string;
+  variantId: string;
+  repairRound: number;
+  parentArtifactId?: string;
 }): Promise<{ artifact: RenderArtifact; inserted: boolean }> {
   const info = await stat(params.filePath);
-  const file = path.basename(params.filePath);
-  const variantId = variantFromFile(file, params.companyId);
   const report = await readGate(params.filePath);
   const gate = evaluatePublishGate(report);
-  const repairRound = Number(/-repair(\d+)/i.exec(variantId)?.[1] ?? 0);
   return insertRenderArtifactIfMissing({
     id: stableId(params.pipeline, params.filePath),
-    variantId,
+    variantId: params.variantId,
     companyId: params.companyId,
     pipeline: params.pipeline,
-    role: repairRound > 0 ? "repair" : "render",
+    role: params.repairRound > 0 ? "repair" : "render",
+    parentArtifactId: params.parentArtifactId,
     batchId: params.batchId,
     groupId: params.groupId,
-    title: variantId.replace(/-/g, " "),
+    title: params.variantId.replace(/-/g, " "),
     filePath: params.filePath,
     sizeBytes: info.size,
     qaStatus: gate.status,
@@ -138,13 +147,24 @@ async function indexFile(params: {
     gateIssues: report?.issues ?? [],
     gateReportPath: report ? params.filePath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
     readyToPost: gate.readyToPost,
-    repairRound,
+    repairRound: params.repairRound,
     metadata: {
       fileModifiedAt: info.mtime.toISOString(),
       reconciliation: true,
       publishGateReasons: gate.reasons,
     },
   });
+}
+
+function lineageScope(
+  candidate: Pick<HistoricalRenderCandidate, "pipeline" | "companyId" | "groupId" | "baseVariantId">,
+): string {
+  return JSON.stringify([
+    candidate.pipeline,
+    candidate.companyId?.trim().toLowerCase() ?? null,
+    candidate.groupId.trim().toLowerCase(),
+    candidate.baseVariantId.trim().toLowerCase(),
+  ]);
 }
 
 export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
@@ -160,32 +180,70 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
   addRoot(process.env.CLUELY_RENDER_DIR, "cluely");
   addRoot(GENERATED_RENDERS_DIR);
 
-  const artifacts: RenderArtifact[] = [];
+  const candidates: HistoricalRenderCandidate[] = [];
   const errors: string[] = [];
   const seenPaths = new Set<string>();
-  let scanned = 0;
-  let indexed = 0;
-  let unchanged = 0;
   for (const [root, hints] of roots) {
     const exclusiveCompanyHint = hints.size === 1 ? [...hints][0] : undefined;
     for (const rawFilePath of await listFinalMp4s(root)) {
       const filePath = path.resolve(rawFilePath);
       if (seenPaths.has(filePath) || !isHistoricalRenderCandidate(filePath)) continue;
       seenPaths.add(filePath);
-      scanned += 1;
       const classification = classifyHistoricalRender(filePath, exclusiveCompanyHint);
-      try {
-        const result = await indexFile({ ...classification, filePath });
-        artifacts.push(result.artifact);
-        if (result.inserted) indexed += 1;
-        else unchanged += 1;
-      } catch (error) {
-        errors.push(`${filePath}: ${error instanceof Error ? error.message : String(error)}`);
+      const variantId = variantFromFile(path.basename(filePath), classification.companyId);
+      const repair = parseTrailingRepairSuffix(variantId);
+      candidates.push({
+        ...classification,
+        filePath,
+        variantId,
+        baseVariantId: repair?.baseVariantId ?? variantId,
+        repairRound: repair?.repairRound ?? 0,
+      });
+    }
+  }
+
+  candidates.sort((left, right) =>
+    lineageScope(left).localeCompare(lineageScope(right)) ||
+    left.repairRound - right.repairRound ||
+    left.filePath.localeCompare(right.filePath));
+
+  const artifacts: RenderArtifact[] = [];
+  const canonicalByScopeAndRound = new Map<string, Map<number, Set<string>>>();
+  let indexed = 0;
+  let unchanged = 0;
+  for (const candidate of candidates) {
+    const scope = lineageScope(candidate);
+    const byRound = canonicalByScopeAndRound.get(scope) ?? new Map<number, Set<string>>();
+    let parentArtifactId: string | undefined;
+    if (candidate.repairRound > 0) {
+      const nearestLowerRound = [...byRound.keys()]
+        .filter((round) => round < candidate.repairRound)
+        .sort((left, right) => right - left)[0];
+      const parents = nearestLowerRound === undefined ? undefined : byRound.get(nearestLowerRound);
+      if (!parents || parents.size !== 1) {
+        const reason = !parents
+          ? "no lower-round parent was indexed"
+          : `nearest lower round has ${parents.size} canonical candidates`;
+        errors.push(`${candidate.filePath}: repair lineage is ambiguous (${reason}).`);
+        continue;
       }
+      parentArtifactId = [...parents][0];
+    }
+    try {
+      const result = await indexFile({ ...candidate, parentArtifactId });
+      artifacts.push(result.artifact);
+      const canonicalIds = byRound.get(candidate.repairRound) ?? new Set<string>();
+      canonicalIds.add(result.artifact.id);
+      byRound.set(candidate.repairRound, canonicalIds);
+      canonicalByScopeAndRound.set(scope, byRound);
+      if (result.inserted) indexed += 1;
+      else unchanged += 1;
+    } catch (error) {
+      errors.push(`${candidate.filePath}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return {
-    scanned,
+    scanned: candidates.length,
     indexed,
     unchanged,
     pass: artifacts.filter((item) => item.qaStatus === "pass").length,
