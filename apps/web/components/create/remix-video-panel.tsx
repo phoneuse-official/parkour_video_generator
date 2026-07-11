@@ -699,7 +699,6 @@ function SourceVideoThumbnail({ video, selected }: SourceVideoThumbnailProps) {
           aria-hidden="true"
           fill
           sizes="4rem"
-          unoptimized
           className="object-cover"
         />
       ) : videoUrl ? (
