@@ -43,6 +43,8 @@ from .config import (
     PROVEN_PLANNER_TEMPERATURE,
     PROVEN_REVIEWER_TEMPERATURE,
     PROVEN_TIMELINE_CHUNK_SEC,
+    PROJECTX_ROOT,
+    ROOT_DIR,
     RUNTIME_DIR,
     RUN_APPLY_FULL_VIDEO_PLAN,
     RUN_APPLY_FULL_VIDEO_QA_REPAIRS,
@@ -995,6 +997,18 @@ def child_process_env() -> dict[str, str]:
     for key, value in env_values.items():
         if key and value:
             env[key] = value
+    # The root env file supplies provider credentials, but it can outlive an
+    # immutable release and therefore must not redirect subprocess imports or
+    # state to a stale deployment tree. Keep children bound to the paths this
+    # worker process already resolved from its service environment.
+    env.update(
+        {
+            "CODEX_VIDEO_ROOT_DIR": str(ROOT_DIR),
+            "VIDEO_WORKER_ROOT_DIR": str(ROOT_DIR),
+            "VIDEO_WORKER_RUNTIME_DIR": str(RUNTIME_DIR),
+            "PROJECTX_ROOT_DIR": str(PROJECTX_ROOT),
+        }
+    )
     return env
 
 
