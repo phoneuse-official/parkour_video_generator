@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { scriptSimilarity, validateGeneratedScript } from "../lib/scriptGeneration";
+import {
+  isSourceFreeInventoryTerritory,
+  productPlacementLineWindow,
+  scriptGenerationAttemptSize,
+  scriptSimilarity,
+  sourceFreeInventoryBrandGuidance,
+  sourceFreeHookStyle,
+  validateInventoryScriptShape,
+  validateGeneratedScript,
+} from "../lib/scriptGeneration";
 import { readJsonScripts } from "../scripts/cli-render-batch";
 
 function shingles(text: string): string[] {
@@ -27,7 +36,59 @@ const GOOD_SCRIPT = [
   "Peter: Comment CLOSER and I'll send the silence playbook.",
 ].join("\n");
 
+const INVENTORY_SHAPE_SCRIPT = [
+  "Peter: Your best answer disappears when a difficult live question creates pressure.",
+  "Stewie: My brain simply leaves before I embarrass it in public.",
+  "Peter: Preparation gives notes, but notes cannot reorganize around the question.",
+  "Stewie: So I have a document and no idea which paragraph helps.",
+  "Peter: The problem begins when everyone waits and your practiced opening fails.",
+  "Stewie: That silence feels like a spotlight controlled by someone cruel.",
+  "Peter: A safer workflow keeps useful context nearby during the actual moment.",
+  "Stewie: I still answer, but I stop searching scattered notes while people stare.",
+  "Peter: Cluely keeps live context visible so each response stays focused.",
+  "Stewie: Good, because improvising from panic creates problems and solves nothing.",
+  "Peter: You remain responsible while the workflow helps you stay composed.",
+  "Stewie: Comment CLUELY and send me the checklist before my next call.",
+].join("\n");
+
 describe("script generation screening", () => {
+  it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
+    assert.equal(scriptGenerationAttemptSize(52, 0), 5);
+    assert.equal(scriptGenerationAttemptSize(52, 50), 2);
+    assert.equal(scriptGenerationAttemptSize(1, 0), 1);
+    assert.deepEqual(productPlacementLineWindow(12, { min: 45, max: 80 }), {
+      minLine: 7,
+      maxLine: 10,
+    });
+    assert.deepEqual(productPlacementLineWindow(16, { min: 45, max: 80 }), {
+      minLine: 9,
+      maxLine: 13,
+    });
+    assert.deepEqual(productPlacementLineWindow(12, { min: 65, max: 80 }), {
+      minLine: 9,
+      maxLine: 10,
+    });
+    assert.match(sourceFreeHookStyle("a specific number/statistic that creates a gap"), /no statistics/i);
+    assert.match(sourceFreeHookStyle("my last three offers came from an overlay"), /no statistics/i);
+    assert.match(sourceFreeHookStyle("you think proctoring catches it on screen share"), /named-policy claims/i);
+    assert.equal(sourceFreeHookStyle("a concrete panic scene"), "a concrete panic scene");
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "english_twitter_late global research context"), true);
+    assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
+    assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
+  });
+
+  it("keeps source-free inventory guidance and CTA shape deterministic", () => {
+    const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
+    assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
+    assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, ["CLUELY", "cluelypeter20"]), []);
+    assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CLUELY", "Try it"), ["CLUELY"])
+      .some((issue) => /approved CTA token/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, ["CLUELY"])
+      .some((issue) => /exactly 12 lines/i.test(issue)));
+  });
+
   it("accepts a well-formed brand-safe script", () => {
     const issues = validateGeneratedScript(GOOD_SCRIPT, {
       brandPattern: /\bcluely\b/i,
