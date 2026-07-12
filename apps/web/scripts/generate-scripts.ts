@@ -56,8 +56,19 @@ async function main(): Promise<number> {
   console.log(`\naccepted: ${accepted.length} -> ${outPath}`);
   if (rejected.length) {
     console.log(`rejected: ${rejected.length}`);
+    const reasonCounts = new Map<string, number>();
+    for (const item of rejected) {
+      for (const reason of item.reasons) {
+        reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+      }
+    }
+    console.log("rejection reason totals:");
+    for (const [reason, total] of [...reasonCounts].sort((a, b) => b[1] - a[1])) {
+      console.log(`  ${total}x ${reason}`);
+    }
+    console.log("first rejection examples:");
     for (const item of rejected.slice(0, 8)) {
-      console.log(`  - [${item.angle}] ${item.reasons[0]}`);
+      console.log(`  - [${item.angle}] ${item.reasons.join("; ")}`);
     }
   }
   for (const script of accepted.slice(0, 3)) {
