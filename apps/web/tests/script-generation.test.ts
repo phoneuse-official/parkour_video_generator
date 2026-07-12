@@ -6,6 +6,7 @@ import {
   isSourceFreeInventoryTerritory,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
+  scriptGenerationAngleRotation,
   scriptGenerationAttemptSize,
   scriptSimilarity,
   sourceFreeInventoryBrandGuidance,
@@ -61,6 +62,14 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationAttemptSize(52, 0), 5);
     assert.equal(scriptGenerationAttemptSize(52, 50), 2);
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
+    assert.deepEqual(
+      Array.from({ length: 7 }, (_, index) => scriptGenerationAngleRotation(127, index + 1, 7)),
+      [0, 1, 2, 3, 4, 5, 6],
+    );
+    assert.deepEqual(
+      Array.from({ length: 6 }, (_, index) => scriptGenerationAngleRotation(61, index + 1, 14)),
+      [4, 5, 6, 7, 8, 9],
+    );
     assert.deepEqual(productPlacementLineWindow(12, { min: 45, max: 80 }), {
       minLine: 7,
       maxLine: 10,
@@ -92,6 +101,12 @@ describe("script generation screening", () => {
       .some((issue) => /approved action-plus-token CTA/i.test(issue)));
     assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
       .some((issue) => /exactly 12 lines/i.test(issue)));
+    const tooLong = INVENTORY_SHAPE_SCRIPT.replace(
+      "Your best answer disappears",
+      `${"extra ".repeat(70)}Your best answer disappears`,
+    );
+    assert.ok(validateInventoryScriptShape(tooLong, CLUELY_CTAS)
+      .some((issue) => /120-185 spoken words/i.test(issue)));
 
     const missingCta = INVENTORY_SHAPE_SCRIPT.replace(
       "Stewie: Comment CALL and send me the checklist before my next call.",
