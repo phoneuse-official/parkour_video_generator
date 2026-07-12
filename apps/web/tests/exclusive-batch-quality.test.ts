@@ -89,6 +89,24 @@ describe("exclusive script quality gate", () => {
     assert.ok(report.errors.some((error) => /Product appears before an inferred tension line/i.test(error)));
   });
 
+  it("blocks a product bridge outside the playbook window even when SOP labels it reviewable", () => {
+    const invalid = VALID_DAPITAL_SCRIPT
+      .replace(
+        "That sounds less exciting than copying a screenshot from a creator who deletes every losing post.",
+        "Dapital sounds less chaotic than copying a screenshot from a creator who deletes every losing post.",
+      )
+      .replace(
+        "Dapital organizes a global trading feed so you can inspect ideas and context in one place.",
+        "It organizes a global trading feed so you can inspect ideas and context in one place.",
+      );
+    const report = validateExclusiveBatchScript("dapital", invalid);
+
+    assert.equal(report.productPlacementPct, 40);
+    assert.equal(report.ok, false);
+    assert.ok(report.errors.some((error) => /Product placement is 40%, outside 45-80%/i.test(error)));
+    assert.deepEqual(report.warnings, []);
+  });
+
   it("blocks unsourced exact claims and broken speaker alternation", () => {
     const invalid = VALID_DAPITAL_SCRIPT
       .replace(

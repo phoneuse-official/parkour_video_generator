@@ -111,8 +111,11 @@ export function validateExclusiveBatchScript(
   const sop = buildSopComplianceReport({ plannedSegments: planned, company, scriptMode: "soft_ad_short" });
   for (const issue of sop.issues.filter((item) => item.area === "script")) {
     const message = `${issue.lineNumber ? `Line ${issue.lineNumber}: ` : ""}${issue.message}`;
-    if (issue.severity === "error") errors.push(message);
-    else warnings.push(message);
+    // The general SOP report uses warnings for editor-review workflows, but an
+    // unattended Exclusive batch has no human review stop between selection
+    // and rendering. Treat every script SOP issue as a hard inventory failure
+    // so early product bridges and unrecognized CTAs cannot ship silently.
+    errors.push(message);
   }
   if (!new RegExp(`\\b(?:${[company.name, ...company.mentionAliases]
     .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
