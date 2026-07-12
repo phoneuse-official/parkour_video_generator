@@ -164,6 +164,28 @@ describe("script generation screening", () => {
       }),
       /single-line Peter\/Stewie utterances/,
     );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{
+          angle: "A01 — pressure",
+          lines: lines.map((line, index) => index === 1
+            ? "Stewie: This line has nine spoken words after the label."
+            : line),
+        }],
+      }),
+      /10-14 spoken words/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{
+          angle: "A01 — pressure",
+          lines: lines.map((line, index) => index === 1
+            ? "Stewie: This deliberately oversized line contains far too many spoken words for a concise short video dialogue turn today."
+            : line),
+        }],
+      }),
+      /10-14 spoken words/,
+    );
   });
 
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
@@ -196,11 +218,15 @@ describe("script generation screening", () => {
       const withTemplate = INVENTORY_SHAPE_SCRIPT.split("\n").slice(0, -1).concat(template).join("\n");
       assert.ok(!validateInventoryScriptShape(withTemplate, CLUELY_CTAS)
         .some((issue) => /approved action-plus-token CTA/i.test(issue)), template);
+      const words = template.replace(/^Stewie:\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
+      assert.ok(words >= 10 && words <= 14, `${words}: ${template}`);
     }
     for (const template of inventoryCtaTemplates("dapital", "ALPHA")) {
       const withTemplate = INVENTORY_SHAPE_SCRIPT.split("\n").slice(0, -1).concat(template).join("\n");
       assert.ok(!validateInventoryScriptShape(withTemplate, DAPITAL_CTAS)
         .some((issue) => /approved action-plus-token CTA/i.test(issue)), template);
+      const words = template.replace(/^Stewie:\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
+      assert.ok(words >= 10 && words <= 14, `${words}: ${template}`);
     }
     for (const fixture of [
       { companyId: "dapital", brand: "Dapital", allowedCtas: DAPITAL_CTAS },
@@ -211,6 +237,8 @@ describe("script generation screening", () => {
         ? INVENTORY_SHAPE_SCRIPT
         : INVENTORY_SHAPE_SCRIPT.replace(/Cluely/g, fixture.brand).replace(/Comment CALL/g, "Comment ALPHA");
       for (const bridge of inventoryBrandBridgeTemplates(fixture.companyId)) {
+        const bridgeWords = bridge.match(/[A-Za-z0-9']+/g)?.length ?? 0;
+        assert.ok(bridgeWords >= 10 && bridgeWords <= 14, `${bridgeWords}: ${bridge}`);
         for (const cta of inventoryCtaTemplates(fixture.companyId, fixture.allowedCtas[0] ?? "")) {
           const lines = base.split("\n");
           const bridgeIndex = lines.findIndex((line) => brandPattern.test(line));
