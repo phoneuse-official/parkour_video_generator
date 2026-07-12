@@ -49,6 +49,8 @@ const INVENTORY_SCRIPT_MIN_WORDS = 120;
 const INVENTORY_SCRIPT_MAX_WORDS = 185;
 const INVENTORY_LINE_MIN_WORDS = 10;
 const INVENTORY_LINE_MAX_WORDS = 14;
+const INVENTORY_COMPLETE_SENTENCE_END = /[.!?]["'’”)]?$/u;
+const INVENTORY_INCOMPLETE_TRAILING_WORD = /\b(?:a|an|the|and|or|but|because|if|when|while|that|which|whose|whether)\s*[.!?]?["'’”)]?$/i;
 const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
 const INVENTORY_ELLIPSIS = /(?:\.{3,}|…)/u;
 const INVENTORY_SOFT_HOOK = /^(?:Peter:\s*)?(?:ever\s+notice|have\s+you\s+ever|did\s+you\s+ever|you\s+ever|sometimes|i\s+wish|did\s+you\s+know)\b/i;
@@ -121,9 +123,24 @@ const DAPITAL_SOURCE_FREE_HOOK_STYLES = [
   "a noisy timeline scene where repeated opinions crowd out the original source, ending with source comparison and personal responsibility",
   "a translation scene where a claim loses context between languages, focused only on context loss and checking sources",
   "a funny research-overload scene where too many confident posts make source comparison difficult",
-  "a contrarian research-habit claim: repetition feels persuasive but never replaces checking the source",
+  "a contrarian research-habit claim: repetition feels persuasive but does not replace checking the source",
   "a status contrast between comparing source context and trusting the loudest post, ending with personal responsibility",
   "a visual stress meme about noisy market conversations that ends with a safer research decision",
+] as const;
+
+const DAPITAL_SOURCE_FREE_ANGLES = [
+  "group_chat_echo: a fictional group chat repeats a paraphrase until the original source link is hard to find",
+  "missing_source_link: a confident saved claim has no source link, so the speaker pauses and traces the context",
+  "translation_context_gap: a translated claim loses tone and surrounding context, prompting a careful source comparison",
+  "cropped_screenshot_context: a cropped screenshot removes the surrounding explanation and creates personal uncertainty",
+  "bookmark_overload: saved research piles up without clear source notes, making careful comparison difficult",
+  "notes_attribution: personal research notes lose attribution, so opinion and source context become easy to confuse",
+  "headline_context_gap: a dramatic headline feels persuasive until the speaker checks the surrounding explanation",
+  "conflicting_summaries: separate personal summaries disagree, leading the speaker back to the original source context",
+  "research_tab_overload: open research tabs blur together until the speaker organizes sources before deciding",
+  "paraphrase_chain: a claim changes through repeated paraphrasing, and the speaker retraces the original wording",
+  "decision_journal: a personal decision journal exposes where confidence replaced source comparison",
+  "saved_post_recheck: an old saved post feels convincing until the speaker rechecks its original context",
 ] as const;
 
 const CLUELY_SOURCE_FREE_HOOK_STYLES = [
@@ -159,15 +176,16 @@ export function sourceFreeInventoryAngles(
   companyId: string,
   configured: readonly string[],
 ): readonly string[] {
+  if (companyId === "dapital") return DAPITAL_SOURCE_FREE_ANGLES;
   return companyId === "cluely" ? CLUELY_SOURCE_FREE_ANGLES : configured;
 }
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "APPROVED DAPITAL TRUTH: Dapital organizes global market conversations and research context so a person can compare surrounding context. This is the only product capability in the dialogue. The fictional problem is personal research noise or missing context; the resolution is checking the original source, comparing context, and owning the decision. Write Dapital exactly once in the brand bridge. After that line, every non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's research process and responsibility.";
+    return "APPROVED DAPITAL TRUTH: Dapital organizes global market conversations and research context so a person can compare surrounding context. This is the only product capability in the dialogue. The fictional problem is personal research noise or missing context; the resolution is checking the original source, comparing context, and owning the decision. Write Dapital exactly once in the brand bridge. After that line, each non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's research process and responsibility.";
   }
   if (companyId === "cluely") {
-    return "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes and owns the response. This is the only product capability in the dialogue. The fictional problem is personal pressure or scattered notes; the resolution is staying composed, organizing context, answering personally, and owning every word. Write Cluely exactly once in the brand bridge. After that line, every non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's response process and responsibility.";
+    return "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes and owns the response. This is the only product capability in the dialogue. The fictional problem is personal pressure or scattered notes; the resolution is staying composed, organizing context, answering personally, and owning each word. Write Cluely exactly once in the brand bridge. After that line, each non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's response process and responsibility.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
 }
@@ -175,7 +193,7 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
 export function sourceFreeInventoryNaturalnessGuidance(companyId: string): string {
   if (companyId === "dapital") {
     return [
-      "NATURAL DIALOGUE: every turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and one coherent scene.",
+      "NATURAL DIALOGUE: each turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Before the brand bridge, Peter and Stewie discuss only their own uncertainty, repeated opinions, missing source context, and research habits. Keep the situation fictional and personal.",
       "After the brand bridge, they discuss only checking the original source, comparing surrounding context, slowing the research decision, and owning the final choice.",
       "Use plain English sentences with no quotation marks, ellipses, stage directions, bracketed asides, digits, number words, counts, timestamps, external names, or external events.",
@@ -184,7 +202,7 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
   }
   if (companyId === "cluely") {
     return [
-      "NATURAL DIALOGUE: every turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and one coherent scene.",
+      "NATURAL DIALOGUE: each turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Before the brand bridge, Peter and Stewie discuss only their own pressure, scattered notes, composure, and response process. Keep the situation fictional and personal.",
       "After the brand bridge, they discuss only organizing context, staying composed, answering personally, and owning every word.",
       "Use plain English sentences with no quotation marks, ellipses, stage directions, bracketed asides, digits, performance counts, timestamps, external names, or external events.",
@@ -193,17 +211,56 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
   return "Every turn must directly answer the previous turn in natural spoken dialogue. Use no audience placeholders, creative instructions, stage directions, or unsupported factual claims.";
 }
 
+export function sourceFreeInventoryFinalCheck(companyId: string): string {
+  if (companyId === "dapital") {
+    return [
+      "FINAL DAPITAL COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
+      "Use specific personal wording such as I, you, some posts, repeated opinions, source context, research notes, and final choice.",
+      "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, real, actual, hype, tip, tips, gambler, gambling, card, cards, move, moves, jump in, jumping in, missing out, fear of missing out, or FOMO.",
+      "After the Dapital line, the first spoken word after each speaker label is I or You; do not use it, its, this app, that app, the app, the platform, the feed, the tool, the product, or the service.",
+      "Do not use quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction or preposition.",
+    ].join(" ");
+  }
+  if (companyId === "cluely") {
+    return [
+      "FINAL CLUELY COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
+      "After the Cluely line, the first spoken word after each speaker label is I or You; do not use it, its, this app, that app, the app, the platform, the overlay, the tool, the product, or the service.",
+      "Do not use quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction or preposition.",
+    ].join(" ");
+  }
+  return "Finish every dialogue line with terminal punctuation and a complete grammatical thought.";
+}
+
+export function sourceFreeInventoryRetryGuidance(reasons: readonly string[]): string {
+  const corrections: string[] = [];
+  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability/i.test(reason))) {
+    corrections.push("Keep statements personal and bounded: use I, you, some posts, source context, research notes, and final choice only.");
+  }
+  if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
+    corrections.push("After the brand bridge, make the first spoken word after each speaker label I or You and discuss personal responsibility only.");
+  }
+  if (reasons.some((reason) => /empty quoted phrase|quotation/i.test(reason))) {
+    corrections.push("Return plain dialogue without quotation marks.");
+  }
+  if (reasons.some((reason) => /incomplete trailing thoughts|complete grammatical thought|schema/i.test(reason))) {
+    corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
+  }
+  return corrections.length > 0
+    ? `RETRY CORRECTION: ${[...new Set(corrections)].join(" ")}`
+    : "";
+}
+
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
   if (companyId !== "dapital") return territory;
   const territoryId = /^\s*([a-z0-9_]+)\s*:/i.exec(territory)?.[1]?.toLowerCase();
   const safeTerritory = territoryId ? ({
     language_arbitrage: {
       id: "cross_language_context",
-      brief: "a cross-language claim loses context during translation; compare the original source conversation and keep every beat about context loss and responsible research",
+      brief: "a cross-language claim loses context during translation; compare the original source conversation and keep the dialogue focused on context loss and responsible research",
     },
     buy_hold_sell_meme_timing: {
       id: "research_habit_meme",
-      brief: "a fictional meme contrasts noisy repetition with checking the original source; keep every beat about research habits and personal responsibility",
+      brief: "a fictional meme contrasts noisy repetition with checking the original source; keep the dialogue focused on research habits and personal responsibility",
     },
     trading_stress_meme: {
       id: "research_overload_meme",
@@ -267,6 +324,13 @@ export function validateInventoryScriptShape(
   }
   if (INVENTORY_ELLIPSIS.test(script)) {
     issues.push("inventory script must not use ellipses or incomplete trailing thoughts");
+  }
+  const incompleteLine = lines.find((line) => {
+    const body = line.replace(/^(?:Peter|Stewie):\s*/i, "").trim();
+    return !INVENTORY_COMPLETE_SENTENCE_END.test(body) || INVENTORY_INCOMPLETE_TRAILING_WORD.test(body);
+  });
+  if (incompleteLine) {
+    issues.push("inventory dialogue lines must end with terminal punctuation and a complete grammatical thought");
   }
   if (INVENTORY_SOFT_HOOK.test(lines[0] ?? "")) {
     issues.push("inventory hook must start with a direct declarative punch instead of a soft warm-up");
@@ -391,17 +455,18 @@ export function normalizeInventoryBrandBridge(
   return lines.join("\n");
 }
 
-const SOURCE_FREE_NUMBER_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|billion)";
+const SOURCE_FREE_NUMBER_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|dozen|hundred|thousand|million|billion)";
 const SOURCE_FREE_COUNTED_UNIT = "(?:accounts?|users?|traders?|posts?|trades?|positions?|fills?|wins?|losses?|returns?|offers?|sales?|customers?|followers?|minutes?|seconds?|hours?|days?|weeks?|months?|percent(?:age)?s?|dollars?|phases?)";
 const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
   `\\b${SOURCE_FREE_NUMBER_WORD}(?:\\s+[a-z-]+){0,2}\\s+${SOURCE_FREE_COUNTED_UNIT}\\b`,
   "i",
 );
+const DAPITAL_SOURCE_FREE_NUMBER_WORD = new RegExp(`\\b${SOURCE_FREE_NUMBER_WORD}\\b`, "i");
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
-const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|everywhere|nowhere|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual)\b/i;
+const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|none|nothing|everything|everywhere|nowhere|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|moves?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
 const DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM = /\b(?:feeds?|timelines?|algorithms?|platforms?)\b(?:['’]s|['’])?(?:\s+[a-z'-]+){0,5}\s+(?:got|gets?|grew|grows?|became|becomes?|turned|turns?|caused|causes?|made|makes?|drove|drives?|pushed|steered|decided|chose|hid|hides?|shredded|faded)\b/i;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:yesterday|last\s+(?:night|week|month)|earlier\s+today)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
@@ -463,6 +528,9 @@ export function validateSourceFreeInventoryClaims(
   }
   if (/\d/.test(body) || SOURCE_FREE_NUMERICAL_CLAIM.test(body)) {
     issues.push("source-free inventory contains a numerical claim or count");
+  }
+  if (companyId === "dapital" && DAPITAL_SOURCE_FREE_NUMBER_WORD.test(body)) {
+    issues.push("source-free Dapital inventory contains a number word");
   }
   if (SOURCE_FREE_THIRD_PARTY.test(body)) {
     issues.push("source-free inventory mentions an unapproved third-party brand or named company");
@@ -674,10 +742,10 @@ export function companyScriptsSchema(expectedCount: number): Record<string, unkn
               type: "array",
               minItems: INVENTORY_SCRIPT_LINE_COUNT,
               maxItems: INVENTORY_SCRIPT_LINE_COUNT,
-              description: `Exactly twelve dialogue turns; every item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
+              description: `Exactly twelve dialogue turns; each item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
               items: {
                 type: "string",
-                pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\r\\n\\u2028\\u2029]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\r\\n\\u2028\\u2029]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\r\\n\\u2028\\u2029]*$`,
+                pattern: `^(Peter|Stewie): [^A-Za-z0-9'’\\r\\n\\u2028\\u2029]*[A-Za-z0-9'’]+(?:[^A-Za-z0-9'’\\r\\n\\u2028\\u2029]+[A-Za-z0-9'’]+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'’\\r\\n\\u2028\\u2029]*[.!?]["'’”)]?$`,
               },
             },
           },
@@ -691,7 +759,11 @@ export function normalizeInventoryScriptLine(line: string): string {
   if (/[\r\n\u2028\u2029]/u.test(line)) {
     throw new Error("inventory script line must not contain a line separator");
   }
-  return line.normalize("NFKC").replace(/[^\S\r\n]+/g, " ").trim();
+  return line
+    .normalize("NFKC")
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\S\r\n]+/g, " ")
+    .trim();
 }
 
 export function inventoryScriptFromLines(lines: string[]): string {
@@ -913,9 +985,20 @@ export async function generateCompanyScripts(params: {
     const avoidHooks = [...ledger.slice(-80).map((entry) => entry.hook), ...accepted.map((s) => s.script.split("\n")[0])]
       .slice(-90)
       .join("\n");
+    const retryGuidance = strictSourceFreeCompany
+      ? sourceFreeInventoryRetryGuidance(rejected.slice(-6).flatMap((item) => item.reasons))
+      : "";
+    const acceptedHookGuidance = strictSourceFreeCompany && accepted.length > 0
+      ? `APPROVED-HOOK VARIETY: use a different opening image, noun, and sentence shape from these already accepted hooks:\n${accepted
+          .slice(-12)
+          .map((item) => item.script.split("\n")[0] ?? "")
+          .join("\n")}`
+      : "";
     const prompt = [
       `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
-      formatActiveScriptModeForPrompt(company, "soft_ad_short"),
+      strictSourceFreeCompany
+        ? "[SOURCE-FREE SOFT AD STRUCTURE] personal scene -> missing context -> personal consequence -> approved brand bridge -> source comparison or organized context -> owned decision -> CTA. Context is a personal observation, not proof about markets, people, products, policies, or outcomes."
+        : formatActiveScriptModeForPrompt(company, "soft_ad_short"),
       sopPlaybook
         ? (strictSourceFreeCompany ? [
             "SOURCE-FREE AUTHORITY: use only the approved product truth and positive dialogue scope below.",
@@ -932,13 +1015,16 @@ export async function generateCompanyScripts(params: {
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: every line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it; never compensate with one long line. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Never use three dots or an ellipsis; every utterance must be a complete spoken thought. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Required labels describe semantic structure only: NEVER print or speak labels such as "hook:", "tension:", "proof:", "solution:", or "CTA:" after a speaker name. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
-      `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
+      strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
+      retryGuidance,
+      acceptedHookGuidance,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: each line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it and keep each turn inside that range. Return those turns in the JSON "lines" array with a single utterance per item and no embedded newline. Use no three-dot pause or ellipsis; each utterance must be a complete spoken thought. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Required labels describe semantic structure only: do not print or speak labels such as "hook:", "tension:", "proof:", "solution:", or "CTA:" after a speaker name. Dialogue must sound like two funny characters riffing, not an ad read — natural banter, punchlines, interruptions.`,
+      `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, with no additional product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
         : "",
       allowedCtas.length
-        ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final line: ${allowedCtas.join(", ")}. The speaker offers the resource to the audience using the meaning "Comment TOKEN and I'll send you..."; never ask the audience to send or give the resource to the speaker. Do not invent alternatives.`
+        ? `HARD CTA vocabulary: use a single approved keyword/code in the final line: ${allowedCtas.join(", ")}. The speaker offers the resource to the audience using the meaning "Comment TOKEN and I'll send you..."; the audience does not send or give the resource to the speaker. Do not invent alternatives.`
         : "",
       strictSourceFreeCompany
         ? `Hook style for this batch: ${family}. Make line 1 a direct declarative caption or direct second-person callout with a concrete image or scene.`
@@ -947,7 +1033,7 @@ export async function generateCompanyScripts(params: {
         ? "HARD hook rule: line 1 states the tension immediately as a complete sentence. Its opening words are direct content, not a question, greeting, or conversational warm-up."
         : `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
       angleWindow.length
-        ? `ANGLE ASSIGNMENTS — write EXACTLY ONE script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => `${a.id}: ${a.brief}`).join("\n")}`
+        ? `ANGLE ASSIGNMENTS — write a single script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => `${a.id}: ${a.brief}`).join("\n")}`
         : "",
       !strictSourceFreeCompany && company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
@@ -967,7 +1053,9 @@ export async function generateCompanyScripts(params: {
         maxOutputTokens: 4000,
         // Ramp temperature on later retry rounds — the low-temp mode keeps
         // regenerating the same hooks it was just told to avoid.
-        temperature: params.temperature ?? scriptGenerationTemperature(attempts, params.count, batchSize),
+        temperature: params.temperature ?? (
+          strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
+        ),
       });
       result = validateInventoryScriptResponse(rawResult, expectedCandidateCount);
     } catch (error) {

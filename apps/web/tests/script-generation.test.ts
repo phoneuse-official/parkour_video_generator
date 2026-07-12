@@ -20,8 +20,10 @@ import {
   scriptSimilarity,
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
+  sourceFreeInventoryFinalCheck,
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryNaturalnessGuidance,
+  sourceFreeInventoryRetryGuidance,
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
@@ -81,6 +83,10 @@ describe("script generation screening", () => {
       normalizeInventoryScriptLine("Peter:  Your heart runs  𝘧𝘢𝘴𝘵𝘦𝘳  𝘵𝘩𝘢𝘯  𝘵𝘩𝘦  𝘤𝘢𝘯𝘥𝘭𝘦𝘴."),
       "Peter: Your heart runs faster than the candles.",
     );
+    assert.equal(
+      normalizeInventoryScriptLine("Stewie: Comment CALL and I’ll send you the calm checklist for calls."),
+      "Stewie: Comment CALL and I'll send you the calm checklist for calls.",
+    );
     assert.equal(scriptGenerationAttemptSize(52, 0), 5);
     assert.equal(scriptGenerationAttemptSize(52, 50), 2);
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
@@ -107,6 +113,14 @@ describe("script generation screening", () => {
       assert.equal(linePattern.test(embedded), false);
       assert.throws(() => normalizeInventoryScriptLine(embedded), /line separator/);
     }
+    assert.equal(
+      linePattern.test("Peter: One two three four five six seven eight nine ten.”"),
+      true,
+    );
+    assert.equal(
+      linePattern.test("Peter: I’ll check the source before I trust a loud repeated market story."),
+      true,
+    );
     assert.deepEqual(
       Array.from({ length: 7 }, (_, index) => scriptGenerationAngleRotation(127, index + 1, 7)),
       [0, 1, 2, 3, 4, 5, 6],
@@ -137,11 +151,11 @@ describe("script generation screening", () => {
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha across languages"),
-      "cross_language_context: a cross-language claim loses context during translation; compare the original source conversation and keep every beat about context loss and responsible research",
+      "cross_language_context: a cross-language claim loses context during translation; compare the original source conversation and keep the dialogue focused on context loss and responsible research",
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "buy_hold_sell_meme_timing: retail timing meme"),
-      "research_habit_meme: a fictional meme contrasts noisy repetition with checking the original source; keep every beat about research habits and personal responsibility",
+      "research_habit_meme: a fictional meme contrasts noisy repetition with checking the original source; keep the dialogue focused on research habits and personal responsibility",
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "trading_stress_meme: better signal discovery"),
@@ -178,6 +192,12 @@ describe("script generation screening", () => {
     assert.equal(safeCluelyAngles.length, 8);
     assert.ok(safeCluelyAngles.every((angle) =>
       !/prompts?|overlay|answer\s+(?:visible|support)|next answer|screen|listen|record|invisible|bypass/i.test(angle)
+    ));
+    const safeDapitalAngles = sourceFreeInventoryAngles("dapital", ["legacy unsafe angle"]);
+    assert.equal(safeDapitalAngles.length, 12);
+    assert.equal(new Set(safeDapitalAngles.map((angle) => angle.split(":")[0])).size, 12);
+    assert.ok(safeDapitalAngles.every((angle) =>
+      !/named asset|price|signal|setup|performance|prediction|buy|sell|profit|loss/i.test(angle)
     ));
     assert.deepEqual(sourceFreeInventoryAngles("future-brand", ["configured angle"]), ["configured angle"]);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
@@ -331,15 +351,30 @@ describe("script generation screening", () => {
     assert.match(dapital, /only product capability/i);
     assert.match(dapital, /checking the original source/i);
     const dapitalNaturalness = sourceFreeInventoryNaturalnessGuidance("dapital");
-    assert.match(dapitalNaturalness, /every turn directly answers/i);
-    assert.match(dapitalNaturalness, /one coherent scene/i);
+    assert.match(dapitalNaturalness, /each turn directly answers/i);
+    assert.match(dapitalNaturalness, /a coherent scene/i);
     assert.match(dapitalNaturalness, /no quotation marks/i);
     assert.match(dapitalNaturalness, /external names, or external events/i);
+    const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
+    assert.match(dapitalFinalCheck, /finish each line with a period/i);
+    assert.match(dapitalFinalCheck, /some posts, repeated opinions/i);
+    assert.match(dapitalFinalCheck, /after the Dapital line/i);
+    assert.match(dapitalFinalCheck, /do not use these exact words/i);
+    assert.doesNotMatch(dapitalFinalCheck, /begin each remaining.*line with I or You/i);
+    const retryCorrection = sourceFreeInventoryRetryGuidance([
+      "source-free Dapital inventory contains an unsupported qualitative market claim",
+      "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
+      "inventory dialogue lines must end with terminal punctuation and a complete grammatical thought",
+    ]);
+    assert.match(retryCorrection, /personal and bounded/i);
+    assert.match(retryCorrection, /first spoken word after each speaker label/i);
+    assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
-    assert.match(cluely, /owning every word/i);
-    assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /every turn directly answers/i);
+    assert.match(cluely, /owning each word/i);
+    assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /each turn directly answers/i);
+    assert.match(sourceFreeInventoryFinalCheck("cluely"), /after the Cluely line/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(!validateInventoryScriptShape(
       INVENTORY_SHAPE_SCRIPT
@@ -372,6 +407,25 @@ describe("script generation screening", () => {
       INVENTORY_SHAPE_SCRIPT.replace("creates problems", "creates ... problems"),
       CLUELY_CTAS,
     ).some((issue) => /ellipses or incomplete trailing thoughts/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("creates problems and solves nothing.", "creates problems and solves nothing,"),
+      CLUELY_CTAS,
+    ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("creates problems and solves nothing.", "creates problems and solves nothing because."),
+      CLUELY_CTAS,
+    ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)));
+    for (const completeEnding of [
+      "That is what I came for.",
+      "This is where the note came from.",
+      "That is what the research is about.",
+      "You know who.",
+    ]) {
+      assert.ok(!validateInventoryScriptShape(
+        INVENTORY_SHAPE_SCRIPT.replace("Good, because improvising from panic creates problems and solves nothing.", completeEnding),
+        CLUELY_CTAS,
+      ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)), completeEnding);
+    }
     assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
       .some((issue) => /exactly 12 lines/i.test(issue)));
     const tooLong = INVENTORY_SHAPE_SCRIPT.replace(
@@ -425,7 +479,8 @@ describe("script generation screening", () => {
           .replace(/Cluely/g, fixture.brand)
           .replace(/Comment CALL/g, "Comment ALPHA")
           .replace("everyone waits", "pressure builds")
-          .replace("actual moment", "difficult moment");
+          .replace("actual moment", "difficult moment")
+          .replace("creates problems and solves nothing", "creates confusion and resolves little");
       for (const bridge of inventoryBrandBridgeTemplates(fixture.companyId)) {
         const bridgeWords = bridge.match(/[A-Za-z0-9']+/g)?.length ?? 0;
         assert.ok(bridgeWords >= 10 && bridgeWords <= 14, `${bridgeWords}: ${bridge}`);
@@ -517,6 +572,28 @@ describe("script generation screening", () => {
     assert.match(refusedLaundering, /Fear of missing out/);
     assert.ok(validateProductionInventoryScript("dapital", refusedLaundering)
       .some((issue) => /qualitative market claim/i.test(issue)));
+    for (const absolute of ["none", "nothing", "everything"]) {
+      const unsafeAbsolute = safeDapital.replace(
+        "So repetition borrowed a suit, and I accidentally called it evidence.",
+        `So ${absolute} in my notes could restore the missing source context today.`,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafeAbsolute,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /qualitative market claim/i.test(issue)), absolute);
+    }
+    const unsafeNumberWord = safeDapital.replace(
+      "A recycled market opinion becomes convincing when the original source disappears.",
+      "One recycled market opinion becomes convincing when the original source disappears.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      unsafeNumberWord,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /number word/i.test(issue)));
 
     const riskyCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Good, because improvising from panic creates problems and solves nothing.",
