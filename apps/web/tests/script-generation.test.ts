@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  companyScriptsSchema,
   inventoryBrandBridgeTemplates,
   inventoryCtaTemplates,
   inventoryScriptFromLines,
   normalizeInventoryBrandBridge,
   isSourceFreeInventoryTerritory,
+  isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
   scriptGenerationAngleRotation,
@@ -75,6 +77,14 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);
     assert.equal(scriptGenerationTemperature(22, 51), 0.65);
     assert.equal(scriptGenerationTemperature(23, 51), 0.8);
+    const oneSchema = companyScriptsSchema(1) as {
+      properties: { scripts: { minItems: number; maxItems: number } };
+    };
+    assert.equal(oneSchema.properties.scripts.minItems, 1);
+    assert.equal(oneSchema.properties.scripts.maxItems, 1);
+    const fiveSchema = companyScriptsSchema(5) as typeof oneSchema;
+    assert.equal(fiveSchema.properties.scripts.minItems, 5);
+    assert.equal(fiveSchema.properties.scripts.maxItems, 5);
     assert.deepEqual(
       Array.from({ length: 7 }, (_, index) => scriptGenerationAngleRotation(127, index + 1, 7)),
       [0, 1, 2, 3, 4, 5, 6],
@@ -110,9 +120,15 @@ describe("script generation screening", () => {
     const lines = INVENTORY_SHAPE_SCRIPT.split("\n");
     assert.deepEqual(validateInventoryScriptResponse({
       scripts: [{ angle: "A01 — pressure", lines }],
-    }), {
+    }, 1), {
       scripts: [{ angle: "A01 — pressure", lines }],
     });
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines }],
+      }, 2),
+      /exactly 2 items/,
+    );
     assert.throws(
       () => validateInventoryScriptResponse({
         scripts: [{ angle: "A01 — pressure", lines: lines.slice(0, -1) }],
@@ -191,6 +207,15 @@ describe("script generation screening", () => {
         }],
       }),
       /10-14 spoken words/,
+    );
+    assert.equal(isRecoverableCompanyScriptsOutputError(new SyntaxError("bad json")), true);
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(new Error("company_scripts scripts must contain exactly 1 items")),
+      true,
+    );
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(new Error("OpenAI Responses API failed (429)")),
+      false,
     );
   });
 

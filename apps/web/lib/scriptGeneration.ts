@@ -456,34 +456,39 @@ export function validateGeneratedScript(
   return issues;
 }
 
-const SCRIPTS_SCHEMA = {
-  type: "object",
-  required: ["scripts"],
-  additionalProperties: false,
-  properties: {
-    scripts: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["angle", "lines"],
-        additionalProperties: false,
-        properties: {
-          angle: { type: "string", description: "3-8 word content angle title" },
-          lines: {
-            type: "array",
-            minItems: INVENTORY_SCRIPT_LINE_COUNT,
-            maxItems: INVENTORY_SCRIPT_LINE_COUNT,
-            description: `Exactly twelve dialogue turns; every item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
-            items: {
-              type: "string",
-              pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\n]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\n]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\n]*$`,
+export function companyScriptsSchema(expectedCount: number): Record<string, unknown> {
+  const exactCount = Math.max(1, Math.floor(expectedCount));
+  return {
+    type: "object",
+    required: ["scripts"],
+    additionalProperties: false,
+    properties: {
+      scripts: {
+        type: "array",
+        minItems: exactCount,
+        maxItems: exactCount,
+        items: {
+          type: "object",
+          required: ["angle", "lines"],
+          additionalProperties: false,
+          properties: {
+            angle: { type: "string", description: "3-8 word content angle title" },
+            lines: {
+              type: "array",
+              minItems: INVENTORY_SCRIPT_LINE_COUNT,
+              maxItems: INVENTORY_SCRIPT_LINE_COUNT,
+              description: `Exactly twelve dialogue turns; every item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
+              items: {
+                type: "string",
+                pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\n]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\n]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\n]*$`,
+              },
             },
           },
         },
       },
     },
-  },
-} as const;
+  };
+}
 
 export function inventoryScriptFromLines(lines: string[]): string {
   return lines.map((line) => line.trim()).join("\n");
@@ -506,6 +511,7 @@ function inventoryResponseShape(value: unknown): string {
  * on the remote `strict` flag alone. */
 export function validateInventoryScriptResponse(
   value: unknown,
+  expectedCount?: number,
 ): { scripts: InventoryScriptCandidate[] } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("company_scripts output must be an object");
@@ -515,6 +521,12 @@ export function validateInventoryScriptResponse(
     throw new Error(
       `company_scripts output must contain only a "scripts" array ` +
       `(root=${inventoryResponseShape(root)}; scripts=${inventoryResponseShape(root.scripts)})`,
+    );
+  }
+  if (expectedCount !== undefined && root.scripts.length !== expectedCount) {
+    throw new Error(
+      `company_scripts scripts must contain exactly ${expectedCount} items ` +
+      `(got ${root.scripts.length})`,
     );
   }
   const scripts = root.scripts.map((candidate, index): InventoryScriptCandidate => {
@@ -552,6 +564,12 @@ export function validateInventoryScriptResponse(
     return { angle: row.angle, lines: row.lines as string[] };
   });
   return { scripts };
+}
+
+export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean {
+  return error instanceof SyntaxError || (
+    error instanceof Error && /^company_scripts (?:output|scripts)/.test(error.message)
+  );
 }
 
 /** Universal claim guardrails; company-specific ones come from scriptGuardrails. */
@@ -648,6 +666,7 @@ export async function generateCompanyScripts(params: {
       availableAngles.length,
     );
     const angleWindow = [...availableAngles.slice(rotation), ...availableAngles.slice(0, rotation)].slice(0, attemptSize);
+    const expectedCandidateCount = angleWindow.length || attemptSize;
     const placementLines = placement
       ? productPlacementLineWindow(INVENTORY_SCRIPT_LINE_COUNT, placement)
       : { minLine: 7, maxLine: 10 };
@@ -655,7 +674,7 @@ export async function generateCompanyScripts(params: {
       .slice(-90)
       .join("\n");
     const prompt = [
-      `Write ${angleWindow.length || attemptSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
+      `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
       formatActiveScriptModeForPrompt(company, "soft_ad_short"),
       sopPlaybook
         ? [
@@ -685,19 +704,31 @@ export async function generateCompanyScripts(params: {
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact audience/account/trade counts, or numerical outcome claims. Natural scene wording such as 'one question' is allowed only when it is not presented as product performance or evidence. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
       avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
-      `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${angleWindow.length || attemptSize} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
+      `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
 
-    const rawResult = await openaiStructuredOutput<unknown>({
-      prompt,
-      schemaName: "company_scripts",
-      schema: SCRIPTS_SCHEMA as unknown as Record<string, unknown>,
-      maxOutputTokens: 4000,
-      // Ramp temperature on later retry rounds — the low-temp mode keeps
-      // regenerating the same hooks it was just told to avoid.
-      temperature: params.temperature ?? scriptGenerationTemperature(attempts, params.count, batchSize),
-    });
-    const result = validateInventoryScriptResponse(rawResult);
+    let result: { scripts: InventoryScriptCandidate[] };
+    try {
+      const rawResult = await openaiStructuredOutput<unknown>({
+        prompt,
+        schemaName: "company_scripts",
+        schema: companyScriptsSchema(expectedCandidateCount),
+        maxOutputTokens: 4000,
+        // Ramp temperature on later retry rounds — the low-temp mode keeps
+        // regenerating the same hooks it was just told to avoid.
+        temperature: params.temperature ?? scriptGenerationTemperature(attempts, params.count, batchSize),
+      });
+      result = validateInventoryScriptResponse(rawResult, expectedCandidateCount);
+    } catch (error) {
+      if (!isRecoverableCompanyScriptsOutputError(error)) throw error;
+      rejected.push({
+        angle: angleWindow.map((angle) => angle.id).join(", ") || `attempt ${attempts}`,
+        reasons: [error instanceof SyntaxError
+          ? "provider returned invalid company_scripts JSON"
+          : "provider returned a company_scripts object that failed the local schema"],
+      });
+      continue;
+    }
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
