@@ -36,17 +36,17 @@ after(async () => {
   }
 });
 
-const VALID_DAPITAL_SCRIPT = `Peter: A noisy market timeline makes repeated confidence look like useful independent research.
-Stewie: My confidence comes from volume before I remember to check the source.
-Peter: The loudest market story usually arrives after the surrounding conversation already shifted.
-Stewie: Great, I confuse repetition with proof and call that serious research.
-Peter: A crowded timeline can turn repeated opinions into borrowed conviction without context.
-Stewie: Fine, the loudest post wins before I compare context around the claim.
-Peter: Dapital brings scattered market conversations together so research context becomes easier to compare.
-Stewie: So I still verify each source before trusting the loudest market story.
-Peter: Compare the surrounding context, check the source, then own the decision.
-Stewie: That keeps my research honest instead of letting noise choose for me.
-Peter: A disciplined research workflow slows the jump from noise to conviction.
+const VALID_DAPITAL_SCRIPT = `Peter: A recycled market opinion becomes convincing when the original source disappears.
+Stewie: So repetition borrowed a suit, and I accidentally called it evidence.
+Peter: Confidence gets louder when source checking disappears from the research habit.
+Stewie: My timeline repeated the claim, so my skepticism quietly left town.
+Peter: That shortcut turns market noise into a costume for careful research.
+Stewie: Great, my confidence found the costume and immediately demanded matching shoes.
+Peter: Dapital organizes global trading conversations and research context in a social feed.
+Stewie: I still compare the source before trusting a loud market story.
+Peter: You slow the decision down when the surrounding context stays incomplete.
+Stewie: I keep my research honest without pretending confidence is useful evidence.
+Peter: You check the original conversation, then decide what the context means.
 Stewie: Comment ALPHA and I'll send you the TOPIC research checklist for calmer decisions.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
