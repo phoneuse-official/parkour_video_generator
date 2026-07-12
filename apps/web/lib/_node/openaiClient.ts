@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+import { parseStructuredJsonText } from "@/lib/structuredOutput";
 
 function defaultStructuredModel(): string {
   return process.env.OPENAI_STRUCTURED_MODEL ?? "gpt-4.1-mini";
@@ -552,19 +553,43 @@ export async function openaiStructuredOutput<T>({
   }
 
   const payload = (await response.json()) as ResponseOutput;
+  const text = extractOutputText(payload);
+  if (!text) {
+    await recordOpenAIUsage({
+      kind: "responses",
+      model,
+      status: "error",
+      schemaName,
+      usage: payload.usage,
+      note: "Responses API returned no structured text output.",
+    });
+    throw new Error("OpenAI Responses API returned no structured text output.");
+  }
+  let parsed: T;
+  try {
+    parsed = parseStructuredJsonText<T>(text);
+  } catch (error) {
+    await recordOpenAIUsage({
+      kind: "responses",
+      model,
+      status: "error",
+      schemaName,
+      usage: payload.usage,
+      note: `Structured output JSON parse failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500),
+    });
+    throw error;
+  }
   await recordOpenAIUsage({
     kind: "responses",
     model,
     status: "ok",
     schemaName,
     usage: payload.usage,
+    note: /^```json[\t ]*\r?\n/i.test(text)
+      ? "Accepted exact json-fence compatibility response."
+      : undefined,
   });
-  const text = extractOutputText(payload);
-  if (!text) {
-    throw new Error("OpenAI Responses API returned no structured text output.");
-  }
-
-  return JSON.parse(text) as T;
+  return parsed;
 }
 
 export async function openaiBrollStructuredOutput<T>(
