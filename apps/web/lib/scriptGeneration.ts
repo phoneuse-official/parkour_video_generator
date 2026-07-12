@@ -120,10 +120,10 @@ export function sourceFreeInventoryHookStyles(
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regions or market authorities, any person/post/region being earlier or days ago, yesterday, last night/week/month, earlier today, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, and any claim that a feed predicts a pump, dump, move, or signal. Never claim in either active or passive voice that an algorithm, feed, timeline, platform, or account delivered, sent, pushed, steered, herded, or trapped a viewer or trader into a market outcome. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regions or market authorities, any person/post/region being earlier or days ago, yesterday, last night/week/month, earlier today, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, FOMO or missing-out pressure, and any claim that a feed predicts a pump, dump, move, or signal. Never use absolute crowd words such as everyone, everybody, nobody, no one, everywhere, or nowhere. Never claim in either active or passive voice that an algorithm, feed, timeline, platform, or account delivered, sent, pushed, steered, herded, or trapped a viewer or trader into a market outcome. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must use natural first- or second-person dialogue ('you' or 'I') or explicitly center 'the research workflow'; never literally say 'the viewer', 'the audience', 'the user', or 'the speaker'. Discuss only comparing context, checking sources, slowing down, or owning the final decision.";
   }
   if (companyId === "cluely") {
-    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the speaker', or 'the conversation workflow' and may discuss only staying composed, organizing context, answering personally, or owning the final response.";
+    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must use natural first- or second-person dialogue ('you' or 'I') or explicitly center 'the conversation workflow'; never literally say 'the viewer', 'the audience', 'the user', or 'the speaker'. Discuss only staying composed, organizing context, answering personally, or owning the final response.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
 }
@@ -203,6 +203,9 @@ export function validateInventoryScriptShape(
   if (INVENTORY_STRUCTURAL_LABEL_LEAK.test(script)) {
     issues.push("inventory script must not expose structural labels inside spoken dialogue");
   }
+  if (/\b(?:the viewer|the audience|the user|the speaker)\b/i.test(script)) {
+    issues.push("inventory dialogue must address people naturally instead of exposing an audience placeholder");
+  }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
     issues.push("no approved CTA token is configured");
@@ -212,6 +215,9 @@ export function validateInventoryScriptShape(
   const finalCtaCount = finalLine.match(approvedCtaPhrasePattern(tokens))?.length ?? 0;
   if (finalCtaCount !== 1) {
     issues.push("exactly one approved action-plus-token CTA must appear on the final line");
+  }
+  if (/\b(?:comment|dm)\b.{0,40}\b(?:send|give)\s+me\b/i.test(finalLine)) {
+    issues.push("CTA must offer the resource to the viewer instead of asking the viewer to send it");
   }
   return issues;
 }
@@ -234,23 +240,23 @@ function approvedCtaPhrasePattern(tokens: string[]): RegExp {
 export function inventoryCtaTemplates(companyId: string, token: string): string[] {
   if (companyId === "dapital") {
     return [
-      `Stewie: Comment ${token} and send me the research checklist before noisy posts steer me again.`,
-      `Stewie: Comment ${token} and send me the source checklist before I chase market noise.`,
-      `Stewie: Comment ${token} and send me the workflow before my timeline causes another late move.`,
-      `Stewie: Comment ${token} and send me the context checklist before loud posts distort my research.`,
+      `Stewie: Comment ${token} and I'll send you the research checklist for calmer decisions.`,
+      `Stewie: Comment ${token} and I'll send you the source-checking workflow for noisy feeds.`,
+      `Stewie: Comment ${token} and I'll send you the context checklist for stronger research.`,
+      `Stewie: Comment ${token} and I'll send you the source comparison checklist for market noise.`,
     ];
   }
   if (companyId === "cluely") {
     return [
-      `Stewie: Comment ${token} and send me the conversation checklist before my next high-pressure call.`,
-      `Stewie: Comment ${token} and send me the response framework before my next difficult meeting.`,
-      `Stewie: Comment ${token} and send me the calm checklist before the room goes silent again.`,
-      `Stewie: Comment ${token} and send me the live context workflow before my next interview question.`,
+      `Stewie: Comment ${token} and I'll send you the conversation checklist for high-pressure calls.`,
+      `Stewie: Comment ${token} and I'll send you the response framework for difficult meetings.`,
+      `Stewie: Comment ${token} and I'll send you the calm checklist for awkward silences.`,
+      `Stewie: Comment ${token} and I'll send you the live-context workflow for interview questions.`,
     ];
   }
   return [
-    `Stewie: Comment ${token} and send me the practical workflow checklist before I need it again.`,
-    `Stewie: Comment ${token} and send me the step-by-step checklist before my next difficult moment.`,
+    `Stewie: Comment ${token} and I'll send you the practical workflow checklist.`,
+    `Stewie: Comment ${token} and I'll send you the step-by-step checklist for difficult moments.`,
   ];
 }
 
@@ -264,7 +270,8 @@ export function normalizeInventoryScriptCta(
   if (lines.length === 0 || tokens.length === 0) return script;
   const finalLine = lines.at(-1) ?? "";
   const hasOneApprovedCta = (finalLine.match(approvedCtaPhrasePattern(tokens))?.length ?? 0) === 1;
-  if (hasOneApprovedCta) return lines.join("\n");
+  const asksViewerToSendResource = /\b(?:comment|dm)\b.{0,40}\b(?:send|give)\s+me\b/i.test(finalLine);
+  if (hasOneApprovedCta && !asksViewerToSendResource) return lines.join("\n");
 
   const templates = inventoryCtaTemplates(companyId, tokens[0]);
   let hash = 0;
@@ -323,90 +330,16 @@ const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
+const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:everyone|everybody|nobody|no\s+one|everywhere|nowhere|fomo|fear\s+of\s+missing\s+out|missing\s+out)\b/i;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:yesterday|last\s+(?:night|week|month)|earlier\s+today)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
 const DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM = /\bpaid\b(?!\s+(?:(?:close|careful|more)\s+)?attention\b)|\b(?:sponsor(?:s|ed|ing|ship|ships)?|affiliates?|commission(?:s|ed|ing)?|kickbacks?|shills?|incentiv(?:e|es|ed|ing|ize|izes|ized|izing)|promot(?:e|es|ed|ing|ion|ions|ional)|compensat(?:e|es|ed|ing|ion)|monetiz(?:e|es|ed|ing|ation))\b|\b(?:earns?|profits?|gets?|takes?|makes?|receives?)\s+(?:money\s+)?(?:when(?:ever)?|every\s+time|a\s+cut|the\s+cut)\b|\b(?:earns?|makes?|gets?|receives?|takes?)\s+(?:money|income|revenue)\b|\bprofits?\s+from\b|\bfinancially\s+rewarded\b|\breward(?:ed|s|ing)\s+(?:for|when|whenever)\b/i;
 const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next|(?:where|when|how)\s+(?:the\s+)?market\s+(?:goes?|moves?|turns?))\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b|\b(?:algo(?:rithm)?|feeds?|timeline|platform)\b.{0,50}\b(?:shows?|surfaces?|flags?|spots?|calls?)\b.{0,30}\b(?:pump|dump|(?:green|red)\s+candle|next\s+move|signal|setup)\b|\b(?:feeds?|timeline|platform|algorithm)\b.{0,50}\b(?:tells?|shows?|gives?|hands?|delivers?)\b.{0,30}\b(?:(?:what|which|when|where|how)\s+(?:asset\s+)?to\s+(?:buy|sell|enter|exit|trade)|(?:next|winning|profitable)\s+(?:move|trade|signal|setup))\b|\b(?:pump|dump|candles?)\b.{0,30}\b(?:before|ahead|early)\b|\bnever\s+miss(?:es|ed|ing)?\b.{0,25}\b(?:next\s+)?(?:market\s+)?(?:move|trade|signal|setup|breakout)\b|\b(?:market|asset|coin|token|price|candles?|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\b(?:is|are)\s+(?:about\s+to|going\s+to)\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:market|asset|coin|token|price|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\bwill\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:breakout|rally|pump|dump|drop|crash)\s+(?:is|looks)\s+coming\b|\bnext\s+(?:market\s+)?move\s+(?:is|goes?|looks?)\s+(?:up|down|higher|lower)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}\b(?:candles?|pump|dump|move|rally|trade|breakout|dip)\b|\b(?:catch|chase|ride|grab)\s+(?:it|them)\b|\b(?:never|always)\s+trade\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|position|token|coin|stock|setup|signal)\b|\b(?:signal|trade|setup)\s+(?:checklist|playbook|alerts?)\b|\b(?:buy|sell|trade)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|trade|position|token|coin|stock|candle|pump|dump|move|dip|rally|breakout)\b|\b(?:buy|sell)\s+(?:now|today|early|before|low(?!-)|high(?!-))\b|\b(?:take|open|close)\s+(?:the|a|this|that|your|my)\s+(?:trade(?!-?off)|position)\b|\b(?:get|jump)\s+(?:in|out)\s+(?:now\s+)?before\s+(?:the\s+)?(?:pump|dump|rally|move|breakout|market|crowd)\b|\b(?:enter|exit|hold)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:trade|position|token|coin|stock)\b|\b(?:go|get)\s+(?:long|short)\b|\b(?:long|short)\s+(?:the|a|this|that|your|my)\s+(?:trade|position|token|coin|stock)\b|\b(?:green|red)\s+candles?\b.{0,30}\b(?:early|before|ahead)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:be|start|keep)\s+(?:buying|selling|entering|exiting|trading|holding)\b/i;
 const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
 
-type InventoryDialogueSpeaker = "Peter" | "Stewie";
-type SafeInventoryPhase = "pre" | "post";
-
-function safeInventoryLinePool(
-  companyId: string,
-  phase: SafeInventoryPhase,
-  speaker: InventoryDialogueSpeaker,
-): string[] {
-  if (companyId === "dapital") {
-    if (phase === "pre" && speaker === "Peter") return [
-      "The loudest market story usually arrives after the surrounding conversation already shifted.",
-      "A noisy timeline makes recycled confidence look like fresh market context.",
-      "Cross-language conversations move differently, and late summaries erase the useful context.",
-      "The real trap is mistaking repeated opinions for independent market research.",
-    ];
-    if (phase === "pre") return [
-      "My confidence comes from volume before I remember to check the source.",
-      "The same idea repeats until doubt starts feeling strangely irresponsible.",
-      "Great, I confuse repetition with proof and call that serious research.",
-      "Fine, the loudest post wins before I compare context around the claim.",
-    ];
-    if (speaker === "Peter") return [
-      "Compare the surrounding context, check the source, then own the decision.",
-      "A disciplined research workflow slows the jump from noise to conviction.",
-      "Loud posts become less persuasive when you compare context before acting.",
-      "The viewer checks sources and decides what the surrounding conversation means.",
-    ];
-    return [
-      "So I still verify the source before trusting the loudest market story.",
-      "Fine, my timeline gets context before my confidence starts writing checks.",
-      "That keeps my research honest instead of letting noise choose for me.",
-      "Great, I own the final call and the consequences that follow.",
-    ];
-  }
-  if (phase === "pre" && speaker === "Peter") return [
-    "A difficult question turns scattered notes into a very expensive distraction.",
-    "Pressure exposes the gap between memorized lines and an organized response.",
-    "The room goes quiet while useful context hides across disconnected notes.",
-    "A polished opening collapses when the conversation takes an unexpected turn.",
-  ];
-  if (phase === "pre") return [
-    "My brain treats every surprise question like a personal evacuation order.",
-    "I brought plenty of notes and somehow lost the useful paragraph.",
-    "Great, the room waits while my confidence searches the wrong document.",
-    "Fine, my prepared answer disappears exactly when the pressure arrives.",
-  ];
-  if (speaker === "Peter") return [
-    "You still choose the answer and remain responsible for every word.",
-    "The conversation workflow keeps useful context organized while you respond personally.",
-    "Staying composed matters more than pretending any workflow replaces your judgment.",
-    "A calmer process gives you room to organize your own response.",
-  ];
-  return [
-    "So I still answer personally instead of outsourcing the difficult moment.",
-    "Fine, I keep the context nearby and own the final response.",
-    "That sounds calmer than searching scattered notes while everyone waits.",
-    "Great, my words remain mine even when the pressure suddenly spikes.",
-  ];
-}
-
-function sourceFreeLineHasClaimRisk(companyId: string, line: string): boolean {
-  return PUNCTUATION_ONLY_QUOTED_PHRASE.test(line) ||
-    INVENTORY_STRUCTURAL_LABEL_LEAK.test(line) ||
-    /\d/.test(line) ||
-    SOURCE_FREE_NUMERICAL_CLAIM.test(line) ||
-    SOURCE_FREE_THIRD_PARTY.test(line) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_UNSUPPORTED.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_NAMED_TICKER.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(line)) ||
-    (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(line)) ||
-    (companyId === "cluely" && CLUELY_SOURCE_FREE_UNSUPPORTED.test(line));
-}
-
-/** Keep the unique hook/context/tension, but make unsourced risk lines and the
- * post-brand tail deterministic, source-free, and responsibility-centered. */
+/** Preserve the model's dialogue so quality and claim gates evaluate what it
+ * actually wrote. Only the approved CTA is canonicalized; rewriting ordinary
+ * turns here would hide unsafe copy and create disconnected, mechanical tails. */
 export function normalizeSourceFreeInventoryCopy(
   companyId: string,
   script: string,
@@ -424,29 +357,6 @@ export function normalizeSourceFreeInventoryCopy(
   let hash = 0;
   for (const character of lines.join("\n")) {
     hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
-  }
-  let preBrandRepairs = 0;
-  const usedSafeLines = new Set(lines.map((line) => line
-    .replace(/^(?:Peter|Stewie):\s*/i, "")
-    .trim()));
-  for (let index = 0; index < lines.length - 1; index += 1) {
-    if (index === brandLineIndex) continue;
-    const speaker: InventoryDialogueSpeaker = /^Stewie:\s*/i.test(lines[index]) ? "Stewie" : "Peter";
-    const phase: SafeInventoryPhase = index > brandLineIndex ? "post" : "pre";
-    const riskyPreBrandLine = phase === "pre" && sourceFreeLineHasClaimRisk(companyId, lines[index]);
-    // The hook is the creative premise; replacing a bad hook would launder a
-    // low-quality response into a generic script. More than two risky setup
-    // lines likewise means the candidate itself is unsalvageable.
-    const mayRepairPreBrand = riskyPreBrandLine && index > 0 && preBrandRepairs < 2;
-    if (phase === "post" || mayRepairPreBrand) {
-      const pool = safeInventoryLinePool(companyId, phase, speaker);
-      const start = (hash + index * 17) % pool.length;
-      const replacement = Array.from({ length: pool.length }, (_, offset) => pool[(start + offset) % pool.length])
-        .find((line) => !usedSafeLines.has(line)) ?? pool[start];
-      usedSafeLines.add(replacement);
-      lines[index] = `${speaker}: ${replacement}`;
-      if (mayRepairPreBrand) preBrandRepairs += 1;
-    }
   }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length > 0) {
@@ -500,6 +410,7 @@ export function validateSourceFreeInventoryClaims(
     companyId === "dapital" &&
     (
       DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body) ||
+      DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY.test(body) ||
       DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
       DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body)
     )
@@ -931,7 +842,7 @@ export async function generateCompanyScripts(params: {
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
         : "",
       allowedCtas.length
-        ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final two lines: ${allowedCtas.join(", ")}. Do not invent alternatives.`
+        ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final line: ${allowedCtas.join(", ")}. The speaker offers the resource to the audience using the meaning "Comment TOKEN and I'll send you..."; never ask the audience to send or give the resource to the speaker. Do not invent alternatives.`
         : "",
       `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
       `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
