@@ -2679,6 +2679,13 @@ export async function resolveBrollForSegment(params: {
         attributionSource?: string;
         query?: string;
         category?: string;
+        libraryClipId?: string;
+        sourceManifest?: string;
+        rightsStatus?: string;
+        allowedUse?: string;
+        qaStatus?: string;
+        approvalBasis?: RenderedBroll["approvalBasis"];
+        librarySlotTypes?: RenderedBroll["librarySlotTypes"];
       }
     | null = null;
 
@@ -2961,6 +2968,14 @@ export async function resolveBrollForSegment(params: {
     anchorPhrase: inferredAnchorPhrase,
     attributionUrl: resolved.attributionUrl,
     attributionSource: resolved.attributionSource,
+    libraryClipId: resolved.libraryClipId,
+    sourceManifest: resolved.sourceManifest,
+    rightsStatus: resolved.rightsStatus,
+    allowedUse: resolved.allowedUse,
+    qaStatus: resolved.qaStatus,
+    approvalBasis: resolved.approvalBasis,
+    librarySlotTypes: resolved.librarySlotTypes,
+    sopSlotType: segment.brollPlan?.sopSlotType,
     reactionCategory: resolved.category,
   };
 }

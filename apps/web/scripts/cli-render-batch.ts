@@ -567,6 +567,8 @@ type CompositionBrollRow = {
   allowedUse?: string;
   qaStatus?: string;
   approvalBasis?: string;
+  sopSlotType?: string;
+  librarySlotTypes?: string[];
 };
 
 /** Writes <final>.composition.json — the per-video composition audit that the
@@ -616,6 +618,10 @@ export async function writeCompositionAudit(
         allowedUse: typeof broll.allowedUse === "string" ? broll.allowedUse : undefined,
         qaStatus: typeof broll.qaStatus === "string" ? broll.qaStatus : undefined,
         approvalBasis: typeof broll.approvalBasis === "string" ? broll.approvalBasis : undefined,
+        sopSlotType: typeof broll.sopSlotType === "string" ? broll.sopSlotType : undefined,
+        librarySlotTypes: Array.isArray(broll.librarySlotTypes)
+          ? broll.librarySlotTypes.filter((role): role is string => typeof role === "string")
+          : undefined,
       });
       counts[kind] = (counts[kind] ?? 0) + 1;
       if (firstBrandSec === null && (kind === "official" || kind === "brand_reference")) {
@@ -644,6 +650,10 @@ export async function writeCompositionAudit(
       allowedUse: typeof broll.allowedUse === "string" ? broll.allowedUse : undefined,
       qaStatus: typeof broll.qaStatus === "string" ? broll.qaStatus : undefined,
       approvalBasis: typeof broll.approvalBasis === "string" ? broll.approvalBasis : undefined,
+      sopSlotType: typeof broll.sopSlotType === "string" ? broll.sopSlotType : undefined,
+      librarySlotTypes: Array.isArray(broll.librarySlotTypes)
+        ? broll.librarySlotTypes.filter((role): role is string => typeof role === "string")
+        : undefined,
     });
     counts[`${kind}-span`] = (counts[`${kind}-span`] ?? 0) + 1;
   }
@@ -836,6 +846,28 @@ function isCachedRender(finalPath: string): boolean {
   return existsSync(finalPath) && statSync(finalPath).size > MIN_FINAL_RENDER_BYTES;
 }
 
+type CachedCompositionAudit = {
+  mixDecision?: {
+    ok?: boolean;
+    generatedConceptCount?: number;
+    galleryCount?: number;
+  };
+};
+
+export function isTrustedCachedCompositionAudit(audit: CachedCompositionAudit | null): boolean {
+  return audit?.mixDecision?.ok === true &&
+    Number(audit.mixDecision.generatedConceptCount ?? 0) >= 1 &&
+    Number(audit.mixDecision.galleryCount ?? 0) >= 1;
+}
+
+async function readCompositionAudit(finalPath: string): Promise<CachedCompositionAudit | null> {
+  try {
+    return JSON.parse(await readFile(`${finalPath}.composition.json`, "utf8")) as CachedCompositionAudit;
+  } catch {
+    return null;
+  }
+}
+
 async function readGateSidecar(finalPath: string): Promise<TwelveLabsGateReport | null> {
   try {
     return JSON.parse(await readFile(finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json"), "utf8")) as TwelveLabsGateReport;
@@ -985,7 +1017,9 @@ async function main(): Promise<number> {
     let repairCandidate: string | undefined;
     let repairScore: number | undefined;
     let repairChain: string | undefined;
-    if (isCachedRender(finalPath)) {
+    const cachedRenderExists = isCachedRender(finalPath);
+    const cachedComposition = cachedRenderExists ? await readCompositionAudit(finalPath) : null;
+    if (cachedRenderExists && isTrustedCachedCompositionAudit(cachedComposition)) {
       const cachedReport = await readGateSidecar(finalPath);
       const cachedGate = artifactStore.evaluatePublishGate(cachedReport);
       artifactStore.upsertRenderArtifact({
@@ -1021,6 +1055,11 @@ async function main(): Promise<number> {
       });
       await persistResults();
       continue;
+    }
+    if (cachedRenderExists) {
+      console.warn(
+        `[${item.number}] ${variantId}: cached render has no trustworthy AI concept + approved gallery audit; regenerating`,
+      );
     }
     const mutedPropsPath = path.join(workDir, `${scopedId}-muted.json`);
     const mutedVideoPath = path.join(workDir, `${scopedId}-muted.mp4`);

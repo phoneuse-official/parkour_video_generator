@@ -62,6 +62,7 @@ export type DapitalLibraryCandidateSummary = {
   allowedUse: DapitalLibraryClip["allowedUse"];
   qaStatus: DapitalLibraryClip["qaStatus"];
   approvalBasis: DapitalLibraryClip["approvalBasis"];
+  librarySlotTypes: DapitalLibrarySlot[];
 };
 
 type ResolvedDapitalBroll = {
@@ -79,6 +80,7 @@ type ResolvedDapitalBroll = {
   allowedUse: DapitalLibraryClip["allowedUse"];
   qaStatus: DapitalLibraryClip["qaStatus"];
   approvalBasis: DapitalLibraryClip["approvalBasis"];
+  librarySlotTypes: DapitalLibrarySlot[];
 };
 
 const DAPITAL_BROLL_ROOT =
@@ -364,7 +366,7 @@ function productionApprovalForBlock(
   ].map((value) => value.toLowerCase());
   const reviewStatus = scalar(block, "review_status")?.toLowerCase() ?? "";
   const blockedQa = /needs_review|needs_rights_review|quarantined|needs_replacement|fail/.test(explicitQaStatus ?? "") ||
-    /needs_|hook_candidate_needs_review|loop_required_before_hook/.test(reviewStatus);
+    /needs_|hook_candidate_needs_review|loop_required_before_hook|research_reference|research_only/.test(reviewStatus);
   const allowedRights = new Set(["stock_free_license", "official_brand_content", "user_supplied_approved"]);
   let productionApproved = allowedUse.includes("production") || /\bapproved_production\b/i.test(block);
   let approvalBasis: ProductionApproval["approvalBasis"] = explicitQaStatus === "pass"
@@ -793,6 +795,7 @@ export async function cacheDapitalLibraryClipUrl(
   allowedUse: DapitalLibraryClip["allowedUse"];
   qaStatus: DapitalLibraryClip["qaStatus"];
   approvalBasis: DapitalLibraryClip["approvalBasis"];
+  librarySlotTypes: DapitalLibrarySlot[];
 } | null> {
   const library = await loadLibraries(allLibraryCompanyIds());
   const clip = library.find((item) => item.clipId === clipId);
@@ -809,6 +812,7 @@ export async function cacheDapitalLibraryClipUrl(
     allowedUse: clip.allowedUse,
     qaStatus: clip.qaStatus,
     approvalBasis: clip.approvalBasis,
+    librarySlotTypes: clip.slotTypes,
   };
 }
 
@@ -852,6 +856,7 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
       allowedUse: clip.allowedUse,
       qaStatus: clip.qaStatus,
       approvalBasis: clip.approvalBasis,
+      librarySlotTypes: clip.slotTypes,
     }));
 }
 
@@ -1024,6 +1029,7 @@ export async function resolveDapitalLibraryBroll(params: {
       allowedUse: clip.allowedUse,
       qaStatus: clip.qaStatus,
       approvalBasis: clip.approvalBasis,
+      librarySlotTypes: clip.slotTypes,
     };
   }
   return null;

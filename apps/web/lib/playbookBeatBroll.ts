@@ -434,6 +434,8 @@ async function galleryBrollForSegment(params: {
       allowedUse: cached.allowedUse,
       qaStatus: cached.qaStatus,
       approvalBasis: cached.approvalBasis,
+      sopSlotType: librarySlot,
+      librarySlotTypes: cached.librarySlotTypes,
     };
   }
   return null;
@@ -480,6 +482,7 @@ async function generatedBrollForSegment(params: {
         title: `AI video B-roll: ${params.playbook.displayName} ${params.slot.name.replace(/_/g, " ")}`,
         anchorPhrase: null,
         attributionSource: `aivideo_${params.playbook.companyId}`,
+        sopSlotType: params.slot.librarySlot,
       };
     }
   }
@@ -502,6 +505,7 @@ async function generatedBrollForSegment(params: {
     title: `AI B-roll: ${params.playbook.displayName} ${params.slot.name.replace(/_/g, " ")}`,
     anchorPhrase: null,
     attributionSource: `openai_${params.playbook.companyId}_script_context`,
+    sopSlotType: params.slot.librarySlot,
   };
 }
 
@@ -749,6 +753,14 @@ export async function applyPlaybookBrollToFrameProps(
           title: `official ${playbook.displayName} reveal ad (first mention)`,
           anchorPhrase: null,
           attributionSource: `${playbook.companyId}_official`,
+          libraryClipId: ad.libraryClipId,
+          sourceManifest: ad.sourceManifest,
+          rightsStatus: ad.rightsStatus,
+          allowedUse: ad.allowedUse,
+          qaStatus: ad.qaStatus,
+          approvalBasis: ad.approvalBasis,
+          sopSlotType: revealSlot.librarySlot,
+          librarySlotTypes: ad.librarySlotTypes,
         };
         const extended = finalizePanel(extendBrollToSegment(revealBroll, segment), segment);
         segments.push({ ...segment, broll: extended, brolls: extended ? [extended] : [] });

@@ -87,12 +87,20 @@ export function sourceFreeHookStyle(style: string): string {
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in one feed. Do not mention leverage, private-market access, named assets, creator earnings, exact rankings, brokerage or regulatory status, availability, or performance outcomes.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token.";
   }
   if (companyId === "cluely") {
-    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, recording, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes.";
+    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
+}
+
+export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
+  if (companyId !== "dapital") return territory;
+  return territory
+    .replace(/\bglobal alpha\b/gi, "cross-language research context")
+    .replace(/\bactual performance\b/gi, "surrounding research context")
+    .replace(/\bsocial performance feed\b/gi, "responsible social research workflow");
 }
 
 export function sourceFreeInventoryPersonas(companyId: string): { peter: string; stewie: string } {
@@ -156,7 +164,7 @@ function approvedCtaPhrasePattern(tokens: string[]): RegExp {
 export function inventoryCtaTemplates(companyId: string, token: string): string[] {
   if (companyId === "dapital") {
     return [
-      `Stewie: Comment ${token} and send me the global market research checklist before my feed makes another decision for me.`,
+      `Stewie: Comment ${token} and send me the global market research checklist before noisy posts make another decision for me.`,
       `Stewie: Comment ${token} and send me the source-checking watchlist before I chase another noisy market story.`,
       `Stewie: Comment ${token} and send me the research workflow before my timeline talks me into another late move.`,
       `Stewie: Comment ${token} and send me the global signal checklist before I confuse loud posts with useful context.`,
@@ -195,6 +203,103 @@ export function normalizeInventoryScriptCta(
   }
   lines[lines.length - 1] = templates[hash % templates.length];
   return lines.join("\n");
+}
+
+export function inventoryBrandBridgeTemplates(companyId: string): string[] {
+  if (companyId === "dapital") {
+    return [
+      "Dapital organizes global trading conversations and research context in a social feed.",
+      "Dapital brings scattered market conversations together so the surrounding research context is easier to compare.",
+      "Dapital puts global market conversations into an organized feed for a clearer research workflow.",
+    ];
+  }
+  if (companyId === "cluely") {
+    return [
+      "Cluely keeps relevant live context nearby so you can organize your own response under pressure.",
+      "Cluely supports a calmer live-conversation workflow by keeping the relevant context in view.",
+      "Cluely helps organize live context so you can stay focused while answering for yourself.",
+    ];
+  }
+  return [
+    `${companyId} supports a clearer workflow while the user remains responsible for the final decision.`,
+  ];
+}
+
+export function normalizeInventoryBrandBridge(
+  companyId: string,
+  script: string,
+  brandPattern: RegExp,
+): string {
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const brandLineIndex = lines.findIndex((line) => brandPattern.test(line));
+  if (brandLineIndex < 0) return script;
+  const templates = inventoryBrandBridgeTemplates(companyId);
+  let hash = 0;
+  for (const character of lines.join("\n")) {
+    hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
+  }
+  const speaker = /^Stewie:\s*/i.test(lines[brandLineIndex]) ? "Stewie" : "Peter";
+  lines[brandLineIndex] = `${speaker}: ${templates[hash % templates.length]}`;
+  return lines.join("\n");
+}
+
+export function validateSourceFreeInventoryClaims(
+  companyId: string,
+  script: string,
+  brandPattern: RegExp,
+  allowedCtas: string[] = [],
+): string[] {
+  const issues: string[] = [];
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const approvedTokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  const finalLine = lines.at(-1) ?? "";
+  // The CTA action+token itself is approved, but the rest of the final line is
+  // still spoken copy and must pass the same claims gate. Exempting the whole
+  // line allowed unsafe product promises to hide after `Comment CALL`.
+  const finalLineForClaims = approvedTokens.length > 0
+    ? finalLine.replace(approvedCtaPhrasePattern(approvedTokens), " ")
+    : finalLine;
+  const body = [...lines.slice(0, -1), finalLineForClaims].join("\n");
+  const globalBrandPattern = new RegExp(brandPattern.source, brandPattern.ignoreCase ? "gi" : "g");
+  const brandMentions = script.match(globalBrandPattern)?.length ?? 0;
+  if (brandMentions !== 1) {
+    issues.push(`source-free inventory must mention the brand exactly once (got ${brandMentions})`);
+  }
+  const numberWord = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|billion)";
+  const countedClaimUnit = "(?:accounts?|users?|traders?|posts?|trades?|positions?|fills?|wins?|losses?|returns?|offers?|sales?|customers?|followers?|minutes?|seconds?|hours?|days?|weeks?|months?|percent(?:age)?s?|dollars?|phases?)";
+  if (/\d/.test(body) || new RegExp(`\\b${numberWord}(?:\\s+[a-z-]+){0,2}\\s+${countedClaimUnit}\\b`, "i").test(body)) {
+    issues.push("source-free inventory contains a numerical claim or count");
+  }
+  if (
+    /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i.test(body)
+  ) {
+    issues.push("source-free inventory mentions an unapproved third-party brand or named company");
+  }
+  if (
+    companyId === "dapital" &&
+    /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i.test(body)
+  ) {
+    issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
+  }
+  if (
+    companyId === "cluely" &&
+    /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i.test(body)
+  ) {
+    issues.push("source-free Cluely inventory contains an unsupported surveillance, UI, or bypass claim");
+  }
+  const brandLineIndex = lines.findIndex((line) => brandPattern.test(line));
+  if (brandLineIndex >= 0) {
+    const postBrandLines = lines.slice(brandLineIndex + 1, -1);
+    const postBrandCopy = [...postBrandLines, finalLineForClaims].join("\n");
+    if (
+      /\bit\b/i.test(postBrandCopy) ||
+      /\bits\s+(?:app|platform|feed|tool|overlay|assistant|system|software|product|service)\b/i.test(postBrandCopy) ||
+      /\b(?:this|that|the|our|my|your|their)\s+(?:app|platform|feed|tool|overlay|assistant|system|software|product|service)\b/i.test(postBrandCopy)
+    ) {
+      issues.push("source-free inventory adds an unsupported pronoun-based product capability after the brand bridge");
+    }
+  }
+  return issues;
 }
 
 function sourceRequiredTerritoryPattern(companyId: string): RegExp {
@@ -414,7 +519,10 @@ export async function generateCompanyScripts(params: {
       params.companyId,
       `${territory.id} ${territory.bridge_fit}`,
     ))
-    .map((territory) => `${territory.id}: ${territory.bridge_fit}`) ?? [];
+    .map((territory) => sourceFreeInventoryTerritory(
+      params.companyId,
+      `${territory.id}: ${territory.bridge_fit}`,
+    )) ?? [];
   // Generated inventory has no per-script source attachment, so prefer the
   // authoritative YAML territories and exclude explicitly source-led lanes.
   // The older creative JSON contains several historical capabilities that
@@ -466,7 +574,7 @@ export async function generateCompanyScripts(params: {
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words per script. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. One line per row, each starting exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
-      `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; the FIRST ${company.name} mention appears only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; lines after the bridge land the payoff; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
+      `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
         : "",
@@ -480,7 +588,7 @@ export async function generateCompanyScripts(params: {
         : "",
       company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
-      "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact counts, or spelled-out numerical claims. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
+      "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact audience/account/trade counts, or numerical outcome claims. Natural scene wording such as 'one question' is allowed only when it is not presented as product performance or evidence. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
       avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${angleWindow.length || attemptSize} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
@@ -497,9 +605,24 @@ export async function generateCompanyScripts(params: {
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
-      const normalizedScript = normalizeInventoryScriptCta(params.companyId, candidate.script, allowedCtas);
+      const normalizedBrandBridge = normalizeInventoryBrandBridge(
+        params.companyId,
+        candidate.script,
+        brandPattern,
+      );
+      const normalizedScript = normalizeInventoryScriptCta(
+        params.companyId,
+        normalizedBrandBridge,
+        allowedCtas,
+      );
       const issues = validateGeneratedScript(normalizedScript, { brandPattern, forbiddenPatterns, claimCaps });
       issues.push(...validateInventoryScriptShape(normalizedScript, allowedCtas));
+      issues.push(...validateSourceFreeInventoryClaims(
+        params.companyId,
+        normalizedScript,
+        brandPattern,
+        allowedCtas,
+      ));
       const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);
       issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.
