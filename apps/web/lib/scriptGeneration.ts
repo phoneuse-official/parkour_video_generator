@@ -448,16 +448,29 @@ const SCRIPTS_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["angle", "script"],
+        required: ["angle", "lines"],
         additionalProperties: false,
         properties: {
           angle: { type: "string", description: "3-8 word content angle title" },
-          script: { type: "string", description: "Full dialogue, one 'Peter: ...' or 'Stewie: ...' line per line" },
+          lines: {
+            type: "array",
+            minItems: INVENTORY_SCRIPT_LINE_COUNT,
+            maxItems: INVENTORY_SCRIPT_LINE_COUNT,
+            description: "Exactly twelve dialogue turns, one utterance per item",
+            items: {
+              type: "string",
+              pattern: "^(Peter|Stewie): [^\\n]+$",
+            },
+          },
         },
       },
     },
   },
 } as const;
+
+export function inventoryScriptFromLines(lines: string[]): string {
+  return lines.map((line) => line.trim()).join("\n");
+}
 
 /** Universal claim guardrails; company-specific ones come from scriptGuardrails. */
 const BASE_FORBIDDEN = [
@@ -573,7 +586,7 @@ export async function generateCompanyScripts(params: {
           ].join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words per script. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. One line per row, each starting exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words per script. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
@@ -593,7 +606,7 @@ export async function generateCompanyScripts(params: {
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${angleWindow.length || attemptSize} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
 
-    const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; script: string }> }>({
+    const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; lines: string[] }> }>({
       prompt,
       schemaName: "company_scripts",
       schema: SCRIPTS_SCHEMA as unknown as Record<string, unknown>,
@@ -605,9 +618,10 @@ export async function generateCompanyScripts(params: {
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
+      const candidateScript = inventoryScriptFromLines(candidate.lines);
       const normalizedBrandBridge = normalizeInventoryBrandBridge(
         params.companyId,
-        candidate.script,
+        candidateScript,
         brandPattern,
       );
       const normalizedScript = normalizeInventoryScriptCta(

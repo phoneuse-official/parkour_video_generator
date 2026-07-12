@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   inventoryBrandBridgeTemplates,
   inventoryCtaTemplates,
+  inventoryScriptFromLines,
   normalizeInventoryBrandBridge,
   isSourceFreeInventoryTerritory,
   normalizeInventoryScriptCta,
@@ -63,6 +64,7 @@ const INVENTORY_SHAPE_SCRIPT = [
 
 describe("script generation screening", () => {
   it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
+    assert.equal(inventoryScriptFromLines(INVENTORY_SHAPE_SCRIPT.split("\n")), INVENTORY_SHAPE_SCRIPT);
     assert.equal(scriptGenerationAttemptSize(52, 0), 5);
     assert.equal(scriptGenerationAttemptSize(52, 50), 2);
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
