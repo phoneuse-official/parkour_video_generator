@@ -28,6 +28,12 @@ export type GeneratedScript = {
   script: string;
 };
 
+type RejectedInventoryScript = {
+  angle: string;
+  reasons: string[];
+  script?: string;
+};
+
 type LedgerEntry = {
   companyId: string;
   hook: string;
@@ -801,7 +807,7 @@ export async function generateCompanyScripts(params: {
   startNumber?: number;
   temperature?: number;
   existingScripts?: string[];
-}): Promise<{ accepted: GeneratedScript[]; rejected: Array<{ angle: string; reasons: string[] }> }> {
+}): Promise<{ accepted: GeneratedScript[]; rejected: RejectedInventoryScript[] }> {
   const company = resolveCompanyConfig(params.companyId as never);
   if (!company) {
     throw new Error(`Unknown company "${params.companyId}" (no config and no playbook).`);
@@ -825,7 +831,7 @@ export async function generateCompanyScripts(params: {
   }));
   const ledger = [...persistedLedger, ...existingLedger];
   const accepted: GeneratedScript[] = [];
-  const rejected: Array<{ angle: string; reasons: string[] }> = [];
+  const rejected: RejectedInventoryScript[] = [];
   const batchSize = 5;
   let nextNumber = params.startNumber ?? 1;
   let attempts = 0;
@@ -993,7 +999,7 @@ export async function generateCompanyScripts(params: {
         issues.push(`hook too close to an existing hook ("${hookClash.slice(0, 50)}")`);
       }
       if (issues.length > 0) {
-        rejected.push({ angle: candidate.angle, reasons: issues });
+        rejected.push({ angle: candidate.angle, reasons: issues, script: normalizedScript });
         continue;
       }
       if (angleId) consumed.add(angleId);

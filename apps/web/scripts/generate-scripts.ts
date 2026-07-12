@@ -70,6 +70,13 @@ async function main(): Promise<number> {
     for (const item of rejected.slice(0, 8)) {
       console.log(`  - [${item.angle}] ${item.reasons.join("; ")}`);
     }
+    if (process.env.SCRIPT_GENERATION_DEBUG_REJECTIONS === "1") {
+      const debugExamples = rejected.filter((item) => item.script).slice(0, 3);
+      if (debugExamples.length > 0) console.log("debug rejected scripts (first 3 with candidate text):");
+      for (const item of debugExamples) {
+        console.log(`\n[${item.angle}]\n${item.script}`);
+      }
+    }
   }
   for (const script of accepted.slice(0, 3)) {
     console.log(`\n#${script.number} ${script.angle}\n${script.script.split("\n").slice(0, 3).join("\n")}\n  ...`);
