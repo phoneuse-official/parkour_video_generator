@@ -351,6 +351,17 @@ describe("script generation screening", () => {
       INVENTORY_SHAPE_SCRIPT.replace("You remain responsible", "The viewer remains responsible"),
       CLUELY_CTAS,
     ).some((issue) => /audience placeholder/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace(
+        "Your best answer disappears",
+        "Ever notice how your best answer disappears",
+      ),
+      CLUELY_CTAS,
+    ).some((issue) => /direct declarative punch/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("creates problems", "creates ... problems"),
+      CLUELY_CTAS,
+    ).some((issue) => /ellipses or incomplete trailing thoughts/i.test(issue)));
     assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
       .some((issue) => /exactly 12 lines/i.test(issue)));
     const tooLong = INVENTORY_SHAPE_SCRIPT.replace(
@@ -403,7 +414,8 @@ describe("script generation screening", () => {
         : INVENTORY_SHAPE_SCRIPT
           .replace(/Cluely/g, fixture.brand)
           .replace(/Comment CALL/g, "Comment ALPHA")
-          .replace("everyone waits", "pressure builds");
+          .replace("everyone waits", "pressure builds")
+          .replace("actual moment", "difficult moment");
       for (const bridge of inventoryBrandBridgeTemplates(fixture.companyId)) {
         const bridgeWords = bridge.match(/[A-Za-z0-9']+/g)?.length ?? 0;
         assert.ok(bridgeWords >= 10 && bridgeWords <= 14, `${bridgeWords}: ${bridge}`);
@@ -564,7 +576,7 @@ describe("script generation screening", () => {
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /qualitative market claim/i.test(issue)));
-    const previouslyAcceptedCanary = [
+    const previouslyAcceptedNowRejectedCanary = [
       "Peter: Nothing funnier than the classic buy high, sell low meme; the timeline writes the punchline.",
       "Stewie: Real traders just know when to sprint because timing feels like everything.",
       "Peter: Every timing meme ends with someone holding the bag after the party moved on.",
@@ -578,9 +590,9 @@ describe("script generation screening", () => {
       "Peter: Responsible research means you own the decision instead of following meme timing.",
       "Stewie: Comment ALPHA and send me the workflow before another late move.",
     ].join("\n");
-    assert.ok(!validateSourceFreeInventoryClaims(
+    assert.ok(validateSourceFreeInventoryClaims(
       "dapital",
-      previouslyAcceptedCanary,
+      previouslyAcceptedNowRejectedCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /qualitative market claim/i.test(issue)));
@@ -672,7 +684,7 @@ describe("script generation screening", () => {
     }
     for (const safeMarketLanguage of [
       "Peter: A short market summary strips away the useful source context.",
-      "Peter: Never trade source quality for speed during careful market research.",
+      "Peter: Protect source quality instead of rushing careful market research.",
       "Peter: Hold the market story against its original source before forming an opinion.",
     ]) {
       const issues = validateSourceFreeInventoryClaims(
@@ -804,6 +816,24 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     );
     assert.ok(validateProductionInventoryScript("dapital", normalizedRegionalTimingCanary).length > 0);
+    const rejectedNaturalnessCanary = [
+      "Peter: Ever notice how a translated trading tip turns into a wild game of telephone?",
+      "Stewie: Yeah, I read a hot tip in my language, got all hyped before checking.",
+      "Peter: The original conversation had nuance every translation just shredded to pieces.",
+      "Stewie: So I missed half the context, then doubled down on shaky info like a ...",
+      "Peter: Like a gambler who never saw the dealer shuffle properly, just the final card.",
+      "Stewie: Exactly, the feed's noise got louder when the real meaning was quietly fading.",
+      "Peter: That's why I started cross-checking original posts and their sources before reacting.",
+      "Stewie: Dapital puts global market conversations into an organized feed for a clearer research workflow.",
+      "Peter: Now I slow down, compare context, and own the final decision without jumping in.",
+      "Stewie: Much better than blindly copying my usual hype-driven moves and meme chatter.",
+      "Peter: Cross-language chaos is real; better research workflow beats rushed assumptions.",
+      "Stewie: Comment ALPHA and I'll send you the research checklist for calmer decisions.",
+    ].join("\n");
+    const rejectedNaturalnessIssues = validateProductionInventoryScript("dapital", rejectedNaturalnessCanary);
+    assert.ok(rejectedNaturalnessIssues.some((issue) => /direct declarative punch/i.test(issue)));
+    assert.ok(rejectedNaturalnessIssues.some((issue) => /ellipses or incomplete trailing thoughts/i.test(issue)));
+    assert.ok(rejectedNaturalnessIssues.some((issue) => /qualitative market claim/i.test(issue)));
     for (const globalTimingClaim of [
       "Peter: London had already closed before the timeline found the discussion.",
       "Peter: New York posted earlier while the loud timeline stayed quiet.",
@@ -817,6 +847,10 @@ describe("script generation screening", () => {
       "Peter: The algorithm pushed you into buying the top on schedule.",
       "Peter: The timeline steered traders into the exit.",
       "Peter: The feed herded the crowd into holding the bag.",
+      "Peter: Feeds made the research context look certain without any source.",
+      "Peter: Timelines pushed the claim until skepticism disappeared completely.",
+      "Peter: Algorithms hid the context while confidence grew louder.",
+      "Peter: Platforms caused the market story to feel artificially urgent.",
       "Peter: Nobody checked the original source before repeating that market story.",
       "Peter: The same market meme appears everywhere on my timeline.",
       "Stewie: Fear of missing out feels worse than checking the original source.",
