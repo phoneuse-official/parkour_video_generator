@@ -128,7 +128,9 @@ describe("script generation screening", () => {
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "seoul_caught_move regional traders"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "tokyo_trade_signal regional signal"), false);
-    assert.equal(isSourceFreeInventoryTerritory("dapital", "english_twitter_late global research context"), true);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "english_twitter_late timeline lag"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "viral_trader_noise loud accounts"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "research_context global research context"), true);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
   });
@@ -269,6 +271,12 @@ describe("script generation screening", () => {
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /owning the final response/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
+    assert.ok(!validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT
+        .replace("difficult live question", "difficult \"live\" question")
+        .replace("notes cannot", "notes can't"),
+      CLUELY_CTAS,
+    ).some((issue) => /empty quoted phrase/i.test(issue)));
     assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CALL", "Try it"), CLUELY_CTAS)
       .some((issue) => /approved action-plus-token CTA/i.test(issue)));
     assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
@@ -506,6 +514,81 @@ describe("script generation screening", () => {
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /qualitative market claim/i.test(issue)));
+    const paidPredictionCanary = [
+      "Peter: The loudest guy in your trading chat is paid every time you react.",
+      "Stewie: The momentum keeps my feed interesting even when the context stays unclear.",
+      "Peter: Every chart and hot take eventually blends into a wall of noise.",
+      "Stewie: Someone always knows the next big empty move before everyone else does.",
+      "Peter: Chasing whichever voice yells first rarely reveals the surrounding research context.",
+      "Stewie: The crowd sounds convincing when every account repeats the same market story.",
+      "Peter: Dapital brings scattered market conversations together so research context becomes easier to compare.",
+      "Stewie: Fine, my timeline gets context before my confidence starts writing checks.",
+      "Peter: Loud posts become less persuasive when you compare context before acting.",
+      "Stewie: Great, I own the final call and the consequences that follow.",
+      "Peter: Compare the surrounding context, check the source, then own the decision.",
+      "Stewie: Comment ALPHA and send me the workflow before my timeline causes another late move.",
+    ].join("\n");
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      paidPredictionCanary,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    for (const unsupportedClaim of [
+      "Peter: That account gets paid whenever traders react to the post.",
+      "Peter: Someone always knows the next market move before the crowd.",
+      "Peter: A sponsor pays that account to repeat the same market story.",
+      "Peter: Sponsoring the loudest creator makes every reaction financially useful.",
+      "Peter: That sponsorship rewards the creator for repeating market hype.",
+      "Peter: An incentive keeps that account promoting the same market story.",
+      "Peter: Incentivizing reactions makes the creator repeat that market story.",
+      "Peter: The loudest account is compensated for pushing that market story.",
+      "Peter: That account earns whenever traders react to a market post.",
+      "Peter: That creator gets a cut from every market reaction.",
+      "Peter: That voice is financially rewarded for repeating market hype.",
+      "Peter: That creator makes money whenever traders react to market hype.",
+      "Peter: That creator makes money from every reaction to market hype.",
+      "Peter: That account earns revenue from engagement with market posts.",
+      "Peter: That account receives money every time someone reacts online.",
+      "Peter: That loud creator profits from every market reaction online.",
+      "Peter: That creator publishes predictions about the next market move.",
+      "Peter: The account posted a predictive market signal without a source.",
+      "Peter: The loudest creator predicted what the market would do next.",
+      "Peter: That account claims the market is predictable from timeline noise.",
+      "Peter: The creator claims predictability from a noisy market timeline.",
+      "Peter: That timeline publishes a forecast for the next market move.",
+      "Peter: The creator is foreseeing the next move from market chatter.",
+      "Peter: The loudest account knows what comes next in the market.",
+      "Peter: That creator sees the future before the rest of the market.",
+    ]) {
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsupportedClaim,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /qualitative market claim/i.test(issue)), unsupportedClaim);
+    }
+    assert.ok(!validateSourceFreeInventoryClaims(
+      "dapital",
+      "Peter: Careful traders paid close attention to source context before forming an opinion.",
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      normalizeSourceFreeInventoryCopy(
+        "dapital",
+        normalizeInventoryBrandBridge("dapital", paidPredictionCanary, /\bDapital\b/i),
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      paidPredictionCanary.replace("next big empty move", "next big “”"),
+      DAPITAL_CTAS,
+    ).some((issue) => /empty quoted phrase/i.test(issue)));
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
       "Cluely runs an invisible overlay that listens and stays hidden on screen share.",

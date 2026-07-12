@@ -158,6 +158,9 @@ export function validateInventoryScriptShape(
   if (new Set(dialogueBodies).size !== dialogueBodies.length) {
     issues.push("inventory script must not repeat an identical dialogue line");
   }
+  if (/“\s*”|"\s*"|‘\s*’|'\s*'/u.test(script)) {
+    issues.push("inventory script must not contain an empty quoted phrase");
+  }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
     issues.push("no approved CTA token is configured");
@@ -277,6 +280,8 @@ const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead)\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
+const DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM = /\bpaid\b(?!\s+(?:(?:close|careful|more)\s+)?attention\b)|\b(?:sponsor(?:s|ed|ing|ship|ships)?|affiliates?|commission(?:s|ed|ing)?|kickbacks?|shills?|incentiv(?:e|es|ed|ing|ize|izes|ized|izing)|promot(?:e|es|ed|ing|ion|ions|ional)|compensat(?:e|es|ed|ing|ion)|monetiz(?:e|es|ed|ing|ation))\b|\b(?:earns?|profits?|gets?|takes?|makes?|receives?)\s+(?:money\s+)?(?:when(?:ever)?|every\s+time|a\s+cut|the\s+cut)\b|\b(?:earns?|makes?|gets?|receives?|takes?)\s+(?:money|income|revenue)\b|\bprofits?\s+from\b|\bfinancially\s+rewarded\b|\breward(?:ed|s|ing)\s+(?:for|when|whenever)\b/i;
+const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next)\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b/i;
 const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
 
 type InventoryDialogueSpeaker = "Peter" | "Stewie";
@@ -435,7 +440,11 @@ export function validateSourceFreeInventoryClaims(
   }
   if (
     companyId === "dapital" &&
-    DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body)
+    (
+      DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body) ||
+      DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
+      DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body)
+    )
   ) {
     issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
   }
@@ -462,7 +471,7 @@ export function validateSourceFreeInventoryClaims(
 
 function sourceRequiredTerritoryPattern(companyId: string): RegExp {
   if (companyId === "dapital") {
-    return /private|spacex|neuralink|anduril|powell|fed|authority|news|creator|earning|fee_share|kol|perp|leverage|performance_rank|leaderboard|wall_street|brokerage|solana|bnb|base|multi.?chain|token|invite|beta|availability|copy.?trade|seoul_caught_move|tokyo_trade_signal/i;
+    return /private|spacex|neuralink|anduril|powell|fed|authority|news|creator|earning|fee_share|kol|perp|leverage|performance_rank|leaderboard|wall_street|brokerage|solana|bnb|base|multi.?chain|token|invite|beta|availability|copy.?trade|seoul_caught_move|tokyo_trade_signal|english_twitter_late|viral_trader_noise/i;
   }
   if (companyId === "cluely") {
     return /salary|job_offer|question_lists|template|tool_list|meeting_ai_news|policy|statistic|sales_discovery/i;
