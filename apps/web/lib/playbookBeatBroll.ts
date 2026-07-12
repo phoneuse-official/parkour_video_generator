@@ -428,9 +428,81 @@ async function galleryBrollForSegment(params: {
       title: `library: ${candidate.clipId}`,
       anchorPhrase: null,
       attributionSource: isOfficial ? `${playbook.companyId}_official` : `${playbook.companyId}_library`,
+      libraryClipId: cached.libraryClipId,
+      sourceManifest: cached.sourceManifest,
+      rightsStatus: cached.rightsStatus,
+      allowedUse: cached.allowedUse,
+      qaStatus: cached.qaStatus,
+      approvalBasis: cached.approvalBasis,
     };
   }
   return null;
+}
+
+async function generatedBrollForSegment(params: {
+  playbook: BrandPlaybook;
+  inputProps: MainCompositionInputProps;
+  segment: FrameSegment;
+  slot: PlaybookSlot;
+  text: string;
+  startFrame: number;
+  durationFrames: number;
+  usedGeneratedCount: number;
+  usedVideoCount: number;
+  videoGenBudget: VideoGenBudget;
+  seed: string;
+  usedBrollUrls: Set<string>;
+}): Promise<FrameBroll | null> {
+  const beatConfig = params.playbook.beatBroll!;
+  const videoConfig = beatConfig.aiVideo;
+  const videoEligible =
+    videoConfig?.enabled &&
+    params.usedVideoCount < videoConfig.maxPerVideo &&
+    params.slot.librarySlot !== "hook_graphic" &&
+    (videoConfig.slots ? videoConfig.slots.includes(params.slot.name) : true);
+  if (videoEligible) {
+    const video = await generateAiVideoBroll({
+      playbook: params.playbook,
+      slot: params.slot,
+      spokenText: params.text,
+      budget: params.videoGenBudget,
+    });
+    if (video && !params.usedBrollUrls.has(video.url)) {
+      params.usedBrollUrls.add(video.url);
+      return {
+        url: video.url,
+        startFrame: params.startFrame,
+        endFrame: Math.min(params.segment.durationInFrames, params.startFrame + params.durationFrames),
+        source: "generated",
+        mediaType: "video",
+        sourceDurationSec: video.durationSec,
+        query: `${params.playbook.companyId}-aivideo | ${params.slot.name} | ${params.text.slice(0, 90)}`,
+        title: `AI video B-roll: ${params.playbook.displayName} ${params.slot.name.replace(/_/g, " ")}`,
+        anchorPhrase: null,
+        attributionSource: `aivideo_${params.playbook.companyId}`,
+      };
+    }
+  }
+  if (params.usedGeneratedCount >= beatConfig.maxGeneratedImages) return null;
+  const generatedUrl = await generateAiBroll({
+    playbook: params.playbook,
+    slot: params.slot,
+    spokenText: params.text,
+    context: contextForSegment(params.inputProps, params.segment),
+    seed: `${params.seed}:${params.segment.lineNumber}:${params.slot.name}`,
+  });
+  if (!generatedUrl) return null;
+  return {
+    url: generatedUrl,
+    startFrame: params.startFrame,
+    endFrame: Math.min(params.segment.durationInFrames, params.startFrame + params.durationFrames),
+    source: "generated",
+    mediaType: "image",
+    query: `${params.playbook.companyId}-ai | ${params.slot.name} | ${params.text.slice(0, 90)}`,
+    title: `AI B-roll: ${params.playbook.displayName} ${params.slot.name.replace(/_/g, " ")}`,
+    anchorPhrase: null,
+    attributionSource: `openai_${params.playbook.companyId}_script_context`,
+  };
 }
 
 async function brollForSegment(params: {
@@ -445,6 +517,7 @@ async function brollForSegment(params: {
   seed: string;
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
+  preferGeneratedConcept?: boolean;
 }): Promise<FrameBroll | null> {
   const { playbook } = params;
   const beatConfig = playbook.beatBroll!;
@@ -466,6 +539,17 @@ async function brollForSegment(params: {
   const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
   if (durationFrames < 10) {
     return null;
+  }
+
+  if (params.preferGeneratedConcept && slot.librarySlot === "concept_visual" && !isProductSlot(slot)) {
+    const requiredAi = await generatedBrollForSegment({
+      ...params,
+      slot,
+      text,
+      startFrame,
+      durationFrames,
+    });
+    if (requiredAi) return requiredAi;
   }
 
   const gallery = await galleryBrollForSegment({
@@ -494,45 +578,14 @@ async function brollForSegment(params: {
     }
   }
 
-  // AI VIDEO first for eligible scene slots — moving b-roll holds attention
-  // in ways a static image can't (operator: image quality was the cluely
-  // weak point). Hook slots keep the thumbnail-typography IMAGE format.
-  const videoConfig = beatConfig.aiVideo;
-  const videoEligible =
-    videoConfig?.enabled &&
-    params.usedVideoCount < videoConfig.maxPerVideo &&
-    slot.librarySlot !== "hook_graphic" &&
-    (videoConfig.slots ? videoConfig.slots.includes(slot.name) : true);
-  if (videoEligible) {
-    const video = await generateAiVideoBroll({ playbook, slot, spokenText: text, budget: params.videoGenBudget });
-    if (video && !params.usedBrollUrls.has(video.url)) {
-      params.usedBrollUrls.add(video.url);
-      return {
-        url: video.url,
-        startFrame,
-        endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
-        source: "generated",
-        mediaType: "video",
-        sourceDurationSec: video.durationSec,
-        query: `${playbook.companyId}-aivideo | ${slot.name} | ${text.slice(0, 90)}`,
-        title: `AI video B-roll: ${playbook.displayName} ${slot.name.replace(/_/g, " ")}`,
-        anchorPhrase: null,
-        attributionSource: `aivideo_${playbook.companyId}`,
-      };
-    }
-  }
-
-  const shouldGenerate = params.usedGeneratedCount < beatConfig.maxGeneratedImages;
-  const generatedUrl = shouldGenerate
-    ? await generateAiBroll({
-        playbook,
-        slot,
-        spokenText: text,
-        context: contextForSegment(params.inputProps, params.segment),
-        seed: `${params.seed}:${params.segment.lineNumber}:${slot.name}`,
-      })
-    : null;
-  if (!generatedUrl) {
+  const generated = await generatedBrollForSegment({
+    ...params,
+    slot,
+    text,
+    startFrame,
+    durationFrames,
+  });
+  if (!generated) {
     if (params.isPreReveal || params.brandRefBudget.used >= 3) {
       return null;
     }
@@ -542,17 +595,7 @@ async function brollForSegment(params: {
     }
     return reference;
   }
-  return {
-    url: generatedUrl,
-    startFrame,
-    endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
-    source: "generated",
-    mediaType: "image",
-    query: `${playbook.companyId}-ai | ${slot.name} | ${text.slice(0, 90)}`,
-    title: `AI B-roll: ${playbook.displayName} ${slot.name.replace(/_/g, " ")}`,
-    anchorPhrase: null,
-    attributionSource: `openai_${playbook.companyId}_script_context`,
-  };
+  return generated;
 }
 
 /** Every segment that can host a full-length panel gets one — dapital's rule
@@ -643,6 +686,7 @@ export async function applyPlaybookBrollToFrameProps(
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
   let videoCount = 0;
+  let requiredAiUsed = false;
   // Paid-submit budget shared across the whole video: failed generations
   // consume it too, so a broken provider can't multiply billed calls.
   const videoGenBudget: VideoGenBudget = { paidCalls: 0 };
@@ -733,8 +777,10 @@ export async function applyPlaybookBrollToFrameProps(
       usedVideoCount: videoCount,
       videoGenBudget, brandRefBudget, seed, usedBrollUrls,
       isPreReveal: isPreReveal(index),
+      preferGeneratedConcept: !requiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
     });
     if (spanCandidate?.source === "generated") {
+      requiredAiUsed = true;
       if (spanCandidate.mediaType === "video") videoCount += 1;
       else generatedCount += 1;
     }
@@ -837,8 +883,10 @@ export async function applyPlaybookBrollToFrameProps(
           seed,
           usedBrollUrls,
           isPreReveal: isPreReveal(index),
+          preferGeneratedConcept: !requiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
         });
         if (brollRaw?.source === "generated") {
+          requiredAiUsed = true;
           if (brollRaw.mediaType === "video") {
             videoCount += 1;
           } else {

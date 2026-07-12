@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -56,6 +56,7 @@ type RenderGroup = {
   title: string;
   renders: LibraryRender[];
   latestAt: string;
+  groupDownload: LibraryRender["groupDownload"];
 };
 
 type BundleSelection =
@@ -79,6 +80,9 @@ function buildGroups(renders: LibraryRender[]): RenderGroup[] {
     if (group) {
       group.renders.push(render);
       if (render.updatedAt > group.latestAt) group.latestAt = render.updatedAt;
+      if (render.groupDownload.total > group.groupDownload.total) {
+        group.groupDownload = render.groupDownload;
+      }
     } else {
       groups.set(id, {
         id,
@@ -87,6 +91,7 @@ function buildGroups(renders: LibraryRender[]): RenderGroup[] {
         title: render.groupTitle,
         renders: [render],
         latestAt: render.updatedAt,
+        groupDownload: render.groupDownload,
       });
     }
   }
@@ -117,17 +122,21 @@ export function RenderList() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bundling, setBundling] = useState(false);
   const [groupExpansion, setGroupExpansion] = useState<Record<string, boolean>>({});
+  const receiptRefreshTimers = useRef<number[]>([]);
 
   useEffect(() => setBestIds(readBestIds()), []);
+  useEffect(() => () => clearReceiptRefreshTimers(), []);
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(queryInput.trim()), 300);
     return () => window.clearTimeout(timer);
   }, [queryInput]);
 
-  async function load(reset: boolean, nextCursor?: string | null) {
-    if (reset) setLoading(true);
-    else setLoadingMore(true);
-    setError(null);
+  async function load(reset: boolean, nextCursor?: string | null, preserveSelection = false) {
+    if (!preserveSelection) {
+      if (reset) setLoading(true);
+      else setLoadingMore(true);
+      setError(null);
+    }
     const params = new URLSearchParams({ pipeline, limit: "36" });
     if (query) params.set("query", query);
     if (gate !== "all") params.set("gate", gate);
@@ -143,20 +152,27 @@ export function RenderList() {
       if (!response.ok || !Array.isArray(payload?.renders)) {
         throw new Error(payload?.error || `Library failed (HTTP ${response.status}).`);
       }
-      setRenders((current) => reset ? payload.renders! : mergeUnique(current, payload.renders!));
+      setRenders((current) => reset
+        ? preserveSelection ? mergeUnique(current, payload.renders!) : payload.renders!
+        : mergeUnique(current, payload.renders!));
       setSummary(payload.summary ?? EMPTY_SUMMARY);
       setCursor(payload.nextCursor ?? null);
-      if (reset) setSelectedIds(new Set());
+      if (reset && !preserveSelection) setSelectedIds(new Set());
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Library failed to load.");
-      if (reset) setRenders([]);
+      if (!preserveSelection) {
+        setError(reason instanceof Error ? reason.message : "Library failed to load.");
+        if (reset) setRenders([]);
+      }
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (!preserveSelection) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
   useEffect(() => {
+    clearReceiptRefreshTimers();
     void load(true);
     // load is intentionally keyed by the server-side filters only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -187,6 +203,17 @@ export function RenderList() {
     });
   }
 
+  function scheduleReceiptRefresh() {
+    clearReceiptRefreshTimers();
+    receiptRefreshTimers.current = [2_000, 10_000, 30_000, 120_000, 300_000, 900_000].map((delay) =>
+      window.setTimeout(() => void load(true, null, true), delay));
+  }
+
+  function clearReceiptRefreshTimers() {
+    for (const timer of receiptRefreshTimers.current) window.clearTimeout(timer);
+    receiptRefreshTimers.current = [];
+  }
+
   async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number) {
     if ("ids" in selection && selection.ids.length === 0) return;
     setBundling(true);
@@ -200,6 +227,7 @@ export function RenderList() {
       if (!response.ok || !payload?.bundle?.href) throw new Error(payload?.error || `Bundle failed (HTTP ${response.status}).`);
       toast.success(t("Bundle ready: {n} videos", { n: payload.bundle.count ?? expectedCount ?? 0 }));
       window.location.assign(payload.bundle.href);
+      scheduleReceiptRefresh();
     } catch (reason) {
       toast.error(
         lang === "zh"
@@ -288,6 +316,11 @@ export function RenderList() {
           {groups.map((group) => {
             const passCount = group.renders.filter((render) => render.readyToPost).length;
             const expanded = groupExpansion[group.id] ?? group.renders.length <= 6;
+            const groupTotal = group.groupDownload.total || group.renders.length;
+            const groupFullyDownloaded = groupTotal > 0 && group.groupDownload.downloaded >= groupTotal;
+            const groupDownloadedAt = group.groupDownload.lastDownloadedAt
+              ? new Date(group.groupDownload.lastDownloadedAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)
+              : "";
             return (
               <section key={group.id} className="overflow-hidden rounded-lg border border-border bg-card">
                 <header className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -295,12 +328,26 @@ export function RenderList() {
                     <div className="flex flex-wrap items-center gap-2">
                       <Layers3 className="h-4 w-4 text-blue-400" />
                       <h2 className="truncate text-sm font-semibold">{t(group.title)}</h2>
-                      <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: group.renders.length })}</span>
+                      <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
                       {passCount > 0 && <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
+                      {group.groupDownload.downloaded > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">
+                          <CheckCircle2 className="h-3 w-3" />
+                          {t("{downloaded}/{total} downloaded", {
+                            downloaded: group.groupDownload.downloaded,
+                            total: groupTotal,
+                          })}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {new Date(group.latestAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)}
                     </p>
+                    {groupFullyDownloaded && groupDownloadedAt && (
+                      <p className="mt-1 text-xs font-medium text-green-400">
+                        {t("Batch downloaded {time}", { time: groupDownloadedAt })}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -313,7 +360,27 @@ export function RenderList() {
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
                     <Link href={PIPELINE_META[group.pipeline].href} className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
-                    <button type="button" disabled={bundling} onClick={() => void downloadBundle({ pipeline: group.pipeline, groupId: group.groupId }, group.title, group.renders.length)} className="inline-flex h-9 items-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400"><FolderDown className="h-3.5 w-3.5" />{t("Download group")}</button>
+                    <button
+                      type="button"
+                      disabled={bundling}
+                      onClick={() => {
+                        if (
+                          groupFullyDownloaded &&
+                          !window.confirm(t("This group was fully downloaded at {time}. Download it again?", {
+                            time: groupDownloadedAt,
+                          }))
+                        ) return;
+                        void downloadBundle(
+                          { pipeline: group.pipeline, groupId: group.groupId },
+                          group.title,
+                          groupTotal,
+                        );
+                      }}
+                      className="inline-flex h-9 items-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400"
+                    >
+                      <FolderDown className="h-3.5 w-3.5" />
+                      {t(groupFullyDownloaded ? "Download group again" : "Download group")}
+                    </button>
                   </div>
                 </header>
                 {expanded && (
@@ -326,6 +393,7 @@ export function RenderList() {
                         selected={selectedIds.has(render.id)}
                         onToggleBest={() => toggleBest(render.id)}
                         onToggleSelected={() => toggleSelected(render.id)}
+                        onDownloadStarted={scheduleReceiptRefresh}
                       />
                     ))}
                   </div>

@@ -37,13 +37,20 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inflateRawSync } from "node:zlib";
 
 import { isCompanyId } from "../config/brand";
 import { isPlaybookCompany } from "../lib/brandPlaybook";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import { computeBrollDensity } from "../lib/brollDensity";
 import { narrationGainForText } from "../lib/ctaAudio";
+import {
+  exclusiveVariantId,
+  readJsonExclusiveScripts,
+  readXlsxExclusiveScripts,
+  slugifyExclusiveAngle,
+  type ExclusiveScriptRow,
+} from "../lib/exclusiveBatchWorkbook";
+import { validateExclusiveBrollMix } from "../lib/exclusiveBatchQuality";
 import type { MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
 import { internalWorkerProxyHeaders } from "../lib/workerProxyAccess";
@@ -83,11 +90,7 @@ export type AudioMixGraph = {
   totalDurationSec: number;
 };
 
-export type XlsxScriptRow = {
-  number: number;
-  angle: string;
-  script: string;
-};
+export type XlsxScriptRow = ExclusiveScriptRow;
 
 type BatchResult = {
   number: number;
@@ -100,6 +103,7 @@ type BatchResult = {
   qaStatus?: "pass" | "repair" | "fail" | "unscored";
   gateScore?: number;
   publishReady?: boolean;
+  outputPath?: string;
   error?: string;
 };
 
@@ -115,18 +119,11 @@ const PUBLIC_DIR = path.join(WEB_ROOT, "public");
 const OPENING_FRAME_DIR = path.join(PUBLIC_DIR, "assets", "opening-frame");
 
 export function slugifyAngle(value: string, fallback: string): string {
-  const slug = value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 44)
-    .replace(/-+$/, "");
-  return slug || fallback;
+  return slugifyExclusiveAngle(value, fallback);
 }
 
 export function buildVariantId(number: number, angle: string): string {
-  const padded = String(number).padStart(3, "0");
-  return `xlsx-${padded}-${slugifyAngle(angle, `script-${number}`)}`;
+  return exclusiveVariantId(number, angle);
 }
 
 export function rewriteGeneratedAssetUrls(
@@ -256,128 +253,6 @@ export function buildAudioMixGraph(
   };
 }
 
-// --- Minimal .xlsx reader (zip + worksheet XML), no new dependencies. ---
-
-function readZipEntries(buffer: Buffer): Map<string, Buffer> {
-  let eocdOffset = -1;
-  const scanStart = Math.max(0, buffer.length - 22 - 65535);
-  for (let offset = buffer.length - 22; offset >= scanStart; offset -= 1) {
-    if (buffer.readUInt32LE(offset) === 0x06054b50) {
-      eocdOffset = offset;
-      break;
-    }
-  }
-  if (eocdOffset < 0) {
-    throw new Error("Not a valid .xlsx file (zip end-of-central-directory not found).");
-  }
-  const entryCount = buffer.readUInt16LE(eocdOffset + 10);
-  let cursor = buffer.readUInt32LE(eocdOffset + 16);
-  const entries = new Map<string, Buffer>();
-  for (let index = 0; index < entryCount; index += 1) {
-    if (buffer.readUInt32LE(cursor) !== 0x02014b50) {
-      throw new Error("Corrupt .xlsx file (bad central directory entry).");
-    }
-    const method = buffer.readUInt16LE(cursor + 10);
-    const compressedSize = buffer.readUInt32LE(cursor + 20);
-    const nameLength = buffer.readUInt16LE(cursor + 28);
-    const extraLength = buffer.readUInt16LE(cursor + 30);
-    const commentLength = buffer.readUInt16LE(cursor + 32);
-    const localOffset = buffer.readUInt32LE(cursor + 42);
-    if (compressedSize === 0xffffffff || localOffset === 0xffffffff) {
-      throw new Error("Zip64 .xlsx files are not supported by this reader.");
-    }
-    const name = buffer.subarray(cursor + 46, cursor + 46 + nameLength).toString("utf8");
-    const localNameLength = buffer.readUInt16LE(localOffset + 26);
-    const localExtraLength = buffer.readUInt16LE(localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
-    const data = buffer.subarray(dataStart, dataStart + compressedSize);
-    if (method === 0) {
-      entries.set(name, Buffer.from(data));
-    } else if (method === 8) {
-      entries.set(name, inflateRawSync(data));
-    } else {
-      throw new Error(`Unsupported zip compression method ${method} for ${name}.`);
-    }
-    cursor += 46 + nameLength + extraLength + commentLength;
-  }
-  return entries;
-}
-
-function decodeXmlEntities(value: string): string {
-  return value
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&");
-}
-
-function concatTextRuns(xml: string): string {
-  let text = "";
-  for (const match of xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)) {
-    text += decodeXmlEntities(match[1] ?? "");
-  }
-  return text;
-}
-
-function parseSharedStrings(xml: string | null): string[] {
-  if (!xml) {
-    return [];
-  }
-  return [...xml.matchAll(/<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g)].map((match) =>
-    concatTextRuns(match[1] ?? ""),
-  );
-}
-
-function columnIndexFromCellRef(ref: string): number {
-  let index = 0;
-  for (const char of ref) {
-    if (char < "A" || char > "Z") {
-      break;
-    }
-    index = index * 26 + (char.charCodeAt(0) - 64);
-  }
-  return index - 1;
-}
-
-function parseSheetRows(xml: string, sharedStrings: string[]): string[][] {
-  const rows: string[][] = [];
-  for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-    const cells: string[] = [];
-    for (const cellMatch of (rowMatch[1] ?? "").matchAll(
-      /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g,
-    )) {
-      const attrs = cellMatch[1] ?? "";
-      const body = cellMatch[2] ?? "";
-      const refMatch = attrs.match(/\br="([A-Z]+)\d*"/);
-      if (!refMatch?.[1]) {
-        continue;
-      }
-      const columnIndex = columnIndexFromCellRef(refMatch[1]);
-      const cellType = attrs.match(/\bt="([^"]+)"/)?.[1] ?? "n";
-      let value = "";
-      if (cellType === "s") {
-        const shared = body.match(/<v[^>]*>([\s\S]*?)<\/v>/)?.[1];
-        value = shared === undefined ? "" : (sharedStrings[Number(shared.trim())] ?? "");
-      } else if (cellType === "inlineStr") {
-        value = concatTextRuns(body);
-      } else {
-        const raw = body.match(/<v[^>]*>([\s\S]*?)<\/v>/)?.[1];
-        value = raw === undefined ? "" : decodeXmlEntities(raw);
-      }
-      if (columnIndex >= 0) {
-        cells[columnIndex] = value;
-      }
-    }
-    rows.push(cells);
-  }
-  return rows;
-}
-
 /**
  * Mirrors scripts/dapital_batch_from_xlsx.py read_scripts(): first worksheet,
  * header row skipped, column A = number (falls back to the running count),
@@ -389,63 +264,14 @@ export function readJsonScripts(
   raw: string,
   options: { start: number; limit: number },
 ): XlsxScriptRow[] {
-  const parsed = JSON.parse(raw) as { scripts?: XlsxScriptRow[] } | XlsxScriptRow[];
-  const rows = Array.isArray(parsed) ? parsed : parsed.scripts ?? [];
-  return rows
-    .filter((row) => row && typeof row.script === "string" && row.script.trim())
-    .map((row, index) => ({
-      number: Number.isFinite(row.number) ? row.number : index + 1,
-      angle: String(row.angle ?? ""),
-      script: row.script,
-    }))
-    .filter((row) => row.number >= options.start)
-    .slice(0, options.limit);
+  return readJsonExclusiveScripts(raw, options);
 }
 
 export function readXlsxScripts(
   buffer: Buffer,
   options: { start: number; limit: number },
 ): XlsxScriptRow[] {
-  const entries = readZipEntries(buffer);
-  const sheetNames = [...entries.keys()]
-    .filter((name) => /^xl\/worksheets\/sheet\d+\.xml$/.test(name))
-    .sort(
-      (a, b) =>
-        Number(a.match(/(\d+)/)?.[1] ?? 0) - Number(b.match(/(\d+)/)?.[1] ?? 0),
-    );
-  const sheetName = entries.has("xl/worksheets/sheet1.xml")
-    ? "xl/worksheets/sheet1.xml"
-    : sheetNames[0];
-  const sheetXml = sheetName ? entries.get(sheetName) : undefined;
-  if (!sheetXml) {
-    throw new Error("No worksheet found in the .xlsx file.");
-  }
-  const sharedStrings = parseSharedStrings(
-    entries.get("xl/sharedStrings.xml")?.toString("utf8") ?? null,
-  );
-  const rows = parseSheetRows(sheetXml.toString("utf8"), sharedStrings);
-  const scripts: XlsxScriptRow[] = [];
-  let sheetRowIndex = 0;
-  for (const row of rows.slice(1)) {
-    sheetRowIndex += 1;
-    const script = (row[5] ?? "").trim();
-    if (!script) {
-      continue;
-    }
-    const angle = (row[1] ?? "").trim();
-    const parsedNumber = Number.parseInt((row[0] ?? "").trim(), 10);
-    // Sheet position, not scripts.length: the latter counts only rows kept
-    // after --start filtering, so blank-numbered rows collided on one id.
-    const number = Number.isFinite(parsedNumber) ? parsedNumber : sheetRowIndex;
-    if (number < options.start) {
-      continue;
-    }
-    scripts.push({ number, angle, script });
-    if (scripts.length >= options.limit) {
-      break;
-    }
-  }
-  return scripts;
+  return readXlsxExclusiveScripts(buffer, options);
 }
 
 // --- Runtime pieces (server calls, subprocesses, per-item pipeline). ---
@@ -734,6 +560,13 @@ type CompositionBrollRow = {
   kind: string;
   source: string;
   title: string;
+  url: string;
+  libraryClipId?: string;
+  sourceManifest?: string;
+  rightsStatus?: string;
+  allowedUse?: string;
+  qaStatus?: string;
+  approvalBasis?: string;
 };
 
 /** Writes <final>.composition.json — the per-video composition audit that the
@@ -776,6 +609,13 @@ export async function writeCompositionAudit(
         kind,
         source: attribution || String(broll.source ?? ""),
         title: title.slice(0, 80),
+        url: String(broll.url ?? ""),
+        libraryClipId: typeof broll.libraryClipId === "string" ? broll.libraryClipId : undefined,
+        sourceManifest: typeof broll.sourceManifest === "string" ? broll.sourceManifest : undefined,
+        rightsStatus: typeof broll.rightsStatus === "string" ? broll.rightsStatus : undefined,
+        allowedUse: typeof broll.allowedUse === "string" ? broll.allowedUse : undefined,
+        qaStatus: typeof broll.qaStatus === "string" ? broll.qaStatus : undefined,
+        approvalBasis: typeof broll.approvalBasis === "string" ? broll.approvalBasis : undefined,
       });
       counts[kind] = (counts[kind] ?? 0) + 1;
       if (firstBrandSec === null && (kind === "official" || kind === "brand_reference")) {
@@ -797,6 +637,13 @@ export async function writeCompositionAudit(
       kind: `${kind}-span`,
       source: attribution || String(broll.source ?? ""),
       title: `[spans 2 lines] ${title}`.slice(0, 80),
+      url: String(broll.url ?? ""),
+      libraryClipId: typeof broll.libraryClipId === "string" ? broll.libraryClipId : undefined,
+      sourceManifest: typeof broll.sourceManifest === "string" ? broll.sourceManifest : undefined,
+      rightsStatus: typeof broll.rightsStatus === "string" ? broll.rightsStatus : undefined,
+      allowedUse: typeof broll.allowedUse === "string" ? broll.allowedUse : undefined,
+      qaStatus: typeof broll.qaStatus === "string" ? broll.qaStatus : undefined,
+      approvalBasis: typeof broll.approvalBasis === "string" ? broll.approvalBasis : undefined,
     });
     counts[`${kind}-span`] = (counts[`${kind}-span`] ?? 0) + 1;
   }
@@ -813,6 +660,7 @@ export async function writeCompositionAudit(
     durationSec: Math.round((cursor / fps) * 10) / 10,
     firstBrandSec,
     brollCounts: counts,
+    mixDecision: validateExclusiveBrollMix(props),
     density,
     brolls: rows,
   };
@@ -935,6 +783,7 @@ type CliArgs = {
   repairRounds: number;
   deliverDir: string | undefined;
   fanout: number;
+  resultManifest: string | undefined;
 };
 
 function parseArgs(): CliArgs {
@@ -974,6 +823,7 @@ function parseArgs(): CliArgs {
     autoRepairGate: hasFlag("auto-repair-gate"),
     repairRounds: Math.max(1, Math.min(2, Number.parseInt(argValue("repair-rounds") ?? "2", 10) || 2)),
     deliverDir: argValue("deliver-dir") ? path.resolve(argValue("deliver-dir")!) : undefined,
+    resultManifest: argValue("result-manifest") ? path.resolve(argValue("result-manifest")!) : undefined,
     // Master x variant fan-out: each extra copy renders under variantId-fN.
     // Different variantIds change the TTS audio filenames, which reseed the
     // broll rotation/AI picks, and the background selection is random per
@@ -1042,6 +892,13 @@ async function runDapitalAutoRepair(params: {
 async function main(): Promise<number> {
   const args = parseArgs();
   await loadEnvFiles(WEB_ROOT);
+  if (args.gate) {
+    const { isTwelveLabsConfigured } = await import("../lib/_node/twelveLabsConfig");
+    if (!isTwelveLabsConfigured()) {
+      console.error("Twelve Labs final QA is required for Exclusive production, but it is not configured.");
+      return 1;
+    }
+  }
   // Imported dynamically after loadEnvFiles: GENERATED_DIR is resolved from
   // process.env at module load, and the server's world must win over the
   // compiled-in default.
@@ -1077,7 +934,7 @@ async function main(): Promise<number> {
 
   if (!args.execute) {
     for (const item of scripts) {
-      for (const variantId of fanoutIds(buildVariantId(item.number, item.angle))) {
+      for (const variantId of fanoutIds(item.variantId ?? buildVariantId(item.number, item.angle))) {
         const finalPath = generatedPaths.getGeneratedRenderPath(args.company, variantId);
         const status = isCachedRender(finalPath) ? "cached" : "will render";
         console.log(`[${item.number}] ${variantId} -> ${finalPath} (${status})`);
@@ -1100,8 +957,23 @@ async function main(): Promise<number> {
 
   const results: BatchResult[] = [];
   const workItems = scripts.flatMap((item) =>
-    fanoutIds(buildVariantId(item.number, item.angle)).map((variantId) => ({ ...item, variantId, vetoRetried: false })),
+    fanoutIds(item.variantId ?? buildVariantId(item.number, item.angle))
+      .map((variantId) => ({ ...item, variantId, vetoRetried: false, qualityRetried: false })),
   );
+  const persistResults = async (): Promise<void> => {
+    if (!args.resultManifest) return;
+    await mkdir(path.dirname(args.resultManifest), { recursive: true });
+    const tempPath = `${args.resultManifest}.${process.pid}.tmp`;
+    await writeFile(tempPath, JSON.stringify({
+      company: args.company,
+      workbook: args.xlsxPath,
+      expected: workItems.length,
+      updatedAt: new Date().toISOString(),
+      results,
+    }, null, 2), "utf8");
+    await rename(tempPath, args.resultManifest);
+  };
+  await persistResults();
   for (let itemIndex = 0; itemIndex < workItems.length; itemIndex += 1) {
     const item = workItems[itemIndex];
     const variantId = item.variantId;
@@ -1145,7 +1017,9 @@ async function main(): Promise<number> {
         qaStatus: cachedGate.status,
         gateScore: cachedGate.score ?? undefined,
         publishReady: cachedGate.readyToPost,
+        outputPath: finalPath,
       });
+      await persistResults();
       continue;
     }
     const mutedPropsPath = path.join(workDir, `${scopedId}-muted.json`);
@@ -1176,6 +1050,13 @@ async function main(): Promise<number> {
 
       const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
       const props = JSON.parse(await readFile(propsPath, "utf8")) as CliRenderProps;
+      const brollMix = validateExclusiveBrollMix(props);
+      if (!brollMix.ok) {
+        throw new Error(
+          `exclusive quality preflight failed: ${brollMix.errors.join(" ")} ` +
+          `(AI=${brollMix.generatedCount}, gallery=${brollMix.galleryCount})`,
+        );
+      }
       if (!(props as { openingFrameFile?: string }).openingFrameFile) {
         try {
           const { loadBrandPlaybook } = await import("@/lib/brandPlaybook");
@@ -1210,9 +1091,7 @@ async function main(): Promise<number> {
       for (const tempPath of [mutedPropsPath, mutedVideoPath]) {
         await unlink(tempPath).catch(() => {});
       }
-      await writeCompositionAudit(finalPath, props, args.company, variantId).catch((error) => {
-        console.warn(`[${item.number}] composition audit failed: ${error instanceof Error ? error.message : error}`);
-      });
+      await writeCompositionAudit(finalPath, props, args.company, variantId);
       let gateDecision: string | undefined;
       let gateReport: TwelveLabsGateReport | undefined;
       if (args.gate) {
@@ -1241,13 +1120,24 @@ async function main(): Promise<number> {
         }
         try {
           const { runTwelveLabsFinalGate, evaluateTwelveLabsGate } = await import("@/lib/twelveLabsFinalGate");
-          const report = await runTwelveLabsFinalGate({
+          let report = await runTwelveLabsFinalGate({
             companyId: args.company as never,
             variantId,
             scope: "production",
             videoPath: gateVideoPath,
             inputProps: props as never,
           });
+          if (report.status === "error") {
+            console.warn(`[${item.number}] Twelve Labs QA error — retrying once`);
+            report = await runTwelveLabsFinalGate({
+              companyId: args.company as never,
+              variantId,
+              scope: "production",
+              videoPath: gateVideoPath,
+              inputProps: props as never,
+              force: true,
+            });
+          }
           gateReport = report as TwelveLabsGateReport;
           if (gateVideoPath !== finalPath) {
             // The gate names its sidecar by replacing `.mp4` with
@@ -1256,6 +1146,16 @@ async function main(): Promise<number> {
             const qaReport = gateVideoPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
             const finalReport = finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
             await copyFile(qaReport, finalReport).catch(() => {});
+          }
+          if (gateReport.status !== "completed") {
+            await rename(finalPath, `${finalPath}.gate-pending`).catch(() => {});
+            await rename(
+              `${finalPath}.composition.json`,
+              `${finalPath}.gate-pending.composition.json`,
+            ).catch(() => {});
+            throw new Error(
+              `Twelve Labs final QA did not complete (${gateReport.reason ?? gateReport.status}).`,
+            );
           }
           gateDecision = gateReport.decision ?? gateReport.status;
           const verdict = evaluateTwelveLabsGate(report);
@@ -1270,7 +1170,7 @@ async function main(): Promise<number> {
             throw new Error(`Twelve Labs gate vetoed (confirmed fail): ${verdict.notes[0] ?? ""}`);
           }
         } catch (error) {
-          if (error instanceof Error && /vetoed/.test(error.message)) {
+          if (error instanceof Error && /vetoed|final QA did not complete/.test(error.message)) {
             throw error;
           }
           console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
@@ -1372,7 +1272,9 @@ async function main(): Promise<number> {
         qaStatus: publishGate.status,
         gateScore: publishGate.score ?? undefined,
         publishReady: publishGate.readyToPost,
+        outputPath: publishPath,
       });
+      await persistResults();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/vetoed/.test(message) && !item.vetoRetried) {
@@ -1386,6 +1288,14 @@ async function main(): Promise<number> {
         itemIndex -= 1;
         continue;
       }
+      if (/exclusive quality preflight failed/.test(message) && !item.qualityRetried) {
+        console.warn(`[${item.number}] ${message} — regenerating once with fresh B-roll`);
+        const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
+        await unlink(propsPath).catch(() => {});
+        item.qualityRetried = true;
+        itemIndex -= 1;
+        continue;
+      }
       console.error(`[${item.number}] failed ${variantId}: ${message.slice(0, 400)}`);
       results.push({
         number: item.number,
@@ -1393,6 +1303,7 @@ async function main(): Promise<number> {
         status: "failed",
         error: message.slice(0, 400),
       });
+      await persistResults();
     }
   }
 
@@ -1408,10 +1319,9 @@ async function main(): Promise<number> {
   const repair = results.filter((result) => result.qaStatus === "repair").length;
   const unscored = results.filter((result) => result.qaStatus === "unscored").length;
   console.log(`SUMMARY: ${succeeded} rendered, ${publishReady} publish-ready, ${repair} repair, ${unscored} unscored, ${results.length - succeeded} failed out of ${results.length}`);
-  // The exclusive-client batch UI maps exit code 0 -> "completed" and nonzero
-  // -> "failed", so only an all-failed batch exits nonzero; partial failures
-  // are surfaced by the SUMMARY line in the log.
-  return succeeded === 0 ? 1 : 0;
+  // A batch is complete only when every reserved item has a concrete result;
+  // any partial failure stays visible as a failed run instead of a green card.
+  return succeeded === results.length && results.length === workItems.length ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

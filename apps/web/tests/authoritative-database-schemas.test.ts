@@ -114,6 +114,12 @@ test("schema CLI initializes and idempotently verifies all four authoritative da
     ).get()?.count,
     1,
   );
+  assert.equal(
+    renderDatabase.prepare(
+      "SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='render_artifact_download_receipts'",
+    ).get()?.count,
+    1,
+  );
   renderDatabase.close();
 
   const workerDatabase = openDatabase(path.join(root, "video-worker", "codex_video.sqlite"));

@@ -36,6 +36,10 @@ type DapitalLibraryClip = {
   height?: number;
   durationSec?: number;
   sourceManifest: string;
+  rightsStatus: "stock_free_license" | "official_brand_content" | "user_supplied_approved";
+  allowedUse: "production";
+  qaStatus: "pass";
+  approvalBasis: "clip_qa" | "production_metadata" | "manifest_policy";
 };
 
 export type DapitalLibraryCandidateSummary = {
@@ -53,6 +57,11 @@ export type DapitalLibraryCandidateSummary = {
   memeCategories: string[];
   hookUseCases: string[];
   selectionPriority?: string;
+  sourceManifest: string;
+  rightsStatus: DapitalLibraryClip["rightsStatus"];
+  allowedUse: DapitalLibraryClip["allowedUse"];
+  qaStatus: DapitalLibraryClip["qaStatus"];
+  approvalBasis: DapitalLibraryClip["approvalBasis"];
 };
 
 type ResolvedDapitalBroll = {
@@ -64,6 +73,12 @@ type ResolvedDapitalBroll = {
   query: string;
   attributionUrl?: string;
   attributionSource?: string;
+  libraryClipId: string;
+  sourceManifest: string;
+  rightsStatus: DapitalLibraryClip["rightsStatus"];
+  allowedUse: DapitalLibraryClip["allowedUse"];
+  qaStatus: DapitalLibraryClip["qaStatus"];
+  approvalBasis: DapitalLibraryClip["approvalBasis"];
 };
 
 const DAPITAL_BROLL_ROOT =
@@ -292,6 +307,23 @@ function sequence(block: string, key: string): string[] {
   return values;
 }
 
+function nestedScalar(block: string, section: string, key: string): string | undefined {
+  const sectionMatch = new RegExp(`^  ${section}:\\s*$([\\s\\S]*?)(?=^  [a-zA-Z0-9_]+:|(?![\\s\\S]))`, "m").exec(block);
+  if (!sectionMatch?.[1]) return undefined;
+  return cleanScalar(new RegExp(`^    ${key}:\\s*(.+?)\\s*$`, "m").exec(sectionMatch[1])?.[1]);
+}
+
+function nestedSequence(block: string, section: string, key: string): string[] {
+  const sectionMatch = new RegExp(`^  ${section}:\\s*$([\\s\\S]*?)(?=^  [a-zA-Z0-9_]+:|(?![\\s\\S]))`, "m").exec(block);
+  if (!sectionMatch?.[1]) return [];
+  const keyMatch = new RegExp(`^    ${key}:\\s*(?:&[a-zA-Z0-9_]+)?\\s*$([\\s\\S]*?)(?=^    [a-zA-Z0-9_]+:|(?![\\s\\S]))`, "m")
+    .exec(sectionMatch[1]);
+  if (!keyMatch?.[1]) return [];
+  return [...keyMatch[1].matchAll(/^      -\s*(.+?)\s*$/gm)]
+    .map((match) => cleanScalar(match[1]))
+    .filter((value): value is string => Boolean(value));
+}
+
 function splitClipBlocks(raw: string): string[] {
   return raw
     .split(/\n(?=-\s+clip_id:)/g)
@@ -309,6 +341,84 @@ function hasProductionBlocker(block: string): boolean {
     /\bunknown_high_risk\b/i.test(block) ||
     /\bcopyright_ip\b/i.test(block) ||
     /\bunapproved_logo\b/i.test(block);
+}
+
+type ProductionApproval = Pick<
+  DapitalLibraryClip,
+  "rightsStatus" | "allowedUse" | "qaStatus" | "approvalBasis"
+>;
+
+function productionApprovalForBlock(
+  block: string,
+  manifestHeader: string,
+  officialProduct: boolean,
+): ProductionApproval | null {
+  const explicitQaStatus = nestedScalar(block, "qa", "status")?.toLowerCase();
+  let rightsStatus = (
+    nestedScalar(block, "rights", "rights_status") ?? scalar(block, "rights_status")
+  )?.toLowerCase();
+  const allowedUse = [
+    ...nestedSequence(block, "rights", "allowed_use"),
+    ...(nestedScalar(block, "rights", "allowed_use")?.split(/[\s,\[\]]+/).filter(Boolean) ?? []),
+    ...(scalar(block, "allowed_use")?.split(/[\s,\[\]]+/).filter(Boolean) ?? []),
+  ].map((value) => value.toLowerCase());
+  const reviewStatus = scalar(block, "review_status")?.toLowerCase() ?? "";
+  const blockedQa = /needs_review|needs_rights_review|quarantined|needs_replacement|fail/.test(explicitQaStatus ?? "") ||
+    /needs_|hook_candidate_needs_review|loop_required_before_hook/.test(reviewStatus);
+  const allowedRights = new Set(["stock_free_license", "official_brand_content", "user_supplied_approved"]);
+  let productionApproved = allowedUse.includes("production") || /\bapproved_production\b/i.test(block);
+  let approvalBasis: ProductionApproval["approvalBasis"] = explicitQaStatus === "pass"
+    ? "clip_qa"
+    : "production_metadata";
+
+  // Two older, hand-reviewed Dapital pools carry their license once at the
+  // manifest level instead of repeating it on every clip. Accept only these
+  // explicit active-pool policies; every other missing-rights clip fails
+  // closed.
+  if (!rightsStatus && explicitQaStatus === "pass") {
+    if (
+      officialProduct &&
+      /\bstatus:\s*active_official_product_pool\b/i.test(manifestHeader) &&
+      /official|client-provided/i.test(manifestHeader) &&
+      /production use/i.test(manifestHeader)
+    ) {
+      rightsStatus = "official_brand_content";
+      productionApproved = true;
+      approvalBasis = "manifest_policy";
+    } else if (
+      /\bstatus:\s*active_real_market_context_pool\b/i.test(manifestHeader) &&
+      /commercial-use|free stock video license|free stock/i.test(manifestHeader)
+    ) {
+      rightsStatus = "stock_free_license";
+      productionApproved = true;
+      approvalBasis = "manifest_policy";
+    }
+  }
+
+  if (
+    blockedQa ||
+    (explicitQaStatus !== undefined && explicitQaStatus !== "pass") ||
+    !productionApproved ||
+    !allowedRights.has(rightsStatus ?? "")
+  ) {
+    return null;
+  }
+
+  // Newer production manifests use rights_status + allowed_use at clip
+  // level. When they omit a separate qa block, require complete media
+  // metadata before treating that production approval as the QA receipt.
+  if (
+    explicitQaStatus === undefined &&
+    !(numberScalar(block, "width") && numberScalar(block, "height") && numberScalar(block, "duration_sec"))
+  ) {
+    return null;
+  }
+  return {
+    rightsStatus: rightsStatus as ProductionApproval["rightsStatus"],
+    allowedUse: "production",
+    qaStatus: "pass",
+    approvalBasis,
+  };
 }
 
 function isDapitalStrictSelfMadeClip(clip: Pick<
@@ -339,6 +449,8 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
   } catch {
     return [];
   }
+  const clipsHeaderIndex = raw.search(/^clips:\s*$/m);
+  const manifestHeader = clipsHeaderIndex >= 0 ? raw.slice(0, clipsHeaderIndex) : "";
 
   const clips: DapitalLibraryClip[] = [];
   for (const block of splitClipBlocks(raw)) {
@@ -356,10 +468,12 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
     const officialDapitalProduct =
       creatorHandle?.toLowerCase() === "trydapital" &&
       slotTypes.some((slot) => slot === "product_bridge" || slot === "cta_card");
+    const approval = productionApprovalForBlock(block, manifestHeader, officialDapitalProduct);
     if (
       !clipId ||
       BLOCKED_DAPITAL_CLIP_IDS.has(clipId) ||
-      (!officialDapitalProduct && hasProductionBlocker(block)) ||
+      hasProductionBlocker(block) ||
+      !approval ||
       !localPath ||
       localPath.includes("..") ||
       path.isAbsolute(localPath)
@@ -396,6 +510,7 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
       height: numberScalar(block, "height"),
       durationSec: numberScalar(block, "duration_sec"),
       sourceManifest: relativeManifestPath,
+      ...approval,
     };
     if (isDapitalStrictSelfMadeClip(clip)) {
       continue;
@@ -617,6 +732,10 @@ export type DapitalLibraryClipSummary = {
   durationSec?: number;
   hookEligible: boolean;
   sourceManifest: string;
+  rightsStatus: DapitalLibraryClip["rightsStatus"];
+  allowedUse: DapitalLibraryClip["allowedUse"];
+  qaStatus: DapitalLibraryClip["qaStatus"];
+  approvalBasis: DapitalLibraryClip["approvalBasis"];
 };
 
 /** Every company with a curated library: playbook companies plus the legacy
@@ -654,20 +773,43 @@ export async function listAllDapitalLibraryClips(
     durationSec: clip.durationSec,
     hookEligible: clip.hookEligible,
     sourceManifest: clip.sourceManifest,
+    rightsStatus: clip.rightsStatus,
+    allowedUse: clip.allowedUse,
+    qaStatus: clip.qaStatus,
+    approvalBasis: clip.approvalBasis,
   }));
 }
 
 /** Resolves a library clip to a served /generated URL (copies on demand). */
 export async function cacheDapitalLibraryClipUrl(
   clipId: string,
-): Promise<{ url: string; mediaType: BrollMediaType; durationSec?: number } | null> {
+): Promise<{
+  url: string;
+  mediaType: BrollMediaType;
+  durationSec?: number;
+  libraryClipId: string;
+  sourceManifest: string;
+  rightsStatus: DapitalLibraryClip["rightsStatus"];
+  allowedUse: DapitalLibraryClip["allowedUse"];
+  qaStatus: DapitalLibraryClip["qaStatus"];
+  approvalBasis: DapitalLibraryClip["approvalBasis"];
+} | null> {
   const library = await loadLibraries(allLibraryCompanyIds());
   const clip = library.find((item) => item.clipId === clipId);
   if (!clip) {
     return null;
   }
   const cached = await cacheClip(clip);
-  return { ...cached, durationSec: clip.durationSec };
+  return {
+    ...cached,
+    durationSec: clip.durationSec,
+    libraryClipId: clip.clipId,
+    sourceManifest: clip.sourceManifest,
+    rightsStatus: clip.rightsStatus,
+    allowedUse: clip.allowedUse,
+    qaStatus: clip.qaStatus,
+    approvalBasis: clip.approvalBasis,
+  };
 }
 
 export async function listDapitalLibraryCandidatesForSlot(params: {
@@ -705,6 +847,11 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
       memeCategories: clip.memeCategories,
       hookUseCases: clip.hookUseCases,
       selectionPriority: clip.selectionPriority,
+      sourceManifest: clip.sourceManifest,
+      rightsStatus: clip.rightsStatus,
+      allowedUse: clip.allowedUse,
+      qaStatus: clip.qaStatus,
+      approvalBasis: clip.approvalBasis,
     }));
 }
 
@@ -871,6 +1018,12 @@ export async function resolveDapitalLibraryBroll(params: {
       ].filter(Boolean).join(" | "),
       attributionUrl: clip.sourceUrl,
       attributionSource: clip.creatorHandle,
+      libraryClipId: clip.clipId,
+      sourceManifest: clip.sourceManifest,
+      rightsStatus: clip.rightsStatus,
+      allowedUse: clip.allowedUse,
+      qaStatus: clip.qaStatus,
+      approvalBasis: clip.approvalBasis,
     };
   }
   return null;

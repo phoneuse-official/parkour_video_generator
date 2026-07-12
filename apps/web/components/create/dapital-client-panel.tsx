@@ -38,6 +38,7 @@ type DapitalBatchRun = {
   status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
   pid?: number;
   params: DapitalBatchParams;
+  items?: Array<{ number: number; variantId: string }>;
   logTail: string;
   exitCode?: number;
   completedAt?: string;
@@ -47,6 +48,14 @@ type DapitalBatchRun = {
     coverPath?: string;
     sizeBytes?: number;
   }>;
+};
+
+type ExclusiveBatchInventory = {
+  total: number;
+  rendered: number;
+  reserved: number;
+  available: number;
+  invalid: number;
 };
 
 type ClientRenderEntry = {
@@ -119,6 +128,16 @@ function outputSummary(run: DapitalBatchRun | null, t: Translator) {
 
 function renderedCount(run: DapitalBatchRun | null) {
   return run?.outputs.filter((output) => output.videoPath).length ?? 0;
+}
+
+function runSelectionLabel(run: DapitalBatchRun, t: Translator): string {
+  const numbers = run.items?.map((item) => item.number) ?? [];
+  if (numbers.length === 0) return t("{n} videos", { n: run.params.limit });
+  const first = Math.min(...numbers);
+  const last = Math.max(...numbers);
+  return first === last
+    ? t("{n} video · script #{first}", { n: run.params.limit, first })
+    : t("{n} videos · scripts #{first}-#{last}", { n: run.params.limit, first, last });
 }
 
 function progressPercent(run: DapitalBatchRun | null) {
@@ -198,14 +217,14 @@ const clientCopy: Record<string, {
   dapital: {
     name: "Dapital",
     icon: "money",
-    description: "Runs the fixed Dapital flow: workbook script order, Peter left, Dapital gallery plus fresh AI B-roll, keyword captions, music/SFX mix, official Dapital reveal, and CTA brand close.",
+    description: "Runs the fixed Dapital flow: automatic non-duplicate script continuation, Peter left, Dapital gallery plus fresh AI B-roll, keyword captions, music/SFX mix, official Dapital reveal, and CTA brand close.",
     startLabel: "Start Dapital batch",
     emptyRuns: "No Dapital batches yet.",
   },
   cluely: {
     name: "Cluely",
     icon: "sparkles",
-    description: "Runs the Cluely exclusive flow from the 60-script workbook using the Cluely brand playbook, Cluely Peter asset, meeting/interview context B-roll, keyword captions, music/SFX mix, and client-specific output naming.",
+    description: "Runs the Cluely exclusive flow with automatic non-duplicate script continuation, the Cluely brand playbook, Cluely Peter asset, meeting/interview context B-roll, fresh AI B-roll, keyword captions, and music/SFX mix.",
     startLabel: "Start Cluely batch",
     emptyRuns: "No Cluely batches yet.",
   },
@@ -229,6 +248,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   const copy = clientCopy[clientId] ?? genericCopy(clientId);
   const [defaults, setDefaults] = useState<DapitalBatchParams | null>(null);
   const [form, setForm] = useState<DapitalBatchParams | null>(null);
+  const [inventory, setInventory] = useState<ExclusiveBatchInventory | null>(null);
   const [runs, setRuns] = useState<DapitalBatchRun[]>([]);
   const [activeRunId, setActiveRunId] = useState("");
   const [activeRun, setActiveRun] = useState<DapitalBatchRun | null>(null);
@@ -274,6 +294,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
     }
     setDefaults(payload.defaults);
     setForm((current) => current ?? payload.defaults);
+    setInventory(payload.inventory ?? null);
     setRuns(payload.runs ?? []);
     const latest = (payload.runs ?? [])[0] as DapitalBatchRun | undefined;
     if (!activeRunId && latest) {
@@ -320,10 +341,10 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
     return () => window.clearInterval(id);
   }, [activeRun?.status, activeRunId, copy.name, fetchRenders, fetchRun]);
 
-  const canStart = Boolean(form) && !starting;
+  const canStart = Boolean(form) && !starting && (inventory?.available ?? 0) >= (form?.limit ?? 1);
   const runTitle = useMemo(() => {
     if (!activeRun) return t("No run selected");
-    return `${activeRun.params.start}-${activeRun.params.start + activeRun.params.limit - 1} · ${t(activeRun.status)}`;
+    return `${runSelectionLabel(activeRun, t)} · ${t(activeRun.status)}`;
   }, [activeRun, t]);
   const activeFiles = useMemo(() => activeRunFileSet(activeRun), [activeRun]);
   const activeRunRenders = useMemo(
@@ -351,17 +372,25 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
     try {
       const response = await fetch(`/api/clients/${clientId}/batch`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": `exclusive:${clientId}:${crypto.randomUUID()}`,
+        },
+        body: JSON.stringify({
+          count: form.limit,
+          renderConcurrency: form.renderConcurrency,
+        }),
       });
       const payload = await response.json();
       if (!response.ok || !payload.ok) {
+        if (payload.inventory) setInventory(payload.inventory);
         throw new Error(payload.error ?? `Failed to start ${copy.name} batch.`);
       }
       setActiveRunId(payload.run.runId);
       setActiveRun(payload.run);
       setRuns((current) => [payload.run, ...current.filter((run) => run.runId !== payload.run.runId)]);
       setStartedNotice(t("Batch queued."));
+      void fetchOverview();
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : `Failed to start ${copy.name} batch.`);
     } finally {
@@ -497,23 +526,14 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
 
           <div className="mt-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("Batch range")}</h4>
-              <span className="text-xs text-muted-foreground">{t("Start 1-60")}</span>
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("Automatic continuation")}</h4>
+              <span className="text-xs text-muted-foreground">
+                {t("{available} ready to continue", { available: inventory?.available ?? 0 })}
+              </span>
             </div>
-            <div className="mt-3 grid gap-4 sm:grid-cols-3">
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
               <label className="text-sm">
-                <span className="mb-2 block font-semibold">{t("Start script")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={form.start}
-                  onChange={(event) => updateForm("start", Number(event.target.value))}
-                  className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
-                />
-              </label>
-              <label className="text-sm">
-                <span className="mb-2 block font-semibold">{t("Count")}</span>
+                <span className="mb-2 block font-semibold">{t("Videos to generate")}</span>
                 <input
                   type="number"
                   min={1}
@@ -536,41 +556,14 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               </label>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
-              {t("Count is how many scripts to render this batch; render workers is how many videos render in parallel (1-4).")}
+              {t("The server automatically reserves the next quality-approved scripts that have not been rendered or queued. It never silently shortens or duplicates a batch.")}
             </p>
+            {inventory && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {t("Workbook {total} · rendered {rendered} · queued {reserved} · invalid {invalid}", inventory)}
+              </p>
+            )}
           </div>
-
-          <details className="mt-4 rounded-lg border border-border bg-card/40">
-            <summary className="cursor-pointer select-none px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {t("Advanced: file paths")}
-            </summary>
-            <div className="grid gap-4 px-3 pb-3">
-              <label className="text-sm">
-                <span className="mb-2 block font-semibold">{t("Script workbook")}</span>
-                <input
-                  value={form.xlsxPath}
-                  onChange={(event) => updateForm("xlsxPath", event.target.value)}
-                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-                />
-              </label>
-              <label className="text-sm">
-                <span className="mb-2 block font-semibold">{t("Cover image")}</span>
-                <input
-                  value={form.coverImagePath}
-                  onChange={(event) => updateForm("coverImagePath", event.target.value)}
-                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-                />
-              </label>
-              <label className="text-sm">
-                <span className="mb-2 block font-semibold">{t("Output folder")}</span>
-                <input
-                  value={form.outputDir}
-                  onChange={(event) => updateForm("outputDir", event.target.value)}
-                  className="h-10 w-full rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-blue-500"
-                />
-              </label>
-            </div>
-          </details>
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
             <button
@@ -583,10 +576,12 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               {starting ? t("Starting...") : t(copy.startLabel)}
             </button>
             <span className="text-sm text-muted-foreground">
-              {t("Scripts {start}-{end} from the 60-script workbook.", {
-                start: form.start,
-                end: form.start + form.limit - 1,
-              })}
+              {canStart
+                ? t("The next {count} unrendered scripts will be reserved atomically.", { count: form.limit })
+                : t("Only {available} quality-approved scripts are currently available; add or repair script inventory before starting {count}.", {
+                    available: inventory?.available ?? 0,
+                    count: form.limit,
+                  })}
             </span>
           </div>
           {startedNotice && (
@@ -619,7 +614,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               >
                 <span className="flex items-center gap-2 font-semibold">
                   {statusIcon(run.status)}
-                  {run.params.start}-{run.params.start + run.params.limit - 1}
+                  {runSelectionLabel(run, t)}
                 </span>
                 <span className="mt-1 block text-xs text-muted-foreground">
                   {outputSummary(run, t)} · {formatWhen(run.createdAt, dateLocale)}

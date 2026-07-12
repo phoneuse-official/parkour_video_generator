@@ -167,6 +167,7 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
   objects: [
     { type: "table", name: "render_artifacts" },
     { type: "table", name: "render_artifact_id_aliases" },
+    { type: "table", name: "render_artifact_download_receipts" },
     { type: "index", name: "idx_render_artifacts_file_path_unique" },
     { type: "index", name: "idx_render_artifacts_pipeline_updated" },
     { type: "index", name: "idx_render_artifacts_group" },
@@ -175,6 +176,7 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
     { type: "index", name: "idx_render_artifact_alias_target" },
     { type: "index", name: "idx_render_artifact_alias_source" },
     { type: "index", name: "idx_render_artifact_alias_group" },
+    { type: "index", name: "idx_render_artifact_download_receipts_artifact_time" },
     { type: "trigger", name: "trg_render_artifacts_validate_insert" },
     { type: "trigger", name: "trg_render_artifacts_validate_update" },
   ],
@@ -204,6 +206,12 @@ const RENDER_ARTIFACT_SPEC: DatabaseSchemaSpec = {
       "group_id",
       "group_title",
       "updated_at",
+    ],
+    render_artifact_download_receipts: [
+      "transfer_id",
+      "artifact_id",
+      "download_kind",
+      "downloaded_at",
     ],
   },
 };

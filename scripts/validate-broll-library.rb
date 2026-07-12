@@ -2,6 +2,7 @@
 # frozen_string_literal: true
 
 require "yaml"
+require "date"
 
 ROOT = File.expand_path("..", __dir__)
 DEFAULT_LIBRARY_ROOT = "/Volumes/Mac SSD/ParkourForge/broll"
@@ -14,7 +15,7 @@ class BrollLibraryValidator
     @root = File.expand_path(root)
     @errors = []
     @warnings = []
-    @schema = YAML.load_file(SCHEMA_PATH)
+    @schema = read_yaml(SCHEMA_PATH)
   end
 
   def run
@@ -224,10 +225,22 @@ class BrollLibraryValidator
   end
 
   def load_yaml(path)
-    YAML.load_file(path) || {}
-  rescue Psych::SyntaxError => e
+    read_yaml(path)
+  rescue Psych::Exception => e
     fail_unless(false, "#{path}: invalid YAML: #{e.message}")
     {}
+  end
+
+  # Psych 4+ disables aliases unless explicitly opted in. The production
+  # manifests intentionally use YAML anchors for repeated allowed_use arrays,
+  # so keep safe loading while allowing aliases and ordinary timestamp types.
+  def read_yaml(path)
+    YAML.safe_load(
+      File.read(path),
+      permitted_classes: [Date, Time],
+      aliases: true,
+      filename: path
+    ) || {}
   end
 
   def fail_unless(condition, message)

@@ -1073,6 +1073,11 @@ function selectScriptSpecificAiBeatIds(beats: BeatTimelineBeat[]): Set<string> {
   add((beat) => /\bdead last|info chain|blows up|people tweet|cooked\b/i.test(beat.spokenText));
   add((beat) => /\bmarket|move|already had its fun|showing up\b/i.test(beat.spokenText));
   add((beat) => dapitalNeedsReadableEvidencePanel(beat.spokenText));
+  // Every production script needs at least one safe concept candidate so the
+  // final mix can contain fresh AI B-roll as well as curated library footage.
+  if (selected.size === 0) {
+    add((beat) => !dapitalNeedsReadableEvidencePanel(beat.spokenText));
+  }
 
   return selected;
 }
@@ -1191,6 +1196,12 @@ async function resolveDapitalCtaBrollForSegment(params: {
     title: resolved.title,
     attributionUrl: resolved.attributionUrl,
     attributionSource: resolved.attributionSource,
+    libraryClipId: resolved.libraryClipId,
+    sourceManifest: resolved.sourceManifest,
+    rightsStatus: resolved.rightsStatus,
+    allowedUse: resolved.allowedUse,
+    qaStatus: resolved.qaStatus,
+    approvalBasis: resolved.approvalBasis,
   };
 }
 
@@ -1250,6 +1261,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
   const beatMap = beatsByLine(inputProps);
   const selectedBeatIds = selectKeyBrollBeats(inputProps.beatTimeline.beats);
   const scriptSpecificAiBeatIds = selectScriptSpecificAiBeatIds(inputProps.beatTimeline.beats);
+  for (const beatId of scriptSpecificAiBeatIds) selectedBeatIds.add(beatId);
   const aiBudget: DynamicAiBudget = {
     used: 0,
     max: maxDynamicAiBrollsPerRender(selectedBeatIds.size + inputProps.segments.length),
@@ -1368,6 +1380,29 @@ export async function applyDapitalGalleryBrollToFrameProps(
         /\brank(?:s|ed|ing)?|receipts?|timestamps?|watchlist|hyperliquid|perps?|post[- ]and[- ]earn|pnl|verified|kioxia|hynix|micron|sandisk|leverage|history\b/i
           .test(beat.spokenText) ||
         needsReadableEvidence;
+      // Reserve one safe, script-specific concept beat for fresh AI B-roll.
+      // The old library-first order made AI a rare fallback, so many otherwise
+      // good Dapital renders contained no generated visual at all.
+      if (
+        scriptSpecificAiBeatIds.has(beat.id) &&
+        slot === "concept_visual" &&
+        !needsReadableEvidence
+      ) {
+        const requiredAi = await resolveDapitalAiFallbackForBeat({
+          segment,
+          beat,
+          existing,
+          slot,
+          usedBrollUrls,
+          seed: `${variantSeed}:${segment.id}:${beat.id}:required-ai`,
+          scriptContext,
+          aiBudget,
+        });
+        if (requiredAi) {
+          resolvedBrolls.push(requiredAi);
+          continue;
+        }
+      }
       const resolved = await resolveDapitalLibraryBroll({
         slot,
         segment: plannedSegmentForBeat(segment, beat, slot),
@@ -1397,6 +1432,12 @@ export async function applyDapitalGalleryBrollToFrameProps(
           title: resolved.title,
           attributionUrl: resolved.attributionUrl,
           attributionSource: resolved.attributionSource,
+          libraryClipId: resolved.libraryClipId,
+          sourceManifest: resolved.sourceManifest,
+          rightsStatus: resolved.rightsStatus,
+          allowedUse: resolved.allowedUse,
+          qaStatus: resolved.qaStatus,
+          approvalBasis: resolved.approvalBasis,
         });
         continue;
       }

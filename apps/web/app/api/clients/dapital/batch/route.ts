@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   defaultDapitalBatchParams,
+  ExclusiveBatchInventoryError,
+  getClientBatchInventory,
   listDapitalBatchRuns,
   normalizeDapitalBatchParams,
   readDapitalBatchRun,
+  startClientBatchRun,
   startDapitalBatchRun,
 } from "@/lib/dapitalClientBatch";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
@@ -35,6 +38,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       defaults: defaultDapitalBatchParams(),
+      inventory: await getClientBatchInventory("dapital"),
       runs: (await listDapitalBatchRuns()).slice(0, 10),
     });
   } catch (error) {
@@ -53,9 +57,21 @@ async function post(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const params = normalizeDapitalBatchParams(body);
-    const run = await startDapitalBatchRun(params);
+    const requestKey = request.headers.get("idempotency-key")?.trim();
+    const run = requestKey && /^[a-zA-Z0-9._:-]{8,120}$/.test(requestKey)
+      ? await startClientBatchRun({ ...params, clientId: "dapital" }, { requestKey })
+      : await startDapitalBatchRun(params);
     return NextResponse.json({ ok: true, run });
   } catch (error) {
+    if (error instanceof ExclusiveBatchInventoryError) {
+      return NextResponse.json({
+        ok: false,
+        code: error.code,
+        error: error.message,
+        requested: error.requested,
+        inventory: error.inventory,
+      }, { status: 409 });
+    }
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Failed to start Dapital batch." },
       { status: 400 },

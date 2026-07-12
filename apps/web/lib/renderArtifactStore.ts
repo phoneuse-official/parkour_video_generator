@@ -79,6 +79,14 @@ export type RenderArtifactAlias = {
   updatedAt: string;
 };
 
+export type ArtifactDownloadKind = "single" | "bundle";
+
+export type RenderArtifactDownloadSummary = {
+  artifactId: string;
+  downloadedAt: string;
+  downloadCount: number;
+};
+
 export type RenderArtifactStoreHealth = {
   ok: boolean;
   schemaVersion: number;
@@ -88,6 +96,7 @@ export type RenderArtifactStoreHealth = {
   invalidArtifacts: number;
   duplicateFilePaths: number;
   danglingAliases: number;
+  invalidDownloadReceipts: number;
   missingSchemaObjects: string[];
 };
 
@@ -310,6 +319,18 @@ function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
         ON render_artifact_id_aliases(source_fingerprint);
       CREATE INDEX IF NOT EXISTS idx_render_artifact_alias_group
         ON render_artifact_id_aliases(group_id, artifact_id);
+
+      CREATE TABLE IF NOT EXISTS render_artifact_download_receipts (
+        transfer_id TEXT NOT NULL,
+        artifact_id TEXT NOT NULL REFERENCES render_artifacts(id) ON DELETE CASCADE,
+        download_kind TEXT NOT NULL CHECK(download_kind IN ('single', 'bundle')),
+        downloaded_at TEXT NOT NULL,
+        PRIMARY KEY (transfer_id, artifact_id),
+        CHECK(length(trim(transfer_id)) > 0),
+        CHECK(length(trim(downloaded_at)) > 0)
+      );
+      CREATE INDEX IF NOT EXISTS idx_render_artifact_download_receipts_artifact_time
+        ON render_artifact_download_receipts(artifact_id, downloaded_at DESC);
     `);
     database.exec("COMMIT;");
   } catch (error) {
@@ -705,6 +726,80 @@ export function getRenderArtifactByFilePath(filePath: string): RenderArtifact | 
   return row ? rowToArtifact(row) : null;
 }
 
+/** Records one completed server-side transfer. Aliases are resolved to their
+ * canonical immutable artifact before the transaction, and a bundle either
+ * records every artifact or none of them. This deliberately does not touch
+ * render_artifacts.updated_at, so a download cannot reorder Library pages. */
+export function recordRenderArtifactDownload(params: {
+  transferId: string;
+  artifactIds: string[];
+  kind: ArtifactDownloadKind;
+  downloadedAt?: string;
+}): RenderArtifactDownloadSummary[] {
+  const transferId = params.transferId.trim();
+  if (!transferId || transferId.length > 128) {
+    throw new Error("A bounded download transfer ID is required.");
+  }
+  const downloadedAt = params.downloadedAt ?? new Date().toISOString();
+  if (!Number.isFinite(Date.parse(downloadedAt))) {
+    throw new Error("A valid download completion timestamp is required.");
+  }
+  const canonicalIds = Array.from(new Set(params.artifactIds.map((id) => {
+    const artifact = getRenderArtifact(id);
+    if (!artifact) throw new Error(`Render artifact not found: ${id}`);
+    return artifact.id;
+  })));
+  if (canonicalIds.length === 0) throw new Error("At least one render artifact is required.");
+
+  withRenderArtifactTransaction(() => {
+    const statement = db().prepare(`
+      INSERT INTO render_artifact_download_receipts (
+        transfer_id, artifact_id, download_kind, downloaded_at
+      ) VALUES (?, ?, ?, ?)
+      ON CONFLICT(transfer_id, artifact_id) DO NOTHING
+    `);
+    for (const artifactId of canonicalIds) {
+      statement.run(transferId, artifactId, params.kind, downloadedAt);
+    }
+  });
+  const summaries = getRenderArtifactDownloadSummaries(canonicalIds);
+  return canonicalIds.flatMap((artifactId) => {
+    const summary = summaries.get(artifactId);
+    return summary ? [summary] : [];
+  });
+}
+
+/** Returns receipt summaries in one bounded query. Callers should normally
+ * pass canonical IDs; aliases are accepted and mapped to their canonical row. */
+export function getRenderArtifactDownloadSummaries(
+  artifactIds: string[],
+): Map<string, RenderArtifactDownloadSummary> {
+  const canonicalIds = Array.from(new Set(artifactIds.flatMap((id) => {
+    const artifact = getRenderArtifact(id);
+    return artifact ? [artifact.id] : [];
+  })));
+  if (canonicalIds.length === 0) return new Map();
+  if (canonicalIds.length > 500) {
+    throw new Error(`Download summaries are limited to 500 artifacts; received ${canonicalIds.length}.`);
+  }
+  const placeholders = canonicalIds.map(() => "?").join(", ");
+  const rows = db().prepare(`
+    SELECT artifact_id, MAX(downloaded_at) AS downloaded_at,
+      COUNT(DISTINCT transfer_id) AS download_count
+    FROM render_artifact_download_receipts
+    WHERE artifact_id IN (${placeholders})
+    GROUP BY artifact_id
+  `).all(...canonicalIds);
+  return new Map(rows.map((row) => {
+    const summary: RenderArtifactDownloadSummary = {
+      artifactId: String(row.artifact_id),
+      downloadedAt: String(row.downloaded_at),
+      downloadCount: Number(row.download_count ?? 0),
+    };
+    return [summary.artifactId, summary] as const;
+  }));
+}
+
 export type RenderArtifactCursor = { updatedAt: string; id?: string };
 
 export function encodeRenderArtifactCursor(artifact: Pick<RenderArtifact, "updatedAt" | "id">): string {
@@ -860,19 +955,29 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     LEFT JOIN render_artifacts artifacts ON artifacts.id = aliases.artifact_id
     WHERE artifacts.id IS NULL
   `).get()?.count ?? 0);
+  const invalidDownloadReceipts = Number(database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM render_artifact_download_receipts
+    WHERE length(trim(transfer_id)) = 0
+       OR length(trim(artifact_id)) = 0
+       OR length(trim(downloaded_at)) = 0
+       OR download_kind NOT IN ('single', 'bundle')
+  `).get()?.count ?? 0);
   const expectedSchemaObjects = [
     "render_artifacts",
     "render_artifact_id_aliases",
+    "render_artifact_download_receipts",
     "idx_render_artifacts_file_path_unique",
     "idx_render_artifacts_company_variant",
     "idx_render_artifact_alias_source",
     "idx_render_artifact_alias_group",
+    "idx_render_artifact_download_receipts_artifact_time",
     "trg_render_artifacts_validate_insert",
     "trg_render_artifacts_validate_update",
   ];
   const presentSchemaObjects = new Set(database.prepare(`
     SELECT name FROM sqlite_master
-    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?)
+    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).all(...expectedSchemaObjects).map((row) => String(row.name)));
   const missingSchemaObjects = expectedSchemaObjects.filter((name) => !presentSchemaObjects.has(name));
   const aliasColumns = new Set(database.prepare(
@@ -886,7 +991,8 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     ok: currentVersion === RENDER_ARTIFACT_SCHEMA_VERSION &&
       integrity.length === 1 && integrity[0] === "ok" &&
       foreignKeyViolations === 0 && invalidArtifacts === 0 &&
-      duplicateFilePaths === 0 && danglingAliases === 0 && missingSchemaObjects.length === 0,
+      duplicateFilePaths === 0 && danglingAliases === 0 &&
+      invalidDownloadReceipts === 0 && missingSchemaObjects.length === 0,
     schemaVersion: currentVersion,
     expectedSchemaVersion: RENDER_ARTIFACT_SCHEMA_VERSION,
     integrity,
@@ -894,6 +1000,7 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     invalidArtifacts,
     duplicateFilePaths,
     danglingAliases,
+    invalidDownloadReceipts,
     missingSchemaObjects,
   };
 }

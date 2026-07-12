@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   defaultClientBatchParams,
+  ExclusiveBatchInventoryError,
+  getClientBatchInventory,
   isExclusiveBatchClientId,
   listClientBatchRuns,
   normalizeClientBatchParams,
@@ -51,6 +53,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.json({
       ok: true,
       defaults: defaultClientBatchParams(clientId),
+      inventory: await getClientBatchInventory(clientId),
       runs: (await listClientBatchRuns(clientId)).slice(0, 10),
     });
   } catch (error) {
@@ -70,9 +73,21 @@ async function post(request: NextRequest, context: RouteContext) {
     const clientId = await resolveClientId(context);
     const body = await request.json().catch(() => ({}));
     const params = normalizeClientBatchParams(clientId, body);
-    const run = await startClientBatchRun(params);
+    const requestKey = request.headers.get("idempotency-key")?.trim();
+    const run = await startClientBatchRun(params, {
+      requestKey: requestKey && /^[a-zA-Z0-9._:-]{8,120}$/.test(requestKey) ? requestKey : undefined,
+    });
     return NextResponse.json({ ok: true, run });
   } catch (error) {
+    if (error instanceof ExclusiveBatchInventoryError) {
+      return NextResponse.json({
+        ok: false,
+        code: error.code,
+        error: error.message,
+        requested: error.requested,
+        inventory: error.inventory,
+      }, { status: 409 });
+    }
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Failed to start exclusive client batch." },
       { status: 400 },
