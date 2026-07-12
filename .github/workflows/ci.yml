@@ -51,6 +51,7 @@ jobs:
       - name: Verify application
         env:
           CI: "1"
+          NODE_OPTIONS: "--max-old-space-size=4096"
         run: pnpm verify
 
   release-governance:
