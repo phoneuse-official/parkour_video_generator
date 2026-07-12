@@ -39,6 +39,8 @@ const LEDGER_PATH = path.join(process.cwd(), ".local", "script-ledger.json");
 /** Jaccard similarity above this vs ANY ledger entry rejects the script. */
 const DEDUP_MAX_SIMILARITY = 0.35;
 const INVENTORY_SCRIPT_LINE_COUNT = 12;
+const INVENTORY_SCRIPT_MIN_WORDS = 120;
+const INVENTORY_SCRIPT_MAX_WORDS = 185;
 
 export function scriptGenerationAttemptSize(
   requested: number,
@@ -64,6 +66,17 @@ export function productPlacementLineWindow(
     minLine: matchingLines[0] ?? Math.max(1, lineCount),
     maxLine: matchingLines.at(-1) ?? Math.max(1, lineCount),
   };
+}
+
+export function scriptGenerationAngleRotation(
+  startNumber: number,
+  attempt: number,
+  angleCount: number,
+): number {
+  if (angleCount <= 0) return 0;
+  const baseRotation = Math.max(0, startNumber - 1) % angleCount;
+  const retryRotation = Math.max(0, attempt - 1);
+  return (baseRotation + retryRotation) % angleCount;
 }
 
 export function sourceFreeHookStyle(style: string): string {
@@ -113,8 +126,10 @@ export function validateInventoryScriptShape(
   if (lines.length !== INVENTORY_SCRIPT_LINE_COUNT) {
     issues.push(`inventory script must have exactly ${INVENTORY_SCRIPT_LINE_COUNT} lines (got ${lines.length})`);
   }
-  if (wordCount < 120 || wordCount > 170) {
-    issues.push(`inventory script must have 120-170 words (got ${wordCount})`);
+  if (wordCount < INVENTORY_SCRIPT_MIN_WORDS || wordCount > INVENTORY_SCRIPT_MAX_WORDS) {
+    issues.push(
+      `inventory script must have ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words (got ${wordCount})`,
+    );
   }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
@@ -424,7 +439,11 @@ export async function generateCompanyScripts(params: {
     }
     // Later retry rounds shuffle the queue head so a repeatedly-failing angle
     // doesn't starve the ones behind it.
-    const rotation = attempts <= Math.ceil(params.count / batchSize) ? 0 : (attempts * 7) % Math.max(1, availableAngles.length);
+    const rotation = scriptGenerationAngleRotation(
+      params.startNumber ?? 1,
+      attempts,
+      availableAngles.length,
+    );
     const angleWindow = [...availableAngles.slice(rotation), ...availableAngles.slice(0, rotation)].slice(0, attemptSize);
     const placementLines = placement
       ? productPlacementLineWindow(INVENTORY_SCRIPT_LINE_COUNT, placement)
@@ -446,7 +465,7 @@ export async function generateCompanyScripts(params: {
           ].join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and 120-170 spoken words per script. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. One line per row, each starting exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words per script. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. One line per row, each starting exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; the FIRST ${company.name} mention appears only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; lines after the bridge land the payoff; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
