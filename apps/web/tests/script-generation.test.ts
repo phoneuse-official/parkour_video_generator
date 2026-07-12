@@ -301,6 +301,12 @@ describe("script generation screening", () => {
       true,
     );
     assert.equal(
+      isRecoverableCompanyScriptsOutputError(
+        new Error("OpenAI Responses API timed out after 90s using gpt-4.1 for company_scripts."),
+      ),
+      true,
+    );
+    assert.equal(
       isRecoverableCompanyScriptsOutputError(new Error("OpenAI Responses API failed (429)")),
       false,
     );

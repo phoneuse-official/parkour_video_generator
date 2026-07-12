@@ -735,8 +735,19 @@ export function validateInventoryScriptResponse(
 
 export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean {
   return error instanceof SyntaxError || (
-    error instanceof Error && /^company_scripts (?:output|scripts)/.test(error.message)
+    error instanceof Error && (
+      /^company_scripts (?:output|scripts)/.test(error.message) ||
+      /^OpenAI Responses API timed out after \d+s using .+ for company_scripts\.$/.test(error.message)
+    )
   );
+}
+
+function recoverableCompanyScriptsOutputReason(error: unknown): string {
+  if (error instanceof SyntaxError) return "provider returned invalid company_scripts JSON";
+  if (error instanceof Error && / timed out after \d+s .* for company_scripts\.$/.test(error.message)) {
+    return "provider timed out while returning company_scripts";
+  }
+  return "provider returned a company_scripts object that failed the local schema";
 }
 
 /** Universal claim guardrails; company-specific ones come from scriptGuardrails. */
@@ -913,9 +924,7 @@ export async function generateCompanyScripts(params: {
       if (!isRecoverableCompanyScriptsOutputError(error)) throw error;
       rejected.push({
         angle: angleWindow.map((angle) => angle.id).join(", ") || `attempt ${attempts}`,
-        reasons: [error instanceof SyntaxError
-          ? "provider returned invalid company_scripts JSON"
-          : "provider returned a company_scripts object that failed the local schema"],
+        reasons: [recoverableCompanyScriptsOutputReason(error)],
       });
       continue;
     }
