@@ -20,6 +20,7 @@ import {
   scriptSimilarity,
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
+  sourceFreeInventoryDialogueBlueprint,
   sourceFreeInventoryFinalCheck,
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryNaturalnessGuidance,
@@ -361,6 +362,10 @@ describe("script generation screening", () => {
     assert.match(dapitalFinalCheck, /after the Dapital line/i);
     assert.match(dapitalFinalCheck, /do not use these exact words/i);
     assert.doesNotMatch(dapitalFinalCheck, /begin each remaining.*line with I or You/i);
+    const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
+    assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
+    assert.match(dapitalBlueprint, /Line 6 Stewie admits/i);
+    assert.match(dapitalBlueprint, /at least two turns in lines 2-6/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance([
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -403,6 +408,11 @@ describe("script generation screening", () => {
       ),
       CLUELY_CTAS,
     ).some((issue) => /direct declarative punch/i.test(issue)));
+    const nonReactiveDialogue = INVENTORY_SHAPE_SCRIPT
+      .replace("So I have a document", "I have a document")
+      .replace("That silence feels", "The silence feels");
+    assert.ok(validateInventoryScriptShape(nonReactiveDialogue, CLUELY_CTAS)
+      .some((issue) => /two explicit reactive turns/i.test(issue)));
     assert.ok(validateInventoryScriptShape(
       INVENTORY_SHAPE_SCRIPT.replace("creates problems", "creates ... problems"),
       CLUELY_CTAS,
@@ -572,7 +582,7 @@ describe("script generation screening", () => {
     assert.match(refusedLaundering, /Fear of missing out/);
     assert.ok(validateProductionInventoryScript("dapital", refusedLaundering)
       .some((issue) => /qualitative market claim/i.test(issue)));
-    for (const absolute of ["none", "nothing", "everything"]) {
+    for (const absolute of ["none", "nothing", "everything", "many", "most", "several", "entirely"]) {
       const unsafeAbsolute = safeDapital.replace(
         "So repetition borrowed a suit, and I accidentally called it evidence.",
         `So ${absolute} in my notes could restore the missing source context today.`,
@@ -594,6 +604,28 @@ describe("script generation screening", () => {
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /number word/i.test(issue)));
+    for (const unscopedEvidence of ["trend", "facts", "data", "fresh insight", "over time"]) {
+      const unsafeEvidence = safeDapital.replace(
+        "So repetition borrowed a suit, and I accidentally called it evidence.",
+        `So my notes treated ${unscopedEvidence} as a shortcut for careful source comparison.`,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafeEvidence,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /qualitative market claim/i.test(issue)), unscopedEvidence);
+    }
+    const repetitiveDapital = safeDapital
+      .replace("called it evidence", "called that context evidence")
+      .replace("skepticism quietly left town", "skepticism left the context")
+      .replace("costume for careful research", "costume for careful context research");
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      repetitiveDapital,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /overuses the word context/i.test(issue)));
 
     const riskyCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Good, because improvising from panic creates problems and solves nothing.",

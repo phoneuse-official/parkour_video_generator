@@ -54,6 +54,7 @@ const INVENTORY_INCOMPLETE_TRAILING_WORD = /\b(?:a|an|the|and|or|but|because|if|
 const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
 const INVENTORY_ELLIPSIS = /(?:\.{3,}|…)/u;
 const INVENTORY_SOFT_HOOK = /^(?:Peter:\s*)?(?:ever\s+notice|have\s+you\s+ever|did\s+you\s+ever|you\s+ever|sometimes|i\s+wish|did\s+you\s+know)\b/i;
+const INVENTORY_REACTIVE_TURN = /^(?:so|that|yeah|yes|exactly|right|wait|okay|fair|great|sure|because|look|honestly|then|which|good|fine|bro|wow|seriously|basically)\b/i;
 const INVENTORY_STRUCTURAL_LABEL = String.raw`(?:hook|setup|context|problem|pain|tension|reaction|explanation|mechanism|proof|solution|product(?:[\s_-]+bridge)?|bridge|payoff|cta|call(?:[\s_-]+to[\s_-]+action)?|close)`;
 const INVENTORY_STRUCTURAL_LABEL_LEAK = new RegExp(
   String.raw`^(?:Peter|Stewie):\s*(?:\*{1,2}|_{1,2})?(?:\[\s*)?${INVENTORY_STRUCTURAL_LABEL}(?:\s*(?:[/|&]|\+)\s*${INVENTORY_STRUCTURAL_LABEL})*(?=\s*(?:\]|\*|_|:|[-–—]|$))(?:\s*\])?(?:\*{1,2}|_{1,2})?\s*(?::|[-–—])?`,
@@ -216,7 +217,7 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
     return [
       "FINAL DAPITAL COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
       "Use specific personal wording such as I, you, some posts, repeated opinions, source context, research notes, and final choice.",
-      "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, real, actual, hype, tip, tips, gambler, gambling, card, cards, move, moves, jump in, jumping in, missing out, fear of missing out, or FOMO.",
+      "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, many, most, few, several, countless, numerous, entirely, completely, totally, real, actual, hype, tip, tips, gambler, gambling, card, cards, move, moves, trend, trends, facts, data, fresh insight, over time, jump in, jumping in, missing out, fear of missing out, or FOMO.",
       "After the Dapital line, the first spoken word after each speaker label is I or You; do not use it, its, this app, that app, the app, the platform, the feed, the tool, the product, or the service.",
       "Do not use quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction or preposition.",
     ].join(" ");
@@ -231,9 +232,40 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
   return "Finish every dialogue line with terminal punctuation and a complete grammatical thought.";
 }
 
+export function sourceFreeInventoryDialogueBlueprint(companyId: string): string {
+  if (companyId === "dapital") {
+    return [
+      "DAPITAL DIALOGUE BLUEPRINT:",
+      "Line 1 Peter opens on a concrete object or personal scene, not an abstract lesson.",
+      "Line 2 Stewie reacts to that exact image with a self-aware joke about his own habit.",
+      "Line 3 Peter answers the joke and identifies the missing source context.",
+      "Line 4 Stewie pushes back with a different concrete comic image or physical habit.",
+      "Line 5 Peter connects that image to personal confusion or a rushed choice.",
+      "Line 6 Stewie admits his shortcut with a fresh punchline.",
+      "Line 7 is the single approved Dapital brand bridge.",
+      "Line 8 Stewie starts with I and reacts to the safer research process.",
+      "Line 9 Peter starts with You and directly answers line 8 about checking the source.",
+      "Line 10 Stewie starts with I and states a bounded personal action.",
+      "Line 11 Peter starts with You and closes on ownership without repeating earlier wording.",
+      "Line 12 is the approved CTA.",
+      "At least two turns in lines 2-6 begin as explicit reactions such as So, That, Yeah, Wait, Fair, Great, or Exactly.",
+    ].join(" ");
+  }
+  if (companyId === "cluely") {
+    return [
+      "CLUELY DIALOGUE BLUEPRINT:",
+      "Peter opens on a concrete high-pressure conversation scene; Stewie reacts with a self-aware joke; Peter answers that joke; Stewie pushes back with a fresh comic image.",
+      "The remaining pre-brand turns expose the personal pressure without making product claims.",
+      "After the approved Cluely bridge, each turn responds to the previous turn while staying focused on composure, organized context, and personal ownership.",
+      "At least two turns in lines 2-6 begin as explicit reactions such as So, That, Yeah, Wait, Fair, Great, or Exactly.",
+    ].join(" ");
+  }
+  return "Build a real exchange: reactions and answers must advance the scene instead of alternating standalone explanations.";
+}
+
 export function sourceFreeInventoryRetryGuidance(reasons: readonly string[]): string {
   const corrections: string[] = [];
-  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability/i.test(reason))) {
+  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim/i.test(reason))) {
     corrections.push("Keep statements personal and bounded: use I, you, some posts, source context, research notes, and final choice only.");
   }
   if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
@@ -334,6 +366,12 @@ export function validateInventoryScriptShape(
   }
   if (INVENTORY_SOFT_HOOK.test(lines[0] ?? "")) {
     issues.push("inventory hook must start with a direct declarative punch instead of a soft warm-up");
+  }
+  const reactiveTurns = lines.slice(1, 6).filter((line) => INVENTORY_REACTIVE_TURN.test(
+    line.replace(/^(?:Peter|Stewie):\s*/i, "").trim(),
+  )).length;
+  if (reactiveTurns < 2) {
+    issues.push("inventory dialogue needs at least two explicit reactive turns in lines 2-6");
   }
   if (INVENTORY_STRUCTURAL_LABEL_LEAK.test(script)) {
     issues.push("inventory script must not expose structural labels inside spoken dialogue");
@@ -466,7 +504,8 @@ const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
-const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|none|nothing|everything|everywhere|nowhere|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual)\b/i;
+const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|none|nothing|everything|everywhere|nowhere|many|most|few|several|countless|numerous|entirely|completely|totally|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual)\b/i;
+const DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE = /\b(?:trends?|facts?|data|fresh\s+insight|over\s+time)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|moves?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
 const DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM = /\b(?:feeds?|timelines?|algorithms?|platforms?)\b(?:['’]s|['’])?(?:\s+[a-z'-]+){0,5}\s+(?:got|gets?|grew|grows?|became|becomes?|turned|turns?|caused|causes?|made|makes?|drove|drives?|pushed|steered|decided|chose|hid|hides?|shredded|faded)\b/i;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:yesterday|last\s+(?:night|week|month)|earlier\s+today)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
@@ -555,13 +594,25 @@ export function validateSourceFreeInventoryClaims(
       DAPITAL_SOURCE_FREE_TRADING_PRESSURE.test(body) ||
       DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM.test(body) ||
       DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
-      DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body)
+      DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body) ||
+      DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE.test(body)
     )
   ) {
     issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
   }
   if (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(body)) {
     issues.push("source-free Dapital inventory contains trading advice or action language");
+  }
+  if (companyId === "dapital") {
+    const overusedCoreTerm = [
+      { pattern: /\bcontext\b/i, maxLines: 5, label: "context" },
+      { pattern: /\bsources?\b/i, maxLines: 5, label: "source" },
+      { pattern: /\bresearch\b/i, maxLines: 5, label: "research" },
+      { pattern: /\bopinions?\b/i, maxLines: 3, label: "opinion" },
+    ].find((term) => lines.filter((line) => term.pattern.test(line)).length > term.maxLines);
+    if (overusedCoreTerm) {
+      issues.push(`source-free Dapital inventory overuses the word ${overusedCoreTerm.label} instead of advancing the dialogue`);
+    }
   }
   if (
     companyId === "cluely" &&
@@ -1015,6 +1066,7 @@ export async function generateCompanyScripts(params: {
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
+      strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
       strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
       retryGuidance,
       acceptedHookGuidance,
