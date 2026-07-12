@@ -472,6 +472,48 @@ export function inventoryScriptFromLines(lines: string[]): string {
   return lines.map((line) => line.trim()).join("\n");
 }
 
+type InventoryScriptCandidate = { angle: string; lines: string[] };
+
+/** Re-check the provider response locally. OpenAI-compatible gateways may
+ * ignore JSON-schema enforcement, so the production inventory must never rely
+ * on the remote `strict` flag alone. */
+export function validateInventoryScriptResponse(
+  value: unknown,
+): { scripts: InventoryScriptCandidate[] } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("company_scripts output must be an object");
+  }
+  const root = value as Record<string, unknown>;
+  if (Object.keys(root).length !== 1 || !Array.isArray(root.scripts)) {
+    throw new Error('company_scripts output must contain only a "scripts" array');
+  }
+  const scripts = root.scripts.map((candidate, index): InventoryScriptCandidate => {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new Error(`company_scripts scripts[${index}] must be an object`);
+    }
+    const row = candidate as Record<string, unknown>;
+    const keys = Object.keys(row).sort();
+    if (keys.length !== 2 || keys[0] !== "angle" || keys[1] !== "lines") {
+      throw new Error(`company_scripts scripts[${index}] must contain only angle and lines`);
+    }
+    if (typeof row.angle !== "string" || row.angle.trim().length === 0) {
+      throw new Error(`company_scripts scripts[${index}].angle must be a non-empty string`);
+    }
+    if (!Array.isArray(row.lines) || row.lines.length !== INVENTORY_SCRIPT_LINE_COUNT) {
+      throw new Error(
+        `company_scripts scripts[${index}].lines must contain exactly ${INVENTORY_SCRIPT_LINE_COUNT} items`,
+      );
+    }
+    if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\n]+$/.test(line))) {
+      throw new Error(
+        `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
+      );
+    }
+    return { angle: row.angle, lines: row.lines as string[] };
+  });
+  return { scripts };
+}
+
 /** Universal claim guardrails; company-specific ones come from scriptGuardrails. */
 const BASE_FORBIDDEN = [
   /guaranteed (profit|returns|results|income)/i,
@@ -606,7 +648,7 @@ export async function generateCompanyScripts(params: {
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${angleWindow.length || attemptSize} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
 
-    const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; lines: string[] }> }>({
+    const rawResult = await openaiStructuredOutput<unknown>({
       prompt,
       schemaName: "company_scripts",
       schema: SCRIPTS_SCHEMA as unknown as Record<string, unknown>,
@@ -615,6 +657,7 @@ export async function generateCompanyScripts(params: {
       // regenerating the same hooks it was just told to avoid.
       temperature: params.temperature ?? (attempts <= Math.ceil(params.count / batchSize) * 2 ? 0.85 : 1.0),
     });
+    const result = validateInventoryScriptResponse(rawResult);
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;

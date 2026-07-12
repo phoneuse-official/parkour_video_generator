@@ -16,6 +16,7 @@ import {
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
+  validateInventoryScriptResponse,
   validateGeneratedScript,
   validateSourceFreeInventoryClaims,
 } from "../lib/scriptGeneration";
@@ -97,6 +98,67 @@ describe("script generation screening", () => {
     assert.equal(isSourceFreeInventoryTerritory("dapital", "english_twitter_late global research context"), true);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
+  });
+
+  it("locally enforces the exact company_scripts response shape", () => {
+    const lines = INVENTORY_SHAPE_SCRIPT.split("\n");
+    assert.deepEqual(validateInventoryScriptResponse({
+      scripts: [{ angle: "A01 — pressure", lines }],
+    }), {
+      scripts: [{ angle: "A01 — pressure", lines }],
+    });
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines: lines.slice(0, -1) }],
+      }),
+      /exactly 12 items/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines, extra: true }],
+      }),
+      /only angle and lines/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines: lines.map((line, index) => index === 2 ? `${line}\nextra` : line) }],
+      }),
+      /single-line Peter\/Stewie utterances/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({ scripts: [], extra: true }),
+      /only a "scripts" array/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "", lines }],
+      }),
+      /non-empty string/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines: [...lines, lines[0]] }],
+      }),
+      /exactly 12 items/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{
+          angle: "A01 — pressure",
+          lines: lines.map((line, index) => index === 1 ? "Brian: Wrong speaker." : line),
+        }],
+      }),
+      /single-line Peter\/Stewie utterances/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{
+          angle: "A01 — pressure",
+          lines: lines.map((line, index) => index === 1 ? 42 : line),
+        }],
+      }),
+      /single-line Peter\/Stewie utterances/,
+    );
   });
 
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
