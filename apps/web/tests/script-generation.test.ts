@@ -104,7 +104,8 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);
     assert.equal(scriptGenerationTemperature(22, 51), 0.65);
     assert.equal(scriptGenerationTemperature(23, 51), 0.8);
-    assert.equal(sourceFreeInventoryModel("dapital"), "gpt-5.4-mini");
+    assert.equal(sourceFreeInventoryModel("dapital"), "gpt-5.4");
+    assert.equal(sourceFreeInventoryModel("cluely"), "gpt-5.4");
     assert.equal(sourceFreeInventoryModel("cluely", " gpt-5.4-mini-custom "), "gpt-5.4-mini-custom");
     assert.equal(sourceFreeInventoryModel("future-brand"), undefined);
     assert.equal(sourceFreeInventoryModel("future-brand", "gpt-5.4-mini"), undefined);
@@ -422,30 +423,35 @@ describe("script generation screening", () => {
     const dapitalNaturalness = sourceFreeInventoryNaturalnessGuidance("dapital");
     assert.match(dapitalNaturalness, /each turn directly answers/i);
     assert.match(dapitalNaturalness, /a coherent scene/i);
+    assert.match(dapitalNaturalness, /recognizable actions and self-aware admissions/i);
+    assert.match(dapitalNaturalness, /vocabulary budget across all lines/i);
     assert.match(dapitalNaturalness, /no quotation marks/i);
     assert.match(dapitalNaturalness, /external names, or external events/i);
     const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
     assert.match(dapitalFinalCheck, /finish each line with a period/i);
-    assert.match(dapitalFinalCheck, /some posts, repeated opinions/i);
+    assert.match(dapitalFinalCheck, /a post, a claim, the link/i);
     assert.match(dapitalFinalCheck, /after the Dapital line/i);
+    assert.match(dapitalFinalCheck, /lines 8-11/i);
+    assert.match(dapitalFinalCheck, /avoid an ambiguous standalone it/i);
+    assert.match(dapitalFinalCheck, /do not use any number or count word/i);
     assert.match(dapitalFinalCheck, /do not use these exact words/i);
     assert.doesNotMatch(dapitalFinalCheck, /begin each remaining.*line with I or You/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
     assert.match(dapitalBlueprint, /Line 6 Stewie admits/i);
     assert.match(dapitalBlueprint, /at least two turns in lines 2-6/i);
-    assert.match(dapitalBlueprint, /Metaphors and comic images belong only on lines 2, 4, and 6/i);
+    assert.match(dapitalBlueprint, /funny through recognizable behavior, never decorative nonsense/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance([
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
       "inventory dialogue lines must end with terminal punctuation and a complete grammatical thought",
     ]);
     assert.match(retryCorrection, /personal and bounded/i);
-    assert.match(retryCorrection, /first spoken word after each speaker label/i);
+    assert.match(retryCorrection, /post-brand non-CTA lines 8-11/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(
       sourceFreeInventoryRetryGuidance(["semantic dialogue review failed: unclear referent"]),
-      /literal, idiomatic spoken English/i,
+      /idiomatic spoken English throughout/i,
     );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
@@ -567,12 +573,19 @@ describe("script generation screening", () => {
       const brandPattern = new RegExp(`\\b${fixture.brand}\\b`, "i");
       const base = fixture.brand === "Cluely"
         ? INVENTORY_SHAPE_SCRIPT
-        : INVENTORY_SHAPE_SCRIPT
-          .replace(/Cluely/g, fixture.brand)
-          .replace(/Comment CALL/g, "Comment ALPHA")
-          .replace("everyone waits", "pressure builds")
-          .replace("actual moment", "difficult moment")
-          .replace("creates problems and solves nothing", "creates confusion and resolves little");
+        : (() => {
+          const lines = INVENTORY_SHAPE_SCRIPT
+            .replace(/Cluely/g, fixture.brand)
+            .replace(/Comment CALL/g, "Comment ALPHA")
+            .replace("everyone waits", "pressure builds")
+            .replace("actual moment", "difficult moment")
+            .replace("creates problems and solves nothing", "creates confusion and resolves little")
+            .split("\n");
+          lines[6] = lines[8] ?? "";
+          lines[8] = "Peter: You separate the claim from the comments before making your final choice.";
+          lines[9] = "Stewie: I slow down because guessing from panic creates confusion and resolves little.";
+          return lines.join("\n");
+        })();
       for (const bridge of inventoryBrandBridgeTemplates(fixture.companyId)) {
         const bridgeWords = bridge.match(/[A-Za-z0-9']+/g)?.length ?? 0;
         assert.ok(bridgeWords >= 10 && bridgeWords <= 14, `${bridgeWords}: ${bridge}`);
@@ -599,18 +612,18 @@ describe("script generation screening", () => {
     assert.equal(normalizedBridge.match(/\bCluely\b/gi)?.length, 1);
     assert.deepEqual(validateSourceFreeInventoryClaims("cluely", normalizedBridge, /\bCluely\b/i, CLUELY_CTAS), []);
     const naturalDapital = [
-      "Peter: A recycled market opinion becomes convincing when the original source disappears.",
-      "Stewie: So repetition borrowed a suit, and I accidentally called it evidence.",
-      "Peter: Confidence gets louder when source checking disappears from the research habit.",
-      "Stewie: My timeline repeated the claim, so my skepticism quietly left town.",
-      "Peter: That shortcut turns market noise into a costume for careful research.",
-      "Stewie: Great, my confidence found the costume and immediately demanded matching shoes.",
-      "Peter: Dapital organizes global trading conversations and research context in a social feed.",
-      "Stewie: I still compare the source before trusting a loud market story.",
-      "Peter: You slow the decision down when the surrounding context stays incomplete.",
-      "Stewie: I keep my research honest without pretending confidence is useful evidence.",
-      "Peter: You check the original conversation, then decide what the context means.",
-      "Stewie: Comment ALPHA and I'll send you the research checklist for calmer decisions.",
+      "Peter: A saved market claim feels convincing when its original link disappears.",
+      "Stewie: So I highlighted the headline and congratulated myself for doing research.",
+      "Peter: That highlight preserved the wording, but it did not preserve context.",
+      "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
+      "Peter: The problem is rushed confidence, which makes your notes harder to verify.",
+      "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
+      "Peter: Dapital organizes global market conversations, which makes their context easier for me to compare.",
+      "Stewie: I check the original post and compare its wording with my notes.",
+      "Peter: You separate the claim from the comments before making your final choice.",
+      "Stewie: I write the link beside my notes and mark what changed.",
+      "Peter: You own the decision after checking what the original post clearly said.",
+      "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
     ].join("\n");
     const bridgedNaturalDapital = normalizeInventoryBrandBridge(
       "dapital",
@@ -642,15 +655,15 @@ describe("script generation screening", () => {
     }
     const riskyDapital = safeDapital
       .replace(
-        "So repetition borrowed a suit, and I accidentally called it evidence.",
+        "So I highlighted the headline and congratulated myself for doing research.",
         "Nobody checked the original source before repeating that market story.",
       )
       .replace(
-        "My timeline repeated the claim, so my skepticism quietly left town.",
+        "Yeah, I opened more tabs because panic apparently needed office space.",
         "The same market meme appears everywhere across my noisy timeline today.",
       )
       .replace(
-        "Great, my confidence found the costume and immediately demanded matching shoes.",
+        "Fair, I copied the bold sentence because careful reading felt inconvenient.",
         "Fear of missing out feels worse than checking the original source.",
       );
     const refusedLaundering = normalizeSourceFreeInventoryCopy(
@@ -666,7 +679,7 @@ describe("script generation screening", () => {
       .some((issue) => /qualitative market claim/i.test(issue)));
     for (const absolute of ["none", "nothing", "everything", "many", "most", "several", "entirely", "actually"]) {
       const unsafeAbsolute = safeDapital.replace(
-        "So repetition borrowed a suit, and I accidentally called it evidence.",
+        "So I highlighted the headline and congratulated myself for doing research.",
         `So ${absolute} in my notes could restore the missing source context today.`,
       );
       assert.ok(validateSourceFreeInventoryClaims(
@@ -676,19 +689,21 @@ describe("script generation screening", () => {
         DAPITAL_CTAS,
       ).some((issue) => /qualitative market claim/i.test(issue)), absolute);
     }
-    const unsafeNumberWord = safeDapital.replace(
-      "A recycled market opinion becomes convincing when the original source disappears.",
-      "One recycled market opinion becomes convincing when the original source disappears.",
-    );
-    assert.ok(validateSourceFreeInventoryClaims(
-      "dapital",
-      unsafeNumberWord,
-      /\bDapital\b/i,
-      DAPITAL_CTAS,
-    ).some((issue) => /number word/i.test(issue)));
+    for (const numberWord of ["One", "First", "Second", "Twelfth", "Thirteenth", "Twentieth", "Single", "Double", "Half"]) {
+      const unsafeNumberWord = safeDapital.replace(
+        "A saved market claim feels convincing when its original link disappears.",
+        `${numberWord} saved market claim feels convincing when its original link disappears.`,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafeNumberWord,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /number word/i.test(issue)), numberWord);
+    }
     for (const unscopedEvidence of ["trend", "facts", "data", "fresh insight", "over time"]) {
       const unsafeEvidence = safeDapital.replace(
-        "So repetition borrowed a suit, and I accidentally called it evidence.",
+        "So I highlighted the headline and congratulated myself for doing research.",
         `So my notes treated ${unscopedEvidence} as a shortcut for careful source comparison.`,
       );
       assert.ok(validateSourceFreeInventoryClaims(
@@ -699,7 +714,7 @@ describe("script generation screening", () => {
       ).some((issue) => /qualitative market claim/i.test(issue)), unscopedEvidence);
     }
     const unnaturalCopy = safeDapital.replace(
-      "So repetition borrowed a suit, and I accidentally called it evidence.",
+      "So I highlighted the headline and congratulated myself for doing research.",
       "So I skipped the source, made a quick guess, and call it confident.",
     );
     assert.ok(validateSourceFreeInventoryClaims(
@@ -709,15 +724,36 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     ).some((issue) => /qualitative market claim/i.test(issue)));
     const repetitiveDapital = safeDapital
-      .replace("called it evidence", "called that context evidence")
-      .replace("skepticism quietly left town", "skepticism left the context")
-      .replace("costume for careful research", "costume for careful context research");
+      .replace("saved market claim", "saved source claim")
+      .replace("highlighted the headline", "highlighted the source headline")
+      .replace("preserved the wording", "preserved the source wording")
+      .replace("opened more tabs", "opened more source tabs");
     assert.ok(validateSourceFreeInventoryClaims(
       "dapital",
       repetitiveDapital,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /overuses the word context/i.test(issue)));
+    ).some((issue) => /overuses the word source/i.test(issue)));
+    const threeSourceLines = safeDapital
+      .replace("saved market claim", "saved source claim")
+      .replace("highlighted the headline", "highlighted the source headline")
+      .replace("preserved the wording", "preserved the source wording");
+    assert.ok(!validateSourceFreeInventoryClaims(
+      "dapital",
+      threeSourceLines,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /overuses the word source/i.test(issue)));
+
+    const lateBrandLines = safeDapital.split("\n");
+    lateBrandLines[6] = "Peter: The notes stay scattered until I compare the original post carefully.";
+    lateBrandLines[7] = `Stewie: ${inventoryBrandBridgeTemplates("dapital")[0]}`;
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      lateBrandLines.join("\n"),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /brand bridge must be line 7/i.test(issue)));
 
     const riskyCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Good, because improvising from panic creates problems and solves nothing.",
@@ -1107,6 +1143,8 @@ describe("script generation screening", () => {
       "This app reads the meeting and writes my response.",
       "It'll show me what to say.",
       "It helps me answer every question.",
+      "It simplifies my workflow whenever market claims get confusing during research.",
+      "It filters the noise while I review market claims before answering.",
       "It's showing me what to say.",
       "Its app reads the meeting and writes my response.",
       "Our app reads the meeting and writes my response.",
@@ -1125,6 +1163,24 @@ describe("script generation screening", () => {
     );
     assert.ok(!validateSourceFreeInventoryClaims("cluely", safeReaction, /\bCluely\b/i, CLUELY_CTAS)
       .some((issue) => /pronoun-based product capability/i.test(issue)));
+    const clearPostPronoun = normalizedBridge.replace(
+      "Good, because improvising from panic creates problems and solves nothing.",
+      "I name the original post, then check it against my notes before answering.",
+    );
+    assert.ok(!validateSourceFreeInventoryClaims("cluely", clearPostPronoun, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /pronoun-based product capability/i.test(issue)));
+    const invalidDapitalPostBrandSubject = safeDapital.replace(
+      "Stewie: I check the original post and compare its wording with my notes.",
+      "Stewie: It simplifies my workflow whenever market claims get confusing during research.",
+    );
+    const invalidDapitalPostBrandIssues = validateSourceFreeInventoryClaims(
+      "dapital",
+      invalidDapitalPostBrandSubject,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(invalidDapitalPostBrandIssues.some((issue) => /pronoun-based product capability/i.test(issue)));
+    assert.ok(invalidDapitalPostBrandIssues.some((issue) => /lines 8-11 must begin with I or You/i.test(issue)));
 
     const naturalOrdinals = normalizedBridge.replace(
       "Your best answer disappears when a difficult live question creates pressure.",

@@ -36,18 +36,18 @@ after(async () => {
   }
 });
 
-const VALID_DAPITAL_SCRIPT = `Peter: A recycled market opinion becomes convincing when the original source disappears.
-Stewie: So repetition borrowed a suit, and I accidentally called it evidence.
-Peter: Confidence gets louder when source checking disappears from the research habit.
-Stewie: My timeline repeated the claim, so my skepticism quietly left town.
-Peter: That shortcut turns market noise into a costume for careful research.
-Stewie: Great, my confidence found the costume and immediately demanded matching shoes.
-Peter: Dapital organizes global trading conversations and research context in a social feed.
-Stewie: I still compare the source before trusting a loud market story.
-Peter: You slow the decision down when the surrounding context stays incomplete.
-Stewie: I keep my research honest without pretending confidence is useful evidence.
-Peter: You check the original conversation, then decide what the context means.
-Stewie: Comment ALPHA and I'll send you the TOPIC research checklist for calmer decisions.`;
+const VALID_DAPITAL_SCRIPT = `Peter: A saved TOPIC market claim feels convincing when its original link disappears.
+Stewie: So I highlighted the headline and congratulated myself for doing research.
+Peter: That highlight preserved the wording, but it did not preserve context.
+Stewie: Yeah, I opened more tabs because panic apparently needed office space.
+Peter: The problem is rushed confidence, which makes your notes harder to verify.
+Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.
+Peter: Dapital organizes global market conversations, which makes their context easier for me to compare.
+Stewie: I check the original post and compare its wording with my notes.
+Peter: You separate the claim from the comments before making your final choice.
+Stewie: I write the link beside my notes and mark what changed.
+Peter: You own the decision after checking what the original post clearly said.
+Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
 Stewie: You just catch the green candle early and ride it today.
