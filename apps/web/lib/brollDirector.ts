@@ -9,7 +9,7 @@ import {
   type DapitalLibrarySlot,
 } from "@/lib/dapitalBrollLibrary";
 import { openaiBrollStructuredOutput } from "@/lib/openai";
-import { inferBrollSopSlotType, inferScriptMode } from "@/lib/sopCompliance";
+import { inferBrollSopSlotType, inferScriptMode, isSopCtaLine } from "@/lib/sopCompliance";
 import type { PlannedBroll, PlannedSegment, ScriptMode } from "@/lib/types";
 
 type DirectorVisualType =
@@ -721,11 +721,6 @@ export function enforceSourceFirstProofPlans(
   }));
 }
 
-function isCtaLine(text: string): boolean {
-  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
-    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
-}
-
 function hasReactionOrPressureContext(text: string): boolean {
   return /\b(wait|bro|wonderful|great|so basically|that is when|insane|wild|what|dude|how quaint|precisely|freeze|blank|panic|live|call|interview|meeting|screen|timer|watched|silent|rambling|pressure|brutal|fantastic)\b/i.test(text);
 }
@@ -758,7 +753,7 @@ export function enforceRequiredCtaPlans(
   company: CompanyConfig,
 ): PlannedSegment[] {
   return segments.map((segment) => {
-    if (!isCtaLine(segment.text) || segment.manualBroll) {
+    if (!isSopCtaLine(segment.text, company) || segment.manualBroll) {
       return segment;
     }
     const plans = segment.brollPlans?.length
@@ -819,7 +814,7 @@ export function enforceMidVideoProofPlans(
     index > 0 &&
     (firstProductIndex < 0 || index < firstProductIndex) &&
     !segment.manualBroll &&
-    !isCtaLine(segment.text) &&
+    !isSopCtaLine(segment.text, company) &&
     !hasReactionOrPressureContext(segment.text),
   );
   const proofIndex = candidateIndex >= 0 ? candidateIndex : Math.max(1, Math.min(segments.length - 2, 2));

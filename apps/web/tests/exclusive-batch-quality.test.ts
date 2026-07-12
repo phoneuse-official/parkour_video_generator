@@ -173,6 +173,30 @@ describe("exclusive B-roll mix gate", () => {
     assert.ok(report.errors.some((error) => /No approved gallery\/library B-roll/i.test(error)));
   });
 
+  it("does not count a content-tagged gallery asset placed in a final product or CTA slot", () => {
+    for (const sopSlotType of ["product_bridge", "cta_card"] as const) {
+      const report = validateExclusiveBrollMix(mixProps([
+        frameBroll({
+          source: "generated",
+          mediaType: "image",
+          query: "concept_visual comparison workflow",
+          sopSlotType: "concept_visual",
+        }),
+        frameBroll({
+          source: "manual",
+          url: `/generated/broll/gallery/final-${sopSlotType}.mp4`,
+          query: "approved library gallery context clip",
+          librarySlotTypes: ["concept_visual"],
+          sopSlotType,
+        }),
+      ]));
+
+      assert.equal(report.ok, false, sopSlotType);
+      assert.equal(report.galleryCount, 0, sopSlotType);
+      assert.ok(report.errors.some((error) => /approved gallery/i.test(error)), sopSlotType);
+    }
+  });
+
   it("blocks generated B-roll assigned to a proof slot", () => {
     const report = validateExclusiveBrollMix(mixProps([
       frameBroll({
@@ -190,6 +214,37 @@ describe("exclusive B-roll mix gate", () => {
 
     assert.equal(report.ok, false);
     assert.ok(report.errors.some((error) => /Generated B-roll is assigned to a proof/i.test(error)));
+  });
+
+  it("blocks generated assets in proof, product, or CTA slots even when their text looks harmless", () => {
+    for (const sopSlotType of ["proof_source", "product_bridge", "cta_card"] as const) {
+      const report = validateExclusiveBrollMix(mixProps([
+        frameBroll({
+          source: "generated",
+          mediaType: "image",
+          query: "safe abstract comparison concept",
+          sopSlotType: "concept_visual",
+        }),
+        frameBroll({
+          source: "generated",
+          mediaType: "image",
+          query: "abstract clean scene",
+          title: "neutral visual",
+          sopSlotType,
+        }),
+        frameBroll({
+          source: "manual",
+          query: "approved library gallery context clip",
+          sopSlotType: "concept_visual",
+        }),
+      ]));
+
+      assert.equal(report.ok, false, sopSlotType);
+      assert.ok(
+        report.errors.some((error) => /Generated B-roll is assigned to a proof, product, or CTA slot/i.test(error)),
+        sopSlotType,
+      );
+    }
   });
 
   it("does not accept an untyped generated asset as the required AI concept", () => {

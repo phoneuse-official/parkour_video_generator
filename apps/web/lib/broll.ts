@@ -17,6 +17,7 @@ import { isRasterImageMimeType, validateLocalImageFile } from "./localImageDecod
 import { searchKlipyGifs } from "./klipy";
 import { generateImageWithOpenAI, openaiBrollStructuredOutput } from "./openai";
 import { normalizeForMatch } from "./parseScript";
+import { isSopCtaLine } from "./sopCompliance";
 import { searchSerpApiImages } from "./serpapi";
 import { resolveDapitalLibraryBroll } from "./dapitalBrollLibrary";
 import type { SourceMediaItem } from "./sourceMedia";
@@ -2136,17 +2137,12 @@ function hasCompanyMention(text: string, company: CompanyConfig): boolean {
   return new RegExp(`\\b(?:${aliases.join("|")})\\b`, "i").test(text);
 }
 
-function isCtaText(text: string): boolean {
-  return /\b(comment|dm|send|checklist|template|download|link)\b/i.test(text) ||
-    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
-}
-
 function inferProtectedSlotTypeForResolver(
   segment: PlannedSegment,
   company: CompanyConfig,
 ): PlannedBroll["sopSlotType"] | undefined {
   const plan = segment.brollPlan;
-  if (isCtaText(segment.text)) {
+  if (isSopCtaLine(segment.text, company)) {
     return "cta_card";
   }
   if (hasCompanyMention(segment.text, company)) {
@@ -2203,7 +2199,7 @@ function protectedTextBrollPlan(
       generationPrompt: "",
       anchorPhrase: segment.text,
       confidence: 0.8,
-      visualReason: "Resolver inferred CTA card from comment, DM, checklist, template, download, link, or discount-code wording.",
+      visualReason: "Resolver inferred a CTA card from an explicit audience action.",
       targetStartSec: 0,
       targetDurationSec: 2.4,
     };
@@ -3074,7 +3070,11 @@ function trimOverlappingBrolls(
   return capped;
 }
 
-function rescueGeneratedBrollPlan(segment: PlannedSegment, failedPlan?: PlannedBroll): PlannedBroll {
+function rescueGeneratedBrollPlan(
+  segment: PlannedSegment,
+  company: CompanyConfig,
+  failedPlan?: PlannedBroll,
+): PlannedBroll {
   const cleanText = segment.text.replace(/^(Peter|Stewie):\s*/i, "").replace(/\s+/g, " ").trim();
   const planText = [
     failedPlan?.searchQuery ?? "",
@@ -3083,7 +3083,7 @@ function rescueGeneratedBrollPlan(segment: PlannedSegment, failedPlan?: PlannedB
     failedPlan?.generationPrompt ?? "",
   ].join(" ");
   const rescueSource = `${cleanText} ${planText}`;
-  const isCta = /\b(comment|dm|discount|interviewpeter20|promo|coupon|link|below|he'll dm|he will dm)\b/i.test(rescueSource);
+  const isCta = isSopCtaLine(cleanText, company);
   const isCoding = hasCodingWorkflowText(rescueSource);
   const isReaction =
     /\b(wait|what|huh|no way|panic|freeze|confused|facepalm|realize|realization|shocked|cooked|brutal|ridiculous|absurd|insane)\b/i.test(
@@ -3182,7 +3182,7 @@ export async function resolveBrollsForSegment(params: {
     });
 
     if ((!broll || usedForSegment.has(broll.url)) && shouldRescueFailedPlan(params.segment, params.company, plan)) {
-      const rescuePlan = rescueGeneratedBrollPlan(params.segment, plan);
+      const rescuePlan = rescueGeneratedBrollPlan(params.segment, params.company, plan);
       broll = await resolveBrollForSegment({
         ...params,
         segment: {
@@ -3202,7 +3202,7 @@ export async function resolveBrollsForSegment(params: {
   }
 
   if (resolved.length === 0 && shouldRescueFailedPlan(params.segment, params.company, params.segment.brollPlan)) {
-    const rescuePlan = rescueGeneratedBrollPlan(params.segment);
+    const rescuePlan = rescueGeneratedBrollPlan(params.segment, params.company);
     const rescueBroll = await resolveBrollForSegment({
       ...params,
       segment: {
@@ -3225,7 +3225,7 @@ export async function resolveBrollsForSegment(params: {
   ) {
     const firstPlan = plans[0] ?? params.segment.brollPlan;
     const reactionPlan: PlannedBroll = {
-      ...(firstPlan ?? rescueGeneratedBrollPlan(params.segment)),
+      ...(firstPlan ?? rescueGeneratedBrollPlan(params.segment, params.company)),
       sopSlotType: "reaction_meme",
       visualType: "reaction_meme",
       searchQuery: "",

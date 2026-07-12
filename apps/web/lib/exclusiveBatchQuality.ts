@@ -149,10 +149,11 @@ function isGalleryAsset(asset: FrameBroll): boolean {
     role === "concept_visual" ||
     role === "reaction_meme"
   ) && !libraryRoles.some((role) => role === "product_bridge" || role === "cta_card");
+  const isFinalContentSlot = asset.sopSlotType !== "product_bridge" && asset.sopSlotType !== "cta_card";
   return asset.source === "manual" &&
     Boolean(asset.libraryClipId && asset.sourceManifest) &&
     approvedRights && asset.allowedUse === "production" && asset.qaStatus === "pass" &&
-    isNonPromotionalContentRole &&
+    isNonPromotionalContentRole && isFinalContentSlot &&
     !/\b(?:cta_card|first product reveal|brand close|logo tagline|outro)\b/i.test(text);
 }
 
@@ -178,9 +179,13 @@ export function validateExclusiveBrollMix(props: MainCompositionInputProps): Exc
   if (props.qualityReport?.sopCompliance?.script.status === "fail") {
     errors.push("Script SOP compliance failed.");
   }
-  const unsafeGenerated = assets.find((asset) => asset.source === "generated" &&
+  const unsafeGenerated = assets.find((asset) => asset.source === "generated" && (
+    asset.sopSlotType === "proof_source" ||
+    asset.sopSlotType === "product_bridge" ||
+    asset.sopSlotType === "cta_card" ||
     /\b(?:proof_source|product_bridge|cta_card|fake ui|dashboard|pricing|login|checkout)\b/i
-      .test(`${asset.query ?? ""} ${asset.title ?? ""}`));
+      .test(`${asset.query ?? ""} ${asset.title ?? ""}`)
+  ));
   if (unsafeGenerated) errors.push("Generated B-roll is assigned to a proof, product, or CTA slot.");
   return { ok: errors.length === 0, generatedCount, generatedConceptCount, galleryCount, errors };
 }

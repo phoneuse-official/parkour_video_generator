@@ -9,6 +9,7 @@ import { COMPANY_CONFIGS } from "../config/brand";
 import { buildBrollAssetQaReport } from "../lib/brollAssetQa";
 import {
   enforceBrollQualityRepairs,
+  enforceRequiredCtaPlans,
   enforceRequiredProductBridgePlans,
   enforceSourceFirstProofPlans,
 } from "../lib/brollDirector";
@@ -17,6 +18,7 @@ import {
   formatSopComplianceNotes,
   inferBrollSopSlotType,
   inferScriptLineLabel,
+  isSopCtaLine,
 } from "../lib/sopCompliance";
 import { evaluateSopGatePolicy } from "../lib/sopGatePolicy";
 import { toFrameSegments } from "../lib/toFrameSegments";
@@ -113,6 +115,29 @@ describe("SOP compliance", () => {
       ),
       "tension",
     );
+    for (const text of [
+      "That problem makes my notes look settled before I verify the claim.",
+      "The confusion pushes me toward a rushed choice before I check the link.",
+      "That rushed decision comes from skipping the original post.",
+    ]) {
+      assert.equal(
+        inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),
+        "tension",
+        text,
+      );
+    }
+    for (const text of [
+      "I have no problem checking the original link before making my choice.",
+      "This GitHub issue links the exact fix and includes the source notes.",
+      "That issue was already resolved before I opened the saved post.",
+      "I use the problem checklist to organize my research notes clearly.",
+    ]) {
+      assert.notEqual(
+        inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),
+        "tension",
+        text,
+      );
+    }
     assert.equal(
       inferScriptLineLabel(
         { text: "Comment DSA and I will send the checklist.", speaker: "Peter" },
@@ -149,6 +174,64 @@ describe("SOP compliance", () => {
       ),
       "tension",
     );
+  });
+
+  it("classifies explicit audience actions without treating personal link narration as CTA copy", () => {
+    const company = COMPANY_CONFIGS.dapital;
+    for (const text of [
+      "Comment ALPHA and I will send the checklist.",
+      "Save this checklist before your next research session.",
+      "Tap the link in my bio for the full research checklist.",
+      "Check the link in my bio before reviewing the original post.",
+      "Search Dapital to organize global market conversations before comparing context.",
+      "Use ALPHA to get the market-claims checklist.",
+      "Drop ALPHA below and I will send the research checklist.",
+    ]) {
+      assert.equal(isSopCtaLine(text, company), true, text);
+      assert.equal(
+        inferScriptLineLabel({ text, speaker: "Stewie" }, 11, 12, company),
+        "cta",
+        text,
+      );
+    }
+    for (const text of [
+      "I send the link to my notes before comparing the original wording.",
+      "I get the link from my notes before checking the saved claim.",
+      "I compare the link below the headline with my saved notes.",
+      "I check the original link before comparing the saved post.",
+      "The download failed before I could review the original source.",
+      "That checklist keeps my research notes organized beside the source.",
+    ]) {
+      assert.equal(isSopCtaLine(text, company), false, text);
+      assert.notEqual(
+        inferScriptLineLabel({ text, speaker: "Stewie" }, 9, 12, company),
+        "cta",
+        text,
+      );
+    }
+  });
+
+  it("uses the shared CTA classifier when enforcing B-roll CTA cards", () => {
+    const company = COMPANY_CONFIGS.dapital;
+    const narration = segment({
+      lineNumber: 9,
+      speaker: "Stewie",
+      text: "I send the link to my notes before comparing the original wording.",
+      visualType: "reaction_meme",
+    });
+    const narrationResult = enforceRequiredCtaPlans([narration], company)[0];
+    assert.equal(narrationResult?.brollPlan?.visualType, "reaction_meme");
+    assert.notEqual(narrationResult?.brollPlan?.sopSlotType, "cta_card");
+
+    const action = segment({
+      lineNumber: 12,
+      speaker: "Stewie",
+      text: "Tap the link in my bio for the full research checklist.",
+      visualType: "reaction_meme",
+    });
+    const actionResult = enforceRequiredCtaPlans([action], company)[0];
+    assert.equal(actionResult?.brollPlan?.sopSlotType, "cta_card");
+    assert.notEqual(actionResult?.brollPlan?.visualType, "reaction_meme");
   });
 
   it("builds a non-blocking script and B-roll compliance report", () => {

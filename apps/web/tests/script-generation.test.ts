@@ -30,6 +30,7 @@ import {
   sourceFreeInventoryRetryGuidance,
   sourceFreeInventoryModel,
   sourceFreeInventoryReviewModel,
+  sourceFreeInventoryStyleReference,
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
@@ -441,6 +442,9 @@ describe("script generation screening", () => {
     assert.match(dapitalBlueprint, /Line 6 Stewie admits/i);
     assert.match(dapitalBlueprint, /at least two turns in lines 2-6/i);
     assert.match(dapitalBlueprint, /funny through recognizable behavior, never decorative nonsense/i);
+    assert.match(dapitalBlueprint, /objects remain objects/i);
+    assert.match(dapitalBlueprint, /Lines 8-11 are literal personal actions/i);
+    assert.equal(sourceFreeInventoryStyleReference("cluely"), "");
     const retryCorrection = sourceFreeInventoryRetryGuidance([
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -611,20 +615,14 @@ describe("script generation screening", () => {
     const normalizedBridge = normalizeInventoryBrandBridge("cluely", INVENTORY_SHAPE_SCRIPT, /\bCluely\b/i);
     assert.equal(normalizedBridge.match(/\bCluely\b/gi)?.length, 1);
     assert.deepEqual(validateSourceFreeInventoryClaims("cluely", normalizedBridge, /\bCluely\b/i, CLUELY_CTAS), []);
-    const naturalDapital = [
-      "Peter: A saved market claim feels convincing when its original link disappears.",
-      "Stewie: So I highlighted the headline and congratulated myself for doing research.",
-      "Peter: That highlight preserved the wording, but it did not preserve context.",
-      "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
-      "Peter: The problem is rushed confidence, which makes your notes harder to verify.",
-      "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
-      "Peter: Dapital organizes global market conversations, which makes their context easier for me to compare.",
-      "Stewie: I check the original post and compare its wording with my notes.",
-      "Peter: You separate the claim from the comments before making your final choice.",
-      "Stewie: I write the link beside my notes and mark what changed.",
-      "Peter: You own the decision after checking what the original post clearly said.",
-      "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
-    ].join("\n");
+    const naturalDapital = sourceFreeInventoryStyleReference("dapital");
+    const copiedStyleReference = naturalDapital
+      .replace("saved market claim", "saved market post")
+      .replace("opened more tabs", "opened extra tabs");
+    assert.ok(
+      scriptSimilarity(shingles(naturalDapital), shingles(copiedStyleReference)) > 0.35,
+      "a near-copy of the style reference must cross the production dedup threshold",
+    );
     const bridgedNaturalDapital = normalizeInventoryBrandBridge(
       "dapital",
       naturalDapital,

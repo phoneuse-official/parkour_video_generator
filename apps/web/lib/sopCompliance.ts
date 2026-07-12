@@ -2,6 +2,7 @@ import "server-only";
 
 import type { CompanyConfig } from "@/config/brand";
 import { getBrandPlaybook } from "@/lib/brandPlaybooks";
+import { isCallToActionText } from "@/lib/ctaText";
 export { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import type { VisualQualityRules } from "@/lib/brandPlaybooks";
 import type { PlannedBroll, PlannedSegment, ScriptMode } from "@/lib/types";
@@ -108,14 +109,10 @@ function hasCompanyMention(text: string, company: CompanyConfig): boolean {
   return companyPattern(company).test(text);
 }
 
-function isCtaLine(text: string): boolean {
-  return /\b(comment|dm|checklist|template|download|link)\b/i.test(text) ||
-    /\bsend\s+(?:me|you|ya|y'all|the|a|this|that|over)\b.{0,48}\b(?:checklist|template|guide|list|link|repo|resource|watchlist|explainer)\b/i.test(text) ||
-    /\b(?:use|with|enter|promo|discount)\s+code\b/i.test(text);
-}
-
 function hasTensionSignal(text: string): boolean {
-  return /\b(but|problem is|the problem|issue is|the issue|tension|danger|trap|still|not enough|without proof|without data|without context|late|noisy|noise|live|pressure|freeze|blank|panic|watched|timer|silent|off-script|range|lowball|underpaid|negotiat)\b/i.test(text);
+  const explicitCause = /\b(?:problem|issue|confusion)\s+(?:(?:is(?!\s+(?:fixed|resolved|solved|closed|gone|over)\b))|makes?|made|causes?|caused|creates?|created|leads?|led|pushes?|pushed|turns?|turned|leaves?|left|means?|meant|starts?|started|begins?|began)\b/i;
+  return explicitCause.test(text) ||
+    /\b(but|rushed (?:choice|decision)|tension|danger|trap|still|not enough|without proof|without data|without context|late|noisy|noise|live|pressure|freeze|blank|panic|watched|timer|silent|off-script|range|lowball|underpaid|negotiat)\b/i.test(text);
 }
 
 function hasDapitalTensionSignal(text: string): boolean {
@@ -147,6 +144,13 @@ function allowedCtaKeywords(company: CompanyConfig): string[] {
   ];
 }
 
+/** Identify an audience action, not a line that merely discusses a link or
+ * checklist. Keeping this shared prevents the SOP report and B-roll repair
+ * pass from assigning contradictory labels to the same spoken line. */
+export function isSopCtaLine(text: string, company?: CompanyConfig): boolean {
+  return isCallToActionText(text, company ? allowedCtaKeywords(company) : []);
+}
+
 function extractCtaKeyword(text: string, company: CompanyConfig): string | null {
   const upper = text.toUpperCase();
   const commentMatch = /\bCOMMENT\s+([A-Z0-9]{2,16})\b/i.exec(text);
@@ -168,7 +172,7 @@ export function inferScriptLineLabel(
   company: CompanyConfig,
 ): SopLineLabel {
   const text = segment.text;
-  if (isCtaLine(text)) return "cta";
+  if (isSopCtaLine(text, company)) return "cta";
   if (hasCompanyMention(text, company)) {
     return index >= Math.max(0, Math.floor(totalLines * 0.55))
       ? "product_bridge"
@@ -304,7 +308,7 @@ export function inferBrollSopSlotType(params: {
 }): SopSlotType {
   const text = params.segmentText;
   if (params.plan.visualType === "none") return "none";
-  if (isCtaLine(text)) return "cta_card";
+  if (isSopCtaLine(text, params.company)) return "cta_card";
   if (hasCompanyMention(text, params.company)) return "product_bridge";
   if (params.lineIndex === 0) return "hook_graphic";
   if (params.plan.visualType === "reaction_meme" || params.plan.visualType === "reaction") {
