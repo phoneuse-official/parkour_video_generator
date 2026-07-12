@@ -67,6 +67,58 @@ describe("worker Route Handler boundary", () => {
     }
   });
 
+  it("strips hop-by-hop request headers before forwarding a streamed write", async () => {
+    setEnv("NODE_ENV", "production");
+    process.env.WORKER_PROXY_TOKEN = "proxy-secret";
+    process.env.VIDEO_WORKER_BASE = "http://127.0.0.1:8789";
+    const route = await import("../app/api/worker/[...path]/route");
+    const originalFetch = globalThis.fetch;
+    let forwardedHeaders = new Headers();
+    let forwardedBody = "";
+    globalThis.fetch = (async (_input, init) => {
+      forwardedHeaders = new Headers(init?.headers);
+      forwardedBody = init?.body ? await new Response(init.body).text() : "";
+      return Response.json({ accepted: true }, { status: 202 });
+    }) as typeof fetch;
+    try {
+      const response = await route.POST(
+        new Request("https://app.example/api/worker/jobs", {
+          method: "POST",
+          headers: {
+            Connection: "keep-alive, x-private-hop",
+            "Content-Type": "application/json",
+            "Keep-Alive": "timeout=5",
+            TE: "trailers",
+            Trailer: "x-checksum",
+            "Transfer-Encoding": "chunked",
+            Upgrade: "websocket",
+            "X-ParkourForge-Worker-Proxy-Token": "proxy-secret",
+            "X-Private-Hop": "drop-me",
+          },
+          body: '{"job":"remix"}',
+        }),
+        { params: Promise.resolve({ path: ["jobs"] }) },
+      );
+
+      assert.equal(response.status, 202);
+      for (const name of [
+        "connection",
+        "keep-alive",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "x-private-hop",
+      ]) {
+        assert.equal(forwardedHeaders.get(name), null, `${name} must not cross the proxy hop`);
+      }
+      assert.equal(forwardedHeaders.get("content-type"), "application/json");
+      assert.equal(forwardedBody, '{"job":"remix"}');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("preserves byte ranges while streaming a source-video preview", async () => {
     setEnv("NODE_ENV", "production");
     process.env.WORKER_PROXY_TOKEN = "proxy-secret";
