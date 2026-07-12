@@ -682,6 +682,47 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     );
     assert.ok(validateProductionInventoryScript("dapital", normalizedPunctuationTradingCanary).length > 0);
+    const structuralLabelCanary = [
+      "Peter: hook: You missed the room because yesterday's translation arrived first.",
+      "Stewie: My brain loves subtitles while delayed context ruins the conversation.",
+      "Peter: The real trap is mistaking repeated opinions for independent market research.",
+      "Stewie: Great, my shortcut brain cheers while the useful facts arrive late.",
+      "Peter: tension: The translated argument already picked a winner before you arrived.",
+      "Stewie: So my genius becomes a muffled megaphone inside a tunnel.",
+      "Peter: Dapital organizes global trading conversations and research context in a social feed.",
+      "Stewie: So I still verify the source before trusting the loudest market story.",
+      "Peter: A disciplined research workflow slows the jump from noise to conviction.",
+      "Stewie: That keeps my research honest instead of letting noise choose for me.",
+      "Peter: The viewer checks sources and decides what the surrounding conversation means.",
+      "Stewie: Comment ALPHA and send me the source checklist before I chase market noise.",
+    ].join("\n");
+    assert.ok(validateInventoryScriptShape(structuralLabelCanary, DAPITAL_CTAS)
+      .some((issue) => /structural labels/i.test(issue)));
+    assert.ok(validateProductionInventoryScript("dapital", structuralLabelCanary)
+      .some((issue) => /structural labels/i.test(issue)));
+    for (const leakedLine of [
+      "Peter: hook: The translation arrived after the useful argument already moved.",
+      "Peter: tension: The translation arrived after the useful argument already moved.",
+      "Peter: product_bridge: Dapital organizes global conversations into clearer research context.",
+      "Peter: cta: Comment ALPHA and send me the source research checklist.",
+      "Peter: call_to_action: Comment ALPHA and send me the source research checklist.",
+      "Peter: **Hook:** The translation arrived after the useful argument already moved.",
+      "Peter: [Hook] The translation arrived after the useful argument already moved.",
+      "Peter: Hook — The translation arrived after the useful argument already moved.",
+      "Peter: HOOK/TENSION: The translation arrived after the useful argument already moved.",
+    ]) {
+      const leakedScript = structuralLabelCanary.replace(structuralLabelCanary.split("\n")[0] ?? "", leakedLine);
+      assert.ok(validateInventoryScriptShape(leakedScript, DAPITAL_CTAS)
+        .some((issue) => /structural labels/i.test(issue)), leakedLine);
+    }
+    const normalizedStructuralLabelCanary = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", structuralLabelCanary, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(validateProductionInventoryScript("dapital", normalizedStructuralLabelCanary)
+      .some((issue) => /structural labels/i.test(issue)));
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
       "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
