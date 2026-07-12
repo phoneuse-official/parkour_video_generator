@@ -4,6 +4,12 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { loadBrandPlaybook } from "@/lib/brandPlaybook";
+import {
+  formatActiveScriptModeForPrompt,
+  formatPlaybookScriptRulesForPrompt,
+  getBrandPlaybook,
+} from "@/lib/brandPlaybooks";
+import { validateExclusiveBatchScript } from "@/lib/exclusiveBatchQuality";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { openaiStructuredOutput } from "@/lib/openai";
 
@@ -190,12 +196,14 @@ export async function generateCompanyScripts(params: {
   count: number;
   startNumber?: number;
   temperature?: number;
+  existingScripts?: string[];
 }): Promise<{ accepted: GeneratedScript[]; rejected: Array<{ angle: string; reasons: string[] }> }> {
   const company = resolveCompanyConfig(params.companyId as never);
   if (!company) {
     throw new Error(`Unknown company "${params.companyId}" (no config and no playbook).`);
   }
   const playbook = loadBrandPlaybook(params.companyId);
+  const sopPlaybook = getBrandPlaybook(company);
   const brandPattern = new RegExp(`\\b(${playbook?.brandMentionPattern ?? params.companyId})\\b`, "i");
   const forbiddenPatterns = [...BASE_FORBIDDEN];
   const claimCaps = (playbook?.scriptClaimCaps ?? []).map((cap) => ({
@@ -203,8 +211,21 @@ export async function generateCompanyScripts(params: {
     max: cap.max,
     label: cap.label,
   }));
+  const placement = sopPlaybook?.script_rules.script_modes.soft_ad_short?.product_placement_pct ??
+    sopPlaybook?.script_rules.product_placement_pct;
+  const allowedCtas = [
+    ...(sopPlaybook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
+    ...(sopPlaybook?.cta_library.discount_codes.map((item) => item.code) ?? []),
+  ];
 
-  const ledger = await readLedger();
+  const persistedLedger = await readLedger();
+  const existingLedger: LedgerEntry[] = (params.existingScripts ?? []).map((script) => ({
+    companyId: params.companyId,
+    hook: script.split("\n")[0] ?? "",
+    shingles: normalizeForShingles(script),
+    createdAt: "",
+  }));
+  const ledger = [...persistedLedger, ...existingLedger];
   const accepted: GeneratedScript[] = [];
   const rejected: Array<{ angle: string; reasons: string[] }> = [];
   const batchSize = 5;
@@ -216,7 +237,16 @@ export async function generateCompanyScripts(params: {
   const hookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
   const peterPersona = gen?.peterPersona ?? "authority who explains";
   const stewiePersona = gen?.stewiePersona ?? "chaotic reactor who asks/panics";
-  const angles = (gen?.contentAngles?.length ? gen.contentAngles : company.contentAngles) ?? [];
+  const sourceFreePlaybookAngles = sopPlaybook?.hook_territories
+    .filter((territory) => !/private|spacex|neuralink|anduril|powell|fed|authority|news/i.test(territory.id))
+    .map((territory) => `${territory.id}: ${territory.bridge_fit}`) ?? [];
+  // Generated inventory has no per-script source attachment, so prefer the
+  // authoritative YAML territories and exclude explicitly source-led lanes.
+  // The older creative JSON contains several historical capabilities that
+  // are no longer approved for unsourced production scripts.
+  const angles = sourceFreePlaybookAngles.length > 0
+    ? sourceFreePlaybookAngles
+    : (gen?.contentAngles?.length ? gen.contentAngles : company.contentAngles) ?? [];
   // Angle QUEUE: each angle yields at most one accepted script per pass —
   // word-level dedup alone lets the model re-cover the same CONCEPT many
   // times in fresh phrasing (7× "being flat is a position" in one run).
@@ -240,9 +270,26 @@ export async function generateCompanyScripts(params: {
       .join("\n");
     const prompt = [
       `Write ${angleWindow.length || batchSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
+      formatPlaybookScriptRulesForPrompt(company),
+      formatActiveScriptModeForPrompt(company, "soft_ad_short"),
+      sopPlaybook
+        ? [
+            "AUTHORITY ORDER: the YAML brand playbook below overrides any conflicting creative/voice brief.",
+            `Official facts you may paraphrase without adding new details: ${sopPlaybook.claims.official_facts.join(" | ")}`,
+            `Authorized framing: ${sopPlaybook.claims.authorized_claims.join(" | ")}`,
+            `Source-required topics: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
+            "This batch has no per-script source attachment. Avoid exact statistics, prices, performance numbers, named policy claims, and source-required claims entirely.",
+          ].join("\n")
+        : "",
       gen?.brandVoice ? `BRAND VOICE (this is the whole point — commit to it): ${gen.brandVoice}` : "",
       `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. One line per row, each starting exactly "Peter: " or "Stewie: ". 12-16 lines per script, ~45-60 seconds spoken. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
-      `Structure per script: a HARD-HITTING cold hook in line 1 that could stop a scroll on its own (no brand mention in line 1) -> escalate the tension or the joke -> first brand mention of ${company.name} mid-script as the unfair advantage -> a payoff that lands the flex -> CTA in the last two lines. Vary the structure across scripts — do NOT reuse the same beats or the same "What's that?" turn every time.`,
+      `Structure per script: a HARD-HITTING cold hook in line 1 that could stop a scroll on its own (no brand mention in line 1) -> prove or contextualize the hook -> build a clear tension/failure moment -> first brand mention of ${company.name} only after that tension -> a payoff that lands the flex -> CTA in the last two lines. Vary the structure across scripts — do NOT reuse the same beats or the same "What's that?" turn every time.`,
+      placement
+        ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue lines. For a 12-line script that means line ${Math.ceil((placement.min / 100) * 12)} or later; for a 16-line script line ${Math.ceil((placement.min / 100) * 16)} or later. Earlier brand mentions are rejected.`
+        : "",
+      allowedCtas.length
+        ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final two lines: ${allowedCtas.join(", ")}. Do not invent alternatives.`
+        : "",
       `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
       `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
       company.productDescription && !gen ? `Product: ${company.productDescription}` : "",
@@ -271,6 +318,8 @@ export async function generateCompanyScripts(params: {
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
       const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns, claimCaps });
+      const exclusiveQuality = validateExclusiveBatchScript(params.companyId, candidate.script);
+      issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.
       let angleId: string | null = null;
       if (angleWindow.length > 0) {
@@ -314,7 +363,7 @@ export async function generateCompanyScripts(params: {
   if (accepted.length > 0) {
     const now = new Date().toISOString();
     await writeLedger([
-      ...ledger,
+      ...persistedLedger,
       ...accepted.map((script) => ({
         companyId: params.companyId,
         hook: script.script.split("\n")[0] ?? "",

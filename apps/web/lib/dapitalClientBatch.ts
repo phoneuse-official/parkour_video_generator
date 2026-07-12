@@ -1,11 +1,21 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
 import { isPlaybookCompany } from "@/lib/brandPlaybook";
-import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
+import {
+  exclusiveVariantId,
+  readExclusiveScriptWorkbook,
+  type ExclusiveScriptRow,
+} from "@/lib/exclusiveBatchWorkbook";
+import {
+  exclusiveScriptFingerprint,
+  validateExclusiveBatchScript,
+} from "@/lib/exclusiveBatchQuality";
+import { GENERATED_HISTORY_DIR, GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import { enqueueVpsSchedulerTask, readVpsSchedulerState } from "@/lib/vpsRenderScheduler";
 
 /** Widened to string: any playbook company gets an exclusive batch lane.
@@ -23,18 +33,39 @@ export type DapitalBatchParams = {
   baseUrl: string;
 };
 
+export type ExclusiveBatchItem = {
+  number: number;
+  angle: string;
+  variantId: string;
+  fingerprint: string;
+  qualityWarnings: string[];
+};
+
+export type ExclusiveBatchInventory = {
+  total: number;
+  rendered: number;
+  reserved: number;
+  available: number;
+  invalid: number;
+};
+
 export type DapitalBatchRun = {
   runId: string;
   createdAt: string;
   status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
   schedulerTaskId?: string;
+  requestKey?: string;
   pid?: number;
   params: DapitalBatchParams;
+  inventoryAtStart?: ExclusiveBatchInventory;
+  items?: ExclusiveBatchItem[];
   paths: {
     runDir: string;
     logPath: string;
     exitCodePath: string;
     completedAtPath: string;
+    selectionPath?: string;
+    resultManifestPath?: string;
   };
   logTail: string;
   exitCode?: number;
@@ -44,8 +75,25 @@ export type DapitalBatchRun = {
     videoPath?: string;
     coverPath?: string;
     sizeBytes?: number;
+    status?: "done" | "cached" | "failed";
+    qaStatus?: "pass" | "repair" | "fail" | "unscored";
+    gateScore?: number;
+    publishReady?: boolean;
+    error?: string;
   }>;
 };
+
+export class ExclusiveBatchInventoryError extends Error {
+  readonly code = "EXCLUSIVE_INVENTORY_SHORTAGE";
+
+  constructor(
+    public readonly requested: number,
+    public readonly inventory: ExclusiveBatchInventory,
+  ) {
+    super(`Requested ${requested} new videos, but only ${inventory.available} quality-approved, unrendered scripts are available.`);
+    this.name = "ExclusiveBatchInventoryError";
+  }
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -128,7 +176,7 @@ function repoRoot(): string {
 }
 
 function batchRoot(clientId: ExclusiveBatchClientId): string {
-  return path.join(repoRoot(), ".local", "exclusive-client-batches", clientId);
+  return path.join(GENERATED_HISTORY_DIR, "exclusive-client-batches", clientId);
 }
 
 function shellQuote(value: string): string {
@@ -141,31 +189,155 @@ function intInRange(value: unknown, fallback: number, min: number, max: number):
   return Math.max(min, Math.min(max, Math.trunc(number)));
 }
 
-function stringValue(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value.trim() : fallback;
-}
-
 export function normalizeClientBatchParams(
   clientId: ExclusiveBatchClientId,
   input: unknown,
 ): DapitalBatchParams {
   const defaults = defaultClientBatchParams(clientId);
   const body = typeof input === "object" && input !== null ? input as Record<string, unknown> : {};
-  const start = intInRange(body.start, defaults.start, 1, 60);
   return {
     clientId,
-    start,
-    limit: Math.min(intInRange(body.limit, defaults.limit, 1, 60), 61 - start),
+    // Selection is server-authoritative. `start` remains in the persisted shape
+    // only so old run manifests and CLI process discovery stay readable.
+    start: 1,
+    limit: intInRange(body.count ?? body.limit, defaults.limit, 1, 60),
     renderConcurrency: intInRange(body.renderConcurrency, defaults.renderConcurrency, 1, 4),
-    xlsxPath: stringValue(body.xlsxPath, defaults.xlsxPath) || defaults.xlsxPath,
-    coverImagePath: stringValue(body.coverImagePath, defaults.coverImagePath),
-    outputDir: stringValue(body.outputDir, defaults.outputDir) || defaults.outputDir,
-    baseUrl: stringValue(body.baseUrl, defaults.baseUrl) || defaults.baseUrl,
+    // File and network locations are server-authoritative. ParkourForge is
+    // intentionally open-access for now, so accepting browser-supplied local
+    // paths or base URLs here would expose arbitrary file reads/writes and
+    // SSRF through the render CLI.
+    xlsxPath: defaults.xlsxPath,
+    coverImagePath: defaults.coverImagePath,
+    outputDir: defaults.outputDir,
+    baseUrl: defaults.baseUrl,
   };
 }
 
 export function normalizeDapitalBatchParams(input: unknown): DapitalBatchParams {
   return normalizeClientBatchParams("dapital", input);
+}
+
+type InventorySelection = {
+  inventory: ExclusiveBatchInventory;
+  availableRows: Array<ExclusiveScriptRow & {
+    variantId: string;
+    fingerprint: string;
+    qualityWarnings: string[];
+  }>;
+};
+
+function outputMatchesVariant(file: string, clientId: string, variantId: string): boolean {
+  if (!file.endsWith(".mp4") || file.includes(".vetoed.") || file.includes(".mp4.")) return false;
+  const prefix = `${clientId}-${variantId}`;
+  return file === `${prefix}.mp4` || file.startsWith(`${prefix}-`);
+}
+
+async function reservedVariantIds(clientId: ExclusiveBatchClientId): Promise<Set<string>> {
+  const entries = await readdir(batchRoot(clientId), { withFileTypes: true }).catch(() => []);
+  const scheduler = await readVpsSchedulerState().catch(() => null);
+  const schedulerStatus = new Map(scheduler?.tasks.map((task) => [task.id, task.status]) ?? []);
+  const reserved = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(`${clientId}-`)) continue;
+    const runDir = path.join(batchRoot(clientId), entry.name);
+    const run = await readRunJson(runDir).catch(() => null);
+    if (!run?.items?.length) continue;
+    const hasExitCode = await readExitCode(run.paths.exitCodePath).then((value) => value !== undefined);
+    if (hasExitCode) continue;
+    const status = run.schedulerTaskId ? schedulerStatus.get(run.schedulerTaskId) : run.status;
+    if (status === "failed" || status === "cancelled" || status === "completed") continue;
+    if (
+      run.schedulerTaskId && status === undefined &&
+      Date.now() - Date.parse(run.createdAt) > 15 * 60 * 1000
+    ) {
+      continue; // Release an orphaned reservation after scheduler-state loss.
+    }
+    for (const item of run.items) reserved.add(item.variantId);
+  }
+  return reserved;
+}
+
+async function buildInventorySelection(params: DapitalBatchParams): Promise<InventorySelection> {
+  const rows = await readExclusiveScriptWorkbook(params.xlsxPath);
+  const files = await readdir(params.outputDir).catch(() => []);
+  const reserved = await reservedVariantIds(params.clientId);
+  const seenNumbers = new Set<number>();
+  const seenFingerprints = new Set<string>();
+  let rendered = 0;
+  let invalid = 0;
+  let reservedCount = 0;
+  const availableRows: InventorySelection["availableRows"] = [];
+  for (const row of rows) {
+    const fingerprint = exclusiveScriptFingerprint(row.script);
+    const quality = validateExclusiveBatchScript(params.clientId, row.script);
+    if (
+      !quality.ok || seenNumbers.has(row.number) || !fingerprint || seenFingerprints.has(fingerprint)
+    ) {
+      invalid += 1;
+      continue;
+    }
+    seenNumbers.add(row.number);
+    seenFingerprints.add(fingerprint);
+    const variantId = row.variantId ?? exclusiveVariantId(row.number, row.angle);
+    if (files.some((file) => outputMatchesVariant(file, params.clientId, variantId))) {
+      rendered += 1;
+      continue;
+    }
+    if (reserved.has(variantId)) {
+      reservedCount += 1;
+      continue;
+    }
+    availableRows.push({ ...row, variantId, fingerprint, qualityWarnings: quality.warnings });
+  }
+  return {
+    inventory: {
+      total: rows.length,
+      rendered,
+      reserved: reservedCount,
+      available: availableRows.length,
+      invalid,
+    },
+    availableRows,
+  };
+}
+
+export async function getClientBatchInventory(
+  clientId: ExclusiveBatchClientId,
+  input?: unknown,
+): Promise<ExclusiveBatchInventory> {
+  const params = normalizeClientBatchParams(clientId, input ?? {});
+  return (await buildInventorySelection(params)).inventory;
+}
+
+async function withSelectionLock<T>(clientId: string, callback: () => Promise<T>): Promise<T> {
+  const root = batchRoot(clientId);
+  await mkdir(root, { recursive: true });
+  const lockPath = path.join(root, ".selection.lock");
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    try {
+      await mkdir(lockPath);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        throw error;
+      }
+      const lockInfo = await stat(lockPath).catch(() => null);
+      if (lockInfo && Date.now() - lockInfo.mtimeMs > 2 * 60 * 1000) {
+        await rm(lockPath, { recursive: true, force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error("Exclusive batch selection is busy; retry in a moment.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await callback();
+  } finally {
+    await rm(lockPath, { recursive: true, force: true });
+  }
 }
 
 async function readTail(filePath: string, maxBytes = 24000): Promise<string> {
@@ -242,7 +414,60 @@ async function expectedOutputsForParams(params: DapitalBatchParams): Promise<Exp
   return Array.from({ length: params.limit }, (_, index) => ({ number: params.start + index }));
 }
 
-async function findOutputs(params: DapitalBatchParams): Promise<DapitalBatchRun["outputs"]> {
+type BatchResultManifest = {
+  results?: Array<{
+    number?: unknown;
+    variantId?: unknown;
+    status?: unknown;
+    outputPath?: unknown;
+    qaStatus?: unknown;
+    gateScore?: unknown;
+    publishReady?: unknown;
+    error?: unknown;
+  }>;
+};
+
+async function findOutputs(
+  params: DapitalBatchParams,
+  items?: ExclusiveBatchItem[],
+  resultManifestPath?: string,
+): Promise<DapitalBatchRun["outputs"]> {
+  if (items?.length && resultManifestPath) {
+    const manifest = await readFile(resultManifestPath, "utf8")
+      .then((raw) => JSON.parse(raw) as BatchResultManifest)
+      .catch(() => ({ results: [] } as BatchResultManifest));
+    const byRequestedVariant = new Map(
+      (manifest.results ?? []).map((result) => [String(result.variantId ?? ""), result]),
+    );
+    const outputEntries = await readdir(params.outputDir).catch(() => []);
+    return await Promise.all(items.map(async (item) => {
+      const direct = byRequestedVariant.get(item.variantId);
+      const result = direct ?? (manifest.results ?? []).find((candidate) => Number(candidate.number) === item.number);
+      const videoPath = typeof result?.outputPath === "string" ? result.outputPath : undefined;
+      const info = videoPath ? await stat(videoPath).catch(() => null) : null;
+      const coverPrefix = `${params.clientId}-${item.variantId}-cover`;
+      const coverName = outputEntries
+        .find((entry) => entry.startsWith(coverPrefix) && /\.(?:png|jpg|jpeg)$/i.test(entry));
+      const status = result?.status === "done" || result?.status === "cached" || result?.status === "failed"
+        ? result.status
+        : undefined;
+      const qaStatus = result?.qaStatus === "pass" || result?.qaStatus === "repair" ||
+        result?.qaStatus === "fail" || result?.qaStatus === "unscored"
+        ? result.qaStatus
+        : undefined;
+      return {
+        number: item.number,
+        videoPath: info?.isFile() ? videoPath : undefined,
+        coverPath: coverName ? path.join(params.outputDir, coverName) : undefined,
+        sizeBytes: info?.size,
+        status,
+        qaStatus,
+        gateScore: typeof result?.gateScore === "number" ? result.gateScore : undefined,
+        publishReady: result?.publishReady === true,
+        error: typeof result?.error === "string" ? result.error : undefined,
+      };
+    }));
+  }
   const outputs: DapitalBatchRun["outputs"] = [];
   const entries = await readdir(params.outputDir).catch(() => []);
   for (const expected of await expectedOutputsForParams(params)) {
@@ -270,9 +495,9 @@ async function resolveReadableOutputDir(params: DapitalBatchParams): Promise<str
   return fallback || params.outputDir;
 }
 
-async function readRunJson(runDir: string): Promise<Omit<DapitalBatchRun, "status" | "logTail" | "outputs">> {
+async function readRunJson(runDir: string): Promise<Omit<DapitalBatchRun, "logTail" | "outputs">> {
   const raw = await readFile(path.join(runDir, "run.json"), "utf8");
-  return JSON.parse(raw) as Omit<DapitalBatchRun, "status" | "logTail" | "outputs">;
+  return JSON.parse(raw) as Omit<DapitalBatchRun, "logTail" | "outputs">;
 }
 
 export async function readClientBatchRun(
@@ -292,6 +517,8 @@ export async function readClientBatchRun(
     logPath: existsSync(run.paths.logPath) ? run.paths.logPath : path.join(runDir, "batch.log"),
     exitCodePath: existsSync(run.paths.exitCodePath) ? run.paths.exitCodePath : path.join(runDir, "exit-code.txt"),
     completedAtPath: existsSync(run.paths.completedAtPath) ? run.paths.completedAtPath : path.join(runDir, "completed-at.txt"),
+    selectionPath: run.paths.selectionPath ?? path.join(runDir, "selection.json"),
+    resultManifestPath: run.paths.resultManifestPath ?? path.join(runDir, "results.json"),
   };
   const params = {
     ...run.params,
@@ -303,9 +530,11 @@ export async function readClientBatchRun(
     ? (await readVpsSchedulerState()).tasks.find((task) => task.id === run.schedulerTaskId)
     : undefined;
   const status = exitCode === undefined
-    ? schedulerTask?.status === "queued" || schedulerTask?.status === "paused" || schedulerTask?.status === "cancelled" || schedulerTask?.status === "failed"
+    ? schedulerTask?.status === "queued" || schedulerTask?.status === "running" ||
+      schedulerTask?.status === "paused" || schedulerTask?.status === "cancelled" ||
+      schedulerTask?.status === "failed" || schedulerTask?.status === "completed"
       ? schedulerTask.status
-      : "running"
+      : run.status
     : exitCode === 0 ? "completed" : "failed";
   return {
     ...run,
@@ -315,7 +544,7 @@ export async function readClientBatchRun(
     exitCode,
     completedAt,
     logTail: await readTail(paths.logPath),
-    outputs: await findOutputs(params),
+    outputs: await findOutputs(params, run.items, paths.resultManifestPath),
   };
 }
 
@@ -407,7 +636,11 @@ export async function listClientBatchRuns(clientId: ExclusiveBatchClientId): Pro
       .map((entry) => readClientBatchRun(clientId, entry).catch(() => null)),
   );
   const cliRuns = await listActiveCliClientBatchRuns(clientId);
-  return [...cliRuns, ...storedRuns]
+  const storedSelectionPaths = new Set(storedRuns.flatMap((run) =>
+    run?.paths.selectionPath ? [path.resolve(run.paths.selectionPath)] : []));
+  const independentCliRuns = cliRuns.filter((run) =>
+    !storedSelectionPaths.has(path.resolve(run.params.xlsxPath)));
+  return [...independentCliRuns, ...storedRuns]
     .filter((run): run is DapitalBatchRun => run !== null)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
@@ -416,12 +649,14 @@ export async function listDapitalBatchRuns(): Promise<DapitalBatchRun[]> {
   return listClientBatchRuns("dapital");
 }
 
-export async function startClientBatchRun(params: DapitalBatchParams): Promise<DapitalBatchRun> {
+export async function startClientBatchRun(
+  params: DapitalBatchParams,
+  options: { requestKey?: string } = {},
+): Promise<DapitalBatchRun> {
   const root = repoRoot();
-  const scriptPath = path.join(root, "scripts", "dapital_batch_from_xlsx.py");
-  if (!existsSync(scriptPath)) {
-    throw new Error(`Exclusive batch script not found: ${scriptPath}`);
-  }
+  const webRoot = path.join(root, "apps", "web");
+  const scriptPath = path.join(webRoot, "scripts", "cli-render-batch.ts");
+  if (!existsSync(scriptPath)) throw new Error(`Exclusive production CLI not found: ${scriptPath}`);
   if (!existsSync(params.xlsxPath)) {
     throw new Error(`${params.clientId} script workbook not found: ${params.xlsxPath}`);
   }
@@ -429,71 +664,123 @@ export async function startClientBatchRun(params: DapitalBatchParams): Promise<D
     throw new Error(`${params.clientId} cover image not found: ${params.coverImagePath}`);
   }
 
-  const createdAt = new Date().toISOString();
-  const runId = `${params.clientId}-${createdAt.replace(/[-:]/g, "").slice(0, 15)}-${Math.random().toString(36).slice(2, 8)}`;
-  const runDir = path.join(batchRoot(params.clientId), runId);
-  await mkdir(runDir, { recursive: true });
-  await mkdir(params.outputDir, { recursive: true });
-  const logPath = path.join(runDir, "batch.log");
-  const exitCodePath = path.join(runDir, "exit-code.txt");
-  const completedAtPath = path.join(runDir, "completed-at.txt");
+  return withSelectionLock(params.clientId, async () => {
+    if (options.requestKey) {
+      const existing = (await listClientBatchRuns(params.clientId))
+        .find((run) => run.requestKey === options.requestKey);
+      if (existing) return existing;
+    }
+    const selection = await buildInventorySelection(params);
+    if (selection.inventory.available < params.limit) {
+      throw new ExclusiveBatchInventoryError(params.limit, selection.inventory);
+    }
+    const selected = selection.availableRows.slice(0, params.limit);
+    const items: ExclusiveBatchItem[] = selected.map((row) => ({
+      number: row.number,
+      angle: row.angle,
+      variantId: row.variantId,
+      fingerprint: row.fingerprint,
+      qualityWarnings: row.qualityWarnings,
+    }));
+    const effectiveParams: DapitalBatchParams = {
+      ...params,
+      start: items[0]?.number ?? 1,
+      limit: items.length,
+    };
+    const createdAt = new Date().toISOString();
+    const runId = `${params.clientId}-${createdAt.replace(/[-:]/g, "").slice(0, 15)}-${Math.random().toString(36).slice(2, 8)}`;
+    const runDir = path.join(batchRoot(params.clientId), runId);
+    await mkdir(runDir, { recursive: true });
+    await mkdir(params.outputDir, { recursive: true });
+    const logPath = path.join(runDir, "batch.log");
+    const exitCodePath = path.join(runDir, "exit-code.txt");
+    const completedAtPath = path.join(runDir, "completed-at.txt");
+    const selectionPath = path.join(runDir, "selection.json");
+    const resultManifestPath = path.join(runDir, "results.json");
+    await writeFile(selectionPath, JSON.stringify({
+      companyId: params.clientId,
+      sourceWorkbook: params.xlsxPath,
+      createdAt,
+      scripts: selected.map((row) => ({
+        number: row.number,
+        angle: row.angle,
+        script: row.script,
+        variantId: row.variantId,
+      })),
+    }, null, 2), { encoding: "utf8", mode: 0o600 });
 
-  const args = [
-    scriptPath,
-    "--company-id", params.clientId,
-    "--xlsx", params.xlsxPath,
-    "--base-url", params.baseUrl,
-    "--start", String(params.start),
-    "--limit", String(params.limit),
-    "--render-concurrency", String(params.renderConcurrency),
-    "--scope", "production",
-    "--render-dir", params.outputDir,
-  ];
-  if (params.coverImagePath) {
-    args.push("--cover-image", params.coverImagePath);
-  }
-  const command = ["python3", ...args].map(shellQuote).join(" ");
-  await writeFile(logPath, `[${createdAt}] Started ${runId}\n${command}\n\n`);
-
-  const shellScript = [
-    "set -o pipefail",
-    `${command} >> ${shellQuote(logPath)} 2>&1`,
-    "code=$?",
-    `printf "%s" "$code" > ${shellQuote(exitCodePath)}`,
-    `date -u +"%Y-%m-%dT%H:%M:%SZ" > ${shellQuote(completedAtPath)}`,
-    "exit \"$code\"",
-  ].join("\n");
-
-  const schedulerTaskId = `exclusive-${runId}`;
-  const run: DapitalBatchRun = {
-    runId,
-    createdAt,
-    status: "queued",
-    schedulerTaskId,
-    params,
-    paths: {
-      runDir,
-      logPath,
-      exitCodePath,
-      completedAtPath,
-    },
-    logTail: "",
-    outputs: [],
-  };
-  await writeFile(path.join(runDir, "run.json"), JSON.stringify(run, null, 2));
-  await enqueueVpsSchedulerTask({
-    id: schedulerTaskId,
-    label: `${params.clientId} exclusive batch ${params.start}-${params.start + params.limit - 1}`,
-    kind: "exclusive-batch",
-    resourceClass: "render-heavy",
-    resourceUnits: 4,
-    priority: 70,
-    command: shellScript,
-    cwd: root,
-    uniqueKey: `exclusive:${params.clientId}:${runId}`,
-    maxAttempts: 1,
+    const args = [
+      process.execPath,
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      scriptPath,
+      `--company=${params.clientId}`,
+      `--xlsx=${selectionPath}`,
+      "--start=1",
+      `--limit=${items.length}`,
+      `--base-url=${params.baseUrl}`,
+      "--script-mode=soft_ad_short",
+      `--concurrency=${params.renderConcurrency}`,
+      `--result-manifest=${resultManifestPath}`,
+      "--execute",
+    ];
+    if (params.coverImagePath) args.push(`--cover=${params.coverImagePath}`);
+    if (params.clientId === "dapital") args.push("--auto-repair-gate", "--repair-rounds=2");
+    const command = args.map(shellQuote).join(" ");
+    await writeFile(logPath, `[${createdAt}] Reserved ${items.length} quality-approved scripts for ${runId}\n${command}\n\n`);
+    const shellScript = [
+      "set -o pipefail",
+      `${command} >> ${shellQuote(logPath)} 2>&1`,
+      "code=$?",
+      `printf "%s" "$code" > ${shellQuote(exitCodePath)}`,
+      `date -u +"%Y-%m-%dT%H:%M:%SZ" > ${shellQuote(completedAtPath)}`,
+      "exit \"$code\"",
+    ].join("\n");
+    const schedulerTaskId = `exclusive-${runId}`;
+    const run: DapitalBatchRun = {
+      runId,
+      createdAt,
+      status: "queued",
+      schedulerTaskId,
+      requestKey: options.requestKey,
+      params: effectiveParams,
+      inventoryAtStart: selection.inventory,
+      items,
+      paths: {
+        runDir,
+        logPath,
+        exitCodePath,
+        completedAtPath,
+        selectionPath,
+        resultManifestPath,
+      },
+      logTail: "",
+      outputs: [],
+    };
+    await writeFile(path.join(runDir, "run.json"), JSON.stringify(run, null, 2), { encoding: "utf8", mode: 0o600 });
+    const selectionHash = createHash("sha256").update(items.map((item) => item.fingerprint).join("\n")).digest("hex").slice(0, 24);
+    try {
+      await enqueueVpsSchedulerTask({
+        id: schedulerTaskId,
+        label: `${params.clientId} exclusive batch · ${items.length} new videos`,
+        kind: "exclusive-batch",
+        resourceClass: "render-heavy",
+        resourceUnits: 4,
+        priority: 70,
+        command: shellScript,
+        cwd: webRoot,
+        uniqueKey: `exclusive:${params.clientId}:${selectionHash}`,
+        maxAttempts: 1,
+      });
+    } catch (error) {
+      await writeFile(exitCodePath, "1");
+      await writeFile(completedAtPath, new Date().toISOString());
+      await writeFile(logPath, `Scheduler submission failed: ${error instanceof Error ? error.message : String(error)}\n`, { flag: "a" });
+      throw error;
+    }
+    return readClientBatchRun(params.clientId, runId);
   });
-  return readClientBatchRun(params.clientId, runId);
 }
 
 export async function startDapitalBatchRun(params: DapitalBatchParams): Promise<DapitalBatchRun> {

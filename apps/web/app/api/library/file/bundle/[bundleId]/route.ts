@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { NextRequest } from "next/server";
 
+import { withStreamCompletion } from "@/lib/fileResponse";
 import { libraryBundleTar, readLibraryBundle } from "@/lib/libraryBundles";
+import { getRenderArtifact, recordRenderArtifactDownload } from "@/lib/renderArtifactStore";
 import { verifySignedDownload } from "@/lib/signedDownload";
 
 export const runtime = "nodejs";
@@ -17,7 +21,23 @@ export async function GET(request: NextRequest, context: Context) {
   const manifest = await readLibraryBundle(bundleId);
   if (!manifest) return Response.json({ error: "Bundle is missing or expired." }, { status: 404 });
   const tar = libraryBundleTar(manifest);
-  return new Response(tar.stream, {
+  // artifactId was added additively to manifests. Keep an alias fallback for
+  // short-lived manifests created by the immediately previous release.
+  const artifactIds = Array.from(new Set(manifest.files.flatMap((file) => {
+    if (typeof file.artifactId === "string" && file.artifactId) return [file.artifactId];
+    const legacyArtifact = getRenderArtifact(file.id);
+    return legacyArtifact ? [legacyArtifact.id] : [];
+  })));
+  const stream = artifactIds.length > 0
+    ? withStreamCompletion(tar.stream, tar.size, () => {
+        recordRenderArtifactDownload({
+          transferId: randomUUID(),
+          artifactIds,
+          kind: "bundle",
+        });
+      })
+    : tar.stream;
+  return new Response(stream, {
     headers: {
       "Content-Type": "application/x-tar",
       "Content-Length": String(tar.size),

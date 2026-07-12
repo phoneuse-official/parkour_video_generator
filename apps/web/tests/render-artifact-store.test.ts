@@ -78,6 +78,12 @@ describe("render artifact publish invariants", () => {
     assert.ok(columns.has("source_fingerprint"));
     assert.ok(columns.has("group_id"));
     assert.ok(columns.has("group_title"));
+    assert.equal(
+      database.prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_schema WHERE name='render_artifact_download_receipts'",
+      ).get()?.count,
+      1,
+    );
     // Exact legacy v2 insert/read column lists must keep working after the
     // new release has installed the nullable extension columns.
     database.exec(`
@@ -165,6 +171,68 @@ describe("render artifact publish invariants", () => {
 
     store.upsertRenderArtifact(input);
     assert.equal(store.getRenderArtifact(input.id)?.updatedAt, "2026-01-01T00:00:00.000Z");
+  });
+
+  it("records canonical download receipts without reordering artifacts", () => {
+    const canonicalId = "production:download-canonical";
+    const aliasId = "production:download-alias";
+    const filePath = path.join(root, "download-receipt.mp4");
+    store.upsertRenderArtifact({
+      id: canonicalId,
+      variantId: "download-canonical",
+      pipeline: "production",
+      role: "render",
+      groupId: "download-group",
+      title: "Download receipt",
+      filePath,
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    store.upsertRenderArtifact({
+      id: aliasId,
+      variantId: "download-alias",
+      pipeline: "production",
+      role: "render",
+      groupId: "download-group",
+      title: "Download alias",
+      filePath,
+      qaStatus: "unscored",
+      readyToPost: false,
+      repairRound: 0,
+    });
+    const originalUpdatedAt = store.getRenderArtifact(canonicalId)?.updatedAt;
+
+    store.recordRenderArtifactDownload({
+      transferId: "single-transfer",
+      artifactIds: [aliasId],
+      kind: "single",
+      downloadedAt: "2026-07-11T01:00:00.000Z",
+    });
+    // A retried receipt for the same transfer is idempotent.
+    store.recordRenderArtifactDownload({
+      transferId: "single-transfer",
+      artifactIds: [canonicalId],
+      kind: "single",
+      downloadedAt: "2026-07-11T01:30:00.000Z",
+    });
+    store.recordRenderArtifactDownload({
+      transferId: "bundle-transfer",
+      artifactIds: [canonicalId],
+      kind: "bundle",
+      downloadedAt: "2026-07-11T02:00:00.000Z",
+    });
+
+    const summary = store.getRenderArtifactDownloadSummaries([aliasId]).get(canonicalId);
+    assert.equal(summary?.downloadCount, 2);
+    assert.equal(summary?.downloadedAt, "2026-07-11T02:00:00.000Z");
+    assert.equal(store.getRenderArtifact(canonicalId)?.updatedAt, originalUpdatedAt);
+    assert.throws(() => store.recordRenderArtifactDownload({
+      transferId: "atomic-failure",
+      artifactIds: [canonicalId, "missing-artifact"],
+      kind: "bundle",
+    }), /not found/);
+    assert.equal(store.getRenderArtifactDownloadSummaries([canonicalId]).get(canonicalId)?.downloadCount, 2);
   });
 
   it("aliases runtime semantic IDs to an existing path without duplicating the artifact", () => {

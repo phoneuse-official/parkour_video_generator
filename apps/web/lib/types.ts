@@ -257,6 +257,13 @@ export type RenderedBroll = {
   anchorPhrase?: string | null;
   attributionUrl?: string;
   attributionSource?: string;
+  /** Immutable curated-library provenance used by the Exclusive production gate. */
+  libraryClipId?: string;
+  sourceManifest?: string;
+  rightsStatus?: string;
+  allowedUse?: string;
+  qaStatus?: string;
+  approvalBasis?: "clip_qa" | "production_metadata" | "manifest_policy";
   /** Category of a local reaction asset, used to avoid repeating the same meme across segments. */
   reactionCategory?: string;
 };

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 import { NextRequest } from "next/server";
 
 import { mp4FileResponse } from "@/lib/fileResponse";
-import { getRenderArtifact } from "@/lib/renderArtifactStore";
+import { getRenderArtifact, recordRenderArtifactDownload } from "@/lib/renderArtifactStore";
 import { verifySignedDownload } from "@/lib/signedDownload";
 
 export const runtime = "nodejs";
@@ -20,7 +22,17 @@ export async function GET(request: NextRequest, context: Context) {
     return Response.json({ error: "Render artifact not found." }, { status: 404 });
   }
   try {
-    return await mp4FileResponse(artifact.filePath, request);
+    const download = request.nextUrl.searchParams.get("download") === "1";
+    return await mp4FileResponse(artifact.filePath, request, download ? {
+      attachmentFilename: artifact.filePath.split(/[\\/]/).at(-1) || `${artifact.id}.mp4`,
+      onComplete: () => {
+        recordRenderArtifactDownload({
+          transferId: randomUUID(),
+          artifactIds: [artifact.id],
+          kind: "single",
+        });
+      },
+    } : undefined);
   } catch {
     return Response.json({ error: "Render file is missing." }, { status: 404 });
   }

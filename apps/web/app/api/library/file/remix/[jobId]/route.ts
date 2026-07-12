@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { NextRequest } from "next/server";
 
 import { mp4FileResponse } from "@/lib/fileResponse";
 import { remixArtifactId, syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
-import { getRenderArtifact } from "@/lib/renderArtifactStore";
+import { getRenderArtifact, recordRenderArtifactDownload } from "@/lib/renderArtifactStore";
 import { verifySignedDownload } from "@/lib/signedDownload";
 
 export const runtime = "nodejs";
@@ -25,14 +27,17 @@ export async function GET(request: NextRequest, context: Context) {
     return Response.json({ error: "Remix artifact not found." }, { status: 404 });
   }
   try {
-    const response = await mp4FileResponse(artifact.filePath, request);
-    if (request.nextUrl.searchParams.get("download") !== "1") return response;
-    const headers = new Headers(response.headers);
-    headers.set(
-      "Content-Disposition",
-      `attachment; filename="${jobId.replace(/[^a-zA-Z0-9._-]/g, "-")}.mp4"`,
-    );
-    return new Response(response.body, { status: response.status, headers });
+    const download = request.nextUrl.searchParams.get("download") === "1";
+    return await mp4FileResponse(artifact.filePath, request, download ? {
+      attachmentFilename: `${jobId.replace(/[^a-zA-Z0-9._-]/g, "-")}.mp4`,
+      onComplete: () => {
+        recordRenderArtifactDownload({
+          transferId: randomUUID(),
+          artifactIds: [artifact.id],
+          kind: "single",
+        });
+      },
+    } : undefined);
   } catch {
     return Response.json({ error: "Remix file is missing." }, { status: 404 });
   }

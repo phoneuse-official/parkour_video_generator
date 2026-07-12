@@ -40,9 +40,9 @@ const BUILTIN_CLIENTS: ExclusiveClient[] = [
     id: "dapital",
     name: "Dapital",
     status: "production",
-    summary: "Production-ready batch flow for the 60-script Dapital workbook.",
+    summary: "Production-ready Dapital batch flow with automatic script continuation.",
     pipeline: [
-      "60-script workbook in order",
+      "Automatic non-duplicate script continuation",
       "Peter-left Dapital character layout",
       "Dapital gallery + fresh AI B-roll",
       "Official reveal and CTA brand close",
@@ -52,9 +52,9 @@ const BUILTIN_CLIENTS: ExclusiveClient[] = [
     id: "cluely",
     name: "Cluely",
     status: "production",
-    summary: "Production-ready batch flow for the 60-script Cluely workbook.",
+    summary: "Production-ready Cluely batch flow with automatic script continuation.",
     pipeline: [
-      "60-script workbook in order",
+      "Automatic non-duplicate script continuation",
       "Cluely Peter asset",
       "Meeting/interview B-roll context",
       "Cluely brand playbook and CTA",

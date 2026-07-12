@@ -75,6 +75,7 @@ describe("Library bundle manifests", () => {
 
     assert.equal(new Set(firstNames).size, 2);
     assert.deepEqual(firstNames, secondNames);
+    assert.deepEqual(first.files.map((file) => file.artifactId), ids);
     assert.ok(firstNames.every((name) => Buffer.byteLength(name) <= 100));
     assert.ok(firstNames.every((name) => /--[a-f0-9]{16}\.mp4$/.test(name)));
   });
@@ -135,6 +136,15 @@ describe("Library bundle manifests", () => {
     const body = await response.json() as { bundle?: { count?: number }; error?: string };
     assert.equal(response.status, 200, body.error);
     assert.equal(body.bundle?.count, 291);
+
+    const page = await library.buildLibraryPage({
+      pipeline: "production",
+      groupId: "group:large",
+      limit: 36,
+    });
+    assert.equal(page.renders.length, 36);
+    assert.ok(page.renders.every((render) =>
+      render.groupDownload.total === 291 && render.groupDownload.downloaded === 0));
   });
 
   it("imports Remix into authority and survives worker-history removal for groups, bundles, and Range", async () => {
@@ -200,6 +210,20 @@ describe("Library bundle manifests", () => {
       assert.equal(rangeResponse.status, 206);
       assert.equal(rangeResponse.headers.get("content-range"), `bytes 4-7/${remixBytes.length}`);
       assert.equal(Buffer.from(await rangeResponse.arrayBuffer()).toString(), "ftyp");
+      assert.equal(store.getRenderArtifactDownloadSummaries([authorityId]).size, 0);
+
+      const downloadUrl = new URL(remix!.href, "http://localhost");
+      downloadUrl.searchParams.set("download", "1");
+      const downloadResponse = await remixRoute.GET(new NextRequest(downloadUrl, {
+        headers: { Range: "bytes=4-7" },
+      }), { params: Promise.resolve({ jobId: "remix-one" }) });
+      assert.equal(downloadResponse.status, 200);
+      assert.equal(store.getRenderArtifactDownloadSummaries([authorityId]).size, 0);
+      await downloadResponse.arrayBuffer();
+      assert.equal(
+        store.getRenderArtifactDownloadSummaries([authorityId]).get(authorityId)?.downloadCount,
+        1,
+      );
 
       const passPage = await library.buildLibraryPage({ pipeline: "all", gate: "pass", limit: 100 });
       assert.ok(passPage.renders.length > 0);

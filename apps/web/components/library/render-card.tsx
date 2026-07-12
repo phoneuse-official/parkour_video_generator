@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Download, Eye, RotateCcw, Star, X } from "lucide-react";
+import { CheckCircle2, Download, Eye, RotateCcw, Star, X } from "lucide-react";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryRender } from "@/lib/libraryRenders";
 
@@ -19,12 +19,14 @@ export function RenderCard({
   selected,
   onToggleBest,
   onToggleSelected,
+  onDownloadStarted,
 }: {
   render: LibraryRender;
   best: boolean;
   selected: boolean;
   onToggleBest: () => void;
   onToggleSelected: () => void;
+  onDownloadStarted: () => void;
 }) {
   const t = useT();
   const { lang } = useLanguage();
@@ -80,6 +82,12 @@ export function RenderCard({
             {render.readyToPost && (
               <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">{t("publish-ready")}</span>
             )}
+            {render.downloadedAt && (
+              <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">
+                <CheckCircle2 className="h-3 w-3" />
+                {t("Downloaded")}
+              </span>
+            )}
             {best && (
               <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-400">
                 {t("best variant")}
@@ -95,6 +103,14 @@ export function RenderCard({
             {render.sizeBytes > 0 ? formatBytes(render.sizeBytes) : t("size pending")} - {new Date(render.updatedAt).toLocaleString(dateLocale)}
             {render.number ? ` - ${t("script #{n}", { n: render.number })}` : ""}
           </p>
+          {render.downloadedAt && (
+            <p className="mt-1 text-xs font-medium text-green-400">
+              {t("Downloaded {time} ({count} times)", {
+                time: new Date(render.downloadedAt).toLocaleString(dateLocale),
+                count: render.downloadCount,
+              })}
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           <button
@@ -126,11 +142,14 @@ export function RenderCard({
             {t(returnLabel)}
           </Link>
           <a
-            href={render.href}
+            href={render.downloadHref}
+            target="_blank"
+            rel="noreferrer"
+            onClick={onDownloadStarted}
             className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-green-500 px-3 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
           >
             <Download className="h-3.5 w-3.5" />
-            {t("Download")}
+            {t(render.downloadedAt ? "Download again" : "Download")}
           </a>
         </div>
       </article>

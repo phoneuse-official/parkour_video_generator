@@ -65,6 +65,19 @@ export const ZH_DICT: Record<string, string> = {
   "Exclusive client studio": "专属客户工作室",
   "Dedicated production lanes for clients that need custom script libraries, asset rules, B-roll planning, voice pacing, music/SFX, CTA handling, and output conventions.":
     "为需要自定义脚本库、素材规则、辅助画面规划、配音节奏、音乐/音效、行动引导和输出规范的客户提供专属生产通道。",
+  "Automatic continuation": "自动续跑",
+  "{available} ready to continue": "还有 {available} 条可继续生成",
+  "Videos to generate": "生成视频数量",
+  "The server automatically reserves the next quality-approved scripts that have not been rendered or queued. It never silently shortens or duplicates a batch.":
+    "服务器会自动预留下一批已通过质量检查、且尚未生成或排队的脚本；不会静默缩减数量，也不会重复生成。",
+  "Workbook {total} · rendered {rendered} · queued {reserved} · invalid {invalid}":
+    "脚本库 {total} 条 · 已生成 {rendered} 条 · 已排队 {reserved} 条 · 不合格 {invalid} 条",
+  "The next {count} unrendered scripts will be reserved atomically.":
+    "将一次性预留下 {count} 条尚未生成的合格脚本。",
+  "Only {available} quality-approved scripts are currently available; add or repair script inventory before starting {count}.":
+    "当前只有 {available} 条合格脚本可用；要启动 {count} 条，请先补充或修复脚本库。",
+  "{n} video · script #{first}": "{n} 个视频 · 脚本 #{first}",
+  "{n} videos · scripts #{first}-#{last}": "{n} 个视频 · 脚本 #{first}-#{last}",
 
   // --- Remix panel: day/group/job status labels ---
   Today: "今天",
@@ -510,6 +523,11 @@ export const ZH_DICT: Record<string, string> = {
   "{name} playbook slots + gallery": "{name} 品牌规则槽位 + 素材库",
   "AI B-roll fallback + keyword captions": "AI 辅助画面兜底 + 关键词字幕",
   "Official reveal and CTA brand close": "官方产品展示与行动引导收尾",
+  "Automatic non-duplicate script continuation": "自动续接未生成且不重复的脚本",
+  "Production-ready Dapital batch flow with automatic script continuation.":
+    "可正式生产的 Dapital 批量流程，会自动从下一条合格脚本继续。",
+  "Production-ready Cluely batch flow with automatic script continuation.":
+    "可正式生产的 Cluely 批量流程，会自动从下一条合格脚本继续。",
   "Production-ready batch flow for the 60-script Dapital workbook.":
     "面向 Dapital 60 条脚本表格的正式批量生产流程。",
   "60-script workbook in order": "按 60 条脚本表格顺序生产",
@@ -536,8 +554,12 @@ export const ZH_DICT: Record<string, string> = {
   "{name} client batch": "{name} 客户批量生产",
   "Runs the fixed Dapital flow: workbook script order, Peter left, Dapital gallery plus fresh AI B-roll, keyword captions, music/SFX mix, official Dapital reveal, and CTA brand close.":
     "运行固定 Dapital 流程：按脚本表格顺序、Peter 左侧、Dapital 素材库加新生成的 AI 辅助画面、关键词字幕、音乐/音效混音、官方 Dapital 展示和行动引导收尾。",
+  "Runs the fixed Dapital flow: automatic non-duplicate script continuation, Peter left, Dapital gallery plus fresh AI B-roll, keyword captions, music/SFX mix, official Dapital reveal, and CTA brand close.":
+    "运行固定 Dapital 流程：自动续接未生成且不重复的脚本、Peter 左侧、Dapital 素材库加新生成的 AI 辅助画面、关键词字幕、音乐/音效混音、官方产品展示和行动引导收尾。",
   "Runs the Cluely exclusive flow from the 60-script workbook using the Cluely brand playbook, Cluely Peter asset, meeting/interview context B-roll, keyword captions, music/SFX mix, and client-specific output naming.":
     "从 60 条脚本表格运行 Cluely 专属流程，使用 Cluely 品牌规则、Cluely Peter 素材、会议/面试语境辅助画面、关键词字幕、音乐/音效混音和客户专属命名。",
+  "Runs the Cluely exclusive flow with automatic non-duplicate script continuation, the Cluely brand playbook, Cluely Peter asset, meeting/interview context B-roll, fresh AI B-roll, keyword captions, and music/SFX mix.":
+    "运行 Cluely 专属流程：自动续接未生成且不重复的脚本，并使用 Cluely 品牌规则、Cluely Peter 素材、会议/面试语境辅助画面、新生成的 AI 辅助画面、关键词字幕和音乐/音效混音。",
   "Start Dapital batch": "启动 Dapital 批量生产",
   "Start Cluely batch": "启动 Cluely 批量生产",
   "No Dapital batches yet.": "还没有 Dapital 批次。",
@@ -858,6 +880,14 @@ export const ZH_DICT: Record<string, string> = {
   "Open workspace": "打开工作区",
   "Download section": "下载整个主区",
   "Download group": "下载这一组",
+  "Download group again": "重新下载这一组",
+  Downloaded: "已下载",
+  "Download again": "重新下载",
+  "Downloaded {time} ({count} times)": "已下载于 {time}（共 {count} 次）",
+  "{downloaded}/{total} downloaded": "已下载 {downloaded}/{total}",
+  "Batch downloaded {time}": "整组已下载于 {time}",
+  "This group was fully downloaded at {time}. Download it again?":
+    "这一组已于 {time} 完整下载。确定要重新下载吗？",
   "QA checking": "正在检查质检状态",
   "QA unavailable": "质检状态不可用",
   "QA conflict": "质检记录冲突",

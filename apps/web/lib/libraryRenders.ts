@@ -4,6 +4,7 @@ import { COMPANY_CONFIGS } from "@/config/brand";
 import { syncRemixArtifactsFromWorker } from "@/lib/remixArtifactSync";
 import {
   getRenderArtifact,
+  getRenderArtifactDownloadSummaries,
   getRenderArtifactStats,
   listRenderArtifactAliases,
   listRenderArtifactAliasesByGroup,
@@ -11,10 +12,17 @@ import {
   type ArtifactQaStatus,
   type RenderArtifact,
   type RenderArtifactAlias,
+  type RenderArtifactDownloadSummary,
 } from "@/lib/renderArtifactStore";
 import { signedDownloadUrl } from "@/lib/signedDownload";
 
 export type LibraryPipeline = "remix" | "exclusive" | "production";
+
+export type LibraryGroupDownloadSummary = {
+  total: number;
+  downloaded: number;
+  lastDownloadedAt?: string;
+};
 
 export type LibraryRender = {
   id: string;
@@ -25,8 +33,12 @@ export type LibraryRender = {
   groupId: string;
   groupTitle: string;
   href: string;
+  downloadHref: string;
   sizeBytes: number;
   updatedAt: string;
+  downloadedAt?: string;
+  downloadCount: number;
+  groupDownload: LibraryGroupDownloadSummary;
   parentJobId?: string;
   jobId?: string;
   role: "master" | "variant" | "render" | "repair";
@@ -120,6 +132,7 @@ function artifactGroupTitle(artifact: RenderArtifact): string {
 async function artifactToLibraryRender(
   artifact: RenderArtifact,
   groupMembership?: RenderArtifactAlias,
+  downloadSummary?: RenderArtifactDownloadSummary,
 ): Promise<LibraryRender> {
   const remixAliases = artifact.pipeline === "remix" ? listRenderArtifactAliases(artifact.id) : [];
   const workerJobId = artifact.pipeline === "remix"
@@ -132,6 +145,14 @@ async function artifactToLibraryRender(
   const pathname = workerJobId
     ? `/api/library/file/remix/${encodeURIComponent(workerJobId)}`
     : `/api/library/file/artifact/${encodeURIComponent(artifact.id)}`;
+  const href = await signedDownloadUrl(pathname, downloadOrigin());
+  // Library rows are immutable canonical artifacts. Keep Remix preview's
+  // semantic job alias, but pin the attachment to the exact row shown so an
+  // alias repoint cannot make a stale card download a newer file silently.
+  const attachmentPathname = `/api/library/file/artifact/${encodeURIComponent(artifact.id)}`;
+  const attachmentHref = attachmentPathname === pathname
+    ? href
+    : await signedDownloadUrl(attachmentPathname, downloadOrigin());
   return {
     id: artifact.id,
     title: artifact.title,
@@ -140,9 +161,13 @@ async function artifactToLibraryRender(
     sourceLabel: artifact.pipeline === "remix" ? "Remix" : companyLabel(artifact.companyId),
     groupId: groupMembership?.groupId ?? artifact.groupId,
     groupTitle: groupMembership?.groupTitle ?? artifactGroupTitle(artifact),
-    href: await signedDownloadUrl(pathname, downloadOrigin()),
+    href,
+    downloadHref: `${attachmentHref}&download=1`,
     sizeBytes: artifact.sizeBytes,
     updatedAt: artifact.updatedAt,
+    downloadedAt: downloadSummary?.downloadedAt,
+    downloadCount: downloadSummary?.downloadCount ?? 0,
+    groupDownload: { total: 0, downloaded: 0 },
     parentJobId: artifact.pipeline === "remix" && typeof artifact.metadata.workerParentJobId === "string"
       ? artifact.metadata.workerParentJobId
       : undefined,
@@ -194,15 +219,23 @@ export async function listLibraryGroupRenderIds(
 ): Promise<string[]> {
   const normalizedGroupId = groupId.trim();
   if (!normalizedGroupId) return [];
+  if (pipeline === "remix") await syncRemixArtifactsFromWorker();
+  return listLibraryGroupRenderIdsFromAuthority(pipeline, normalizedGroupId);
+}
+
+function listLibraryGroupRenderIdsFromAuthority(
+  pipeline: LibraryPipeline,
+  groupId: string,
+): string[] {
   if (pipeline === "remix") {
-    await syncRemixArtifactsFromWorker();
-    return Array.from(new Set(listRenderArtifactAliasesByGroup(normalizedGroupId)
+    const aliasIds = Array.from(new Set(listRenderArtifactAliasesByGroup(groupId)
       .map((alias) => getRenderArtifact(alias.artifactId))
       .filter((artifact): artifact is RenderArtifact =>
         artifact?.pipeline === "remix" && artifact.qaStatus !== "superseded")
       .map((artifact) => artifact.id)));
+    return aliasIds.length > 0 ? aliasIds : listAllArtifactIdsForGroup(pipeline, groupId);
   }
-  return listAllArtifactIdsForGroup(pipeline, normalizedGroupId);
+  return listAllArtifactIdsForGroup(pipeline, groupId);
 }
 
 function includesQuery(render: LibraryRender, query: string): boolean {
@@ -245,8 +278,13 @@ export async function buildLibraryPage(options: {
     beforeId: cursor?.id,
     limit: 500,
   });
+  const downloadSummaries = getRenderArtifactDownloadSummaries(artifacts.map((artifact) => artifact.id));
   const artifactRenders = await Promise.all(artifacts.map((artifact) =>
-    artifactToLibraryRender(artifact, groupMembershipByArtifactId.get(artifact.id))));
+    artifactToLibraryRender(
+      artifact,
+      groupMembershipByArtifactId.get(artifact.id),
+      downloadSummaries.get(artifact.id),
+    )));
   const allRows = artifactRenders.sort((left, right) =>
     right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id),
   );
@@ -273,7 +311,30 @@ export async function buildLibraryPage(options: {
     .filter((render) => !options.gate || render.gate === options.gate)
     .filter((render) => includesQuery(render, options.query?.trim() ?? ""));
   const limit = Math.max(1, Math.min(100, options.limit ?? 36));
-  const renders = filtered.slice(0, limit);
+  const pageRenders = filtered.slice(0, limit);
+  const groupDownloads = new Map<string, LibraryGroupDownloadSummary>();
+  for (const render of pageRenders) {
+    const key = `${render.pipeline}:${render.groupId}`;
+    if (groupDownloads.has(key)) continue;
+    const ids = listLibraryGroupRenderIdsFromAuthority(render.pipeline, render.groupId);
+    const summaries = getRenderArtifactDownloadSummaries(ids);
+    const lastDownloadedAt = Array.from(summaries.values()).reduce<string | undefined>(
+      (latest, summary) => !latest || summary.downloadedAt > latest ? summary.downloadedAt : latest,
+      undefined,
+    );
+    groupDownloads.set(key, {
+      total: ids.length,
+      downloaded: summaries.size,
+      lastDownloadedAt,
+    });
+  }
+  const renders = pageRenders.map((render) => ({
+    ...render,
+    groupDownload: groupDownloads.get(`${render.pipeline}:${render.groupId}`) ?? {
+      total: 0,
+      downloaded: 0,
+    },
+  }));
   return {
     renders,
     summary,

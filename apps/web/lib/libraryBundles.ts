@@ -9,6 +9,7 @@ import { getRenderArtifact } from "@/lib/renderArtifactStore";
 
 export type LibraryBundleFile = {
   id: string;
+  artifactId: string;
   path: string;
   archiveName: string;
   sizeBytes: number;
@@ -158,6 +159,7 @@ export async function createLibraryBundle(
     archiveNames.add(archiveName);
     files.push({
       id: request.manifestId,
+      artifactId: artifact.id,
       path: artifact.filePath,
       archiveName,
       sizeBytes: info.size,
@@ -248,9 +250,13 @@ function csv(manifest: LibraryBundleManifest): Buffer {
   return Buffer.from(rows.map((row) => row.map(quote).join(",")).join("\n") + "\n", "utf8");
 }
 
-async function pipeFile(filePath: string, controller: ReadableStreamDefaultController<Uint8Array>) {
+async function* fileChunks(filePath: string): AsyncGenerator<Uint8Array> {
   const stream = createReadStream(filePath);
-  for await (const chunk of stream) controller.enqueue(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  try {
+    for await (const chunk of stream) yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+  } finally {
+    stream.destroy();
+  }
 }
 
 export function libraryBundleTar(manifest: LibraryBundleManifest): { stream: ReadableStream<Uint8Array>; size: number } {
@@ -258,24 +264,44 @@ export function libraryBundleTar(manifest: LibraryBundleManifest): { stream: Rea
   const manifestCsv = csv(manifest);
   const size = 512 + manifestCsv.length + (padding(manifestCsv.length)?.length ?? 0) +
     manifest.files.reduce((sum, file) => sum + 512 + file.sizeBytes + (padding(file.sizeBytes)?.length ?? 0), 0) + 1024;
+
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    yield tarHeader("manifest.csv", manifestCsv.length);
+    yield manifestCsv;
+    const csvPadding = padding(manifestCsv.length);
+    if (csvPadding) yield csvPadding;
+    for (const file of manifest.files) {
+      yield tarHeader(file.archiveName, file.sizeBytes);
+      yield* fileChunks(file.path);
+      const filePadding = padding(file.sizeBytes);
+      if (filePadding) yield filePadding;
+    }
+    yield Buffer.alloc(1024);
+  }
+
+  const iterator = chunks();
+  let settled = false;
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
+    async pull(controller) {
+      if (settled) return;
       try {
-        controller.enqueue(tarHeader("manifest.csv", manifestCsv.length));
-        controller.enqueue(manifestCsv);
-        const csvPadding = padding(manifestCsv.length);
-        if (csvPadding) controller.enqueue(csvPadding);
-        for (const file of manifest.files) {
-          controller.enqueue(tarHeader(file.archiveName, file.sizeBytes));
-          await pipeFile(file.path, controller);
-          const filePadding = padding(file.sizeBytes);
-          if (filePadding) controller.enqueue(filePadding);
+        const chunk = await iterator.next();
+        if (settled) return;
+        if (chunk.done) {
+          settled = true;
+          controller.close();
+        } else {
+          controller.enqueue(chunk.value);
         }
-        controller.enqueue(Buffer.alloc(1024));
-        controller.close();
       } catch (error) {
+        if (settled) return;
+        settled = true;
         controller.error(error);
       }
+    },
+    async cancel() {
+      settled = true;
+      await iterator.return(undefined);
     },
   });
   return { stream, size };

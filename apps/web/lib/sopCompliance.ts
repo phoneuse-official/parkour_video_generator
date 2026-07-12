@@ -557,9 +557,16 @@ export function buildSopComplianceReport(params: {
 
   const firstTensionIndex = scriptLines.findIndex((line) => line.label === "tension");
   const firstHook = scriptLines[0];
-  const ctaLine = plannedSegments.find((segment, index) =>
-    scriptLines[index]?.label === "cta",
-  );
+  // Validate the actual closer. Earlier value lines may contain words such as
+  // "download" and look CTA-like, but they must not hide an invalid final
+  // `Comment KEYWORD` / discount-code line.
+  let ctaLine: PlannedSegment | undefined;
+  for (let index = plannedSegments.length - 1; index >= 0; index -= 1) {
+    if (scriptLines[index]?.label === "cta") {
+      ctaLine = plannedSegments[index];
+      break;
+    }
+  }
   const ctaKeyword = ctaLine ? extractCtaKeyword(ctaLine.text, company) : null;
   const placement = productPlacementRule(company, scriptMode);
 
