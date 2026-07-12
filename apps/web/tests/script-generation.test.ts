@@ -243,6 +243,15 @@ describe("script generation screening", () => {
       }),
       /single-line Peter\/Stewie utterances/,
     );
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{
+          angle: "A01 — escaped punctuation",
+          lines: lines.map((line, index) => index === 1 ? line.replace(/\.$/, " \\!") : line),
+        }],
+      }),
+      /backslash escape artifacts/,
+    );
     for (const separator of ["\r", "\n", "\u2028", "\u2029"]) {
       assert.throws(
         () => validateInventoryScriptResponse({
@@ -425,6 +434,14 @@ describe("script generation screening", () => {
       INVENTORY_SHAPE_SCRIPT.replace("creates problems and solves nothing.", "creates problems and solves nothing because."),
       CLUELY_CTAS,
     ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("creates problems and solves nothing.", "creates problems and solves \\!"),
+      CLUELY_CTAS,
+    ).some((issue) => /backslashes or escaped punctuation artifacts/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("creates problems and solves nothing.", "The answer ends with the research's."),
+      CLUELY_CTAS,
+    ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)));
     for (const completeEnding of [
       "That is what I came for.",
       "This is where the note came from.",
@@ -582,7 +599,7 @@ describe("script generation screening", () => {
     assert.match(refusedLaundering, /Fear of missing out/);
     assert.ok(validateProductionInventoryScript("dapital", refusedLaundering)
       .some((issue) => /qualitative market claim/i.test(issue)));
-    for (const absolute of ["none", "nothing", "everything", "many", "most", "several", "entirely"]) {
+    for (const absolute of ["none", "nothing", "everything", "many", "most", "several", "entirely", "actually"]) {
       const unsafeAbsolute = safeDapital.replace(
         "So repetition borrowed a suit, and I accidentally called it evidence.",
         `So ${absolute} in my notes could restore the missing source context today.`,
@@ -616,6 +633,16 @@ describe("script generation screening", () => {
         DAPITAL_CTAS,
       ).some((issue) => /qualitative market claim/i.test(issue)), unscopedEvidence);
     }
+    const unnaturalCopy = safeDapital.replace(
+      "So repetition borrowed a suit, and I accidentally called it evidence.",
+      "So I skipped the source, made a quick guess, and call it confident.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      unnaturalCopy,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
     const repetitiveDapital = safeDapital
       .replace("called it evidence", "called that context evidence")
       .replace("skepticism quietly left town", "skepticism left the context")

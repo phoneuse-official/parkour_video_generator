@@ -50,7 +50,8 @@ const INVENTORY_SCRIPT_MAX_WORDS = 185;
 const INVENTORY_LINE_MIN_WORDS = 10;
 const INVENTORY_LINE_MAX_WORDS = 14;
 const INVENTORY_COMPLETE_SENTENCE_END = /[.!?]["'’”)]?$/u;
-const INVENTORY_INCOMPLETE_TRAILING_WORD = /\b(?:a|an|the|and|or|but|because|if|when|while|that|which|whose|whether)\s*[.!?]?["'’”)]?$/i;
+const INVENTORY_INCOMPLETE_TRAILING_WORD = /\b(?:(?:a|an|the|and|or|but|because|if|when|while|that|which|whose|whether)|(?:research|source|context|notes?|market|decision|choice)['’]s)\s*[.!?]?["'’”)]?$/i;
+const INVENTORY_ESCAPE_ARTIFACT = /\\/u;
 const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
 const INVENTORY_ELLIPSIS = /(?:\.{3,}|…)/u;
 const INVENTORY_SOFT_HOOK = /^(?:Peter:\s*)?(?:ever\s+notice|have\s+you\s+ever|did\s+you\s+ever|you\s+ever|sometimes|i\s+wish|did\s+you\s+know)\b/i;
@@ -217,16 +218,16 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
     return [
       "FINAL DAPITAL COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
       "Use specific personal wording such as I, you, some posts, repeated opinions, source context, research notes, and final choice.",
-      "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, many, most, few, several, countless, numerous, entirely, completely, totally, real, actual, hype, tip, tips, gambler, gambling, card, cards, move, moves, trend, trends, facts, data, fresh insight, over time, jump in, jumping in, missing out, fear of missing out, or FOMO.",
+      "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, many, most, few, several, countless, numerous, entirely, completely, totally, real, actual, actually, hype, tip, tips, gambler, gambling, card, cards, move, moves, trend, trends, facts, data, fresh insight, over time, call it confident, jump in, jumping in, missing out, fear of missing out, or FOMO.",
       "After the Dapital line, the first spoken word after each speaker label is I or You; do not use it, its, this app, that app, the app, the platform, the feed, the tool, the product, or the service.",
-      "Do not use quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction or preposition.",
+      "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
   }
   if (companyId === "cluely") {
     return [
       "FINAL CLUELY COPY CHECK: finish each line with a period, question mark, or exclamation mark and a complete grammatical thought.",
       "After the Cluely line, the first spoken word after each speaker label is I or You; do not use it, its, this app, that app, the app, the platform, the overlay, the tool, the product, or the service.",
-      "Do not use quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction or preposition.",
+      "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
   }
   return "Finish every dialogue line with terminal punctuation and a complete grammatical thought.";
@@ -356,6 +357,9 @@ export function validateInventoryScriptShape(
   }
   if (INVENTORY_ELLIPSIS.test(script)) {
     issues.push("inventory script must not use ellipses or incomplete trailing thoughts");
+  }
+  if (INVENTORY_ESCAPE_ARTIFACT.test(script)) {
+    issues.push("inventory script must not contain backslashes or escaped punctuation artifacts");
   }
   const incompleteLine = lines.find((line) => {
     const body = line.replace(/^(?:Peter|Stewie):\s*/i, "").trim();
@@ -504,7 +508,8 @@ const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
-const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|none|nothing|everything|everywhere|nowhere|many|most|few|several|countless|numerous|entirely|completely|totally|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual)\b/i;
+const DAPITAL_SOURCE_FREE_ABSOLUTE_OR_URGENCY = /\b(?:all|every|always|never|everyone|everybody|nobody|no\s+one|none|nothing|everything|everywhere|nowhere|many|most|few|several|countless|numerous|entirely|completely|totally|fomo|fear\s+of\s+missing\s+out|missing\s+out|real|actual|actually)\b/i;
+const DAPITAL_SOURCE_FREE_UNNATURAL_COPY = /\bcall(?:ed|ing)?\s+it\s+confident\b/i;
 const DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE = /\b(?:trends?|facts?|data|fresh\s+insight|over\s+time)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|moves?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
 const DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM = /\b(?:feeds?|timelines?|algorithms?|platforms?)\b(?:['’]s|['’])?(?:\s+[a-z'-]+){0,5}\s+(?:got|gets?|grew|grows?|became|becomes?|turned|turns?|caused|causes?|made|makes?|drove|drives?|pushed|steered|decided|chose|hid|hides?|shredded|faded)\b/i;
@@ -595,7 +600,8 @@ export function validateSourceFreeInventoryClaims(
       DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM.test(body) ||
       DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
       DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body) ||
-      DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE.test(body)
+      DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE.test(body) ||
+      DAPITAL_SOURCE_FREE_UNNATURAL_COPY.test(body)
     )
   ) {
     issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
@@ -877,6 +883,9 @@ export function validateInventoryScriptResponse(
       throw new Error(
         `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
       );
+    }
+    if (row.lines.some((line) => line.includes("\\"))) {
+      throw new Error(`company_scripts scripts[${index}].lines must not contain backslash escape artifacts`);
     }
     const badWordBudget = row.lines.findIndex((line) => {
       const words = inventoryLineWordCount(normalizeInventoryScriptLine(line as string));
