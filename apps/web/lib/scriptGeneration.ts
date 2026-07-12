@@ -6,7 +6,6 @@ import path from "node:path";
 import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import {
   formatActiveScriptModeForPrompt,
-  formatPlaybookScriptRulesForPrompt,
   getBrandPlaybook,
 } from "@/lib/brandPlaybooks";
 import { validateExclusiveBatchScript } from "@/lib/exclusiveBatchQuality";
@@ -39,6 +38,115 @@ type LedgerEntry = {
 const LEDGER_PATH = path.join(process.cwd(), ".local", "script-ledger.json");
 /** Jaccard similarity above this vs ANY ledger entry rejects the script. */
 const DEDUP_MAX_SIMILARITY = 0.35;
+const INVENTORY_SCRIPT_LINE_COUNT = 12;
+
+export function scriptGenerationAttemptSize(
+  requested: number,
+  accepted: number,
+  maxBatchSize = 5,
+): number {
+  return Math.max(0, Math.min(maxBatchSize, requested - accepted));
+}
+
+/** Convert the percentage rule into the same one-based line window used by
+ * SOP validation (`round(zeroBasedIndex / lineCount * 100)`). */
+export function productPlacementLineWindow(
+  lineCount: number,
+  placement: { min: number; max: number },
+): { minLine: number; maxLine: number } {
+  const matchingLines = Array.from({ length: Math.max(1, lineCount) }, (_, index) => index)
+    .filter((index) => {
+      const pct = Math.round((index / Math.max(1, lineCount)) * 100);
+      return pct >= placement.min && pct <= placement.max;
+    })
+    .map((index) => index + 1);
+  return {
+    minLine: matchingLines[0] ?? Math.max(1, lineCount),
+    maxLine: matchingLines.at(-1) ?? Math.max(1, lineCount),
+  };
+}
+
+export function sourceFreeHookStyle(style: string): string {
+  return /\b(?:specific number|statistic|last\s+(?:\w+\s+)?offers?|percentage|percent|proctor(?:ing)?|screen share|detect(?:ion)?|invisible|closed?\s+(?:that\s+)?deal|kicked out|raised millions)\b/i.test(style)
+    ? "a concrete scene-based information gap with no statistics, counts, performance claims, or named-policy claims"
+    : style;
+}
+
+export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
+  if (companyId === "dapital") {
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in one feed. Do not mention leverage, private-market access, named assets, creator earnings, exact rankings, brokerage or regulatory status, availability, or performance outcomes.";
+  }
+  if (companyId === "cluely") {
+    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, recording, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes.";
+  }
+  return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
+}
+
+export function sourceFreeInventoryPersonas(companyId: string): { peter: string; stewie: string } {
+  if (companyId === "dapital") {
+    return {
+      peter: "a blunt, research-minded market skeptic who explains information-order problems without advice or outcome claims",
+      stewie: "an overconfident trader whose noisy-feed assumptions get dismantled through concrete, funny market context",
+    };
+  }
+  if (companyId === "cluely") {
+    return {
+      peter: "a composed live-conversation coach who explains one concrete pressure moment without claiming secret access or guaranteed results",
+      stewie: "a skeptical participant who panics, pushes back, and then understands the safer workflow",
+    };
+  }
+  return {
+    peter: "an authority who explains the workflow with concrete, source-free cause and effect",
+    stewie: "a funny skeptic who challenges the explanation without asking a lazy product-reveal question",
+  };
+}
+
+export function validateInventoryScriptShape(
+  script: string,
+  allowedCtas: string[],
+): string[] {
+  const issues: string[] = [];
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const wordCount = script
+    .replace(/^(?:Peter|Stewie):\s*/gmi, "")
+    .match(/[A-Za-z0-9']+/g)?.length ?? 0;
+  if (lines.length !== INVENTORY_SCRIPT_LINE_COUNT) {
+    issues.push(`inventory script must have exactly ${INVENTORY_SCRIPT_LINE_COUNT} lines (got ${lines.length})`);
+  }
+  if (wordCount < 120 || wordCount > 170) {
+    issues.push(`inventory script must have 120-170 words (got ${wordCount})`);
+  }
+  const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  if (tokens.length === 0) {
+    issues.push("no approved CTA token is configured");
+    return issues;
+  }
+  const escapedTokens = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const tokenPattern = new RegExp(`\\b(?:${escapedTokens.join("|")})\\b`, "gi");
+  const finalLine = lines.at(-1) ?? "";
+  const finalTokenCount = finalLine.match(tokenPattern)?.length ?? 0;
+  if (finalTokenCount !== 1) {
+    issues.push("exactly one approved CTA token must appear on the final line");
+  }
+  if (!/\b(?:comment|dm|use|enter|search|download)\b/i.test(finalLine)) {
+    issues.push("the final line must contain a concrete CTA action");
+  }
+  return issues;
+}
+
+function sourceRequiredTerritoryPattern(companyId: string): RegExp {
+  if (companyId === "dapital") {
+    return /private|spacex|neuralink|anduril|powell|fed|authority|news|creator|earning|fee_share|kol|perp|leverage|performance_rank|leaderboard|wall_street|brokerage|solana|bnb|base|multi.?chain|token|invite|beta|availability|copy.?trade/i;
+  }
+  if (companyId === "cluely") {
+    return /salary|job_offer|question_lists|template|tool_list|meeting_ai_news|policy|statistic|sales_discovery/i;
+  }
+  return /private|policy|salary|statistic|news|authority|source_required|template|tool_list/i;
+}
+
+export function isSourceFreeInventoryTerritory(companyId: string, territory: string): boolean {
+  return !sourceRequiredTerritoryPattern(companyId).test(territory);
+}
 
 /** Hook opening families rotated across a batch so the workbook doesn't
  * converge on one rhetorical shape. */
@@ -235,10 +343,14 @@ export async function generateCompanyScripts(params: {
 
   const gen = playbook?.scriptGen;
   const hookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
-  const peterPersona = gen?.peterPersona ?? "authority who explains";
-  const stewiePersona = gen?.stewiePersona ?? "chaotic reactor who asks/panics";
+  const safePersonas = sourceFreeInventoryPersonas(params.companyId);
+  const peterPersona = safePersonas.peter;
+  const stewiePersona = safePersonas.stewie;
   const sourceFreePlaybookAngles = sopPlaybook?.hook_territories
-    .filter((territory) => !/private|spacex|neuralink|anduril|powell|fed|authority|news/i.test(territory.id))
+    .filter((territory) => isSourceFreeInventoryTerritory(
+      params.companyId,
+      `${territory.id} ${territory.bridge_fit}`,
+    ))
     .map((territory) => `${territory.id}: ${territory.bridge_fit}`) ?? [];
   // Generated inventory has no per-script source attachment, so prefer the
   // authoritative YAML territories and exclude explicitly source-led lanes.
@@ -254,7 +366,8 @@ export async function generateCompanyScripts(params: {
   const consumed = new Set<string>();
   while (accepted.length < params.count && attempts < maxAttempts) {
     attempts += 1;
-    const family = hookStyles[(attempts - 1) % hookStyles.length];
+    const family = sourceFreeHookStyle(hookStyles[(attempts - 1) % hookStyles.length]);
+    const attemptSize = scriptGenerationAttemptSize(params.count, accepted.length, batchSize);
     let availableAngles = angleQueue.filter((a) => !consumed.has(a.id));
     if (availableAngles.length === 0 && angleQueue.length > 0) {
       // More scripts requested than angles exist — allow a second pass.
@@ -264,45 +377,45 @@ export async function generateCompanyScripts(params: {
     // Later retry rounds shuffle the queue head so a repeatedly-failing angle
     // doesn't starve the ones behind it.
     const rotation = attempts <= Math.ceil(params.count / batchSize) ? 0 : (attempts * 7) % Math.max(1, availableAngles.length);
-    const angleWindow = [...availableAngles.slice(rotation), ...availableAngles.slice(0, rotation)].slice(0, batchSize);
+    const angleWindow = [...availableAngles.slice(rotation), ...availableAngles.slice(0, rotation)].slice(0, attemptSize);
+    const placementLines = placement
+      ? productPlacementLineWindow(INVENTORY_SCRIPT_LINE_COUNT, placement)
+      : { minLine: 7, maxLine: 10 };
     const avoidHooks = [...ledger.slice(-80).map((entry) => entry.hook), ...accepted.map((s) => s.script.split("\n")[0])]
       .slice(-90)
       .join("\n");
     const prompt = [
-      `Write ${angleWindow.length || batchSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
-      formatPlaybookScriptRulesForPrompt(company),
+      `Write ${angleWindow.length || attemptSize} distinct short-form video dialogue scripts for the brand "${company.name}".`,
       formatActiveScriptModeForPrompt(company, "soft_ad_short"),
       sopPlaybook
         ? [
-            "AUTHORITY ORDER: the YAML brand playbook below overrides any conflicting creative/voice brief.",
-            `Official facts you may paraphrase without adding new details: ${sopPlaybook.claims.official_facts.join(" | ")}`,
-            `Authorized framing: ${sopPlaybook.claims.authorized_claims.join(" | ")}`,
-            `Source-required topics: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
-            "This batch has no per-script source attachment. Avoid exact statistics, prices, performance numbers, named policy claims, and source-required claims entirely.",
+            "AUTHORITY ORDER: these source-free inventory rules override conflicting examples, default lengths, facts, and creative briefs.",
+            `Required labels: ${sopPlaybook.script_rules.required_labels.join(", ")}.`,
+            `Banned claims: ${sopPlaybook.claims.banned_claims.join(" | ")}`,
+            `Prohibited without a per-script source receipt: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
+            sourceFreeInventoryBrandGuidance(params.companyId, company.name),
+            `This inventory job deliberately uses the allowed upper bound of ${INVENTORY_SCRIPT_LINE_COUNT} rendered lines; it does not override the active mode's semantic order or product-placement rule.`,
           ].join("\n")
         : "",
-      gen?.brandVoice ? `BRAND VOICE (this is the whole point — commit to it): ${gen.brandVoice}` : "",
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. One line per row, each starting exactly "Peter: " or "Stewie: ". 12-16 lines per script, ~45-60 seconds spoken. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
-      `Structure per script: a HARD-HITTING cold hook in line 1 that could stop a scroll on its own (no brand mention in line 1) -> prove or contextualize the hook -> build a clear tension/failure moment -> first brand mention of ${company.name} only after that tension -> a payoff that lands the flex -> CTA in the last two lines. Vary the structure across scripts — do NOT reuse the same beats or the same "What's that?" turn every time.`,
+      `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and 120-170 spoken words per script. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. One line per row, each starting exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; the FIRST ${company.name} mention appears only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; lines after the bridge land the payoff; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
-        ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue lines. For a 12-line script that means line ${Math.ceil((placement.min / 100) * 12)} or later; for a 16-line script line ${Math.ceil((placement.min / 100) * 16)} or later. Earlier brand mentions are rejected.`
+        ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
         : "",
       allowedCtas.length
         ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final two lines: ${allowedCtas.join(", ")}. Do not invent alternatives.`
         : "",
       `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
       `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
-      company.productDescription && !gen ? `Product: ${company.productDescription}` : "",
       angleWindow.length
         ? `ANGLE ASSIGNMENTS — write EXACTLY ONE script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => `${a.id}: ${a.brief}`).join("\n")}`
         : "",
-      gen?.exampleLines?.length ? `Voice/line examples to match the energy of (don't copy verbatim): ${gen.exampleLines.join(" | ")}` : "",
-      company.bridgeLines?.length && !gen ? `Bridge-line tone examples: ${company.bridgeLines.slice(0, 3).join(" | ")}` : "",
       company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
-      "Do not invent statistics or prices presented as official brand claims, and don't write a literal step-by-step guide to defeating a specific named proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
+      "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact counts, or spelled-out numerical claims. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
       avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
-      "Each script must take a genuinely different angle AND a different hook from the others in this batch — five scripts means five visibly different opening images (different nouns, different scenes, different sentence shapes).",
+      `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${angleWindow.length || attemptSize} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
 
     const result = await openaiStructuredOutput<{ scripts: Array<{ angle: string; script: string }> }>({
@@ -318,6 +431,7 @@ export async function generateCompanyScripts(params: {
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
       const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns, claimCaps });
+      issues.push(...validateInventoryScriptShape(candidate.script, allowedCtas));
       const exclusiveQuality = validateExclusiveBatchScript(params.companyId, candidate.script);
       issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.
