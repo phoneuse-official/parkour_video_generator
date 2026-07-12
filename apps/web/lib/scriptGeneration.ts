@@ -220,11 +220,11 @@ export function sourceFreeInventoryNaturalnessGuidance(companyId: string): strin
     return [
       "NATURAL DIALOGUE: each turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and a coherent scene.",
       "Before the brand bridge, Peter and Stewie discuss only their own uncertainty, repeated posts, a missing link, unclear wording, notes, and research habits. Keep the situation fictional and personal.",
-      "After the brand bridge, they discuss only checking an original post, comparing its wording with personal notes, slowing the decision, and owning the final choice.",
+      "After the brand bridge, they discuss only what the speakers notice after checking an original post, comparing its wording with personal notes, slowing the decision, and owning the final choice. Keep it a conversation, not a four-step checklist.",
       "Humor comes from recognizable actions and self-aware admissions, never surreal analogies or random object comparisons.",
       "VOCABULARY BUDGET ACROSS ALL LINES: source or sources may appear on no more than three lines; context on no more than three lines; research on no more than three lines; opinion or opinions on no more than two lines. Prefer concrete alternatives such as post, claim, link, wording, and notes.",
       "Use plain English sentences with no quotation marks, ellipses, stage directions, bracketed asides, digits, number words, counts, timestamps, external names, or external events.",
-      "Tone reference only: Peter notices repetition replacing source checking. Stewie makes a self-aware joke about confidence. Peter returns to comparing context. Stewie owns the decision.",
+      "Tone is observant, self-aware, grounded, and personal. Derive every joke and scene beat from the assigned angle.",
     ].join(" ");
   }
   if (companyId === "cluely") {
@@ -271,12 +271,13 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
       "Line 5 Peter uses the literal word problem, pressure, trap, confusion, or rushed choice and states a logical personal consequence.",
       "Line 6 Stewie admits his exact shortcut with a grounded punchline, not a surreal metaphor.",
       "Line 7 is the single approved Dapital brand bridge.",
-      "Line 8 Stewie starts with I, uses check, compare, or review, and names the original post, claim, wording, link, or personal notes.",
-      "Line 9 Peter starts with You and directly answers line 8 in literal plain English.",
-      "Line 10 Stewie starts with I and states a bounded personal action with a clear object.",
+      "Line 8 Stewie starts with I and reacts to what he now notices after checking the original post, claim, wording, link, or personal notes.",
+      "Line 9 Peter starts with You, directly answers line 8, and adds a new consequence or contrast instead of the next checklist step.",
+      "Line 10 Stewie starts with I and gives a grounded reaction, admission, or bounded personal choice instead of another checklist step.",
       "Line 11 Peter starts with You and closes on ownership without repeating earlier wording.",
       "Line 12 is the approved CTA.",
-      "At least two turns in lines 2-6 begin as explicit reactions such as So, That, Yeah, Wait, Fair, Great, or Exactly.",
+      "Use two or three distinct direct reactions in lines 2-6 without repeating the same opening word.",
+      "At least two of lines 8-11 directly react to the immediately previous turn with a new concrete detail or self-aware admission. Lines 8-11 must not form a four-step instruction checklist.",
       "People perform actions; objects remain objects. A folder cannot check a link, a pile cannot speak, a desk cannot disappear, a notebook cannot shout, and bookmarks cannot persuade anyone.",
       "Lines 8-11 are literal personal actions with no personification or figurative language; posts, links, claims, and notes never speak, hide, shout, decide, or perform human actions.",
       "Every line uses conversational English with clear referents and logical word pairings. Familiar idioms are fine; make the scene funny through recognizable behavior, never decorative nonsense.",
@@ -292,24 +293,6 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
     ].join(" ");
   }
   return "Build a real exchange: reactions and answers must advance the scene instead of alternating standalone explanations.";
-}
-
-export function sourceFreeInventoryStyleReference(companyId: string): string {
-  if (companyId !== "dapital") return "";
-  return [
-    "Peter: A saved market claim feels convincing when its original link disappears.",
-    "Stewie: So I highlighted the headline and congratulated myself for doing research.",
-    "Peter: That highlight preserved the wording, but it did not preserve context.",
-    "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
-    "Peter: The problem is rushed confidence, which makes your notes harder to verify.",
-    "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
-    "Peter: I use Dapital to organize global market conversations before comparing their context.",
-    "Stewie: I check the original post and compare its wording with my notes.",
-    "Peter: You separate the claim from the comments before making your final choice.",
-    "Stewie: I write the link beside my notes and mark what changed.",
-    "Peter: You own the decision after checking what the original post clearly said.",
-    "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
-  ].join("\n");
 }
 
 export function sourceFreeInventoryRetryGuidance(reasons: readonly string[]): string {
@@ -335,8 +318,11 @@ export function sourceFreeInventoryRetryGuidance(reasons: readonly string[]): st
   if (reasons.some((reason) => /incomplete trailing thoughts|complete grammatical thought|schema/i.test(reason))) {
     corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
   }
+  if (reasons.some((reason) => /explicit reactive turns/i.test(reason))) {
+    corrections.push("Begin two pre-brand replies with different direct reaction words; choose distinct starters such as Wait, Fair, or Exactly.");
+  }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
-    corrections.push("Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior.");
+    corrections.push("Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make at least two post-brand turns genuine reactions, not checklist steps.");
   }
   return corrections.length > 0
     ? `RETRY CORRECTION: ${[...new Set(corrections)].join(" ")}`
@@ -977,6 +963,7 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
     "PASS only when Peter and Stewie sound like a coherent conversation: each reply clearly responds to the prior line, comic images make literal sense, pronouns and nouns have clear referents, and the scene progresses instead of repeating a lesson.",
     "The single brand bridge is pre-approved canonical copy. Do not fail it merely because it names the brand or states the approved organizing capability; still fail broken grammar or a bridge that does not logically answer the preceding turn.",
     "FAIL awkward collocations, truncated thoughts, decorative nonsense, unexplained objects, illogical cause and effect, robotic marketing language, repetitive source/context wording, a weak or confusing CTA, surreal imagery, or a forced decorative comparison using like or as. Familiar idioms and grounded behavior-based jokes are allowed when their meaning is immediately clear.",
+    "For lines 8-11, FAIL when three or more turns merely restate process steps such as check, separate, write, mark, or own; when fewer than two of the transitions from line 8 to 9, line 9 to 10, and line 10 to 11 concretely respond to the immediately previous turn; or when two consecutive turns repeat the same action or conclusion without a new observation or reaction. Phrases such as confidence felt faster than reading, clicking felt responsible, notes stop matching anything, own that call, and slow your choice down are unnatural and must fail.",
     "Minor punctuation preference alone is not a failure. Be strict about meaning and spoken naturalness. Return one review for each SCRIPT index in the same order. A passing review has an empty issues array; a failing review lists concise line-specific issues.",
     ...scripts.map((script, index) => `[SCRIPT ${index}]\n${script}\n[END SCRIPT ${index}]`),
   ].join("\n\n");
@@ -1208,18 +1195,7 @@ export async function generateCompanyScripts(params: {
     shingles: normalizeForShingles(script),
     createdAt: "",
   }));
-  const styleReference = strictSourceFreeCompany
-    ? sourceFreeInventoryStyleReference(params.companyId)
-    : "";
-  const styleReferenceLedger: LedgerEntry[] = styleReference
-    ? [{
-        companyId: params.companyId,
-        hook: styleReference.split("\n")[0] ?? "",
-        shingles: normalizeForShingles(styleReference),
-        createdAt: "",
-      }]
-    : [];
-  const ledger = [...persistedLedger, ...existingLedger, ...styleReferenceLedger];
+  const ledger = [...persistedLedger, ...existingLedger];
   const accepted: GeneratedScript[] = [];
   const rejected: RejectedInventoryScript[] = [];
   const debugRejections = process.env.SCRIPT_GENERATION_DEBUG_REJECTIONS === "1";
@@ -1315,9 +1291,6 @@ export async function generateCompanyScripts(params: {
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
       strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
-      styleReference
-        ? `GROUNDED STYLE REFERENCE ONLY — do not copy its opening, nouns, jokes, or sentence wording. Match its plain cause-and-effect, clear referents, and natural turn-taking while following the assigned angle:\n${styleReference}`
-        : "",
       strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
       retryGuidance,
       acceptedHookGuidance,

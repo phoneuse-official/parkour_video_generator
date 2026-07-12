@@ -30,7 +30,6 @@ import {
   sourceFreeInventoryRetryGuidance,
   sourceFreeInventoryModel,
   sourceFreeInventoryReviewModel,
-  sourceFreeInventoryStyleReference,
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
@@ -82,6 +81,21 @@ const INVENTORY_SHAPE_SCRIPT = [
   "Stewie: Good, because improvising from panic creates problems and solves nothing.",
   "Peter: You remain responsible while the workflow helps you stay composed.",
   "Stewie: Comment CALL and I'll send you the checklist for difficult calls.",
+].join("\n");
+
+const NATURAL_DAPITAL_SCRIPT = [
+  "Peter: A saved market claim feels convincing when its original link disappears.",
+  "Stewie: So I highlighted the headline and congratulated myself for doing research.",
+  "Peter: That highlight preserved the wording, but it did not preserve context.",
+  "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
+  "Peter: The problem is rushed confidence, which makes your notes harder to verify.",
+  "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
+  "Peter: I use Dapital to organize global market conversations before comparing their context.",
+  "Stewie: I check the original post and compare its wording with my notes.",
+  "Peter: You separate the claim from the comments before making your final choice.",
+  "Stewie: I write the link beside my notes and mark what changed.",
+  "Peter: You own the decision after checking what the original post clearly said.",
+  "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
 ].join("\n");
 
 describe("script generation screening", () => {
@@ -395,6 +409,9 @@ describe("script generation screening", () => {
     const prompt = inventoryDialogueReviewPrompt("dapital", [INVENTORY_SHAPE_SCRIPT]);
     assert.match(prompt, /final senior short-form dialogue editor/i);
     assert.match(prompt, /comic images make literal sense/i);
+    assert.match(prompt, /three or more turns merely restate process steps/i);
+    assert.match(prompt, /fewer than two of the transitions from line 8 to 9/i);
+    assert.match(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
     assert.match(prompt, /\[END SCRIPT 0\]/);
   });
@@ -425,9 +442,11 @@ describe("script generation screening", () => {
     assert.match(dapitalNaturalness, /each turn directly answers/i);
     assert.match(dapitalNaturalness, /a coherent scene/i);
     assert.match(dapitalNaturalness, /recognizable actions and self-aware admissions/i);
+    assert.match(dapitalNaturalness, /not a four-step checklist/i);
     assert.match(dapitalNaturalness, /vocabulary budget across all lines/i);
     assert.match(dapitalNaturalness, /no quotation marks/i);
     assert.match(dapitalNaturalness, /external names, or external events/i);
+    assert.match(dapitalNaturalness, /derive every joke and scene beat from the assigned angle/i);
     const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
     assert.match(dapitalFinalCheck, /finish each line with a period/i);
     assert.match(dapitalFinalCheck, /a post, a claim, the link/i);
@@ -440,11 +459,12 @@ describe("script generation screening", () => {
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
     assert.match(dapitalBlueprint, /Line 6 Stewie admits/i);
-    assert.match(dapitalBlueprint, /at least two turns in lines 2-6/i);
+    assert.match(dapitalBlueprint, /two or three distinct direct reactions in lines 2-6/i);
+    assert.match(dapitalBlueprint, /at least two of lines 8-11 directly react/i);
+    assert.match(dapitalBlueprint, /must not form a four-step instruction checklist/i);
     assert.match(dapitalBlueprint, /funny through recognizable behavior, never decorative nonsense/i);
     assert.match(dapitalBlueprint, /objects remain objects/i);
     assert.match(dapitalBlueprint, /Lines 8-11 are literal personal actions/i);
-    assert.equal(sourceFreeInventoryStyleReference("cluely"), "");
     const retryCorrection = sourceFreeInventoryRetryGuidance([
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -454,8 +474,12 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /post-brand non-CTA lines 8-11/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(
+      sourceFreeInventoryRetryGuidance(["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
+      /choose distinct starters such as Wait, Fair, or Exactly/i,
+    );
+    assert.match(
       sourceFreeInventoryRetryGuidance(["semantic dialogue review failed: unclear referent"]),
-      /idiomatic spoken English throughout/i,
+      /replace the scene, core nouns, and verbs/i,
     );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
@@ -615,14 +639,7 @@ describe("script generation screening", () => {
     const normalizedBridge = normalizeInventoryBrandBridge("cluely", INVENTORY_SHAPE_SCRIPT, /\bCluely\b/i);
     assert.equal(normalizedBridge.match(/\bCluely\b/gi)?.length, 1);
     assert.deepEqual(validateSourceFreeInventoryClaims("cluely", normalizedBridge, /\bCluely\b/i, CLUELY_CTAS), []);
-    const naturalDapital = sourceFreeInventoryStyleReference("dapital");
-    const copiedStyleReference = naturalDapital
-      .replace("saved market claim", "saved market post")
-      .replace("opened more tabs", "opened extra tabs");
-    assert.ok(
-      scriptSimilarity(shingles(naturalDapital), shingles(copiedStyleReference)) > 0.35,
-      "a near-copy of the style reference must cross the production dedup threshold",
-    );
+    const naturalDapital = NATURAL_DAPITAL_SCRIPT;
     const bridgedNaturalDapital = normalizeInventoryBrandBridge(
       "dapital",
       naturalDapital,
