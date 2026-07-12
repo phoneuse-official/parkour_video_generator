@@ -7,6 +7,7 @@ import {
   inventoryCtaTemplates,
   inventoryScriptFromLines,
   normalizeInventoryBrandBridge,
+  normalizeSourceFreeInventoryCopy,
   isSourceFreeInventoryTerritory,
   isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
@@ -23,6 +24,7 @@ import {
   validateGeneratedScript,
   validateSourceFreeInventoryClaims,
 } from "../lib/scriptGeneration";
+import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
 import { readJsonScripts } from "../scripts/cli-render-batch";
 
 function shingles(text: string): string[] {
@@ -297,6 +299,109 @@ describe("script generation screening", () => {
     const normalizedBridge = normalizeInventoryBrandBridge("cluely", INVENTORY_SHAPE_SCRIPT, /\bCluely\b/i);
     assert.equal(normalizedBridge.match(/\bCluely\b/gi)?.length, 1);
     assert.deepEqual(validateSourceFreeInventoryClaims("cluely", normalizedBridge, /\bCluely\b/i, CLUELY_CTAS), []);
+    const riskyDapital = [
+      "Peter: The loudest market story usually arrives after the surrounding conversation already shifted.",
+      "Stewie: TikTok made my noisy confidence feel like serious market research today.",
+      "Peter: Verified trade history looked convincing until the entire story changed.",
+      "Stewie: My timeline kept repeating the same confident market claim all morning.",
+      "Peter: The pressure starts when loud posts replace actual source checking.",
+      "Stewie: So I chase the crowd before comparing the surrounding conversation carefully.",
+      "Peter: A responsible research workflow needs context before any final decision.",
+      "Stewie: My confidence still wants a shortcut through every noisy market debate.",
+      "Peter: Dapital organizes global trading conversations and research context in a social feed.",
+      "Stewie: It ranks verified posts and tells me which trade already worked.",
+      "Peter: The app gives exact entries while I copy positions from leaders.",
+      "Stewie: Comment ALPHA and send me Dapital trade history before my next move.",
+    ].join("\n");
+    const safeDapital = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", riskyDapital, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.deepEqual(
+      validateSourceFreeInventoryClaims("dapital", safeDapital, /\bDapital\b/i, DAPITAL_CTAS),
+      [],
+    );
+    assert.deepEqual(validateInventoryScriptShape(safeDapital, DAPITAL_CTAS), []);
+    assert.deepEqual(validateExclusiveBatchScript("dapital", safeDapital).errors, []);
+    assert.equal(safeDapital.match(/\bDapital\b/gi)?.length, 1);
+    for (const line of safeDapital.split("\n")) {
+      const words = line.replace(/^(Peter|Stewie):\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
+      assert.ok(words >= 10 && words <= 14, `${words}: ${line}`);
+    }
+    const selectedDapitalLines = Array.from({ length: 64 }, (_, index) => {
+      const varied = riskyDapital.replace("TikTok", `TikTok ${index + 20}`);
+      return normalizeSourceFreeInventoryCopy(
+        "dapital",
+        normalizeInventoryBrandBridge("dapital", varied, /\bDapital\b/i),
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      );
+    });
+    for (const script of selectedDapitalLines) {
+      assert.deepEqual(
+        validateSourceFreeInventoryClaims("dapital", script, /\bDapital\b/i, DAPITAL_CTAS),
+        [],
+      );
+      assert.deepEqual(validateInventoryScriptShape(script, DAPITAL_CTAS), []);
+    }
+    for (const lineIndex of [1, 2, 9, 10, 11]) {
+      assert.ok(
+        new Set(selectedDapitalLines.map((script) => script.split("\n")[lineIndex])).size >= 3,
+      );
+    }
+
+    const riskyCluely = riskyDapital
+      .replace(/Dapital/g, "Cluely")
+      .replace(/ALPHA/g, "CALL")
+      .replace("Verified trade history looked convincing until the entire story changed.", "An invisible overlay records the call and gives exact answers immediately.")
+      .replace("It ranks verified posts and tells me which trade already worked.", "It listens secretly and tells me the exact answer during interviews.")
+      .replace("The app gives exact entries while I copy positions from leaders.", "The hidden tool bypasses screen sharing while recording every difficult answer.");
+    const selectedCluelyLines = Array.from({ length: 64 }, (_, index) => {
+      const varied = riskyCluely.replace("TikTok", `TikTok ${index + 20}`);
+      return normalizeSourceFreeInventoryCopy(
+        "cluely",
+        normalizeInventoryBrandBridge("cluely", varied, /\bCluely\b/i),
+        /\bCluely\b/i,
+        CLUELY_CTAS,
+      );
+    });
+    for (const script of selectedCluelyLines) {
+      assert.deepEqual(
+        validateSourceFreeInventoryClaims("cluely", script, /\bCluely\b/i, CLUELY_CTAS),
+        [],
+      );
+      assert.deepEqual(validateInventoryScriptShape(script, CLUELY_CTAS), []);
+      assert.deepEqual(validateExclusiveBatchScript("cluely", script).errors, []);
+    }
+    for (const lineIndex of [1, 2, 9, 10, 11]) {
+      assert.ok(
+        new Set(selectedCluelyLines.map((script) => script.split("\n")[lineIndex])).size >= 3,
+      );
+    }
+    const allRiskySetup = riskyDapital.split("\n").map((line, index) => index < 8
+      ? `${line.replace(/^(Peter|Stewie):\s*/, "$1: TikTok 99 traders verified alpha ")} private-market leverage.`
+      : line).join("\n");
+    const refusedLaundering = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", allRiskySetup, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(
+      validateSourceFreeInventoryClaims("dapital", refusedLaundering, /\bDapital\b/i, DAPITAL_CTAS).length > 0,
+    );
+    const repeatedDialogue = INVENTORY_SHAPE_SCRIPT.replace(
+      "Peter: Preparation gives notes, but notes cannot reorganize around the question.",
+      "Peter: Your best answer disappears when a difficult live question creates pressure.",
+    );
+    assert.ok(validateInventoryScriptShape(repeatedDialogue, CLUELY_CTAS)
+      .some((issue) => /repeat an identical dialogue line/i.test(issue)));
+    assert.equal(
+      normalizeSourceFreeInventoryCopy("future-brand", INVENTORY_SHAPE_SCRIPT, /future-brand/gi, ["FUTURE"]),
+      INVENTORY_SHAPE_SCRIPT,
+    );
     const unsafeDapital = [
       "Peter: I can name three loud accounts that printed green last week.",
       "Stewie: The feed shows every verified timestamp and actual trade history.",

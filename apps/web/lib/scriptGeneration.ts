@@ -150,6 +150,14 @@ export function validateInventoryScriptShape(
       `inventory script must have ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words (got ${wordCount})`,
     );
   }
+  const dialogueBodies = lines.map((line) => line
+    .replace(/^(?:Peter|Stewie):\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase());
+  if (new Set(dialogueBodies).size !== dialogueBodies.length) {
+    issues.push("inventory script must not repeat an identical dialogue line");
+  }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
     issues.push("no approved CTA token is configured");
@@ -260,6 +268,135 @@ export function normalizeInventoryBrandBridge(
   return lines.join("\n");
 }
 
+const SOURCE_FREE_NUMBER_WORD = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|billion)";
+const SOURCE_FREE_COUNTED_UNIT = "(?:accounts?|users?|traders?|posts?|trades?|positions?|fills?|wins?|losses?|returns?|offers?|sales?|customers?|followers?|minutes?|seconds?|hours?|days?|weeks?|months?|percent(?:age)?s?|dollars?|phases?)";
+const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
+  `\\b${SOURCE_FREE_NUMBER_WORD}(?:\\s+[a-z-]+){0,2}\\s+${SOURCE_FREE_COUNTED_UNIT}\\b`,
+  "i",
+);
+const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
+const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
+
+type InventoryDialogueSpeaker = "Peter" | "Stewie";
+type SafeInventoryPhase = "pre" | "post";
+
+function safeInventoryLinePool(
+  companyId: string,
+  phase: SafeInventoryPhase,
+  speaker: InventoryDialogueSpeaker,
+): string[] {
+  if (companyId === "dapital") {
+    if (phase === "pre" && speaker === "Peter") return [
+      "The loudest market story usually arrives after the surrounding conversation already shifted.",
+      "A noisy timeline makes recycled confidence look like fresh market context.",
+      "Cross-language conversations move differently, and late summaries erase the useful context.",
+      "The real trap is mistaking repeated opinions for independent market research.",
+    ];
+    if (phase === "pre") return [
+      "My confidence comes from volume before I remember to check the source.",
+      "The same idea repeats until doubt starts feeling strangely irresponsible.",
+      "Great, I confuse repetition with proof and call that serious research.",
+      "Fine, the loudest post wins before I compare context around the claim.",
+    ];
+    if (speaker === "Peter") return [
+      "Compare the surrounding context, check the source, then own the decision.",
+      "A disciplined research workflow slows the jump from noise to conviction.",
+      "Loud posts become less persuasive when you compare context before acting.",
+      "The viewer checks sources and decides what the surrounding conversation means.",
+    ];
+    return [
+      "So I still verify the source before trusting the loudest market story.",
+      "Fine, my timeline gets context before my confidence starts writing checks.",
+      "That keeps my research honest instead of letting noise choose for me.",
+      "Great, I own the final call and the consequences that follow.",
+    ];
+  }
+  if (phase === "pre" && speaker === "Peter") return [
+    "A difficult question turns scattered notes into a very expensive distraction.",
+    "Pressure exposes the gap between memorized lines and an organized response.",
+    "The room goes quiet while useful context hides across disconnected notes.",
+    "A polished opening collapses when the conversation takes an unexpected turn.",
+  ];
+  if (phase === "pre") return [
+    "My brain treats every surprise question like a personal evacuation order.",
+    "I brought plenty of notes and somehow lost the useful paragraph.",
+    "Great, the room waits while my confidence searches the wrong document.",
+    "Fine, my prepared answer disappears exactly when the pressure arrives.",
+  ];
+  if (speaker === "Peter") return [
+    "You still choose the answer and remain responsible for every word.",
+    "The conversation workflow keeps useful context organized while you respond personally.",
+    "Staying composed matters more than pretending any workflow replaces your judgment.",
+    "A calmer process gives you room to organize your own response.",
+  ];
+  return [
+    "So I still answer personally instead of outsourcing the difficult moment.",
+    "Fine, I keep the context nearby and own the final response.",
+    "That sounds calmer than searching scattered notes while everyone waits.",
+    "Great, my words remain mine even when the pressure suddenly spikes.",
+  ];
+}
+
+function sourceFreeLineHasClaimRisk(companyId: string, line: string): boolean {
+  return /\d/.test(line) ||
+    SOURCE_FREE_NUMERICAL_CLAIM.test(line) ||
+    SOURCE_FREE_THIRD_PARTY.test(line) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_UNSUPPORTED.test(line)) ||
+    (companyId === "cluely" && CLUELY_SOURCE_FREE_UNSUPPORTED.test(line));
+}
+
+/** Keep the unique hook/context/tension, but make unsourced risk lines and the
+ * post-brand tail deterministic, source-free, and responsibility-centered. */
+export function normalizeSourceFreeInventoryCopy(
+  companyId: string,
+  script: string,
+  brandPattern: RegExp,
+  allowedCtas: string[],
+): string {
+  if (companyId !== "dapital" && companyId !== "cluely") return script;
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const stableBrandPattern = new RegExp(
+    brandPattern.source,
+    brandPattern.ignoreCase ? "i" : "",
+  );
+  const brandLineIndex = lines.findIndex((line) => stableBrandPattern.test(line));
+  if (brandLineIndex < 0 || lines.length === 0) return script;
+  let hash = 0;
+  for (const character of lines.join("\n")) {
+    hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
+  }
+  let preBrandRepairs = 0;
+  const usedSafeLines = new Set(lines.map((line) => line
+    .replace(/^(?:Peter|Stewie):\s*/i, "")
+    .trim()));
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    if (index === brandLineIndex) continue;
+    const speaker: InventoryDialogueSpeaker = /^Stewie:\s*/i.test(lines[index]) ? "Stewie" : "Peter";
+    const phase: SafeInventoryPhase = index > brandLineIndex ? "post" : "pre";
+    const riskyPreBrandLine = phase === "pre" && sourceFreeLineHasClaimRisk(companyId, lines[index]);
+    // The hook is the creative premise; replacing a bad hook would launder a
+    // low-quality response into a generic script. More than two risky setup
+    // lines likewise means the candidate itself is unsalvageable.
+    const mayRepairPreBrand = riskyPreBrandLine && index > 0 && preBrandRepairs < 2;
+    if (phase === "post" || mayRepairPreBrand) {
+      const pool = safeInventoryLinePool(companyId, phase, speaker);
+      const start = (hash + index * 17) % pool.length;
+      const replacement = Array.from({ length: pool.length }, (_, offset) => pool[(start + offset) % pool.length])
+        .find((line) => !usedSafeLines.has(line)) ?? pool[start];
+      usedSafeLines.add(replacement);
+      lines[index] = `${speaker}: ${replacement}`;
+      if (mayRepairPreBrand) preBrandRepairs += 1;
+    }
+  }
+  const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  if (tokens.length > 0) {
+    const templates = inventoryCtaTemplates(companyId, tokens[0]);
+    lines[lines.length - 1] = templates[hash % templates.length];
+  }
+  return lines.join("\n");
+}
+
 export function validateSourceFreeInventoryClaims(
   companyId: string,
   script: string,
@@ -282,25 +419,21 @@ export function validateSourceFreeInventoryClaims(
   if (brandMentions !== 1) {
     issues.push(`source-free inventory must mention the brand exactly once (got ${brandMentions})`);
   }
-  const numberWord = "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|dozen|hundred|thousand|million|billion)";
-  const countedClaimUnit = "(?:accounts?|users?|traders?|posts?|trades?|positions?|fills?|wins?|losses?|returns?|offers?|sales?|customers?|followers?|minutes?|seconds?|hours?|days?|weeks?|months?|percent(?:age)?s?|dollars?|phases?)";
-  if (/\d/.test(body) || new RegExp(`\\b${numberWord}(?:\\s+[a-z-]+){0,2}\\s+${countedClaimUnit}\\b`, "i").test(body)) {
+  if (/\d/.test(body) || SOURCE_FREE_NUMERICAL_CLAIM.test(body)) {
     issues.push("source-free inventory contains a numerical claim or count");
   }
-  if (
-    /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i.test(body)
-  ) {
+  if (SOURCE_FREE_THIRD_PARTY.test(body)) {
     issues.push("source-free inventory mentions an unapproved third-party brand or named company");
   }
   if (
     companyId === "dapital" &&
-    /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i.test(body)
+    DAPITAL_SOURCE_FREE_UNSUPPORTED.test(body)
   ) {
     issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
   }
   if (
     companyId === "cluely" &&
-    /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i.test(body)
+    CLUELY_SOURCE_FREE_UNSUPPORTED.test(body)
   ) {
     issues.push("source-free Cluely inventory contains an unsupported surveillance, UI, or bypass claim");
   }
@@ -738,9 +871,15 @@ export async function generateCompanyScripts(params: {
         candidateScript,
         brandPattern,
       );
-      const normalizedScript = normalizeInventoryScriptCta(
+      const normalizedSourceFreeCopy = normalizeSourceFreeInventoryCopy(
         params.companyId,
         normalizedBrandBridge,
+        brandPattern,
+        allowedCtas,
+      );
+      const normalizedScript = normalizeInventoryScriptCta(
+        params.companyId,
+        normalizedSourceFreeCopy,
         allowedCtas,
       );
       const issues = validateGeneratedScript(normalizedScript, { brandPattern, forbiddenPatterns, claimCaps });
