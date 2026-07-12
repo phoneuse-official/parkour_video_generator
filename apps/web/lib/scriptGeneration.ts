@@ -621,7 +621,7 @@ export function companyScriptsSchema(expectedCount: number): Record<string, unkn
               description: `Exactly twelve dialogue turns; every item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
               items: {
                 type: "string",
-                pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\n]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\n]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\n]*$`,
+                pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\r\\n\\u2028\\u2029]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\r\\n\\u2028\\u2029]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\r\\n\\u2028\\u2029]*$`,
               },
             },
           },
@@ -631,8 +631,15 @@ export function companyScriptsSchema(expectedCount: number): Record<string, unkn
   };
 }
 
+export function normalizeInventoryScriptLine(line: string): string {
+  if (/[\r\n\u2028\u2029]/u.test(line)) {
+    throw new Error("inventory script line must not contain a line separator");
+  }
+  return line.normalize("NFKC").replace(/[^\S\r\n]+/g, " ").trim();
+}
+
 export function inventoryScriptFromLines(lines: string[]): string {
-  return lines.map((line) => line.trim()).join("\n");
+  return lines.map(normalizeInventoryScriptLine).join("\n");
 }
 
 type InventoryScriptCandidate = { angle: string; lines: string[] };
@@ -687,13 +694,13 @@ export function validateInventoryScriptResponse(
         `company_scripts scripts[${index}].lines must contain exactly ${INVENTORY_SCRIPT_LINE_COUNT} items`,
       );
     }
-    if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\n]+$/.test(line))) {
+    if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\r\n\u2028\u2029]+$/u.test(line))) {
       throw new Error(
         `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
       );
     }
     const badWordBudget = row.lines.findIndex((line) => {
-      const words = inventoryLineWordCount(line as string);
+      const words = inventoryLineWordCount(normalizeInventoryScriptLine(line as string));
       return words < INVENTORY_LINE_MIN_WORDS || words > INVENTORY_LINE_MAX_WORDS;
     });
     if (badWordBudget >= 0) {

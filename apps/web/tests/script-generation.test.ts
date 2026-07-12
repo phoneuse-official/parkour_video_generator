@@ -7,6 +7,7 @@ import {
   inventoryCtaTemplates,
   inventoryScriptFromLines,
   normalizeInventoryBrandBridge,
+  normalizeInventoryScriptLine,
   normalizeSourceFreeInventoryCopy,
   isSourceFreeInventoryTerritory,
   isRecoverableCompanyScriptsOutputError,
@@ -71,6 +72,10 @@ const INVENTORY_SHAPE_SCRIPT = [
 describe("script generation screening", () => {
   it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
     assert.equal(inventoryScriptFromLines(INVENTORY_SHAPE_SCRIPT.split("\n")), INVENTORY_SHAPE_SCRIPT);
+    assert.equal(
+      normalizeInventoryScriptLine("Peter:  Your heart runs  𝘧𝘢𝘴𝘵𝘦𝘳  𝘵𝘩𝘢𝘯  𝘵𝘩𝘦  𝘤𝘢𝘯𝘥𝘭𝘦𝘴."),
+      "Peter: Your heart runs faster than the candles.",
+    );
     assert.equal(scriptGenerationAttemptSize(52, 0), 5);
     assert.equal(scriptGenerationAttemptSize(52, 50), 2);
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
@@ -87,6 +92,14 @@ describe("script generation screening", () => {
     const fiveSchema = companyScriptsSchema(5) as typeof oneSchema;
     assert.equal(fiveSchema.properties.scripts.minItems, 5);
     assert.equal(fiveSchema.properties.scripts.maxItems, 5);
+    const linePattern = new RegExp((companyScriptsSchema(1) as {
+      properties: { scripts: { items: { properties: { lines: { items: { pattern: string } } } } } };
+    }).properties.scripts.items.properties.lines.items.pattern, "u");
+    for (const separator of ["\r", "\n", "\u2028", "\u2029"]) {
+      const embedded = `Peter: One two three four five${separator}six seven eight nine ten`;
+      assert.equal(linePattern.test(embedded), false);
+      assert.throws(() => normalizeInventoryScriptLine(embedded), /line separator/);
+    }
     assert.deepEqual(
       Array.from({ length: 7 }, (_, index) => scriptGenerationAngleRotation(127, index + 1, 7)),
       [0, 1, 2, 3, 4, 5, 6],
@@ -151,6 +164,19 @@ describe("script generation screening", () => {
       }),
       /single-line Peter\/Stewie utterances/,
     );
+    for (const separator of ["\r", "\n", "\u2028", "\u2029"]) {
+      assert.throws(
+        () => validateInventoryScriptResponse({
+          scripts: [{
+            angle: "A01 — embedded separator",
+            lines: lines.map((line, index) => index === 2
+              ? line.replace("notes, but", `notes,${separator}but`)
+              : line),
+          }],
+        }),
+        /single-line Peter\/Stewie utterances/,
+      );
+    }
     assert.throws(
       () => validateInventoryScriptResponse({ scripts: [], extra: true }),
       (error: unknown) => {
@@ -198,6 +224,16 @@ describe("script generation screening", () => {
             ? "Stewie: This line has nine spoken words after the label."
             : line),
         }],
+      }),
+      /10-14 spoken words/,
+    );
+    const unicodeWordBudgetBypass = [
+      "Peter: One two three four five six seven eight nine ten 𝘦𝘭𝘦𝘷𝘦𝘯 𝘵𝘸𝘦𝘭𝘷𝘦 𝘵𝘩𝘪𝘳𝘵𝘦𝘦𝘯 𝘧𝘰𝘶𝘳𝘵𝘦𝘦𝘯 𝘧𝘪𝘧𝘵𝘦𝘦𝘯.",
+      ...lines.slice(1),
+    ];
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — unicode bypass", lines: unicodeWordBudgetBypass }],
       }),
       /10-14 spoken words/,
     );
