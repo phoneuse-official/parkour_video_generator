@@ -36,16 +36,31 @@ after(async () => {
   }
 });
 
-const VALID_DAPITAL_SCRIPT = `Peter: Why does every trader discover the biggest market story after the move is already crowded?
-Stewie: Because the loudest timeline usually repeats a signal after everyone has already seen it.
-Peter: So the real trap is arriving late, chasing noise, and mistaking popularity for useful context.
-Stewie: Exactly, a better workflow starts by comparing regional discussion, source pages, and the market reaction.
-Peter: That sounds less exciting than copying a screenshot from a creator who deletes every losing post.
-Stewie: Dapital organizes a global trading feed so you can inspect ideas and context in one place.
-Peter: So I still verify the source and decide for myself instead of treating the feed as advice.
-Stewie: Correct, the useful part is seeing the conversation earlier while keeping the evidence attached.
-Peter: That gives me a research workflow, not a magic promise that every idea will work.
-Stewie: Comment ALPHA and I will send the TOPIC market research watchlist.`;
+const VALID_DAPITAL_SCRIPT = `Peter: A noisy market timeline makes repeated confidence look like useful independent research.
+Stewie: My confidence comes from volume before I remember to check the source.
+Peter: The loudest market story usually arrives after the surrounding conversation already shifted.
+Stewie: Great, I confuse repetition with proof and call that serious research.
+Peter: A crowded timeline can turn repeated opinions into borrowed conviction without context.
+Stewie: Fine, the loudest post wins before I compare context around the claim.
+Peter: Dapital brings scattered market conversations together so research context becomes easier to compare.
+Stewie: So I still verify each source before trusting the loudest market story.
+Peter: Compare the surrounding context, check the source, then own the decision.
+Stewie: That keeps my research honest instead of letting noise choose for me.
+Peter: A disciplined research workflow slows the jump from noise to conviction.
+Stewie: Comment ALPHA and send me the TOPIC research checklist before another loud post.`;
+
+const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
+Stewie: You just catch the green candle early and ride it today.
+Peter: Your definition of early is watching the replay on fast-forward.
+Stewie: Feeds always show the pump before the dump appears online.
+Peter: The only thing you catch is someone else's bag on the “!”.
+Stewie: So what, you just never trade because research feels boring.
+Peter: Dapital brings scattered market conversations together so research context becomes easier to compare.
+Stewie: That keeps my research honest instead of letting noise choose for me.
+Peter: The viewer checks sources and decides what the surrounding conversation means.
+Stewie: So I still verify the source before trusting the loudest market story.
+Peter: A disciplined research workflow slows the jump from noise to conviction.
+Stewie: Comment ALPHA and send me the signal checklist before loud posts distort research.`;
 
 function scriptFor(topic: string): string {
   return VALID_DAPITAL_SCRIPT.replace("TOPIC", topic);
@@ -61,12 +76,16 @@ describe("exclusive client auto-resume selection", () => {
     const outputDir = path.join(generatedDir, "renders");
     const workbookPath = path.join(generatedDir, "dapital-workbook.json");
     await mkdir(outputDir, { recursive: true });
-    const topics = ["energy", "semiconductor", "currency", "shipping", "healthcare", "software"];
+    const topics = ["energy", "semiconductor", "currency", "shipping", "healthcare", "macro"];
     const rows = topics.map((topic, index) => ({
       number: index + 1,
       angle: `${topic} signal workflow`,
       script: scriptFor(topic),
-    }));
+    })).concat({
+      number: 7,
+      angle: "unsafe trading prediction",
+      script: REJECTED_DAPITAL_SCRIPT,
+    });
     await writeFile(workbookPath, JSON.stringify({ scripts: rows }, null, 2));
 
     const alreadyRenderedVariant = exclusiveVariantId(rows[0]!.number, rows[0]!.angle);
@@ -101,11 +120,11 @@ describe("exclusive client auto-resume selection", () => {
 
     const inventory = await getClientBatchInventory("dapital", params);
     assert.deepEqual(inventory, {
-      total: 6,
+      total: 7,
       rendered: 1,
       reserved: 4,
       available: 1,
-      invalid: 0,
+      invalid: 1,
     });
 
     await assert.rejects(
