@@ -44,6 +44,11 @@ const INVENTORY_SCRIPT_MAX_WORDS = 185;
 const INVENTORY_LINE_MIN_WORDS = 10;
 const INVENTORY_LINE_MAX_WORDS = 14;
 const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
+const INVENTORY_STRUCTURAL_LABEL = String.raw`(?:hook|setup|context|problem|pain|tension|reaction|explanation|mechanism|proof|solution|product(?:[\s_-]+bridge)?|bridge|payoff|cta|call(?:[\s_-]+to[\s_-]+action)?|close)`;
+const INVENTORY_STRUCTURAL_LABEL_LEAK = new RegExp(
+  String.raw`^(?:Peter|Stewie):\s*(?:\*{1,2}|_{1,2})?(?:\[\s*)?${INVENTORY_STRUCTURAL_LABEL}(?:\s*(?:[/|&]|\+)\s*${INVENTORY_STRUCTURAL_LABEL})*(?=\s*(?:\]|\*|_|:|[-–—]|$))(?:\s*\])?(?:\*{1,2}|_{1,2})?\s*(?::|[-–—])?`,
+  "im",
+);
 
 export function scriptGenerationAttemptSize(
   requested: number,
@@ -162,6 +167,9 @@ export function validateInventoryScriptShape(
   }
   if (PUNCTUATION_ONLY_QUOTED_PHRASE.test(script)) {
     issues.push("inventory script must not contain an empty quoted phrase or punctuation-only quoted phrase");
+  }
+  if (INVENTORY_STRUCTURAL_LABEL_LEAK.test(script)) {
+    issues.push("inventory script must not expose structural labels inside spoken dialogue");
   }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
@@ -351,6 +359,7 @@ function safeInventoryLinePool(
 
 function sourceFreeLineHasClaimRisk(companyId: string, line: string): boolean {
   return PUNCTUATION_ONLY_QUOTED_PHRASE.test(line) ||
+    INVENTORY_STRUCTURAL_LABEL_LEAK.test(line) ||
     /\d/.test(line) ||
     SOURCE_FREE_NUMERICAL_CLAIM.test(line) ||
     SOURCE_FREE_THIRD_PARTY.test(line) ||
@@ -883,7 +892,7 @@ export async function generateCompanyScripts(params: {
           ].join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: every line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it; never compensate with one long line. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: every line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it; never compensate with one long line. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Required labels describe semantic structure only: NEVER print or speak labels such as "hook:", "tension:", "proof:", "solution:", or "CTA:" after a speaker name. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
