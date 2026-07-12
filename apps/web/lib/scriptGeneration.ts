@@ -135,6 +135,17 @@ const CLUELY_SOURCE_FREE_HOOK_STYLES = [
   "a concrete meeting or interview scene where composure matters more than memorized wording",
 ] as const;
 
+const CLUELY_SOURCE_FREE_ANGLES = [
+  "call_context_overload: a fictional call where scattered notes interrupt the speaker's own train of thought",
+  "interview_composure: a fictional interview where pressure makes a prepared response feel disorganized",
+  "meeting_response_clarity: a fictional meeting where the speaker organizes relevant context before answering personally",
+  "awkward_silence_composure: a fictional pause where the speaker regains composure and chooses the response carefully",
+  "client_question_context: a fictional client question where disconnected notes make the speaker lose useful context",
+  "presentation_qna_composure: a fictional question period where the speaker slows down and organizes a personal response",
+  "negotiation_thought_organization: a fictional negotiation where pressure scatters the speaker's own reasoning",
+  "remote_miscommunication_context: a fictional remote conversation where missing context makes the speaker clarify before responding",
+] as const;
+
 export function sourceFreeInventoryHookStyles(
   companyId: string,
   configured: readonly string[],
@@ -144,12 +155,19 @@ export function sourceFreeInventoryHookStyles(
   return configured;
 }
 
+export function sourceFreeInventoryAngles(
+  companyId: string,
+  configured: readonly string[],
+): readonly string[] {
+  return companyId === "cluely" ? CLUELY_SOURCE_FREE_ANGLES : configured;
+}
+
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regions or market authorities, any person/post/region being earlier or days ago, yesterday, last night/week/month, earlier today, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, FOMO or missing-out pressure, and any claim that a feed predicts a pump, dump, move, or signal. Never use absolute crowd words such as everyone, everybody, nobody, no one, everywhere, or nowhere. Never claim in either active or passive voice that an algorithm, feed, timeline, platform, or account delivered, sent, pushed, steered, herded, or trapped a viewer or trader into a market outcome. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must use natural first- or second-person dialogue ('you' or 'I') or explicitly center 'the research workflow'; never literally say 'the viewer', 'the audience', 'the user', or 'the speaker'. Discuss only comparing context, checking sources, slowing down, or owning the final decision.";
+    return "APPROVED DAPITAL TRUTH: Dapital organizes global market conversations and research context so a person can compare surrounding context. This is the only product capability in the dialogue. The fictional problem is personal research noise or missing context; the resolution is checking the original source, comparing context, and owning the decision. Write Dapital exactly once in the brand bridge. After that line, every non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's research process and responsibility.";
   }
   if (companyId === "cluely") {
-    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must use natural first- or second-person dialogue ('you' or 'I') or explicitly center 'the conversation workflow'; never literally say 'the viewer', 'the audience', 'the user', or 'the speaker'. Discuss only staying composed, organizing context, answering personally, or owning the final response.";
+    return "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes and owns the response. This is the only product capability in the dialogue. The fictional problem is personal pressure or scattered notes; the resolution is staying composed, organizing context, answering personally, and owning every word. Write Cluely exactly once in the brand bridge. After that line, every non-CTA turn uses natural first- or second-person dialogue and discusses only the speaker's response process and responsibility.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
 }
@@ -157,18 +175,19 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
 export function sourceFreeInventoryNaturalnessGuidance(companyId: string): string {
   if (companyId === "dapital") {
     return [
-      "HARD NATURALNESS AND CLAIM SCOPE: every turn directly answers or jokes about the immediately previous turn; write spoken banter, never marketing narration, creative instructions, audience labels, or abstract filler.",
-      "Before the brand bridge, describe only Peter's or Stewie's own research habit, confusion, skepticism, or decision process. A market conversation or timeline may be the setting, but never an agent with intent, prediction, causality, a timing advantage, or a guaranteed effect.",
-      "Outside the required single Dapital brand bridge, state no fact about any named or unnamed trader, account, creator, crowd, region, authority, company, social network, asset, price, market event, algorithm, platform, feed, or timeline. Apart from Dapital, name no external entity at all.",
-      "Use no quotation marks, ellipses, stage directions, bracketed asides, digits, number words, counts, timestamps, or market chronology. Avoid all, every, always, never, everyone, nobody, everywhere, FOMO, hype, hot tips, gambling metaphors, real, actual, verified, first, earlier, ahead, already, late, profit, loss, move, jump in, copy, pump, dump, candle, signal, setup, buy, sell, enter, exit, or hold.",
-      "Tone reference only; do not copy its nouns or wording: Peter says repetition can resemble evidence when he skips the source. Stewie jokes that confidence arrived before skepticism. Peter brings the joke back to comparing context. Stewie owns the final decision.",
+      "NATURAL DIALOGUE: every turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and one coherent scene.",
+      "Before the brand bridge, Peter and Stewie discuss only their own uncertainty, repeated opinions, missing source context, and research habits. Keep the situation fictional and personal.",
+      "After the brand bridge, they discuss only checking the original source, comparing surrounding context, slowing the research decision, and owning the final choice.",
+      "Use plain English sentences with no quotation marks, ellipses, stage directions, bracketed asides, digits, number words, counts, timestamps, external names, or external events.",
+      "Tone reference only: Peter notices repetition replacing source checking. Stewie makes a self-aware joke about confidence. Peter returns to comparing context. Stewie owns the decision.",
     ].join(" ");
   }
   if (companyId === "cluely") {
     return [
-      "HARD NATURALNESS AND CLAIM SCOPE: every turn directly answers or jokes about the immediately previous turn; write spoken banter, never marketing narration, creative instructions, audience labels, or abstract filler.",
-      "Describe only Peter's or Stewie's own pressure, scattered notes, composure, and personal response process. Apart from the required single Cluely brand bridge, name no external company or policy and state no surveillance, screen, audio, invisibility, bypass, exact-answer, or guaranteed-outcome capability.",
-      "Use no quotation marks, ellipses, stage directions, bracketed asides, digits, performance counts, or timestamps.",
+      "NATURAL DIALOGUE: every turn directly answers or jokes about the immediately previous turn. Use complete spoken sentences, concrete reactions, and one coherent scene.",
+      "Before the brand bridge, Peter and Stewie discuss only their own pressure, scattered notes, composure, and response process. Keep the situation fictional and personal.",
+      "After the brand bridge, they discuss only organizing context, staying composed, answering personally, and owning every word.",
+      "Use plain English sentences with no quotation marks, ellipses, stage directions, bracketed asides, digits, performance counts, timestamps, external names, or external events.",
     ].join(" ");
   }
   return "Every turn must directly answer the previous turn in natural spoken dialogue. Use no audience placeholders, creative instructions, stage directions, or unsupported factual claims.";
@@ -821,6 +840,7 @@ export async function generateCompanyScripts(params: {
     ...(sopPlaybook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
     ...(sopPlaybook?.cta_library.discount_codes.map((item) => item.code) ?? []),
   ];
+  const strictSourceFreeCompany = params.companyId === "dapital" || params.companyId === "cluely";
 
   const persistedLedger = await readLedger();
   const existingLedger: LedgerEntry[] = (params.existingScripts ?? []).map((script) => ({
@@ -843,7 +863,7 @@ export async function generateCompanyScripts(params: {
   const safePersonas = sourceFreeInventoryPersonas(params.companyId);
   const peterPersona = safePersonas.peter;
   const stewiePersona = safePersonas.stewie;
-  const sourceFreePlaybookAngles = sopPlaybook?.hook_territories
+  const configuredSourceFreePlaybookAngles = sopPlaybook?.hook_territories
     .filter((territory) => isSourceFreeInventoryTerritory(
       params.companyId,
       `${territory.id} ${territory.bridge_fit}`,
@@ -852,6 +872,10 @@ export async function generateCompanyScripts(params: {
       params.companyId,
       `${territory.id}: ${territory.bridge_fit}`,
     )) ?? [];
+  const sourceFreePlaybookAngles = sourceFreeInventoryAngles(
+    params.companyId,
+    configuredSourceFreePlaybookAngles,
+  );
   // Generated inventory has no per-script source attachment, so prefer the
   // authoritative YAML territories and exclude explicitly source-led lanes.
   // The older creative JSON contains several historical capabilities that
@@ -893,14 +917,18 @@ export async function generateCompanyScripts(params: {
       `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
       formatActiveScriptModeForPrompt(company, "soft_ad_short"),
       sopPlaybook
-        ? [
+        ? (strictSourceFreeCompany ? [
+            "SOURCE-FREE AUTHORITY: use only the approved product truth and positive dialogue scope below.",
+            sourceFreeInventoryBrandGuidance(params.companyId, company.name),
+            `Use exactly ${INVENTORY_SCRIPT_LINE_COUNT} rendered lines and keep the active mode's semantic order and product-placement rule.`,
+          ] : [
             "AUTHORITY ORDER: these source-free inventory rules override conflicting examples, default lengths, facts, and creative briefs.",
             `Required labels: ${sopPlaybook.script_rules.required_labels.join(", ")}.`,
             `Banned claims: ${sopPlaybook.claims.banned_claims.join(" | ")}`,
             `Prohibited without a per-script source receipt: ${sopPlaybook.claims.source_required_for.join(" | ")}`,
             sourceFreeInventoryBrandGuidance(params.companyId, company.name),
             `This inventory job deliberately uses the allowed upper bound of ${INVENTORY_SCRIPT_LINE_COUNT} rendered lines; it does not override the active mode's semantic order or product-placement rule.`,
-          ].join("\n")
+          ]).join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
@@ -912,17 +940,21 @@ export async function generateCompanyScripts(params: {
       allowedCtas.length
         ? `HARD CTA vocabulary: use exactly one approved keyword/code in the final line: ${allowedCtas.join(", ")}. The speaker offers the resource to the audience using the meaning "Comment TOKEN and I'll send you..."; never ask the audience to send or give the resource to the speaker. Do not invent alternatives.`
         : "",
-      `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
-      `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Ever notice...", "Have you ever...", "Did you ever...", "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
+      strictSourceFreeCompany
+        ? `Hook style for this batch: ${family}. Make line 1 a direct declarative caption or direct second-person callout with a concrete image or scene.`
+        : `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
+      strictSourceFreeCompany
+        ? "HARD hook rule: line 1 states the tension immediately as a complete sentence. Its opening words are direct content, not a question, greeting, or conversational warm-up."
+        : `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
       angleWindow.length
         ? `ANGLE ASSIGNMENTS — write EXACTLY ONE script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => `${a.id}: ${a.brief}`).join("\n")}`
         : "",
-      company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
+      !strictSourceFreeCompany && company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       params.companyId === "dapital"
         ? "This Dapital inventory has no source receipt. Outside the one approved CTA token, use no digits, number words, counts, percentages, prices, performance figures, time quantities, or numerical outcome claims. There is no natural-scene numerical exception for Dapital."
         : "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact audience/account/trade counts, or numerical outcome claims. Natural scene wording such as 'one question' is allowed only when it is not presented as product performance or evidence. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
-      avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
+      !strictSourceFreeCompany && avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
 

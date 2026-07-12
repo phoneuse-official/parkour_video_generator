@@ -18,6 +18,7 @@ import {
   scriptGenerationMaxAttempts,
   scriptGenerationTemperature,
   scriptSimilarity,
+  sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryNaturalnessGuidance,
@@ -169,6 +170,16 @@ describe("script generation screening", () => {
     assert.ok(safeCluelyHookStyles.every((style) =>
       !/screen|answer(?:s|ed)? faster|overlay|listen|record|invisible|bypass/i.test(style)
     ));
+    const safeCluelyAngles = sourceFreeInventoryAngles("cluely", [
+      "live interview answer prompts",
+      "real-time overlay support",
+      "keeping next answer visible",
+    ]);
+    assert.equal(safeCluelyAngles.length, 8);
+    assert.ok(safeCluelyAngles.every((angle) =>
+      !/prompts?|overlay|answer\s+(?:visible|support)|next answer|screen|listen|record|invisible|bypass/i.test(angle)
+    ));
+    assert.deepEqual(sourceFreeInventoryAngles("future-brand", ["configured angle"]), ["configured angle"]);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "seoul_caught_move regional traders"), false);
@@ -316,19 +327,18 @@ describe("script generation screening", () => {
     const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
     assert.match(dapital, /write Dapital exactly once/i);
-    assert.match(dapital, /never use 'it', 'its'/i);
-    assert.match(dapital, /algorithm\/platform intent/i);
-    assert.match(dapital, /trading instructions/i);
-    assert.match(dapital, /punctuation-only/i);
-    assert.match(dapital, /never literally say 'the viewer'/i);
+    assert.match(dapital, /approved Dapital truth/i);
+    assert.match(dapital, /only product capability/i);
+    assert.match(dapital, /checking the original source/i);
     const dapitalNaturalness = sourceFreeInventoryNaturalnessGuidance("dapital");
     assert.match(dapitalNaturalness, /every turn directly answers/i);
-    assert.match(dapitalNaturalness, /name no external entity/i);
-    assert.match(dapitalNaturalness, /use no quotation marks/i);
-    assert.match(dapitalNaturalness, /never an agent with intent/i);
+    assert.match(dapitalNaturalness, /one coherent scene/i);
+    assert.match(dapitalNaturalness, /no quotation marks/i);
+    assert.match(dapitalNaturalness, /external names, or external events/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
-    assert.match(cluely, /owning the final response/i);
+    assert.match(cluely, /approved Cluely truth/i);
+    assert.match(cluely, /owning every word/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /every turn directly answers/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(!validateInventoryScriptShape(
