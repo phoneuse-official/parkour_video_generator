@@ -58,6 +58,13 @@ export function scriptGenerationAttemptSize(
   return Math.max(0, Math.min(maxBatchSize, requested - accepted));
 }
 
+export function scriptGenerationMaxAttempts(
+  requested: number,
+  maxBatchSize = 5,
+): number {
+  return Math.max(12, Math.ceil(Math.max(1, requested) / maxBatchSize) * 8);
+}
+
 export function scriptGenerationTemperature(
   attempt: number,
   requested: number,
@@ -111,11 +118,22 @@ const DAPITAL_SOURCE_FREE_HOOK_STYLES = [
   "a visual stress meme about noisy market conversations that ends with a safer research decision",
 ] as const;
 
+const CLUELY_SOURCE_FREE_HOOK_STYLES = [
+  "a specific high-pressure question where scattered notes make the speaker lose their train of thought",
+  "a funny panic scene where a prepared opening collapses and the speaker must regain composure",
+  "a status contrast between rambling under pressure and organizing a personal response calmly",
+  "an awkward silence scene where the speaker needs context without surrendering personal judgment",
+  "a contrarian callout that more notes do not automatically create a clearer response",
+  "a concrete meeting or interview scene where composure matters more than memorized wording",
+] as const;
+
 export function sourceFreeInventoryHookStyles(
   companyId: string,
   configured: readonly string[],
 ): readonly string[] {
-  return companyId === "dapital" ? DAPITAL_SOURCE_FREE_HOOK_STYLES : configured;
+  if (companyId === "dapital") return DAPITAL_SOURCE_FREE_HOOK_STYLES;
+  if (companyId === "cluely") return CLUELY_SOURCE_FREE_HOOK_STYLES;
+  return configured;
 }
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
@@ -126,6 +144,26 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
     return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must use natural first- or second-person dialogue ('you' or 'I') or explicitly center 'the conversation workflow'; never literally say 'the viewer', 'the audience', 'the user', or 'the speaker'. Discuss only staying composed, organizing context, answering personally, or owning the final response.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
+}
+
+export function sourceFreeInventoryNaturalnessGuidance(companyId: string): string {
+  if (companyId === "dapital") {
+    return [
+      "HARD NATURALNESS AND CLAIM SCOPE: every turn directly answers or jokes about the immediately previous turn; write spoken banter, never marketing narration, creative instructions, audience labels, or abstract filler.",
+      "Before the brand bridge, describe only Peter's or Stewie's own research habit, confusion, skepticism, or decision process. A market conversation or timeline may be the setting, but never an agent with intent, prediction, causality, a timing advantage, or a guaranteed effect.",
+      "Outside the required single Dapital brand bridge, state no fact about any named or unnamed trader, account, creator, crowd, region, authority, company, social network, asset, price, market event, algorithm, platform, feed, or timeline. Apart from Dapital, name no external entity at all.",
+      "Use no quotation marks, stage directions, bracketed asides, digits, number words, counts, timestamps, or market chronology. Avoid everyone, nobody, everywhere, FOMO, real, actual, verified, first, earlier, ahead, already, late, profit, loss, move, pump, dump, candle, signal, setup, buy, sell, enter, exit, or hold.",
+      "Tone reference only; do not copy its nouns or wording: Peter says repetition can resemble evidence when he skips the source. Stewie jokes that confidence arrived before skepticism. Peter brings the joke back to comparing context. Stewie owns the final decision.",
+    ].join(" ");
+  }
+  if (companyId === "cluely") {
+    return [
+      "HARD NATURALNESS AND CLAIM SCOPE: every turn directly answers or jokes about the immediately previous turn; write spoken banter, never marketing narration, creative instructions, audience labels, or abstract filler.",
+      "Describe only Peter's or Stewie's own pressure, scattered notes, composure, and personal response process. Apart from the required single Cluely brand bridge, name no external company or policy and state no surveillance, screen, audio, invisibility, bypass, exact-answer, or guaranteed-outcome capability.",
+      "Use no quotation marks, stage directions, bracketed asides, digits, performance counts, or timestamps.",
+    ].join(" ");
+  }
+  return "Every turn must directly answer the previous turn in natural spoken dialogue. Use no audience placeholders, creative instructions, stage directions, or unsupported factual claims.";
 }
 
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
@@ -768,7 +806,7 @@ export async function generateCompanyScripts(params: {
   const batchSize = 5;
   let nextNumber = params.startNumber ?? 1;
   let attempts = 0;
-  const maxAttempts = Math.ceil(params.count / batchSize) * 6;
+  const maxAttempts = scriptGenerationMaxAttempts(params.count, batchSize);
 
   const gen = playbook?.scriptGen;
   const configuredHookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
@@ -836,6 +874,7 @@ export async function generateCompanyScripts(params: {
           ].join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
+      sourceFreeInventoryNaturalnessGuidance(params.companyId),
       `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: every line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it; never compensate with one long line. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Required labels describe semantic structure only: NEVER print or speak labels such as "hook:", "tension:", "proof:", "solution:", or "CTA:" after a speaker name. Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
@@ -851,7 +890,9 @@ export async function generateCompanyScripts(params: {
         : "",
       company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
-      "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact audience/account/trade counts, or numerical outcome claims. Natural scene wording such as 'one question' is allowed only when it is not presented as product performance or evidence. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
+      params.companyId === "dapital"
+        ? "This Dapital inventory has no source receipt. Outside the one approved CTA token, use no digits, number words, counts, percentages, prices, performance figures, time quantities, or numerical outcome claims. There is no natural-scene numerical exception for Dapital."
+        : "This inventory has no source receipt. Outside the one approved CTA token, use no digits, percentages, prices, performance figures, exact audience/account/trade counts, or numerical outcome claims. Natural scene wording such as 'one question' is allowed only when it is not presented as product performance or evidence. Do not write a named-company policy claim or a literal step-by-step guide to defeating a specific proctoring/anti-cheat system. The provocative brand positioning itself is fine.",
       avoidHooks ? `Do NOT reuse or paraphrase these existing hooks. Line 1 of every script must be built around a concrete image, scene, or noun that appears in NONE of these:\n${avoidHooks}` : "",
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ].filter(Boolean).join("\n\n");
