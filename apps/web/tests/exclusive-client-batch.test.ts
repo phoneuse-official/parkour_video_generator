@@ -47,7 +47,7 @@ Stewie: So I still verify each source before trusting the loudest market story.
 Peter: Compare the surrounding context, check the source, then own the decision.
 Stewie: That keeps my research honest instead of letting noise choose for me.
 Peter: A disciplined research workflow slows the jump from noise to conviction.
-Stewie: Comment ALPHA and send me the TOPIC research checklist before another loud post.`;
+Stewie: Comment ALPHA and I'll send you the TOPIC research checklist for calmer decisions.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
 Stewie: You just catch the green candle early and ride it today.
