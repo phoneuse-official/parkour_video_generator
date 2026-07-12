@@ -11,6 +11,7 @@ import {
   productPlacementLineWindow,
   scriptGenerationAngleRotation,
   scriptGenerationAttemptSize,
+  scriptGenerationTemperature,
   scriptSimilarity,
   sourceFreeInventoryBrandGuidance,
   sourceFreeInventoryTerritory,
@@ -69,6 +70,11 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationAttemptSize(52, 0), 5);
     assert.equal(scriptGenerationAttemptSize(52, 50), 2);
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
+    assert.equal(scriptGenerationTemperature(1, 1), 0.65);
+    assert.equal(scriptGenerationTemperature(2, 1), 0.65);
+    assert.equal(scriptGenerationTemperature(3, 1), 0.8);
+    assert.equal(scriptGenerationTemperature(22, 51), 0.65);
+    assert.equal(scriptGenerationTemperature(23, 51), 0.8);
     assert.deepEqual(
       Array.from({ length: 7 }, (_, index) => scriptGenerationAngleRotation(127, index + 1, 7)),
       [0, 1, 2, 3, 4, 5, 6],
@@ -191,6 +197,11 @@ describe("script generation screening", () => {
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
     const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
+    assert.match(dapital, /write Dapital exactly once/i);
+    assert.match(dapital, /never use 'it', 'its'/i);
+    const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
+    assert.match(cluely, /write Cluely exactly once/i);
+    assert.match(cluely, /owning the final response/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CALL", "Try it"), CLUELY_CTAS)
       .some((issue) => /approved action-plus-token CTA/i.test(issue)));

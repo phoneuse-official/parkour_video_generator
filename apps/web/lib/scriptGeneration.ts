@@ -52,6 +52,15 @@ export function scriptGenerationAttemptSize(
   return Math.max(0, Math.min(maxBatchSize, requested - accepted));
 }
 
+export function scriptGenerationTemperature(
+  attempt: number,
+  requested: number,
+  maxBatchSize = 5,
+): number {
+  const conservativeRounds = Math.max(1, Math.ceil(requested / maxBatchSize)) * 2;
+  return attempt <= conservativeRounds ? 0.65 : 0.8;
+}
+
 /** Convert the percentage rule into the same one-based line window used by
  * SOP validation (`round(zeroBasedIndex / lineCount * 100)`). */
 export function productPlacementLineWindow(
@@ -89,10 +98,10 @@ export function sourceFreeHookStyle(style: string): string {
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
   }
   if (companyId === "cluely") {
-    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes.";
+    return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the speaker', or 'the conversation workflow' and may discuss only staying composed, organizing context, answering personally, or owning the final response.";
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
 }
@@ -686,7 +695,7 @@ export async function generateCompanyScripts(params: {
       maxOutputTokens: 4000,
       // Ramp temperature on later retry rounds — the low-temp mode keeps
       // regenerating the same hooks it was just told to avoid.
-      temperature: params.temperature ?? (attempts <= Math.ceil(params.count / batchSize) * 2 ? 0.85 : 1.0),
+      temperature: params.temperature ?? scriptGenerationTemperature(attempts, params.count, batchSize),
     });
     const result = validateInventoryScriptResponse(rawResult);
 
