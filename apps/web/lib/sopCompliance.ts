@@ -111,7 +111,9 @@ function hasCompanyMention(text: string, company: CompanyConfig): boolean {
 
 function hasTensionSignal(text: string): boolean {
   const explicitCause = /\b(?:problem|issue|confusion)\s+(?:(?:is(?!\s+(?:fixed|resolved|solved|closed|gone|over)\b))|makes?|made|causes?|caused|creates?|created|leads?|led|pushes?|pushed|turns?|turned|leaves?|left|means?|meant|starts?|started|begins?|began)\b/i;
-  return explicitCause.test(text) ||
+  const explicitProblemStatement = /\b(?:that|this|it)\s+(?:is|becomes?)\s+(?:(?:the|my|your|our)\s+)?(?:problem|issue|trap)\b/i;
+  const worseningHumanState = /\b(?:confusion|pressure|uncertainty)\s+(?:takes?\s+over|builds?|grows?|worsens?|sets?\s+in)\b/i;
+  return explicitCause.test(text) || explicitProblemStatement.test(text) || worseningHumanState.test(text) ||
     /\b(but|rushed (?:choice|decision)|tension|danger|trap|still|not enough|without proof|without data|without context|late|noisy|noise|live|pressure|freeze|blank|panic|watched|timer|silent|off-script|range|lowball|underpaid|negotiat)\b/i.test(text);
 }
 

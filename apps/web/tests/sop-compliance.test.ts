@@ -119,6 +119,9 @@ describe("SOP compliance", () => {
       "That problem makes my notes look settled before I verify the claim.",
       "The confusion pushes me toward a rushed choice before I check the link.",
       "That rushed decision comes from skipping the original post.",
+      "That is your problem because the shortcut changes your understanding.",
+      "This becomes my issue when I skip the original wording.",
+      "Then confusion takes over and I trust my rushed summary.",
     ]) {
       assert.equal(
         inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),

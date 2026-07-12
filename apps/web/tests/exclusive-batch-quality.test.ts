@@ -18,6 +18,19 @@ Stewie: Correct, the useful part is seeing the conversation earlier while keepin
 Peter: That gives me a research workflow, not a magic promise that every idea will work.
 Stewie: Comment ALPHA and I will send the global market research watchlist.`;
 
+const NATURAL_TENSION_DAPITAL_SCRIPT = `Peter: A cropped caption made my notes sound more certain than they were.
+Stewie: I saved the image because the bold type looked official.
+Peter: The missing sentence changed what that caption meant.
+Stewie: I skipped the link and trusted my rushed summary.
+Peter: That is your problem because the shortcut changes your understanding.
+Stewie: Fair, I treated a screenshot like the entire conversation.
+Peter: That is why I use Dapital to keep market posts together while comparing them.
+Stewie: Right, I found the sentence my screenshot had cut off.
+Peter: Your notes were arguing with a caption, not the original post.
+Stewie: Now I understand why my summary sounded too certain.
+Peter: Your summary makes sense now that the missing sentence is back.
+Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.`;
+
 function frameBroll(overrides: Partial<FrameBroll>): FrameBroll {
   return {
     url: "/generated/broll/default.mp4",
@@ -64,6 +77,14 @@ describe("exclusive script quality gate", () => {
     assert.equal(report.ok, true, report.errors.join("\n"));
     assert.equal(report.productPlacementPct, 50);
     assert.equal(report.lineCount, 10);
+  });
+
+  it("recognizes a natural human downside before the fixed line-seven Dapital bridge", () => {
+    const report = validateExclusiveBatchScript("dapital", NATURAL_TENSION_DAPITAL_SCRIPT);
+
+    assert.equal(report.ok, true, report.errors.join("\n"));
+    assert.equal(report.productPlacementPct, 50);
+    assert.equal(report.lineCount, 12);
   });
 
   it("checks the closing CTA even when an earlier line contains download-like wording", () => {
