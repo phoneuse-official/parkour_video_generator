@@ -31,6 +31,7 @@ function frameBroll(overrides: Partial<FrameBroll>): FrameBroll {
     allowedUse: "production",
     qaStatus: "pass",
     approvalBasis: "clip_qa",
+    librarySlotTypes: ["concept_visual"],
     ...overrides,
   };
 }
@@ -133,6 +134,7 @@ describe("exclusive B-roll mix gate", () => {
         url: "/generated/broll/ai-concept.jpg",
         mediaType: "image",
         query: "concept_visual regional market conversations without text",
+        sopSlotType: "concept_visual",
       }),
       frameBroll({
         source: "manual",
@@ -144,6 +146,7 @@ describe("exclusive B-roll mix gate", () => {
     assert.deepEqual(report, {
       ok: true,
       generatedCount: 1,
+      generatedConceptCount: 1,
       galleryCount: 1,
       errors: [],
     });
@@ -151,11 +154,17 @@ describe("exclusive B-roll mix gate", () => {
 
   it("does not count a CTA-only library asset as the required content gallery mix", () => {
     const report = validateExclusiveBrollMix(mixProps([
-      frameBroll({ source: "generated", mediaType: "image", query: "concept_visual signal map" }),
+      frameBroll({
+        source: "generated",
+        mediaType: "image",
+        query: "concept_visual signal map",
+        sopSlotType: "concept_visual",
+      }),
       frameBroll({
         source: "manual",
         url: "/generated/broll/gallery/cta-card.mp4",
         query: "approved library gallery cta_card brand close",
+        librarySlotTypes: ["cta_card"],
       }),
     ]));
 
@@ -170,6 +179,7 @@ describe("exclusive B-roll mix gate", () => {
         source: "generated",
         mediaType: "image",
         query: "proof_source dashboard with fake numbers",
+        sopSlotType: "proof_source",
       }),
       frameBroll({
         source: "manual",
@@ -180,5 +190,38 @@ describe("exclusive B-roll mix gate", () => {
 
     assert.equal(report.ok, false);
     assert.ok(report.errors.some((error) => /Generated B-roll is assigned to a proof/i.test(error)));
+  });
+
+  it("does not accept an untyped generated asset as the required AI concept", () => {
+    const report = validateExclusiveBrollMix(mixProps([
+      frameBroll({ source: "generated", mediaType: "image", query: "generic generated cutaway" }),
+      frameBroll({ source: "manual", query: "approved library gallery meeting clip" }),
+    ]));
+
+    assert.equal(report.ok, false);
+    assert.equal(report.generatedCount, 1);
+    assert.equal(report.generatedConceptCount, 0);
+    assert.ok(report.errors.some((error) => /concept_visual/i.test(error)));
+  });
+
+  it("does not count a multi-role proof and CTA clip as non-promotional gallery content", () => {
+    const report = validateExclusiveBrollMix(mixProps([
+      frameBroll({
+        source: "generated",
+        mediaType: "image",
+        sopSlotType: "concept_visual",
+        query: "safe generated concept",
+      }),
+      frameBroll({
+        source: "manual",
+        libraryClipId: "cluely_official_2m_hiring__ground_zero_logo_card",
+        query: "official logo proof card",
+        librarySlotTypes: ["proof_source", "cta_card"],
+      }),
+    ]));
+
+    assert.equal(report.ok, false);
+    assert.equal(report.galleryCount, 0);
+    assert.ok(report.errors.some((error) => /approved gallery/i.test(error)));
   });
 });

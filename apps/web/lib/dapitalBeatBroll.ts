@@ -1144,6 +1144,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
     title: dapitalCleanBrollText(spec.title),
     attributionUrl: undefined,
     attributionSource: "openai_script_context_fallback",
+    sopSlotType: params.slot,
   };
 }
 
@@ -1202,6 +1203,8 @@ async function resolveDapitalCtaBrollForSegment(params: {
     allowedUse: resolved.allowedUse,
     qaStatus: resolved.qaStatus,
     approvalBasis: resolved.approvalBasis,
+    sopSlotType: "cta_card",
+    librarySlotTypes: resolved.librarySlotTypes,
   };
 }
 
@@ -1438,6 +1441,8 @@ export async function applyDapitalGalleryBrollToFrameProps(
           allowedUse: resolved.allowedUse,
           qaStatus: resolved.qaStatus,
           approvalBasis: resolved.approvalBasis,
+          sopSlotType: slot,
+          librarySlotTypes: resolved.librarySlotTypes,
         });
         continue;
       }

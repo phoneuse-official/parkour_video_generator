@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   buildAudioMixGraph,
   buildVariantId,
+  isTrustedCachedCompositionAudit,
   readXlsxScripts,
   rewriteGeneratedAssetUrls,
   slugifyAngle,
@@ -190,6 +191,19 @@ describe("variant naming", () => {
     assert.equal(slugifyAngle("???", "script-7"), "script-7");
     assert.equal(buildVariantId(2, "Fear & Greed!!"), "xlsx-002-fear-greed");
     assert.equal(buildVariantId(41, ""), "xlsx-041-script-41");
+  });
+});
+
+describe("cached Exclusive composition trust", () => {
+  it("requires the new AI concept and approved gallery audit before skipping a cached render", () => {
+    assert.equal(isTrustedCachedCompositionAudit(null), false);
+    assert.equal(isTrustedCachedCompositionAudit({ mixDecision: { ok: true, galleryCount: 1 } }), false);
+    assert.equal(isTrustedCachedCompositionAudit({
+      mixDecision: { ok: true, generatedConceptCount: 1, galleryCount: 1 },
+    }), true);
+    assert.equal(isTrustedCachedCompositionAudit({
+      mixDecision: { ok: false, generatedConceptCount: 1, galleryCount: 1 },
+    }), false);
   });
 });
 

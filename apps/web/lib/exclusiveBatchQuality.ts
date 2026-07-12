@@ -142,15 +142,24 @@ function isGalleryAsset(asset: FrameBroll): boolean {
   const approvedRights = asset.rightsStatus === "stock_free_license" ||
     asset.rightsStatus === "official_brand_content" ||
     asset.rightsStatus === "user_supplied_approved";
+  const libraryRoles = asset.librarySlotTypes ?? [];
+  const isNonPromotionalContentRole = libraryRoles.some((role) =>
+    role === "hook_graphic" ||
+    role === "proof_source" ||
+    role === "concept_visual" ||
+    role === "reaction_meme"
+  ) && !libraryRoles.some((role) => role === "product_bridge" || role === "cta_card");
   return asset.source === "manual" &&
     Boolean(asset.libraryClipId && asset.sourceManifest) &&
     approvedRights && asset.allowedUse === "production" && asset.qaStatus === "pass" &&
+    isNonPromotionalContentRole &&
     !/\b(?:cta_card|first product reveal|brand close|logo tagline|outro)\b/i.test(text);
 }
 
 export type ExclusiveBrollMixReport = {
   ok: boolean;
   generatedCount: number;
+  generatedConceptCount: number;
   galleryCount: number;
   errors: string[];
 };
@@ -159,9 +168,12 @@ export type ExclusiveBrollMixReport = {
 export function validateExclusiveBrollMix(props: MainCompositionInputProps): ExclusiveBrollMixReport {
   const assets = [...props.segments.flatMap(segmentBrolls), ...(props.spanningBrolls ?? [])];
   const generatedCount = assets.filter((asset) => asset.source === "generated").length;
+  const generatedConceptCount = assets.filter((asset) =>
+    asset.source === "generated" && asset.sopSlotType === "concept_visual"
+  ).length;
   const galleryCount = assets.filter(isGalleryAsset).length;
   const errors: string[] = [];
-  if (generatedCount < 1) errors.push("No AI-generated B-roll was attached.");
+  if (generatedConceptCount < 1) errors.push("No AI-generated concept_visual B-roll was attached.");
   if (galleryCount < 1) errors.push("No approved gallery/library B-roll was attached.");
   if (props.qualityReport?.sopCompliance?.script.status === "fail") {
     errors.push("Script SOP compliance failed.");
@@ -170,5 +182,5 @@ export function validateExclusiveBrollMix(props: MainCompositionInputProps): Exc
     /\b(?:proof_source|product_bridge|cta_card|fake ui|dashboard|pricing|login|checkout)\b/i
       .test(`${asset.query ?? ""} ${asset.title ?? ""}`));
   if (unsafeGenerated) errors.push("Generated B-roll is assigned to a proof, product, or CTA slot.");
-  return { ok: errors.length === 0, generatedCount, galleryCount, errors };
+  return { ok: errors.length === 0, generatedCount, generatedConceptCount, galleryCount, errors };
 }

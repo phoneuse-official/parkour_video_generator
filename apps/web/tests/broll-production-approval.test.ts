@@ -13,7 +13,7 @@ before(async () => {
   root = await mkdtemp(path.join(tmpdir(), "parkourforge-broll-approval-"));
   await mkdir(path.join(root, "manifests"), { recursive: true });
   await mkdir(path.join(root, "clips"), { recursive: true });
-  for (const id of ["approved", "needs-review", "research", "incomplete"]) {
+  for (const id of ["approved", "needs-review", "research", "research-status", "incomplete"]) {
     await writeFile(path.join(root, "clips", `${id}.mp4`), Buffer.alloc(64, 1));
   }
   await writeFile(path.join(root, "manifests", "dapital-stock-intake-v01.yaml"), `clips:
@@ -60,6 +60,17 @@ before(async () => {
   allowed_use: production
   slot_types:
   - concept_visual
+- clip_id: research-status
+  local_path: clips/research-status.mp4
+  creator_handle: pexels:test
+  rights_status: stock_free_license
+  allowed_use: production
+  review_status: research_reference
+  slot_types:
+  - concept_visual
+  width: 1920
+  height: 1080
+  duration_sec: 4
 `, "utf8");
   process.env.DAPITAL_BROLL_LIBRARY_ROOT = root;
   process.env.GENERATED_DIR = path.join(root, "generated");

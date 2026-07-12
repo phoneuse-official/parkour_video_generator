@@ -264,6 +264,14 @@ export type RenderedBroll = {
   allowedUse?: string;
   qaStatus?: string;
   approvalBasis?: "clip_qa" | "production_metadata" | "manifest_policy";
+  /** Final resolved slot provenance. Exclusive production requires its AI
+   * contribution to be a concept visual, never merely a generated asset with
+   * an ambiguous title or query. */
+  sopSlotType?: PlannedBroll["sopSlotType"];
+  /** All roles granted by the source manifest, not only the role requested by
+   * this render. A clip that is also CTA/product material must never satisfy
+   * the required non-promotional gallery contribution. */
+  librarySlotTypes?: Array<NonNullable<PlannedBroll["sopSlotType"]>>;
   /** Category of a local reaction asset, used to avoid repeating the same meme across segments. */
   reactionCategory?: string;
 };

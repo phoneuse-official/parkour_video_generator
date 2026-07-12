@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  inventoryBrandBridgeTemplates,
   inventoryCtaTemplates,
+  normalizeInventoryBrandBridge,
   isSourceFreeInventoryTerritory,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
@@ -10,9 +12,11 @@ import {
   scriptGenerationAttemptSize,
   scriptSimilarity,
   sourceFreeInventoryBrandGuidance,
+  sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
   validateGeneratedScript,
+  validateSourceFreeInventoryClaims,
 } from "../lib/scriptGeneration";
 import { readJsonScripts } from "../scripts/cli-render-batch";
 
@@ -129,6 +133,116 @@ describe("script generation screening", () => {
       assert.ok(!validateInventoryScriptShape(withTemplate, DAPITAL_CTAS)
         .some((issue) => /approved action-plus-token CTA/i.test(issue)), template);
     }
+    for (const fixture of [
+      { companyId: "dapital", brand: "Dapital", allowedCtas: DAPITAL_CTAS },
+      { companyId: "cluely", brand: "Cluely", allowedCtas: CLUELY_CTAS },
+    ]) {
+      const brandPattern = new RegExp(`\\b${fixture.brand}\\b`, "i");
+      const base = fixture.brand === "Cluely"
+        ? INVENTORY_SHAPE_SCRIPT
+        : INVENTORY_SHAPE_SCRIPT.replace(/Cluely/g, fixture.brand).replace(/Comment CALL/g, "Comment ALPHA");
+      for (const bridge of inventoryBrandBridgeTemplates(fixture.companyId)) {
+        for (const cta of inventoryCtaTemplates(fixture.companyId, fixture.allowedCtas[0] ?? "")) {
+          const lines = base.split("\n");
+          const bridgeIndex = lines.findIndex((line) => brandPattern.test(line));
+          lines[bridgeIndex] = `${lines[bridgeIndex]?.startsWith("Stewie:") ? "Stewie" : "Peter"}: ${bridge}`;
+          lines[lines.length - 1] = cta;
+          assert.deepEqual(
+            validateSourceFreeInventoryClaims(
+              fixture.companyId,
+              lines.join("\n"),
+              brandPattern,
+              fixture.allowedCtas,
+            ),
+            [],
+            `${fixture.companyId}: ${bridge} | ${cta}`,
+          );
+        }
+      }
+    }
+
+    const normalizedBridge = normalizeInventoryBrandBridge("cluely", INVENTORY_SHAPE_SCRIPT, /\bCluely\b/i);
+    assert.equal(normalizedBridge.match(/\bCluely\b/gi)?.length, 1);
+    assert.deepEqual(validateSourceFreeInventoryClaims("cluely", normalizedBridge, /\bCluely\b/i, CLUELY_CTAS), []);
+    const unsafeDapital = [
+      "Peter: I can name three loud accounts that printed green last week.",
+      "Stewie: The feed shows every verified timestamp and actual trade history.",
+      "Peter: Dapital is the only place where language becomes a bridge to alpha.",
+      "Stewie: It feels like a Marvel movie promoted by TikTok.",
+      "Peter: Dapital shows what got filled.",
+      "Stewie: Comment ALPHA and send me the checklist.",
+    ].join("\n");
+    const dapitalIssues = validateSourceFreeInventoryClaims("dapital", unsafeDapital, /\bDapital\b/i, DAPITAL_CTAS);
+    assert.ok(dapitalIssues.some((issue) => /exactly once/i.test(issue)));
+    assert.ok(dapitalIssues.some((issue) => /numerical claim/i.test(issue)));
+    assert.ok(dapitalIssues.some((issue) => /third-party brand/i.test(issue)));
+    assert.ok(dapitalIssues.some((issue) => /unsupported capability/i.test(issue)));
+    const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
+      "Cluely keeps live context visible so each response stays focused.",
+      "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims("cluely", unsafeCluely, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
+
+    const unsafeFinalCluely = normalizedBridge.replace(
+      /Stewie: Comment CALL.*$/,
+      "Stewie: Comment CALL and send me the invisible overlay that listens and gives exact answers.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims("cluely", unsafeFinalCluely, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
+    const unsafeFinalDapital = normalizeInventoryBrandBridge(
+      "dapital",
+      normalizedBridge
+        .replace(/Cluely/g, "Dapital")
+        .replace(/Comment CALL.*$/, "Comment ALPHA and send me verified trade history with private-market access."),
+      /\bDapital\b/i,
+    );
+    assert.ok(validateSourceFreeInventoryClaims("dapital", unsafeFinalDapital, /\bDapital\b/i, DAPITAL_CTAS)
+      .some((issue) => /unsupported capability/i.test(issue)));
+
+    const pronounCapability = normalizedBridge.replace(
+      "Good, because improvising from panic creates problems and solves nothing.",
+      "It hears the meeting and tells me what to say next while I answer.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims("cluely", pronounCapability, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /pronoun-based product capability/i.test(issue)));
+    for (const unsafeLine of [
+      "This app reads the meeting and writes my response.",
+      "It'll show me what to say.",
+      "It helps me answer every question.",
+      "It's showing me what to say.",
+      "Its app reads the meeting and writes my response.",
+      "Our app reads the meeting and writes my response.",
+      "It is able to show me what to say.",
+    ]) {
+      const unsafeVariant = normalizedBridge.replace(
+        "Good, because improvising from panic creates problems and solves nothing.",
+        unsafeLine,
+      );
+      assert.ok(validateSourceFreeInventoryClaims("cluely", unsafeVariant, /\bCluely\b/i, CLUELY_CTAS)
+        .some((issue) => /pronoun-based product capability/i.test(issue)), unsafeLine);
+    }
+    const safeReaction = normalizedBridge.replace(
+      "Good, because improvising from panic creates problems and solves nothing.",
+      "That tells me my own process needs work before the next difficult call.",
+    );
+    assert.ok(!validateSourceFreeInventoryClaims("cluely", safeReaction, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /pronoun-based product capability/i.test(issue)));
+
+    const naturalOrdinals = normalizedBridge.replace(
+      "Your best answer disappears when a difficult live question creates pressure.",
+      "One question can make the second window of a difficult call feel much longer.",
+    );
+    assert.ok(!validateSourceFreeInventoryClaims("cluely", naturalOrdinals, /\bCluely\b/i, CLUELY_CTAS)
+      .some((issue) => /numerical claim/i.test(issue)));
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha across languages"),
+      "language_arbitrage: cross-language research context across languages",
+    );
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "viral_trader_noise: actual performance"),
+      "viral_trader_noise: surrounding research context",
+    );
   });
 
   it("accepts a well-formed brand-safe script", () => {
