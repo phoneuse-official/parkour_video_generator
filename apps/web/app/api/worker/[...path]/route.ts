@@ -17,6 +17,20 @@ type WorkerRouteContext = {
   params: Promise<{ path?: string[] }>;
 };
 
+const HOP_BY_HOP_REQUEST_HEADERS = [
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+] as const;
+
+const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
 function normalizedBaseUrl(value: string | undefined): string | null {
   const trimmed = value?.trim();
   if (!trimmed) {
@@ -46,9 +60,15 @@ function workerTargetBase(): { baseUrl: string; apiPrefix: string } {
 }
 
 function copyRequestHeaders(headers: Headers): Headers {
+  const connectionHeaders = (headers.get("connection") ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => HTTP_TOKEN_PATTERN.test(name));
   const next = new Headers(headers);
+  for (const name of [...HOP_BY_HOP_REQUEST_HEADERS, ...connectionHeaders]) {
+    next.delete(name);
+  }
   next.delete("host");
-  next.delete("connection");
   next.delete("content-length");
   next.delete("accept-encoding");
   next.delete("x-forwarded-for");
