@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   companyScriptsSchema,
+  inventoryDialogueReviewPrompt,
+  inventoryDialogueReviewSchema,
   inventoryBrandBridgeTemplates,
   inventoryCtaTemplates,
   inventoryScriptFromLines,
@@ -18,6 +20,7 @@ import {
   scriptGenerationMaxAttempts,
   scriptGenerationTemperature,
   scriptSimilarity,
+  shouldRetryInventoryDialogueReview,
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
   sourceFreeInventoryDialogueBlueprint,
@@ -25,10 +28,13 @@ import {
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryNaturalnessGuidance,
   sourceFreeInventoryRetryGuidance,
+  sourceFreeInventoryModel,
+  sourceFreeInventoryReviewModel,
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
   validateInventoryScriptResponse,
+  validateInventoryDialogueReviewResponse,
   validateGeneratedScript,
   validateProductionInventoryScript,
   validateSourceFreeInventoryClaims,
@@ -98,6 +104,13 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);
     assert.equal(scriptGenerationTemperature(22, 51), 0.65);
     assert.equal(scriptGenerationTemperature(23, 51), 0.8);
+    assert.equal(sourceFreeInventoryModel("dapital"), "gpt-5.4-mini");
+    assert.equal(sourceFreeInventoryModel("cluely", " gpt-5.4-mini-custom "), "gpt-5.4-mini-custom");
+    assert.equal(sourceFreeInventoryModel("future-brand"), undefined);
+    assert.equal(sourceFreeInventoryModel("future-brand", "gpt-5.4-mini"), undefined);
+    assert.equal(sourceFreeInventoryReviewModel("dapital"), "gpt-5.4");
+    assert.equal(sourceFreeInventoryReviewModel("future-brand"), undefined);
+    assert.equal(sourceFreeInventoryReviewModel("future-brand", "gpt-5.4"), undefined);
     const oneSchema = companyScriptsSchema(1) as {
       properties: { scripts: { minItems: number; maxItems: number } };
     };
@@ -353,6 +366,52 @@ describe("script generation screening", () => {
     );
   });
 
+  it("requires a strict ordered semantic dialogue review", () => {
+    const schema = inventoryDialogueReviewSchema(2) as {
+      properties: { reviews: { minItems: number; maxItems: number } };
+    };
+    assert.equal(schema.properties.reviews.minItems, 2);
+    assert.equal(schema.properties.reviews.maxItems, 2);
+    assert.deepEqual(validateInventoryDialogueReviewResponse({
+      reviews: [
+        { index: 0, pass: true, issues: [] },
+        { index: 1, pass: false, issues: ["Line 8 uses a nonsensical metaphor."] },
+      ],
+    }, 2), [
+      { index: 0, pass: true, issues: [] },
+      { index: 1, pass: false, issues: ["Line 8 uses a nonsensical metaphor."] },
+    ]);
+    assert.throws(() => validateInventoryDialogueReviewResponse({
+      reviews: [{ index: 1, pass: true, issues: [] }],
+    }, 1), /must use index 0/);
+    assert.throws(() => validateInventoryDialogueReviewResponse({
+      reviews: [{ index: 0, pass: true, issues: ["contradiction"] }],
+    }, 1), /pass and issues disagree/);
+    assert.throws(() => validateInventoryDialogueReviewResponse({
+      reviews: [{ index: 0, pass: false, issues: [] }],
+    }, 1), /pass and issues disagree/);
+    const prompt = inventoryDialogueReviewPrompt("dapital", [INVENTORY_SHAPE_SCRIPT]);
+    assert.match(prompt, /final senior short-form dialogue editor/i);
+    assert.match(prompt, /comic images make literal sense/i);
+    assert.match(prompt, /\[SCRIPT 0\]/);
+    assert.match(prompt, /\[END SCRIPT 0\]/);
+  });
+
+  it("retries only transient semantic review failures", () => {
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API timed out after 90s using gpt-5.4 for exclusive_script_reviews.")), true);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API failed (500): upstream")), true);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API returned no structured text output.")), true);
+    assert.equal(shouldRetryInventoryDialogueReview(new SyntaxError("Unexpected token at position 0")), true);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("exclusive_script_reviews output must contain only a reviews array")), true);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API failed (400): invalid request")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API failed (404): model not found")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API failed (405): method not allowed")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("OpenAI Responses API failed (429): quota exceeded")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("missing OPENAI API key")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("model gpt-5.4 unavailable")), false);
+    assert.equal(shouldRetryInventoryDialogueReview(new Error("unknown provider failure")), false);
+  });
+
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
     const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
@@ -375,6 +434,7 @@ describe("script generation screening", () => {
     assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
     assert.match(dapitalBlueprint, /Line 6 Stewie admits/i);
     assert.match(dapitalBlueprint, /at least two turns in lines 2-6/i);
+    assert.match(dapitalBlueprint, /Metaphors and comic images belong only on lines 2, 4, and 6/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance([
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -383,6 +443,10 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /first spoken word after each speaker label/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
+    assert.match(
+      sourceFreeInventoryRetryGuidance(["semantic dialogue review failed: unclear referent"]),
+      /literal, idiomatic spoken English/i,
+    );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
@@ -494,6 +558,7 @@ describe("script generation screening", () => {
       assert.ok(words >= 10 && words <= 14, `${words}: ${template}`);
       assert.match(template, /I'll send you/i);
       assert.doesNotMatch(template, /send me/i);
+      assert.doesNotMatch(template, /for market noise/i);
     }
     for (const fixture of [
       { companyId: "dapital", brand: "Dapital", allowedCtas: DAPITAL_CTAS },
