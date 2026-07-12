@@ -102,9 +102,25 @@ export function sourceFreeHookStyle(style: string): string {
     : style;
 }
 
+const DAPITAL_SOURCE_FREE_HOOK_STYLES = [
+  "a noisy timeline scene where repeated opinions crowd out the original source, ending with source comparison and personal responsibility",
+  "a translation scene where a claim loses context between languages, focused only on context loss and checking sources",
+  "a funny research-overload scene where too many confident posts make source comparison difficult",
+  "a contrarian research-habit claim: repetition feels persuasive but never replaces checking the source",
+  "a status contrast between comparing source context and trusting the loudest post, ending with personal responsibility",
+  "a visual stress meme about noisy market conversations that ends with a safer research decision",
+] as const;
+
+export function sourceFreeInventoryHookStyles(
+  companyId: string,
+  configured: readonly string[],
+): readonly string[] {
+  return companyId === "dapital" ? DAPITAL_SOURCE_FREE_HOOK_STYLES : configured;
+}
+
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regional traders, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, and any claim that a feed predicts a pump, dump, move, or signal. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regions or market authorities, any person/post/region being earlier or days ago, yesterday, last night/week/month, earlier today, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, and any claim that a feed predicts a pump, dump, move, or signal. Never claim in either active or passive voice that an algorithm, feed, timeline, platform, or account delivered, sent, pushed, steered, herded, or trapped a viewer or trader into a market outcome. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
   }
   if (companyId === "cluely") {
     return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the speaker', or 'the conversation workflow' and may discuss only staying composed, organizing context, answering personally, or owning the final response.";
@@ -114,6 +130,22 @@ export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: s
 
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
   if (companyId !== "dapital") return territory;
+  const territoryId = /^\s*([a-z0-9_]+)\s*:/i.exec(territory)?.[1]?.toLowerCase();
+  const safeTerritory = territoryId ? ({
+    language_arbitrage: {
+      id: "cross_language_context",
+      brief: "a cross-language claim loses context during translation; compare the original source conversation and keep every beat about context loss and responsible research",
+    },
+    buy_hold_sell_meme_timing: {
+      id: "research_habit_meme",
+      brief: "a fictional meme contrasts noisy repetition with checking the original source; keep every beat about research habits and personal responsibility",
+    },
+    trading_stress_meme: {
+      id: "research_overload_meme",
+      brief: "a fictional stress meme about information overload and repeated opinions; end with source comparison and personal responsibility",
+    },
+  } as Record<string, { id: string; brief: string }>)[territoryId] : undefined;
+  if (safeTerritory) return `${safeTerritory.id}: ${safeTerritory.brief}`;
   return territory
     .replace(/\bglobal alpha\b/gi, "cross-language research context")
     .replace(/\bactual performance\b/gi, "surrounding research context")
@@ -289,9 +321,9 @@ const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
 );
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
-const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve)\b/i;
-const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED)\b/;
-const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead)\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
+const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
+const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
+const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:yesterday|last\s+(?:night|week|month)|earlier\s+today)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
 const DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM = /\bpaid\b(?!\s+(?:(?:close|careful|more)\s+)?attention\b)|\b(?:sponsor(?:s|ed|ing|ship|ships)?|affiliates?|commission(?:s|ed|ing)?|kickbacks?|shills?|incentiv(?:e|es|ed|ing|ize|izes|ized|izing)|promot(?:e|es|ed|ing|ion|ions|ional)|compensat(?:e|es|ed|ing|ion)|monetiz(?:e|es|ed|ing|ation))\b|\b(?:earns?|profits?|gets?|takes?|makes?|receives?)\s+(?:money\s+)?(?:when(?:ever)?|every\s+time|a\s+cut|the\s+cut)\b|\b(?:earns?|makes?|gets?|receives?|takes?)\s+(?:money|income|revenue)\b|\bprofits?\s+from\b|\bfinancially\s+rewarded\b|\breward(?:ed|s|ing)\s+(?:for|when|whenever)\b/i;
 const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next|(?:where|when|how)\s+(?:the\s+)?market\s+(?:goes?|moves?|turns?))\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b|\b(?:algo(?:rithm)?|feeds?|timeline|platform)\b.{0,50}\b(?:shows?|surfaces?|flags?|spots?|calls?)\b.{0,30}\b(?:pump|dump|(?:green|red)\s+candle|next\s+move|signal|setup)\b|\b(?:feeds?|timeline|platform|algorithm)\b.{0,50}\b(?:tells?|shows?|gives?|hands?|delivers?)\b.{0,30}\b(?:(?:what|which|when|where|how)\s+(?:asset\s+)?to\s+(?:buy|sell|enter|exit|trade)|(?:next|winning|profitable)\s+(?:move|trade|signal|setup))\b|\b(?:pump|dump|candles?)\b.{0,30}\b(?:before|ahead|early)\b|\bnever\s+miss(?:es|ed|ing)?\b.{0,25}\b(?:next\s+)?(?:market\s+)?(?:move|trade|signal|setup|breakout)\b|\b(?:market|asset|coin|token|price|candles?|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\b(?:is|are)\s+(?:about\s+to|going\s+to)\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:market|asset|coin|token|price|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\bwill\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:breakout|rally|pump|dump|drop|crash)\s+(?:is|looks)\s+coming\b|\bnext\s+(?:market\s+)?move\s+(?:is|goes?|looks?)\s+(?:up|down|higher|lower)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}\b(?:candles?|pump|dump|move|rally|trade|breakout|dip)\b|\b(?:catch|chase|ride|grab)\s+(?:it|them)\b|\b(?:never|always)\s+trade\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|position|token|coin|stock|setup|signal)\b|\b(?:signal|trade|setup)\s+(?:checklist|playbook|alerts?)\b|\b(?:buy|sell|trade)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|trade|position|token|coin|stock|candle|pump|dump|move|dip|rally|breakout)\b|\b(?:buy|sell)\s+(?:now|today|early|before|low(?!-)|high(?!-))\b|\b(?:take|open|close)\s+(?:the|a|this|that|your|my)\s+(?:trade(?!-?off)|position)\b|\b(?:get|jump)\s+(?:in|out)\s+(?:now\s+)?before\s+(?:the\s+)?(?:pump|dump|rally|move|breakout|market|crowd)\b|\b(?:enter|exit|hold)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:trade|position|token|coin|stock)\b|\b(?:go|get)\s+(?:long|short)\b|\b(?:long|short)\s+(?:the|a|this|that|your|my)\s+(?:trade|position|token|coin|stock)\b|\b(?:green|red)\s+candles?\b.{0,30}\b(?:early|before|ahead)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:be|start|keep)\s+(?:buying|selling|entering|exiting|trading|holding)\b/i;
@@ -828,7 +860,8 @@ export async function generateCompanyScripts(params: {
   const maxAttempts = Math.ceil(params.count / batchSize) * 6;
 
   const gen = playbook?.scriptGen;
-  const hookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
+  const configuredHookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
+  const hookStyles = sourceFreeInventoryHookStyles(params.companyId, configuredHookStyles);
   const safePersonas = sourceFreeInventoryPersonas(params.companyId);
   const peterPersona = safePersonas.peter;
   const stewiePersona = safePersonas.stewie;

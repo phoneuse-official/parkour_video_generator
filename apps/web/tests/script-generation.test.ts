@@ -18,6 +18,7 @@ import {
   scriptGenerationTemperature,
   scriptSimilarity,
   sourceFreeInventoryBrandGuidance,
+  sourceFreeInventoryHookStyles,
   sourceFreeInventoryTerritory,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
@@ -129,6 +130,34 @@ describe("script generation screening", () => {
       sourceFreeInventoryTerritory("dapital", "trading stress before better signal discovery"),
       "trading stress before calmer source-comparison research workflow",
     );
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha across languages"),
+      "cross_language_context: a cross-language claim loses context during translation; compare the original source conversation and keep every beat about context loss and responsible research",
+    );
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "buy_hold_sell_meme_timing: retail timing meme"),
+      "research_habit_meme: a fictional meme contrasts noisy repetition with checking the original source; keep every beat about research habits and personal responsibility",
+    );
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "trading_stress_meme: better signal discovery"),
+      "research_overload_meme: a fictional stress meme about information overload and repeated opinions; end with source comparison and personal responsibility",
+    );
+    for (const safeTerritory of [
+      sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha"),
+      sourceFreeInventoryTerritory("dapital", "buy_hold_sell_meme_timing: retail timing"),
+      sourceFreeInventoryTerritory("dapital", "trading_stress_meme: signal discovery"),
+    ]) {
+      assert.doesNotMatch(safeTerritory.split(":")[0] ?? "", /arbitrage|buy|sell|timing|trading|signal/i);
+    }
+    const safeDapitalHookStyles = sourceFreeInventoryHookStyles("dapital", [
+      "the algo wants engagement",
+      "you were delivered there on schedule",
+    ]);
+    assert.equal(safeDapitalHookStyles.length, 6);
+    assert.ok(safeDapitalHookStyles.every((style) =>
+      !/paid|algo|before English|delivered there|opposite outcomes|informed side/i.test(style)
+    ));
+    assert.deepEqual(sourceFreeInventoryHookStyles("cluely", ["a safe call scene"]), ["a safe call scene"]);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "seoul_caught_move regional traders"), false);
@@ -723,6 +752,52 @@ describe("script generation screening", () => {
     );
     assert.ok(validateProductionInventoryScript("dapital", normalizedStructuralLabelCanary)
       .some((issue) => /structural labels/i.test(issue)));
+    const regionalTimingCanary = [
+      "Peter: You did not buy the top by accident because you were delivered there on schedule.",
+      "Stewie: I followed a loud thread because the timing looked perfectly fresh.",
+      "Peter: The person who posted that market call made it several days ago.",
+      "Stewie: The trade still looked fresh in English, so my confidence followed.",
+      "Peter: By the time you read it, Tokyo had already closed the books.",
+      "Stewie: So everyone runs on delay while my timeline catches up.",
+      "Peter: Dapital puts global market conversations into an organized feed for a clearer research workflow.",
+      "Stewie: Fine, my timeline gets context before my confidence starts writing checks.",
+      "Peter: Loud posts become less persuasive when you compare context before acting.",
+      "Stewie: Great, I own the final call and the consequences that follow.",
+      "Peter: Compare the surrounding context, check the source, then own the decision.",
+      "Stewie: Comment ALPHA and send me the workflow before another loud post distorts research.",
+    ].join("\n");
+    const regionalTimingIssues = validateProductionInventoryScript("dapital", regionalTimingCanary);
+    assert.ok(regionalTimingIssues.some((issue) => /named market asset/i.test(issue)));
+    assert.ok(regionalTimingIssues.some((issue) => /qualitative market claim/i.test(issue)));
+    const normalizedRegionalTimingCanary = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", regionalTimingCanary, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(validateProductionInventoryScript("dapital", normalizedRegionalTimingCanary).length > 0);
+    for (const globalTimingClaim of [
+      "Peter: London had already closed before the timeline found the discussion.",
+      "Peter: New York posted earlier while the loud timeline stayed quiet.",
+      "Peter: Singapore shared the market call before your feed noticed.",
+      "Peter: The United States market conversation moved before this timeline reacted.",
+      "Peter: He wrote this several days ago and the post still looks fresh.",
+      "Peter: That account shared the same claim earlier than your feed.",
+      "Peter: That market call was posted yesterday.",
+      "Peter: The same thread appeared last week.",
+      "Peter: The account repeated the claim earlier today.",
+      "Peter: The algorithm pushed you into buying the top on schedule.",
+      "Peter: The timeline steered traders into the exit.",
+      "Peter: The feed herded the crowd into holding the bag.",
+    ]) {
+      const issues = validateSourceFreeInventoryClaims(
+        "dapital",
+        globalTimingClaim,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      );
+      assert.ok(issues.some((issue) => /named market asset|qualitative market claim/i.test(issue)), globalTimingClaim);
+    }
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
       "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
@@ -781,10 +856,6 @@ describe("script generation screening", () => {
     );
     assert.ok(!validateSourceFreeInventoryClaims("cluely", naturalOrdinals, /\bCluely\b/i, CLUELY_CTAS)
       .some((issue) => /numerical claim/i.test(issue)));
-    assert.equal(
-      sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha across languages"),
-      "language_arbitrage: cross-language research context across languages",
-    );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "viral_trader_noise: actual performance"),
       "viral_trader_noise: surrounding research context",
