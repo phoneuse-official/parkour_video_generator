@@ -427,8 +427,11 @@ describe("script generation screening", () => {
     assert.match(prompt, /final senior short-form dialogue editor/i);
     assert.match(prompt, /comic images make literal sense/i);
     assert.match(prompt, /single line containing the brand is fixed safety copy/i);
+    assert.match(prompt, /final CTA is approved fixed resource-offer copy/i);
     assert.match(prompt, /three or more turns merely restate process steps/i);
     assert.match(prompt, /fewer than two of the transitions from line 8 to 9/i);
+    assert.match(prompt, /implausible verb-object pairings and nonparallel conjunctions or comparisons/i);
+    assert.match(prompt, /an omitted verb must not accidentally change the literal meaning/i);
     assert.match(prompt, /generic responsibility slogan that does not answer line 10/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
@@ -1251,6 +1254,9 @@ describe("script generation screening", () => {
       "Stewie: Right, I compared the original wording with my saved notes.",
       "Stewie: Now I can see where my own summary changed the wording.",
       "Stewie: Fair, my notes skipped the sentence before that claim.",
+      "Stewie: Okay, my notes copied the headline but skipped its qualifier.",
+      "Stewie: Honestly, I can see where my summary changed the wording.",
+      "Stewie: Yeah, your margin note kept the louder sentence instead.",
     ]) {
       const naturalPostBrandSubject = safeDapital.replace(
         "Stewie: I check the original post and compare its wording with my notes.",
@@ -1262,6 +1268,22 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       ).some((issue) => /lines 8-11 must put/i.test(issue)), naturalStart);
+    }
+    for (const unsafeNaturalStart of [
+      "Stewie: Honestly, I use it to organize every answer for me.",
+      "Stewie: Okay, my app reads the post and writes my notes.",
+      "Stewie: Wait, I let the platform choose the claim for me.",
+    ]) {
+      const unsafePostBrandSubject = safeDapital.replace(
+        "Stewie: I check the original post and compare its wording with my notes.",
+        unsafeNaturalStart,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafePostBrandSubject,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /pronoun-based product capability/i.test(issue)), unsafeNaturalStart);
     }
     const invalidDapitalPostBrandIssues = validateSourceFreeInventoryClaims(
       "dapital",

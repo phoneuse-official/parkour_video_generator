@@ -113,12 +113,14 @@ function hasTensionSignal(text: string): boolean {
   const explicitCause = /\b(?:problem|issue|confusion)\s+(?:(?:is(?!\s+(?:fixed|resolved|solved|closed|gone|over)\b))|makes?|made|causes?|caused|creates?|created|leads?|led|pushes?|pushed|turns?|turned|leaves?|left|means?|meant|starts?|started|begins?|began)\b/i;
   const explicitProblemStatement = /\b(?:that|this|it)\s+(?:is|becomes?)\s+(?:(?:the|my|your|our)\s+)?(?:problem|issue|trap)\b/i;
   const worseningHumanState = /\b(?:confusion|pressure|uncertainty)\s+(?:takes?\s+over|builds?|grows?|worsens?|sets?\s+in)\b/i;
-  return explicitCause.test(text) || explicitProblemStatement.test(text) || worseningHumanState.test(text) ||
+  const intrinsicDownside = /\b(?:cannot|can't|could\s+not|couldn't|unable|unsure|uncertain|confused|contradicts?|disagrees?|nothing\s+to\s+compare|no\s+(?:link|source|context|wording|notes?))\b/i;
+  const damagedResearchContext = /\b(?:(?:mangles?|mangled|flattens?|flattened|blurs?|blurred|drops?|dropped|skips?|skipped|loses?|lost|lacks?|missing)\s+(?:(?:the|a|an|that|this|your|my|its|our|their)\s+)?(?:original\s+post|post\s+link|meaning|tone|wording|context|link|source|qualifier|sentence|claims?|notes?)|(?:original\s+post|post\s+link|meaning|tone|wording|context|link|source|qualifier|sentence|claims?|notes?)\s+(?:(?:is|are|was|were|gets?|got|stays?|stayed|became|becomes?)\s+)?(?:missing|lost|mangled|flattened|blurs?|blurred))\b/i;
+  return explicitCause.test(text) || explicitProblemStatement.test(text) || worseningHumanState.test(text) || intrinsicDownside.test(text) || damagedResearchContext.test(text) ||
     /\b(but|rushed (?:choice|decision)|tension|danger|trap|still|not enough|without proof|without data|without context|late|noisy|noise|live|pressure|freeze|blank|panic|watched|timer|silent|off-script|range|lowball|underpaid|negotiat)\b/i.test(text);
 }
 
 function hasDapitalTensionSignal(text: string): boolean {
-  return /\b(alpha|arbitrage|late|last to know|miss(?:ed|ing)?|locked out|signal|same signal|copy[- ]?trade|copy trading|fake guru|gurus?|creator(?:s)?|pimped|private markets?|venture|vc|backing|zero experience|feed|chain|trade|trading|wallet|market|stock|stocks|shares|trillionaire|sell[- ]?off|status|brag|be late|for real|screenshots?|cherry[- ]?picked|selective posting|delete the l'?s|survivorship bias|bleeding money|tilting|fat[- ]?fingering|blow up|blows up|ngmi)\b/i.test(text);
+  return /\b(alpha|arbitrage|late|last to know|miss(?:ed|ing)?\s+(?:(?:the|a|an|that|this|your|my)\s+)?(?:source|link|context|wording|qualifier|sentence|claim|signal|trade|market move)|locked out|signal|same signal|copy[- ]?trade|copy trading|fake guru|gurus?|creator(?:s)?|pimped|private markets?|venture|vc|backing|zero experience|feed|chain|trade|trading|wallet|market|stock|stocks|shares|trillionaire|sell[- ]?off|status|brag|be late|for real|screenshots?|cherry[- ]?picked|selective posting|delete the l'?s|survivorship bias|bleeding money|tilting|fat[- ]?fingering|blow up|blows up|ngmi)\b/i.test(text);
 }
 
 function hasBrandTensionSignal(text: string, company: CompanyConfig): boolean {

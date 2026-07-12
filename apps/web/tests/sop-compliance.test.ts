@@ -122,8 +122,23 @@ describe("SOP compliance", () => {
       "That is your problem because the shortcut changes your understanding.",
       "This becomes my issue when I skip the original wording.",
       "Then confusion takes over and I trust my rushed summary.",
+      "The original tone is missing after I copied that translated caption.",
+      "Your notes lack the post link, so the claims blur together.",
+      "That shortcut dropped the qualifier and left nothing to compare.",
     ]) {
       assert.equal(
+        inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),
+        "tension",
+        text,
+      );
+    }
+    for (const text of [
+      "I dropped my phone beside the desk before opening the post.",
+      "I skipped lunch while reading the saved post again.",
+      "I found my lost notebook under the coffee mug.",
+      "The saved post is missing a thumbnail beside the caption.",
+    ]) {
+      assert.notEqual(
         inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),
         "tension",
         text,
