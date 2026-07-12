@@ -41,6 +41,8 @@ const DEDUP_MAX_SIMILARITY = 0.35;
 const INVENTORY_SCRIPT_LINE_COUNT = 12;
 const INVENTORY_SCRIPT_MIN_WORDS = 120;
 const INVENTORY_SCRIPT_MAX_WORDS = 185;
+const INVENTORY_LINE_MIN_WORDS = 10;
+const INVENTORY_LINE_MAX_WORDS = 14;
 
 export function scriptGenerationAttemptSize(
   requested: number,
@@ -152,6 +154,12 @@ export function validateInventoryScriptShape(
   return issues;
 }
 
+function inventoryLineWordCount(line: string): number {
+  return line
+    .replace(/^(?:Peter|Stewie):\s*/i, "")
+    .match(/[A-Za-z0-9']+/g)?.length ?? 0;
+}
+
 function approvedCtaPhrasePattern(tokens: string[]): RegExp {
   const escapedTokens = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const tokenAlternation = escapedTokens.join("|");
@@ -164,17 +172,17 @@ function approvedCtaPhrasePattern(tokens: string[]): RegExp {
 export function inventoryCtaTemplates(companyId: string, token: string): string[] {
   if (companyId === "dapital") {
     return [
-      `Stewie: Comment ${token} and send me the global market research checklist before noisy posts make another decision for me.`,
-      `Stewie: Comment ${token} and send me the source-checking watchlist before I chase another noisy market story.`,
-      `Stewie: Comment ${token} and send me the research workflow before my timeline talks me into another late move.`,
-      `Stewie: Comment ${token} and send me the global signal checklist before I confuse loud posts with useful context.`,
+      `Stewie: Comment ${token} and send me the research checklist before noisy posts steer me again.`,
+      `Stewie: Comment ${token} and send me the source checklist before I chase market noise.`,
+      `Stewie: Comment ${token} and send me the workflow before my timeline causes another late move.`,
+      `Stewie: Comment ${token} and send me the signal checklist before loud posts distort my research.`,
     ];
   }
   if (companyId === "cluely") {
     return [
-      `Stewie: Comment ${token} and send me the live conversation checklist before my next high-pressure call.`,
+      `Stewie: Comment ${token} and send me the conversation checklist before my next high-pressure call.`,
       `Stewie: Comment ${token} and send me the response framework before my next difficult meeting.`,
-      `Stewie: Comment ${token} and send me the calm-answer checklist before the room goes silent again.`,
+      `Stewie: Comment ${token} and send me the calm checklist before the room goes silent again.`,
       `Stewie: Comment ${token} and send me the live context workflow before my next interview question.`,
     ];
   }
@@ -209,13 +217,13 @@ export function inventoryBrandBridgeTemplates(companyId: string): string[] {
   if (companyId === "dapital") {
     return [
       "Dapital organizes global trading conversations and research context in a social feed.",
-      "Dapital brings scattered market conversations together so the surrounding research context is easier to compare.",
+      "Dapital brings scattered market conversations together so research context becomes easier to compare.",
       "Dapital puts global market conversations into an organized feed for a clearer research workflow.",
     ];
   }
   if (companyId === "cluely") {
     return [
-      "Cluely keeps relevant live context nearby so you can organize your own response under pressure.",
+      "Cluely keeps live context nearby so you can organize your own response under pressure.",
       "Cluely supports a calmer live-conversation workflow by keeping the relevant context in view.",
       "Cluely helps organize live context so you can stay focused while answering for yourself.",
     ];
@@ -456,10 +464,10 @@ const SCRIPTS_SCHEMA = {
             type: "array",
             minItems: INVENTORY_SCRIPT_LINE_COUNT,
             maxItems: INVENTORY_SCRIPT_LINE_COUNT,
-            description: "Exactly twelve dialogue turns, one utterance per item",
+            description: `Exactly twelve dialogue turns; every item has ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
             items: {
               type: "string",
-              pattern: "^(Peter|Stewie): [^\\n]+$",
+              pattern: `^(Peter|Stewie): [^A-Za-z0-9'\\n]*[A-Za-z0-9']+(?:[^A-Za-z0-9'\\n]+[A-Za-z0-9']+){${INVENTORY_LINE_MIN_WORDS - 1},${INVENTORY_LINE_MAX_WORDS - 1}}[^A-Za-z0-9'\\n]*$`,
             },
           },
         },
@@ -520,6 +528,16 @@ export function validateInventoryScriptResponse(
     if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\n]+$/.test(line))) {
       throw new Error(
         `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
+      );
+    }
+    const badWordBudget = row.lines.findIndex((line) => {
+      const words = inventoryLineWordCount(line as string);
+      return words < INVENTORY_LINE_MIN_WORDS || words > INVENTORY_LINE_MAX_WORDS;
+    });
+    if (badWordBudget >= 0) {
+      throw new Error(
+        `company_scripts scripts[${index}].lines[${badWordBudget}] must contain ` +
+        `${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
       );
     }
     return { angle: row.angle, lines: row.lines as string[] };
@@ -641,7 +659,7 @@ export async function generateCompanyScripts(params: {
           ].join("\n")
         : "",
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines and ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words per script. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
+      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: every line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, so the complete script naturally stays within ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line before returning it; never compensate with one long line. Return those turns in the JSON "lines" array with exactly one utterance per item and no embedded newline. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Dialogue must sound like two funny characters riffing, NOT an ad read — real banter, punchlines, interruptions.`,
       `Required line architecture: line 1 is a HARD-HITTING cold hook with no brand; lines 2-4 explain concrete context; lines 5-6 state an unmistakable failure, trap, pressure, or tension without the brand; ${company.name} appears exactly once in the entire script, only on lines ${placementLines.minLine}-${placementLines.maxLine} and after that tension; after the brand bridge, discuss only the user's safer process and responsibility, never another product capability or pronoun-based feature claim; line ${INVENTORY_SCRIPT_LINE_COUNT} is the CTA. Do not reuse the same beats or any "What's that?" reveal.`,
       placement
         ? `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress. For this exact ${INVENTORY_SCRIPT_LINE_COUNT}-line format, only lines ${placementLines.minLine}-${placementLines.maxLine} satisfy the validator. Earlier or later brand mentions are rejected.`
