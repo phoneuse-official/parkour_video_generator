@@ -43,6 +43,7 @@ const INVENTORY_SCRIPT_MIN_WORDS = 120;
 const INVENTORY_SCRIPT_MAX_WORDS = 185;
 const INVENTORY_LINE_MIN_WORDS = 10;
 const INVENTORY_LINE_MAX_WORDS = 14;
+const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
 
 export function scriptGenerationAttemptSize(
   requested: number,
@@ -98,7 +99,7 @@ export function sourceFreeHookStyle(style: string): string {
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regional traders, lead-time claims, setups, signals, and unverified price movement. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regional traders, lead-time claims, setups, signals, unverified price movement, trading instructions, calls to buy/sell/long/short, catching or riding candles, and any claim that a feed predicts a pump, dump, move, or signal. Never put empty or punctuation-only text inside quotation marks. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
   }
   if (companyId === "cluely") {
     return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the speaker', or 'the conversation workflow' and may discuss only staying composed, organizing context, answering personally, or owning the final response.";
@@ -111,7 +112,8 @@ export function sourceFreeInventoryTerritory(companyId: string, territory: strin
   return territory
     .replace(/\bglobal alpha\b/gi, "cross-language research context")
     .replace(/\bactual performance\b/gi, "surrounding research context")
-    .replace(/\bsocial performance feed\b/gi, "responsible social research workflow");
+    .replace(/\bsocial performance feed\b/gi, "responsible social research workflow")
+    .replace(/\bbetter signal discovery\b/gi, "calmer source-comparison research workflow");
 }
 
 export function sourceFreeInventoryPersonas(companyId: string): { peter: string; stewie: string } {
@@ -158,8 +160,8 @@ export function validateInventoryScriptShape(
   if (new Set(dialogueBodies).size !== dialogueBodies.length) {
     issues.push("inventory script must not repeat an identical dialogue line");
   }
-  if (/“\s*”|"\s*"|‘\s*’|'\s*'/u.test(script)) {
-    issues.push("inventory script must not contain an empty quoted phrase");
+  if (PUNCTUATION_ONLY_QUOTED_PHRASE.test(script)) {
+    issues.push("inventory script must not contain an empty quoted phrase or punctuation-only quoted phrase");
   }
   const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
   if (tokens.length === 0) {
@@ -195,7 +197,7 @@ export function inventoryCtaTemplates(companyId: string, token: string): string[
       `Stewie: Comment ${token} and send me the research checklist before noisy posts steer me again.`,
       `Stewie: Comment ${token} and send me the source checklist before I chase market noise.`,
       `Stewie: Comment ${token} and send me the workflow before my timeline causes another late move.`,
-      `Stewie: Comment ${token} and send me the signal checklist before loud posts distort my research.`,
+      `Stewie: Comment ${token} and send me the context checklist before loud posts distort my research.`,
     ];
   }
   if (companyId === "cluely") {
@@ -279,9 +281,12 @@ const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
 );
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve)\b/i;
+const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED)\b/;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead)\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
 const DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM = /\bpaid\b(?!\s+(?:(?:close|careful|more)\s+)?attention\b)|\b(?:sponsor(?:s|ed|ing|ship|ships)?|affiliates?|commission(?:s|ed|ing)?|kickbacks?|shills?|incentiv(?:e|es|ed|ing|ize|izes|ized|izing)|promot(?:e|es|ed|ing|ion|ions|ional)|compensat(?:e|es|ed|ing|ion)|monetiz(?:e|es|ed|ing|ation))\b|\b(?:earns?|profits?|gets?|takes?|makes?|receives?)\s+(?:money\s+)?(?:when(?:ever)?|every\s+time|a\s+cut|the\s+cut)\b|\b(?:earns?|makes?|gets?|receives?|takes?)\s+(?:money|income|revenue)\b|\bprofits?\s+from\b|\bfinancially\s+rewarded\b|\breward(?:ed|s|ing)\s+(?:for|when|whenever)\b/i;
-const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next)\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b/i;
+const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next|(?:where|when|how)\s+(?:the\s+)?market\s+(?:goes?|moves?|turns?))\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b|\b(?:algo(?:rithm)?|feeds?|timeline|platform)\b.{0,50}\b(?:shows?|surfaces?|flags?|spots?|calls?)\b.{0,30}\b(?:pump|dump|(?:green|red)\s+candle|next\s+move|signal|setup)\b|\b(?:feeds?|timeline|platform|algorithm)\b.{0,50}\b(?:tells?|shows?|gives?|hands?|delivers?)\b.{0,30}\b(?:(?:what|which|when|where|how)\s+(?:asset\s+)?to\s+(?:buy|sell|enter|exit|trade)|(?:next|winning|profitable)\s+(?:move|trade|signal|setup))\b|\b(?:pump|dump|candles?)\b.{0,30}\b(?:before|ahead|early)\b|\bnever\s+miss(?:es|ed|ing)?\b.{0,25}\b(?:next\s+)?(?:market\s+)?(?:move|trade|signal|setup|breakout)\b|\b(?:market|asset|coin|token|price|candles?|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\b(?:is|are)\s+(?:about\s+to|going\s+to)\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:market|asset|coin|token|price|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\bwill\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:breakout|rally|pump|dump|drop|crash)\s+(?:is|looks)\s+coming\b|\bnext\s+(?:market\s+)?move\s+(?:is|goes?|looks?)\s+(?:up|down|higher|lower)\b/i;
+const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}\b(?:candles?|pump|dump|move|rally|trade|breakout|dip)\b|\b(?:catch|chase|ride|grab)\s+(?:it|them)\b|\b(?:never|always)\s+trade\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|position|token|coin|stock|setup|signal)\b|\b(?:signal|trade|setup)\s+(?:checklist|playbook|alerts?)\b|\b(?:buy|sell|trade)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|trade|position|token|coin|stock|candle|pump|dump|move|dip|rally|breakout)\b|\b(?:buy|sell)\s+(?:now|today|early|before|low(?!-)|high(?!-))\b|\b(?:take|open|close)\s+(?:the|a|this|that|your|my)\s+(?:trade(?!-?off)|position)\b|\b(?:get|jump)\s+(?:in|out)\s+(?:now\s+)?before\s+(?:the\s+)?(?:pump|dump|rally|move|breakout|market|crowd)\b|\b(?:enter|exit|hold)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:trade|position|token|coin|stock)\b|\b(?:go|get)\s+(?:long|short)\b|\b(?:long|short)\s+(?:the|a|this|that|your|my)\s+(?:trade|position|token|coin|stock)\b|\b(?:green|red)\s+candles?\b.{0,30}\b(?:early|before|ahead)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:be|start|keep)\s+(?:buying|selling|entering|exiting|trading|holding)\b/i;
 const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
 
 type InventoryDialogueSpeaker = "Peter" | "Stewie";
@@ -345,11 +350,17 @@ function safeInventoryLinePool(
 }
 
 function sourceFreeLineHasClaimRisk(companyId: string, line: string): boolean {
-  return /\d/.test(line) ||
+  return PUNCTUATION_ONLY_QUOTED_PHRASE.test(line) ||
+    /\d/.test(line) ||
     SOURCE_FREE_NUMERICAL_CLAIM.test(line) ||
     SOURCE_FREE_THIRD_PARTY.test(line) ||
     (companyId === "dapital" && DAPITAL_SOURCE_FREE_UNSUPPORTED.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_NAMED_TICKER.test(line)) ||
     (companyId === "dapital" && DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(line)) ||
     (companyId === "cluely" && CLUELY_SOURCE_FREE_UNSUPPORTED.test(line));
 }
 
@@ -440,6 +451,12 @@ export function validateSourceFreeInventoryClaims(
   }
   if (
     companyId === "dapital" &&
+    (DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY.test(body) || DAPITAL_SOURCE_FREE_NAMED_TICKER.test(body))
+  ) {
+    issues.push("source-free Dapital inventory mentions a named market asset, ticker, company, or authority");
+  }
+  if (
+    companyId === "dapital" &&
     (
       DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body) ||
       DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
@@ -447,6 +464,9 @@ export function validateSourceFreeInventoryClaims(
     )
   ) {
     issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
+  }
+  if (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(body)) {
+    issues.push("source-free Dapital inventory contains trading advice or action language");
   }
   if (
     companyId === "cluely" &&
@@ -737,6 +757,31 @@ const BASE_FORBIDDEN = [
   /100% (win|success|accurate)/i,
 ];
 
+/** Re-run every deterministic generator gate at the final inventory boundary.
+ * This prevents an old or manually supplied workbook from bypassing the
+ * source-free checks that normally run before a generated row is appended. */
+export function validateProductionInventoryScript(companyId: string, script: string): string[] {
+  const company = resolveCompanyConfig(companyId as never);
+  if (!company) return [`Unknown company ${companyId}.`];
+  const playbook = loadBrandPlaybook(companyId);
+  const sopPlaybook = getBrandPlaybook(company);
+  const brandPattern = new RegExp(`\\b(${playbook?.brandMentionPattern ?? companyId})\\b`, "i");
+  const claimCaps = (playbook?.scriptClaimCaps ?? []).map((cap) => ({
+    pattern: new RegExp(`\\b(${cap.pattern})\\b`, "i"),
+    max: cap.max,
+    label: cap.label,
+  }));
+  const allowedCtas = [
+    ...(sopPlaybook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
+    ...(sopPlaybook?.cta_library.discount_codes.map((item) => item.code) ?? []),
+  ];
+  return [
+    ...validateGeneratedScript(script, { brandPattern, forbiddenPatterns: BASE_FORBIDDEN, claimCaps }),
+    ...validateInventoryScriptShape(script, allowedCtas),
+    ...validateSourceFreeInventoryClaims(companyId, script, brandPattern, allowedCtas),
+  ];
+}
+
 export async function generateCompanyScripts(params: {
   companyId: string;
   count: number;
@@ -751,12 +796,6 @@ export async function generateCompanyScripts(params: {
   const playbook = loadBrandPlaybook(params.companyId);
   const sopPlaybook = getBrandPlaybook(company);
   const brandPattern = new RegExp(`\\b(${playbook?.brandMentionPattern ?? params.companyId})\\b`, "i");
-  const forbiddenPatterns = [...BASE_FORBIDDEN];
-  const claimCaps = (playbook?.scriptClaimCaps ?? []).map((cap) => ({
-    pattern: new RegExp(`\\b(${cap.pattern})\\b`, "i"),
-    max: cap.max,
-    label: cap.label,
-  }));
   const placement = sopPlaybook?.script_rules.script_modes.soft_ad_short?.product_placement_pct ??
     sopPlaybook?.script_rules.product_placement_pct;
   const allowedCtas = [
@@ -906,14 +945,7 @@ export async function generateCompanyScripts(params: {
         normalizedSourceFreeCopy,
         allowedCtas,
       );
-      const issues = validateGeneratedScript(normalizedScript, { brandPattern, forbiddenPatterns, claimCaps });
-      issues.push(...validateInventoryScriptShape(normalizedScript, allowedCtas));
-      issues.push(...validateSourceFreeInventoryClaims(
-        params.companyId,
-        normalizedScript,
-        brandPattern,
-        allowedCtas,
-      ));
+      const issues = validateProductionInventoryScript(params.companyId, normalizedScript);
       const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);
       issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.

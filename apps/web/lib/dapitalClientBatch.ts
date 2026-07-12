@@ -16,6 +16,7 @@ import {
   validateExclusiveBatchScript,
 } from "@/lib/exclusiveBatchQuality";
 import { GENERATED_HISTORY_DIR, GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
+import { validateProductionInventoryScript } from "@/lib/scriptGeneration";
 import { enqueueVpsSchedulerTask, readVpsSchedulerState } from "@/lib/vpsRenderScheduler";
 
 /** Widened to string: any playbook company gets an exclusive batch lane.
@@ -270,8 +271,10 @@ async function buildInventorySelection(params: DapitalBatchParams): Promise<Inve
   for (const row of rows) {
     const fingerprint = exclusiveScriptFingerprint(row.script);
     const quality = validateExclusiveBatchScript(params.clientId, row.script);
+    const productionInventoryIssues = validateProductionInventoryScript(params.clientId, row.script);
     if (
-      !quality.ok || seenNumbers.has(row.number) || !fingerprint || seenFingerprints.has(fingerprint)
+      !quality.ok || productionInventoryIssues.length > 0 ||
+      seenNumbers.has(row.number) || !fingerprint || seenFingerprints.has(fingerprint)
     ) {
       invalid += 1;
       continue;

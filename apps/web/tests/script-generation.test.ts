@@ -23,6 +23,7 @@ import {
   validateInventoryScriptShape,
   validateInventoryScriptResponse,
   validateGeneratedScript,
+  validateProductionInventoryScript,
   validateSourceFreeInventoryClaims,
 } from "../lib/scriptGeneration";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
@@ -124,6 +125,10 @@ describe("script generation screening", () => {
     assert.match(sourceFreeHookStyle("my last three offers came from an overlay"), /no statistics/i);
     assert.match(sourceFreeHookStyle("you think proctoring catches it on screen share"), /named-policy claims/i);
     assert.equal(sourceFreeHookStyle("a concrete panic scene"), "a concrete panic scene");
+    assert.equal(
+      sourceFreeInventoryTerritory("dapital", "trading stress before better signal discovery"),
+      "trading stress before calmer source-comparison research workflow",
+    );
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "seoul_caught_move regional traders"), false);
@@ -267,6 +272,8 @@ describe("script generation screening", () => {
     assert.match(dapital, /write Dapital exactly once/i);
     assert.match(dapital, /never use 'it', 'its'/i);
     assert.match(dapital, /algorithm\/platform intent/i);
+    assert.match(dapital, /trading instructions/i);
+    assert.match(dapital, /punctuation-only/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /owning the final response/i);
@@ -277,6 +284,10 @@ describe("script generation screening", () => {
         .replace("notes cannot", "notes can't"),
       CLUELY_CTAS,
     ).some((issue) => /empty quoted phrase/i.test(issue)));
+    assert.ok(!validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace("difficult live question", "traders' 'research' question"),
+      CLUELY_CTAS,
+    ).some((issue) => /punctuation-only quoted phrase/i.test(issue)));
     assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CALL", "Try it"), CLUELY_CTAS)
       .some((issue) => /approved action-plus-token CTA/i.test(issue)));
     assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
@@ -372,6 +383,7 @@ describe("script generation screening", () => {
     );
     assert.deepEqual(validateInventoryScriptShape(safeDapital, DAPITAL_CTAS), []);
     assert.deepEqual(validateExclusiveBatchScript("dapital", safeDapital).errors, []);
+    assert.deepEqual(validateProductionInventoryScript("dapital", safeDapital), []);
     assert.equal(safeDapital.match(/\bDapital\b/gi)?.length, 1);
     for (const line of safeDapital.split("\n")) {
       const words = line.replace(/^(Peter|Stewie):\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
@@ -421,6 +433,7 @@ describe("script generation screening", () => {
       );
       assert.deepEqual(validateInventoryScriptShape(script, CLUELY_CTAS), []);
       assert.deepEqual(validateExclusiveBatchScript("cluely", script).errors, []);
+      assert.deepEqual(validateProductionInventoryScript("cluely", script), []);
     }
     for (const lineIndex of [1, 2, 9, 10, 11]) {
       assert.ok(
@@ -568,6 +581,51 @@ describe("script generation screening", () => {
         DAPITAL_CTAS,
       ).some((issue) => /qualitative market claim/i.test(issue)), unsupportedClaim);
     }
+    for (const unsafeMarketLanguage of [
+      "Peter: The timeline tells you when to buy during a noisy market session.",
+      "Peter: This feed gives traders the next winning move without any source.",
+      "Peter: Someone knows where the market goes before you do today.",
+      "Peter: Grab the breakout before the crowd notices the market move.",
+      "Peter: Buy the dip and sell the rally before everyone else reacts.",
+      "Peter: Never miss the next market move again with this workflow.",
+      "Peter: Buy now before the market wakes up and the crowd reacts.",
+      "Peter: Sell now before everyone else reacts to the market move.",
+      "Peter: Buy low and sell high before the crowd changes direction.",
+      "Peter: Take the trade before the rally starts moving today.",
+      "Peter: Get in before the pump begins and the crowd notices.",
+      "Peter: This account never misses the next market move online.",
+      "Peter: The timeline tells you what to buy next without a source.",
+      "Peter: Buy Bitcoin now before everyone else notices the market move.",
+      "Peter: BTC is about to pump before the crowd reacts online.",
+      "Peter: Ethereum will rally before the crowd reacts to the market.",
+      "Peter: A breakout is coming and traders should enter early today.",
+      "Peter: The next market move is up according to this account.",
+      "Peter: The market will go up before the crowd notices today.",
+      "Peter: The price is going to go higher according to this account.",
+      "Peter: This coin is about to moon before the crowd reacts.",
+      "Peter: Traders should be buying the dip before the rally.",
+    ]) {
+      const issues = validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafeMarketLanguage,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      );
+      assert.ok(issues.some((issue) => /qualitative market claim|trading advice or action language|named market asset/i.test(issue)), unsafeMarketLanguage);
+    }
+    for (const safeMarketLanguage of [
+      "Peter: A short market summary strips away the useful source context.",
+      "Peter: Never trade source quality for speed during careful market research.",
+      "Peter: Hold the market story against its original source before forming an opinion.",
+    ]) {
+      const issues = validateSourceFreeInventoryClaims(
+        "dapital",
+        safeMarketLanguage,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      );
+      assert.ok(!issues.some((issue) => /qualitative market claim|trading advice or action language/i.test(issue)), safeMarketLanguage);
+    }
     assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       "Peter: Careful traders paid close attention to source context before forming an opinion.",
@@ -589,6 +647,41 @@ describe("script generation screening", () => {
       paidPredictionCanary.replace("next big empty move", "next big “”"),
       DAPITAL_CTAS,
     ).some((issue) => /empty quoted phrase/i.test(issue)));
+    const punctuationTradingCanary = [
+      "Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.",
+      "Stewie: You just catch the green candle early and ride it today.",
+      "Peter: Your definition of early is watching the replay on fast-forward.",
+      "Stewie: Feeds always show the pump before the dump appears online.",
+      "Peter: The only thing you catch is someone else's bag on the “!”.",
+      "Stewie: So what, you just never trade because research feels boring.",
+      "Peter: Dapital brings scattered market conversations together so research context becomes easier to compare.",
+      "Stewie: That keeps my research honest instead of letting noise choose for me.",
+      "Peter: The viewer checks sources and decides what the surrounding conversation means.",
+      "Stewie: So I still verify the source before trusting the loudest market story.",
+      "Peter: A disciplined research workflow slows the jump from noise to conviction.",
+      "Stewie: Comment ALPHA and send me the signal checklist before loud posts distort research.",
+    ].join("\n");
+    assert.ok(validateInventoryScriptShape(punctuationTradingCanary, DAPITAL_CTAS)
+      .some((issue) => /punctuation-only quoted phrase/i.test(issue)));
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      punctuationTradingCanary,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /trading advice or action language/i.test(issue)));
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      punctuationTradingCanary,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    const normalizedPunctuationTradingCanary = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", punctuationTradingCanary, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(validateProductionInventoryScript("dapital", normalizedPunctuationTradingCanary).length > 0);
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
       "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
