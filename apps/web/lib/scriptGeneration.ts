@@ -121,17 +121,65 @@ export function validateInventoryScriptShape(
     issues.push("no approved CTA token is configured");
     return issues;
   }
-  const escapedTokens = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const tokenPattern = new RegExp(`\\b(?:${escapedTokens.join("|")})\\b`, "gi");
   const finalLine = lines.at(-1) ?? "";
-  const finalTokenCount = finalLine.match(tokenPattern)?.length ?? 0;
-  if (finalTokenCount !== 1) {
-    issues.push("exactly one approved CTA token must appear on the final line");
-  }
-  if (!/\b(?:comment|dm|use|enter|search|download)\b/i.test(finalLine)) {
-    issues.push("the final line must contain a concrete CTA action");
+  const finalCtaCount = finalLine.match(approvedCtaPhrasePattern(tokens))?.length ?? 0;
+  if (finalCtaCount !== 1) {
+    issues.push("exactly one approved action-plus-token CTA must appear on the final line");
   }
   return issues;
+}
+
+function approvedCtaPhrasePattern(tokens: string[]): RegExp {
+  const escapedTokens = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const tokenAlternation = escapedTokens.join("|");
+  return new RegExp(
+    `\\b(?:(?:comment|dm)\\s+(?:${tokenAlternation})|(?:use|enter)\\s+(?:code\\s+)?(?:${tokenAlternation})|search\\s+(?:for\\s+)?(?:${tokenAlternation})|download\\s+(?:${tokenAlternation}))\\b`,
+    "gi",
+  );
+}
+
+export function inventoryCtaTemplates(companyId: string, token: string): string[] {
+  if (companyId === "dapital") {
+    return [
+      `Stewie: Comment ${token} and send me the global market research checklist before my feed makes another decision for me.`,
+      `Stewie: Comment ${token} and send me the source-checking watchlist before I chase another noisy market story.`,
+      `Stewie: Comment ${token} and send me the research workflow before my timeline talks me into another late move.`,
+      `Stewie: Comment ${token} and send me the global signal checklist before I confuse loud posts with useful context.`,
+    ];
+  }
+  if (companyId === "cluely") {
+    return [
+      `Stewie: Comment ${token} and send me the live conversation checklist before my next high-pressure call.`,
+      `Stewie: Comment ${token} and send me the response framework before my next difficult meeting.`,
+      `Stewie: Comment ${token} and send me the calm-answer checklist before the room goes silent again.`,
+      `Stewie: Comment ${token} and send me the live context workflow before my next interview question.`,
+    ];
+  }
+  return [
+    `Stewie: Comment ${token} and send me the practical workflow checklist before I need it again.`,
+    `Stewie: Comment ${token} and send me the step-by-step checklist before my next difficult moment.`,
+  ];
+}
+
+export function normalizeInventoryScriptCta(
+  companyId: string,
+  script: string,
+  allowedCtas: string[],
+): string {
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  if (lines.length === 0 || tokens.length === 0) return script;
+  const finalLine = lines.at(-1) ?? "";
+  const hasOneApprovedCta = (finalLine.match(approvedCtaPhrasePattern(tokens))?.length ?? 0) === 1;
+  if (hasOneApprovedCta) return lines.join("\n");
+
+  const templates = inventoryCtaTemplates(companyId, tokens[0]);
+  let hash = 0;
+  for (const character of lines.slice(0, -1).join("\n")) {
+    hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
+  }
+  lines[lines.length - 1] = templates[hash % templates.length];
+  return lines.join("\n");
 }
 
 function sourceRequiredTerritoryPattern(companyId: string): RegExp {
@@ -430,9 +478,10 @@ export async function generateCompanyScripts(params: {
 
     for (const candidate of result.scripts ?? []) {
       if (accepted.length >= params.count) break;
-      const issues = validateGeneratedScript(candidate.script, { brandPattern, forbiddenPatterns, claimCaps });
-      issues.push(...validateInventoryScriptShape(candidate.script, allowedCtas));
-      const exclusiveQuality = validateExclusiveBatchScript(params.companyId, candidate.script);
+      const normalizedScript = normalizeInventoryScriptCta(params.companyId, candidate.script, allowedCtas);
+      const issues = validateGeneratedScript(normalizedScript, { brandPattern, forbiddenPatterns, claimCaps });
+      issues.push(...validateInventoryScriptShape(normalizedScript, allowedCtas));
+      const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);
       issues.push(...exclusiveQuality.errors);
       // Bind the script to its assigned angle so one accept consumes the angle.
       let angleId: string | null = null;
@@ -444,7 +493,7 @@ export async function generateCompanyScripts(params: {
           issues.push(`angle ${angleId} already has an accepted script`);
         }
       }
-      const shingles = normalizeForShingles(candidate.script);
+      const shingles = normalizeForShingles(normalizedScript);
       const tooSimilar = [...ledger, ...accepted.map((s) => ({
         companyId: params.companyId,
         hook: s.script.split("\n")[0] ?? "",
@@ -457,7 +506,7 @@ export async function generateCompanyScripts(params: {
       // Hook-line dedup: bodies can differ enough to pass overall similarity
       // while three scripts reuse the identical opener (the scroll-stopper is
       // the hook, so a repeated hook is the worst kind of duplicate).
-      const candidateHook = hookWordSet(candidate.script.split("\n")[0] ?? "");
+      const candidateHook = hookWordSet(normalizedScript.split("\n")[0] ?? "");
       const hookClash = [...ledger.map((e) => e.hook), ...accepted.map((s) => s.script.split("\n")[0] ?? "")]
         .find((hook) => hookSimilarity(candidateHook, hookWordSet(hook)) > 0.5);
       if (hookClash) {
@@ -468,7 +517,7 @@ export async function generateCompanyScripts(params: {
         continue;
       }
       if (angleId) consumed.add(angleId);
-      accepted.push({ number: nextNumber, angle: candidate.angle, script: candidate.script });
+      accepted.push({ number: nextNumber, angle: candidate.angle, script: normalizedScript });
       nextNumber += 1;
     }
   }

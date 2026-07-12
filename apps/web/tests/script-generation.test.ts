@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  inventoryCtaTemplates,
   isSourceFreeInventoryTerritory,
+  normalizeInventoryScriptCta,
   productPlacementLineWindow,
   scriptGenerationAttemptSize,
   scriptSimilarity,
@@ -36,6 +38,9 @@ const GOOD_SCRIPT = [
   "Peter: Comment CLOSER and I'll send the silence playbook.",
 ].join("\n");
 
+const DAPITAL_CTAS = ["ALPHA", "FEED", "CREATOR", "PRIVATE"];
+const CLUELY_CTAS = ["CALL", "INTERVIEW", "MEETING", "NEGOTIATE", "cluelypeter20"];
+
 const INVENTORY_SHAPE_SCRIPT = [
   "Peter: Your best answer disappears when a difficult live question creates pressure.",
   "Stewie: My brain simply leaves before I embarrass it in public.",
@@ -48,7 +53,7 @@ const INVENTORY_SHAPE_SCRIPT = [
   "Peter: Cluely keeps live context visible so each response stays focused.",
   "Stewie: Good, because improvising from panic creates problems and solves nothing.",
   "Peter: You remain responsible while the workflow helps you stay composed.",
-  "Stewie: Comment CLUELY and send me the checklist before my next call.",
+  "Stewie: Comment CALL and send me the checklist before my next call.",
 ].join("\n");
 
 describe("script generation screening", () => {
@@ -82,11 +87,33 @@ describe("script generation screening", () => {
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
     const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
-    assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, ["CLUELY", "cluelypeter20"]), []);
-    assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CLUELY", "Try it"), ["CLUELY"])
-      .some((issue) => /approved CTA token/i.test(issue)));
-    assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, ["CLUELY"])
+    assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
+    assert.ok(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT.replace("Comment CALL", "Try it"), CLUELY_CTAS)
+      .some((issue) => /approved action-plus-token CTA/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
       .some((issue) => /exactly 12 lines/i.test(issue)));
+
+    const missingCta = INVENTORY_SHAPE_SCRIPT.replace(
+      "Stewie: Comment CALL and send me the checklist before my next call.",
+      "Stewie: Fine, I understand the safer workflow now.",
+    );
+    const normalized = normalizeInventoryScriptCta("cluely", missingCta, CLUELY_CTAS);
+    assert.match(normalized.split("\n").at(-1) ?? "", /^Stewie: Comment CALL\b/);
+    assert.deepEqual(validateInventoryScriptShape(normalized, CLUELY_CTAS), []);
+    assert.equal(
+      normalizeInventoryScriptCta("cluely", INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS),
+      INVENTORY_SHAPE_SCRIPT,
+    );
+    for (const template of inventoryCtaTemplates("cluely", "CALL")) {
+      const withTemplate = INVENTORY_SHAPE_SCRIPT.split("\n").slice(0, -1).concat(template).join("\n");
+      assert.ok(!validateInventoryScriptShape(withTemplate, CLUELY_CTAS)
+        .some((issue) => /approved action-plus-token CTA/i.test(issue)), template);
+    }
+    for (const template of inventoryCtaTemplates("dapital", "ALPHA")) {
+      const withTemplate = INVENTORY_SHAPE_SCRIPT.split("\n").slice(0, -1).concat(template).join("\n");
+      assert.ok(!validateInventoryScriptShape(withTemplate, DAPITAL_CTAS)
+        .some((issue) => /approved action-plus-token CTA/i.test(issue)), template);
+    }
   });
 
   it("accepts a well-formed brand-safe script", () => {
