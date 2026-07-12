@@ -127,7 +127,12 @@ describe("script generation screening", () => {
     );
     assert.throws(
       () => validateInventoryScriptResponse({ scripts: [], extra: true }),
-      /only a "scripts" array/,
+      (error: unknown) => {
+        assert.match(String(error), /only a "scripts" array/);
+        assert.match(String(error), /root=object\(keys=extra,scripts\)/);
+        assert.match(String(error), /scripts=array\(length=0\)/);
+        return true;
+      },
     );
     assert.throws(
       () => validateInventoryScriptResponse({

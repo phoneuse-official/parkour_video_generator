@@ -474,6 +474,16 @@ export function inventoryScriptFromLines(lines: string[]): string {
 
 type InventoryScriptCandidate = { angle: string; lines: string[] };
 
+function inventoryResponseShape(value: unknown): string {
+  if (Array.isArray(value)) return `array(length=${value.length})`;
+  if (value === null) return "null";
+  if (typeof value === "object") {
+    const keys = Object.keys(value as Record<string, unknown>).sort();
+    return `object(keys=${keys.length > 0 ? keys.join(",") : "<none>"})`;
+  }
+  return typeof value;
+}
+
 /** Re-check the provider response locally. OpenAI-compatible gateways may
  * ignore JSON-schema enforcement, so the production inventory must never rely
  * on the remote `strict` flag alone. */
@@ -485,7 +495,10 @@ export function validateInventoryScriptResponse(
   }
   const root = value as Record<string, unknown>;
   if (Object.keys(root).length !== 1 || !Array.isArray(root.scripts)) {
-    throw new Error('company_scripts output must contain only a "scripts" array');
+    throw new Error(
+      `company_scripts output must contain only a "scripts" array ` +
+      `(root=${inventoryResponseShape(root)}; scripts=${inventoryResponseShape(root.scripts)})`,
+    );
   }
   const scripts = root.scripts.map((candidate, index): InventoryScriptCandidate => {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
