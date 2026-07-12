@@ -68,6 +68,25 @@ class VariantCharacterMirrorTests(unittest.TestCase):
                     str(source),
                 )
 
+    def test_interviewcoder_peter_stays_left_and_unmirrored_for_every_variant_seed(self) -> None:
+        for parent_job_id in ("job_9ffe1e01", "job_e07dd9cd"):
+            for variant_index in range(1, 13):
+                profile = pipeline.variant_visual_profile_for_row(
+                    f"{parent_job_id}_v{variant_index}_test",
+                    {
+                        "parent_job_id": parent_job_id,
+                        "variant_index": variant_index,
+                        "selected_character_ids": json.dumps(["stewie_clean", "peter_interviewcoder"]),
+                        "subtitle_template_id": "studio-white",
+                        "subtitle_position": "safe",
+                    },
+                )
+                compose_args = pipeline.profile_compose_args(profile)
+
+                self.assertEqual(profile["character_layout"], "normal")
+                self.assertFalse(profile["peter_mirror"])
+                self.assertEqual(compose_args[compose_args.index("--character-layout") + 1], "normal")
+
 
 class VariantOutroPadTests(unittest.TestCase):
     def test_outro_pad_is_seed_derived_within_range(self) -> None:

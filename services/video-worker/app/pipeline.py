@@ -141,7 +141,7 @@ def _row_str(row: Any, key: str, default: str = "") -> str:
 
 def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, Any]:
     variant_index = _row_int(row, "variant_index") if row is not None else 0
-    return build_variant_visual_profile(
+    profile = build_variant_visual_profile(
         job_id=job_id,
         parent_job_id=_row_str(row, "parent_job_id") if row is not None else "",
         variant_index=variant_index,
@@ -149,6 +149,25 @@ def variant_visual_profile_for_row(job_id: str, row: Any | None) -> dict[str, An
         subtitle_position=_row_str(row, "subtitle_position", "bottom") if row is not None else "bottom",
         subtitle_variant_already_selected=variant_index > 0,
     )
+    try:
+        raw_character_ids = json.loads(_row_str(row, "selected_character_ids", "[]"))
+        if isinstance(raw_character_ids, list):
+            selected_character_ids = {
+                str(item).strip()
+                for item in raw_character_ids
+                if str(item).strip()
+            }
+        else:
+            selected_character_ids = set()
+    except (TypeError, ValueError):
+        selected_character_ids = set()
+    if "peter_interviewcoder" in selected_character_ids:
+        # The InterviewCoder asset contains readable shirt text. Both the
+        # variant PNG mirror and the compose script's right-side orientation
+        # flip would reverse that brand text, so keep it left and unmirrored.
+        profile["character_layout"] = "normal"
+        profile["peter_mirror"] = False
+    return profile
 
 
 def _script_variant_rewrite_enabled() -> bool:
