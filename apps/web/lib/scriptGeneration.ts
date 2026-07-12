@@ -98,7 +98,7 @@ export function sourceFreeHookStyle(style: string): string {
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
+    return "Dapital may be framed only as a social-first place to compare global trading conversations and research context in a feed. Do not mention leverage, private-market access, named assets, creator earnings, rankings, brokerage or regulatory status, availability, performance outcomes, verified posts, fills, positions, trade history, timestamps, receipts, or alpha outside the final approved CTA token. Also prohibit algorithm/platform intent, getting rich, real or first moves, named regional traders, lead-time claims, setups, signals, and unverified price movement. HARD POST-BRAND GRAMMAR: write Dapital exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, feed, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the viewer', or 'the research workflow' and may discuss only comparing context, checking sources, slowing down, or owning the final decision.";
   }
   if (companyId === "cluely") {
     return "Cluely may be framed only as live context and response support during calls, interviews, meetings, and negotiations. Do not claim invisibility, overlays, recording, listening, screen access, exact answers, spying, platform bypass, detection avoidance, named-company policies, or guaranteed outcomes. HARD POST-BRAND GRAMMAR: write Cluely exactly once. After that line, never use 'it', 'its', or any phrase such as this/that/the/our app, platform, overlay, tool, product, or service. Every later non-CTA line must explicitly center 'you', 'I', 'the speaker', or 'the conversation workflow' and may discuss only staying composed, organizing context, answering personally, or owning the final response.";
@@ -276,6 +276,7 @@ const SOURCE_FREE_NUMERICAL_CLAIM = new RegExp(
 );
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
 const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead)\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
 const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
 
 type InventoryDialogueSpeaker = "Peter" | "Stewie";
@@ -343,6 +344,7 @@ function sourceFreeLineHasClaimRisk(companyId: string, line: string): boolean {
     SOURCE_FREE_NUMERICAL_CLAIM.test(line) ||
     SOURCE_FREE_THIRD_PARTY.test(line) ||
     (companyId === "dapital" && DAPITAL_SOURCE_FREE_UNSUPPORTED.test(line)) ||
+    (companyId === "dapital" && DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(line)) ||
     (companyId === "cluely" && CLUELY_SOURCE_FREE_UNSUPPORTED.test(line));
 }
 
@@ -432,6 +434,12 @@ export function validateSourceFreeInventoryClaims(
     issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
   }
   if (
+    companyId === "dapital" &&
+    DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body)
+  ) {
+    issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
+  }
+  if (
     companyId === "cluely" &&
     CLUELY_SOURCE_FREE_UNSUPPORTED.test(body)
   ) {
@@ -454,7 +462,7 @@ export function validateSourceFreeInventoryClaims(
 
 function sourceRequiredTerritoryPattern(companyId: string): RegExp {
   if (companyId === "dapital") {
-    return /private|spacex|neuralink|anduril|powell|fed|authority|news|creator|earning|fee_share|kol|perp|leverage|performance_rank|leaderboard|wall_street|brokerage|solana|bnb|base|multi.?chain|token|invite|beta|availability|copy.?trade/i;
+    return /private|spacex|neuralink|anduril|powell|fed|authority|news|creator|earning|fee_share|kol|perp|leverage|performance_rank|leaderboard|wall_street|brokerage|solana|bnb|base|multi.?chain|token|invite|beta|availability|copy.?trade|seoul_caught_move|tokyo_trade_signal/i;
   }
   if (companyId === "cluely") {
     return /salary|job_offer|question_lists|template|tool_list|meeting_ai_news|policy|statistic|sales_discovery/i;

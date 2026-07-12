@@ -113,6 +113,8 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeHookStyle("a concrete panic scene"), "a concrete panic scene");
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "seoul_caught_move regional traders"), false);
+    assert.equal(isSourceFreeInventoryTerritory("dapital", "tokyo_trade_signal regional signal"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "english_twitter_late global research context"), true);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
@@ -226,6 +228,7 @@ describe("script generation screening", () => {
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
     assert.match(dapital, /write Dapital exactly once/i);
     assert.match(dapital, /never use 'it', 'its'/i);
+    assert.match(dapital, /algorithm\/platform intent/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /owning the final response/i);
@@ -415,6 +418,58 @@ describe("script generation screening", () => {
     assert.ok(dapitalIssues.some((issue) => /numerical claim/i.test(issue)));
     assert.ok(dapitalIssues.some((issue) => /third-party brand/i.test(issue)));
     assert.ok(dapitalIssues.some((issue) => /unsupported capability/i.test(issue)));
+    const manuallyRejectedCanary = [
+      "Peter: The algo doesn’t want you rich, it wants you lost in translation, Stewie.",
+      "Stewie: Please, I follow all the big English accounts. They post every real move first.",
+      "Peter: Seoul traders post their setups hours before your feed even starts buzzing, genius.",
+      "Stewie: Bro, I catch the move only after another market conversation already changes.",
+      "Peter: By the time you decode their post, the price runs laps around your research.",
+      "Stewie: You are saying my language bubble keeps the surrounding market context incomplete.",
+      "Peter: Dapital puts global market conversations into an organized feed for a clearer research workflow.",
+      "Stewie: Fine, my timeline gets context before my confidence starts writing checks.",
+      "Peter: Loud posts become less persuasive when you compare context before acting.",
+      "Stewie: Great, I own the final call and the consequences that follow.",
+      "Peter: Compare the surrounding context, check the source, then own the decision.",
+      "Stewie: Comment ALPHA and send me the workflow before my timeline causes another late move.",
+    ].join("\n");
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      manuallyRejectedCanary,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    const cannotLaunderBadHook = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      normalizeInventoryBrandBridge("dapital", manuallyRejectedCanary, /\bDapital\b/i),
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      cannotLaunderBadHook,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
+    const previouslyAcceptedCanary = [
+      "Peter: Nothing funnier than the classic buy high, sell low meme; the timeline writes the punchline.",
+      "Stewie: Real traders just know when to sprint because timing feels like everything.",
+      "Peter: Every timing meme ends with someone holding the bag after the party moved on.",
+      "Stewie: I trust the vibes because the crowd always sounds completely certain.",
+      "Peter: That crowd claimed the exit before you noticed another green candle.",
+      "Stewie: So my fear cycle keeps turning market noise into accidental comedy.",
+      "Peter: The smart move is comparing research context instead of chasing loud posts.",
+      "Stewie: How do I sort useful context from a timeline full of noise?",
+      "Peter: Dapital puts global market conversations into an organized feed for a clearer research workflow.",
+      "Stewie: Great, I still read the context and make the decision myself.",
+      "Peter: Responsible research means you own the decision instead of following meme timing.",
+      "Stewie: Comment ALPHA and send me the workflow before another late move.",
+    ].join("\n");
+    assert.ok(!validateSourceFreeInventoryClaims(
+      "dapital",
+      previouslyAcceptedCanary,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /qualitative market claim/i.test(issue)));
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
       "Cluely runs an invisible overlay that listens and stays hidden on screen share.",
