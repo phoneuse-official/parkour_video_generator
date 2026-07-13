@@ -117,29 +117,54 @@ describe("provider config", () => {
       schemaName: "probe",
       schema,
       model: "claude-sonnet-5",
+      temperature: 0.45,
+      thinking: { type: "disabled" },
       deps,
     }), { ok: true });
     assert.deepEqual(
       bodies[0]?.output_config,
       { format: { type: "json_schema", schema } },
     );
+    assert.deepEqual(bodies[0]?.thinking, { type: "disabled" });
+    assert.equal("temperature" in (bodies[0] ?? {}), false);
     assert.match(String(bodies[0]?.system), /schema properties directly on the root object/);
     assert.doesNotMatch(String(bodies[0]?.system), /\bprobe\b/);
 
     responses.push({ content: [{ type: "text", text: "plain" }], stop_reason: "end_turn" });
     assert.equal(await claudeText({ prompt: "plain", model: "claude-sonnet-5", deps }), "plain");
     assert.equal("output_config" in (bodies[1] ?? {}), false);
+    assert.equal("thinking" in (bodies[1] ?? {}), false);
+    assert.equal("temperature" in (bodies[1] ?? {}), false);
+
+    responses.push({ content: [{ type: "text", text: "legacy" }], stop_reason: "end_turn" });
+    assert.equal(await claudeText({
+      prompt: "legacy",
+      model: "claude-sonnet-4-5",
+      temperature: 0.37,
+      deps,
+    }), "legacy");
+    assert.equal(bodies[2]?.temperature, 0.37);
+    assert.equal("thinking" in (bodies[2] ?? {}), false);
 
     responses.push({ content: [], stop_reason: "refusal" });
     await assert.rejects(
       claudeStructuredOutput({ prompt: "x", schemaName: "probe", schema, model: "claude-sonnet-5", deps }),
       /stopped with refusal/,
     );
-    responses.push({ content: [{ type: "text", text: "{}" }], stop_reason: "max_tokens" });
+    const requestsBeforeTruncation = bodies.length;
+    responses.push({
+      content: [
+        { type: "thinking", thinking: "bounded mock reasoning", signature: "opaque" },
+        { type: "text", text: '{"ok":' },
+      ],
+      stop_reason: "max_tokens",
+      usage: { output_tokens: 6300 },
+    });
     await assert.rejects(
       claudeStructuredOutput({ prompt: "x", schemaName: "probe", schema, model: "claude-sonnet-5", deps }),
       /reached max_tokens/,
     );
+    assert.equal(bodies.length, requestsBeforeTruncation + 1);
   });
 
   it("can disable transport retries so a paid generation attempt is one HTTP request", async () => {

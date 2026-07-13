@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   claudeStructuredOutput,
   resolveAnthropicMessagesUrl,
+  type ClaudeThinkingConfig,
 } from "@/lib/_node/anthropicClient";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
 import { loadBrandPlaybook } from "@/lib/brandPlaybook";
@@ -203,6 +204,27 @@ export function sourceFreeInventoryMaxAttempts(
     return Math.max(2, rounds * Math.max(1, Math.min(3, attemptsPerRound || 2)));
   }
   return scriptGenerationMaxAttempts(requested, requestBatchSize);
+}
+
+/** Sonnet 5 exhausted the old 6,300-token total-output budget before returning
+ * a usable structured result for a default three-candidate batch. As defense
+ * in depth after disabling adaptive thinking, give only that batch the existing
+ * 8,000-token ceiling; keep lower budgets for provider-trouble overrides. */
+export function sourceFreeInventoryWriterMaxTokens(expectedCandidateCount: number): number {
+  const candidateCount = Math.max(1, Math.floor(expectedCandidateCount));
+  if (candidateCount === 3) return 8_000;
+  return Math.min(8_000, 1_200 + candidateCount * 1_700);
+}
+
+/** Strict structured inventory needs its entire output budget for JSON copy;
+ * other Sonnet 5 workloads keep the provider's default adaptive thinking. */
+export function sourceFreeInventoryWriterThinking(
+  strictSourceFreeCompany: boolean,
+  generationModel: string | undefined,
+): ClaudeThinkingConfig | undefined {
+  return strictSourceFreeCompany && generationModel === "claude-sonnet-5"
+    ? { type: "disabled" }
+    : undefined;
 }
 
 export function scriptGenerationTemperature(
@@ -2185,8 +2207,9 @@ export async function generateCompanyScripts(params: {
             schemaName: "company_scripts",
             schema,
             model: generationModel,
+            thinking: sourceFreeInventoryWriterThinking(strictSourceFreeCompany, generationModel),
             maxTokens: strictSourceFreeCompany
-              ? Math.min(8_000, 1_200 + expectedCandidateCount * 1_700)
+              ? sourceFreeInventoryWriterMaxTokens(expectedCandidateCount)
               : 4_000,
             temperature,
             // The gateway has returned valid Sonnet responses after 180s. A

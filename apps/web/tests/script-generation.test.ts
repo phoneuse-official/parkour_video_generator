@@ -35,6 +35,8 @@ import {
   scriptGenerationMaxAttempts,
   sourceFreeInventoryMaxAttempts,
   sourceFreeInventoryRequestBatchSize,
+  sourceFreeInventoryWriterMaxTokens,
+  sourceFreeInventoryWriterThinking,
   scriptGenerationTemperature,
   scriptSimilarity,
   shouldRetryInventoryDialogueReview,
@@ -146,9 +148,34 @@ describe("script generation screening", () => {
       3,
     );
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 1), 2);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 3), 2);
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 4);
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 40);
     assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(1), 2_900);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(2), 4_600);
+    assert.equal(
+      sourceFreeInventoryWriterMaxTokens(sourceFreeInventoryRequestBatchSize("dapital")),
+      8_000,
+      "the default strict count=3 request must not reuse the exhausted 6,300-token budget",
+    );
+    assert.equal(sourceFreeInventoryWriterMaxTokens(4), 8_000);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(5), 8_000);
+    assert.deepEqual(
+      sourceFreeInventoryWriterThinking(true, sourceFreeInventoryModel("dapital")),
+      { type: "disabled" },
+    );
+    assert.equal(
+      sourceFreeInventoryWriterThinking(false, sourceFreeInventoryModel("dapital")),
+      undefined,
+    );
+    assert.equal(
+      sourceFreeInventoryWriterThinking(
+        true,
+        sourceFreeInventoryModel("dapital", "claude-sonnet-5-custom"),
+      ),
+      undefined,
+    );
     assert.equal(scriptGenerationTemperature(1, 1), 0.65);
     assert.equal(scriptGenerationTemperature(2, 1), 0.65);
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);

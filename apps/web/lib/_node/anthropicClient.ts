@@ -29,6 +29,10 @@ type ClaudeClientDeps = {
   claimUsage?: typeof claimOpenAIUsageBudget;
 };
 
+export type ClaudeThinkingConfig = {
+  type: "disabled";
+};
+
 type ClaudeTextOptions = {
   prompt: string;
   system?: string;
@@ -37,6 +41,7 @@ type ClaudeTextOptions = {
   temperature?: number;
   timeoutMs?: number;
   requestAttempts?: number;
+  thinking?: ClaudeThinkingConfig;
   outputSchema?: Record<string, unknown>;
   deps?: ClaudeClientDeps;
 };
@@ -114,10 +119,15 @@ async function claudeMessage({
   temperature = 0.8,
   timeoutMs,
   requestAttempts = 4,
+  thinking,
   outputSchema,
   deps,
 }: ClaudeTextOptions): Promise<AnthropicMessageResult> {
   const apiKey = deps?.apiKey ?? getAnthropicApiKey();
+  // Exact Sonnet 5 rejects the non-default temperature used by older models.
+  // Callers opt out of its default adaptive thinking only when their workload
+  // needs the whole max_tokens budget for a bounded final response.
+  const exactSonnet5 = model === "claude-sonnet-5";
   const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : null;
   const timeout = controller
     ? setTimeout(() => controller.abort(), timeoutMs)
@@ -135,7 +145,8 @@ async function claudeMessage({
       body: JSON.stringify({
         model,
         max_tokens: maxTokens,
-        temperature,
+        ...(thinking ? { thinking } : {}),
+        ...(!exactSonnet5 ? { temperature } : {}),
         system,
         messages: [
           {
