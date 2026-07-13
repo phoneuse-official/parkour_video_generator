@@ -1,0 +1,321 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type {
+  DapitalLibraryCandidateSummary,
+  DapitalLibrarySlot,
+} from "../lib/dapitalBrollLibrary";
+import {
+  exclusiveGoldenCorpus,
+  exclusiveGoldenCorpusHealth,
+  exclusiveGoldenProductionAngleBrief,
+  exclusiveGoldenStructurePrompt,
+} from "../lib/exclusiveGoldenCorpus";
+import {
+  buildExclusiveVisualContract,
+  buildExclusiveVisualPalette,
+  classifyExclusiveVisualExpectation,
+  isExclusiveVisualContract,
+  validateExclusiveVisualContractBinding,
+} from "../lib/exclusiveVisualContract";
+
+function candidate(
+  slot: DapitalLibrarySlot,
+  overrides: Partial<DapitalLibraryCandidateSummary> = {},
+): DapitalLibraryCandidateSummary {
+  const official = slot === "product_bridge" || slot === "cta_card";
+  return {
+    clipId: `${slot}-approved`,
+    slot,
+    mediaType: "video",
+    score: 90,
+    group: official ? "official_product_ui" : "approved_content",
+    summary: `Approved ${slot} visual`,
+    semanticTags: ["official", "product_ui", slot],
+    assetIntents: official ? ["official", "product_ui", "screen_recording"] : ["scene_visual"],
+    memeCategories: [],
+    hookUseCases: ["opening_reaction"],
+    sourceManifest: "quality-contract-fixture.yaml",
+    rightsStatus: official ? "official_brand_content" : "stock_free_license",
+    allowedUse: "production",
+    qaStatus: "pass",
+    approvalBasis: "clip_qa",
+    librarySlotTypes: [slot],
+    ...overrides,
+  };
+}
+
+const fullyApprovedLoader = async ({
+  slot,
+  segment,
+}: {
+  slot: DapitalLibrarySlot;
+  segment: { lineNumber: number; text: string };
+}) => [candidate(slot, {
+  clipId: `${slot}-${segment.lineNumber}-approved`,
+  summary: segment.text,
+})];
+
+describe("exclusive golden corpora", () => {
+  it("keeps both complete 60-script positive-reference sets available", () => {
+    assert.deepEqual(exclusiveGoldenCorpusHealth(), {
+      dapital: 60,
+      cluely: 60,
+      valid: true,
+    });
+    for (const companyId of ["dapital", "cluely"] as const) {
+      const corpus = exclusiveGoldenCorpus(companyId);
+      assert.equal(corpus.length, 60);
+      assert.equal(new Set(corpus.map((row) => row.id)).size, 60);
+      assert.ok(corpus.every((row) => row.script.startsWith("Stewie:")));
+      assert.ok(corpus.every((row) => row.angle && row.feature && row.teachingPoint));
+    }
+  });
+
+  it("derives a flexible pain-first production grammar instead of copying old claims", () => {
+    for (const companyId of ["dapital", "cluely"] as const) {
+      const prompt = exclusiveGoldenStructurePrompt(companyId);
+      assert.match(prompt, /10-12 alternating dialogue turns, target 11/i);
+      assert.match(prompt, /start with Stewie/i);
+      assert.match(prompt, /reveal .+ only after the (?:pain|live pressure) is obvious/i);
+      assert.match(prompt, /every turn must give an editor a concrete/i);
+    }
+  });
+
+  it("rotates the same golden reference into deterministic source-free production scenes", async () => {
+    for (const companyId of ["dapital", "cluely"] as const) {
+      const first = exclusiveGoldenProductionAngleBrief(companyId, "G01", 1);
+      const nextCycle = exclusiveGoldenProductionAngleBrief(companyId, "G01", 61);
+      assert.ok(first);
+      assert.ok(nextCycle);
+      assert.notEqual(first, nextCycle);
+      assert.equal(nextCycle, exclusiveGoldenProductionAngleBrief(companyId, "G01", 61));
+      assert.match(nextCycle, /production setting:/i);
+      assert.match(nextCycle, /visible object:/i);
+      assert.match(nextCycle, /physical reaction and comic escalation:/i);
+      assert.match(nextCycle, /dialogue pressure mechanic:/i);
+      const longRotation = Array.from({ length: 200 }, (_, cycle) =>
+        exclusiveGoldenProductionAngleBrief(companyId, "G01", cycle * 60 + 1));
+      assert.equal(new Set(longRotation).size, longRotation.length);
+
+      const paletteQueries: string[] = [];
+      const palette = await buildExclusiveVisualPalette({
+        companyId,
+        referenceId: "G01",
+        angle: nextCycle,
+        teachingPoint: "a fictional personal misunderstanding resolved inside the same scene",
+        feature: "approved official product bridge",
+        candidateLoader: async ({ slot, segment }) => {
+          paletteQueries.push(segment.text);
+          return [candidate(slot, {
+            clipId: `${companyId}-${slot}`,
+            summary: segment.text,
+          })];
+        },
+      });
+      assert.equal(palette.approved, true, palette.errors.join("; "));
+      assert.equal(paletteQueries.length, 5);
+      assert.ok(paletteQueries.every((query) => query.includes(nextCycle)));
+    }
+  });
+});
+
+describe("exclusive visual contract", () => {
+  it("treats personal scene counts as semantic but measured external claims as literal proof", () => {
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "I stare at three open tabs on my laptop.",
+    }), "semantic");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Three teams reported a measured 20 percent increase.",
+    }), "literal_source");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Nobody checked the original source before repeating the claim.",
+    }), "literal_source");
+  });
+
+  it("approves a script only when semantic, official-product, and CTA visuals are feasible", async () => {
+    const script = [
+      "Stewie: I stare at three open tabs on my laptop and lose the original link.",
+      "Peter: My notebook sits beside the phone while I point at the missing page.",
+      "Stewie: I reopen the original post beside my notes on the laptop screen.",
+      "Peter: I compare the post timeline with the notes beside my keyboard.",
+      "Stewie: Dapital keeps market conversations together while I compare their context.",
+      "Peter: Comment ALPHA and I'll send you my checklist for checking original posts.",
+    ].join("\n");
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "G01",
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: fullyApprovedLoader,
+    });
+
+    assert.equal(contract.approved, true, contract.errors.join("; "));
+    assert.deepEqual(contract.lines.map((line) => line.expectation), [
+      "semantic",
+      "semantic",
+      "semantic",
+      "semantic",
+      "official_product",
+      "cta",
+    ]);
+    assert.equal(contract.lines.filter((line) => line.allowAiConcept && line.assetIds.length === 0).length, 1);
+    assert.ok(contract.lines.some((line) => line.slot === "hook_graphic" && line.assetIds.length > 0));
+    assert.ok(contract.lines.filter((line) => line.expectation === "official_product" || line.expectation === "cta")
+      .every((line) => line.assetIds.length > 0));
+    assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", script), []);
+    const duplicated = structuredClone(contract);
+    const assignedLines = duplicated.lines.filter((line) => line.assetIds.length > 0);
+    assignedLines[1].assetIds = [assignedLines[0].assetIds[0]];
+    assert.match(
+      validateExclusiveVisualContractBinding(duplicated, "dapital", script).join(" "),
+      /assigned to both line/i,
+    );
+    assert.match(
+      validateExclusiveVisualContractBinding(contract, "dapital", `${script}\nPeter: Changed.`).join(" "),
+      /does not match the script text/i,
+    );
+  });
+
+  it("binds every contract row to the real script expectation and slot before AI is allowed", async () => {
+    const script = [
+      "Stewie: My laptop froze while a crowded market post filled the screen.",
+      "Peter: A glass maze trapped a blinking key behind a floating door.",
+      "Stewie: I opened the original post beside my notes on the laptop screen.",
+      "Peter: Three teams reported a measured 20 percent increase on the laptop screen.",
+      "Stewie: I pointed at the timeline while my notebook stayed open on the desk.",
+      "Peter: I compared the post with my notes beside the keyboard.",
+      "Stewie: Dapital shows market posts together on my laptop screen.",
+      "Peter: Comment ALPHA while the checklist sits on my laptop screen.",
+    ].join("\n");
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "binding-tamper",
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      sourceReceiptIds: ["trusted-receipt"],
+      candidateLoader: async ({ slot, segment }) => [candidate(slot, {
+        clipId: `${slot}-${segment.lineNumber}-binding`,
+        summary: segment.text,
+        ...(slot === "proof_source" ? { assetIntents: ["source_screenshot"] } : {}),
+      })],
+    });
+
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", script), []);
+
+    const changedText = structuredClone(contract);
+    changedText.lines[0].spokenText = "A different sentence on the same laptop screen.";
+    assert.match(
+      validateExclusiveVisualContractBinding(changedText, "dapital", script).join(" "),
+      /spoken text does not match the script line/i,
+    );
+
+    for (const protectedExpectation of ["literal_source", "official_product", "cta"] as const) {
+      const downgraded = structuredClone(contract);
+      const existingAi = downgraded.lines.find((line) =>
+        line.allowAiConcept && line.assetIds.length === 0,
+      );
+      assert.ok(existingAi);
+      existingAi.allowAiConcept = false;
+      existingAi.assetIds = [`restored-gallery-${protectedExpectation}`];
+
+      const protectedLine = downgraded.lines.find((line) =>
+        line.expectation === protectedExpectation,
+      );
+      assert.ok(protectedLine);
+      protectedLine.expectation = "semantic";
+      protectedLine.slot = "concept_visual";
+      protectedLine.assetIds = [];
+      protectedLine.allowAiConcept = true;
+
+      const issues = validateExclusiveVisualContractBinding(downgraded, "dapital", script).join(" ");
+      assert.match(issues, new RegExp(`expectation semantic does not match script expectation ${protectedExpectation}`));
+      assert.match(issues, /slot concept_visual does not match script slot/i);
+    }
+
+    const wrongSlot = structuredClone(contract);
+    const productLine = wrongSlot.lines.find((line) => line.expectation === "official_product");
+    assert.ok(productLine);
+    productLine.slot = "concept_visual";
+    assert.match(
+      validateExclusiveVisualContractBinding(wrongSlot, "dapital", script).join(" "),
+      /slot concept_visual does not match script slot product_bridge/i,
+    );
+  });
+
+  it("rejects product claims without official assets and literal claims without a trusted receipt", async () => {
+    const script = [
+      "Stewie: I stare at my laptop while the meeting room goes quiet.",
+      "Peter: Cluely keeps relevant live context organized while I answer.",
+      "Stewie: Three teams reported a measured 20 percent increase.",
+      "Peter: Comment CALL and I'll send you the difficult-call checklist.",
+    ].join("\n");
+    const contract = await buildExclusiveVisualContract({
+      companyId: "cluely",
+      referenceId: "G01",
+      script,
+      approvedCtaTokens: ["CALL"],
+      candidateLoader: async ({ slot }: { slot: DapitalLibrarySlot }) =>
+        slot === "product_bridge" ? [] : [candidate(slot)],
+    });
+
+    assert.equal(contract.approved, false);
+    assert.ok(contract.errors.some((error) => /no approved official product_bridge asset/i.test(error)));
+    assert.ok(contract.errors.some((error) => /without a trusted source receipt/i.test(error)));
+  });
+
+  it("does not route a declarative clause to reaction_meme merely because it contains what", async () => {
+    const script = [
+      "Stewie: My laptop froze while a crowded post filled the screen.",
+      "Peter: I opened my notes beside the laptop and pointed at the page.",
+      "Stewie: I write down what belongs on the laptop screen beside my notes.",
+      "Peter: I compare the original post with the timeline on screen.",
+      "Stewie: What happens to the laptop screen when the post disappears?",
+      "Peter: What do I do with that?",
+      "Stewie: Dapital keeps market conversations together while I compare their context.",
+      "Peter: Comment ALPHA and I'll send you my checklist for checking original posts.",
+    ].join("\n");
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "reaction-routing",
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: fullyApprovedLoader,
+    });
+
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    assert.equal(contract.lines[2].slot, "concept_visual");
+    assert.equal(contract.lines[4].slot, "concept_visual");
+    assert.equal(contract.lines[5].slot, "reaction_meme");
+    assert.equal(contract.lines[5].continuePreviousVisual, true);
+  });
+
+  it("rejects malformed contract rows before binding can dereference them", () => {
+    const shell = {
+      version: "golden-v1",
+      companyId: "dapital",
+      referenceId: "malformed",
+      scriptSha256: "hash",
+      approved: true,
+      errors: [],
+    };
+    assert.equal(isExclusiveVisualContract({ ...shell, lines: [null] }), false);
+    assert.equal(isExclusiveVisualContract({
+      ...shell,
+      lines: [{
+        lineNumber: 1,
+        spokenText: "Exactly.",
+        expectation: "semantic",
+        slot: "reaction_meme",
+        visualIntent: "reaction",
+        assetIds: [42],
+        allowAiConcept: false,
+        continuePreviousVisual: true,
+      }],
+    }), false);
+  });
+});

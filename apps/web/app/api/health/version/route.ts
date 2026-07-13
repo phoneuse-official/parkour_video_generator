@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getDeployVersion, type DeployVersion } from "@/lib/deployVersion";
+import { resolveOpenAIUsageBudgetConfig } from "@/lib/_node/openaiUsageBudgetConfig";
 import { productionWorkerBaseUrl } from "@/lib/productionWorkerProxy";
 import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
 
@@ -32,7 +33,15 @@ export async function GET(request: NextRequest) {
   const aligned = worker
     ? current.sha !== "unknown" && worker.sha !== "unknown" && current.sha === worker.sha
     : null;
-  return NextResponse.json({ ok: true, current, worker, aligned }, {
+  return NextResponse.json({
+    ok: true,
+    current,
+    worker,
+    aligned,
+    // Numeric limits are safe to expose and let smoke prove the running
+    // process actually loaded finite production budgets. No keys are returned.
+    openAIUsageBudget: resolveOpenAIUsageBudgetConfig(),
+  }, {
     headers: { "Cache-Control": "no-store" },
   });
 }

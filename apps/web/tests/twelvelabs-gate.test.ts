@@ -12,6 +12,7 @@ import {
   resolveTwelveLabsGateConfig,
 } from "../lib/_node/twelveLabsConfig";
 import { parseAnalyzeJson, TwelveLabsError } from "../lib/_node/twelveLabsClient";
+import { compileBeatTimelineFromSegments } from "../lib/beatTimeline";
 import {
   buildGatePrompt,
   coerceGateReport,
@@ -143,6 +144,28 @@ describe("gate prompt", () => {
     assert.match(prompt, /never grade the gameplay background as if it were the evidence/i);
     assert.match(prompt, /gameplay background is exempt/i);
     assert.match(prompt, /flag them as generic_visual or broll_mismatch for being memes/i);
+  });
+
+  it("reviews every beat while applying the correct visual evidence burden", () => {
+    const props = sampleProps();
+    props.beatTimeline = compileBeatTimelineFromSegments([
+      { lineNumber: 1, speaker: "Peter", text: "Exactly. I trusted the caption and skipped the link." },
+      { lineNumber: 2, speaker: "Stewie", text: "Cluely keeps relevant live context organized while I answer." },
+      { lineNumber: 3, speaker: "Peter", text: "The overlay stays hidden on screen share." },
+      { lineNumber: 4, speaker: "Stewie", text: "Conversion improved by 20 percent." },
+      { lineNumber: 5, speaker: "Peter", text: "Search Cluely for the checklist." },
+    ], { appendCta: false });
+
+    const prompt = buildGatePrompt({ companyId: "cluely", props });
+    assert.match(prompt, /expectation:semantic[^\n]*Exactly\. I trusted/i);
+    assert.match(prompt, /expectation:official_product[^\n]*Cluely keeps relevant live context/i);
+    assert.match(prompt, /expectation:official_product[^\n]*overlay stays hidden on screen share/i);
+    assert.match(prompt, /expectation:literal_source[^\n]*20 percent/i);
+    assert.match(prompt, /expectation:cta[^\n]*Search Cluely/i);
+    assert.match(prompt, /evaluate EVERY non-empty beat/i);
+    assert.match(prompt, /semantic beats, flag unrelated or mistimed visuals without demanding a source card/i);
+    assert.match(prompt, /official_product beats, require authorized official product material/i);
+    assert.match(prompt, /literal_source beats, require literal evidence for the exact claim/i);
   });
 
   it("does not require CTAs for non-ad growth explainers", () => {

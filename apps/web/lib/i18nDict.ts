@@ -70,10 +70,21 @@ export const ZH_DICT: Record<string, string> = {
   "Videos to generate": "生成视频数量",
   "The server automatically reserves the next quality-approved scripts that have not been rendered or queued. It never silently shortens or duplicates a batch.":
     "服务器会自动预留下一批已通过质量检查、且尚未生成或排队的脚本；不会静默缩减数量，也不会重复生成。",
+  "The current single-VPS Exclusive lane is locked to one render worker for memory safety.":
+    "当前单台 VPS 的 Exclusive 通道为保障内存安全，已锁定为单个渲染工作进程。",
   "Workbook {total} · rendered {rendered} · queued {reserved} · invalid {invalid}":
     "脚本库 {total} 条 · 已生成 {rendered} 条 · 已排队 {reserved} 条 · 不合格 {invalid} 条",
   "The next {count} unrendered scripts will be reserved atomically.":
     "将一次性预留下 {count} 条尚未生成的合格脚本。",
+  "{available} scripts are ready; the server will supply exactly {shortage} more in safe chunks, then start all {count} videos automatically.":
+    "已有 {available} 条脚本就绪；服务器会分批安全补齐 {shortage} 条，然后自动启动全部 {count} 个视频。",
+  "A script supply run is already active; its exact render batch will start automatically when ready.":
+    "已有补稿任务正在运行；精确数量补齐后会自动启动对应渲染批次。",
+  "Script supply queued; rendering will start automatically after the exact count is ready.":
+    "补稿任务已进入队列；精确数量就绪后会自动开始渲染。",
+  "Supplying scripts": "正在补充脚本",
+  "Supplying scripts: {done}/{shortage}": "正在补充脚本：{done}/{shortage}",
+  "{n} videos · supplying {shortage} scripts": "{n} 个视频 · 正在补充 {shortage} 条脚本",
   "Only {available} quality-approved scripts are currently available; add or repair script inventory before starting {count}.":
     "当前只有 {available} 条合格脚本可用；要启动 {count} 条，请先补充或修复脚本库。",
   "{n} video · script #{first}": "{n} 个视频 · 脚本 #{first}",
@@ -619,6 +630,7 @@ export const ZH_DICT: Record<string, string> = {
   "Showing active run": "正在显示当前运行",
   "Download active .tar": "下载当前 .tar",
   "Download all .tar": "下载全部 .tar",
+  "Download latest 200 ready .tar": "下载最近 200 个可发布视频 .tar",
   "Recent batches:": "最近批次：",
   "{time} · {done} ok{failed}": "{time} · {done} 个成功{failed}",
   " / {n} failed": " / {n} 个失败",
@@ -628,14 +640,17 @@ export const ZH_DICT: Record<string, string> = {
   "No finished videos yet — start a batch above and they will appear here for preview and download.":
     "还没有完成视频。先在上方启动一个批次，完成后会在这里预览和下载。",
   Save: "保存",
+  "Review only": "仅供审核",
   "Show more ({n} hidden)": "显示更多（隐藏 {n} 个）",
   "Active run": "当前运行",
   "Download run": "下载本次运行",
   Ready: "就绪",
+  "Publish ready": "可发布",
   Status: "状态",
   Started: "开始时间",
   Gate: "质检",
   pending: "等待中",
+  "failed quality gate": "未通过质量门禁",
   "Waiting for batch log": "等待批次日志",
   "Waiting for batch log...": "等待批次日志...",
   "Server log (advanced)": "服务器日志（高级）",

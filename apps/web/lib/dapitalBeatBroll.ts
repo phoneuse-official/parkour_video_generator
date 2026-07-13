@@ -6,6 +6,12 @@ import path from "node:path";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { cacheToDisk } from "@/lib/_node/mediaDownload";
 import { resolveDapitalLibraryBroll, type DapitalLibrarySlot } from "@/lib/dapitalBrollLibrary";
+import {
+  exclusiveContractLineAllowsAiFallback,
+  exclusiveContractLineContinuesPreviousVisual,
+  type ExclusiveVisualContract,
+  type ExclusiveVisualContractLine,
+} from "@/lib/exclusiveVisualContract";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI, generateImageWithOpenAIReferences, type ImageReferenceInput } from "@/lib/openai";
@@ -503,7 +509,11 @@ function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
   ].join(" ");
 }
 
-async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: string): Promise<DynamicAiBrollResult | null> {
+async function generateDynamicDapitalAiBroll(
+  spec: AiStoryboardSpec,
+  seed: string,
+  options: { stillOnly?: boolean; singlePaidAttempt?: boolean } = {},
+): Promise<DynamicAiBrollResult | null> {
   // Guard before the disk-cache check so test runs behave the same on every
   // machine and can never reach the paid OpenAI image endpoint.
   if (isTestRuntime()) {
@@ -518,6 +528,7 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
   const animatedSec = deliveredDurationSec(undefined, 5);
 
   const animateCached = async (): Promise<DynamicAiBrollResult | null> => {
+    if (options.stillOnly) return null;
     if (!aiVideoBrollEnabled()) return null;
     try {
       const { readFile, stat } = await import("node:fs/promises");
@@ -557,8 +568,19 @@ async function generateDynamicDapitalAiBroll(spec: AiStoryboardSpec, seed: strin
   try {
     const referenceImages = await dapitalAiReferenceImages();
     const bytes = referenceImages.length > 0
-      ? await generateImageWithOpenAIReferences({ prompt, images: referenceImages })
-      : await generateImageWithOpenAI(prompt, { size: "1536x1024" });
+      ? await generateImageWithOpenAIReferences({
+          prompt,
+          images: referenceImages,
+          ...(options.singlePaidAttempt
+            ? { requestAttempts: 1, allowModelFallback: false }
+            : {}),
+        })
+      : await generateImageWithOpenAI(prompt, {
+          size: "1536x1024",
+          ...(options.singlePaidAttempt
+            ? { requestAttempts: 1, allowModelFallback: false }
+            : {}),
+        });
     await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename });
     const decodeOk = await validateLocalImageFile(filePath);
     if (decodeOk === false) {
@@ -583,6 +605,7 @@ async function generateDynamicDapitalAiBrollGuarded(
   spec: AiStoryboardSpec,
   seed: string,
   label: string,
+  options: { stillOnly?: boolean; singlePaidAttempt?: boolean } = {},
 ): Promise<DynamicAiBrollResult | null> {
   if (isTestRuntime()) {
     return null;
@@ -595,7 +618,7 @@ async function generateDynamicDapitalAiBrollGuarded(
   }
   try {
     const result = await withDynamicAiBrollTimeout(
-      generateDynamicDapitalAiBroll(spec, seed),
+      generateDynamicDapitalAiBroll(spec, seed, options),
       `Dapital dynamic AI b-roll (${label})`,
     );
     if (result) {
@@ -1091,6 +1114,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
   seed: string;
   scriptContext: string;
   aiBudget: DynamicAiBudget;
+  contractBound?: boolean;
 }): Promise<FrameBroll | null> {
   if (isTestRuntime()) {
     return null;
@@ -1121,6 +1145,9 @@ async function resolveDapitalAiFallbackForBeat(params: {
     spec,
     params.seed,
     `beat ${params.beat.id} ${spec.title}`,
+    params.contractBound
+      ? { stillOnly: true, singlePaidAttempt: true }
+      : {},
   );
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {
     return null;
@@ -1152,8 +1179,12 @@ async function resolveDapitalCtaBrollForSegment(params: {
   segment: FrameSegment;
   usedBrollUrls: Set<string>;
   seed: string;
+  contractLine?: ExclusiveVisualContractLine;
 }): Promise<FrameBroll | null> {
-  const clipId = ctaClipIdForSeed(params.seed);
+  if (params.contractLine && params.contractLine.assetIds.length === 0) {
+    return null;
+  }
+  const clipId = params.contractLine?.assetIds[0] ?? ctaClipIdForSeed(params.seed);
   const planned: PlannedSegment = {
     id: `${params.segment.id}-cta`,
     lineNumber: params.segment.lineNumber,
@@ -1182,6 +1213,7 @@ async function resolveDapitalCtaBrollForSegment(params: {
     slot: "cta_card",
     segment: planned,
     usedBrollUrls: params.usedBrollUrls,
+    requiredClipIds: params.contractLine?.assetIds,
   });
   if (!resolved) return null;
   params.usedBrollUrls.add(resolved.url);
@@ -1256,18 +1288,47 @@ function beatsByLine(inputProps: MainCompositionInputProps): Map<number, BeatTim
 
 export async function applyDapitalGalleryBrollToFrameProps(
   inputProps: MainCompositionInputProps,
+  qualityContract?: ExclusiveVisualContract,
 ): Promise<MainCompositionInputProps> {
   if (inputProps.companyId !== "dapital" || !inputProps.beatTimeline) {
     return inputProps;
   }
+  if (
+    qualityContract &&
+    (
+      qualityContract.companyId !== "dapital" ||
+      !qualityContract.approved ||
+      qualityContract.errors.length > 0
+    )
+  ) {
+    throw new Error("Dapital B-roll renderer received an invalid exclusive visual contract.");
+  }
 
   const beatMap = beatsByLine(inputProps);
   const selectedBeatIds = selectKeyBrollBeats(inputProps.beatTimeline.beats);
+  const contractLines = new Map(
+    qualityContract?.companyId === "dapital" && qualityContract.approved && qualityContract.errors.length === 0
+      ? qualityContract.lines.map((line) => [line.lineNumber, line] as const)
+      : [],
+  );
+  for (const beat of inputProps.beatTimeline.beats) {
+    if (contractLines.has(beat.lineNumber)) selectedBeatIds.add(beat.id);
+  }
   const scriptSpecificAiBeatIds = selectScriptSpecificAiBeatIds(inputProps.beatTimeline.beats);
   for (const beatId of scriptSpecificAiBeatIds) selectedBeatIds.add(beatId);
+  const contractAiLineCount = [...contractLines.values()].filter((line) =>
+    exclusiveContractLineAllowsAiFallback(line)
+  ).length;
   const aiBudget: DynamicAiBudget = {
     used: 0,
-    max: maxDynamicAiBrollsPerRender(selectedBeatIds.size + inputProps.segments.length),
+    // A server-approved contract owns the visual mix. Every AI-only line gets
+    // one cached still-image opportunity; the legacy ratio/hard cap must not
+    // silently turn later approved AI lines into blank gameplay. This is not
+    // an open-ended budget: product/proof/CTA lines are ineligible upstream,
+    // and each AI-only contract line is rendered from only one beat below.
+    max: contractLines.size > 0
+      ? contractAiLineCount
+      : maxDynamicAiBrollsPerRender(selectedBeatIds.size + inputProps.segments.length),
   };
   const usedBrollUrls = new Set<string>();
   const variantSeed = variantSeedFromInputProps(inputProps);
@@ -1275,17 +1336,25 @@ export async function applyDapitalGalleryBrollToFrameProps(
   const revealLine = firstDapitalRevealLine(inputProps.segments);
   let hasUsedDapitalRevealAd = false;
   for (const segment of inputProps.segments) {
+    const contractLine = contractLines.get(segment.lineNumber);
+    if (exclusiveContractLineContinuesPreviousVisual(contractLine)) {
+      // Controlled continuation intentionally shows character/captions over
+      // gameplay. It never reuses a consumed URL and never buys an AI fill.
+      segments.push(repairProductUiCaptions({ ...segment, broll: null, brolls: [] }));
+      continue;
+    }
     const isPreReveal = revealLine >= 0 && segment.lineNumber < revealLine;
     const scriptContext = scriptContextForSegment(inputProps, segment);
     const beats = beatMap.get(segment.lineNumber);
     const existingBrolls = segment.brolls?.length ? segment.brolls : segment.broll ? [segment.broll] : [];
     const resolvedBrolls: FrameBroll[] = [];
 
-    if (isDapitalCtaSegment(segment)) {
+    if (isDapitalCtaSegment(segment) && (!contractLine || contractLine.slot === "cta_card")) {
       const ctaBroll = await resolveDapitalCtaBrollForSegment({
         segment,
         usedBrollUrls,
         seed: `${variantSeed}:${segment.id}:cta`,
+        contractLine,
       });
       const normalizedBrolls = normalizeSegmentBrolls(segment, ctaBroll ? [ctaBroll] : []);
       segments.push(repairProductUiCaptions({
@@ -1299,7 +1368,13 @@ export async function applyDapitalGalleryBrollToFrameProps(
     // The first Dapital mention always plays the official ad intro — the
     // brand's first appearance must be the polished promo, never a raw UI
     // screen recording (operator rule).
-    if (!hasUsedDapitalRevealAd && revealLine >= 0 && segment.lineNumber === revealLine && !isDapitalCtaSegment(segment)) {
+    if (
+      !contractLine &&
+      !hasUsedDapitalRevealAd &&
+      revealLine >= 0 &&
+      segment.lineNumber === revealLine &&
+      !isDapitalCtaSegment(segment)
+    ) {
       const startFrame = Math.max(0, wordFrameForAnchor(segment, /\bdapital|pulls/i));
       const revealBroll: FrameBroll = {
         url: DAPITAL_STORYBOARD_ASSETS.officialAdIntro,
@@ -1328,7 +1403,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
     // from the library/reference assets; AI must not synthesize fake proof UI.
     const isHookSegment = (beats ?? []).some((beat) => beat.function === "hook");
     const hookNeedsEvidence = isHookSegment && dapitalNeedsReadableEvidencePanel(segment.text);
-    if ((!isHookSegment || hookNeedsEvidence) && !beats?.length) {
+    if (!contractLine && (!isHookSegment || hookNeedsEvidence) && !beats?.length) {
       for (const broll of storyboardBrollsForSegment(segment)) {
         if (usedBrollUrls.has(broll.url)) continue;
         if (broll.source === "generated") {
@@ -1352,6 +1427,16 @@ export async function applyDapitalGalleryBrollToFrameProps(
     }
 
     if (!beats?.length) {
+      // A contract-bound line must never fall through to a legacy hard-coded
+      // storyboard. No compiled beat means no safely placeable approved id.
+      if (contractLine) {
+        segments.push(repairProductUiCaptions({
+          ...segment,
+          broll: null,
+          brolls: [],
+        }));
+        continue;
+      }
       const normalizedBrolls = normalizeSegmentBrolls(segment, isPreReveal ? filterPreRevealBrolls(resolvedBrolls) : resolvedBrolls);
       segments.push(repairProductUiCaptions({
         ...segment,
@@ -1361,13 +1446,18 @@ export async function applyDapitalGalleryBrollToFrameProps(
       continue;
     }
 
-    const selectedBeats = beats.filter((beat) => selectedBeatIds.has(beat.id));
+    const contractBeatLimit = contractLine
+      ? Math.max(1, contractLine.assetIds.length)
+      : Number.POSITIVE_INFINITY;
+    const selectedBeats = beats
+      .filter((beat) => selectedBeatIds.has(beat.id))
+      .slice(0, contractBeatLimit);
     for (let index = 0; index < selectedBeats.length; index++) {
       const beat = selectedBeats[index];
       if (!selectedBeatIds.has(beat.id)) {
         continue;
       }
-      const beatSlot = slotForBeat(beat);
+      const beatSlot = contractLine?.slot ?? slotForBeat(beat);
       const slot: DapitalLibrarySlot =
         isPreReveal && (beatSlot === "product_bridge" || beatSlot === "cta_card")
           ? "concept_visual"
@@ -1387,6 +1477,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
       // The old library-first order made AI a rare fallback, so many otherwise
       // good Dapital renders contained no generated visual at all.
       if (
+        !contractLine &&
         scriptSpecificAiBeatIds.has(beat.id) &&
         slot === "concept_visual" &&
         !needsReadableEvidence
@@ -1406,16 +1497,19 @@ export async function applyDapitalGalleryBrollToFrameProps(
           continue;
         }
       }
-      const resolved = await resolveDapitalLibraryBroll({
-        slot,
-        segment: plannedSegmentForBeat(segment, beat, slot),
-        usedBrollUrls,
-        varietySeed: variantSeed,
-        minClaimKeywordOverlap:
-          specificClaim && (slot === "product_bridge" || slot === "proof_source" || slot === "concept_visual")
-            ? 2
-            : undefined,
-      });
+      const resolved = contractLine && contractLine.assetIds.length === 0
+        ? null
+        : await resolveDapitalLibraryBroll({
+            slot,
+            segment: plannedSegmentForBeat(segment, beat, slot),
+            usedBrollUrls,
+            varietySeed: variantSeed,
+            requiredClipIds: contractLine?.assetIds,
+            minClaimKeywordOverlap:
+              specificClaim && (slot === "product_bridge" || slot === "proof_source" || slot === "concept_visual")
+                ? 2
+                : undefined,
+          });
       if (resolved) {
         usedBrollUrls.add(resolved.url);
         const startFrame = Math.max(0, existing.startFrame);
@@ -1450,13 +1544,20 @@ export async function applyDapitalGalleryBrollToFrameProps(
       // Library came up empty for this beat. Use AI only as a bounded gap-fill
       // for genuinely specific scenes/claims; otherwise leave the slot empty
       // instead of turning the whole render into AI B-roll.
+      const contractAllowsAi = contractLine
+        ? exclusiveContractLineAllowsAiFallback(contractLine)
+        : true;
       if (
         !needsReadableEvidence &&
         (
-          scriptSpecificAiBeatIds.has(beat.id) ||
-          needsScriptSpecificAiConcept(beat) ||
-          sceneNeedsAi ||
-          specificClaim
+          contractLine
+            ? contractAllowsAi
+            : (
+                scriptSpecificAiBeatIds.has(beat.id) ||
+                needsScriptSpecificAiConcept(beat) ||
+                sceneNeedsAi ||
+                specificClaim
+              )
         )
       ) {
         const aiFallback = await resolveDapitalAiFallbackForBeat({
@@ -1468,6 +1569,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
           seed: `${variantSeed}:${segment.id}:${beat.id}`,
           scriptContext,
           aiBudget,
+          contractBound: Boolean(contractLine),
         });
         if (aiFallback) {
           resolvedBrolls.push(aiFallback);

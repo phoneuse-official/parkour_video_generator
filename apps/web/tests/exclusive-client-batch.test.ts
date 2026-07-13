@@ -1,15 +1,31 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import type {
+  ExclusiveVisualContract,
+  ExclusiveVisualExpectation,
+} from "../lib/exclusiveVisualContract";
+import type { ExclusiveCurrentInventoryAssessmentOptions } from "../lib/exclusiveProductionInventory";
+import type { ExclusiveScriptGenerationProvenance } from "../lib/exclusiveScriptProvenance";
+import type { DapitalLibrarySlot } from "../lib/dapitalBrollLibrary";
+
 let generatedDir = "";
 let batchModule: typeof import("../lib/dapitalClientBatch");
 let exclusiveVariantId: typeof import("../lib/exclusiveBatchWorkbook")["exclusiveVariantId"];
+let artifactStore: typeof import("../lib/renderArtifactStore");
+let classifyExclusiveVisualExpectation: typeof import("../lib/exclusiveVisualContract")["classifyExclusiveVisualExpectation"];
+let exclusiveVisualContractDigest: typeof import("../lib/exclusiveVisualContract")["exclusiveVisualContractDigest"];
 const originalBatchEnvironment = {
   DAPITAL_SCRIPT_XLSX: process.env.DAPITAL_SCRIPT_XLSX,
   DAPITAL_RENDER_DIR: process.env.DAPITAL_RENDER_DIR,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
+  EXCLUSIVE_SCRIPT_GENERATION_MODEL: process.env.EXCLUSIVE_SCRIPT_GENERATION_MODEL,
+  EXCLUSIVE_SCRIPT_REVIEW_MODEL: process.env.EXCLUSIVE_SCRIPT_REVIEW_MODEL,
   GENERATED_DIR: process.env.GENERATED_DIR,
   VPS_RENDER_SCHEDULER_STATE_PATH: process.env.VPS_RENDER_SCHEDULER_STATE_PATH,
 };
@@ -19,13 +35,20 @@ before(async () => {
   process.env.GENERATED_DIR = generatedDir;
   process.env.DAPITAL_SCRIPT_XLSX = path.join(generatedDir, "dapital-workbook.json");
   process.env.DAPITAL_RENDER_DIR = path.join(generatedDir, "renders");
+  process.env.ANTHROPIC_BASE_URL = "https://vectorengine.ai/v1/messages";
+  process.env.OPENAI_BASE_URL = "https://vectorengine.ai/v1";
+  process.env.EXCLUSIVE_SCRIPT_GENERATION_MODEL = "claude-sonnet-5";
+  process.env.EXCLUSIVE_SCRIPT_REVIEW_MODEL = "gpt-5.6-luna";
   process.env.VPS_RENDER_SCHEDULER_STATE_PATH = path.join(
     generatedDir,
     "history",
     "scheduler-test.json",
   );
+  await mkdir(path.dirname(process.env.VPS_RENDER_SCHEDULER_STATE_PATH), { recursive: true });
+  ({ classifyExclusiveVisualExpectation, exclusiveVisualContractDigest } = await import("../lib/exclusiveVisualContract"));
   batchModule = await import(`../lib/dapitalClientBatch.ts?exclusive-batch-test=${Date.now()}`);
   ({ exclusiveVariantId } = await import("../lib/exclusiveBatchWorkbook"));
+  artifactStore = await import("../lib/renderArtifactStore");
 });
 
 after(async () => {
@@ -36,18 +59,17 @@ after(async () => {
   }
 });
 
-const VALID_DAPITAL_SCRIPT = `Peter: A saved TOPIC market claim feels convincing when its original link disappears.
-Stewie: So I highlighted the headline and congratulated myself for doing research.
-Peter: That highlight preserved the wording, but it did not preserve context.
-Stewie: Yeah, I opened more tabs because panic apparently needed office space.
-Peter: You rush your conclusion, which makes your notes harder to verify.
-Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.
-Peter: Dapital organizes global market conversations, which makes their context easier for me to compare.
-Stewie: I check the original post and compare its wording with my notes.
-Peter: You separate the claim from the comments before making your final choice.
-Stewie: I write the link beside my notes and mark what changed.
-Peter: You own the decision after checking what the original post clearly said.
-Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.`;
+const VALID_DAPITAL_SCRIPT = `Stewie: My saved TOPIC note looks convincing until the original link disappears behind the crowded browser window beside my notebook.
+Peter: So I copied the bold sentence into my notebook while my browser tabs hid behind the phone on my desk.
+Stewie: That bright highlight preserved the wording, but it left the surrounding comments outside the cropped sentence on my screen.
+Peter: Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.
+Stewie: You rush your conclusion, which makes the note harder to check when the link and comments sit in different windows.
+Peter: Fair, I copied the loud sentence because careful reading felt inconvenient while the original paragraph waited underneath it.
+Stewie: I use Dapital to keep market posts together while I compare what they say on the official product screen.
+Peter: I reopen the original post and compare its wording with my saved note before closing the crowded browser window.
+Stewie: You separate the claim from the comments before deciding what belongs in the notebook beside your keyboard.
+Peter: I keep the link beside my note and mark what changed between the headline and the original paragraph.
+Stewie: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
 Stewie: You just catch the green candle early and ride it today.
@@ -66,10 +88,126 @@ function scriptFor(topic: string): string {
   return VALID_DAPITAL_SCRIPT.replace("TOPIC", topic);
 }
 
+function scriptProvenanceFor(script: string): ExclusiveScriptGenerationProvenance {
+  return {
+    version: "exclusive-script-provenance-v1",
+    scriptSha256: createHash("sha256").update(script).digest("hex"),
+    writer: {
+      provider: "anthropic-messages",
+      model: "claude-sonnet-5",
+      endpointOrigin: "https://vectorengine.ai",
+      attempt: 1,
+      completedAt: "2026-07-13T00:00:00.000Z",
+    },
+    reviewer: {
+      provider: "openai-responses",
+      model: "gpt-5.6-luna",
+      endpointOrigin: "https://vectorengine.ai",
+      attempt: 1,
+      completedAt: "2026-07-13T00:00:01.000Z",
+      pass: true,
+    },
+  };
+}
+
+const currentInventoryPassThrough: ExclusiveCurrentInventoryAssessmentOptions = {
+  rebuildCurrentContract: async (params) => qualityContractFor(params.script),
+};
+
+const FIXTURE_CONCRETE_VISUAL = /\b(?:phone|screen|laptop|desk|room|call|meeting|interview|camera|headphones|post|headline|link|screenshot|chart|feed|timeline|group chat|message|notes?|tabs?|hand|face|eyes?|door|wall|map|office|calendar|microphone|keyboard|window|scroll|opens?|closes?|reads?|types?|stares?|points?|pauses?|sweats?|freezes?|scrolls?|clicks?|shows?|holds?|walks?|sits?|stands?)\b/i;
+const FIXTURE_LEADING_REACTION = /^(?:bro|wait|nah|seriously|exactly|wild|cooked|panic|freeze|blank|sweat|no way|okay|fine|fair|bet|huh|that was useful)\b/i;
+const FIXTURE_REACTION_QUESTION = /^(?:what|how|why|who|where|when)\b[^?]*\?\s*$/i;
+
+function fixtureSlotForLine(params: {
+  index: number;
+  spokenText: string;
+  expectation: ExclusiveVisualExpectation;
+}): DapitalLibrarySlot {
+  if (params.expectation === "cta") return "cta_card";
+  if (params.expectation === "official_product") return "product_bridge";
+  if (params.expectation === "literal_source") return "proof_source";
+  if (params.index === 0) return "hook_graphic";
+  if (
+    !FIXTURE_CONCRETE_VISUAL.test(params.spokenText) &&
+    (FIXTURE_LEADING_REACTION.test(params.spokenText) ||
+      FIXTURE_REACTION_QUESTION.test(params.spokenText))
+  ) {
+    return "reaction_meme";
+  }
+  return "concept_visual";
+}
+
+function qualityContractFor(script: string) {
+  const classifiedLines = script.split("\n").map((rawLine, index) => {
+    const spokenText = rawLine.replace(/^(?:Peter|Stewie):\s*/i, "");
+    const expectation = classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: spokenText,
+      approvedCtaTokens: ["ALPHA", "FEED", "CREATOR", "PRIVATE", "TRADE"],
+    });
+    return {
+      spokenText,
+      expectation,
+      slot: fixtureSlotForLine({ index, spokenText, expectation }),
+    };
+  });
+  const aiLineIndex = classifiedLines.findIndex((line, index) =>
+    index > 0 &&
+    line.expectation === "semantic" &&
+    line.slot === "concept_visual" &&
+    FIXTURE_CONCRETE_VISUAL.test(line.spokenText),
+  );
+  return {
+    version: "golden-v1" as const,
+    companyId: "dapital",
+    referenceId: "gold-002",
+    scriptSha256: createHash("sha256").update(script).digest("hex"),
+    approved: true,
+    errors: [],
+    lines: classifiedLines.map(({ spokenText, expectation, slot }, index) => {
+      const aiOnly = index === aiLineIndex;
+      return {
+        lineNumber: index + 1,
+        spokenText,
+        expectation,
+        slot,
+        visualIntent: `fixture: ${spokenText}`,
+        ...(expectation === "official_product"
+          ? { approvedFactId: "dapital.approved_live_product_truth" }
+          : {}),
+        ...(expectation === "literal_source"
+          ? { sourceReceiptId: "fixture-source-receipt" }
+          : {}),
+        assetIds: aiOnly ? [] : [`fixture-asset-${index + 1}`],
+        allowAiConcept: aiOnly,
+      };
+    }),
+  };
+}
+
 describe("exclusive client auto-resume selection", () => {
-  it("skips rendered work, reserves concurrent runs without overlap, and never partially starts a shortage", async () => {
+  it("keeps Exclusive render concurrency server-authoritative at one", () => {
+    const normalized = batchModule.normalizeClientBatchParams("dapital", {
+      count: 3,
+      renderConcurrency: 4,
+    });
+    assert.equal(normalized.limit, 3);
+    assert.equal(normalized.renderConcurrency, 1);
+    assert.equal(
+      batchModule.durableExclusiveSchedulerRoot(
+        "/opt/parkourforge-releases/22cf611c4c80e3ba2bad0edadd422daa71595e2d",
+      ),
+      "/opt/parkourforge-current",
+      "durable run receipts must survive a release symlink switch",
+    );
+    assert.equal(
+      batchModule.durableExclusiveSchedulerRoot("/srv/parkourforge-worktree"),
+      "/srv/parkourforge-worktree",
+    );
+  });
+
+  it("skips rendered work, reserves concurrent runs, and queues one idempotent supply run for a shortage", async () => {
     const {
-      ExclusiveBatchInventoryError,
       getClientBatchInventory,
       startClientBatchRun,
     } = batchModule;
@@ -81,15 +219,40 @@ describe("exclusive client auto-resume selection", () => {
       number: index + 1,
       angle: `${topic} signal workflow`,
       script: scriptFor(topic),
+      qualityContract: qualityContractFor(scriptFor(topic)),
+      scriptProvenance: scriptProvenanceFor(scriptFor(topic)),
     })).concat({
       number: 7,
       angle: "unsafe trading prediction",
       script: REJECTED_DAPITAL_SCRIPT,
+      qualityContract: qualityContractFor(REJECTED_DAPITAL_SCRIPT),
+      scriptProvenance: scriptProvenanceFor(REJECTED_DAPITAL_SCRIPT),
     });
     await writeFile(workbookPath, JSON.stringify({ scripts: rows }, null, 2));
 
     const alreadyRenderedVariant = exclusiveVariantId(rows[0]!.number, rows[0]!.angle);
-    await writeFile(path.join(outputDir, `dapital-${alreadyRenderedVariant}.mp4`), "existing-video");
+    const readyVideoPath = path.join(outputDir, `dapital-${alreadyRenderedVariant}.mp4`);
+    await writeFile(readyVideoPath, "existing-video");
+    artifactStore.upsertRenderArtifact({
+      id: "exclusive-ready-fixture-1",
+      variantId: alreadyRenderedVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: alreadyRenderedVariant,
+      title: "Ready fixture",
+      filePath: readyVideoPath,
+      qaStatus: "pass",
+      gateScore: 92,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 0,
+      metadata: {
+        contractDigest: exclusiveVisualContractDigest(rows[0]!.qualityContract),
+      },
+    });
+    const unscoredVariant = exclusiveVariantId(rows[1]!.number, rows[1]!.angle);
+    await writeFile(path.join(outputDir, `dapital-${unscoredVariant}.mp4`), "unscored-video");
 
     const params = {
       clientId: "dapital",
@@ -97,13 +260,13 @@ describe("exclusive client auto-resume selection", () => {
       limit: 2,
       renderConcurrency: 1,
       xlsxPath: workbookPath,
-      coverImagePath: "",
+      coverImagePath: batchModule.defaultClientBatchParams("dapital").coverImagePath,
       outputDir,
       baseUrl: "http://127.0.0.1:3000",
     };
     const [first, second] = await Promise.all([
-      startClientBatchRun(params),
-      startClientBatchRun(params),
+      startClientBatchRun(params, { inventoryAssessment: currentInventoryPassThrough }),
+      startClientBatchRun(params, { inventoryAssessment: currentInventoryPassThrough }),
     ]);
 
     const firstIds = new Set(first.items?.map((item) => item.variantId) ?? []);
@@ -113,12 +276,22 @@ describe("exclusive client auto-resume selection", () => {
     assert.equal([...firstIds].some((variantId) => secondIds.has(variantId)), false);
     assert.equal(firstIds.has(alreadyRenderedVariant), false);
     assert.equal(secondIds.has(alreadyRenderedVariant), false);
+    assert.equal(firstIds.has(unscoredVariant) || secondIds.has(unscoredVariant), true,
+      "a file on disk without authoritative readyToPost must remain eligible");
     assert.deepEqual(
       [...first.items ?? [], ...second.items ?? []].map((item) => item.number).sort((a, b) => a - b),
       [2, 3, 4, 5],
     );
+    const reservedSelections = await Promise.all([first, second].map(async (run) =>
+      JSON.parse(await readFile(run.paths.selectionPath!, "utf8")) as {
+        scripts?: Array<{ number?: number; qualityContract?: { referenceId?: string } }>;
+      }));
+    const selectedContract = reservedSelections
+      .flatMap((selection) => selection.scripts ?? [])
+      .find((row) => row.number === 2)?.qualityContract;
+    assert.equal(selectedContract?.referenceId, "gold-002");
 
-    const inventory = await getClientBatchInventory("dapital", params);
+    const inventory = await getClientBatchInventory("dapital", params, currentInventoryPassThrough);
     assert.deepEqual(inventory, {
       total: 7,
       rendered: 1,
@@ -127,21 +300,942 @@ describe("exclusive client auto-resume selection", () => {
       invalid: 1,
     });
 
+    const supplyRun = await startClientBatchRun(params, {
+      requestKey: "supply-shortage-001",
+      inventoryAssessment: currentInventoryPassThrough,
+    });
+    assert.equal(supplyRun.stage, "supplying-scripts");
+    assert.equal(supplyRun.params.limit, 2, "requested render count must never be shortened");
+    assert.equal(supplyRun.items?.length, 1);
+    assert.equal(supplyRun.supply?.shortage, 1);
+    assert.equal(supplyRun.supply?.completedCount, 0);
+    assert.equal("schedulerTask" in supplyRun, false);
+    assert.equal("preflightEvidence" in supplyRun, false);
+
+    const internalManifestPath = path.join(supplyRun.paths.runDir!, "run.json");
+    const originalManifestRaw = await readFile(internalManifestPath, "utf8");
+    const originalSelectionRaw = await readFile(supplyRun.paths.selectionPath!, "utf8");
+    type MutableProvenance = {
+      scriptSha256: string;
+      writer: { model: string; endpointOrigin: string };
+      reviewer: { model: string; endpointOrigin: string };
+    };
+    const writePairedProvenanceMutation = async (
+      mutate: (provenance: MutableProvenance) => void,
+    ) => {
+      const manifest = JSON.parse(originalManifestRaw) as {
+        items: Array<{ scriptProvenance: MutableProvenance }>;
+      };
+      const selectionEvidence = JSON.parse(originalSelectionRaw) as {
+        scripts: Array<{ scriptProvenance: MutableProvenance }>;
+      };
+      assert.ok(manifest.items[0]?.scriptProvenance);
+      assert.ok(selectionEvidence.scripts[0]?.scriptProvenance);
+      mutate(manifest.items[0].scriptProvenance);
+      mutate(selectionEvidence.scripts[0].scriptProvenance);
+      await writeFile(internalManifestPath, JSON.stringify(manifest, null, 2));
+      await writeFile(supplyRun.paths.selectionPath!, JSON.stringify(selectionEvidence, null, 2));
+    };
+
+    const narrowedManifest = JSON.parse(originalManifestRaw) as {
+      items: unknown[];
+      supply: { availableAtStart: number; shortage: number };
+    };
+    const narrowedSelection = JSON.parse(originalSelectionRaw) as { scripts: unknown[] };
+    narrowedManifest.items = [];
+    narrowedManifest.supply.availableAtStart = 0;
+    narrowedManifest.supply.shortage = 2;
+    narrowedSelection.scripts = [];
+    await writeFile(internalManifestPath, JSON.stringify(narrowedManifest, null, 2));
+    await writeFile(supplyRun.paths.selectionPath!, JSON.stringify(narrowedSelection, null, 2));
     await assert.rejects(
-      () => startClientBatchRun(params),
-      (error: unknown) => {
-        assert.ok(error instanceof ExclusiveBatchInventoryError);
-        assert.equal(error.requested, 2);
-        assert.equal(error.inventory.available, 1);
-        return true;
-      },
+      batchModule.readClientBatchRun("dapital", supplyRun.runId),
+      /exact initial available inventory/i,
+    );
+    await writeFile(internalManifestPath, originalManifestRaw);
+    await writeFile(supplyRun.paths.selectionPath!, originalSelectionRaw);
+
+    await writePairedProvenanceMutation((provenance) => {
+      provenance.scriptSha256 = "0".repeat(64);
+    });
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", supplyRun.runId),
+      /not bound to its run manifest evidence|valid model provenance receipt bound to this exact script/i,
+    );
+    await writeFile(internalManifestPath, originalManifestRaw);
+    await writeFile(supplyRun.paths.selectionPath!, originalSelectionRaw);
+
+    await writePairedProvenanceMutation((provenance) => {
+      provenance.writer.model = "claude-legacy-unapproved";
+      provenance.writer.endpointOrigin = "https://api.anthropic.com";
+    });
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", supplyRun.runId),
+      /current provider provenance.*does not match required/i,
+    );
+    await writeFile(internalManifestPath, originalManifestRaw);
+    await writeFile(supplyRun.paths.selectionPath!, originalSelectionRaw);
+
+    // A crash after the completed selection is durable but before run.json is
+    // switched must leave the original supplying run readable and retryable.
+    const renderingCandidatePath = path.join(supplyRun.paths.runDir!, "selection.rendering.json");
+    await writeFile(renderingCandidatePath, originalSelectionRaw);
+    const preSwitchRun = await batchModule.readClientBatchRun("dapital", supplyRun.runId);
+    assert.equal(preSwitchRun.stage, "supplying-scripts");
+    assert.equal(preSwitchRun.paths.selectionPath, supplyRun.paths.selectionPath);
+    await rm(renderingCandidatePath);
+    const batchSource = await readFile(
+      path.resolve(import.meta.dirname, "../lib/dapitalClientBatch.ts"),
+      "utf8",
+    );
+    const renderingSelectionPublish = batchSource.indexOf("await writeJsonAtomic(renderingSelectionPath");
+    const renderingManifestSwitch = batchSource.indexOf(
+      "await writeRunJson(runDir, run)",
+      renderingSelectionPublish,
+    );
+    assert.ok(renderingSelectionPublish >= 0 && renderingManifestSwitch > renderingSelectionPublish,
+      "the immutable completed selection must be durable before run.json switches to it");
+
+    const normalManifestPath = path.join(first.paths.runDir!, "run.json");
+    const normalManifestRaw = await readFile(normalManifestPath, "utf8");
+    const normalSelectionRaw = await readFile(first.paths.selectionPath!, "utf8");
+    const normalManifest = JSON.parse(normalManifestRaw) as {
+      items: Array<{ scriptProvenance: MutableProvenance }>;
+    };
+    const normalSelection = JSON.parse(normalSelectionRaw) as {
+      scripts: Array<{ scriptProvenance: MutableProvenance }>;
+    };
+    assert.ok(normalManifest.items[0]?.scriptProvenance);
+    assert.ok(normalSelection.scripts[0]?.scriptProvenance);
+    normalManifest.items[0].scriptProvenance.writer.model = "claude-legacy-unapproved";
+    normalSelection.scripts[0].scriptProvenance.writer.model = "claude-legacy-unapproved";
+    await writeFile(normalManifestPath, JSON.stringify(normalManifest, null, 2));
+    await writeFile(first.paths.selectionPath!, JSON.stringify(normalSelection, null, 2));
+    await assert.rejects(
+      batchModule.runExclusiveBatchRender(first.paths.runDir!),
+      /current provider provenance.*does not match required/i,
+      "the scheduler wrapper must reject stale provenance before entering the render CLI",
+    );
+    await writeFile(normalManifestPath, normalManifestRaw);
+    await writeFile(first.paths.selectionPath!, normalSelectionRaw);
+
+    const idempotentRetry = await startClientBatchRun(params, {
+      requestKey: "supply-shortage-001",
+      inventoryAssessment: currentInventoryPassThrough,
+    });
+    assert.equal(idempotentRetry.runId, supplyRun.runId);
+    await assert.rejects(
+      startClientBatchRun(params, {
+        requestKey: "supply-shortage-002",
+        inventoryAssessment: currentInventoryPassThrough,
+      }),
+      /different idempotency key.*unpersisted key alias/i,
     );
 
-    const inventoryAfterRejection = await getClientBatchInventory("dapital", params);
-    assert.deepEqual(inventoryAfterRejection, inventory);
+    const inventoryAfterRejection = await getClientBatchInventory(
+      "dapital",
+      params,
+      currentInventoryPassThrough,
+    );
+    assert.deepEqual(inventoryAfterRejection, {
+      ...inventory,
+      reserved: 5,
+      available: 0,
+    });
     const scheduler = JSON.parse(await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8")) as {
-      tasks?: unknown[];
+      tasks?: Array<{
+        id?: string;
+        command?: string;
+        uniqueKey?: string;
+        status?: string;
+        resourceUnits?: number;
+        priority?: number;
+      }>;
     };
-    assert.equal(scheduler.tasks?.length, 2);
+    assert.equal(scheduler.tasks?.length, 3);
+    const supplyTask = scheduler.tasks?.find((task) => task.id === supplyRun.schedulerTaskId);
+    assert.equal(supplyTask?.uniqueKey, "exclusive-supply:dapital");
+    assert.equal(supplyTask?.status, "queued");
+    assert.equal(supplyTask?.resourceUnits, 8, "an Exclusive supply+render task must reserve the whole VPS render budget");
+    assert.equal(supplyTask?.priority, 90, "Dapital must win when both Exclusive clients are queued");
+    assert.match(supplyTask?.command ?? "", /--run-supply=/);
+    assert.doesNotMatch(supplyTask?.command ?? "", /scripts\/generate-scripts\.ts/);
+    assert.match(supplyRun.logTail, /Supplying scripts/);
+    const normalTasks = scheduler.tasks?.filter((task) => task.id !== supplyRun.schedulerTaskId) ?? [];
+    assert.ok(normalTasks.every((task) => /--run-batch=/.test(task.command ?? "")),
+      "normal batches must revalidate their durable run before entering the render CLI");
+    assert.ok(normalTasks.every((task) => !/cli-render-batch\.ts/.test(task.command ?? "")),
+      "the scheduler must never bypass the strict run-state execution boundary");
+
+    const preflightLog = await readFile(supplyRun.paths.logPath, "utf8");
+    const preflightWorkbook = await readFile(workbookPath, "utf8");
+    const removeSupplySchedulerTask = async () => {
+      const state = JSON.parse(
+        await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
+      ) as {
+        version: 1;
+        updatedAt: string;
+        tasks: Array<{ id: string }>;
+        events: Array<{ taskId?: string }>;
+      };
+      await writeFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, JSON.stringify({
+        ...state,
+        updatedAt: new Date().toISOString(),
+        tasks: state.tasks.filter((task) => task.id !== supplyRun.schedulerTaskId),
+        events: state.events.filter((event) => event.taskId !== supplyRun.schedulerTaskId),
+      }, null, 2));
+    };
+
+    // Simulate a process crash after the versioned run manifest became
+    // durable but before scheduler enqueue. The exact same request key may
+    // restore only the same prebuilt task and must not touch the workbook.
+    await removeSupplySchedulerTask();
+    const reconciled = await startClientBatchRun(params, {
+      requestKey: "supply-shortage-001",
+      inventoryAssessment: currentInventoryPassThrough,
+    });
+    assert.equal(reconciled.runId, supplyRun.runId);
+    const schedulerAfterReconcile = JSON.parse(
+      await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
+    ) as { tasks?: Array<{ id?: string }> };
+    assert.equal(
+      schedulerAfterReconcile.tasks?.filter((task) => task.id === supplyRun.schedulerTaskId).length,
+      1,
+    );
+    assert.equal(await readFile(workbookPath, "utf8"), preflightWorkbook);
+    await assert.rejects(readFile(path.join(supplyRun.paths.runDir, "script-supply")), /ENOENT/);
+
+    // Any start/transaction/output ambiguity keeps the orphan fail-closed and
+    // leaves both scheduler state and paid-source workbook untouched.
+    await removeSupplySchedulerTask();
+    await writeFile(supplyRun.paths.logPath, `${preflightLog}ambiguous-start-evidence\n`);
+    await assert.rejects(
+      startClientBatchRun(params, {
+        requestKey: "supply-shortage-001",
+        inventoryAssessment: currentInventoryPassThrough,
+      }),
+      /preflight evidence changed.*refusing scheduler resubmission/i,
+    );
+    const schedulerAfterAmbiguity = JSON.parse(
+      await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
+    ) as { tasks?: Array<{ id?: string }> };
+    assert.equal(schedulerAfterAmbiguity.tasks?.some((task) => task.id === supplyRun.schedulerTaskId), false);
+    assert.equal(await readFile(workbookPath, "utf8"), preflightWorkbook);
+
+    // Restore the exact preflight bytes so the remainder of this fixture can
+    // prove the terminal same-key response-loss behavior as before.
+    await writeFile(supplyRun.paths.logPath, preflightLog);
+    await startClientBatchRun(params, {
+      requestKey: "supply-shortage-001",
+      inventoryAssessment: currentInventoryPassThrough,
+    });
+
+    // Even after the original task is terminal, a response-loss retry with
+    // its persisted key must resolve to the old run and never enqueue spend.
+    await writeFile(supplyRun.paths.exitCodePath, "0\n");
+    await writeFile(supplyRun.paths.completedAtPath, new Date().toISOString());
+    const completedRetry = await startClientBatchRun(params, {
+      requestKey: "supply-shortage-001",
+      inventoryAssessment: currentInventoryPassThrough,
+    });
+    assert.equal(completedRetry.runId, supplyRun.runId);
+    const schedulerAfterCompletedRetry = JSON.parse(
+      await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
+    ) as { tasks?: unknown[] };
+    assert.equal(schedulerAfterCompletedRetry.tasks?.length, 3);
+
+    const runManifestPath = path.join(supplyRun.paths.runDir, "run.json");
+    const validRunManifestRaw = await readFile(runManifestPath, "utf8");
+    const validRunManifest = JSON.parse(validRunManifestRaw) as {
+      items: Array<{ scriptProvenance: { reviewer: Record<string, unknown> } }>;
+      outputs: unknown[];
+    };
+    const schedulerBeforeCorruptionChecks = await readFile(
+      process.env.VPS_RENDER_SCHEDULER_STATE_PATH!,
+      "utf8",
+    );
+    const assertManifestRejectedWithoutSideEffects = async (
+      value: unknown,
+      pattern: RegExp,
+    ) => {
+      const corruptedRaw = JSON.stringify(value, null, 2);
+      await writeFile(runManifestPath, corruptedRaw);
+      await assert.rejects(
+        batchModule.readClientBatchRun("dapital", supplyRun.runId),
+        pattern,
+      );
+      assert.equal(await readFile(runManifestPath, "utf8"), corruptedRaw);
+      assert.equal(
+        await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
+        schedulerBeforeCorruptionChecks,
+      );
+    };
+    await assertManifestRejectedWithoutSideEffects({
+      ...validRunManifest,
+      items: validRunManifest.items.map((item, index) => index === 0
+        ? {
+            ...item,
+            scriptProvenance: {
+              ...item.scriptProvenance,
+              reviewer: { ...item.scriptProvenance.reviewer, unexpected: "field" },
+            },
+          }
+        : item),
+    }, /openai-responses receipt contains unsupported field unexpected/i);
+    await assertManifestRejectedWithoutSideEffects({
+      ...validRunManifest,
+      outputs: [{
+        number: supplyRun.items![0]!.number,
+        contractDigest: "NOT-A-DIGEST",
+        publishAuthority: { readyToPost: false, qaStatus: "unscored", gateScore: null },
+      }],
+    }, /output 0 contract digest is invalid/i);
+    await writeFile(runManifestPath, validRunManifestRaw);
+  });
+
+  it("treats a validated ready repair as consuming its original workbook variant", async () => {
+    const workbookPath = process.env.DAPITAL_SCRIPT_XLSX!;
+    const outputDir = process.env.DAPITAL_RENDER_DIR!;
+    const number = 501;
+    const angle = "ready repair inventory lineage";
+    const script = scriptFor(angle);
+    const qualityContract = qualityContractFor(script);
+    const contractDigest = exclusiveVisualContractDigest(qualityContract);
+    const baseVariant = exclusiveVariantId(number, angle);
+    const repairVariant = `${baseVariant}-repair1`;
+    const baseArtifactId = `exclusive:dapital:${baseVariant}`;
+    const repairArtifactId = `exclusive:dapital:${repairVariant}`;
+    const repairPath = path.join(outputDir, `dapital-${repairVariant}.mp4`);
+    await mkdir(outputDir, { recursive: true });
+    await writeFile(workbookPath, JSON.stringify({
+      scripts: [{
+        number,
+        angle,
+        script,
+        qualityContract,
+        scriptProvenance: scriptProvenanceFor(script),
+      }],
+    }));
+    artifactStore.upsertRenderArtifact({
+      id: baseArtifactId,
+      variantId: baseVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: angle,
+      filePath: path.join(outputDir, `dapital-${baseVariant}.quarantined.mp4`),
+      qaStatus: "repair",
+      gateScore: 72,
+      gateDecision: "repair",
+      readyToPost: false,
+      repairRound: 0,
+      metadata: { contractDigest },
+    });
+    await writeFile(repairPath, "validated-ready-repair");
+    artifactStore.upsertRenderArtifact({
+      id: repairArtifactId,
+      variantId: repairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: baseArtifactId,
+      groupId: "exclusive:dapital",
+      title: angle,
+      filePath: repairPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest },
+    });
+    artifactStore.markArtifactSuperseded(baseArtifactId, repairArtifactId);
+
+    const inventory = await batchModule.getClientBatchInventory(
+      "dapital",
+      { count: 1 },
+      currentInventoryPassThrough,
+    );
+    assert.deepEqual(inventory, {
+      total: 1,
+      rendered: 1,
+      reserved: 0,
+      available: 0,
+      invalid: 0,
+    });
+  });
+
+  it("plans bounded chunks and treats partial script output as a hard failure", () => {
+    assert.deepEqual(batchModule.planExclusiveSupplyChunks(0), []);
+    assert.deepEqual(batchModule.planExclusiveSupplyChunks(1), [1]);
+    assert.deepEqual(batchModule.planExclusiveSupplyChunks(8), [3, 3, 2]);
+    assert.deepEqual(batchModule.planExclusiveSupplyChunks(60), Array(20).fill(3));
+    assert.ok(batchModule.validateExclusiveSupplyRows("dapital", [], 3)
+      .some((issue) => /0\/3 required scripts/.test(issue)));
+  });
+
+  it("rejects missing, wrong-model, and non-Vector supply provenance before commit", () => {
+    const script = scriptFor("new supply provenance gate");
+    const baseRow = {
+      number: 801,
+      angle: "new supply provenance gate",
+      script,
+      qualityContract: qualityContractFor(script),
+      scriptProvenance: scriptProvenanceFor(script),
+    };
+    const validIssues = batchModule.validateExclusiveSupplyRows("dapital", [baseRow], 1);
+    assert.ok(!validIssues.some((issue) => /provenance|model|endpoint origin/i.test(issue)), validIssues.join("; "));
+
+    const missingIssues = batchModule.validateExclusiveSupplyRows(
+      "dapital",
+      [{ ...baseRow, scriptProvenance: undefined }],
+      1,
+    );
+    assert.match(missingIssues.join(" "), /valid model provenance receipt/i);
+
+    const wrongModelIssues = batchModule.validateExclusiveSupplyRows("dapital", [{
+      ...baseRow,
+      scriptProvenance: {
+        ...baseRow.scriptProvenance,
+        writer: { ...baseRow.scriptProvenance.writer, model: "claude-legacy-unapproved" },
+      },
+    }], 1);
+    assert.match(wrongModelIssues.join(" "), /does not match required claude-sonnet-5/i);
+
+    const nonVectorIssues = batchModule.validateExclusiveSupplyRows("dapital", [{
+      ...baseRow,
+      scriptProvenance: {
+        ...baseRow.scriptProvenance,
+        writer: { ...baseRow.scriptProvenance.writer, endpointOrigin: "https://api.anthropic.com" },
+        reviewer: { ...baseRow.scriptProvenance.reviewer, endpointOrigin: "https://api.openai.com" },
+      },
+    }], 1);
+    assert.match(nonVectorIssues.join(" "), /does not match required https:\/\/vectorengine\.ai/i);
+  });
+
+  it("excludes stale current-asset contracts, rebuilds legacy-safe authority, and auto-supplies the exact shortage", async () => {
+    const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
+    await rm(batchRoot, { recursive: true, force: true });
+    await writeFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      tasks: [],
+      events: [],
+    }));
+
+    const outputDir = process.env.DAPITAL_RENDER_DIR!;
+    const workbookPath = process.env.DAPITAL_SCRIPT_XLSX!;
+    await mkdir(outputDir, { recursive: true });
+    const validScript = scriptFor("metals");
+    const missingScript = scriptFor("agriculture");
+    const malformedScript = scriptFor("insurance");
+    const misboundScript = scriptFor("logistics");
+    const currentAssetGapScript = scriptFor("current asset gap");
+    const wrongModelScript = scriptFor("wrong model receipt");
+    const nonVectorScript = scriptFor("non vector receipt");
+    const historicalContract = qualityContractFor(validScript);
+    const historicalRows = [
+      {
+        number: 101,
+        angle: "legacy safe contract",
+        script: validScript,
+        qualityContract: historicalContract,
+        scriptProvenance: scriptProvenanceFor(validScript),
+      },
+      {
+        number: 102,
+        angle: "legacy without contract",
+        script: missingScript,
+        scriptProvenance: scriptProvenanceFor(missingScript),
+      },
+      {
+        number: 103,
+        angle: "malformed contract",
+        script: malformedScript,
+        qualityContract: { approved: true },
+        scriptProvenance: scriptProvenanceFor(malformedScript),
+      },
+      {
+        number: 104,
+        angle: "contract bound to another script",
+        script: misboundScript,
+        qualityContract: qualityContractFor(validScript),
+        scriptProvenance: scriptProvenanceFor(misboundScript),
+      },
+      {
+        number: 105,
+        angle: "structurally valid but unavailable current assets",
+        script: currentAssetGapScript,
+        qualityContract: qualityContractFor(currentAssetGapScript),
+        scriptProvenance: scriptProvenanceFor(currentAssetGapScript),
+      },
+      {
+        number: 106,
+        angle: "structurally valid but wrong writer receipt",
+        script: wrongModelScript,
+        qualityContract: qualityContractFor(wrongModelScript),
+        scriptProvenance: {
+          ...scriptProvenanceFor(wrongModelScript),
+          writer: {
+            ...scriptProvenanceFor(wrongModelScript).writer,
+            model: "claude-legacy-unapproved",
+          },
+        },
+      },
+      {
+        number: 107,
+        angle: "structurally valid but old non-Vector receipt",
+        script: nonVectorScript,
+        qualityContract: qualityContractFor(nonVectorScript),
+        scriptProvenance: {
+          ...scriptProvenanceFor(nonVectorScript),
+          writer: {
+            ...scriptProvenanceFor(nonVectorScript).writer,
+            endpointOrigin: "https://api.anthropic.com",
+          },
+          reviewer: {
+            ...scriptProvenanceFor(nonVectorScript).reviewer,
+            endpointOrigin: "https://api.openai.com",
+          },
+        },
+      },
+    ];
+    await writeFile(workbookPath, JSON.stringify({ scripts: historicalRows }, null, 2));
+    const originalWorkbook = await readFile(workbookPath, "utf8");
+    const params = {
+      clientId: "dapital",
+      start: 1,
+      limit: 5,
+      renderConcurrency: 1,
+      xlsxPath: workbookPath,
+      coverImagePath: batchModule.defaultClientBatchParams("dapital").coverImagePath,
+      outputDir,
+      baseUrl: "http://127.0.0.1:3000",
+    };
+    let currentInventoryRebuilds = 0;
+    const currentInventoryAssessment: ExclusiveCurrentInventoryAssessmentOptions = {
+      rebuildCurrentContract: async (rebuildParams) => {
+        currentInventoryRebuilds += 1;
+        if (rebuildParams.script === currentAssetGapScript) {
+          throw new Error("approved current asset inventory cannot form a contract");
+        }
+        const submitted = qualityContractFor(rebuildParams.script);
+        return {
+          ...submitted,
+          lines: submitted.lines.map((line, index) => index === 0
+            ? { ...line, assetIds: ["current-approved-asset-line-1"] }
+            : line),
+        };
+      },
+    };
+    const { assessCurrentExclusiveProductionInventory } = await import(
+      "../lib/exclusiveProductionInventory"
+    );
+    const { readExclusiveScriptWorkbook } = await import("../lib/exclusiveBatchWorkbook");
+    const directAssessment = await assessCurrentExclusiveProductionInventory(
+      "dapital",
+      await readExclusiveScriptWorkbook(workbookPath),
+      currentInventoryAssessment,
+    );
+    assert.match(
+      directAssessment.rejected.find((row) => row.number === 105)?.issues.join(" ") ?? "",
+      /current server asset inventory assessment failed: approved current asset inventory cannot form a contract/i,
+    );
+    assert.match(
+      directAssessment.rejected.find((row) => row.number === 106)?.issues.join(" ") ?? "",
+      /claude-legacy-unapproved does not match required claude-sonnet-5/i,
+    );
+    assert.match(
+      directAssessment.rejected.find((row) => row.number === 107)?.issues.join(" ") ?? "",
+      /endpoint origin https:\/\/api\.anthropic\.com does not match required https:\/\/vectorengine\.ai/i,
+    );
+    assert.deepEqual(
+      directAssessment.producibleRows.map((row) => row.number),
+      [101, 102, 103, 104],
+      `missing, malformed, and misbound historical contracts are salvageable only through a current rebuild: ${JSON.stringify(directAssessment.rejected)}`,
+    );
+
+    assert.deepEqual(await batchModule.getClientBatchInventory(
+      "dapital",
+      params,
+      currentInventoryAssessment,
+    ), {
+      total: 7,
+      rendered: 0,
+      reserved: 0,
+      available: 4,
+      invalid: 3,
+    });
+    const run = await batchModule.startClientBatchRun(params, {
+      requestKey: "contract-shortage-001",
+      inventoryAssessment: currentInventoryAssessment,
+    });
+    assert.equal(run.stage, "supplying-scripts");
+    assert.equal(run.items?.length, 4);
+    assert.deepEqual(run.items?.map((item) => item.number), [101, 102, 103, 104]);
+    assert.equal(run.supply?.shortage, 1);
+    assert.equal(await readFile(workbookPath, "utf8"), originalWorkbook,
+      "queueing auto-supply must preserve every historical workbook row");
+
+    const selection = JSON.parse(await readFile(run.paths.selectionPath!, "utf8")) as {
+      scripts?: Array<{
+        number: number;
+        qualityContract?: ExclusiveVisualContract;
+        scriptProvenance?: ExclusiveScriptGenerationProvenance;
+      }>;
+    };
+    assert.deepEqual(selection.scripts?.map((row) => row.number), [101, 102, 103, 104]);
+    assert.ok(selection.scripts?.every((row) => row.qualityContract?.scriptSha256 ===
+      createHash("sha256").update(historicalRows.find((source) => source.number === row.number)!.script).digest("hex")));
+    const selectedContract = selection.scripts?.[0]?.qualityContract;
+    assert.ok(selectedContract);
+    assert.deepEqual(selectedContract.lines[0]?.assetIds, ["current-approved-asset-line-1"]);
+    assert.notEqual(
+      exclusiveVisualContractDigest(selectedContract),
+      exclusiveVisualContractDigest(historicalContract),
+      "the reserved selection must use current rebuilt authority, not the historical digest",
+    );
+    assert.deepEqual(
+      selection.scripts?.[0]?.scriptProvenance,
+      scriptProvenanceFor(validScript),
+      "refreshing the contract must preserve the SHA-bound writer/reviewer receipt",
+    );
+    assert.deepEqual(
+      run.items?.[0]?.scriptProvenance,
+      scriptProvenanceFor(validScript),
+      "the public run item must retain the exact provider-route receipt",
+    );
+    assert.equal(currentInventoryRebuilds, 15,
+      "direct check, inventory preview, and reservation each rebuild every provenance-valid historical row");
+
+    const reservedItem = run.items?.[0];
+    assert.ok(reservedItem);
+    const readyVideoPath = path.join(run.params.outputDir, `dapital-${reservedItem.variantId}.mp4`);
+    await mkdir(path.dirname(readyVideoPath), { recursive: true });
+    await writeFile(readyVideoPath, "real-batch-output");
+    const selectedDigest = exclusiveVisualContractDigest(selectedContract);
+    const manifestResult = {
+      number: reservedItem.number,
+      variantId: reservedItem.variantId,
+      status: "done",
+      outputPath: readyVideoPath,
+      qaStatus: "pass",
+      gateScore: 91,
+      publishReady: true,
+    };
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [manifestResult],
+    }));
+    const missingDigest = await batchModule.readClientBatchRun("dapital", run.runId);
+    assert.equal(missingDigest.outputs[0]?.publishAuthority.readyToPost, false);
+    assert.equal(missingDigest.outputs[0]?.videoPath, undefined);
+    assert.match(missingDigest.outputs[0]?.error ?? "", /missing its authoritative contract digest/i);
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        contractDigest: "NOT-A-DIGEST",
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /contract digest is not a lowercase SHA-256 digest/i,
+    );
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{ ...manifestResult, contractDigest: selectedDigest }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /has no authoritative ready artifact for its exact MP4/i,
+    );
+    const baseArtifactId = `exclusive:dapital:${reservedItem.variantId}`;
+    artifactStore.upsertRenderArtifact({
+      id: baseArtifactId,
+      variantId: reservedItem.variantId,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: reservedItem.angle,
+      filePath: readyVideoPath,
+      qaStatus: "pass",
+      gateScore: 91,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 0,
+      metadata: { contractDigest: selectedDigest },
+    });
+    const refreshed = await batchModule.readClientBatchRun("dapital", run.runId);
+    assert.deepEqual(refreshed.outputs[0]?.publishAuthority, {
+      readyToPost: true,
+      qaStatus: "pass",
+      gateScore: 91,
+    });
+    assert.equal(refreshed.outputs[0]?.videoPath, readyVideoPath);
+    assert.equal(refreshed.outputs[0]?.contractDigest, selectedDigest);
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        gateScore: 99,
+        contractDigest: selectedDigest,
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /gate authority does not match its authoritative artifact/i,
+    );
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        status: "failed",
+        contractDigest: selectedDigest,
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /must have done or cached status/i,
+    );
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{ ...manifestResult, contractDigest: "b".repeat(64) }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /contract digest does not match its authoritative artifact/i,
+    );
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [
+        { ...manifestResult, contractDigest: selectedDigest },
+        {
+          ...manifestResult,
+          variantId: `${reservedItem.variantId}-repair2`,
+          contractDigest: selectedDigest,
+        },
+      ],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /duplicate script number/i,
+    );
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [
+        { ...manifestResult, contractDigest: selectedDigest },
+        {
+          ...manifestResult,
+          number: reservedItem.number + 10_000,
+          contractDigest: selectedDigest,
+        },
+      ],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /duplicate variant/i,
+    );
+
+    const repairVariant = `${reservedItem.variantId}-repair1`;
+    const repairVideoPath = path.join(run.params.outputDir, `dapital-${repairVariant}.mp4`);
+    await writeFile(repairVideoPath, "real-repair-batch-output");
+    const repairArtifactId = `exclusive:dapital:${repairVariant}`;
+    artifactStore.upsertRenderArtifact({
+      id: repairArtifactId,
+      variantId: repairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: baseArtifactId,
+      groupId: "exclusive:dapital",
+      title: reservedItem.angle,
+      filePath: repairVideoPath,
+      qaStatus: "pass",
+      gateScore: 91,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: selectedDigest },
+    });
+    artifactStore.markArtifactSuperseded(baseArtifactId, repairArtifactId);
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        variantId: repairVariant,
+        outputPath: repairVideoPath,
+        contractDigest: selectedDigest,
+      }],
+    }));
+    const repaired = await batchModule.readClientBatchRun("dapital", run.runId);
+    assert.equal(repaired.outputs[0]?.variantId, repairVariant);
+    assert.equal(repaired.outputs[0]?.videoPath, repairVideoPath);
+    assert.equal(repaired.outputs[0]?.contractDigest, selectedDigest);
+
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        variantId: "xlsx-999-stolen-publish",
+        contractDigest: selectedDigest,
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /does not belong to reserved variant/i,
+    );
+
+    const outsideDir = path.join(generatedDir, "outside-batch-output");
+    await mkdir(outsideDir, { recursive: true });
+    const outsideOutputPath = path.join(outsideDir, path.basename(readyVideoPath));
+    await writeFile(outsideOutputPath, "must-not-be-downloadable");
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        outputPath: outsideOutputPath,
+        contractDigest: selectedDigest,
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /outside the server-authoritative output directory/i,
+    );
+
+    const symlinkVariant = `${reservedItem.variantId}-repair9`;
+    const symlinkOutputPath = path.join(run.params.outputDir, `dapital-${symlinkVariant}.mp4`);
+    const symlinkTarget = path.join(generatedDir, "outside-symlink-target.mp4");
+    await writeFile(symlinkTarget, "must-not-follow-symlink");
+    await symlink(symlinkTarget, symlinkOutputPath);
+    await writeFile(run.paths.resultManifestPath!, JSON.stringify({
+      results: [{
+        ...manifestResult,
+        variantId: symlinkVariant,
+        outputPath: symlinkOutputPath,
+        contractDigest: selectedDigest,
+      }],
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", run.runId),
+      /must not be a symbolic link/i,
+    );
+  });
+
+  it("rejects unversioned legacy run manifests instead of trusting their output paths", async () => {
+    const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
+    const runId = "dapital-20260713T010203-fallback";
+    const runDir = path.join(batchRoot, runId);
+    await mkdir(runDir, { recursive: true });
+    await writeFile(path.join(runDir, "run.json"), JSON.stringify({
+      runId,
+      createdAt: "2026-07-13T01:02:03.000Z",
+      status: "running",
+      params: batchModule.defaultClientBatchParams("dapital"),
+      paths: { runDir },
+    }));
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", runId),
+      /missing required field version/i,
+    );
+  });
+
+  it("rejects a versioned manifest whose server-owned paths were redirected", async () => {
+    const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
+    const runId = "dapital-20260713T010204-samename";
+    const runDir = path.join(batchRoot, runId);
+    await mkdir(runDir, { recursive: true });
+    await writeFile(path.join(runDir, "run.json"), JSON.stringify({
+      version: 1,
+      runId,
+      createdAt: "2026-07-13T01:02:04.000Z",
+      status: "queued",
+      schedulerTaskId: `exclusive-${runId}`,
+      stage: "rendering",
+      params: {
+        ...batchModule.defaultClientBatchParams("dapital"),
+        start: 302,
+        limit: 1,
+        outputDir: path.join(generatedDir, "attacker-selected-output"),
+      },
+      inventoryAtStart: { total: 1, rendered: 0, reserved: 0, available: 1, invalid: 0 },
+      items: [],
+      paths: {
+        runDir,
+        logPath: path.join(runDir, "batch.log"),
+        exitCodePath: path.join(runDir, "exit-code.txt"),
+        completedAtPath: path.join(runDir, "completed-at.txt"),
+        selectionPath: path.join(runDir, "selection.json"),
+        resultManifestPath: path.join(runDir, "results.json"),
+      },
+      logTail: "",
+      outputs: [],
+      schedulerTask: {},
+      preflightEvidence: {},
+    }));
+    const before = await readFile(path.join(runDir, "run.json"), "utf8");
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", runId),
+      /output directory is not the current server-owned client output directory/i,
+    );
+    assert.equal(await readFile(path.join(runDir, "run.json"), "utf8"), before);
+  });
+
+  it("fails closed before creating a batch when durable scheduler state is corrupt", async () => {
+    const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
+    await rm(batchRoot, { recursive: true, force: true });
+    const workbookPath = process.env.DAPITAL_SCRIPT_XLSX!;
+    const script = scriptFor("scheduler corruption");
+    await writeFile(workbookPath, JSON.stringify({
+      scripts: [{
+        number: 201,
+        angle: "scheduler corruption",
+        script,
+        qualityContract: qualityContractFor(script),
+        scriptProvenance: scriptProvenanceFor(script),
+      }],
+    }, null, 2));
+    const corruptState = "{not valid scheduler state";
+    await writeFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, corruptState);
+
+    await assert.rejects(
+      batchModule.startClientBatchRun({
+        clientId: "dapital",
+        start: 201,
+        limit: 1,
+        renderConcurrency: 1,
+        xlsxPath: workbookPath,
+        coverImagePath: batchModule.defaultClientBatchParams("dapital").coverImagePath,
+        outputDir: process.env.DAPITAL_RENDER_DIR!,
+        baseUrl: "http://127.0.0.1:3000",
+      }, {
+        requestKey: "must-not-queue-on-corruption",
+        inventoryAssessment: currentInventoryPassThrough,
+      }),
+      /scheduler state .* invalid JSON/i,
+    );
+    assert.equal(await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"), corruptState);
+    assert.match(await readFile(workbookPath, "utf8"), /scheduler corruption/);
+  });
+
+  it("makes the deployment inventory checker await the current-server assessment", async () => {
+    const source = await readFile(
+      path.resolve(import.meta.dirname, "../scripts/check-exclusive-production-inventory.ts"),
+      "utf8",
+    );
+    assert.match(
+      source,
+      /await assessCurrentExclusiveProductionInventory\(companyId, rows\)/,
+    );
+    assert.doesNotMatch(source, /assessExclusiveProductionInventory\(companyId, rows\)/);
+  });
+
+  it("rejects path-like batch run ids before reading outside the batch root", async () => {
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", "../../outside"),
+      /Invalid dapital batch run id/,
+    );
+    await assert.rejects(
+      batchModule.readClientBatchRun("dapital", "dapital-cli-not-a-pid"),
+      /Active dapital CLI batch .* was not found/,
+    );
   });
 });

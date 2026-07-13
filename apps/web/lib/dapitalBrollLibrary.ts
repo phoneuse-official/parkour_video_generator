@@ -63,7 +63,101 @@ export type DapitalLibraryCandidateSummary = {
   qaStatus: DapitalLibraryClip["qaStatus"];
   approvalBasis: DapitalLibraryClip["approvalBasis"];
   librarySlotTypes: DapitalLibrarySlot[];
+  /** Spoken-line keywords that are actually present in semantic clip metadata.
+   * Optional only for backwards-compatible fixture/custom loaders; the real
+   * library loader always supplies all three relevance fields. */
+  keywordOverlap?: number;
+  keywordCoverage?: number;
+  matchedKeywords?: string[];
+  reactionCategoryOverlap?: number;
+  matchedReactionCategories?: string[];
 };
+
+export type DapitalCandidateSemanticRelevance = {
+  keywordOverlap: number;
+  keywordCoverage: number;
+  matchedKeywords: string[];
+};
+
+const SEMANTIC_STOP_WORDS = new Set([
+  "about", "after", "again", "against", "almost", "along", "already", "also", "another",
+  "around", "because", "before", "being", "beside", "between", "both", "could", "does",
+  "doing", "during", "each", "every", "from", "gets", "going", "have", "having", "into",
+  "just", "more", "most", "much", "only", "other", "over", "really", "should", "still",
+  "than", "that", "their", "them", "then", "there", "these", "they", "this", "those",
+  "through", "under", "until", "very", "want", "what", "when", "where", "which", "while",
+  "with", "would", "your", "mine", "ours", "peter", "stewie", "dapital", "cluely",
+  "interviewcoder", "trade", "trading", "market", "approved", "official", "visual", "video",
+  "image", "content",
+]);
+
+function substantiveSemanticKeywords(text: string): string[] {
+  return [...new Set(
+    (text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+      .filter((word) => word.length >= 4 && !SEMANTIC_STOP_WORDS.has(word)),
+  )];
+}
+
+function conservativeSemanticForms(token: string): Set<string> {
+  const forms = new Set([token]);
+  if (token.length >= 6 && token.endsWith("ies")) {
+    forms.add(`${token.slice(0, -3)}y`);
+  } else if (
+    token.length >= 5 &&
+    token.endsWith("s") &&
+    !token.endsWith("ss") &&
+    !token.endsWith("ous")
+  ) {
+    forms.add(token.slice(0, -1));
+  }
+  if (token.length >= 7 && token.endsWith("ing")) {
+    const root = token.slice(0, -3);
+    forms.add(root);
+    forms.add(`${root}e`);
+    if (/([a-z])\1$/.test(root)) forms.add(root.slice(0, -1));
+  }
+  if (token.length >= 6 && token.endsWith("ed")) {
+    const root = token.slice(0, -2);
+    forms.add(root);
+    forms.add(`${root}e`);
+    if (token.endsWith("ied")) forms.add(`${token.slice(0, -3)}y`);
+  }
+  return forms;
+}
+
+function semanticKeywordRelevance(searchableText: string, spokenText: string): DapitalCandidateSemanticRelevance {
+  const searchableTokens = searchableText.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const searchableForms = new Set(searchableTokens.flatMap((token) => [...conservativeSemanticForms(token)]));
+  const keywords = substantiveSemanticKeywords(spokenText);
+  const matchedKeywords = keywords.filter((keyword) =>
+    [...conservativeSemanticForms(keyword)].some((form) => searchableForms.has(form)),
+  );
+  return {
+    keywordOverlap: matchedKeywords.length,
+    keywordCoverage: keywords.length === 0 ? 0 : matchedKeywords.length / keywords.length,
+    matchedKeywords,
+  };
+}
+
+/** Semantic relevance is deliberately independent from slot/format score.
+ * A landscape clip in the correct manifest can score well while being about
+ * something else; contracts use this signal to reject that false positive. */
+export function dapitalCandidateSemanticRelevance(
+  candidate: Pick<
+    DapitalLibraryCandidateSummary,
+    "summary" | "group" | "semanticTags" | "assetIntents" | "memeCategories" | "hookUseCases"
+  >,
+  spokenText: string,
+): DapitalCandidateSemanticRelevance {
+  return semanticKeywordRelevance([
+    candidate.summary ?? "",
+    candidate.group ?? "",
+    candidate.semanticTags.join(" "),
+    candidate.assetIntents.join(" "),
+    candidate.memeCategories.join(" "),
+    candidate.hookUseCases.join(" "),
+  ].join(" "), spokenText);
+}
 
 type ResolvedDapitalBroll = {
   url: string;
@@ -681,11 +775,14 @@ function clipSearchableText(clip: DapitalLibraryClip): string {
 }
 
 function claimKeywordOverlap(clip: DapitalLibraryClip, segment: PlannedSegment): number {
-  const searchable = clipSearchableText(clip);
-  const keywords = sourceText(segment)
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word.length >= 4 && !["dapital", "trade", "trading", "market"].includes(word));
-  return Array.from(new Set(keywords)).filter((word) => searchable.includes(word)).length;
+  return semanticKeywordRelevance([
+    clip.summary ?? "",
+    clip.group ?? "",
+    clip.semanticTags.join(" "),
+    clip.assetIntents.join(" "),
+    clip.memeCategories.join(" "),
+    clip.hookUseCases.join(" "),
+  ].join(" "), segment.text).keywordOverlap;
 }
 
 function scoreClip(clip: DapitalLibraryClip, slot: DapitalLibrarySlot, segment: PlannedSegment): number {
@@ -835,29 +932,44 @@ export async function listDapitalLibraryCandidatesForSlot(params: {
         scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
     }))
     .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId))
-    .slice(0, Math.max(1, Math.min(20, params.limit ?? 8)))
-    .map(({ clip, score }) => ({
-      clipId: clip.clipId,
-      slot: params.slot,
-      mediaType: mediaTypeFromPath(clip.localPath),
-      width: clip.width,
-      height: clip.height,
-      durationSec: clip.durationSec,
-      score,
-      group: clip.group,
-      summary: clip.summary,
-      semanticTags: clip.semanticTags,
-      assetIntents: clip.assetIntents,
-      memeCategories: clip.memeCategories,
-      hookUseCases: clip.hookUseCases,
-      selectionPriority: clip.selectionPriority,
-      sourceManifest: clip.sourceManifest,
-      rightsStatus: clip.rightsStatus,
-      allowedUse: clip.allowedUse,
-      qaStatus: clip.qaStatus,
-      approvalBasis: clip.approvalBasis,
-      librarySlotTypes: clip.slotTypes,
-    }));
+    // Contract preflight needs to authority/relevance-filter *after* this
+    // ranking step. Keep the default small for ordinary callers, but honor a
+    // larger explicit local-only pool so an official clip ranked below stock
+    // metadata is not accidentally hidden from the fail-closed allocator.
+    .slice(0, Math.max(1, Math.min(200, params.limit ?? 8)))
+    .map(({ clip, score }) => {
+      const summary: DapitalLibraryCandidateSummary = {
+        clipId: clip.clipId,
+        slot: params.slot,
+        mediaType: mediaTypeFromPath(clip.localPath),
+        width: clip.width,
+        height: clip.height,
+        durationSec: clip.durationSec,
+        score,
+        group: clip.group,
+        summary: clip.summary,
+        semanticTags: clip.semanticTags,
+        assetIntents: clip.assetIntents,
+        memeCategories: clip.memeCategories,
+        hookUseCases: clip.hookUseCases,
+        selectionPriority: clip.selectionPriority,
+        sourceManifest: clip.sourceManifest,
+        rightsStatus: clip.rightsStatus,
+        allowedUse: clip.allowedUse,
+        qaStatus: clip.qaStatus,
+        approvalBasis: clip.approvalBasis,
+        librarySlotTypes: clip.slotTypes,
+      };
+      const reactionCategories = clipMemeCategories(clip);
+      const matchedReactionCategories = [...desiredMemeCategories(params.segment)]
+        .filter((category) => reactionCategories.has(category));
+      return {
+        ...summary,
+        ...dapitalCandidateSemanticRelevance(summary, params.segment.text),
+        matchedReactionCategories,
+        reactionCategoryOverlap: matchedReactionCategories.length,
+      };
+    });
 }
 
 // Product/CTA slots demand real brand footage (official account uploads or
@@ -966,12 +1078,38 @@ export function rotateNearTopCandidates<T>(
   return [...pool, ...candidates.slice(poolSize)];
 }
 
+/**
+ * Fail-closed contract filter.  The quality contract is allowed to narrow an
+ * already rights/QA/slot-approved candidate list, but it can never add a clip
+ * that the normal library safety checks rejected.
+ */
+export function restrictCandidatesToRequiredClipIds<T extends { clip: { clipId: string } }>(
+  candidates: T[],
+  requiredClipIds: readonly string[] | undefined,
+): T[] {
+  if (requiredClipIds === undefined) {
+    return candidates;
+  }
+  const required = new Set(requiredClipIds.map((clipId) => clipId.trim()).filter(Boolean));
+  if (required.size === 0) {
+    return [];
+  }
+  return candidates.filter((candidate) => required.has(candidate.clip.clipId));
+}
+
 export async function resolveDapitalLibraryBroll(params: {
   slot: DapitalLibrarySlot;
   segment: PlannedSegment;
   usedBrollUrls?: Set<string>;
   companyId?: BrandLibraryCompanyId;
   varietySeed?: string;
+  /**
+   * When supplied by an approved ExclusiveVisualContract, resolution is
+   * restricted to these clip ids. The ids are applied only after the normal
+   * manifest, rights, QA, and slot eligibility filters, so a stale or forged
+   * contract cannot resurrect an unsafe library item.
+   */
+  requiredClipIds?: readonly string[];
   /** Require at least this many content words of the spoken claim to appear
    * in the clip's metadata. A generic official card against a specific spoken
    * claim reads as broll_mismatch at the final gate (dominant repair cause,
@@ -983,8 +1121,7 @@ export async function resolveDapitalLibraryBroll(params: {
   const library = await loadLibrary(companyId);
   const intel = await loadClipIntel();
   const manifestPaths = manifestsBySlotFor(companyId)[params.slot];
-  const candidates = rotateNearTopCandidates(
-    library
+  const eligibleCandidates = library
       .filter((clip) => manifestPaths.includes(clip.sourceManifest))
       .filter((clip) => isEligibleForSlot(clip, params.slot))
       .map((clip) => ({
@@ -993,7 +1130,9 @@ export async function resolveDapitalLibraryBroll(params: {
           scoreClip(clip, params.slot, params.segment) +
           scoreClipIntelBoost(intel.get(clip.clipId), params.slot, sourceText(params.segment)),
       }))
-      .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId)),
+      .sort((left, right) => right.score - left.score || left.clip.clipId.localeCompare(right.clip.clipId));
+  const candidates = rotateNearTopCandidates(
+    restrictCandidatesToRequiredClipIds(eligibleCandidates, params.requiredClipIds),
     (candidate) => candidate.score,
     params.varietySeed ? `${params.varietySeed}:${params.slot}:${params.segment.lineNumber}` : undefined,
   );

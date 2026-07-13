@@ -19,6 +19,7 @@ import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import {
   buildAudioWav,
   muxFinalVideo,
+  parseExclusiveRenderConcurrency,
   renderMutedWithRetry,
   rewriteGeneratedAssetUrls,
   writeCompositionAudit,
@@ -134,6 +135,12 @@ async function runRepairRound(params: {
     repairVariantId: params.repairVariantId,
     maxActions: params.maxActions,
     planOnly: !params.execute,
+    persistValidatedAuthority: async (authority) => {
+      await params.generatedPaths.writeGeneratedJsonAtomically(
+        params.generatedPaths.getGeneratedQualityContractPath("dapital", params.repairVariantId),
+        authority,
+      );
+    },
   });
 
   const replaced = plan.actions.filter((action) => action.status === "replaced");
@@ -186,6 +193,13 @@ async function runRepairRound(params: {
       stopReason: "no_replacements",
     };
   }
+
+  // Repair variant names are stable across deliberate reruns. A registry row
+  // for an older accepted repair can therefore outlive missing/quarantined
+  // bytes and would otherwise make the replacement MP4 appear ready as soon
+  // as mux writes the same path. Revoke that authority before any new bytes.
+  const artifactStore = await import("@/lib/renderArtifactStore");
+  artifactStore.invalidateRenderArtifactAuthorityByFilePath(repairRenderPath);
 
   const workDir = await mkdtemp(path.join(os.tmpdir(), "dapital-repair-"));
   const scopedId = getCompanyScopedVariantId("dapital", params.repairVariantId);
@@ -294,7 +308,7 @@ async function main(): Promise<number> {
     assertSafeVariant("--repair-suffix", singleRepairSuffix);
   }
   const baseUrl = (argValue("base-url") ?? "http://127.0.0.1:3000").replace(/\/+$/, "");
-  const concurrency = parsePositiveInt(argValue("concurrency"), 1);
+  const concurrency = parseExclusiveRenderConcurrency(argValue("concurrency"));
   const maxActions = parsePositiveInt(argValue("max-actions"), 4);
   const execute = hasFlag("execute");
 

@@ -12,6 +12,7 @@ import {
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
+import { requireExclusiveBatchRequestKey } from "@/lib/exclusiveBatchRequestKey";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -73,9 +74,9 @@ async function post(request: NextRequest, context: RouteContext) {
     const clientId = await resolveClientId(context);
     const body = await request.json().catch(() => ({}));
     const params = normalizeClientBatchParams(clientId, body);
-    const requestKey = request.headers.get("idempotency-key")?.trim();
+    const requestKey = requireExclusiveBatchRequestKey(request.headers.get("idempotency-key"));
     const run = await startClientBatchRun(params, {
-      requestKey: requestKey && /^[a-zA-Z0-9._:-]{8,120}$/.test(requestKey) ? requestKey : undefined,
+      requestKey,
     });
     return NextResponse.json({ ok: true, run });
   } catch (error) {

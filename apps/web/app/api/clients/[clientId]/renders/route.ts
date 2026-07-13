@@ -5,7 +5,13 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
-import { listRenderArtifacts } from "@/lib/renderArtifactStore";
+import {
+  authoritativeReadyArtifactVariantIds,
+  isContractlessExclusivePassArtifact,
+  listRenderArtifactsByFilePaths,
+  requiresExclusiveContractDigestAuthority,
+} from "@/lib/renderArtifactStore";
+import { signedDownloadUrl } from "@/lib/signedDownload";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +21,8 @@ export const runtime = "nodejs";
  * Lists finished renders for an exclusive client so the studio UI can show a
  * reviewable gallery (operator: "没有直接从 UI 查看的地方"). Files live on the
  * render host's GENERATED_RENDERS_DIR, so on Vercel this proxies to the VPS;
- * video URLs are made absolute via PUBLIC_GENERATED_ORIGIN so the browser
- * streams straight from the render host regardless of which UI served the
- * page.
+ * signed Library URLs are made absolute via PUBLIC_GENERATED_ORIGIN so the
+ * browser streams from the render host regardless of which UI served the page.
  */
 
 type RouteContext = {
@@ -47,9 +52,24 @@ type BatchReportSummary = {
   failed: number;
 };
 
-function publicRendersUrl(file: string): string {
-  const origin = (process.env.PUBLIC_GENERATED_ORIGIN ?? "").trim().replace(/\/+$/, "");
-  return `${origin}/generated/renders/${encodeURIComponent(file)}`;
+function publicArtifactOrigin(): string {
+  const configured = (process.env.PUBLIC_GENERATED_ORIGIN ?? "").trim();
+  try {
+    const url = new URL(configured);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      (url.pathname !== "/" && url.pathname !== "") ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error("not an exact HTTPS origin");
+    }
+    return url.origin;
+  } catch {
+    throw new Error("PUBLIC_GENERATED_ORIGIN must be configured as an exact HTTPS origin.");
+  }
 }
 
 function labelFromFile(clientId: string, file: string): { label: string; number: number | null } {
@@ -126,9 +146,16 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const reportFiles = files.filter((file) => file.startsWith(`batch-report-${clientId}-`) && file.endsWith(".json")).sort();
 
     const reports = await collectBatchReports(reportFiles);
-    const artifactsByFile = new Map<string, ReturnType<typeof listRenderArtifacts>[number]>();
-    for (const artifact of listRenderArtifacts({ pipeline: "exclusive", limit: 500 })) {
-      if (artifact.companyId === clientId && !artifactsByFile.has(path.basename(artifact.filePath))) {
+    const artifactOrigin = publicArtifactOrigin();
+    const artifactsByFile = new Map<string, ReturnType<typeof listRenderArtifactsByFilePaths>[number]>();
+    const exactArtifacts = listRenderArtifactsByFilePaths(
+      videoFiles.map((file) => path.join(GENERATED_RENDERS_DIR, file)),
+    );
+    for (const artifact of exactArtifacts) {
+      if (
+        artifact.companyId?.toLowerCase() === clientId.toLowerCase() &&
+        !artifactsByFile.has(path.basename(artifact.filePath))
+      ) {
         artifactsByFile.set(path.basename(artifact.filePath), artifact);
       }
     }
@@ -139,22 +166,43 @@ export async function GET(request: NextRequest, context: RouteContext) {
       try {
         const info = await stat(filePath);
         const { label, number } = labelFromFile(clientId, file);
-        const coverFile = file.replace(/\.mp4$/i, "-cover.png");
         const artifact = artifactsByFile.get(file);
+        if (!artifact) {
+          // The render registry is the only authority allowed to expose a
+          // production MP4. A matching filename on disk is not sufficient.
+          continue;
+        }
+        if (
+          isContractlessExclusivePassArtifact(artifact) ||
+          (
+            requiresExclusiveContractDigestAuthority(artifact) &&
+            artifact.role === "repair" &&
+            artifact.qaStatus === "pass" &&
+            (artifact.gateScore ?? 0) >= 85 &&
+            authoritativeReadyArtifactVariantIds(artifact).length === 0
+          )
+        ) {
+          // A legacy ready bit without its contract digest, or a repair with
+          // an invalid parent chain, must not expose its MP4 here.
+          continue;
+        }
+        const artifactPathname = `/api/library/file/artifact/${encodeURIComponent(artifact.id)}`;
         renders.push({
           file,
-          url: publicRendersUrl(file),
-          coverUrl: files.includes(coverFile) ? publicRendersUrl(coverFile) : null,
+          url: await signedDownloadUrl(artifactPathname, artifactOrigin),
+          // Covers are not registered render artifacts yet. Do not revive the
+          // retired raw /generated/renders surface to provide a poster.
+          coverUrl: null,
           label,
           number,
           sizeBytes: info.size,
           modifiedAt: info.mtime.toISOString(),
           durationSec: await readSidecarDuration(filePath),
-          gate: artifact?.qaStatus ?? "unscored",
-          gateScore: artifact?.gateScore ?? null,
-          readyToPost: artifact?.readyToPost ?? false,
-          artifactId: artifact?.id ?? null,
-          variantId: artifact?.variantId ?? null,
+          gate: artifact.qaStatus ?? "unscored",
+          gateScore: artifact.gateScore ?? null,
+          readyToPost: artifact.readyToPost,
+          artifactId: artifact.id,
+          variantId: artifact.variantId,
         });
       } catch {
         // File vanished mid-scan — skip.

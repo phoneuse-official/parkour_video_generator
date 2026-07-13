@@ -17,6 +17,7 @@ import {
   ensureGeneratedDirs,
   generatedAssetUrl,
   getGeneratedPropsPath,
+  getGeneratedQualityContractPath,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
@@ -28,6 +29,15 @@ import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess"
 import { inferScriptMode } from "@/lib/sopCompliance";
 import { normalizeForMatch, parseScript, ScriptParseError } from "@/lib/parseScript";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
+import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
+import {
+  ExclusiveRenderPreflightError,
+  rebuildExclusiveRenderQualityContract,
+} from "@/lib/exclusiveRenderQuality";
+import {
+  createExclusiveVisualContractAuthority,
+  type ExclusiveVisualContract,
+} from "@/lib/exclusiveVisualContract";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
 import {
@@ -70,27 +80,26 @@ async function measureMp3DurationSec(filePath: string): Promise<number | null> {
 
 const HIGHLIGHT_COLORS = ["#EF4444", "#22C55E", "#3B82F6", "#F59E0B", "#A855F7"];
 
-async function readExistingBackground(
+async function readExistingRenderContext(
   propsPath: string,
-): Promise<SelectedBackgroundVideo | null> {
+): Promise<{
+  background: SelectedBackgroundVideo | null;
+  visualStyle: MainCompositionInputProps["visualStyle"];
+}> {
   try {
     const raw = await readFile(propsPath, "utf8");
     const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
-    return isSelectedBackgroundVideo(props.background) ? props.background : null;
-  } catch {
-    return null;
-  }
-}
-
-async function readExistingVisualStyle(
-  propsPath: string,
-): Promise<MainCompositionInputProps["visualStyle"]> {
-  try {
-    const raw = await readFile(propsPath, "utf8");
-    const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
-    return props.visualStyle;
-  } catch {
-    return undefined;
+    return {
+      background: isSelectedBackgroundVideo(props.background) ? props.background : null,
+      visualStyle: props.visualStyle,
+    };
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+      return { background: null, visualStyle: undefined };
+    }
+    throw new Error("Existing generated props are unreadable or malformed; refusing a lossy segment PATCH.", {
+      cause: error,
+    });
   }
 }
 
@@ -181,8 +190,6 @@ async function patch(req: Request) {
 
   const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
   const propsPath = getGeneratedPropsPath(company.id, variantId);
-  const existingBackground = await readExistingBackground(propsPath);
-  const existingVisualStyle = await readExistingVisualStyle(propsPath);
 
   const lines = body.script.split(/\r?\n/);
   if (body.lineNumber < 1 || body.lineNumber > lines.length) {
@@ -201,136 +208,195 @@ async function patch(req: Request) {
     }
     throw error;
   }
-
-  await ensureGeneratedDirs();
   const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
-  let planned = await planSegments(parsed, company, requestedScriptMode);
   const scriptMode =
     requestedScriptMode ??
-    planned.find((segment) => segment.scriptMode)?.scriptMode ??
-    inferScriptMode(planned);
-  planned = planned.map((segment) => ({ ...segment, scriptMode }));
-  const rendered: RenderedSegment[] = [];
-  const usedBrollUrls = new Set<string>();
-
-  for (let index = 0; index < planned.length; index++) {
-    const segment = planned[index];
-    const preparedText = prepareTtsText(segment.text);
-    const character = getCharacter(segment.speaker);
-    if (!character) {
-      throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
-    }
-
-    const speech = await synthesizeSpeechDetailed({
-      text: preparedText.spokenText,
-      voice: character.voice,
+    inferScriptMode(parsed);
+  let qualityContract: ExclusiveVisualContract | undefined;
+  try {
+    qualityContract = await rebuildExclusiveRenderQualityContract({
+      companyId: company.id,
+      script: nextScript,
+      scriptMode,
+      enableBroll: true,
+      referenceId: "segment-repair",
     });
-    const fileName = generatedSegmentAudioFileName({
-      scopedVariantId,
-      segmentIndex: index,
-      speaker: segment.speaker,
-      spokenText: preparedText.spokenText,
-      voiceVariation: existingVisualStyle?.voiceVariation,
-    });
-    const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
-    const mp3 = await writeSpeechAudioWithVoiceVariation({
-      audio: speech.audio,
-      outputPath: filePath,
-      variationId: existingVisualStyle?.voiceVariation,
-    });
-    const audioUrl = generatedAssetUrl("audio", fileName);
-
-    if (!validateMp3Bytes(mp3)) {
-      console.warn(`[generate/segment] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
-      continue;
+  } catch (error) {
+    if (error instanceof ExclusiveRenderPreflightError) {
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error.code,
+          issues: error.issues,
+        },
+        { status: 422 },
+      );
     }
+    throw error;
+  }
+  const qualityContractAuthority = qualityContract
+    ? createExclusiveVisualContractAuthority(qualityContract)
+    : undefined;
 
-    const tailPaddingSec = resolveTailPaddingSec(segmentPacing);
-    const tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
-
-    const measuredSec = await measureMp3DurationSec(filePath);
-    if (measuredSec === null) {
-      throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
-    }
-
-    let timedWords = speech.words;
-    if (!timedWords) {
-      try {
-        timedWords = await transcribeWords(mp3);
-      } catch {
-        console.warn("[generate/segment] Whisper transcription unavailable; using estimated caption timing.");
-        timedWords = [];
-      }
-    }
-    const alignedWords = alignCaptionWordsToTimings(
-      preparedText.captionText,
-      timedWords,
-      preparedText.tokenMap,
-      measuredSec ?? undefined,
+  const generationLock = await acquireExclusiveGenerationLock({ scopedVariantId });
+  if (!generationLock.acquired) {
+    return NextResponse.json(
+      {
+        error: `Generation for ${scopedVariantId} is already in progress.`,
+        code: "GENERATION_IN_PROGRESS",
+      },
+      { status: 409 },
     );
-    const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
-    const words = alignedWords.map((word, wordIndex) => ({
-      ...word,
-      highlighted: highlightIndices.has(wordIndex) ? true : undefined,
-      highlightColor: highlightIndices.get(wordIndex),
-    }));
-
-    const durationSec = measuredSec !== null
-      ? measuredSec + (tailPadded ? 0 : tailPaddingSec) + resolveInterSegmentPauseSec(segmentPacing)
-      : resolveSegmentDurationSec(words, segmentPacing);
-    const broll = await resolveBrollForSegment({
-      company,
-      segment,
-      words,
-      durationSec,
-      usedBrollUrls,
-      visualStyle: existingVisualStyle,
-    });
-    if (broll?.url) {
-      usedBrollUrls.add(broll.url);
-    }
-
-    rendered.push({
-      id: segment.id,
-      lineNumber: segment.lineNumber,
-      text: preparedText.captionText,
-      scriptMode: segment.scriptMode ?? scriptMode,
-      speaker: segment.speaker,
-      speakerSource: segment.speakerSource,
-      highlightPhrases: segment.highlightPhrases,
-      highlightSource: segment.highlightSource,
-      audioUrl,
-      durationSec,
-      broll,
-      words,
-    });
   }
 
-  const response: GenerateResponse = {
-    fps: 30,
-    companyId: company.id,
-    companyAssetFolder: company.assetFolder,
-    scriptMode,
-    background: existingBackground,
-    visualStyle: existingVisualStyle,
-    segments: rendered,
-  };
-  const patchedProps = await applyExclusiveBeatPipeline({
-    companyId: company.id,
-    enableBroll: true,
-    scriptMode,
-    segments: rendered,
-    props: toFrameSegments(response),
-  });
-  await writeGeneratedJsonAtomically(propsPath, patchedProps);
-  await updateHistorySelection({
-    companyId: company.id,
-    sourceUrl: body.sourceUrl ?? null,
-    postText: body.postText ?? null,
-    selectedScript: nextScript,
-  });
+  try {
+    await ensureGeneratedDirs();
+    // Read the current props snapshot only after this PATCH owns the same
+    // variant lock used by PATCH/POST. A waiter/retry can no longer preserve
+    // stale background or voice/style values over a newer generation.
+    const {
+      background: existingBackground,
+      visualStyle: existingVisualStyle,
+    } = await readExistingRenderContext(propsPath);
+    if (qualityContractAuthority) {
+      // Keep the PATCH path's persisted props and no-spend authority sidecar
+      // on the same digest as the server-rebuilt replacement-script contract.
+      await writeGeneratedJsonAtomically(
+        getGeneratedQualityContractPath(company.id, variantId),
+        qualityContractAuthority,
+      );
+    }
+    // Contract authority is persisted before the planner (an AI call), TTS,
+    // or B-roll resolution can spend anything.
+    let planned = await planSegments(parsed, company, scriptMode);
+    planned = planned.map((segment) => ({ ...segment, scriptMode }));
+    const rendered: RenderedSegment[] = [];
+    const usedBrollUrls = new Set<string>();
 
-  return NextResponse.json({ script: nextScript, response });
+    for (let index = 0; index < planned.length; index++) {
+      const segment = planned[index];
+      const preparedText = prepareTtsText(segment.text);
+      const character = getCharacter(segment.speaker);
+      if (!character) {
+        throw new Error(`Unknown speaker "${segment.speaker}" slipped past planning.`);
+      }
+
+      const speech = await synthesizeSpeechDetailed({
+        text: preparedText.spokenText,
+        voice: character.voice,
+      });
+      const fileName = generatedSegmentAudioFileName({
+        scopedVariantId,
+        segmentIndex: index,
+        speaker: segment.speaker,
+        spokenText: preparedText.spokenText,
+        voiceVariation: existingVisualStyle?.voiceVariation,
+      });
+      const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
+      const mp3 = await writeSpeechAudioWithVoiceVariation({
+        audio: speech.audio,
+        outputPath: filePath,
+        variationId: existingVisualStyle?.voiceVariation,
+      });
+      const audioUrl = generatedAssetUrl("audio", fileName);
+
+      if (!validateMp3Bytes(mp3)) {
+        console.warn(`[generate/segment] TTS returned invalid audio for segment ${index + 1} (${mp3.length}B), skipping segment.`);
+        continue;
+      }
+
+      const tailPaddingSec = resolveTailPaddingSec(segmentPacing);
+      const tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
+
+      const measuredSec = await measureMp3DurationSec(filePath);
+      if (measuredSec === null) {
+        throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
+      }
+
+      let timedWords = speech.words;
+      if (!timedWords) {
+        try {
+          timedWords = await transcribeWords(mp3);
+        } catch {
+          console.warn("[generate/segment] Whisper transcription unavailable; using estimated caption timing.");
+          timedWords = [];
+        }
+      }
+      const alignedWords = alignCaptionWordsToTimings(
+        preparedText.captionText,
+        timedWords,
+        preparedText.tokenMap,
+        measuredSec ?? undefined,
+      );
+      const highlightIndices = resolveHighlightIndices(alignedWords, segment.highlightPhrases);
+      const words = alignedWords.map((word, wordIndex) => ({
+        ...word,
+        highlighted: highlightIndices.has(wordIndex) ? true : undefined,
+        highlightColor: highlightIndices.get(wordIndex),
+      }));
+
+      const durationSec = measuredSec !== null
+        ? measuredSec + (tailPadded ? 0 : tailPaddingSec) + resolveInterSegmentPauseSec(segmentPacing)
+        : resolveSegmentDurationSec(words, segmentPacing);
+      const broll = await resolveBrollForSegment({
+        company,
+        segment,
+        words,
+        durationSec,
+        usedBrollUrls,
+        visualStyle: existingVisualStyle,
+      });
+      if (broll?.url) {
+        usedBrollUrls.add(broll.url);
+      }
+
+      rendered.push({
+        id: segment.id,
+        lineNumber: segment.lineNumber,
+        text: preparedText.captionText,
+        scriptMode: segment.scriptMode ?? scriptMode,
+        speaker: segment.speaker,
+        speakerSource: segment.speakerSource,
+        highlightPhrases: segment.highlightPhrases,
+        highlightSource: segment.highlightSource,
+        audioUrl,
+        durationSec,
+        broll,
+        words,
+      });
+    }
+
+    const response: GenerateResponse = {
+      fps: 30,
+      companyId: company.id,
+      companyAssetFolder: company.assetFolder,
+      scriptMode,
+      background: existingBackground,
+      visualStyle: existingVisualStyle,
+      authoritativeQualityContract: qualityContractAuthority,
+      segments: rendered,
+    };
+    const patchedProps = await applyExclusiveBeatPipeline({
+      companyId: company.id,
+      enableBroll: true,
+      scriptMode,
+      script: nextScript,
+      segments: rendered,
+      props: toFrameSegments(response),
+      qualityContract,
+    });
+    await writeGeneratedJsonAtomically(propsPath, patchedProps);
+    await updateHistorySelection({
+      companyId: company.id,
+      sourceUrl: body.sourceUrl ?? null,
+      postText: body.postText ?? null,
+      selectedScript: nextScript,
+    });
+
+    return NextResponse.json({ script: nextScript, response });
+  } finally {
+    await generationLock.release();
+  }
 }
 
 export const PATCH = auditedOperatorRoute(patch);

@@ -1,9 +1,10 @@
-import { mkdirSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { GENERATED_HISTORY_DIR } from "@/lib/generatedPaths";
+import { GENERATED_HISTORY_DIR, GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import type { TwelveLabsGateIssue, TwelveLabsGateReport } from "@/lib/types";
+import { isSafeVariantId } from "@/lib/variant";
 
 export type ArtifactPipeline = "remix" | "exclusive" | "production";
 export type ArtifactRole = "master" | "variant" | "render" | "repair";
@@ -108,6 +109,53 @@ export type RenderArtifactWriteInput = Omit<
   gateIssues?: TwelveLabsGateIssue[];
   metadata?: Record<string, unknown>;
 };
+
+const EXCLUSIVE_CONTRACT_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
+const MAX_EXCLUSIVE_VARIANT_ID_LENGTH = 160;
+
+export function requiresExclusiveContractDigestAuthority(
+  artifact: Pick<RenderArtifact, "pipeline" | "companyId">,
+): boolean {
+  const companyId = artifact.companyId?.trim().toLowerCase();
+  return artifact.pipeline === "exclusive" &&
+    (companyId === "dapital" || companyId === "cluely");
+}
+
+/** Dapital/Cluely Exclusive bytes are publishable only when the artifact row
+ * carries the authoritative preflight contract digest used by the render.
+ * Other companies retain their existing artifact semantics. */
+export function hasExclusiveContractDigestAuthority(
+  artifact: Pick<RenderArtifact, "pipeline" | "companyId" | "metadata">,
+): boolean {
+  if (!requiresExclusiveContractDigestAuthority(artifact)) return true;
+  const digest = artifact.metadata.contractDigest;
+  return typeof digest === "string" && EXCLUSIVE_CONTRACT_DIGEST_PATTERN.test(digest);
+}
+
+export function isAuthoritativeReadyRenderArtifact(
+  artifact: Pick<
+    RenderArtifact,
+    "pipeline" | "companyId" | "metadata" | "readyToPost" | "qaStatus" | "gateScore" | "supersededBy"
+  >,
+): boolean {
+  return artifact.readyToPost === true &&
+    artifact.qaStatus === "pass" &&
+    typeof artifact.gateScore === "number" && artifact.gateScore >= 85 &&
+    !artifact.supersededBy &&
+    hasExclusiveContractDigestAuthority(artifact);
+}
+
+/** A pre-digest Exclusive row can still say ready_to_post=1 in a legacy DB.
+ * rowToArtifact lowers that bit, so pass/score plus the missing authority is
+ * the stable signal used by the gallery to hide those historical outputs. */
+export function isContractlessExclusivePassArtifact(
+  artifact: Pick<RenderArtifact, "pipeline" | "companyId" | "metadata" | "qaStatus" | "gateScore">,
+): boolean {
+  return requiresExclusiveContractDigestAuthority(artifact) &&
+    !hasExclusiveContractDigestAuthority(artifact) &&
+    artifact.qaStatus === "pass" &&
+    typeof artifact.gateScore === "number" && artifact.gateScore >= 85;
+}
 
 function loadDatabaseSync(): new (filename: string) => SqliteDatabase {
   const sqliteModule = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.("node:sqlite");
@@ -366,7 +414,7 @@ function parseJson<T>(value: unknown, fallback: T): T {
 }
 
 function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
-  return {
+  const artifact: RenderArtifact = {
     id: String(row.id),
     variantId: String(row.variant_id),
     companyId: typeof row.company_id === "string" ? row.company_id : undefined,
@@ -394,6 +442,9 @@ function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
+  return artifact.readyToPost && !isAuthoritativeReadyRenderArtifact(artifact)
+    ? { ...artifact, readyToPost: false }
+    : artifact;
 }
 
 export function evaluatePublishGate(
@@ -435,6 +486,16 @@ function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderAr
   if (input.readyToPost && (input.qaStatus !== "pass" || (input.gateScore ?? 0) < 85)) {
     throw new Error("Invariant violation: readyToPost requires QA pass with score >= 85.");
   }
+  const metadata = input.metadata ?? {};
+  if (input.readyToPost && !hasExclusiveContractDigestAuthority({
+    pipeline: input.pipeline,
+    companyId: input.companyId,
+    metadata,
+  })) {
+    throw new Error(
+      "Invariant violation: Dapital/Cluely Exclusive readyToPost requires an authoritative lowercase SHA-256 contract digest.",
+    );
+  }
   if (!input.filePath?.trim()) throw new Error("Invariant violation: filePath is required.");
   const filePath = path.resolve(input.filePath);
   let sizeBytes = input.sizeBytes ?? 0;
@@ -446,7 +507,7 @@ function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderAr
     filePath,
     sizeBytes,
     gateIssues: input.gateIssues ?? [],
-    metadata: input.metadata ?? {},
+    metadata,
   };
 }
 
@@ -726,6 +787,47 @@ export function getRenderArtifactByFilePath(filePath: string): RenderArtifact | 
   return row ? rowToArtifact(row) : null;
 }
 
+/** Reusing a final path for a replacement render must revoke the previous
+ * bytes' publish authority before the new MP4 appears at that path. Alias IDs
+ * remain attached to the canonical row, but all of them immediately resolve
+ * to the same non-ready authority until a new gate result is upserted. */
+export function invalidateRenderArtifactAuthorityByFilePath(
+  filePath: string,
+): RenderArtifact[] {
+  if (!filePath?.trim()) return [];
+  const candidatePaths = Array.from(new Set([path.resolve(filePath), filePath]));
+  return withRenderArtifactTransaction(() => {
+    const database = db();
+    const pathPlaceholders = candidatePaths.map(() => "?").join(", ");
+    const rows = database.prepare(`
+      SELECT id FROM render_artifacts
+      WHERE file_path IN (${pathPlaceholders})
+      ORDER BY id
+    `).all(...candidatePaths);
+    const ids = Array.from(new Set(rows.map((row) => String(row.id))));
+    if (ids.length === 0) return [];
+
+    const idPlaceholders = ids.map(() => "?").join(", ");
+    database.prepare(`
+      UPDATE render_artifacts
+      SET qa_status='unscored', gate_score=NULL, gate_decision=NULL,
+          gate_issues_json='[]', gate_report_path=NULL, ready_to_post=0,
+          updated_at=?
+      WHERE id IN (${idPlaceholders})
+        AND (
+          qa_status <> 'unscored' OR gate_score IS NOT NULL OR
+          gate_decision IS NOT NULL OR gate_issues_json <> '[]' OR
+          gate_report_path IS NOT NULL OR ready_to_post <> 0
+        )
+    `).run(new Date().toISOString(), ...ids);
+    return database.prepare(`
+      SELECT * FROM render_artifacts
+      WHERE id IN (${idPlaceholders})
+      ORDER BY id
+    `).all(...ids).map(rowToArtifact);
+  });
+}
+
 /** Records one completed server-side transfer. Aliases are resolved to their
  * canonical immutable artifact before the transaction, and a bundle either
  * records every artifact or none of them. This deliberately does not touch
@@ -821,6 +923,7 @@ export function decodeRenderArtifactCursor(value?: string | null): RenderArtifac
 
 export function listRenderArtifacts(options: {
   pipeline?: ArtifactPipeline;
+  companyId?: string;
   groupId?: string;
   aliasGroupId?: string;
   qaStatus?: ArtifactQaStatus;
@@ -834,6 +937,10 @@ export function listRenderArtifacts(options: {
   const clauses: string[] = ["1=1"];
   const values: unknown[] = [];
   if (options.pipeline) { clauses.push("pipeline = ?"); values.push(options.pipeline); }
+  if (options.companyId?.trim()) {
+    clauses.push("company_id = ? COLLATE NOCASE");
+    values.push(options.companyId.trim());
+  }
   if (options.groupId) { clauses.push("group_id = ?"); values.push(options.groupId); }
   if (options.aliasGroupId) {
     clauses.push("id IN (SELECT artifact_id FROM render_artifact_id_aliases WHERE group_id = ?)");
@@ -856,12 +963,212 @@ export function listRenderArtifacts(options: {
   }
   // 501 lets the API fetch one look-ahead row while keeping public pages capped at 500.
   values.push(Math.max(1, Math.min(501, options.limit ?? 100)));
-  return db().prepare(`
+  const artifacts = db().prepare(`
     SELECT * FROM render_artifacts
     WHERE ${clauses.join(" AND ")}
     ORDER BY updated_at DESC, id DESC
     LIMIT ?
-  `).all(...values).map(rowToArtifact);
+  `).all(...values).map(rowToArtifact).map(projectAuthoritativeReadyState);
+  return options.readyToPost === undefined
+    ? artifacts
+    : artifacts.filter((artifact) => artifact.readyToPost === options.readyToPost);
+}
+
+function hasMaterializedRenderBytes(artifact: RenderArtifact): boolean {
+  try {
+    const info = lstatSync(artifact.filePath);
+    return info.isFile() && info.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function hasCanonicalExclusiveRenderPath(
+  artifact: RenderArtifact,
+  expectedOutputDir?: string,
+): boolean {
+  if (!requiresExclusiveContractDigestAuthority(artifact)) return true;
+  if (
+    artifact.variantId.length > MAX_EXCLUSIVE_VARIANT_ID_LENGTH ||
+    !isSafeVariantId(artifact.variantId)
+  ) return false;
+  const companyId = artifact.companyId!.trim().toLowerCase();
+  const configuredOutputDir = expectedOutputDir?.trim() ||
+    (companyId === "dapital"
+      ? process.env.DAPITAL_RENDER_DIR?.trim()
+      : process.env.CLUELY_RENDER_DIR?.trim()) ||
+    GENERATED_RENDERS_DIR;
+  const canonicalPath = path.join(
+    path.resolve(configuredOutputDir),
+    `${companyId}-${artifact.variantId}.mp4`,
+  );
+  return path.resolve(artifact.filePath) === canonicalPath;
+}
+
+function contractDigest(artifact: RenderArtifact): string | undefined {
+  const digest = artifact.metadata.contractDigest;
+  return typeof digest === "string" && EXCLUSIVE_CONTRACT_DIGEST_PATTERN.test(digest)
+    ? digest
+    : undefined;
+}
+
+function isOwnedRepairDescendant(childVariantId: string, parentVariantId: string): boolean {
+  if (
+    childVariantId.length > MAX_EXCLUSIVE_VARIANT_ID_LENGTH ||
+    parentVariantId.length > MAX_EXCLUSIVE_VARIANT_ID_LENGTH ||
+    !isSafeVariantId(childVariantId) ||
+    !isSafeVariantId(parentVariantId)
+  ) return false;
+  if (!childVariantId.startsWith(`${parentVariantId}-`)) return false;
+  return /^(?:-repair[1-9]\d*)+$/.test(childVariantId.slice(parentVariantId.length));
+}
+
+/** Returns inventory variants consumed by a ready repair only after its whole
+ * parent chain reaches a same-company Exclusive source render. The source MP4
+ * itself may have been quarantined after repair; the final ready repair is the
+ * one whose regular, non-empty bytes are verified by the caller. */
+function validatedReadyRepairLineage(readyRepair: RenderArtifact): string[] {
+  if (
+    readyRepair.pipeline !== "exclusive" ||
+    readyRepair.role !== "repair" ||
+    !readyRepair.parentArtifactId
+  ) return [];
+  const companyId = readyRepair.companyId?.trim().toLowerCase();
+  const authoritativeDigest = contractDigest(readyRepair);
+  if (!companyId || !authoritativeDigest) return [];
+
+  const lineage: string[] = [];
+  const seenArtifactIds = new Set([readyRepair.id]);
+  let child = readyRepair;
+  for (let depth = 0; depth < 64; depth += 1) {
+    if (!child.parentArtifactId) return [];
+    const parent = getRenderArtifact(child.parentArtifactId);
+    if (!parent || seenArtifactIds.has(parent.id)) return [];
+    seenArtifactIds.add(parent.id);
+
+    if (
+      parent.pipeline !== "exclusive" ||
+      parent.companyId?.trim().toLowerCase() !== companyId ||
+      (parent.role !== "render" && parent.role !== "repair") ||
+      contractDigest(parent) !== authoritativeDigest ||
+      !isOwnedRepairDescendant(child.variantId, parent.variantId)
+    ) {
+      return [];
+    }
+
+    const acknowledgedSuccessor = parent.supersededBy
+      ? getRenderArtifact(parent.supersededBy)
+      : null;
+    if (!acknowledgedSuccessor || acknowledgedSuccessor.id !== child.id) return [];
+    lineage.push(parent.variantId);
+
+    if (parent.role === "render") {
+      return parent.parentArtifactId ? [] : lineage;
+    }
+    child = parent;
+  }
+  return [];
+}
+
+/** Canonical inventory ownership for one ready artifact. A repair is itself
+ * authoritative only when its complete source lineage validates; callers can
+ * then use the returned ancestors to consume the original workbook variant. */
+export function authoritativeReadyArtifactVariantIds(
+  artifact: RenderArtifact,
+  expectedOutputDir?: string,
+): string[] {
+  if (
+    !artifact.readyToPost ||
+    !hasCanonicalExclusiveRenderPath(artifact, expectedOutputDir) ||
+    !hasMaterializedRenderBytes(artifact)
+  ) return [];
+  if (artifact.role === "render") {
+    return artifact.parentArtifactId ? [] : [artifact.variantId];
+  }
+  if (artifact.role !== "repair") return [];
+  const lineage = validatedReadyRepairLineage(artifact);
+  return lineage.length > 0 ? [artifact.variantId, ...lineage] : [];
+}
+
+function projectAuthoritativeReadyState(artifact: RenderArtifact): RenderArtifact {
+  return artifact.pipeline === "exclusive" && artifact.readyToPost &&
+      authoritativeReadyArtifactVariantIds(artifact).length === 0
+    ? { ...artifact, readyToPost: false }
+    : artifact;
+}
+
+/** Exact ready inventory for one Exclusive company. This deliberately has no
+ * pagination because callers use it as a correctness set when reserving new
+ * work; a page-sized approximation would eventually re-render old variants. */
+export function listReadyRenderArtifactVariantIds(companyId: string): string[] {
+  const normalizedCompanyId = companyId.trim();
+  if (!normalizedCompanyId) return [];
+  const rows = db().prepare(`
+    SELECT *
+    FROM render_artifacts
+    WHERE pipeline = 'exclusive'
+      AND company_id = ? COLLATE NOCASE
+      AND ready_to_post = 1
+      AND qa_status = 'pass'
+      AND gate_score >= 85
+      AND qa_status != 'superseded'
+    ORDER BY updated_at DESC, id DESC
+  `).all(normalizedCompanyId).map(rowToArtifact);
+  const materialized = new Set<string>();
+  for (const artifact of rows) {
+    const ownedVariantIds = authoritativeReadyArtifactVariantIds(artifact);
+    if (ownedVariantIds.length === 0) {
+      // A stale DB receipt must not consume production inventory after its
+      // MP4 or repair lineage was quarantined, removed, replaced, forged, or
+      // lost during an interrupted run.
+      continue;
+    }
+    for (const variantId of ownedVariantIds) materialized.add(variantId);
+  }
+  return [...materialized];
+}
+
+export function listReadyRenderArtifactsForCompany(
+  companyId: string,
+  expectedOutputDir?: string,
+): RenderArtifact[] {
+  const normalizedCompanyId = companyId.trim();
+  if (!normalizedCompanyId) return [];
+  return db().prepare(`
+    SELECT *
+    FROM render_artifacts
+    WHERE pipeline = 'exclusive'
+      AND company_id = ? COLLATE NOCASE
+      AND ready_to_post = 1
+      AND qa_status = 'pass'
+      AND gate_score >= 85
+    ORDER BY updated_at DESC, id DESC
+  `).all(normalizedCompanyId)
+    .map(rowToArtifact)
+    .filter((artifact) => artifact.readyToPost)
+    .filter((artifact) =>
+      authoritativeReadyArtifactVariantIds(artifact, expectedOutputDir).length > 0);
+}
+
+/** Batch exact file lookup for render-host galleries. It avoids the old
+ * "latest 500 globally" projection, which mislabeled older company files as
+ * unscored once the registry grew. */
+export function listRenderArtifactsByFilePaths(filePaths: string[]): RenderArtifact[] {
+  const normalized = Array.from(new Set(filePaths
+    .map((filePath) => filePath.trim())
+    .filter(Boolean)
+    .map((filePath) => path.resolve(filePath))));
+  const artifacts: RenderArtifact[] = [];
+  for (let offset = 0; offset < normalized.length; offset += 400) {
+    const chunk = normalized.slice(offset, offset + 400);
+    const placeholders = chunk.map(() => "?").join(", ");
+    artifacts.push(...db().prepare(`
+      SELECT * FROM render_artifacts
+      WHERE file_path IN (${placeholders})
+      ORDER BY updated_at DESC, id DESC
+    `).all(...chunk).map(rowToArtifact).map(projectAuthoritativeReadyState));
+  }
+  return artifacts;
 }
 
 /** Exact, unbounded lineage lookup used by authoritative QA projections. */
@@ -874,7 +1181,7 @@ export function listRenderArtifactsByVariant(
     SELECT * FROM render_artifacts
     WHERE company_id = ? COLLATE NOCASE AND variant_id = ? COLLATE NOCASE
     ORDER BY updated_at DESC, id DESC
-  `).all(companyId, variantId).map(rowToArtifact);
+  `).all(companyId, variantId).map(rowToArtifact).map(projectAuthoritativeReadyState);
 }
 
 export function getRenderArtifactStats(): {
@@ -902,8 +1209,11 @@ export function getRenderArtifactStats(): {
     result.total += count;
     result.byPipeline[pipeline] = (result.byPipeline[pipeline] ?? 0) + count;
     result.byQaStatus[qaStatus] = (result.byQaStatus[qaStatus] ?? 0) + count;
-    if (row.ready_to_post === 1) result.readyToPost += count;
   }
+  result.readyToPost = db().prepare(`
+    SELECT * FROM render_artifacts
+    WHERE ready_to_post = 1 AND qa_status != 'superseded'
+  `).all().map(rowToArtifact).filter((artifact) => artifact.readyToPost).length;
   return result;
 }
 

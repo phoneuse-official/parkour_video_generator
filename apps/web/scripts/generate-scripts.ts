@@ -7,16 +7,60 @@
  *   pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx \
  *     scripts/generate-scripts.ts --company=cluely --count=30 --out=.local/cluely-scripts-batch2.json
  */
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import {
+  serializeExclusiveScriptWorkbookAppend,
+  type ExclusiveScriptRow,
+} from "@/lib/exclusiveBatchWorkbook";
 import { generateCompanyScripts } from "@/lib/scriptGeneration";
 import { exclusiveScriptFingerprint } from "@/lib/exclusiveBatchQuality";
+import {
+  createExclusiveSupplyTransactionReceipt,
+  exclusiveSupplySha256,
+  readExclusiveSupplyRegularFile,
+  writeExclusiveSupplyTextAtomic,
+} from "@/lib/exclusiveSupplyTransaction";
 
 function argValue(name: string): string | undefined {
   const prefix = `--${name}=`;
   return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+}
+
+/** Keep a bounded recovery set: the newest high-frequency snapshots plus one
+ * older snapshot per UTC day. Without retention, copying the whole growing
+ * workbook every three supplied scripts grows disk usage quadratically. */
+export async function pruneScriptWorkbookBackups(
+  backupDir: string,
+  workbookBasename: string,
+  options: { recent?: number; daily?: number } = {},
+): Promise<void> {
+  const recentLimit = Math.max(1, Math.min(500, options.recent ?? 48));
+  const dailyLimit = Math.max(0, Math.min(365, options.daily ?? 30));
+  const prefix = `${workbookBasename}.`;
+  const entries = (await readdir(backupDir).catch(() => []))
+    .filter((name) => name.startsWith(prefix) && name.endsWith(".bak"));
+  const snapshots = (await Promise.all(entries.map(async (name) => {
+    const filePath = path.join(backupDir, name);
+    const info = await stat(filePath).catch(() => null);
+    return info?.isFile() ? { name, filePath, mtimeMs: info.mtimeMs } : null;
+  })))
+    .filter((entry): entry is { name: string; filePath: string; mtimeMs: number } => entry !== null)
+    .sort((left, right) => right.mtimeMs - left.mtimeMs || right.name.localeCompare(left.name));
+  const keep = new Set(snapshots.slice(0, recentLimit).map((entry) => entry.filePath));
+  const keptDays = new Set<string>();
+  for (const snapshot of snapshots.slice(recentLimit)) {
+    const day = new Date(snapshot.mtimeMs).toISOString().slice(0, 10);
+    if (keptDays.size < dailyLimit && !keptDays.has(day)) {
+      keptDays.add(day);
+      keep.add(snapshot.filePath);
+    }
+  }
+  await Promise.all(snapshots
+    .filter((snapshot) => !keep.has(snapshot.filePath))
+    .map((snapshot) => rm(snapshot.filePath, { force: true })));
 }
 
 async function main(): Promise<number> {
@@ -31,9 +75,17 @@ async function main(): Promise<number> {
     ? undefined
     : Math.max(1, Number.parseInt(maxAttemptsArg, 10) || 1);
   const appendTarget = argValue("append-to") ? path.resolve(argValue("append-to")!) : undefined;
-  let targetDocument: { companyId?: string; scripts: Array<{ number: number; angle: string; script: string; variantId?: string }> } | undefined;
+  const supplyReceiptPath = argValue("supply-receipt")
+    ? path.resolve(argValue("supply-receipt")!)
+    : undefined;
+  if (supplyReceiptPath && !appendTarget) {
+    throw new Error("--supply-receipt requires --append-to.");
+  }
+  let targetDocument: { companyId?: string; scripts: ExclusiveScriptRow[] } | undefined;
+  let workbookBefore: string | undefined;
   if (appendTarget) {
-    const parsed = JSON.parse(await readFile(appendTarget, "utf8")) as typeof targetDocument | Array<{ number: number; angle: string; script: string; variantId?: string }>;
+    workbookBefore = await readExclusiveSupplyRegularFile(appendTarget);
+    const parsed = JSON.parse(workbookBefore) as typeof targetDocument | ExclusiveScriptRow[];
     targetDocument = Array.isArray(parsed) ? { companyId, scripts: parsed } : parsed;
     if (!targetDocument || !Array.isArray(targetDocument.scripts)) {
       throw new Error(`Append target is not a JSON script workbook: ${appendTarget}`);
@@ -46,6 +98,13 @@ async function main(): Promise<number> {
   if (appendTarget && appendTarget === outPath) {
     throw new Error("--out must be a staging file when --append-to is used.");
   }
+  const ledgerPath = path.resolve(
+    process.env.SCRIPT_GENERATION_LEDGER_PATH?.trim() ||
+      path.join(process.cwd(), ".local", "script-ledger.json"),
+  );
+  const ledgerBefore = supplyReceiptPath
+    ? await readExclusiveSupplyRegularFile(ledgerPath)
+    : undefined;
 
   console.log(`Generating ${count} scripts for ${companyId} (dedup vs cross-company ledger)...`);
   const { accepted, rejected } = await generateCompanyScripts({
@@ -54,10 +113,14 @@ async function main(): Promise<number> {
     startNumber,
     existingScripts: targetDocument?.scripts.map((row) => row.script),
     maxAttempts,
+    persistLedgerOnlyWhenComplete: Boolean(appendTarget),
   });
 
+  const stageContents = JSON.stringify({ companyId, scripts: accepted }, null, 2);
   await mkdir(path.dirname(outPath), { recursive: true });
-  await writeFile(outPath, JSON.stringify({ companyId, scripts: accepted }, null, 2), "utf8");
+  await writeExclusiveSupplyTextAtomic(outPath, stageContents, {
+    target: supplyReceiptPath ? "must-not-exist" : "regular-or-absent",
+  });
   console.log(`\naccepted: ${accepted.length} -> ${outPath}`);
   if (rejected.length) {
     console.log(`rejected: ${rejected.length}`);
@@ -102,18 +165,44 @@ async function main(): Promise<number> {
       existingNumbers.add(row.number);
       existingFingerprints.add(fingerprint);
     }
+    const workbookAfter = serializeExclusiveScriptWorkbookAppend({
+      workbookBefore: workbookBefore!,
+      companyId,
+      rows: accepted,
+    });
+    if (supplyReceiptPath) {
+      const ledgerAfter = await readExclusiveSupplyRegularFile(ledgerPath);
+      const receipt = createExclusiveSupplyTransactionReceipt({
+        companyId,
+        count,
+        stagePath: outPath,
+        stageContents,
+        rows: accepted,
+        workbookPath: appendTarget,
+        workbookBefore: workbookBefore!,
+        workbookAfter,
+        ledgerPath,
+        ledgerBefore: ledgerBefore!,
+        ledgerAfter,
+      });
+      await writeExclusiveSupplyTextAtomic(
+        supplyReceiptPath,
+        JSON.stringify(receipt, null, 2),
+        { target: "must-not-exist" },
+      );
+    }
     const backupDir = path.join(path.dirname(appendTarget), "script-workbook-backups");
     await mkdir(backupDir, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const backupPath = path.join(backupDir, `${path.basename(appendTarget)}.${timestamp}.bak`);
-    await copyFile(appendTarget, backupPath);
-    const tempPath = `${appendTarget}.${process.pid}.tmp`;
-    await writeFile(tempPath, JSON.stringify({
-      ...targetDocument,
-      companyId,
-      scripts: [...targetDocument!.scripts, ...accepted],
-    }, null, 2), "utf8");
-    await rename(tempPath, appendTarget);
+    await writeExclusiveSupplyTextAtomic(backupPath, workbookBefore!, {
+      target: "must-not-exist",
+    });
+    await pruneScriptWorkbookBackups(backupDir, path.basename(appendTarget));
+    await writeExclusiveSupplyTextAtomic(appendTarget, workbookAfter, {
+      target: "must-exist-regular",
+      expectedSha256: exclusiveSupplySha256(workbookBefore!),
+    });
     console.log(`appended: ${accepted.length} -> ${appendTarget}`);
     console.log(`backup:   ${backupPath}`);
   }

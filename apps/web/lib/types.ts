@@ -2,6 +2,7 @@
 
 import type { CompanyId } from "@/config/brand";
 import type { BridgePlan } from "@/lib/discovery/types";
+import type { ExclusiveVisualContractAuthority } from "@/lib/exclusiveVisualContract";
 export type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 
 export type SpeakerSource = "manual" | "inferred";
@@ -305,6 +306,10 @@ export type GenerateResponse = {
   scriptMode?: ScriptMode;
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
+  /** The server-rebuilt visual plan used for this exact generation. Workbook
+   * contracts are input eligibility metadata and must not be used to audit
+   * the rendered output after this authority has been issued. */
+  authoritativeQualityContract?: ExclusiveVisualContractAuthority;
   segments: RenderedSegment[];
   qualityReport?: {
     brollSkipped: Array<{
@@ -498,6 +503,15 @@ export type EvidenceCardType =
   | "cta_card"
   | "none";
 
+/** Visual/evidence burden for a spoken beat. `sourceRequired` remains on the
+ * persisted card for backwards compatibility, but only `literal_source`
+ * should set it to true. */
+export type EvidenceExpectation =
+  | "semantic"
+  | "official_product"
+  | "literal_source"
+  | "cta";
+
 export type BeatSfxTrigger =
   | "broll_in"
   | "number_hit"
@@ -521,6 +535,8 @@ export type BeatTimelineBeat = {
     type: EvidenceCardType;
     title: string;
     lines: string[];
+    /** Optional so historical persisted render props remain readable. */
+    expectation?: EvidenceExpectation;
     sourceRequired: boolean;
     assetUrl?: string;
   };
@@ -697,6 +713,9 @@ export type MainCompositionInputProps = {
   sfxEvents?: SfxEvent[];
   background: SelectedBackgroundVideo | null;
   visualStyle?: CreativeVisualStyle;
+  /** Persisted with props so render/cache/CLI audits bind to the same server
+   * authority even after the original SSE connection has closed. */
+  authoritativeQualityContract?: ExclusiveVisualContractAuthority;
   qualityReport?: GenerateResponse["qualityReport"] & {
     viralQa?: ViralQaReport;
   };

@@ -1,9 +1,23 @@
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  appendFile,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  rmdir,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import { resolveOpenAIBaseUrl } from "@/lib/_node/openaiConfig";
+import { resolveOpenAIUsageBudgetConfig } from "@/lib/_node/openaiUsageBudgetConfig";
 import { parseStructuredJsonText } from "@/lib/structuredOutput";
 
 function defaultStructuredModel(): string {
@@ -82,6 +96,9 @@ type StructuredOutputOptions = {
   maxOutputTokens?: number;
   temperature?: number;
   reasoningEffort?: ReasoningEffort;
+  /** Bound transport retries when the caller already owns a paid-attempt
+   * budget. The default preserves existing behavior for other features. */
+  requestAttempts?: number;
 };
 
 type TextOutputOptions = {
@@ -113,6 +130,10 @@ type OpenAIImageSize = "1024x1024" | "1536x1024" | "1024x1536" | "auto";
 
 type ImageGenerationOptions = {
   size?: OpenAIImageSize;
+  /** A contract-owned paid attempt must never be multiplied by transport
+   * retries or an automatic second model. Legacy callers retain fallback. */
+  requestAttempts?: number;
+  allowModelFallback?: boolean;
 };
 
 export type ImageReferenceInput = {
@@ -184,53 +205,438 @@ function openAIApiBase(): string {
   return resolveOpenAIBaseUrl();
 }
 
-function parseLimit(value: string | undefined, fallback: number): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(0, Math.floor(parsed));
-}
-
 function usageDateKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-async function readUsageGuardState(): Promise<UsageGuardState> {
-  const today = usageDateKey();
-  try {
-    const raw = await readFile(OPENAI_USAGE_GUARD_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<UsageGuardState>;
-    if (parsed.date === today) {
-      return {
-        date: today,
-        responses: Number(parsed.responses ?? 0) || 0,
-        images: Number(parsed.images ?? 0) || 0,
-      };
-    }
-  } catch {
-  }
-  return { date: today, responses: 0, images: 0 };
+function isUsageDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-async function claimUsageBudget(kind: UsageCounterKind, model: string): Promise<void> {
-  const envName =
-    kind === "images" ? "OPENAI_DAILY_IMAGE_LIMIT" : "OPENAI_DAILY_RESPONSES_LIMIT";
-  const fallback = kind === "images" ? 40 : 300;
-  const limit = parseLimit(process.env[envName], fallback);
-  if (limit <= 0) return;
-
-  await mkdir(OPENAI_USAGE_DIR, { recursive: true });
-  const state = await readUsageGuardState();
-  // Refuse WITHOUT incrementing: a blocked claim makes no API call, and
-  // counting it would permanently inflate the day's tally (each subsequent
-  // render attempt pushed the counter further past the limit).
-  if (state[kind] >= limit) {
+async function readUsageGuardState(): Promise<UsageGuardState> {
+  const today = usageDateKey();
+  let raw: string;
+  try {
+    raw = await readFile(OPENAI_USAGE_GUARD_PATH, "utf8");
+  } catch (error) {
+    if (fileErrorCode(error) === "ENOENT") {
+      return { date: today, responses: 0, images: 0 };
+    }
     throw new Error(
-      `OpenAI daily ${kind} limit reached (${state[kind]}/${limit}) before calling ${model}. ` +
-        `Raise ${envName} only after checking spend.`,
+      `Cannot read the OpenAI usage-budget state; refusing API calls: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
     );
   }
-  const next = { ...state, [kind]: state[kind] + 1 };
-  await writeFile(OPENAI_USAGE_GUARD_PATH, JSON.stringify(next, null, 2));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    throw new Error("OpenAI usage-budget state is malformed; refusing API calls.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("OpenAI usage-budget state is malformed; refusing API calls.");
+  }
+  const candidate = parsed as Partial<UsageGuardState>;
+  if (
+    typeof candidate.date !== "string" ||
+    !isUsageDateKey(candidate.date) ||
+    !Number.isSafeInteger(candidate.responses) || Number(candidate.responses) < 0 ||
+    !Number.isSafeInteger(candidate.images) || Number(candidate.images) < 0
+  ) {
+    throw new Error("OpenAI usage-budget state has invalid counters; refusing API calls.");
+  }
+  if (candidate.date > today) {
+    throw new Error("OpenAI usage-budget state is dated in the future; refusing API calls.");
+  }
+  if (candidate.date < today) {
+    return { date: today, responses: 0, images: 0 };
+  }
+  return {
+    date: today,
+    responses: candidate.responses as number,
+    images: candidate.images as number,
+  };
+}
+
+function fileErrorCode(error: unknown): string | undefined {
+  return error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code)
+    : undefined;
+}
+
+function usageLockOwnerMarkerPath(lockDir: string, ownerToken: string): string {
+  return path.join(lockDir, `.owner-${ownerToken}`);
+}
+
+type UsageLockSnapshot = {
+  device: number;
+  inode: number;
+  modifiedAtMs: number;
+};
+
+type UsageLockOwner = {
+  version: 1;
+  token: string;
+  pid: number;
+  hostname: string;
+  createdAt: string;
+  bootId?: string;
+  processStartTicks?: string;
+};
+
+type LegacyUsageLockOwner = {
+  pid: number;
+  createdAt: string;
+};
+
+type ParsedUsageLockOwner =
+  | { format: "v1"; owner: UsageLockOwner }
+  | { format: "legacy"; owner: LegacyUsageLockOwner };
+
+async function usageLockSnapshot(lockDir: string): Promise<UsageLockSnapshot> {
+  const info = await stat(lockDir);
+  return { device: info.dev, inode: info.ino, modifiedAtMs: info.mtimeMs };
+}
+
+function parseProcStartTicks(raw: string, expectedPid: number): string {
+  // `/proc/<pid>/stat` field 2 is parenthesized and may contain spaces or
+  // parentheses. Start at the final `)`; starttime is field 22 (suffix index
+  // 19 when field 3 begins the suffix).
+  const firstSpace = raw.indexOf(" ");
+  const commandEnd = raw.lastIndexOf(")");
+  const pid = Number(raw.slice(0, firstSpace));
+  const suffix = commandEnd >= 0 ? raw.slice(commandEnd + 1).trim().split(/\s+/) : [];
+  const startTicks = suffix[19];
+  if (pid !== expectedPid || !startTicks || !/^\d+$/.test(startTicks)) {
+    throw new Error(`Could not validate Linux process identity for pid ${expectedPid}.`);
+  }
+  return startTicks;
+}
+
+async function linuxBootId(): Promise<string> {
+  const value = (await readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim();
+  if (!/^[a-f0-9-]{16,64}$/i.test(value)) {
+    throw new Error("Linux boot id is missing or malformed.");
+  }
+  return value;
+}
+
+async function linuxProcessStartTicks(pid: number): Promise<string> {
+  return parseProcStartTicks(await readFile(`/proc/${pid}/stat`, "utf8"), pid);
+}
+
+async function currentUsageLockOwner(token: string): Promise<UsageLockOwner> {
+  const owner: UsageLockOwner = {
+    version: 1,
+    token,
+    pid: process.pid,
+    hostname: os.hostname(),
+    createdAt: new Date().toISOString(),
+  };
+  if (process.platform === "linux") {
+    owner.bootId = await linuxBootId();
+    owner.processStartTicks = await linuxProcessStartTicks(process.pid);
+  }
+  return owner;
+}
+
+function parseUsageLockOwner(raw: string): ParsedUsageLockOwner {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw) as unknown;
+  } catch (error) {
+    throw new Error("OpenAI usage-budget lock owner receipt is not valid JSON.", { cause: error });
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("OpenAI usage-budget lock owner receipt is not an object.");
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  // Migration-only compatibility for the exact receipt written by the prior
+  // lock implementation. It has no host/start-time identity, so it is never
+  // enough to prove a live PID belongs to the original process; takeover is
+  // allowed only when that PID is definitively absent (ESRCH).
+  if (
+    keys.length === 2 &&
+    keys.includes("pid") &&
+    keys.includes("createdAt")
+  ) {
+    if (
+      !Number.isInteger(record.pid) ||
+      (record.pid as number) < 1 ||
+      typeof record.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(record.createdAt))
+    ) {
+      throw new Error("OpenAI usage-budget legacy lock owner receipt is malformed.");
+    }
+    return {
+      format: "legacy",
+      owner: record as LegacyUsageLockOwner,
+    };
+  }
+  const allowedKeys = new Set([
+    "version",
+    "token",
+    "pid",
+    "hostname",
+    "createdAt",
+    "bootId",
+    "processStartTicks",
+  ]);
+  if (keys.some((key) => !allowedKeys.has(key))) {
+    throw new Error("OpenAI usage-budget lock owner receipt contains unsupported fields.");
+  }
+  if (
+    record.version !== 1 ||
+    typeof record.token !== "string" ||
+    !/^[a-z0-9-]{1,200}$/i.test(record.token) ||
+    !Number.isInteger(record.pid) ||
+    (record.pid as number) < 1 ||
+    typeof record.hostname !== "string" ||
+    !record.hostname.trim() ||
+    typeof record.createdAt !== "string" ||
+    !Number.isFinite(Date.parse(record.createdAt)) ||
+    (record.bootId !== undefined && (
+      typeof record.bootId !== "string" || !/^[a-f0-9-]{16,64}$/i.test(record.bootId)
+    )) ||
+    (record.processStartTicks !== undefined && (
+      typeof record.processStartTicks !== "string" || !/^\d+$/.test(record.processStartTicks)
+    )) ||
+    (record.bootId === undefined) !== (record.processStartTicks === undefined)
+  ) {
+    throw new Error("OpenAI usage-budget lock owner receipt is malformed.");
+  }
+  return { format: "v1", owner: record as UsageLockOwner };
+}
+
+async function readUsageLockOwner(lockDir: string): Promise<ParsedUsageLockOwner> {
+  const entries = await readdir(lockDir, { withFileTypes: true });
+  const owners = entries.filter((entry) => entry.name.startsWith(".owner-"));
+  if (entries.length !== 1 || owners.length !== 1 || !owners[0]?.isFile()) {
+    throw new Error("OpenAI usage-budget lock has no unique regular owner receipt.");
+  }
+  const marker = owners[0];
+  const token = marker.name.slice(".owner-".length);
+  if (!/^[a-z0-9-]{1,200}$/i.test(token)) {
+    throw new Error("OpenAI usage-budget lock owner receipt filename is malformed.");
+  }
+  const parsed = parseUsageLockOwner(await readFile(path.join(lockDir, marker.name), "utf8"));
+  if (parsed.format === "v1" && parsed.owner.token !== token) {
+    throw new Error("OpenAI usage-budget lock owner token does not match its receipt filename.");
+  }
+  return parsed;
+}
+
+function conservativelyCheckPidIsActive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (fileErrorCode(error) === "ESRCH") return false;
+    if (fileErrorCode(error) === "EPERM") return true;
+    throw new Error("Could not verify the OpenAI usage-budget lock owner's process.", {
+      cause: error,
+    });
+  }
+}
+
+async function usageLockOwnerIsActive(parsed: ParsedUsageLockOwner): Promise<boolean> {
+  if (parsed.format === "legacy") {
+    return conservativelyCheckPidIsActive(parsed.owner.pid);
+  }
+  const { owner } = parsed;
+  if (owner.hostname !== os.hostname()) {
+    throw new Error("OpenAI usage-budget lock belongs to another host; stale takeover is unsafe.");
+  }
+  if (process.platform === "linux") {
+    if (!owner.bootId || !owner.processStartTicks) {
+      throw new Error("OpenAI usage-budget lock has no exact Linux process identity.");
+    }
+    const currentBootId = await linuxBootId();
+    if (currentBootId !== owner.bootId) return false;
+    try {
+      return await linuxProcessStartTicks(owner.pid) === owner.processStartTicks;
+    } catch (error) {
+      if (fileErrorCode(error) === "ENOENT") return false;
+      throw new Error("Could not verify the OpenAI usage-budget lock owner's process identity.", {
+        cause: error,
+      });
+    }
+  }
+
+  // On hosts without portable process start-time identity, PID reuse can only
+  // cause a safe false-live lock. An absent PID is still definitive proof that
+  // the recorded owner is no longer active.
+  return conservativelyCheckPidIsActive(owner.pid);
+}
+
+/** Serialize create, stale takeover, and release. The arbitration guard is
+ * deliberately not auto-stolen: a crash here fails closed and requires
+ * operator cleanup instead of allowing a second API-spend writer. */
+async function acquireUsageLockArbitration(
+  lockDir: string,
+  retries = 100,
+): Promise<(() => Promise<void>) | null> {
+  const guardDir = `${lockDir}.takeover`;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      await mkdir(guardDir);
+      const owned = await usageLockSnapshot(guardDir);
+      return async () => {
+        const current = await usageLockSnapshot(guardDir).catch(() => null);
+        if (current?.device === owned.device && current.inode === owned.inode) {
+          await rm(guardDir, { recursive: true, force: true });
+        }
+      };
+    } catch (error) {
+      if (fileErrorCode(error) !== "EEXIST") throw error;
+    }
+    if (attempt < retries) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  return null;
+}
+
+async function releaseOwnedUsageLock(lockDir: string, ownerToken: string): Promise<void> {
+  try {
+    await unlink(usageLockOwnerMarkerPath(lockDir, ownerToken));
+  } catch (error) {
+    if (fileErrorCode(error) === "ENOENT") return;
+    throw error;
+  }
+  await rmdir(lockDir).catch((error: unknown) => {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(fileErrorCode(error) ?? "")) {
+      throw error;
+    }
+  });
+}
+
+/** Release only the directory generation owned by `ownerToken`.
+ *
+ * A stale-lock waiter may atomically rename the old directory and create a
+ * fresh directory at the same path before the old owner reaches `finally`.
+ * The token-specific marker makes the old owner's unlink harmless in that
+ * ABA case, while non-recursive rmdir refuses to remove the new owner's
+ * non-empty directory.
+ */
+export async function releaseOpenAIUsageBudgetLock(
+  lockDir: string,
+  ownerToken: string,
+): Promise<void> {
+  const releaseArbitration = await acquireUsageLockArbitration(lockDir);
+  if (!releaseArbitration) {
+    throw new Error("Timed out arbitrating OpenAI usage-budget lock release.");
+  }
+  try {
+    await releaseOwnedUsageLock(lockDir, ownerToken);
+  } finally {
+    await releaseArbitration();
+  }
+}
+
+export async function claimOpenAIUsageBudget(kind: UsageCounterKind, model: string): Promise<void> {
+  const budget = resolveOpenAIUsageBudgetConfig()[kind];
+  const { envName, limit } = budget;
+  if (budget.unlimited) return;
+
+  await mkdir(OPENAI_USAGE_DIR, { recursive: true });
+  const lockDir = `${OPENAI_USAGE_GUARD_PATH}.lock`;
+  const ownerToken = `${process.pid}-${Date.now()}-${randomUUID()}`;
+  const ownerReceipt = JSON.stringify(await currentUsageLockOwner(ownerToken));
+  let locked = false;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const releaseArbitration = await acquireUsageLockArbitration(lockDir, 20);
+    if (!releaseArbitration) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      continue;
+    }
+    try {
+      let existing = await usageLockSnapshot(lockDir).catch((error: unknown) => {
+        if (fileErrorCode(error) === "ENOENT") return null;
+        throw error;
+      });
+      if (existing && Date.now() - existing.modifiedAtMs > 60_000) {
+        // Age is only a signal to check liveness, never authority to steal.
+        // Slow disk or a paused event loop can make a live owner's directory
+        // appear stale; overlap here could allow two paid API attempts beyond
+        // the configured budget.
+        const owner = await readUsageLockOwner(lockDir);
+        if (!(await usageLockOwnerIsActive(owner))) {
+          const stalePath = `${lockDir}.stale.${ownerToken}.${attempt}`;
+          await rename(lockDir, stalePath);
+          const moved = await usageLockSnapshot(stalePath);
+          if (moved.device !== existing.device || moved.inode !== existing.inode) {
+            await rename(stalePath, lockDir).catch(() => undefined);
+            throw new Error("OpenAI usage-budget lock changed during stale takeover.");
+          }
+          await rm(stalePath, { recursive: true, force: true });
+          existing = null;
+        }
+      }
+      if (!existing) {
+        await mkdir(lockDir);
+        try {
+          await writeFile(
+            usageLockOwnerMarkerPath(lockDir, ownerToken),
+            ownerReceipt,
+            { encoding: "utf8", mode: 0o600, flag: "wx" },
+          );
+        } catch (error) {
+          await rm(lockDir, { recursive: true, force: true });
+          throw error;
+        }
+        locked = true;
+      }
+    } finally {
+      await releaseArbitration();
+    }
+    if (locked) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (!locked) {
+    throw new Error(`Timed out acquiring the OpenAI usage-budget lock before calling ${model}.`);
+  }
+  try {
+    const state = await readUsageGuardState();
+    // Refuse WITHOUT incrementing: a blocked claim makes no API call, and
+    // counting it would permanently inflate the day's tally (each subsequent
+    // render attempt pushed the counter further past the limit).
+    if (state[kind] >= limit) {
+      throw new Error(
+        `OpenAI daily ${kind} limit reached (${state[kind]}/${limit}) before calling ${model}. ` +
+          `Raise ${envName} only after checking spend.`,
+      );
+    }
+    const next = { ...state, [kind]: state[kind] + 1 };
+    const tempPath = `${OPENAI_USAGE_GUARD_PATH}.${process.pid}.${randomUUID()}.tmp`;
+    let tempHandle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      // This counter is authority to permit the next paid request. Sync the
+      // private temp file and the parent directory around the atomic rename so
+      // a power loss cannot forget a claim that was already allowed through.
+      tempHandle = await open(tempPath, "wx", 0o600);
+      await tempHandle.writeFile(JSON.stringify(next, null, 2), "utf8");
+      await tempHandle.sync();
+      await tempHandle.close();
+      tempHandle = undefined;
+      await rename(tempPath, OPENAI_USAGE_GUARD_PATH);
+      const parentHandle = await open(OPENAI_USAGE_DIR, "r");
+      try {
+        await parentHandle.sync();
+      } finally {
+        await parentHandle.close();
+      }
+    } finally {
+      await tempHandle?.close().catch(() => undefined);
+      await rm(tempPath, { force: true }).catch(() => {});
+    }
+  } finally {
+    await releaseOpenAIUsageBudgetLock(lockDir, ownerToken).catch(() => {});
+  }
 }
 
 async function recordOpenAIUsage(entry: {
@@ -416,10 +822,15 @@ async function fetchWithRetry(
   url: string,
   init: RequestInit,
   attempts = 4,
+  beforeAttempt?: () => Promise<void>,
 ): Promise<Response> {
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    // The daily guard counts actual outbound request attempts, not logical
+    // helper invocations. This keeps transport retries and model fallbacks
+    // inside the same production spend ceiling.
+    await beforeAttempt?.();
     try {
       const response = await fetch(url, init);
       if (!response.ok && isRetryableStatus(response.status) && attempt < attempts) {
@@ -484,11 +895,11 @@ export async function openaiStructuredOutput<T>({
   maxOutputTokens = 1600,
   temperature = 0.2,
   reasoningEffort,
+  requestAttempts = 4,
 }: StructuredOutputOptions): Promise<T> {
   await ensureProviderEnvLoaded();
   model ??= defaultStructuredModel();
   assertProviderAvailable("responses", model);
-  await claimUsageBudget("responses", model);
   const content: InputPart[] = [{ type: "input_text", text: prompt }];
   for (const image of imageInputs) {
     content.push({ type: "input_text", text: image.label });
@@ -527,7 +938,8 @@ export async function openaiStructuredOutput<T>({
           },
         },
       }),
-    });
+    }, Math.max(1, Math.min(4, Math.floor(requestAttempts))), () =>
+      claimOpenAIUsageBudget("responses", model));
   } catch (error) {
     if (isAbortError(error)) {
       throw new Error(
@@ -620,7 +1032,6 @@ export async function openaiText({
   await ensureProviderEnvLoaded();
   model ??= defaultTextModel();
   assertProviderAvailable("responses", model);
-  await claimUsageBudget("responses", model);
   const input = system
     ? [
         { role: "system", content: [{ type: "input_text", text: system }] },
@@ -651,7 +1062,7 @@ export async function openaiText({
         max_output_tokens: maxOutputTokens,
         temperature,
       }),
-    });
+    }, 4, () => claimOpenAIUsageBudget("responses", model));
   } catch (error) {
     if (isAbortError(error)) {
       await recordOpenAIUsage({
@@ -723,7 +1134,10 @@ export async function generateImageWithOpenAI(
 ): Promise<Buffer> {
   await ensureProviderEnvLoaded();
   const fallbackModel = fallbackImageModel();
-  const models = Array.from(new Set([defaultImageModel(), fallbackModel].filter(Boolean)));
+  const models = Array.from(new Set([
+    defaultImageModel(),
+    ...(options.allowModelFallback === false ? [] : [fallbackModel]),
+  ].filter(Boolean)));
   let lastErrorBody = "";
   const size = options.size ?? "1024x1024";
 
@@ -734,7 +1148,6 @@ export async function generateImageWithOpenAI(
       lastErrorBody = error instanceof Error ? error.message : String(error);
       continue;
     }
-    await claimUsageBudget("images", model);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
     let response: Response;
@@ -752,7 +1165,8 @@ export async function generateImageWithOpenAI(
           quality: "low",
           size,
         }),
-      });
+      }, Math.max(1, Math.min(4, Math.floor(options.requestAttempts ?? 4))), () =>
+        claimOpenAIUsageBudget("images", model));
     } catch (error) {
       if (isAbortError(error)) {
         noteImageTimeout(model);
@@ -776,6 +1190,7 @@ export async function generateImageWithOpenAI(
       });
       lastErrorBody = `OpenAI image generation failed (${response.status}) using ${model}: ${body}`;
       const canTryFallback =
+        options.allowModelFallback !== false &&
         model !== fallbackModel &&
         ((response.status === 400 &&
           /\b(model|unsupported|not found|does not exist|invalid_model)\b/i.test(body)) ||
@@ -809,14 +1224,22 @@ export async function generateImageWithOpenAI(
 export async function generateImageWithOpenAIReferences(params: {
   prompt: string;
   images: ImageReferenceInput[];
+  requestAttempts?: number;
+  allowModelFallback?: boolean;
 }): Promise<Buffer> {
   await ensureProviderEnvLoaded();
   if (params.images.length === 0) {
-    return generateImageWithOpenAI(params.prompt);
+    return generateImageWithOpenAI(params.prompt, {
+      requestAttempts: params.requestAttempts,
+      allowModelFallback: params.allowModelFallback,
+    });
   }
 
   const fallbackModel = fallbackImageModel();
-  const models = Array.from(new Set([defaultImageEditModel(), fallbackModel].filter(Boolean)));
+  const models = Array.from(new Set([
+    defaultImageEditModel(),
+    ...(params.allowModelFallback === false ? [] : [fallbackModel]),
+  ].filter(Boolean)));
   let lastErrorBody = "";
 
   for (const model of models) {
@@ -827,7 +1250,6 @@ export async function generateImageWithOpenAIReferences(params: {
       continue;
     }
 
-    await claimUsageBudget("images", model);
     const form = new FormData();
     form.set("model", model);
     form.set("prompt", params.prompt);
@@ -852,7 +1274,8 @@ export async function generateImageWithOpenAIReferences(params: {
           Authorization: `Bearer ${getOpenAIApiKey()}`,
         },
         body: form,
-      });
+      }, Math.max(1, Math.min(4, Math.floor(params.requestAttempts ?? 4))), () =>
+        claimOpenAIUsageBudget("images", model));
     } catch (error) {
       if (isAbortError(error)) {
         throw new Error(
@@ -875,6 +1298,7 @@ export async function generateImageWithOpenAIReferences(params: {
       });
       lastErrorBody = `OpenAI image edit failed (${response.status}) using ${model}: ${body}`;
       const canTryFallback =
+        params.allowModelFallback !== false &&
         model !== fallbackModel &&
         ((response.status === 400 &&
           /\b(model|unsupported|not found|does not exist|invalid_model|edits?)\b/i.test(body)) ||

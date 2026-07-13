@@ -1,5 +1,6 @@
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import {
+  getGeneratedQualityContractPath,
   getGeneratedPropsPath,
   getGeneratedRenderPath,
   type RenderOutputScope,
@@ -22,6 +23,12 @@ import { formatSopComplianceNotes } from "@/lib/sopComplianceNotes";
 import { gradeSourceQuality } from "@/lib/sourceQuality";
 import { sourceMediaToSocialMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
+import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
+import { rebuildExclusiveRenderQualityContract } from "@/lib/exclusiveRenderQuality";
+import {
+  createExclusiveVisualContractAuthority,
+  isExclusiveVisualContractAuthority,
+} from "@/lib/exclusiveVisualContract";
 import { resolveTwelveLabsGateConfig } from "@/lib/_node/twelveLabsConfig";
 import { evaluateTwelveLabsGate, runTwelveLabsFinalGate } from "@/lib/twelveLabsFinalGate";
 import {
@@ -34,6 +41,7 @@ import type { TwelveLabsGateReport } from "@/lib/types";
 import type { GenerateResponse } from "@/lib/types";
 import type { NeuralViralityReport } from "@/lib/neuralViralityTypes";
 import { internalWorkerProxyHeaders } from "@/lib/workerProxyAccess";
+import { getCompanyScopedVariantId } from "@/lib/variant";
 
 export type AutoProduceMode = "fast" | "quality" | "growth";
 type RenderFailureKind = "recoverable" | "unrecoverable";
@@ -79,6 +87,8 @@ const DRIVE_DISABLED_REASON = "Google Drive upload disabled. Set GOOGLE_DRIVE_UP
 const JSON_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_JSON_FETCH_TIMEOUT_MS ?? 120 * 1000);
 const SOURCE_SCAN_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_SOURCE_SCAN_TIMEOUT_MS ?? 180 * 1000);
 const QUEUE_FETCH_TIMEOUT_MS = Number(process.env.AUTO_PRODUCE_QUEUE_FETCH_TIMEOUT_MS ?? 30 * 1000);
+const PROPS_REPAIR_LOCK_TIMEOUT_MS = 10_000;
+const PROPS_REPAIR_LOCK_POLL_MS = 50;
 const LOW_ACCESS_AUTO_PRODUCE_HOSTS = [
   "glassdoor.com",
   "igotanoffer.com",
@@ -500,6 +510,7 @@ function isGenerateResponsePayload(value: unknown): value is GenerateResponse {
 async function repairGeneratedPropsFromPayload(params: {
   companyId: CompanyId;
   variantId: string;
+  script: string;
   payload: unknown;
   enableBroll: boolean;
   onlyIfMissing?: boolean;
@@ -507,26 +518,116 @@ async function repairGeneratedPropsFromPayload(params: {
   if (!isGenerateResponsePayload(params.payload)) {
     return false;
   }
-  const propsPath = getGeneratedPropsPath(params.companyId, params.variantId);
-  if (params.onlyIfMissing) {
-    // The generate route already persisted beat-pipeline props to this exact
-    // path; rewriting them from the payload would strip musicBed/sfxEvents/
-    // keyword captions, so only backfill when the file is genuinely missing.
-    try {
-      await stat(propsPath);
-      return true;
-    } catch {
-    }
+  if (params.payload.companyId !== params.companyId) {
+    throw new Error("Generate response company does not match the props repair request.");
   }
-  const props = await applyExclusiveBeatPipeline({
+  const propsPath = getGeneratedPropsPath(params.companyId, params.variantId);
+  const payloadAuthority = isExclusiveVisualContractAuthority(
+    params.payload.authoritativeQualityContract,
+  )
+    ? params.payload.authoritativeQualityContract
+    : undefined;
+  const qualityContract = await rebuildExclusiveRenderQualityContract({
     companyId: params.companyId,
-    enableBroll: params.enableBroll,
+    script: params.script,
     scriptMode: params.payload.scriptMode,
-    segments: params.payload.segments,
-    props: toFrameSegments(params.payload),
+    enableBroll: params.enableBroll,
+    submittedContract: payloadAuthority?.contract,
+    referenceId: payloadAuthority?.contract.referenceId ?? "auto-produce-props-repair",
   });
-  await writeGeneratedJsonAtomically(propsPath, props);
-  return true;
+  const authority = qualityContract
+    ? createExclusiveVisualContractAuthority(qualityContract)
+    : undefined;
+  const scopedVariantId = getCompanyScopedVariantId(params.companyId, params.variantId);
+  const lockDeadline = Date.now() + PROPS_REPAIR_LOCK_TIMEOUT_MS;
+  let generationLock: Awaited<ReturnType<typeof acquireExclusiveGenerationLock>>;
+  while (true) {
+    generationLock = await acquireExclusiveGenerationLock({ scopedVariantId });
+    if (generationLock.acquired) break;
+    if (Date.now() >= lockDeadline) {
+      throw new Error(
+        `Generation for ${scopedVariantId} remained in progress; props repair stopped before paid work.`,
+      );
+    }
+    await sleep(PROPS_REPAIR_LOCK_POLL_MS);
+  }
+
+  try {
+    if (params.onlyIfMissing) {
+      // The generate route already persisted beat-pipeline props to this exact
+      // path; rewriting them from the payload would strip musicBed/sfxEvents/
+      // keyword captions, so only backfill when the file is genuinely missing.
+      // Recheck after acquiring the shared lock: the generating POST may have
+      // completed between the SSE `done` event and this repair handoff.
+      let persistedPropsUseCurrentAuthority = false;
+      let propsExist = false;
+      try {
+        await stat(propsPath);
+        propsExist = true;
+      } catch (error) {
+        if (
+          !error || typeof error !== "object" || !("code" in error) ||
+          (error as { code?: unknown }).code !== "ENOENT"
+        ) {
+          throw error;
+        }
+      }
+      if (propsExist && !authority) return true;
+      if (propsExist) {
+        try {
+          const persistedProps = JSON.parse(await readFile(propsPath, "utf8")) as {
+            authoritativeQualityContract?: unknown;
+          };
+          persistedPropsUseCurrentAuthority =
+            isExclusiveVisualContractAuthority(persistedProps.authoritativeQualityContract) &&
+            persistedProps.authoritativeQualityContract.digest === authority?.digest;
+        } catch (error) {
+          // Malformed JSON is repairable; filesystem/permission failures are
+          // not, and must stop before the paid beat pipeline below.
+          if (error && typeof error === "object" && "code" in error) {
+            throw error;
+          }
+        }
+      }
+      if (persistedPropsUseCurrentAuthority && authority) {
+        // Props already reflect current media authority. Repair a missing or
+        // stale preflight receipt without re-entering the paid beat pipeline.
+        await writeGeneratedJsonAtomically(
+          getGeneratedQualityContractPath(params.companyId, params.variantId),
+          authority,
+        );
+        return true;
+      }
+    }
+    const frameProps = toFrameSegments(params.payload);
+    if (authority) {
+      // This repair can enter the paid Exclusive beat pipeline below. Persist
+      // the current server-rebuilt authority first and replace any stale
+      // authority carried by the original response payload, so successful
+      // media, props, and the pre-spend sidecar all share one digest.
+      frameProps.authoritativeQualityContract = authority;
+      await writeGeneratedJsonAtomically(
+        getGeneratedQualityContractPath(params.companyId, params.variantId),
+        authority,
+      );
+    }
+    const props = await applyExclusiveBeatPipeline({
+      companyId: params.companyId,
+      enableBroll: params.enableBroll,
+      scriptMode: params.payload.scriptMode,
+      script: params.script,
+      segments: params.payload.segments,
+      props: frameProps,
+      qualityContract,
+    });
+    if (authority) {
+      props.authoritativeQualityContract = authority;
+    }
+    await writeGeneratedJsonAtomically(propsPath, props);
+    return true;
+  } finally {
+    await generationLock.release();
+  }
 }
 
 function isMissingPropsError(message: string): boolean {
@@ -1839,6 +1940,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
         const repairedProps = await repairGeneratedPropsFromPayload({
           companyId: options.companyId,
           variantId,
+          script: variant.script,
           payload: generatePayload,
           enableBroll,
           onlyIfMissing: true,
@@ -1915,6 +2017,7 @@ export async function runAutoProduce(options: AutoProduceOptions): Promise<AutoP
           const repaired = await repairGeneratedPropsFromPayload({
             companyId: options.companyId,
             variantId,
+            script: variant.script,
             payload: generatePayload,
             enableBroll,
           });

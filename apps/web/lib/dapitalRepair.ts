@@ -4,10 +4,18 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { cacheToDisk } from "@/lib/_node/mediaDownload";
-import { deliveredDurationSec, generateBrollVideoFromImage } from "@/lib/_node/videoGenClient";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
+import { rebuildExclusiveRenderQualityContract } from "@/lib/exclusiveRenderQuality";
+import { prepareTtsText } from "@/lib/ttsText";
+import {
+  exclusiveContractLineAllowsAiFallback,
+  exclusiveVisualContractDigest,
+  isExclusiveVisualContractAuthority,
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualContractAuthority,
+} from "@/lib/exclusiveVisualContract";
 import type {
   FrameBroll,
   FrameSegment,
@@ -192,18 +200,13 @@ function promptForRepair(params: {
   return fixed.join("\n");
 }
 
-function motionPrompt(mode: DapitalRepairVisualMode, segment: FrameSegment): string {
-  return [
-    "Animate this generated B-roll still with subtle realistic motion.",
-    mode === "evidence"
-      ? "Keep every readable receipt/table/timestamp element stable and legible. Gentle camera push only."
-      : "Use gentle camera drift and light ambient movement. No scene change.",
-    `Narration context: ${segment.text}`,
-  ].join(" ");
-}
+export type DapitalRepairImageDependencies = {
+  generateImage?: typeof generateImageWithOpenAI;
+  cacheImage?: typeof cacheToDisk;
+  validateImage?: typeof validateLocalImageFile;
+};
 
 async function generateRepairBroll(params: {
-  sourceVariantId: string;
   repairVariantId: string;
   issue: TwelveLabsGateIssue;
   issueIndex: number;
@@ -211,6 +214,7 @@ async function generateRepairBroll(params: {
   segment: FrameSegment;
   original: FrameBroll;
   scriptContext: string;
+  imageDependencies?: DapitalRepairImageDependencies;
 }): Promise<FrameBroll | null> {
   const seed = hashValue([
     params.repairVariantId,
@@ -221,62 +225,36 @@ async function generateRepairBroll(params: {
   ].join("|")).slice(0, 18);
   const baseName = `dapital-repair-${seed}`;
   const imageName = `${baseName}.png`;
-  const videoName = `${baseName}-motion.mp4`;
   const imagePath = path.join(GENERATED_BROLL_DIR, imageName);
-  const videoPath = path.join(GENERATED_BROLL_DIR, videoName);
+  const validateImage = params.imageDependencies?.validateImage ?? validateLocalImageFile;
+  const generateImage = params.imageDependencies?.generateImage ?? generateImageWithOpenAI;
+  const cacheImage = params.imageDependencies?.cacheImage ?? cacheToDisk;
 
-  let mediaUrl: string | null = null;
-  let mediaType: FrameBroll["mediaType"] = "image";
-  let sourceDurationSec: number | undefined;
-
-  const existingImageOk = await validateLocalImageFile(imagePath).catch(() => false);
-  if (existingImageOk !== false) {
-    mediaUrl = generatedAssetUrl("broll", imageName);
-  } else {
-    const bytes = await generateImageWithOpenAI(
+  const existingImageOk = await validateImage(imagePath).catch(() => false);
+  if (existingImageOk !== true) {
+    // One repair issue maps to at most one image request. Motion is applied by
+    // the local Remotion/Ken-Burns path; no AI image-to-video provider is used.
+    const bytes = await generateImage(
       `${promptForRepair(params)}\n\nUnique repair seed: ${seed}`,
-      { size: "1536x1024" },
+      {
+        size: "1536x1024",
+        requestAttempts: 1,
+        allowModelFallback: false,
+      },
     );
-    await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename: imageName });
-    const decodeOk = await validateLocalImageFile(imagePath).catch(() => false);
-    if (decodeOk === false) {
+    await cacheImage({ bytes, dir: GENERATED_BROLL_DIR, filename: imageName });
+    const decodeOk = await validateImage(imagePath).catch(() => false);
+    if (decodeOk !== true) {
       return null;
     }
-    mediaUrl = generatedAssetUrl("broll", imageName);
-  }
-
-  try {
-    const { stat, readFile } = await import("node:fs/promises");
-    try {
-      if ((await stat(videoPath)).size > 50_000) {
-        mediaUrl = generatedAssetUrl("broll", videoName);
-        mediaType = "video";
-        sourceDurationSec = deliveredDurationSec(undefined, 5);
-      }
-    } catch {
-      const imageBytes = await readFile(imagePath);
-      const clip = await generateBrollVideoFromImage({
-        imageBytes,
-        prompt: motionPrompt(params.mode, params.segment),
-        durationSec: 5,
-      });
-      await cacheToDisk({ bytes: clip, dir: GENERATED_BROLL_DIR, filename: videoName });
-      mediaUrl = generatedAssetUrl("broll", videoName);
-      mediaType = "video";
-      sourceDurationSec = deliveredDurationSec(undefined, 5);
-    }
-  } catch {
-    mediaUrl = generatedAssetUrl("broll", imageName);
-    mediaType = "image";
-    sourceDurationSec = undefined;
   }
 
   return {
     ...params.original,
-    url: mediaUrl,
+    url: generatedAssetUrl("broll", imageName),
     source: "generated",
-    mediaType,
-    sourceDurationSec,
+    mediaType: "image",
+    sourceDurationSec: undefined,
     title:
       params.mode === "evidence"
         ? "AI repair: readable evidence panel"
@@ -361,6 +339,106 @@ function cloneProps(props: MainCompositionInputProps): MainCompositionInputProps
   return JSON.parse(JSON.stringify(props)) as MainCompositionInputProps;
 }
 
+function repairScriptForAuthority(
+  props: MainCompositionInputProps,
+  authority: ExclusiveVisualContractAuthority,
+): { script?: string; issues: string[] } {
+  const displaySpeaker = (speaker: string): string => {
+    const normalized = speaker.trim().toLowerCase();
+    if (normalized === "peter") return "Peter";
+    if (normalized === "stewie") return "Stewie";
+    return speaker.trim();
+  };
+  const issues: string[] = [];
+  if (props.segments.length !== authority.contract.lines.length) {
+    issues.push("The repair props and authority have different line counts.");
+  }
+  const scriptLines: string[] = [];
+  for (const [index, contractLine] of authority.contract.lines.entries()) {
+    const segment = props.segments[index];
+    if (!segment) continue;
+    if (segment.lineNumber !== contractLine.lineNumber) {
+      issues.push(`Repair line ${segment.lineNumber} does not match authority line ${contractLine.lineNumber}.`);
+      continue;
+    }
+    const expectedCaption = prepareTtsText(contractLine.spokenText).captionText;
+    if (segment.text.trim() !== expectedCaption) {
+      issues.push(`Repair line ${segment.lineNumber} caption text does not match its authority line.`);
+    }
+    // Props intentionally persist prepareTtsText(...).captionText, which may
+    // differ from the original em dash/smart-quote/hash spelling. Rebuild the
+    // SHA-bound source from contract spokenText, while separately proving the
+    // persisted caption is the canonical rendering of that source above.
+    scriptLines.push(`${displaySpeaker(segment.speaker)}: ${contractLine.spokenText}`);
+  }
+  return issues.length > 0
+    ? { issues }
+    : { script: scriptLines.join("\n"), issues: [] };
+}
+
+export async function resolveDapitalRepairAuthority(params: {
+  props: MainCompositionInputProps;
+  rebuildCurrentContract?: typeof rebuildExclusiveRenderQualityContract;
+}): Promise<{
+  authority?: ExclusiveVisualContractAuthority;
+  reason?: string;
+}> {
+  if (params.props.companyId !== "dapital") {
+    return { reason: "The repair props are not bound to Dapital." };
+  }
+  const authority = params.props.authoritativeQualityContract;
+  if (!isExclusiveVisualContractAuthority(authority)) {
+    return { reason: "No valid server-authoritative contract exists for this repair." };
+  }
+  const reconstructed = repairScriptForAuthority(params.props, authority);
+  if (!reconstructed.script) {
+    return {
+      reason: `The server-authoritative contract is not bound to the current repair props: ${reconstructed.issues.join(" ")}`,
+    };
+  }
+  const script = reconstructed.script;
+  const bindingIssues = validateExclusiveVisualContractBinding(
+    authority.contract,
+    "dapital",
+    script,
+  );
+  if (bindingIssues.length > 0) {
+    return {
+      reason: `The server-authoritative contract is not bound to the current repair props: ${bindingIssues.join(" ")}`,
+    };
+  }
+
+  try {
+    // Rebuild from current inventory before any paid repair generation. A
+    // structurally valid sidecar can still be stale after library changes.
+    const rebuild = params.rebuildCurrentContract ?? rebuildExclusiveRenderQualityContract;
+    const currentContract = await rebuild({
+      companyId: "dapital",
+      script,
+      scriptMode: params.props.scriptMode ?? params.props.segments[0]?.scriptMode,
+      enableBroll: true,
+      submittedContract: authority.contract,
+      referenceId: authority.contract.referenceId,
+    });
+    if (!currentContract) {
+      return { reason: "The current Dapital quality contract could not be rebuilt for repair." };
+    }
+    const currentDigest = exclusiveVisualContractDigest(currentContract);
+    if (currentDigest !== authority.digest) {
+      return {
+        reason: `The repair authority is no longer current for the server inventory (${authority.digest} -> ${currentDigest}).`,
+      };
+    }
+  } catch (error) {
+    return {
+      reason: `The current Dapital quality contract failed its no-spend repair preflight: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
+  return { authority };
+}
+
 export async function repairDapitalProps(params: {
   props: MainCompositionInputProps;
   report: TwelveLabsGateReport;
@@ -368,8 +446,20 @@ export async function repairDapitalProps(params: {
   repairVariantId: string;
   maxActions?: number;
   planOnly?: boolean;
+  rebuildCurrentContract?: typeof rebuildExclusiveRenderQualityContract;
+  persistValidatedAuthority?: (authority: ExclusiveVisualContractAuthority) => Promise<void>;
+  imageDependencies?: DapitalRepairImageDependencies;
 }): Promise<{ props: MainCompositionInputProps; plan: DapitalRepairPlan }> {
   const props = cloneProps(params.props);
+  const authorityValidation = await resolveDapitalRepairAuthority({
+    props,
+    rebuildCurrentContract: params.rebuildCurrentContract,
+  });
+  if (authorityValidation.authority && params.persistValidatedAuthority) {
+    // Persist the repair variant's pre-spend receipt only after current
+    // inventory binding succeeds, and before any issue can call AI below.
+    await params.persistValidatedAuthority(authorityValidation.authority);
+  }
   const windows = segmentWindows(props);
   const actions: DapitalRepairAction[] = [];
   const maxActions = params.maxActions ?? 4;
@@ -410,6 +500,16 @@ export async function repairDapitalProps(params: {
       action.reason = "No target b-roll slot found for issue window.";
       continue;
     }
+    const contractLine = authorityValidation.authority?.contract.lines.find(
+      (line) => line.lineNumber === window.segment.lineNumber,
+    );
+    if (!contractLine || !exclusiveContractLineAllowsAiFallback(contractLine)) {
+      action.status = "skipped";
+      action.reason = !contractLine
+        ? authorityValidation.reason ?? "No valid server-authoritative contract exists for this repair line."
+        : "The authoritative contract reserves approved real/official media for this line; AI repair is forbidden.";
+      continue;
+    }
     if (params.planOnly) {
       continue;
     }
@@ -420,7 +520,6 @@ export async function repairDapitalProps(params: {
     }
     try {
       const replacement = await generateRepairBroll({
-        sourceVariantId: params.sourceVariantId,
         repairVariantId: params.repairVariantId,
         issue,
         issueIndex,
@@ -428,6 +527,7 @@ export async function repairDapitalProps(params: {
         segment: window.segment,
         original,
         scriptContext: scriptContext(props, window.segment),
+        imageDependencies: params.imageDependencies,
       });
       if (!replacement) {
         action.status = "kept_original";

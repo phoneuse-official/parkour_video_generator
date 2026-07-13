@@ -595,6 +595,7 @@ export function toFrameSegments(
     scriptMode: resp.scriptMode,
     background: resp.background ?? null,
     visualStyle: resp.visualStyle,
+    authoritativeQualityContract: resp.authoritativeQualityContract,
     qualityReport: resp.qualityReport,
     segments,
   };

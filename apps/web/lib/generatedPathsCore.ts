@@ -77,6 +77,13 @@ export function getGeneratedPropsPath(
   );
 }
 
+export function getGeneratedQualityContractPath(
+  companyId: string,
+  variantId: string,
+): string {
+  return `${getGeneratedPropsPath(companyId, variantId)}.quality-contract.json`;
+}
+
 function getGeneratedRenderDir(scope: RenderOutputScope = "production"): string {
   return scope === "smoke" ? GENERATED_SMOKE_RENDERS_DIR : GENERATED_RENDERS_DIR;
 }

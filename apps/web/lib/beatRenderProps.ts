@@ -7,6 +7,11 @@ import {
 } from "@/lib/beatTimeline";
 import { isPlaybookCompany, loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { applyDapitalGalleryBrollToFrameProps } from "@/lib/dapitalBeatBroll";
+import {
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualContract,
+} from "@/lib/exclusiveVisualContract";
+import { requiresExclusiveRenderQuality } from "@/lib/exclusiveRenderQuality";
 import { applyPlaybookBrollToFrameProps } from "@/lib/playbookBeatBroll";
 
 /**
@@ -22,9 +27,38 @@ export async function applyExclusiveBeatPipeline(params: {
   companyId: string;
   enableBroll: boolean;
   scriptMode?: ScriptMode;
+  script?: string;
   segments: Array<{ lineNumber: number; speaker: string; text: string }>;
   props: MainCompositionInputProps;
+  qualityContract?: ExclusiveVisualContract;
 }): Promise<MainCompositionInputProps> {
+  const contractScript = params.script ?? params.segments
+    .map((segment) => `${segment.speaker}: ${segment.text}`)
+    .join("\n");
+  const contractRequired = requiresExclusiveRenderQuality({
+    companyId: params.companyId,
+    script: contractScript,
+    scriptMode: params.scriptMode,
+  });
+  if (contractRequired && !params.qualityContract) {
+    throw new Error("Server-rebuilt exclusive visual contract is required before branded render props can be applied.");
+  }
+  if (params.qualityContract) {
+    const bindingIssues = validateExclusiveVisualContractBinding(
+      params.qualityContract,
+      params.companyId,
+      contractScript,
+    );
+    if (bindingIssues.length > 0) {
+      throw new Error(`Exclusive visual contract is not approved for this render: ${bindingIssues.join(" ")}`);
+    }
+  }
+  if (
+    params.qualityContract &&
+    (!params.enableBroll || params.scriptMode === "technical_explainer")
+  ) {
+    throw new Error("Exclusive visual contract cannot be rendered with B-roll disabled.");
+  }
   if (
     (!isExclusiveBeatCompany(params.companyId) && !isPlaybookCompany(params.companyId)) ||
     !params.enableBroll ||
@@ -45,6 +79,6 @@ export async function applyExclusiveBeatPipeline(params: {
   // dapital keeps its proven storyboard applier; every other playbook
   // company (cluely and all future onboards) runs the generic engine.
   return params.companyId === "dapital"
-    ? applyDapitalGalleryBrollToFrameProps(withBeats)
-    : applyPlaybookBrollToFrameProps(withBeats);
+    ? applyDapitalGalleryBrollToFrameProps(withBeats, params.qualityContract)
+    : applyPlaybookBrollToFrameProps(withBeats, params.qualityContract);
 }

@@ -1,17 +1,109 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
   buildAudioMixGraph,
+  buildCompositionContractBindingAudit,
+  buildExclusiveGenerateRequest,
   buildVariantId,
+  exclusiveContractDigest,
   isTrustedCachedCompositionAudit,
+  publishReadyBatchExitCode,
+  parseExclusiveRenderConcurrency,
+  quarantineUnreadyRender,
+  readExclusiveContractAuthoritySidecar,
+  readSseUntilDone,
+  requireExclusiveCachedAuthorityArtifacts,
   readXlsxScripts,
+  requestExclusiveContractPreflight,
+  requireExclusiveContractAuthority,
   rewriteGeneratedAssetUrls,
   slugifyAngle,
+  type CachedCompositionAudit,
   type CliRenderProps,
+  type CompositionSelection,
 } from "../scripts/cli-render-batch";
+import {
+  createExclusiveVisualContractAuthority,
+  type ExclusiveVisualContract,
+} from "../lib/exclusiveVisualContract";
 
 const BASE_URL = "http://127.0.0.1:3000";
+
+const QUALITY_CONTRACT = {
+  version: "golden-v1" as const,
+  companyId: "dapital",
+  referenceId: "gold-001",
+  scriptSha256: "a".repeat(64),
+  approved: true,
+  errors: [],
+  lines: [],
+};
+
+const CACHE_SCRIPT = "Peter: hello\nStewie: world";
+
+function cacheContract(script = CACHE_SCRIPT): ExclusiveVisualContract {
+  return {
+    version: "golden-v1",
+    companyId: "dapital",
+    referenceId: "gold-cache",
+    scriptSha256: createHash("sha256").update(script).digest("hex"),
+    approved: true,
+    errors: [],
+    lines: [
+      {
+        lineNumber: 1,
+        spokenText: "hello",
+        expectation: "semantic",
+        slot: "hook_graphic",
+        visualIntent: "approved hook",
+        assetIds: ["gallery-hook"],
+        allowAiConcept: false,
+      },
+      {
+        lineNumber: 2,
+        spokenText: "world",
+        expectation: "semantic",
+        slot: "concept_visual",
+        visualIntent: "single AI concept",
+        assetIds: [],
+        allowAiConcept: true,
+      },
+    ],
+  };
+}
+
+function cacheProps(): CliRenderProps {
+  const props = makeProps();
+  if (props.segments[0]) {
+    props.segments[0].broll = null;
+    props.segments[0].brolls = [{
+      url: "/generated/broll/gallery-hook.mp4",
+      startFrame: 0,
+      endFrame: 60,
+      source: "manual",
+      mediaType: "video",
+      libraryClipId: "gallery-hook",
+    }];
+  }
+  if (props.segments[1]) {
+    props.segments[1].broll = {
+      url: "/generated/broll/ai-concept.png",
+      startFrame: 0,
+      endFrame: 60,
+      source: "generated",
+      mediaType: "image",
+    };
+    props.segments[1].brolls = undefined;
+  }
+  return props;
+}
 
 function makeProps(): CliRenderProps {
   return {
@@ -194,16 +286,339 @@ describe("variant naming", () => {
   });
 });
 
+describe("single-VPS Exclusive capacity", () => {
+  it("defaults to one render lane and rejects every direct CLI override above it", () => {
+    assert.equal(parseExclusiveRenderConcurrency(undefined), 1);
+    assert.equal(parseExclusiveRenderConcurrency("1"), 1);
+    for (const value of ["0", "2", "8", "1.5", "not-a-number", " 1 "]) {
+      assert.throws(
+        () => parseExclusiveRenderConcurrency(value),
+        /concurrency must be exactly 1 .*single 30 GiB VPS/i,
+      );
+    }
+  });
+});
+
+describe("exclusive generate request", () => {
+  it("carries a validated workbook quality contract into the generate POST body", () => {
+    const request = buildExclusiveGenerateRequest({
+      companyId: "dapital",
+      variantId: "reserved-001",
+      item: {
+        number: 1,
+        angle: "gold shape",
+        script: "Stewie: Wait, my source vanished from the screen?",
+        qualityContract: QUALITY_CONTRACT,
+      },
+      scriptMode: "soft_ad_short",
+      authoritativeContractDigest: "b".repeat(64),
+      preflightOnly: true,
+    });
+
+    assert.equal(request.companyId, "dapital");
+    assert.equal(request.variantId, "reserved-001");
+    assert.equal(request.qualityContract, QUALITY_CONTRACT);
+    assert.equal(request.scriptMode, "soft_ad_short");
+    assert.equal(request.authoritativeContractDigest, "b".repeat(64));
+    assert.equal(request.preflightOnly, true);
+  });
+
+  it("does not invent a contract for legacy XLSX rows", () => {
+    const request = buildExclusiveGenerateRequest({
+      companyId: "dapital",
+      variantId: "xlsx-001-legacy",
+      item: { number: 1, angle: "legacy", script: "Peter: Legacy workbook row." },
+      scriptMode: "soft_ad_short",
+    });
+
+    assert.equal("qualityContract" in request, false);
+  });
+
+  it("replaces a legacy one-AI workbook contract with the server's multi-AI authority", () => {
+    const script = [
+      "Peter: I point at the first screen.",
+      "Stewie: I compare the notes beside it.",
+      "Peter: I move the second screen beside the notebook.",
+      "Stewie: I open the timeline next to the keyboard.",
+      "Peter: I stare at the final screen while the room goes quiet.",
+    ].join("\n");
+    const legacy = cacheContract(script);
+    const lines = script.split("\n").map((raw, index) => ({
+      lineNumber: index + 1,
+      spokenText: raw.replace(/^(?:Peter|Stewie):\s*/, ""),
+      expectation: "semantic" as const,
+      slot: index === 0 ? "hook_graphic" as const : "concept_visual" as const,
+      visualIntent: `scene ${index + 1}`,
+      assetIds: index % 2 === 0 ? [`gallery-${index + 1}`] : [],
+      allowAiConcept: index % 2 === 1,
+    }));
+    const serverContract: ExclusiveVisualContract = {
+      version: "golden-v1",
+      companyId: "dapital",
+      referenceId: "server-current-inventory",
+      scriptSha256: createHash("sha256").update(script).digest("hex"),
+      approved: true,
+      errors: [],
+      lines,
+    };
+    const authority = requireExclusiveContractAuthority(
+      createExclusiveVisualContractAuthority(serverContract),
+      "dapital",
+      script,
+    );
+
+    assert.notEqual(exclusiveContractDigest(legacy), authority.digest);
+    assert.equal(authority.contract.lines.filter((line) => line.allowAiConcept).length, 2);
+    assert.equal(authority.contract.referenceId, "server-current-inventory");
+  });
+
+  it("fails closed when an inventory-change envelope has a stale digest", () => {
+    const contract = cacheContract();
+    const authority = createExclusiveVisualContractAuthority(contract);
+    assert.throws(
+      () => requireExclusiveContractAuthority(
+        { ...authority, digest: "0".repeat(64) },
+        "dapital",
+        CACHE_SCRIPT,
+      ),
+      /valid authoritative visual contract/i,
+    );
+  });
+
+  it("gets the server authority with one no-spend JSON preflight", async () => {
+    let requests = 0;
+    let received: Record<string, unknown> = {};
+    const authority = createExclusiveVisualContractAuthority(cacheContract());
+    const server = createServer((request, response) => {
+      requests += 1;
+      let raw = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk: string) => { raw += chunk; });
+      request.on("end", () => {
+        received = JSON.parse(raw) as Record<string, unknown>;
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ ok: true, authoritativeQualityContract: authority }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      const result = await requestExclusiveContractPreflight({
+        url: `http://127.0.0.1:${address.port}/api/generate`,
+        request: { companyId: "dapital", variantId: "one", script: CACHE_SCRIPT },
+        companyId: "dapital",
+        script: CACHE_SCRIPT,
+      });
+      assert.equal(requests, 1);
+      assert.equal(received.preflightOnly, true);
+      assert.equal(result.digest, authority.digest);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("requires the persisted authority sidecar to match the no-spend preflight digest", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "exclusive-authority-sidecar-"));
+    const sidecarPath = path.join(dir, "render.quality-contract.json");
+    const propsPath = path.join(dir, "render.json");
+    const authority = createExclusiveVisualContractAuthority(cacheContract());
+    try {
+      await writeFile(sidecarPath, JSON.stringify(authority), "utf8");
+      await writeFile(
+        propsPath,
+        JSON.stringify({ authoritativeQualityContract: authority }),
+        "utf8",
+      );
+      const persisted = await readExclusiveContractAuthoritySidecar({
+        filePath: sidecarPath,
+        companyId: "dapital",
+        script: CACHE_SCRIPT,
+        expectedDigest: authority.digest,
+      });
+      assert.equal(persisted.digest, authority.digest);
+      await requireExclusiveCachedAuthorityArtifacts({
+        sidecarPath,
+        propsPath,
+        companyId: "dapital",
+        script: CACHE_SCRIPT,
+        expectedDigest: authority.digest,
+      });
+
+      const changed = createExclusiveVisualContractAuthority({
+        ...authority.contract,
+        referenceId: "inventory-changed-after-preflight",
+      });
+      await writeFile(sidecarPath, JSON.stringify(changed), "utf8");
+      await assert.rejects(
+        readExclusiveContractAuthoritySidecar({
+          filePath: sidecarPath,
+          companyId: "dapital",
+          script: CACHE_SCRIPT,
+          expectedDigest: authority.digest,
+        }),
+        /sidecar does not match preflight/i,
+      );
+
+      await writeFile(sidecarPath, JSON.stringify(authority), "utf8");
+      await writeFile(
+        propsPath,
+        JSON.stringify({ authoritativeQualityContract: changed }),
+        "utf8",
+      );
+      await assert.rejects(
+        requireExclusiveCachedAuthorityArtifacts({
+          sidecarPath,
+          propsPath,
+          companyId: "dapital",
+          script: CACHE_SCRIPT,
+          expectedDigest: authority.digest,
+        }),
+        /cached props authority does not match preflight/i,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("cached Exclusive composition trust", () => {
-  it("requires the new AI concept and approved gallery audit before skipping a cached render", () => {
-    assert.equal(isTrustedCachedCompositionAudit(null), false);
-    assert.equal(isTrustedCachedCompositionAudit({ mixDecision: { ok: true, galleryCount: 1 } }), false);
+  function trustedFixture(): {
+    audit: CachedCompositionAudit;
+    selection: CompositionSelection;
+  } {
+    const qualityContract = cacheContract();
+    const selection = { companyId: "dapital", script: CACHE_SCRIPT, qualityContract };
+    const contractBinding = buildCompositionContractBindingAudit(cacheProps(), selection);
+    assert.ok(contractBinding?.bindingValid, contractBinding?.issues.join("; "));
+    return {
+      selection,
+      audit: {
+        mixDecision: { ok: true, generatedConceptCount: 1, galleryCount: 1 },
+        contractBinding,
+      },
+    };
+  }
+
+  it("requires publish-ready plus the exact current contract and per-line render binding", () => {
+    const { audit, selection } = trustedFixture();
+    assert.equal(isTrustedCachedCompositionAudit(audit, selection, true), true);
+    assert.equal(isTrustedCachedCompositionAudit(audit, selection, false), false);
+    assert.equal(isTrustedCachedCompositionAudit(null, selection, true), false);
+
+    const changedContract = {
+      ...selection.qualityContract!,
+      referenceId: "another-selection",
+    };
+    assert.notEqual(exclusiveContractDigest(changedContract), exclusiveContractDigest(selection.qualityContract!));
+    assert.equal(isTrustedCachedCompositionAudit(
+      audit,
+      { ...selection, qualityContract: changedContract },
+      true,
+    ), false);
+
+    const wrongBinding = structuredClone(audit);
+    assert.ok(wrongBinding.contractBinding?.lines[0]);
+    wrongBinding.contractBinding.lines[0].actualAssetIds = ["not-authorized"];
+    assert.equal(isTrustedCachedCompositionAudit(wrongBinding, selection, true), false);
+  });
+
+  it("invalidates legacy composition sidecars even when their global mix looked healthy", () => {
+    const selection = { companyId: "dapital", script: CACHE_SCRIPT, qualityContract: cacheContract() };
     assert.equal(isTrustedCachedCompositionAudit({
       mixDecision: { ok: true, generatedConceptCount: 1, galleryCount: 1 },
-    }), true);
-    assert.equal(isTrustedCachedCompositionAudit({
-      mixDecision: { ok: false, generatedConceptCount: 1, galleryCount: 1 },
-    }), false);
+    }, selection, true), false);
+  });
+
+  it("rejects a rendered line which does not use the asset reserved for that line", () => {
+    const props = cacheProps();
+    assert.ok(props.segments[0]?.brolls?.[0]);
+    props.segments[0].brolls[0].libraryClipId = "wrong-gallery";
+    const binding = buildCompositionContractBindingAudit(props, {
+      companyId: "dapital",
+      script: CACHE_SCRIPT,
+      qualityContract: cacheContract(),
+    });
+    assert.equal(binding?.bindingValid, false);
+    assert.match(binding?.issues.join(" ") ?? "", /line 1/i);
+
+    const spanningProps = cacheProps();
+    spanningProps.spanningBrolls = [{
+      url: "/generated/broll/unbound-span.mp4",
+      startFrame: 0,
+      endFrame: 120,
+      source: "manual",
+      mediaType: "video",
+    }];
+    const spanningBinding = buildCompositionContractBindingAudit(spanningProps, {
+      companyId: "dapital",
+      script: CACHE_SCRIPT,
+      qualityContract: cacheContract(),
+    });
+    assert.equal(spanningBinding?.bindingValid, false);
+    assert.match(spanningBinding?.issues.join(" ") ?? "", /cross-line/i);
+  });
+});
+
+describe("fail-closed generation and quarantine", () => {
+  it("returns success only when every reserved item is publish-ready", () => {
+    assert.equal(publishReadyBatchExitCode([
+      { number: 1, variantId: "one", status: "done", qaStatus: "pass", publishReady: true },
+      { number: 2, variantId: "two", status: "cached", qaStatus: "pass", publishReady: true },
+    ], 2), 0);
+    assert.equal(publishReadyBatchExitCode([
+      { number: 1, variantId: "one", status: "done", qaStatus: "repair", publishReady: false },
+    ], 1), 1);
+    assert.equal(publishReadyBatchExitCode([
+      { number: 1, variantId: "one", status: "done", qaStatus: "unscored", publishReady: false },
+    ], 1), 1);
+    assert.equal(publishReadyBatchExitCode([], 1), 1);
+  });
+
+  it("does not retry an ambiguous SSE request by issuing another POST", async () => {
+    let requests = 0;
+    const server = createServer((_request, response) => {
+      requests += 1;
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end("event: progress\ndata: {\"stage\":\"accepted\"}\n\n");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === "object");
+      await assert.rejects(
+        readSseUntilDone(`http://127.0.0.1:${address.port}/api/generate`, { variantId: "one" }),
+        /ended before a done event/,
+      );
+      assert.equal(requests, 1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  });
+
+  it("moves an unready MP4 and both sidecars to non-inventory filenames", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "cli-render-quarantine-"));
+    try {
+      const finalPath = path.join(root, "dapital-canary.mp4");
+      const compositionPath = `${finalPath}.composition.json`;
+      const gatePath = finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
+      await Promise.all([
+        writeFile(finalPath, "video"),
+        writeFile(compositionPath, "{}"),
+        writeFile(gatePath, "{}"),
+      ]);
+      const quarantinePath = await quarantineUnreadyRender(finalPath, "gate repair", 1234);
+      assert.equal(quarantinePath, `${finalPath}.quarantined-gate-repair-1234`);
+      assert.equal(existsSync(finalPath), false);
+      assert.equal(existsSync(compositionPath), false);
+      assert.equal(existsSync(gatePath), false);
+      assert.equal(quarantinePath?.endsWith(".mp4"), false);
+      assert.equal(existsSync(quarantinePath!), true);
+      assert.equal(existsSync(`${quarantinePath}.composition.json`), true);
+      assert.equal(existsSync(`${quarantinePath}.twelvelabs-qa.json`), true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

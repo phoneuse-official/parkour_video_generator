@@ -1,0 +1,496 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test, { after, before } from "node:test";
+
+import {
+  applyBeatTimelineToFrameProps,
+  compileBeatTimelineFromSegments,
+} from "../lib/beatTimeline";
+import type { ExclusiveVisualContract } from "../lib/exclusiveVisualContract";
+import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
+
+const originalLibraryRoot = process.env.DAPITAL_BROLL_LIBRARY_ROOT;
+const originalGeneratedDir = process.env.GENERATED_DIR;
+let fixtureRoot = "";
+let dapitalModule: typeof import("../lib/dapitalBeatBroll");
+let playbookModule: typeof import("../lib/playbookBeatBroll");
+let libraryModule: typeof import("../lib/dapitalBrollLibrary");
+let contractModule: typeof import("../lib/exclusiveVisualContract");
+
+type FixtureClip = {
+  clipId: string;
+  slot: "hook_graphic" | "concept_visual" | "product_bridge" | "cta_card";
+  summary: string;
+  creatorHandle: string;
+  rightsStatus: "stock_free_license" | "official_brand_content";
+  group: string;
+};
+
+function clipYaml(clip: FixtureClip): string {
+  const official = clip.rightsStatus === "official_brand_content";
+  return [
+    `- clip_id: ${clip.clipId}`,
+    `  local_path: clips/${clip.clipId}.mp4`,
+    `  creator_handle: ${clip.creatorHandle}`,
+    `  summary: ${clip.summary}`,
+    `  group: ${clip.group}`,
+    "  rights:",
+    `    rights_status: ${clip.rightsStatus}`,
+    "    allowed_use:",
+    "      - production",
+    "  qa:",
+    "    status: pass",
+    "  slot_types:",
+    `    - ${clip.slot}`,
+    "  semantic_tags:",
+    ...(official
+      ? ["    - product_ui", "    - official_product", "    - cta"]
+      : ["    - laptop", "    - screen", "    - meeting", "    - notes"]),
+    "  asset_intents:",
+    ...(official
+      ? ["    - product_ui", "    - screen_recording", "    - brand_asset", "    - cta_visual"]
+      : ["    - scene_visual"]),
+    "  meme_categories:",
+    "  hook_use_cases:",
+    ...(clip.slot === "hook_graphic" ? ["    - opening_reaction"] : []),
+    `  hook_eligible: ${clip.slot === "hook_graphic" ? "true" : "false"}`,
+    "  selection_priority: primary_hook",
+    "  width: 1920",
+    "  height: 1080",
+    "  duration_sec: 8",
+  ].join("\n");
+}
+
+async function writeManifest(relativePath: string, clips: FixtureClip[]): Promise<void> {
+  const absolutePath = path.join(fixtureRoot, relativePath);
+  await mkdir(path.dirname(absolutePath), { recursive: true });
+  await Promise.all(clips.map((clip, index) =>
+    writeFile(path.join(fixtureRoot, "clips", `${clip.clipId}.mp4`), Buffer.alloc(64, index + 1)),
+  ));
+  await writeFile(absolutePath, `version: 1\nclips:\n${clips.map(clipYaml).join("\n")}\n`);
+}
+
+before(async () => {
+  fixtureRoot = await mkdtemp(path.join(tmpdir(), "parkourforge-contract-render-"));
+  await mkdir(path.join(fixtureRoot, "clips"), { recursive: true });
+  process.env.DAPITAL_BROLL_LIBRARY_ROOT = fixtureRoot;
+  process.env.GENERATED_DIR = path.join(fixtureRoot, "generated");
+
+  await writeManifest("manifests/dapital-user-provided-authority-speedclips-v01.yaml", [
+    {
+      clipId: "contract-dap-hook",
+      slot: "hook_graphic",
+      summary: "laptop froze while a crowded market post filled the screen",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
+    {
+      clipId: "decoy-dap-hook",
+      slot: "hook_graphic",
+      summary: "laptop froze while a crowded market post filled the screen",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
+  ]);
+  await writeManifest("manifests/dapital-real-market-context-v01.yaml", [
+    ...[1, 2, 3].map((index): FixtureClip => ({
+      clipId: `contract-dap-concept-${index}`,
+      slot: "concept_visual",
+      summary: "Dapital keeps market posts together laptop screen compare notes read original post",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    })),
+    {
+      clipId: "decoy-dap-concept",
+      slot: "concept_visual",
+      summary: "Dapital keeps market posts together laptop screen compare notes read original post",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
+  ]);
+  await writeManifest("manifests/dapital-official-drive-assets-v01.yaml", [
+    ...["contract-dap-product", "decoy-dap-product"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "product_bridge",
+      summary: "Dapital keeps market posts together while I compare them",
+      creatorHandle: "trydapital",
+      rightsStatus: "official_brand_content",
+      group: "official_drive_product_workflow",
+    })),
+    ...["contract-dap-cta", "decoy-dap-cta"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "cta_card",
+      summary: "Comment ALPHA and I will send the review checklist",
+      creatorHandle: "trydapital",
+      rightsStatus: "official_brand_content",
+      group: "official_drive_brand",
+    })),
+  ]);
+  await writeManifest("manifests/cluely-stock-intake-v01.yaml", [
+    ...["contract-cluely-hook", "decoy-cluely-hook"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "hook_graphic",
+      summary: "nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    })),
+    {
+      clipId: "contract-cluely-concept",
+      slot: "concept_visual",
+      summary: "candidate organized interview notes beside laptop screen during quiet client meeting call",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
+    {
+      clipId: "decoy-cluely-concept",
+      slot: "concept_visual",
+      summary: "candidate organized interview notes beside laptop screen during quiet client meeting call",
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
+  ]);
+  await writeManifest("manifests/cluely-official-sections-v05.yaml", [
+    ...["contract-cluely-product", "decoy-cluely-product"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "product_bridge",
+      summary: "Cluely keeps relevant live context organized while I answer",
+      creatorHandle: "trycluely",
+      rightsStatus: "official_brand_content",
+      group: "official_v5",
+    })),
+    ...["contract-cluely-cta", "decoy-cluely-cta"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "cta_card",
+      summary: "Comment CLUELY and I will send the call checklist",
+      creatorHandle: "trycluely",
+      rightsStatus: "official_brand_content",
+      group: "official_v5",
+    })),
+  ]);
+
+  [dapitalModule, playbookModule, libraryModule, contractModule] = await Promise.all([
+    import("../lib/dapitalBeatBroll"),
+    import("../lib/playbookBeatBroll"),
+    import("../lib/dapitalBrollLibrary"),
+    import("../lib/exclusiveVisualContract"),
+  ]);
+});
+
+after(async () => {
+  if (originalLibraryRoot === undefined) delete process.env.DAPITAL_BROLL_LIBRARY_ROOT;
+  else process.env.DAPITAL_BROLL_LIBRARY_ROOT = originalLibraryRoot;
+  if (originalGeneratedDir === undefined) delete process.env.GENERATED_DIR;
+  else process.env.GENERATED_DIR = originalGeneratedDir;
+  if (fixtureRoot) await rm(fixtureRoot, { recursive: true, force: true });
+});
+
+function segment(lineNumber: number, speaker: string, text: string, durationInFrames = 150): FrameSegment {
+  const words = text.split(/\s+/).filter(Boolean);
+  const step = Math.max(2, Math.floor(durationInFrames / words.length));
+  return {
+    id: `segment-${lineNumber}`,
+    lineNumber,
+    text,
+    speaker,
+    audioUrl: `/generated/audio/${lineNumber}.mp3`,
+    durationInFrames,
+    broll: null,
+    brolls: [],
+    words: words.map((word, index) => ({
+      text: word,
+      startFrame: index * step,
+      endFrame: Math.min(durationInFrames, (index + 1) * step),
+    })),
+    captionGroups: [],
+  };
+}
+
+function propsWithTimeline(
+  companyId: NonNullable<MainCompositionInputProps["companyId"]>,
+  rows: Array<{ speaker: string; text: string }>,
+): MainCompositionInputProps {
+  const timeline = compileBeatTimelineFromSegments(rows.map((row, index) => ({
+    lineNumber: index + 1,
+    speaker: row.speaker,
+    text: row.text,
+  })), { appendCta: false });
+  return applyBeatTimelineToFrameProps({
+    fps: 30,
+    companyId,
+    companyAssetFolder: companyId,
+    background: null,
+    segments: rows.map((row, index) => segment(index + 1, row.speaker, row.text)),
+  }, timeline);
+}
+
+function contract(
+  companyId: string,
+  rows: Array<{
+    text: string;
+    expectation: "semantic" | "official_product" | "cta";
+    slot: "hook_graphic" | "concept_visual" | "reaction_meme" | "product_bridge" | "cta_card";
+    assetId?: string;
+    allowAiConcept?: boolean;
+    continuePreviousVisual?: boolean;
+  }>,
+): ExclusiveVisualContract {
+  return {
+    version: "golden-v1",
+    companyId,
+    referenceId: "render-fixture",
+    scriptSha256: "fixture",
+    approved: true,
+    errors: [],
+    lines: rows.map((row, index) => ({
+      lineNumber: index + 1,
+      spokenText: row.text,
+      expectation: row.expectation,
+      slot: row.slot,
+      visualIntent: `${row.slot}: ${row.text}`,
+      assetIds: row.assetId ? [row.assetId] : [],
+      allowAiConcept: row.allowAiConcept ?? false,
+      continuePreviousVisual: row.continuePreviousVisual,
+    })),
+  };
+}
+
+test("contract clip filter can only narrow an already-safe candidate list", () => {
+  const candidates = [
+    { clip: { clipId: "approved-a" }, score: 90 },
+    { clip: { clipId: "approved-b" }, score: 80 },
+  ];
+  assert.deepEqual(
+    libraryModule.restrictCandidatesToRequiredClipIds(candidates, ["approved-b", "forged-missing"]),
+    [candidates[1]],
+  );
+  assert.deepEqual(libraryModule.restrictCandidatesToRequiredClipIds(candidates, []), []);
+  assert.equal(libraryModule.restrictCandidatesToRequiredClipIds(candidates, undefined), candidates);
+});
+
+test("Dapital renderer uses only the contract-approved clip id for each line", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "My laptop froze while a crowded market post filled the screen." },
+    { speaker: "Peter", text: "Dapital keeps market posts together while I compare them." },
+    { speaker: "Stewie", text: "Comment ALPHA and I will send the review checklist." },
+  ];
+  const qualityContract = contract("dapital", [
+    { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: "contract-dap-hook" },
+    { ...rows[1], expectation: "official_product", slot: "product_bridge", assetId: "contract-dap-product" },
+    { ...rows[2], expectation: "cta", slot: "cta_card", assetId: "contract-dap-cta" },
+  ]);
+
+  const rendered = await dapitalModule.applyDapitalGalleryBrollToFrameProps(
+    propsWithTimeline("dapital", rows),
+    qualityContract,
+  );
+  assert.deepEqual(
+    rendered.segments.map((item) => item.broll?.libraryClipId),
+    ["contract-dap-hook", "contract-dap-product", "contract-dap-cta"],
+  );
+  assert.equal(rendered.segments.flatMap((item) => item.brolls ?? []).some((item) => /decoy/.test(item.libraryClipId ?? "")), false);
+});
+
+test("Dapital renderer fails closed instead of choosing a decoy for a stale contract id", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "My laptop froze while a crowded market post filled the screen." },
+    { speaker: "Peter", text: "Dapital keeps market posts together while I compare them." },
+    { speaker: "Stewie", text: "Comment ALPHA and I will send the review checklist." },
+  ];
+  const qualityContract = contract("dapital", [
+    { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: "missing-contract-hook" },
+    { ...rows[1], expectation: "official_product", slot: "product_bridge", assetId: "contract-dap-product" },
+    { ...rows[2], expectation: "cta", slot: "cta_card", assetId: "contract-dap-cta" },
+  ]);
+  // Eligibility alone is not permission: a non-empty allow-list that is stale
+  // must stay empty instead of silently buying an AI replacement.
+  qualityContract.lines[0].allowAiConcept = true;
+  assert.equal(contractModule.exclusiveContractLineAllowsAiFallback(qualityContract.lines[0]), false);
+  const semanticConcept = {
+    ...qualityContract.lines[0],
+    slot: "concept_visual" as const,
+  };
+  assert.equal(contractModule.exclusiveContractLineAllowsAiFallback(semanticConcept), false);
+  assert.equal(contractModule.exclusiveContractLineAllowsAiFallback({ ...semanticConcept, assetIds: [] }), true);
+
+  const rendered = await dapitalModule.applyDapitalGalleryBrollToFrameProps(
+    propsWithTimeline("dapital", rows),
+    qualityContract,
+  );
+  assert.equal(rendered.segments[0].broll, null);
+  assert.equal(
+    rendered.segments[0].brolls?.some((item) => item.libraryClipId === "decoy-dap-hook") ?? false,
+    false,
+  );
+  assert.equal(
+    rendered.segments[0].brolls?.some((item) => item.source === "generated") ?? false,
+    false,
+  );
+});
+
+test("Cluely playbook renderer uses contract ids instead of reveal or score defaults", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "A nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room." },
+    { speaker: "Peter", text: "Cluely keeps relevant live context organized while I answer." },
+    { speaker: "Stewie", text: "Comment CLUELY and I will send the call checklist." },
+  ];
+  const qualityContract = contract("cluely", [
+    { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: "contract-cluely-hook" },
+    { ...rows[1], expectation: "official_product", slot: "product_bridge", assetId: "contract-cluely-product" },
+    { ...rows[2], expectation: "cta", slot: "cta_card", assetId: "contract-cluely-cta" },
+  ]);
+
+  const rendered = await playbookModule.applyPlaybookBrollToFrameProps(
+    propsWithTimeline("cluely", rows),
+    qualityContract,
+  );
+  assert.deepEqual(
+    rendered.segments.map((item) => item.broll?.libraryClipId),
+    ["contract-cluely-hook", "contract-cluely-product", "contract-cluely-cta"],
+  );
+  assert.equal(rendered.segments.flatMap((item) => item.brolls ?? []).some((item) => /decoy/.test(item.libraryClipId ?? "")), false);
+});
+
+test("controlled continuation lines stay on gameplay and never request gallery or AI", async () => {
+  const cases = [
+    {
+      companyId: "dapital" as const,
+      hookId: "contract-dap-hook",
+      productId: "contract-dap-product",
+      ctaId: "contract-dap-cta",
+      apply: dapitalModule.applyDapitalGalleryBrollToFrameProps,
+    },
+    {
+      companyId: "cluely" as const,
+      hookId: "contract-cluely-hook",
+      productId: "contract-cluely-product",
+      ctaId: "contract-cluely-cta",
+      apply: playbookModule.applyPlaybookBrollToFrameProps,
+    },
+  ];
+  for (const item of cases) {
+    const rows = [
+      { speaker: "Stewie", text: "My laptop froze while a crowded post filled the screen." },
+      { speaker: "Peter", text: "Exactly." },
+      { speaker: "Stewie", text: `${item.companyId === "dapital" ? "Dapital" : "Cluely"} keeps relevant context organized while I answer.` },
+      { speaker: "Peter", text: "Comment ALPHA and I will send the checklist." },
+    ];
+    const qualityContract = contract(item.companyId, [
+      { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: item.hookId },
+      { ...rows[1], expectation: "semantic", slot: "reaction_meme", continuePreviousVisual: true },
+      { ...rows[2], expectation: "official_product", slot: "product_bridge", assetId: item.productId },
+      { ...rows[3], expectation: "cta", slot: "cta_card", assetId: item.ctaId },
+    ]);
+
+    const rendered = await item.apply(propsWithTimeline(item.companyId, rows), qualityContract);
+    assert.equal(rendered.segments[1].broll, null);
+    assert.deepEqual(rendered.segments[1].brolls, []);
+  }
+});
+
+test("several AI-only lines can alternate with approved gallery without hidden fallback", async () => {
+  const cases = [
+    {
+      companyId: "dapital" as const,
+      hookId: "contract-dap-hook",
+      galleryId: "contract-dap-concept-1",
+      productId: "contract-dap-product",
+      ctaId: "contract-dap-cta",
+      apply: dapitalModule.applyDapitalGalleryBrollToFrameProps,
+    },
+    {
+      companyId: "cluely" as const,
+      hookId: "contract-cluely-hook",
+      galleryId: "contract-cluely-concept",
+      productId: "contract-cluely-product",
+      ctaId: "contract-cluely-cta",
+      apply: playbookModule.applyPlaybookBrollToFrameProps,
+    },
+  ];
+
+  for (const item of cases) {
+    const brand = item.companyId === "dapital" ? "Dapital" : "Cluely";
+    const rows = [
+      { speaker: "Stewie", text: item.companyId === "dapital"
+        ? "My laptop froze while a crowded market post filled the screen."
+        : "A nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room." },
+      { speaker: "Peter", text: "I pictured ten tabs collapsing into one calm workspace." },
+      { speaker: "Stewie", text: "The candidate organized interview notes beside the laptop screen during the quiet client meeting call." },
+      { speaker: "Peter", text: "I pictured the clutter fading while the next clear step came into focus." },
+      { speaker: "Stewie", text: `${brand} keeps the relevant context organized while I decide.` },
+      { speaker: "Peter", text: `Comment ${item.companyId === "dapital" ? "ALPHA" : "CLUELY"} and I will send the checklist.` },
+    ];
+    const qualityContract = contract(item.companyId, [
+      { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: item.hookId },
+      { ...rows[1], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
+      { ...rows[2], expectation: "semantic", slot: "concept_visual", assetId: item.galleryId },
+      { ...rows[3], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
+      { ...rows[4], expectation: "official_product", slot: "product_bridge", assetId: item.productId },
+      { ...rows[5], expectation: "cta", slot: "cta_card", assetId: item.ctaId },
+    ]);
+
+    const rendered = await item.apply(propsWithTimeline(item.companyId, rows), qualityContract);
+    // Test mode blocks paid generation. Both AI-only rows must therefore stay
+    // empty instead of silently substituting a gallery/product/CTA clip. The
+    // approved rows around them still render, proving the alternating plan is
+    // consumed line by line rather than collapsed by a global one-AI flag.
+    assert.equal(rendered.segments[1].broll, null);
+    assert.equal(rendered.segments[3].broll, null);
+    assert.equal(rendered.segments[2].broll?.libraryClipId, item.galleryId);
+    assert.equal(rendered.segments[4].broll?.libraryClipId, item.productId);
+    assert.equal(rendered.segments[5].broll?.libraryClipId, item.ctaId);
+    assert.equal(
+      rendered.segments.flatMap((segment) => segment.brolls ?? [])
+        .some((broll) => /decoy/.test(broll.libraryClipId ?? "")),
+      false,
+    );
+  }
+});
+
+test("a multi-beat line consumes only distinct ids from its contract allow-list", async () => {
+  const text = "Dapital keeps the market posts together while I open the laptop, point at the screen, compare my notes, and read the original post again before making a decision.";
+  const timeline = compileBeatTimelineFromSegments([
+    { lineNumber: 1, speaker: "Peter", text },
+  ], { appendCta: false });
+  assert.ok(timeline.beats.length >= 2);
+  const base = applyBeatTimelineToFrameProps({
+    fps: 30,
+    companyId: "dapital",
+    companyAssetFolder: "dapital",
+    background: null,
+    segments: [segment(1, "Peter", text, 360)],
+  }, timeline);
+  const allowed = ["contract-dap-concept-1", "contract-dap-concept-2", "contract-dap-concept-3"];
+  const qualityContract: ExclusiveVisualContract = {
+    version: "golden-v1",
+    companyId: "dapital",
+    referenceId: "multi-beat",
+    scriptSha256: "fixture",
+    approved: true,
+    errors: [],
+    lines: [{
+      lineNumber: 1,
+      spokenText: text,
+      expectation: "semantic",
+      slot: "concept_visual",
+      visualIntent: `concept_visual: ${text}`,
+      assetIds: allowed,
+      allowAiConcept: false,
+    }],
+  };
+
+  const rendered = await dapitalModule.applyDapitalGalleryBrollToFrameProps(base, qualityContract);
+  const ids = rendered.segments[0].brolls?.map((item) => item.libraryClipId).filter(Boolean) ?? [];
+  assert.equal(ids.length, timeline.beats.length);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every((id) => allowed.includes(id!)));
+  assert.equal(ids.some((id) => /decoy/.test(id!)), false);
+});

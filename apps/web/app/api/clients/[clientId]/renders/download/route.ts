@@ -1,37 +1,49 @@
-import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import type { BigIntStats } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { NextRequest, NextResponse } from "next/server";
 
 import { isExclusiveBatchClientId, readClientBatchRun } from "@/lib/dapitalClientBatch";
-import { GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
-import { productionWorkerBaseUrl } from "@/lib/productionWorkerProxy";
+import { isExclusivePublishReady } from "@/lib/exclusiveReadyDelivery";
+import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
+import { listReadyRenderArtifactsForCompany } from "@/lib/renderArtifactStore";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
-import { WORKER_PROXY_TOKEN_HEADER } from "@/lib/workerProxyAccess";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+const ZERO_BYTES = BigInt(0);
+const MAX_TAR_FILE_SIZE = BigInt("8589934591");
+
 type RouteContext = {
   params: Promise<{ clientId: string }>;
 };
 
+type LocalTarSource = {
+  kind: "local";
+  sourcePath: string;
+  device: bigint;
+  inode: bigint;
+  sizeBytes: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+};
+
+type OpenLocalTarSource = {
+  handle: FileHandle;
+  offset: number;
+  closePromise?: Promise<void>;
+};
+
 type TarFile = {
-  sourcePath?: string;
-  sourceUrl?: string;
+  source: LocalTarSource;
   archiveName: string;
   size: number;
   mtime: Date;
-};
-
-type RemoteRender = {
-  file: string;
-  url: string;
-  number: number | null;
-  sizeBytes: number;
-  modifiedAt: string;
 };
 
 function sanitizeArchiveName(value: string): string {
@@ -81,60 +93,75 @@ function tarPadding(size: number): Uint8Array | null {
   return remainder === 0 ? null : Buffer.alloc(512 - remainder, 0);
 }
 
-function remoteHeaders(): Headers {
-  const headers = new Headers();
-  const token = process.env.WORKER_PROXY_TOKEN?.trim();
-  if (token) {
-    headers.set(WORKER_PROXY_TOKEN_HEADER, token);
-  }
-  return headers;
+function sameLocalFileIdentity(
+  source: Pick<LocalTarSource, "device" | "inode" | "sizeBytes" | "mtimeNs" | "ctimeNs">,
+  info: BigIntStats,
+): boolean {
+  return source.device === info.dev &&
+    source.inode === info.ino &&
+    source.sizeBytes === info.size &&
+    source.mtimeNs === info.mtimeNs &&
+    source.ctimeNs === info.ctimeNs;
 }
 
-async function fetchRemoteJson<T>(remoteBase: string, pathname: string): Promise<T> {
-  const response = await fetch(new URL(pathname, `${remoteBase}/`), {
-    cache: "no-store",
-    headers: remoteHeaders(),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload?.ok === false) {
-    throw new Error(payload?.error ?? `Remote render host returned HTTP ${response.status}.`);
-  }
-  return payload as T;
+async function closeLocalTarSource(source: OpenLocalTarSource): Promise<void> {
+  source.closePromise ??= source.handle.close();
+  await source.closePromise;
 }
 
-async function collectRemoteRenderFiles(clientId: string, request: NextRequest, remoteBase: string): Promise<TarFile[]> {
-  const runId = request.nextUrl.searchParams.get("runId")?.trim();
-  const rendersPayload = await fetchRemoteJson<{ ok: true; renders?: RemoteRender[] }>(
-    remoteBase,
-    `/api/clients/${encodeURIComponent(clientId)}/renders`,
-  );
-  let renders = rendersPayload.renders ?? [];
-  if (runId) {
-    const runPayload = await fetchRemoteJson<{
-      ok: true;
-      run?: { params?: { start?: number; limit?: number } };
-    }>(remoteBase, `/api/clients/${encodeURIComponent(clientId)}/batch?runId=${encodeURIComponent(runId)}`);
-    const start = runPayload.run?.params?.start;
-    const limit = runPayload.run?.params?.limit;
-    if (typeof start === "number" && typeof limit === "number") {
-      const numbers = new Set(Array.from({ length: limit }, (_, index) => start + index));
-      renders = renders.filter((render) => render.number !== null && numbers.has(render.number));
-    } else {
-      renders = [];
+async function inspectLocalTarFile(sourcePath: string, archiveName: string): Promise<TarFile> {
+  const validated = await lstat(sourcePath, { bigint: true });
+  if (!validated.isFile() || validated.size <= ZERO_BYTES) {
+    throw new Error(`Ready render ${archiveName} must be a non-empty regular file.`);
+  }
+  if (validated.size > MAX_TAR_FILE_SIZE) {
+    throw new Error(`Ready render ${archiveName} is too large for the ustar size header.`);
+  }
+  return {
+    source: {
+      kind: "local",
+      sourcePath,
+      device: validated.dev,
+      inode: validated.ino,
+      sizeBytes: validated.size,
+      mtimeNs: validated.mtimeNs,
+      ctimeNs: validated.ctimeNs,
+    },
+    archiveName,
+    size: Number(validated.size),
+    mtime: validated.mtime,
+  };
+}
+
+async function openLocalTarSource(file: TarFile): Promise<OpenLocalTarSource> {
+  let source: OpenLocalTarSource | undefined;
+  try {
+    const handle = await open(file.source.sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    source = { handle, offset: 0 };
+    const opened = await source.handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.size <= ZERO_BYTES) {
+      throw new Error(`Ready render ${file.archiveName} must open as a non-empty regular file.`);
     }
-  } else {
-    const limit = Math.max(1, Math.min(200, Number(request.nextUrl.searchParams.get("limit") ?? 120) || 120));
-    renders = renders.slice(0, limit);
+    if (opened.size > MAX_TAR_FILE_SIZE) {
+      throw new Error(`Ready render ${file.archiveName} is too large for the ustar size header.`);
+    }
+    if (!sameLocalFileIdentity(file.source, opened)) {
+      throw new Error(`Ready render ${file.archiveName} changed while its download was being opened.`);
+    }
+    return source;
+  } catch (error) {
+    if (source) {
+      try {
+        await closeLocalTarSource(source);
+      } catch (closeError) {
+        throw new AggregateError(
+          [error, closeError],
+          `Ready render ${file.archiveName} failed validation and its file handle could not be closed.`,
+        );
+      }
+    }
+    throw error;
   }
-  return renders
-    .filter((render) => render.url && render.sizeBytes > 0)
-    .map((render) => ({
-      sourceUrl: render.url,
-      archiveName: render.file,
-      size: render.sizeBytes,
-      mtime: new Date(render.modifiedAt),
-    }))
-    .sort((left, right) => left.archiveName.localeCompare(right.archiveName));
 }
 
 async function collectLocalRenderFiles(clientId: string, request: NextRequest): Promise<TarFile[]> {
@@ -143,36 +170,17 @@ async function collectLocalRenderFiles(clientId: string, request: NextRequest): 
   if (runId) {
     const run = await readClientBatchRun(clientId, runId);
     for (const output of run.outputs) {
-      if (!output.videoPath) continue;
-      const info = await stat(output.videoPath).catch(() => null);
-      if (!info || info.size <= 0) continue;
-      files.push({
-        sourcePath: output.videoPath,
-        archiveName: path.basename(output.videoPath),
-        size: info.size,
-        mtime: info.mtime,
-      });
+      if (!output.videoPath || !isExclusivePublishReady(output.publishAuthority)) continue;
+      files.push(await inspectLocalTarFile(output.videoPath, path.basename(output.videoPath)));
     }
     return files.sort((left, right) => left.archiveName.localeCompare(right.archiveName));
   }
 
-  const entries = await readdir(GENERATED_RENDERS_DIR).catch(() => []);
   const limit = Math.max(1, Math.min(200, Number(request.nextUrl.searchParams.get("limit") ?? 120) || 120));
-  const mp4s = entries
-    .filter((file) => file.startsWith(`${clientId}-`) && /\.mp4$/i.test(file))
-    .filter((file) => !/\.(vetoed|aivideo[\w-]*)\.mp4$/i.test(file) && !file.includes(".mp4."))
-    .sort()
-    .slice(-limit);
-  for (const file of mp4s) {
-    const sourcePath = path.join(GENERATED_RENDERS_DIR, file);
-    const info = await stat(sourcePath).catch(() => null);
-    if (!info || info.size <= 0) continue;
-    files.push({
-      sourcePath,
-      archiveName: file,
-      size: info.size,
-      mtime: info.mtime,
-    });
+  const artifacts = listReadyRenderArtifactsForCompany(clientId).slice(0, limit);
+  for (const artifact of artifacts) {
+    const sourcePath = path.resolve(artifact.filePath);
+    files.push(await inspectLocalTarFile(sourcePath, path.basename(sourcePath)));
   }
   return files.sort((left, right) => left.archiveName.localeCompare(right.archiveName));
 }
@@ -181,50 +189,135 @@ function contentDisposition(filename: string): string {
   return `attachment; filename="${filename.replace(/[\r\n"]/g, "").replace(/[\\/]/g, "-")}"`;
 }
 
-async function streamFileContent(file: TarFile, controller: ReadableStreamDefaultController<Uint8Array>, signal: AbortSignal) {
-  if (file.sourcePath) {
-    const source = createReadStream(file.sourcePath);
-    signal.addEventListener("abort", () => source.destroy(), { once: true });
-    for await (const chunk of source) {
-      controller.enqueue(chunk instanceof Uint8Array ? chunk : Buffer.from(chunk));
-    }
-    return;
-  }
-  if (!file.sourceUrl) {
-    throw new Error(`No source for ${file.archiveName}`);
-  }
-  const response = await fetch(file.sourceUrl, { cache: "no-store", signal });
-  if (!response.ok || !response.body) {
-    throw new Error(`Failed to fetch ${file.archiveName} from render host (HTTP ${response.status}).`);
-  }
-  const reader = response.body.getReader();
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    controller.enqueue(chunk.value);
-  }
+function throwIfAborted(signal: AbortSignal): void {
+  if (!signal.aborted) return;
+  throw signal.reason instanceof Error ? signal.reason : new Error("Render download was aborted.");
 }
 
 function tarStream(files: TarFile[], signal: AbortSignal): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for (const file of files) {
-          if (signal.aborted) break;
-          controller.enqueue(tarHeader(file));
-          await streamFileContent(file, controller, signal);
-          const padding = tarPadding(file.size);
-          if (padding) {
-            controller.enqueue(padding);
-          }
+  const streamAbort = new AbortController();
+  let phase: "header" | "content" | "padding" | "done" = "header";
+  let fileIndex = 0;
+  let currentSource: OpenLocalTarSource | undefined;
+  let activePull: Promise<void> | undefined;
+  let consumerCancelled = false;
+
+  const closeCurrentSource = async (): Promise<void> => {
+    const source = currentSource;
+    if (!source) return;
+    await closeLocalTarSource(source);
+    if (currentSource === source) currentSource = undefined;
+  };
+  const abortFromRequest = () => {
+    streamAbort.abort(signal.reason);
+    void closeCurrentSource().catch(() => undefined);
+  };
+  if (signal.aborted) abortFromRequest();
+  else signal.addEventListener("abort", abortFromRequest, { once: true });
+
+  const pullOne = async (controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
+    try {
+      while (phase !== "done") {
+        throwIfAborted(streamAbort.signal);
+        const file = files[fileIndex];
+        if (!file) {
+          controller.enqueue(Buffer.alloc(1024, 0));
+          phase = "done";
+          signal.removeEventListener("abort", abortFromRequest);
+          controller.close();
+          return;
         }
-        controller.enqueue(Buffer.alloc(1024, 0));
-        controller.close();
-      } catch (error) {
-        controller.error(error);
+
+        if (phase === "header") {
+          phase = "content";
+          controller.enqueue(tarHeader(file));
+          return;
+        }
+
+        if (phase === "content") {
+          currentSource ??= await openLocalTarSource(file);
+          const source = currentSource;
+          throwIfAborted(streamAbort.signal);
+          const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, file.size - source.offset));
+          const { bytesRead } = await source.handle.read(
+            chunk,
+            0,
+            chunk.byteLength,
+            source.offset,
+          );
+          throwIfAborted(streamAbort.signal);
+          if (bytesRead <= 0) {
+            throw new Error(`Ready render ${file.archiveName} was truncated during download.`);
+          }
+          source.offset += bytesRead;
+          if (source.offset === file.size) {
+            const completed = await source.handle.stat({ bigint: true });
+            if (!completed.isFile() || !sameLocalFileIdentity(file.source, completed)) {
+              throw new Error(`Ready render ${file.archiveName} changed during download.`);
+            }
+            await closeCurrentSource();
+            throwIfAborted(streamAbort.signal);
+            phase = "padding";
+          }
+          controller.enqueue(chunk.subarray(0, bytesRead));
+          return;
+        }
+
+        const padding = tarPadding(file.size);
+        fileIndex += 1;
+        phase = "header";
+        if (padding) {
+          controller.enqueue(padding);
+          return;
+        }
+      }
+    } catch (error) {
+      let streamError = error;
+      try {
+        await closeCurrentSource();
+      } catch (closeError) {
+        streamError = new AggregateError(
+          [streamError, closeError],
+          "Render download failed and its current file handle could not be closed.",
+        );
+      } finally {
+        phase = "done";
+        signal.removeEventListener("abort", abortFromRequest);
+      }
+      if (!consumerCancelled) controller.error(streamError);
+    }
+  };
+
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const operation = pullOne(controller);
+      activePull = operation;
+      void operation.then(() => {
+        if (activePull === operation) activePull = undefined;
+      }, () => {
+        if (activePull === operation) activePull = undefined;
+      });
+      return operation;
+    },
+    async cancel(reason) {
+      consumerCancelled = true;
+      streamAbort.abort(reason);
+      signal.removeEventListener("abort", abortFromRequest);
+      const closing = closeCurrentSource();
+      const results = await Promise.allSettled([
+        ...(activePull ? [activePull] : []),
+        closing,
+      ]);
+      const finalClose = await Promise.allSettled([closeCurrentSource()]);
+      const failures = [...results, ...finalClose]
+        .filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        .map((result) => result.reason);
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) {
+        throw new AggregateError(failures, "Failed to close the cancelled render download file.");
       }
     },
-  });
+  }, { highWaterMark: 0 });
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -233,14 +326,19 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ ok: false, error: `Unsupported exclusive client: ${clientId}` }, { status: 400 });
   }
 
-  const remoteBase = productionWorkerBaseUrl();
-  const denied = remoteBase ? null : requireWorkerProxyAuthForLocalFallback(request);
+  const proxied = await proxyToProductionWorker(
+    request,
+    `/api/clients/${encodeURIComponent(clientId)}/renders/download`,
+  );
+  if (proxied) {
+    return proxied;
+  }
+
+  const denied = requireWorkerProxyAuthForLocalFallback(request);
   if (denied) {
     return denied;
   }
-  const files = remoteBase
-    ? await collectRemoteRenderFiles(clientId, request, remoteBase)
-    : await collectLocalRenderFiles(clientId, request);
+  const files = await collectLocalRenderFiles(clientId, request);
   if (files.length === 0) {
     return NextResponse.json({ ok: false, error: "No finished videos found for this download." }, { status: 404 });
   }

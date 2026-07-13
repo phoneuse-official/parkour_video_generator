@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "parkourforge-artifacts-"));
+const CONTRACT_DIGEST = "a".repeat(64);
+const originalEnvironment = {
+  GENERATED_DIR: process.env.GENERATED_DIR,
+  DAPITAL_RENDER_DIR: process.env.DAPITAL_RENDER_DIR,
+  CLUELY_RENDER_DIR: process.env.CLUELY_RENDER_DIR,
+  RENDER_ARTIFACT_DB_PATH: process.env.RENDER_ARTIFACT_DB_PATH,
+};
+process.env.GENERATED_DIR = root;
+process.env.DAPITAL_RENDER_DIR = root;
+process.env.CLUELY_RENDER_DIR = root;
 process.env.RENDER_ARTIFACT_DB_PATH = path.join(root, "artifacts.sqlite");
 let store: typeof import("../lib/renderArtifactStore");
 
@@ -15,6 +25,10 @@ before(async () => {
 after(() => {
   store.closeRenderArtifactStoreForTests();
   rmSync(root, { recursive: true, force: true });
+  for (const [key, value] of Object.entries(originalEnvironment)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
 });
 
 function report(overrides: Record<string, unknown> = {}) {
@@ -36,6 +50,21 @@ function report(overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   };
+}
+
+function forcePersistedReady(id: string): void {
+  const sqliteModule = (process as unknown as {
+    getBuiltinModule?: (name: string) => {
+      DatabaseSync?: new (filename: string) => {
+        prepare: (sql: string) => { run: (...params: unknown[]) => unknown };
+        close: () => void;
+      };
+    };
+  }).getBuiltinModule?.("node:sqlite");
+  assert.ok(sqliteModule?.DatabaseSync);
+  const database = new sqliteModule.DatabaseSync(process.env.RENDER_ARTIFACT_DB_PATH!);
+  database.prepare("UPDATE render_artifacts SET ready_to_post=1 WHERE id=?").run(id);
+  database.close();
 }
 
 describe("render artifact publish invariants", () => {
@@ -123,6 +152,392 @@ describe("render artifact publish invariants", () => {
       readyToPost: true,
       repairRound: 0,
     }), /Invariant violation/);
+  });
+
+  it("does not let a stale ready receipt consume inventory after its MP4 disappears", () => {
+    const filePath = path.join(root, "dapital-materialized-ready.mp4");
+    writeFileSync(filePath, "materialized-video");
+    store.upsertRenderArtifact({
+      id: "exclusive:materialized-ready",
+      variantId: "materialized-ready",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Materialized ready",
+      filePath,
+      qaStatus: "pass",
+      gateScore: 92,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+
+    assert.deepEqual(
+      store.listReadyRenderArtifactVariantIds("dapital"),
+      ["materialized-ready"],
+    );
+    assert.equal(store.listReadyRenderArtifactsForCompany("dapital").length, 1);
+
+    rmSync(filePath);
+    assert.deepEqual(store.listReadyRenderArtifactVariantIds("dapital"), []);
+    assert.deepEqual(store.listReadyRenderArtifactsForCompany("dapital"), []);
+  });
+
+  it("consumes only a fully validated ready repair lineage for inventory", () => {
+    const baseId = "exclusive:dapital:repair-lineage-base";
+    const baseVariant = "xlsx-410-repair-lineage";
+    const repairId = `${baseId}-repair1`;
+    const repairVariant = `${baseVariant}-repair1`;
+    const repairPath = path.join(root, `dapital-${repairVariant}.mp4`);
+    writeFileSync(repairPath, "authoritative-ready-repair");
+    store.upsertRenderArtifact({
+      id: baseId,
+      variantId: baseVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Repair lineage source",
+      filePath: path.join(root, `${baseVariant}.quarantined.mp4`),
+      qaStatus: "repair",
+      gateScore: 70,
+      readyToPost: false,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.upsertRenderArtifact({
+      id: repairId,
+      variantId: repairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: baseId,
+      groupId: "exclusive:dapital",
+      title: "Ready repair",
+      filePath: repairPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.markArtifactSuperseded(baseId, repairId);
+
+    const missingBaseId = "exclusive:dapital:missing-repair-base";
+    const missingBaseVariant = "xlsx-411-missing-repair";
+    const missingRepairId = `${missingBaseId}-repair1`;
+    const missingRepairVariant = `${missingBaseVariant}-repair1`;
+    store.upsertRenderArtifact({
+      id: missingBaseId,
+      variantId: missingBaseVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Missing repair source",
+      filePath: path.join(root, `${missingBaseVariant}.mp4`),
+      qaStatus: "repair",
+      gateScore: 70,
+      readyToPost: false,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.upsertRenderArtifact({
+      id: missingRepairId,
+      variantId: missingRepairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: missingBaseId,
+      groupId: "exclusive:dapital",
+      title: "Missing ready repair bytes",
+      filePath: path.join(root, `dapital-${missingRepairVariant}.mp4`),
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.markArtifactSuperseded(missingBaseId, missingRepairId);
+
+    const contractlessBaseId = "exclusive:dapital:contractless-repair-base";
+    const contractlessBaseVariant = "xlsx-412-contractless-repair";
+    const contractlessRepairId = `${contractlessBaseId}-repair1`;
+    const contractlessRepairVariant = `${contractlessBaseVariant}-repair1`;
+    const contractlessRepairPath = path.join(root, `dapital-${contractlessRepairVariant}.mp4`);
+    writeFileSync(contractlessRepairPath, "contractless-ready-bit");
+    store.upsertRenderArtifact({
+      id: contractlessBaseId,
+      variantId: contractlessBaseVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Contractless source",
+      filePath: path.join(root, `${contractlessBaseVariant}.mp4`),
+      qaStatus: "repair",
+      gateScore: 70,
+      readyToPost: false,
+      repairRound: 0,
+    });
+    store.upsertRenderArtifact({
+      id: contractlessRepairId,
+      variantId: contractlessRepairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: contractlessBaseId,
+      groupId: "exclusive:dapital",
+      title: "Contractless legacy repair",
+      filePath: contractlessRepairPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: false,
+      repairRound: 1,
+    });
+    store.markArtifactSuperseded(contractlessBaseId, contractlessRepairId);
+    forcePersistedReady(contractlessRepairId);
+
+    const foreignBaseId = "exclusive:cluely:foreign-parent";
+    const foreignBaseVariant = "xlsx-413-foreign-parent";
+    const foreignRepairId = "exclusive:dapital:foreign-parent-repair1";
+    const foreignRepairVariant = `${foreignBaseVariant}-repair1`;
+    const foreignRepairPath = path.join(root, `dapital-${foreignRepairVariant}.mp4`);
+    writeFileSync(foreignRepairPath, "cross-company-ready-repair");
+    store.upsertRenderArtifact({
+      id: foreignBaseId,
+      variantId: foreignBaseVariant,
+      companyId: "cluely",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:cluely",
+      title: "Foreign parent",
+      filePath: path.join(root, `${foreignBaseVariant}.mp4`),
+      qaStatus: "repair",
+      gateScore: 70,
+      readyToPost: false,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.upsertRenderArtifact({
+      id: foreignRepairId,
+      variantId: foreignRepairVariant,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: foreignBaseId,
+      groupId: "exclusive:dapital",
+      title: "Cross-company repair",
+      filePath: foreignRepairPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.markArtifactSuperseded(foreignBaseId, foreignRepairId);
+
+    const cycleAId = "exclusive:dapital:cycle-repair2";
+    const cycleBId = "exclusive:dapital:cycle-repair1";
+    const cycleBaseVariant = "xlsx-414-cycle";
+    const cycleAPath = path.join(root, `dapital-${cycleBaseVariant}-repair1-repair2.mp4`);
+    writeFileSync(cycleAPath, "cyclic-ready-repair");
+    store.upsertRenderArtifact({
+      id: cycleBId,
+      variantId: `${cycleBaseVariant}-repair1`,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: cycleAId,
+      groupId: "exclusive:dapital",
+      title: "Cycle repair one",
+      filePath: path.join(root, `${cycleBaseVariant}-repair1.mp4`),
+      qaStatus: "repair",
+      gateScore: 70,
+      readyToPost: false,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.upsertRenderArtifact({
+      id: cycleAId,
+      variantId: `${cycleBaseVariant}-repair1-repair2`,
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      parentArtifactId: cycleBId,
+      groupId: "exclusive:dapital",
+      title: "Cycle repair two",
+      filePath: cycleAPath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 2,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.markArtifactSuperseded(cycleBId, cycleAId);
+
+    const ready = new Set(store.listReadyRenderArtifactVariantIds("dapital"));
+    assert.equal(ready.has(repairVariant), true);
+    assert.equal(ready.has(baseVariant), true);
+    assert.equal(ready.has(missingRepairVariant), false);
+    assert.equal(ready.has(missingBaseVariant), false);
+    assert.equal(ready.has(contractlessRepairVariant), false);
+    assert.equal(ready.has(contractlessBaseVariant), false);
+    assert.equal(ready.has(foreignRepairVariant), false);
+    assert.equal(ready.has(foreignBaseVariant), false);
+    assert.equal(ready.has(`${cycleBaseVariant}-repair1-repair2`), false);
+    assert.equal(ready.has(`${cycleBaseVariant}-repair1`), false);
+    assert.equal(ready.has(cycleBaseVariant), false);
+  });
+
+  it("revokes canonical and alias authority before same-path replacement bytes appear", async () => {
+    const filePath = path.join(root, "dapital-same-path-replacement.mp4");
+    writeFileSync(filePath, "previous-publish-ready-video");
+    store.upsertRenderArtifact({
+      id: "exclusive:path-canonical",
+      variantId: "same-path-replacement",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Previous ready render",
+      filePath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      gateIssues: [{
+        startSec: 0,
+        endSec: 1,
+        type: "other",
+        severity: "low",
+        evidence: "previous gate detail",
+        suggestedAction: "none",
+      }],
+      gateReportPath: `${filePath}.twelvelabs-qa.json`,
+      readyToPost: true,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    const aliased = store.upsertRenderArtifact({
+      id: "exclusive:dapital:current-semantic-id",
+      variantId: "same-path-replacement",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "render",
+      groupId: "exclusive:dapital",
+      title: "Current semantic render",
+      filePath,
+      qaStatus: "pass",
+      gateScore: 93,
+      gateDecision: "pass",
+      gateIssues: [{
+        startSec: 0,
+        endSec: 1,
+        type: "other",
+        severity: "low",
+        evidence: "current gate detail",
+        suggestedAction: "none",
+      }],
+      gateReportPath: `${filePath}.twelvelabs-qa.json`,
+      readyToPost: true,
+      repairRound: 0,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    assert.equal(aliased.id, "exclusive:path-canonical");
+    assert.equal(store.getRenderArtifact("exclusive:dapital:current-semantic-id")?.readyToPost, true);
+
+    const invalidated = store.invalidateRenderArtifactAuthorityByFilePath(
+      path.relative(process.cwd(), filePath),
+    );
+    assert.deepEqual(invalidated.map((artifact) => artifact.id), ["exclusive:path-canonical"]);
+    const canonical = store.getRenderArtifact("exclusive:path-canonical");
+    const alias = store.getRenderArtifact("exclusive:dapital:current-semantic-id");
+    assert.equal(canonical?.readyToPost, false);
+    assert.equal(alias?.readyToPost, false);
+    assert.equal(alias?.qaStatus, "unscored");
+    assert.equal(alias?.gateScore, undefined);
+    assert.equal(alias?.gateDecision, undefined);
+    assert.equal(alias?.gateReportPath, undefined);
+    assert.deepEqual(alias?.gateIssues, []);
+
+    // The replacement now exists at the exact old path but has not passed any
+    // new gate. It must stay absent from every ready-only projection.
+    writeFileSync(filePath, "new-replacement-not-yet-scored");
+    assert.equal(
+      store.listReadyRenderArtifactsForCompany("dapital")
+        .some((artifact) => artifact.id === "exclusive:path-canonical"),
+      false,
+    );
+    assert.equal(
+      store.listReadyRenderArtifactVariantIds("dapital").includes("same-path-replacement"),
+      false,
+    );
+
+    const firstUpdatedAt = alias?.updatedAt;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    store.invalidateRenderArtifactAuthorityByFilePath(filePath);
+    assert.equal(
+      store.getRenderArtifact("exclusive:path-canonical")?.updatedAt,
+      firstUpdatedAt,
+      "repeating the invalidation must be an idempotent no-op",
+    );
+  });
+
+  it("keeps a same-path repair alias non-ready until its replacement is gated", () => {
+    const repairPath = path.join(root, "dapital-xlsx-061-example-repair1.mp4");
+    writeFileSync(repairPath, "previous-ready-repair");
+    store.upsertRenderArtifact({
+      id: "exclusive:repair-path-canonical",
+      variantId: "xlsx-061-example-repair1",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      groupId: "exclusive:dapital",
+      title: "Previous ready repair",
+      filePath: repairPath,
+      qaStatus: "pass",
+      gateScore: 91,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+    store.upsertRenderArtifact({
+      id: "exclusive:dapital:xlsx-061-example-repair1",
+      variantId: "xlsx-061-example-repair1",
+      companyId: "dapital",
+      pipeline: "exclusive",
+      role: "repair",
+      groupId: "exclusive:dapital",
+      title: "Current repair semantic ID",
+      filePath: repairPath,
+      qaStatus: "pass",
+      gateScore: 91,
+      gateDecision: "pass",
+      readyToPost: true,
+      repairRound: 1,
+      metadata: { contractDigest: CONTRACT_DIGEST },
+    });
+
+    store.invalidateRenderArtifactAuthorityByFilePath(repairPath);
+    writeFileSync(repairPath, "replacement-repair-awaiting-gate");
+
+    const alias = store.getRenderArtifact("exclusive:dapital:xlsx-061-example-repair1");
+    assert.equal(alias?.id, "exclusive:repair-path-canonical");
+    assert.equal(alias?.qaStatus, "unscored");
+    assert.equal(alias?.readyToPost, false);
+    assert.equal(
+      store.listReadyRenderArtifactsForCompany("dapital")
+        .some((artifact) => artifact.filePath === repairPath),
+      false,
+    );
   });
 
   it("records gate state and keeps superseded originals non-publishable", () => {

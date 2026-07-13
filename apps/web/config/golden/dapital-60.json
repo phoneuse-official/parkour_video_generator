@@ -1,0 +1,482 @@
+[
+  {
+    "#": 1,
+    "Angle": "Language Arbitrage: You're the Last to Know",
+    "Dapital Feature": "Cross-language signals + performance ranking",
+    "Hook Type": "Info edge / insider",
+    "The 'Meat' (what the viewer learns)": "How a crypto narrative actually spreads (Korean/Chinese/Vietnamese chats → THEN English) and what the hours-long lag costs you",
+    "Script (Stewie asks / Peter explains)": "Stewie: Ay yo, I spot a coin, I'm about to buy, and it already 5x'd. Every. Single. Time. Why am I this cooked?\nPeter: You're not cooked, you're just dead last in the info chain. You know how a coin actually blows up?\nStewie: ...people tweet about it?\nPeter: Nah fr. It cooks first in Korean group chats, Chinese rooms, Vietnamese Telegrams. Those guys trade it, eat, THEN it gets translated to English.\nStewie: So by the time it hits my timeline...\nPeter: The move's basically done, no cap. That lag is sometimes hours. The whole market's already had its fun and you're showing up to clean the sheets.\nStewie: Bro I don't speak Korean. It's so over for me.\nPeter: That's literally what Dapital does. Pulls trading signals in every language, ranked by who's actually printing — not who's got clout. The fastest people behind the language wall? Now they're in your feed.\nStewie: So it bumps me from last to first? Bet.\nPeter: Low-key yeah. Seeing it ain't a guaranteed W though — set your stops on leverage. But you're done being the exit liquidity everybody nuts on."
+  },
+  {
+    "#": 2,
+    "Angle": "Copy-Trade DD: 3 Numbers to Lock In First",
+    "Dapital Feature": "In-feed copy trading + on-chain PnL",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "How to vet a trader before copying: profit/loss ratio (not just win rate), max drawdown, holding style",
+    "Script (Stewie asks / Peter explains)": "Stewie: You keep telling me to copy trade. I copied one guy and got cooked instantly.\nPeter: 'Cause you copied without checking the data. Copy trading ain't about who's loudest — it's three numbers. Lock in.\nStewie: Which three?\nPeter: One: don't just stare at win rate. A guy can win 90% of the time, a buck each, then lose once for a hundred. Look at the profit-to-loss ratio.\nStewie: Number two?\nPeter: Max drawdown. Worst he's ever been down. Dude's up 3x but drew down 70% getting there? You'll paper-hand out at the bottom and miss the bounce, fr.\nStewie: Third?\nPeter: Holding time. He a 2-minute scalper or a 2-week swing guy? Copy a scalper when you got the reflexes of a wet sock — cooked anyway.\nStewie: Normal apps don't even show me this stuff.\nPeter: On Dapital every trader's PnL, drawdown, style — all public. On-chain, can't fake it. Filter by those three, THEN pick who to ride.\nStewie: So do my homework before I send it.\nPeter: No cap. Copy trading ain't gambling — it's following someone whose receipts you actually checked. No receipts? He's selling you a fantasy, hard pass."
+  },
+  {
+    "#": 3,
+    "Angle": "Performance Ranking vs The Algo",
+    "Dapital Feature": "Feed ranked by real performance",
+    "Hook Type": "Mindset / insider",
+    "The 'Meat' (what the viewer learns)": "Social algos optimize for 'keep you hooked' which is the OPPOSITE of 'make you money'; Dapital ranks by PnL",
+    "Script (Stewie asks / Peter explains)": "Stewie: I've doomscrolled crypto Twitter for three years, follow all the big accounts, and I'm STILL down bad. Make it make sense.\nPeter: 'Cause the feed you're scrolling ain't ranked to make you money. It's ranked to keep you scrolling like a slot machine with a phone.\nStewie: Ay yo, ain't that the same thing?\nPeter: Not even close. The algo pushes whatever makes you maddest or most hooked — that's what sells ads. Rage = engagement = their bag, not yours.\nStewie: So what I see ain't the most profitable take, it's the most addictive one?\nPeter: Bingo. A guy quietly printing who never posts ragebait? You'll never even see him, fr.\nStewie: Is there a feed ranked by actual money made?\nPeter: Dapital. One thing only: real performance. Earners float up, talkers sink. It low-key just flushes the clout-chasers.\nStewie: What about a dude with a million followers who's down bad?\nPeter: Bottom of the feed where he belongs. PnL's on-chain, can't fake it. First guy you see is probably actually winning — not just ate at farming engagement."
+  },
+  {
+    "#": 4,
+    "Angle": "Creators Getting Pimped: Take Your Cut",
+    "Dapital Feature": "Creator share of copy-trade fees",
+    "Hook Type": "Monetization / anger",
+    "The 'Meat' (what the viewer learns)": "The bind for signal callers: free value, platform takes the ad money, you get likes; attribution + fee-share fixes it",
+    "Script (Stewie asks / Peter explains)": "Stewie: Ay yo, I've been dropping free calls in this group for a year. Followers up, wallet flat. The hell?\nPeter: You know how much money you made OTHER people this year? Everybody copying your calls — easy six figures. And you got what?\nStewie: ...I got a like.\nPeter: A like. Bro you're getting pimped and tipping the pimp. You hand out the one thing that actually prints, the platform pockets the ad bag, and you're left holding nothing.\nStewie: Okay okay I get it. Can I flip it?\nPeter: Dapital builds attribution into the system, no cap. Every call you post — who copied, how much, what they made — all on-chain. Somebody rides your trade, you get a cut of the fees.\nStewie: So my influence finally pays out instead of just... existing?\nPeter: Bet. Same calls. Somewhere else you're running a charity. Here you're the house — and the house always eats.\nStewie: So that whole year I was just...\nPeter: The product, my guy. Starting next call — stop letting 'em raw-dog your alpha for free."
+  },
+  {
+    "#": 5,
+    "Angle": "Fake Gurus: On-Chain PnL Can't Lie",
+    "Dapital Feature": "On-chain settlement + public track record",
+    "Hook Type": "Truth / anti-scam",
+    "The 'Meat' (what the viewer learns)": "How gurus only show winning screenshots and hide losses; how on-chain settlement makes records unfakeable",
+    "Script (Stewie asks / Peter explains)": "Stewie: These gurus posting profit screenshots — I copy 'em and lose every time. How?\nPeter: 'Cause screenshots are the cheapest thing on earth. You're seeing the one good one he cherry-picked outta fifty trades.\nStewie: Screenshots can be faked?\nPeter: Don't even need faking — selective posting does it. Post the wins, delete the Ls, suddenly he's a god. That's survivorship bias, baby.\nStewie: So how do I know who's real?\nPeter: Go on-chain. On Dapital every trade settles on-chain — wins AND losses logged, and he can't delete a thing. Dude's whole body count is public.\nStewie: So his entire ledger's just... out there naked?\nPeter: Exactly. A guy being net-profitable long-term and a guy posting a green screenshot are two completely different animals. On-chain only respects the first one.\nStewie: No wonder the big-follower guys never show their full books.\nPeter: So before you follow anyone, ask one thing: where's your on-chain record? Only the ones who'll drop the receipts are worth a damn."
+  },
+  {
+    "#": 6,
+    "Angle": "Private Markets: The Door Retail Can't Open",
+    "Dapital Feature": "Pre-IPO private-market names",
+    "Hook Type": "Scarcity / insider",
+    "The 'Meat' (what the viewer learns)": "Why SpaceX/Anduril shares are off-limits (accredited-investor gates, lockups), and how Dapital opens them",
+    "Script (Stewie asks / Peter explains)": "Stewie: SpaceX is huge — why can't I buy the stock?\nPeter: 'Cause it ain't public. Private shares are legally only sold to 'accredited investors' — basically a seven-figure velvet rope.\nStewie: So it just locks regular folks out?\nPeter: Bingo. By the time it IPOs, the early shares already 10-20x'd and you're buying the top like a clown. Neuralink, Anduril — retail can't even touch the doorknob.\nStewie: Can that door ever open?\nPeter: Dapital lists some private-market names so you get exposure before the IPO. By the time everyone's talking about it, you're already in, feet up.\nStewie: So I get to be the 'insider' for once?\nPeter: On access and info, low-key yeah. But heads up — private stuff is illiquid and high-risk, not something you go all-in on like a degen.\nStewie: Still. That door's open to me for the first time.\nPeter: Bet. Used to be a VIP entrance for the rich. Now you're at least at the rope."
+  },
+  {
+    "#": 7,
+    "Angle": "One Feed, Every Chain: Escaping Wallet Hell",
+    "Dapital Feature": "Solana-native + BNB + Base",
+    "Hook Type": "Efficiency / pain point",
+    "The 'Meat' (what the viewer learns)": "The friction of multi-chain (wallets, bridging, gas, app-hopping) and the value of one aggregated feed",
+    "Script (Stewie asks / Peter explains)": "Stewie: I got five wallets on my phone just to trade and I never know which chain my bag's even on.\nPeter: Welcome to multi-chain hell. You don't just gotta trade — you gotta moonlight as your own IT guy.\nStewie: Fr, bridging alone makes me wanna throw my phone.\nPeter: And every chain's got different gas, different confirm times. By the time you shuffle funds to the right spot, the move's gone. Lotta people don't lose on the call — they lose on the logistics.\nStewie: Any way to kill the app-hopping?\nPeter: Dapital's Solana-native, BNB and Base wired in too. Any chain, any coin — see it in one feed, trade it in the same feed.\nStewie: Can I delete my five wallets?\nPeter: At least stop juggling five apps like you're defusing a bomb. See the move, send it — it smooths the bridging and switching for you.\nStewie: What I save ain't just time.\nPeter: It's the opportunity, my guy. Simpler execution means you focus on what matters — when to buy, when to bail."
+  },
+  {
+    "#": 8,
+    "Angle": "Social + Trading in One Loop",
+    "Dapital Feature": "Discussion + execution + attribution loop",
+    "Hook Type": "Product logic / insider",
+    "The 'Meat' (what the viewer learns)": "Trade talk (Twitter/TG) and execution (exchange) live in two worlds; the lag and lost ideas in between",
+    "Script (Stewie asks / Peter explains)": "Stewie: All my trade ideas come from Telegram groups but I'm always a step behind. Why?\nPeter: 'Cause your talking and your trading live in two different worlds. Everything in that gap is leaked money.\nStewie: How so?\nPeter: You see a signal, you get hyped. Then you switch apps, log in, find the pair, punch the size, confirm... by the time you hit buy, price already busted a move without you.\nStewie: Yeah, half the time it's already pumped before my order fills.\nPeter: Worse — the talk and your execution are disconnected. You can't even tell afterward whose call made or cooked you.\nStewie: Is there something that stitches the two together?\nPeter: Dapital makes discussion, execution, and attribution one loop. See it in the feed, talk it out, fire the trade right there — and it remembers which call it came from.\nStewie: So the idea don't go cold on the way?\nPeter: Bet. See it, talk it, trade it — all one spot. That's the difference between this and 'just another mid trading app.'"
+  },
+  {
+    "#": 9,
+    "Angle": "VC Backing: How to Tell if a Platform's Legit",
+    "Dapital Feature": "YZi Labs incubation",
+    "Hook Type": "Trust / due diligence",
+    "The 'Meat' (what the viewer learns)": "How to judge an early crypto project (backers, on-chain transparency); what YZi Labs (ex-Binance Labs) is",
+    "Script (Stewie asks / Peter explains)": "Stewie: Another new trading app. How do I know it ain't a rug?\nPeter: Fair. To judge an early project, don't look at how loud the ads scream — look at two things.\nStewie: Which two?\nPeter: One: who's backing it. Dapital went through YZi Labs' incubator — that's the old Binance Labs. Top-tier. Getting in their cohort means surviving rounds of screening, not just sliding into DMs.\nStewie: And the second?\nPeter: Whether the core data's public on-chain. Dapital settles trades on-chain — PnL, attribution, all out in the open. Not some black-box backend you just gotta trust like a stranger's 'trust me bro.'\nStewie: So backing plus transparency, double safety net?\nPeter: At least way better than the ones with a sexy landing page and zero receipts. But remember — backing lowers the rug odds, don't kill the risk.\nStewie: So I still gotta look myself?\nPeter: Always. DYOR. A legit project don't mind you digging — it minds you NOT digging."
+  },
+  {
+    "#": 10,
+    "Angle": "Zero Experience, Still in the Game",
+    "Dapital Feature": "In-feed copy trading",
+    "Hook Type": "Shortcut / empathy",
+    "The 'Meat' (what the viewer learns)": "The cost of self-teaching trading (time, tuition, emotions), and 'follow the right person' as a low-barrier start with limits",
+    "Script (Stewie asks / Peter explains)": "Stewie: I wanna learn to trade but K-lines, MACD, macro... my brain turns to soup. Am I just NGMI?\nPeter: You know how most beginners spend year one teaching themselves?\nStewie: How?\nPeter: Paying tuition. Watching tutorials while bleeding money, tilting, fat-fingering trades — half of 'em blow up before they learn a thing.\nStewie: That's bleak, bro.\nPeter: So here's the smarter move: follow someone who already knows, learn as you ride. On Dapital you filter for traders profitable long-term and copy 'em with one tap.\nStewie: I can start knowing literally nothing?\nPeter: You can. But this ain't 'brain off, lie down.' While you copy, you watch when he enters, when he bails — fastest way to learn. Real trades as your textbook, no cap.\nStewie: So someone's walking me through it AND no tuition?\nPeter: Pretty much. But copying can lose too. Pick the right person, size your bets, don't go all-in day one like a degen. Riding a pro beats fumbling blind for three years."
+  },
+  {
+    "#": 11,
+    "Angle": "Funding Rate: The Money Getting Pickpocketed While You Sleep",
+    "Dapital Feature": "In-feed copy + transparent data",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Perp funding rate: holding a long can quietly bleed you every 8h; check the rate before you copy",
+    "Script (Stewie asks / Peter explains)": "Stewie: I copied a long, called the direction right, price barely moved, and my account's STILL shrinking. Who's robbing me?\nPeter: Funding rate's pickpocketing you. Perps ain't free real estate — longs and shorts pay each other every few hours.\nStewie: Pay for what?\nPeter: When everybody's bullish and piled into longs, longs gotta pay shorts a 'funding fee.' The hotter the hype, the steeper it gets — charged every 8 hours like clockwork.\nStewie: So the longer I hold, the more leaks out?\nPeter: Bet. A trade that looks green can get nibbled to death by funding. Most newbies have no clue that's where their bag's going.\nStewie: How do I dodge it before I copy?\nPeter: Check the rate. Dapital puts this data right in your face — you see if the coin and direction you're about to ride has positive or negative funding.\nStewie: So I see the cost before I send it.\nPeter: No cap. The guy who reads funding and the guy who copies blind end up miles apart. That's the whole point of open data."
+  },
+  {
+    "#": 12,
+    "Angle": "Why You Always FOMO the Top and Panic-Sell the Bottom",
+    "Dapital Feature": "Performance feed + copy",
+    "Hook Type": "Psychology / mindset",
+    "The 'Meat' (what the viewer learns)": "The mechanics of buying tops/selling bottoms (social hype peaks at the top); copying a calm earner hedges your emotions",
+    "Script (Stewie asks / Peter explains)": "Stewie: I think I'm cursed. I buy, it's the top. I sell, it's the bottom. Like clockwork.\nPeter: That ain't a curse, that's a trap with your name on it. When's the chatter about a coin the loudest?\nStewie: When it's pumping the hardest?\nPeter: Exactly — aka closest to the top. Everybody's screaming, flexing gains, and the hype shoves you in. Congrats, you're the last bag.\nStewie: And when it dumps?\nPeter: Timeline's all crying, you can't take the fear, you panic-sell the literal bottom. Your emotions got you doing everything backwards.\nStewie: So how do I break it?\nPeter: Ride a trader who's profitable long-term and don't get yanked by feelings. Dapital's feed ranks by performance — the guys up top are usually doing the opposite of the crowd. Greedy when others are scared.\nStewie: So I borrow his discipline to patch my hole?\nPeter: Bet. You can't control your hands, ride a pair that can. But size your positions — copying ain't a get-outta-jail-free card."
+  },
+  {
+    "#": 13,
+    "Angle": "Private Valuations: Don't Pay the Clout Tax",
+    "Dapital Feature": "Private names + data",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "How to judge if a private share is overpriced (last-round valuation, dilution, lockup); don't buy just for the name",
+    "Script (Stewie asks / Peter explains)": "Stewie: Dapital lets me grab private shares like SpaceX. I should just send it, right?\nPeter: Ay yo chill. Private's where people pay the clout tax the hardest. Before you ape, nail down three things.\nStewie: Which three?\nPeter: One: how much the valuation jumped since the last round. Company can be elite, but if your entry price already prices in the next decade, you're still the top buyer.\nStewie: Two?\nPeter: Lockup. Private shares usually can't be sold right away. Your bag could be frozen for years, basically zero liquidity.\nStewie: Three?\nPeter: Dilution. More funding rounds come, your slice gets watered down. Factor that into your expectations or you're capping.\nStewie: So what's Dapital actually giving me?\nPeter: Access and info regular retail never had. But access ain't a guaranteed W — lock in on those three, THEN decide if it's worth it."
+  },
+  {
+    "#": 14,
+    "Angle": "Signal Groups: Are You a Member or the Product?",
+    "Dapital Feature": "Creator share + attribution",
+    "Hook Type": "Insider / anti-scam",
+    "The 'Meat' (what the viewer learns)": "The business model of signal groups (the caller uses you as exit liquidity or milks fees); Dapital's attribution aligns interests",
+    "Script (Stewie asks / Peter explains)": "Stewie: I joined a paid signal group. Caller drops calls all day. He just want my membership fee?\nPeter: Fee's prob the small bag. Real question: in that group, are you a member or the product?\nStewie: I PAID though — how am I the product?\nPeter: Some callers load up first, then post the call. Y'all rush in, pump the price, and he dumps right on your heads. Your buy is his exit, no cap.\nStewie: So he's farming me?\nPeter: Bet. The problem's misaligned interests — he earns when you BAG IT, not when you win. You losing might literally be his payday.\nStewie: Is there a model that's actually aligned?\nPeter: Dapital's fee-share only pays him when you copy, trade, and HE earns off the fees you generate. For him to eat, the people riding him gotta keep eating too.\nStewie: So we're on the same side of the boat?\nPeter: Closer to it. Plus his trades are all on-chain — can't sneak a dump. Aligned interests + transparency. THAT's who you ride."
+  },
+  {
+    "#": 15,
+    "Angle": "Liquidity Trap: Getting In Ain't Getting Out",
+    "Dapital Feature": "Multi-chain + real trade data",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Low-liquidity coins' slippage and exit risk; check depth/volume so you don't get stuck in a tiny pool",
+    "Script (Stewie asks / Peter explains)": "Stewie: Bought a small coin, it 3x'd, I go to sell and it WON'T SELL — price nuked the second I tried.\nPeter: You stepped in a liquidity trap, my guy. Getting in don't mean you get out at a good price.\nStewie: Why can I buy but not sell?\nPeter: Pool's too shallow. Buying, you ride the wave. Selling, you ARE the wave — your size is a raindrop in a big pool but a tsunami in a kiddie one. You nuke your own price.\nStewie: So these coins are untouchable?\nPeter: Touchable, but check two numbers first: depth and volume. Depth says how big a sell it can absorb, volume says if real buyers are even home.\nStewie: Dapital shows that?\nPeter: Its on-chain trade data's public. Before you ride a call, you see if the coin's got real trading or it's just loud and empty like a frat house at 6am.\nStewie: So check if I can run BEFORE I get in.\nPeter: Bet. Step one of winning is making sure you can actually walk away. Get in, can't get out — every pump's just imaginary money."
+  },
+  {
+    "#": 16,
+    "Angle": "Timezone Arbitrage: The Market Don't Sleep When You Do",
+    "Dapital Feature": "Cross-language signals + 24h feed",
+    "Hook Type": "Info edge / insider",
+    "The 'Meat' (what the viewer learns)": "Crypto runs 24/7, different timezones drive different moves; copying lets you stay in the game while you sleep",
+    "Script (Stewie asks / Peter explains)": "Stewie: I work days, sleep nights, and the move's always done by the time I wake up. I can't keep up.\nPeter: 'Cause crypto ain't the stock market — it never clocks out. While you're snoring, the other side of the planet's at peak hours grinding.\nStewie: It's that serious?\nPeter: Asia session, Europe session, US session — they tag in nonstop. A lotta big moves kick off in your dead of night. You didn't call it wrong, you just weren't in the building.\nStewie: I can't exactly not sleep.\nPeter: Don't have to. On Dapital the trader you ride might be in another timezone — he's awake watching and trading while you're out cold.\nStewie: So I'm asleep but my strategy's still clocked in?\nPeter: Bet. He opens, you open. He closes, you close. Cross-timezone, 24/7. You sleep, but your bag ain't running around naked.\nStewie: THAT works for a 9-to-5 guy.\nPeter: No cap. But who you ride matters — pick your person and size before bed, don't wake up to a jumpscare."
+  },
+  {
+    "#": 17,
+    "Angle": "Why a Leaderboard Beats Group Chat Noise",
+    "Dapital Feature": "Performance ranking + on-chain data",
+    "Hook Type": "Mindset / insider",
+    "The 'Meat' (what the viewer learns)": "Group-chat noise and manipulation vs a leaderboard ranked by real PnL that filters out the talkers",
+    "Script (Stewie asks / Peter explains)": "Stewie: I'm in like fifteen groups, drowning in messages. Who do I even believe?\nPeter: Your problem ain't too few messages, it's too much noise. The loudest in the group is rarely the richest.\nStewie: So how do I fish the real ones outta the noise?\nPeter: Stop using 'who's loudest' and start using 'who's actually winning.' Dapital just turns that into a leaderboard for you.\nStewie: Ranked by what?\nPeter: Real performance, on-chain settled. Dude can SAY he's a god all day — his PnL does the talking and it don't lie.\nStewie: So fifteen groups become one board?\nPeter: Bet. No more needle-in-a-haystack. Top of the board is people who proved it with real money — not some random username with a laser-eyes pfp.\nStewie: Saves me so much doomscrolling.\nPeter: Time's the small W. The big one's getting bamboozled less. But the board's just step one — check his style fits you before you ride."
+  },
+  {
+    "#": 18,
+    "Angle": "Position Sizing: You Can Get Liquidated Copying a Winner",
+    "Dapital Feature": "Copy trading + transparent sizing",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Copy-trade mistake: blindly matching the pro's ratio and ignoring your own bankroll; basics of position sizing",
+    "Script (Stewie asks / Peter explains)": "Stewie: The guy I copied is literally GREEN and somehow I got liquidated. Make it make sense.\nPeter: You didn't copy the wrong direction — you copied the wrong size. The drawdown he can eat, your bankroll can't.\nStewie: Same trade though, how'd I blow up?\nPeter: Say he's got a milli, throws 100k at a trade — that's 10% for him. You got 1k and you go all-in to match. Same trade: he's poking with a stick, you bet your whole life.\nStewie: So I can't just copy his dollar amount?\nPeter: Match the RATIO, and more important, what YOU can afford to lose. Iron rule: never put more than a small slice of your stack on one trade. One L shouldn't end the run.\nStewie: Dapital lets me control that?\nPeter: Bet. You set your own amount and ratio when you copy — you ain't force-cloning his absolute numbers. The tool gives you the wheel, using it's on you.\nStewie: So copying needs its own discipline.\nPeter: No cap. Even the best guy takes Ls. Position sizing is what keeps you alive to the next trade. Stay alive, you get compounding."
+  },
+  {
+    "#": 19,
+    "Angle": "A Signal's Shelf Life: Why 10 Minutes Late Is Dead",
+    "Dapital Feature": "In-feed instant copy + loop",
+    "Hook Type": "Insider / efficiency",
+    "The 'Meat' (what the viewer learns)": "Signals have a shelf life; the delay from signal to execution decays the alpha; value of instant execution loop",
+    "Script (Stewie asks / Peter explains)": "Stewie: I copied a signal from a group, finished the trade, and it's already not profitable. Was it fake?\nPeter: Signal wasn't fake, it was stale. Trade signals got a shelf life — some last like ten minutes.\nStewie: Ten minutes?? That's it?\nPeter: The juicier the play, the more people pile in, the faster price gets to where it's going. By the time the signal goes out, hits the group, and you switch apps to buy — the fattest part's already been eaten.\nStewie: So I always get the leftovers?\nPeter: 'Cause you're a buncha steps away from the source. Every step eats a bite of the signal's value.\nStewie: How do I cut the delay?\nPeter: Dapital puts seeing and trading in the same feed. The source moves, you can ride right then — no app-switching, no copy-paste fumble.\nStewie: So I get in while it's still fresh?\nPeter: Bet. Execution speed IS part of the alpha. Slow guys ain't dumber — they're just structurally a beat behind."
+  },
+  {
+    "#": 20,
+    "Angle": "Reputation System: Why Real Pros Post Their Trades",
+    "Dapital Feature": "Attribution + reputation loop",
+    "Hook Type": "Product logic / insider",
+    "The 'Meat' (what the viewer learns)": "Why pros are willing to go public (reputation + fee share); how the attribution/reputation flywheel works",
+    "Script (Stewie asks / Peter explains)": "Stewie: Real question: why would a pro who's printing money show ME his trades? Wouldn't he hide 'em?\nPeter: Used to be no reason to share, fr. But Dapital gave him one — reputation pays now.\nStewie: Reputation pays how?\nPeter: Platform logs every trade's attribution on-chain. He posts, people ride, they win — his rep climbs AND he earns a cut of the fees.\nStewie: So going public is good for HIM too?\nPeter: Bet. The more he posts, the realer his record, the more people ride him, the fatter his cut. It's a flywheel — real talent's got a reason to step into the light.\nStewie: So it drags the quiet earners out on stage?\nPeter: Good for you. Pros used to be a black box. Now he shows his hand 'cause transparency literally pays him.\nStewie: Aligned interests, everybody flexes their cards.\nPeter: No cap. That's the reputation system — it makes being open more profitable than hiding. But before you ride, still double-check his data yourself."
+  },
+  {
+    "#": 21,
+    "Angle": "Spot vs Perps: Which One Should You Even Use",
+    "Dapital Feature": "Spot + perps in one place",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "The core difference between spot and perps, who each suits, so newbies don't open max leverage on day one",
+    "Script (Stewie asks / Peter explains)": "Stewie: I wanna buy a coin, I see two buttons — 'spot' and 'perps.' Just mash either one?\nPeter: Ay yo CHILL. Mash the wrong one and you go from 'slowly stacking' to 'instantly zeroed.'\nStewie: It's that different?\nPeter: Spot, you actually own the coin — pumps you win, dumps you hold the bag, but it won't suddenly nuke to zero. Perps is leveraged — amplifies gains AND losses, price wiggles against you a hair and you're liquidated.\nStewie: So what should a newbie use?\nPeter: Almost every newbie should start on spot. Learn how the market moves first, THEN think about touching leverage. Perps ain't off-limits, it's just off-limits if you don't get it yet.\nStewie: Dapital's got both?\nPeter: Spot and perps, one feed. But the tool gives you the choice — it don't eat the consequences for you.\nStewie: So know which one I'm even playing.\nPeter: Bet. The most expensive tuition is opening max leverage before you can spell 'perps.' Go slow to go long."
+  },
+  {
+    "#": 22,
+    "Angle": "Narrative Rotation: The Money Conga-Lines Between Sectors",
+    "Dapital Feature": "Cross-language signals + performance feed",
+    "Hook Type": "Educational / insider",
+    "The 'Meat' (what the viewer learns)": "How crypto narrative/sector rotation works, money flowing hot to hot, how to catch it earlier",
+    "Script (Stewie asks / Peter explains)": "Stewie: I finally ape into AI coins and the money all conga-lines over to Memes. I'm always one sector late.\nPeter: You're getting smoked by narrative rotation. The money in crypto don't vanish — it just shuffles from one sector to the next.\nStewie: So how do I know its next stop?\nPeter: Watch the early money. Before a new narrative pops, a small crew always moves first — and usually moves in non-English communities first.\nStewie: Bro it's the language wall again.\nPeter: Bet. By the time the rotation hits your English timeline, the money's been chilling in there a while. You see the result, not the kickoff.\nStewie: Can Dapital show me the kickoff?\nPeter: Its feed is cross-language, ranked by real performance. The guys who sniff the rotation first AND actually profit float up. You see the money rotating earlier.\nStewie: So I step on the early part of the rotation, not the tail.\nPeter: Closer to the front, no cap. But rotations fake out too — spot the move, don't go all-in, size in and wait for confirmation."
+  },
+  {
+    "#": 23,
+    "Angle": "Why Free Alpha Is the Most Expensive",
+    "Dapital Feature": "Attribution + fee-share model",
+    "Hook Type": "Mindset / insider",
+    "The 'Meat' (what the viewer learns)": "The hidden cost of free signals (you're the exit liquidity/data/traffic); paid copy + aligned interests is safer",
+    "Script (Stewie asks / Peter explains)": "Stewie: I only hit free groups, free signals — saving money, baby. Why you pushing one that takes a cut?\nPeter: 'Cause the most expensive thing in the world is free alpha. You didn't pay cash don't mean you didn't pay.\nStewie: I spent zero. Where's the cost?\nPeter: You might BE the cost. Free callers either use you as exit liquidity or flip your attention and traffic for cash. You think you're freeloading — you're the one getting freeloaded, my guy.\nStewie: And paid fee-share won't do that?\nPeter: Different incentive. On Dapital he earns from the fees off YOUR wins — you win, he wins. The free guy? Don't care if you lose. Sometimes profits MORE when you lose.\nStewie: So 'free' has the incentives flipped backwards?\nPeter: Usually. Pay a fair little cost, get someone tied to your same boat. Long-term that's cheaper, no cap.\nStewie: Cheap and expensive depends on the full tab.\nPeter: Bet. 'Free is the most expensive' hits extra hard in trading. But fee-share ain't insurance either — who and how you ride is still your homework."
+  },
+  {
+    "#": 24,
+    "Angle": "On-Chain Settlement vs Black-Box Backend: Who Controls Your Bag",
+    "Dapital Feature": "DeFi on-chain settlement",
+    "Hook Type": "Tech / trust",
+    "The 'Meat' (what the viewer learns)": "Centralized exchange black-box risk (misuse, opacity, withdrawal freezes) vs on-chain transparency and self-custody",
+    "Script (Stewie asks / Peter explains)": "Stewie: Trading apps are all the same, no? Why you keep hyping that Dapital's 'on-chain settled'?\nPeter: 'Cause it decides one huge thing: when stuff hits the fan, who actually controls your bag.\nStewie: What's gonna hit the fan?\nPeter: Centralized platform, your money sits in their backend. How they use it, whether they shuffle it somewhere, whether one day withdrawals just... freeze — you can't see any of it. Every platform that's blown up ran that black box.\nStewie: On-chain's different?\nPeter: On-chain means the trades and settlement records are public and checkable — not a company's backend whispering 'trust me bro.' Way more transparent. You verify instead of pray.\nStewie: So harder to pull shady backroom stuff?\nPeter: Bet. Dapital runs on DeFi rails, core settlement on-chain. Don't mean zero risk — smart contracts have their own risk — but at least it ain't a box you can't see into.\nStewie: Seeing beats blind-trusting.\nPeter: No cap. In crypto, 'don't trust, verify' is the survival rule. On-chain gives you something to actually verify."
+  },
+  {
+    "#": 25,
+    "Angle": "Your First Month: Don't Ape the Top of the Board Day One",
+    "Dapital Feature": "Full features + performance feed",
+    "Hook Type": "Educational / onboarding",
+    "The 'Meat' (what the viewer learns)": "A first-month action framework (watch the board, small test-copies, journal & review), product as an executable path",
+    "Script (Stewie asks / Peter explains)": "Stewie: I downloaded Dapital. Now what — ape the #1 guy and go all-in?\nPeter: Ay yo absolutely not. Month one you're here to WATCH, not send it. Here's the framework, lock in.\nStewie: Go on.\nPeter: Week one: just observe. See what styles the profitable people run — scalpers or swingers, degens or steady hands. Learn the ecosystem first.\nStewie: Week two?\nPeter: Pick one or two whose style fits you, small test-copy. Point ain't profit — it's feeling the rhythm and how YOU react when it draws down.\nStewie: Then?\nPeter: Weeks three and four: review. What you copied right, what wrong, was it the call or your sizing. Dapital's data's all public — you replay it trade by trade.\nStewie: So observer first, player second.\nPeter: Bet. Newbies blow up 'cause they go too fast. Spend one month learning the ecosystem and you'll save yourself six months of pain. Slow is fast, no cap."
+  },
+  {
+    "#": 26,
+    "Angle": "Why 'Buying the Dip' Is Catching Knives: Follow People, Not Prices",
+    "Dapital Feature": "Copy + performance data",
+    "Hook Type": "Mindset / educational",
+    "The 'Meat' (what the viewer learns)": "The misconception that cheap = buy; follow already-profitable people to see how they judge a real bottom",
+    "Script (Stewie asks / Peter explains)": "Stewie: A coin dropped 80% from the high. That's cheap, free money to buy the dip, right?\nPeter: Cheap was never a reason to buy. Down 80% can drop another 80% and zero you out. You ain't catching a dip, you're catching a knife.\nStewie: So how do I tell a dip from a knife?\nPeter: Price alone won't. You look for real money stepping in, volume picking up, strong traders actually moving.\nStewie: Bro I can't read any of that.\nPeter: So stop guessing the bottom solo. On Dapital watch the long-term profitable people — what they buy when they buy a dip, and WHEN they finally move.\nStewie: Follow their moves to judge it?\nPeter: Bet. A guy with a real record starting to build a position beats you staring at a bleeding candle praying.\nStewie: So I borrow pro eyes to spot the bottom.\nPeter: No cap. But even pros misfire — scale in, don't go all-in. Cheap ain't a bottom, buyers stepping in is."
+  },
+  {
+    "#": 27,
+    "Angle": "The KOL Ceiling: Ad Money vs Trade Fees",
+    "Dapital Feature": "Creator fee-share",
+    "Hook Type": "Monetization / insider",
+    "The 'Meat' (what the viewer learns)": "Traditional KOL monetization (ads, memberships) is capped and unstable; trade fees scale with your influence",
+    "Script (Stewie asks / Peter explains)": "Stewie: I got a following now. Brand deals, membership fees — that's the monetization, right?\nPeter: Both got a ceiling AND both are shaky. Why's a brand even paying you, think about it.\nStewie: 'Cause I got traffic?\nPeter: Right, but they can swap you out anytime, they set the price, and post too many ads and your followers start hating you. Memberships? Even worse — you gotta keep cranking content to keep 'em paying or they bounce.\nStewie: So what's steadier?\nPeter: Trade fees. On Dapital you post a call, people ride it, they trade, you keep earning a cut. No begging brands, no chasing renewals.\nStewie: Why's that steadier?\nPeter: 'Cause it's tied to your actual skill. The realer your calls, the more people ride and stay, the fatter the cut. It scales WITH your influence — you ain't at a brand's mercy.\nStewie: So I turn clout into skill-based cash flow.\nPeter: Bet. Ads are a one-and-done. Fees are a faucet. Long as your calls actually make people money, no cap."
+  },
+  {
+    "#": 28,
+    "Angle": "Why You Need to See How the Bears Think",
+    "Dapital Feature": "Two-sided feed + performance",
+    "Hook Type": "Mindset / educational",
+    "The 'Meat' (what the viewer learns)": "Confirmation bias from only reading bullish takes; using the feed to see the other side so you don't faceplant",
+    "Script (Stewie asks / Peter explains)": "Stewie: When I'm bullish on a coin I only watch the bullish takes. Gets me HYPED.\nPeter: That's confirmation bias, my guy. It's the comfiest way to lose money there is.\nStewie: What's wrong with being bullish?\nPeter: You're muting the risk signals on purpose. The real danger is you never even considered 'what if I'm wrong.' The bears are out here defusing your bombs for free.\nStewie: But the bears stress me out.\nPeter: Stressful but useful. A good decision is one you still make after hearing the strongest argument against it — not one you make with your fingers in your ears.\nStewie: Dapital shows the other side?\nPeter: Feed's got both bulls and bears, all wearing their real track records. A guy who's PROFITABLE shorting carries way more weight than some pure-hopium bull.\nStewie: So it forces me to hear the other side.\nPeter: Bet. Bulls get you hyped, bears keep you alive. Watch both or you faceplant straight into a hole."
+  },
+  {
+    "#": 29,
+    "Angle": "Slippage: The Price You Wanted vs the Price You Got",
+    "Dapital Feature": "Transparent real trade data",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "What slippage is and how it eats real returns; reduce it via depth and order type",
+    "Script (Stewie asks / Peter explains)": "Stewie: I set my price, fill comes back a chunk worse. Who ate the difference?\nPeter: Slippage ate it. The gap between the price you wanted and the price you actually got — that crack is slippage.\nStewie: Why's there a crack?\nPeter: Market's moving live. The second you order, price shifts — and if your size is big and the pool's thin, you push the price yourself and fill worse. You're your own enemy.\nStewie: So I'm just burning money?\nPeter: One trade, you barely notice. Trade often and slippage stacks up and quietly eats a fat slice of your profit. People bleed in spots they never even look.\nStewie: How do I bleed less?\nPeter: Check depth, pick liquid markets, split big orders, use limit not market-mashing. Dapital's real trade data's public — before you swing, you see if the coin's depth is actually there or it's a kiddie pool.\nStewie: So check the water before I dive.\nPeter: Bet. Slippage you save is straight profit. Details decide if you win or lose long-term, no cap."
+  },
+  {
+    "#": 30,
+    "Angle": "Why 'Guaranteed Gains' Should Make You Sprint Away",
+    "Dapital Feature": "On-chain transparency + ranking",
+    "Hook Type": "Anti-scam / mindset",
+    "The 'Meat' (what the viewer learns)": "Red flags of crypto scams (guaranteed returns, fixed high yield, rushing deposits); transparency to verify",
+    "Script (Stewie asks / Peter explains)": "Stewie: Someone DM'd me, said copy him for 'guaranteed gains,' 5% a day. Should I send it?\nPeter: You see 'guaranteed gains,' the only move is SPRINT. That's the most classic scam opener alive.\nStewie: But he posted a ton of profit screenshots.\nPeter: Screenshots are worth nothing. 5% a day means multiplying his money monthly — if he could really do that he'd be the richest man on earth, not sliding into YOUR DMs.\nStewie: So how do I tell a real pro from a fake?\nPeter: Real pros NEVER say guaranteed. They won't shut up about risk, stops, drawdown. The ones promising certainty and rushing you to deposit? Cap, every time.\nStewie: Any way to actually verify a guy?\nPeter: Go on-chain. On Dapital records settle on-chain — wins, losses, real volatility. You see a guy's true long-term curve, not a few screenshots he handpicked.\nStewie: So data busts the sales pitch.\nPeter: Bet. Remember: anybody promising guaranteed gains is a scammer. The ones who'll show a real, messy ledger MIGHT be legit."
+  },
+  {
+    "#": 31,
+    "Angle": "Diversify Your Copies: Don't Bet the Bag on One Guy",
+    "Dapital Feature": "Multi-trader copy + leaderboard",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Diversification in copy trading (one person hits losing streaks, styles stop working); blend different styles to cut volatility",
+    "Script (Stewie asks / Peter explains)": "Stewie: I found ONE absolute beast of a trader. I'll just copy him with everything, easy mode, right?\nPeter: Easy mode AND most dangerous. Even a beast hits cold streaks. Bet your whole bag on one guy, you're betting he literally never misses.\nStewie: But his record's elite.\nPeter: Record's the past. Every style dies in some market. Trend guys get chopped to bits in a range, range guys get left behind in a breakout.\nStewie: So what do I do?\nPeter: Diversify. Copy a few different styles — a trend guy, a swing guy, an aggressive one, a steady one. One faceplants, the others cover, and your overall swings shrink.\nStewie: Dapital lets me build that?\nPeter: Bet. Styles are labeled on the leaderboard — you build a 'copy portfolio,' like allocating assets but with people.\nStewie: So one basket, not one egg.\nPeter: No cap. Don't let any single guy's cold streak knock you out. Survive, and you keep your shot at the comeback."
+  },
+  {
+    "#": 32,
+    "Angle": "Why Early Platforms Are Worth It: The User Bag",
+    "Dapital Feature": "Early ecosystem + creator fee-share",
+    "Hook Type": "Opportunity / insider",
+    "The 'Meat' (what the viewer learns)": "The real early-platform edge (less competition, more support, open reputation slots) and why 'early' is itself an edge with risk",
+    "Script (Stewie asks / Peter explains)": "Stewie: Dapital's so early, barely any users. What's even the point of getting in now?\nPeter: BECAUSE it's early. A platform's 'user bag' only exists early — later it's gone.\nStewie: Ain't few users a downside?\nPeter: For creators it's a massive UP-side. Few users means low competition — you make content, stack a record, you stand out easy. Once it's packed, the top spots are taken and you're just in line.\nStewie: So early people grab the seats?\nPeter: Bet. In a reputation system, the record and followers you stack early are brutal for latecomers to catch. Same as getting in early on any platform — first ones eat.\nStewie: And for regular users?\nPeter: Early platforms are usually way more generous — all the incentives cluster in the growth phase. Plus YZi Labs backing means it ain't some no-name basement op.\nStewie: So I'm betting on a backed early shot.\nPeter: No cap. But 'early' also means untested — don't go all-in, grab the seat with what you can afford to lose."
+  },
+  {
+    "#": 33,
+    "Angle": "Taking Profit Is Harder Than Cutting Losses: Copy Borrows the Discipline",
+    "Dapital Feature": "Copy discipline + data",
+    "Hook Type": "Educational / psychology",
+    "The 'Meat' (what the viewer learns)": "The retail bug of 'can't hold winners, hold losers forever'; copying a disciplined trader outsources execution",
+    "Script (Stewie asks / Peter explains)": "Stewie: I got this disease — I bail the second I'm up a little, but when I'm down I hold forever. Small wins, huge Ls.\nPeter: That ain't a disease, it's the standard human bug. Taking profit is harder than cutting losses 'cause it fights your instinct.\nStewie: Why's it backwards?\nPeter: Up, you're scared to give it back, hands itch, you panic-sell and miss the real move. Down, you can't admit you're wrong, you cope and pray for breakeven, and you sink deeper. Everybody does it.\nStewie: I KNOW the logic, I just can't control my hands.\nPeter: Knowing and doing got a whole human between 'em. So instead of wrestling yourself — outsource the execution.\nStewie: Outsource how?\nPeter: Copy a disciplined trader. He takes profit when he should, cuts when he should, you ride his rhythm — borrowing his discipline to cover your impulse. On Dapital his entries and exits are all public.\nStewie: So someone else pulls the trigger for me.\nPeter: Bet. The hands you can't control, hand 'em to hands that can. But pick for discipline, not just the highest gains."
+  },
+  {
+    "#": 34,
+    "Angle": "Info Equality: Retail Sees the Same Screen as the Whales for Once",
+    "Dapital Feature": "Cross-language + on-chain public data",
+    "Hook Type": "Mindset / vision",
+    "The 'Meat' (what the viewer learns)": "The institutional/retail info gap in tradfi; how on-chain + cross-language shrinks the gap to its smallest ever",
+    "Script (Stewie asks / Peter explains)": "Stewie: Institutions got Bloomberg terminals, private research, and I got... a phone. How do I win this?\nPeter: In tradfi, you don't — the info gap straight bulldozes you. But crypto rewrote part of that.\nStewie: Rewrote what?\nPeter: On-chain data's public. Who's buying, who's selling, where the big money flows — you and the institutions see the SAME chain. That's unthinkable in stocks.\nStewie: But I can't read that data anyway.\nPeter: So you need something that translates it into plain talk AND across languages. Dapital pools global cross-language signals, real on-chain flows, and people ranked by performance into one feed.\nStewie: So retail gets a budget terminal?\nPeter: Close to it. For the first time you see roughly what smart money sees. The info gap's squeezed to its smallest in history.\nStewie: But smaller ain't gone.\nPeter: No cap. Institutions still got capital and execution edges. The tool levels INFO, not the whole game. It gives you a seat — not a free win."
+  },
+  {
+    "#": 35,
+    "Angle": "Why Social Signals Beat Indicators to the Punch",
+    "Dapital Feature": "Social signals + performance ranking",
+    "Hook Type": "Educational / insider",
+    "The 'Meat' (what the viewer learns)": "The lag of technical indicators vs the front-running of social money flow, and how they complement each other",
+    "Script (Stewie asks / Peter explains)": "Stewie: I only trust candles and indicators. All that social stuff is just noise to me.\nPeter: I use indicators too, but know their fatal flaw: almost all of 'em lag.\nStewie: Lag?\nPeter: Bet. Moving averages, MACD — all calculated from price that ALREADY happened. By the time your indicator fires, the move's usually run a leg. It's telling you the past.\nStewie: So what's actually early?\nPeter: Money and people moving. Before a move kicks off, a crew always acts and talks first — those social signals often pop way before the indicators.\nStewie: So social fills the lag?\nPeter: Right, they complement, not compete. Dapital shows you what people WITH real records are doing — info your candles can't show. It's the front-running part.\nStewie: So one watches the past, one sniffs the kickoff.\nPeter: No cap. Pure indicators leave you a beat slow, pure social gets you noise-baited. Stack 'em, then use performance ranking to filter the talkers, and you got the full picture."
+  },
+  {
+    "#": 36,
+    "Angle": "The Truth About Leverage: 100x Amplifies SPEED, Not Gains",
+    "Dapital Feature": "Perps + risk data",
+    "Hook Type": "Educational / mindset",
+    "The 'Meat' (what the viewer learns)": "What high leverage really does (compresses liquidation distance, amplifies volatility, not just profit); using it sanely",
+    "Script (Stewie asks / Peter explains)": "Stewie: Dapital goes up to 100x. So I use 100x and my gains are 100x, right?\nPeter: Dangerous misread. 100x amplifies more than gains — it amplifies how fast you zero. Puts you one twitch from liquidation.\nStewie: One twitch how?\nPeter: At 100x, price moves 1% against you and your whole stack's gone. A 1% wiggle in crypto? That's a Tuesday. You're dangling your life off a single eyelash.\nStewie: So high leverage is a no-touch?\nPeter: Not no-touch — know what you're doing. Leverage is for precise scalps with hard stops to amplify EFFICIENCY, not for betting your rent.\nStewie: So what leverage should I run?\nPeter: Newbie? Low, or none. Dapital gives you the tool, but the multiplier's YOUR pick — it can't amplify your judgment, only your consequences.\nStewie: So higher leverage, lower room for error.\nPeter: Bet. 100x ain't a money cheat code, it's a meat grinder. The leverage players who survive treat risk like it's scarier than gains. No cap."
+  },
+  {
+    "#": 37,
+    "Angle": "Why You Study a Trader's COLD Streak",
+    "Dapital Feature": "Public PnL curve",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Evaluating a trader means looking at drawdown periods (how they control it, do they crack), not just total return",
+    "Script (Stewie asks / Peter explains)": "Stewie: I pick traders by one number: highest total return. Can't go wrong, right?\nPeter: Pick by total return alone and you'll grab a guy who keeps you up at night. The real thing to study is his cold streak.\nStewie: Why look at when he LOSES?\nPeter: 'Cause anybody looks good winning. The skill shows in how he eats a drawdown. Same +100%, one guy's max drawdown is 20%, another's is 70% — totally different animals.\nStewie: What's 70% drawdown mean for me?\nPeter: Means somewhere in the ride your account's more than halved. Most people can't stomach it — they crack and panic-sell the bottom and never see the recovery.\nStewie: So smooth beats explosive?\nPeter: For whether you can actually HOLD, yeah. Dapital shows every trader's full PnL curve — you see what his ugliest moment looks like.\nStewie: So check if I can survive his worst day first.\nPeter: Bet. Picking a trader's like picking a teammate — judge him in the trenches, not the highlight reel."
+  },
+  {
+    "#": 38,
+    "Angle": "Attribution: Finally Knowing WHO You Made Money With",
+    "Dapital Feature": "On-chain attribution",
+    "Hook Type": "Product logic / insider",
+    "The 'Meat' (what the viewer learns)": "Traditional trading can't attribute (you don't know which source actually helped); on-chain attribution to optimize your copies",
+    "Script (Stewie asks / Peter explains)": "Stewie: I copy a bunch of people. End of month I'm green, but I have NO idea who actually made me the money.\nPeter: That's trading's biggest blind spot: no attribution. Win or lose, it's all one blurry mess.\nStewie: Why's a blurry mess a problem?\nPeter: Huge problem. You don't know which source actually helps and which is dead weight, so you can't optimize. Maybe 80% of your profit's from one guy and the rest are quietly bleeding you and you have no clue.\nStewie: So how do I clear up the mess?\nPeter: Dapital bakes attribution into the chain. Every gain and loss, traced to whose call and which trade. Crystal clear.\nStewie: So it hands me an itemized receipt?\nPeter: Bet. You see who your real money-printer is and who's the paper-shredder, then load up on the first and boot the second.\nStewie: So I optimize my copies like a portfolio?\nPeter: No cap. Attribution's the prerequisite for optimizing. Can't see who pays you, you're trading on vibes. See it, and you copy sharper over time."
+  },
+  {
+    "#": 39,
+    "Angle": "Why a Bear Market Is When You Actually Stack",
+    "Dapital Feature": "Performance ranking + long-term data",
+    "Hook Type": "Mindset / educational",
+    "The 'Meat' (what the viewer learns)": "Retail's backwards rhythm (quit in bears, FOMO in bulls); observe/stack in bears, spot traders who survive cycles",
+    "Script (Stewie asks / Peter explains)": "Stewie: Market's trash right now, everyone's down. Should I just uninstall and hide for a while?\nPeter: That's exactly what most people do — which is why most people forever buy tops and sell bottoms. A bear's exactly when you STAY.\nStewie: Stay around to lose money?\nPeter: To stack. A bear's the best lie-detector — in a bull everyone's a genius, in a bear you see clear as day who stays steady and controls drawdown.\nStewie: So bears reveal the real pros?\nPeter: Bet. A trader who survives a bear alive, even small-green, is way more reliable than a bull-market 10x degen. Dapital's data spans cycles — you see who actually weathered the winter.\nStewie: So the bear filters the real ones for me?\nPeter: No cap. When the next run starts, you already locked who to ride, while the FOMO crowd's just starting to look.\nStewie: Others bail, I build the database.\nPeter: Bet. Bears ain't for fleeing, they're for watching and prepping. But control your own bag — stacking knowledge ain't the same as all-in tanking it."
+  },
+  {
+    "#": 40,
+    "Angle": "Why Someone Who Can Short Is Worth Riding",
+    "Dapital Feature": "Two-way trading + performance",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Long-only traders are helpless in downtrends; a trader who can short earns both ways and runs smoother",
+    "Script (Stewie asks / Peter explains)": "Stewie: Shorting sounds scary, profiting when things drop, like rooting for the world to burn. I just wanna go long.\nPeter: Long-only means only HALF the market can pay you. The other half you just stare at or eat bags.\nStewie: So what, I'll win when it's pumping.\nPeter: Problem is the market don't pump forever. A long-only guy in a downtrend either eats losses or sits in cash sweating. His money-making is 'depends on the weather.'\nStewie: And a guy who can short?\nPeter: Pumps he eats, dumps he eats. His curve's usually smoother 'cause he don't need the market pointing one way.\nStewie: So riding a shorter is steadier?\nPeter: Usually. On Dapital you see who's actually profitable BOTH ways — an all-weather guy outlasts someone who only glows in a bull, no cap.\nStewie: So I ride a guy who don't care about the weather.\nPeter: Bet. Shorting ain't rooting for doom, it's one more tool. Ride a guy with the full toolbox, your account takes hits better. But shorting's high-risk — understand it before you ride."
+  },
+  {
+    "#": 41,
+    "Angle": "Why You Should Put Your MOUTH and Your MONEY Together",
+    "Dapital Feature": "Social + execution loop",
+    "Hook Type": "Product logic / insider",
+    "The 'Meat' (what the viewer learns)": "Discussion/execution split leads to empty talk and missed moves; a unified loop makes every take verifiable by action",
+    "Script (Stewie asks / Peter explains)": "Stewie: I argue about markets in group chats SO hard. But nothing ever changes after.\nPeter: 'Cause your mouth and your money are separate. All talk, no trade — best argument in the world is still just hot air.\nStewie: What's wrong with hot air? It's free.\nPeter: That's exactly the poison. No cost means everyone's a genius, 'cause being wrong costs nothing. You never know whose take in the group can actually print.\nStewie: So putting 'em together does what?\nPeter: Every take's attached to a real position — you speak, you're accountable with your bag. Dapital makes discussion and execution one loop. What you see ain't just talk, it's judgment with real money on it.\nStewie: So bluffing has a price now?\nPeter: Bet. A guy willing to put cash behind his take — his words carry weight. The pure talkers get exposed fast in that setup.\nStewie: No wonder you said it ain't normal social media.\nPeter: No cap. Normal social rewards the loudest, Dapital rewards the earners. Put mouth and money together and the fakes sort themselves out."
+  },
+  {
+    "#": 42,
+    "Angle": "Why 'Coins You Don't Get' Are Where the Opportunity Hides",
+    "Dapital Feature": "Cross-language signals",
+    "Hook Type": "Insider / mindset",
+    "The 'Meat' (what the viewer learns)": "Retail missing early plays due to language/knowledge barriers; cross-language access turns 'don't get it' into a followable signal",
+    "Script (Stewie asks / Peter explains)": "Stewie: My timeline's always got coins I fully don't understand — foreign names, never heard of 'em. I just swipe past.\nPeter: What you're swiping past might be exactly where others are eating. 'Don't get it' don't mean 'no value' — often just means 'your language's turn hasn't come.'\nStewie: But I don't even know what it does.\nPeter: That's the signature of an EARLY play. By the time everyone gets it and's heard of it, the fattest part's already gone. Not getting it kinda means it's still early.\nStewie: I can't just buy random stuff I don't understand though.\nPeter: Course not, ain't telling you to ape blind. Telling you don't auto-trash it over a language wall. Dapital translates those cross-language signals AND shows you who actually profited off 'em.\nStewie: So 'don't get the coin' becomes 'get who's winning'?\nPeter: Bet. You don't gotta know every detail of the coin — you see if people with real records are moving.\nStewie: Lowers my knowledge barrier.\nPeter: No cap. Language shouldn't be the wall between you and a play. But still check the record and size up — fresh ain't the same as safe."
+  },
+  {
+    "#": 43,
+    "Angle": "Why Overtrading Is Working for Everyone but You",
+    "Dapital Feature": "Transparent data + visible costs",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "The hidden cost of overtrading (fees, slippage, funding stacking up); fewer/better beats itchy hands",
+    "Script (Stewie asks / Peter explains)": "Stewie: I trade like fifty times a day, SO grindy, and somehow I'm getting poorer the harder I work. Why?\nPeter: 'Cause your grind's pointed the wrong way. Overtrading, you ain't working for yourself — you're working for the platform and the other side.\nStewie: I'm placing my own trades, how am I working for them?\nPeter: Run the math: every trade's got fees, slippage, and on perps, funding. Fifty a day, those hidden costs stack into a scary number that grinds your profit to dust.\nStewie: But sitting still makes my hands itch.\nPeter: 'Itchy hands' is the most expensive emotion there is. People who actually win mostly go fewer-but-better — only swinging on high-quality setups, not trading just to trade.\nStewie: How do I fix the itch?\nPeter: Copy a trader who's restrained — watch him move maybe a few times a WEEK, and why. Dapital's data shows you: the earners' trade frequency might be way lower than yours.\nStewie: So learn to sit on my hands.\nPeter: Bet. In trading, NOT acting is a skill too. See the costs and you'll hold back, no cap."
+  },
+  {
+    "#": 44,
+    "Angle": "Why You Ride the Trader Who Goes AGAINST the Crowd",
+    "Dapital Feature": "Performance ranking + psychology",
+    "Hook Type": "Mindset / educational",
+    "The 'Meat' (what the viewer learns)": "Markets reward going against human nature (fearful when others greedy); spotting and copying disciplined contrarians",
+    "Script (Stewie asks / Peter explains)": "Stewie: Can't I just trade on instinct? My gut's been right a few times.\nPeter: Instinct in trading is mostly a trap. The money flows FROM people going with their nature TO people going against it.\nStewie: Against nature how?\nPeter: Fearful when others are greedy, greedy when others panic. Everyone's partying at the top, he's quietly trimming. Everyone's crying at the bottom, he's quietly buying.\nStewie: Bro that's so unnatural, I could never.\nPeter: Almost nobody can naturally — it's trained discipline. So instead of forcing yourself, ride someone who already trained it.\nStewie: How do I find that guy?\nPeter: Dapital's performance ranking. The ones who stay up top long-term are usually these contrarians — their entries and exits often run opposite to crowd emotion.\nStewie: So I borrow his contrarian to fix my crowd-follower.\nPeter: Bet. Your gut buys high and sells low, so ride the opposite hands. But don't blindly follow — get WHY he goes against it so you can hold steady."
+  },
+  {
+    "#": 45,
+    "Angle": "Why 'Multi-Chain Native' Beats 'Added Later'",
+    "Dapital Feature": "Solana-native + multi-chain architecture",
+    "Hook Type": "Tech / alpha",
+    "The 'Meat' (what the viewer learns)": "The UX difference between native support and bolted-on bridging (speed, cost, security); the value of native multi-chain",
+    "Script (Stewie asks / Peter explains)": "Stewie: Every app says 'multi-chain.' Dapital hypes 'Solana-native.' Is there even a difference?\nPeter: Big one. 'Native' and 'bolted on later' feel completely different to use.\nStewie: Different how?\nPeter: Bolted-on usually routes through a bridge — slow, extra gas, and bridges are hackers' favorite buffet. Most money ever stolen in crypto got yoinked right there.\nStewie: Native skips that?\nPeter: Native means it runs on that chain from the ground up — fast, cheap, no extra bridge risk just to use a chain. Solana itself is fast and cheap, so native on it feels buttery.\nStewie: And BNB and Base?\nPeter: Wired in too. So you get Solana-native smoothness AND coverage across major chains, all in one feed.\nStewie: So fast, wide, AND safer?\nPeter: Smoother on the architecture, bet. On-chain always has risk, but one less bridge is one less trapdoor. No cap."
+  },
+  {
+    "#": 46,
+    "Angle": "Why You Need a 'Trading Reputation'",
+    "Dapital Feature": "Reputation system + attribution",
+    "Hook Type": "Vision / insider",
+    "The 'Meat' (what the viewer learns)": "On-chain accumulable trading reputation as a new asset; how anyone can build a verifiable, monetizable personal brand on real results",
+    "Script (Stewie asks / Peter explains)": "Stewie: I've traded for years, all my wins and Ls just live in my head. What's the point of that experience?\nPeter: In the past, no point — your record didn't count, switch platforms and you start from zero. But now your 'trading reputation' itself becomes an asset.\nStewie: Reputation's an asset how?\nPeter: Dapital logs your real record on-chain. Stack it over time and it's a credit history anyone can verify and that actually belongs to YOU.\nStewie: What's that get me?\nPeter: Enough people ride you, you earn from the fee-share. Rep climbs, your words carry weight, people pay to see your moves. Your years of grinding finally convert to real return and influence.\nStewie: Regular people can build a brand too?\nPeter: Bet. You don't need followers first or to learn video editing — you just gotta actually trade well. Your on-chain record IS your résumé. Skill is the brand.\nStewie: So heads-down trading turns into asset-stacking.\nPeter: No cap. Every trade's a brick in your reputation. But you gotta actually be consistently profitable — rep can't be faked."
+  },
+  {
+    "#": 47,
+    "Angle": "Why the Thing Retail Should Fear Most Is THEMSELVES",
+    "Dapital Feature": "Copy discipline + data",
+    "Hook Type": "Mindset / psychology",
+    "The 'Meat' (what the viewer learns)": "Trading's biggest enemy is your own emotion and biases; using systematic copy and public data to hedge human weakness",
+    "Script (Stewie asks / Peter explains)": "Stewie: Who's my biggest opponent in trading? Whales? Institutions?\nPeter: Neither. Your biggest opponent's the guy in the mirror. Most retail get beat by themselves, not the market.\nStewie: How'd I beat myself?\nPeter: Greed makes you chase tops, fear makes you panic-sell, ego makes you hold losers, gambling makes you go all-in. Every one of those can zero you — and they all live in your head, rent-free.\nStewie: So how do I fight myself?\nPeter: You can't, so you bolt on a system as armor. Dapital's on-chain records, the PnL-ranked leaderboard — objective stuff that yanks you back when you're tilting.\nStewie: So data hedges my impulses?\nPeter: Bet. When you wanna all-in on a feeling, you glance at the real records, glance at how the guy you ride actually plays — that one glance might save your whole account.\nStewie: So the tool's there to control ME.\nPeter: No cap. The market ain't scary, an out-of-control YOU is. Long-term winners beat themselves first."
+  },
+  {
+    "#": 48,
+    "Angle": "Why an Early Leaderboard Is Higher-Quality",
+    "Dapital Feature": "Early performance ranking",
+    "Hook Type": "Opportunity / insider",
+    "The 'Meat' (what the viewer learns)": "Early platforms have low-competition boards where real records surface easier; using the un-saturated window to find quality traders",
+    "Script (Stewie asks / Peter explains)": "Stewie: Dapital's barely got users, the leaderboard's just a few names. What's there to even look at?\nPeter: A thin board's actually HIGHER quality. Once the platform's packed, real pros get buried under a mountain of noise and you can't dig 'em out.\nStewie: Don't more users mean more choices?\nPeter: More choice, more noise. On a mature platform, a pile of stat-padders, board-buyers, and marketing fluff shove the real pros down. You sweat just to tell 'em apart.\nStewie: Early don't have that problem?\nPeter: Early ecosystem's clean — a consistently profitable guy pops out instantly, you lock him at a glance. That's the un-saturated window edge.\nStewie: So it's easier to find gems now?\nPeter: Bet. Lock onto a quality early trader, ride him as he grows with the platform, and you're already next to him while latecomers are just discovering him.\nStewie: Early-bird advantage.\nPeter: No cap. But early data's a short sample — don't load up off a few trades, give it time to prove the consistency."
+  },
+  {
+    "#": 49,
+    "Angle": "Judge a Trader by HOW He Loses, Not How Much He Wins",
+    "Dapital Feature": "Full public PnL curve",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "A trader's behavior in losses (stop discipline, adding vs admitting) reveals reliability best; reading people through losing trades",
+    "Script (Stewie asks / Peter explains)": "Stewie: Picking traders, I just look at who wins the most. Simple.\nPeter: Winning big's easy to fake, losing well is where the truth is. The thing to study is HOW he loses.\nStewie: Study his losing trades? For what?\nPeter: 'Cause a loss is the ONLY real test of discipline. Anybody's calm winning. How he reacts losing exposes whether he's actually reliable.\nStewie: Exposes it how?\nPeter: Watch if he cuts and admits he's wrong, or he holds and even adds counter-trend gambling on breakeven. First's a disciplined pro, second's a degen who'll blow up eventually — even if he's green right now.\nStewie: Dapital shows that?\nPeter: Bet. Full PnL curve's public — how he handled every losing trade's right there on-chain. You see his true face in the trenches.\nStewie: So I'm interviewing his composure.\nPeter: No cap. Riding a guy who loses with a plan beats riding a guy who wins big but cracks the second he's down. Watch the losses, that's where you read the person."
+  },
+  {
+    "#": 50,
+    "Angle": "Outsource Your EXECUTION, Not Your Judgment",
+    "Dapital Feature": "Systematic copy",
+    "Hook Type": "Mindset / educational",
+    "The 'Meat' (what the viewer learns)": "Retail wrongly outsources judgment (rumors) but self-executes (emotionally); do the reverse — learn judgment, borrow execution discipline",
+    "Script (Stewie asks / Peter explains)": "Stewie: Should I make my own calls or just listen to other people? I'm so torn.\nPeter: Most people got it backwards. They outsource the JUDGMENT to random rumors but keep the EXECUTION for their own emotions — worst combo possible.\nStewie: So what's the right combo?\nPeter: Judgment, you build yourself over time — that's your core skill. Execution's actually the part you should lean on a system and discipline for.\nStewie: Why outsource execution?\nPeter: 'Cause execution's where emotion poisons everything. You judge right to take profit but your hand won't; time to cut but your heart's gambling. Execution's the disaster zone for human bugs.\nStewie: How's Dapital help?\nPeter: Copy a disciplined trader, let his entry-exit rhythm carry your execution, while you study his judgment logic on the side. Judgment's learning, execution's got a safety net.\nStewie: So I lean on him AND grow at the same time.\nPeter: Bet. End goal's you doing both yourself. But till then, let the system catch your weakest link. No cap."
+  },
+  {
+    "#": 51,
+    "Angle": "Why the Move's Already Done When 'Consensus' Forms",
+    "Dapital Feature": "Cross-language early signals",
+    "Hook Type": "Insider / mindset",
+    "The 'Meat' (what the viewer learns)": "Markets often top when consensus is reached; the money's made before consensus; catch the consensus-forming phase early",
+    "Script (Stewie asks / Peter explains)": "Stewie: When LITERALLY everyone says a coin's good, that's when I buy, right? That's consensus, safe bet.\nPeter: Dead opposite. The moment 'everyone says it's good' becomes consensus, the move's usually already done.\nStewie: Ain't consensus a good thing?\nPeter: Consensus means everyone who was gonna buy already bought. When the whole timeline's screaming the same coin, the next bag-holder is probably... you.\nStewie: So when was the money actually made?\nPeter: DURING consensus forming, not after. From a small crew discovering it, to it spreading, to everyone knowing — profit's in the first half, bag-holding's in the second.\nStewie: How do I know which half I'm in?\nPeter: Watch how early the signal's spreading. Dapital's cross-language and performance-ranked, so you see that small crew moving first instead of waiting for consensus to trickle down to you.\nStewie: So I board before consensus finishes.\nPeter: Bet. Goal's standing at the early part of the spread, not the finish line. But earlier means less certain — size in, wait for confirmation, don't full-send."
+  },
+  {
+    "#": 52,
+    "Angle": "Why a Transparent Loss Beats a Hidden Win",
+    "Dapital Feature": "On-chain full record",
+    "Hook Type": "Mindset / trust",
+    "The 'Meat' (what the viewer learns)": "Someone who shows losses is more credible than someone only flexing wins; on-chain immutability filters selective-display fakes",
+    "Script (Stewie asks / Peter explains)": "Stewie: Two guys: one only posts profit screenshots, the other sometimes posts his Ls too. Who do I trust?\nPeter: Trust the one who posts the Ls. A transparent loss beats a cherry-picked win a hundred to one.\nStewie: The LOSER's more trustworthy? That's backwards.\nPeter: Nah. The screenshot-only guy, you never know how much he hid — he's showing you a curated illusion. The guy who posts losses is showing you his whole, real self.\nStewie: But what if HIS losses are faked too?\nPeter: So go on-chain. On Dapital wins and losses are logged on-chain — can't delete, can't edit. He literally CAN'T show only the good and bury the bad.\nStewie: So everyone's forced to go makeup-free?\nPeter: Bet. On-chain immutability nukes a whole class of fakes who survive on selective flexing.\nStewie: So I should be reading the full ledger, not the highlight reel.\nPeter: No cap. A real curve with wins, losses, and a long-term uptrend beats a stack of green screenshots. Transparency IS the highest form of credibility."
+  },
+  {
+    "#": 53,
+    "Angle": "Why Retail Should Trade Like Institutions: Diversify + Discipline",
+    "Dapital Feature": "Copy portfolio + data",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "The core of institutional steadiness (diversified positions + strict discipline) retail can replicate via copy portfolios and public data",
+    "Script (Stewie asks / Peter explains)": "Stewie: Institutions vs us retail — what's the actual biggest gap? Just capital?\nPeter: Capital's part, but the deadlier gap's METHOD. Institutions win steady on 'diversify + discipline,' retail loses on repeat with 'concentrate + emotion.'\nStewie: What do institutions actually do?\nPeter: Never bet it all on one name — they spread across a basket. Every trade's got pre-set discipline: entry, exit, max loss, decided in advance, not by today's mood.\nStewie: Retail can't learn that though.\nPeter: Couldn't before, can now. On Dapital you build a copy portfolio of different-style traders — that's diversify. Ride their disciplined entries and exits — that's borrowing discipline.\nStewie: So I bolt the institutional playbook onto my phone?\nPeter: A lite version. The diversification and discipline you can't pull off solo, the copy portfolio and public data cover part of it for you.\nStewie: So I'm closer to institution-tier?\nPeter: On method, closer. But they still got risk teams and capital edges — the tool can't level all of it. What YOU can do is get 'diversify + discipline' right. No cap."
+  },
+  {
+    "#": 54,
+    "Angle": "Why 'Fast' Is a Moat in Crypto",
+    "Dapital Feature": "In-feed instant execution",
+    "Hook Type": "Educational / insider",
+    "The 'Meat' (what the viewer learns)": "Crypto info and price move extremely fast; execution speed itself is an edge; a unified feed compresses reaction time",
+    "Script (Stewie asks / Peter explains)": "Stewie: Everyone's got basically the same info. So why do some guys just print way more than me?\nPeter: A lot of the time the gap ain't info — it's SPEED. In crypto, fast itself is a moat.\nStewie: A few seconds matters that much?\nPeter: Massively. Same play, the guy who moves first eats the fattest part, the slow guy buys the already-pumped price. A few seconds is the line between profit and bag-holding.\nStewie: So where's the slow guy losing?\nPeter: The flow. See signal, switch apps, log in, find pair, punch size, confirm — every step burns time, and by the time you fill, it's stale.\nStewie: How's Dapital make me fast?\nPeter: Crams seeing and trading into one feed — all that switching's gone. The source moves, you can ride right then. Reaction time squeezed to the minimum.\nStewie: So it cuts my flow from ten steps to one.\nPeter: Bet. In a market that moves by the second, every second saved is money. But fast's gotta be built on seeing clearly — don't speed-run blind. No cap."
+  },
+  {
+    "#": 55,
+    "Angle": "Why You Should Care WHO's on the Other Side of Your Trade",
+    "Dapital Feature": "On-chain data + performance transparency",
+    "Hook Type": "Mindset / insider",
+    "The 'Meat' (what the viewer learns)": "Every trade has a counterparty; retail often doesn't know who they're up against; on-chain data to see your opponents",
+    "Script (Stewie asks / Peter explains)": "Stewie: When I trade I never even think about whose money I'm taking or losing to.\nPeter: That's the retail blind spot. Every trade's got a counterparty — your win is somebody's loss. Not knowing who's across the table means you're playing cards blindfolded.\nStewie: Who could be across from me?\nPeter: Could be a pro with info ten times faster than you, a whale lying in wait, or another clueless retail just like you. WHO it is decides your odds this hand.\nStewie: But the other guy ain't gonna tell me who he is.\nPeter: In tradfi, you'd never see it. But crypto's on-chain — big money's flow, who's buying, who's selling, a lot of it's public. First time you get to actually see who's at the table.\nStewie: Dapital helps me see that?\nPeter: Pools the on-chain flow and what people-with-records are doing, right in front of you. You judge: is it smart money stepping in, or a buncha retail passing bags to each other?\nStewie: So I know who the sharks are at the table.\nPeter: Bet. If you look around the table and can't spot the fish — the fish is you. Seeing your opponents is step one to being the fish less often. No cap."
+  },
+  {
+    "#": 56,
+    "Angle": "Why 'One Feed, Whole World' Is a Cheat-Level Edge",
+    "Dapital Feature": "Cross-language global feed",
+    "Hook Type": "Vision / insider",
+    "The 'Meat' (what the viewer learns)": "The disadvantage of a single-language/region view; a global aggregated feed creates an info-breadth edge competitors lack",
+    "Script (Stewie asks / Peter explains)": "Stewie: I just watch my usual few coins and a couple English influencers. That's enough, right?\nPeter: Enough, but you're running a NARROW view against people with a wider one. That's a disadvantage right there.\nStewie: Does view width really matter that much?\nPeter: Opportunities pop globally, all at once. Watch one corner, you're voluntarily passing on most of the world's plays. Others see three markets connecting, you see the one block under your feet.\nStewie: But I got limited energy, can't watch it all.\nPeter: So you need something that aggregates for you. Dapital funnels global, cross-language, performance-ranked signals into one feed. You don't gotta speak ten languages or watch ten markets — one screen, whole picture.\nStewie: So one feed buys me a global view?\nPeter: Bet. It's a cheat-level edge — while the competition's stuck grinding one market, you're standing higher seeing the whole map.\nStewie: Info breadth itself is a weapon.\nPeter: No cap. But wide don't mean ride blind — seeing more means picking sharper, and performance ranking filters quality out of that breadth."
+  },
+  {
+    "#": 57,
+    "Angle": "Why Copy Trading Ain't Embarrassing — Going Solo Is the Risky Part",
+    "Dapital Feature": "Copy + collaboration",
+    "Hook Type": "Mindset / psychology",
+    "The 'Meat' (what the viewer learns)": "Retail's 'I gotta win solo to prove I'm good' ego hurts them; leveraging others' smarts is maturity, not weakness",
+    "Script (Stewie asks / Peter explains)": "Stewie: Copying someone's trades — don't that make me look like a scrub? I wanna prove I can win on my own.\nPeter: You know how much money that 'ego' has cost people? In trading, the lone wolf's the most dangerous pose there is.\nStewie: Ain't going solo more impressive?\nPeter: Impressive and isolated are different things. The top institutions got whole teams, whole info networks behind 'em. Nobody wins heads-down solo. Leaning on others' smarts is maturity, not weakness.\nStewie: But copying feels like cheating off the test.\nPeter: Learning STARTS with imitation. Copy a pro's trade while understanding WHY he did it — that's studying, not cheating. Learn it, and you become the one getting copied.\nStewie: How's Dapital frame it?\nPeter: It makes copying a collab ecosystem — you ride others, others might ride you, everyone's real records public and shared. It ain't about scrub-or-not, it's smart people using group intelligence.\nStewie: So drop the ego, survive first.\nPeter: Bet. The market don't reward the 'I did it myself' flex, only the result. Park the ego and you actually go further. No cap."
+  },
+  {
+    "#": 58,
+    "Angle": "Cash In on the Info Gap While It's Still Open",
+    "Dapital Feature": "Cross-language signal window",
+    "Hook Type": "Insider / urgency",
+    "The 'Meat' (what the viewer learns)": "Language/info gaps are a time-limited dividend that narrows as markets mature; now is the window",
+    "Script (Stewie asks / Peter explains)": "Stewie: Language arbitrage, info gap, sounds nice, but I'm not in a rush. I'll just watch for a while.\nPeter: This dividend's got a WINDOW. The info gap won't stay this wide — every day you 'watch,' it narrows.\nStewie: Why's it narrow?\nPeter: 'Cause the market matures. Translation tools, cross-language platforms keep multiplying. The hours-long lag today could compress to minutes later. Early dividends are made to feed the early movers.\nStewie: So the gap's still big right now?\nPeter: Bet. Most of the English crowd's still trapped in one language, cross-language access is still a few people's tool. THIS phase's info gap is the fattest it'll be.\nStewie: And Dapital's that access?\nPeter: No cap. It's still early — the cross-language + performance-ranking combo lets you eat this window while the gap's open. Once everyone's got the tool, the edge flattens out.\nStewie: So get in before the window shuts.\nPeter: Bet. Dividends always reward the first movers. But 'early' ain't 'reckless' — start small to verify, THEN decide how much to put in."
+  },
+  {
+    "#": 59,
+    "Angle": "Why Real Pros Obsess Over Losses, Not Jackpots",
+    "Dapital Feature": "Risk data + PnL curve",
+    "Hook Type": "Educational / alpha",
+    "The 'Meat' (what the viewer learns)": "Long-term winners' core is risk control, not high returns; spotting traders who put 'survive' first",
+    "Script (Stewie asks / Peter explains)": "Stewie: I just want a trader who'll get me rich overnight. Got one?\nPeter: Anybody advertising THAT is a trap. Real long-term winners ain't thinking 'get rich,' they're thinking 'don't die.'\nStewie: Don't die? That's a kinda weak goal, bro.\nPeter: Weakest-looking, smartest there is. Trading's a compounding game — long as you don't zero, time snowballs your money. But blow up ONCE and everything you made resets, game over.\nStewie: So staying alive beats winning big?\nPeter: For whether you make it long-term, bet. A guy who wins steady with small drawdowns smokes the all-over-the-place degens who blow up now and then, over time. Slow is fast.\nStewie: How do I find these 'survival' pros?\nPeter: Dapital's PnL curve. Pick the smooth-upward, controlled-drawdown ones — don't get hypnotized by a curve that 3x'd in a month. That kind usually halves the next month.\nStewie: So pick steady, not flashy.\nPeter: No cap. Flashy hypes you for a bit, steady keeps you alive for years. The guys who put 'survive' first are the ones worth riding long-term."
+  },
+  {
+    "#": 60,
+    "Angle": "Three Reasons: Why It's Dapital",
+    "Dapital Feature": "Cross-language + copy + fee-share full loop",
+    "Hook Type": "Wrap-up / call to action",
+    "The 'Meat' (what the viewer learns)": "A capstone: three core differentiators (see global real winners, one-tap copy, you earn a cut too) closing the whole product value",
+    "Script (Stewie asks / Peter explains)": "Stewie: You've been yapping about features forever. Why's THIS trading app worth installing over any other?\nPeter: Three reasons, just hold these. One: you see real, cross-language, actually-profitable people worldwide — not the high-follower ones, the on-chain-proven ones.\nStewie: Two?\nPeter: You one-tap copy their trades in the feed — no app-switching, no PhD in charts. See it, ride it.\nStewie: Three?\nPeter: People ride YOUR calls and you earn a cut of the fees. See, ride, earn — all one loop.\nStewie: Those three, but why's that the BEST?\nPeter: 'Cause other apps do maybe one: some copy but the info's walled, some are social but can't trade direct, some trade but the records are faked. Dapital stitches cross-language, on-chain transparency, copy, AND fee-share into ONE loop.\nStewie: So it's strong on the WHOLE, not one piece.\nPeter: Bet. Anyone can copy a single piece — a loop's the hard part to clone. But even the best tool don't replace your judgment. Size your positions, then go use the whole thing. No cap."
+  }
+]

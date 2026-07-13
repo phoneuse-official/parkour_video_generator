@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Archive,
@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useLanguage, useT, type Translator } from "@/lib/i18n";
+import { ExclusiveBatchRequestIdempotency } from "@/components/create/exclusive-batch-request-idempotency";
 
 type ExclusiveClientId = string;
 
@@ -36,6 +37,13 @@ type DapitalBatchRun = {
   runId: string;
   createdAt: string;
   status: "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
+  stage?: "supplying-scripts" | "rendering";
+  supply?: {
+    requestedCount: number;
+    availableAtStart: number;
+    shortage: number;
+    completedCount: number;
+  };
   pid?: number;
   params: DapitalBatchParams;
   items?: Array<{ number: number; variantId: string }>;
@@ -44,9 +52,17 @@ type DapitalBatchRun = {
   completedAt?: string;
   outputs: Array<{
     number: number;
+    variantId?: string;
     videoPath?: string;
     coverPath?: string;
     sizeBytes?: number;
+    status?: "done" | "cached" | "failed";
+    publishAuthority: {
+      readyToPost: boolean;
+      qaStatus: "pass" | "repair" | "fail" | "unscored";
+      gateScore: number | null;
+    };
+    error?: string;
   }>;
 };
 
@@ -127,10 +143,16 @@ function outputSummary(run: DapitalBatchRun | null, t: Translator) {
 }
 
 function renderedCount(run: DapitalBatchRun | null) {
-  return run?.outputs.filter((output) => output.videoPath).length ?? 0;
+  return run?.outputs.filter((output) => output.publishAuthority.readyToPost && output.videoPath).length ?? 0;
 }
 
 function runSelectionLabel(run: DapitalBatchRun, t: Translator): string {
+  if (run.stage === "supplying-scripts") {
+    return t("{n} videos · supplying {shortage} scripts", {
+      n: run.params.limit,
+      shortage: run.supply?.shortage ?? 0,
+    });
+  }
   const numbers = run.items?.map((item) => item.number) ?? [];
   if (numbers.length === 0) return t("{n} videos", { n: run.params.limit });
   const first = Math.min(...numbers);
@@ -151,14 +173,15 @@ function outputFileName(filePath: string): string {
 
 function activeRunFileSet(run: DapitalBatchRun | null): Set<string> {
   return new Set(
-    run?.outputs.flatMap((output) => output.videoPath ? [outputFileName(output.videoPath)] : []) ?? [],
+    run?.outputs.flatMap((output) =>
+      output.publishAuthority.readyToPost && output.videoPath ? [outputFileName(output.videoPath)] : []) ?? [],
   );
 }
 
 function stageFromLog(logTail: string) {
   const lines = logTail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const latestStage = [...lines].reverse().find((line) =>
-    /\b(generate|planning|broll-director|audio|render|audio mix|Twelve Labs|done|repair|density QA)\b/i.test(line),
+    /\b(supplying scripts|generate|planning|broll-director|audio|render|audio mix|Twelve Labs|done|repair|density QA)\b/i.test(line),
   );
   return latestStage ?? "Waiting for batch log";
 }
@@ -167,6 +190,7 @@ function stageLabel(logTail: string, lang: "en" | "zh", t: Translator): string {
   const stage = stageFromLog(logTail);
   if (lang === "en") return stage;
   if (stage === "Waiting for batch log") return t("Waiting for batch log");
+  if (/supplying scripts/i.test(stage)) return t("Supplying scripts");
   if (/Twelve Labs|density QA/i.test(stage)) return t("Running TwelveLabs QA");
   if (/repair/i.test(stage)) return t("Repairing failed QA");
   if (/render/i.test(stage)) return t("Rendering video");
@@ -181,6 +205,12 @@ function runStageLabel(run: DapitalBatchRun, lang: "en" | "zh", t: Translator): 
   if (run.status === "completed") return t("Batch completed");
   if (run.status === "failed") return t("Batch failed");
   if (run.status === "cancelled") return t("Batch cancelled");
+  if (run.stage === "supplying-scripts") {
+    return t("Supplying scripts: {done}/{shortage}", {
+      done: run.supply?.completedCount ?? 0,
+      shortage: run.supply?.shortage ?? 0,
+    });
+  }
   if (run.status === "queued") return t("Waiting for VPS scheduler");
   if (run.status === "paused") return t("Paused");
   return stageLabel(run.logTail, lang, t);
@@ -263,6 +293,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   const [rendersError, setRendersError] = useState("");
   const [visibleRenderCount, setVisibleRenderCount] = useState(9);
   const [showActiveOnly, setShowActiveOnly] = useState(false);
+  const batchRequestIdempotency = useRef(new ExclusiveBatchRequestIdempotency());
 
   const fetchRenders = useCallback(async () => {
     setRendersError("");
@@ -341,7 +372,11 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
     return () => window.clearInterval(id);
   }, [activeRun?.status, activeRunId, copy.name, fetchRenders, fetchRun]);
 
-  const canStart = Boolean(form) && !starting && (inventory?.available ?? 0) >= (form?.limit ?? 1);
+  const activeSupply = runs.some((run) =>
+    run.stage === "supplying-scripts" &&
+    (run.status === "queued" || run.status === "running" || run.status === "paused")
+  );
+  const canStart = Boolean(form) && !starting && !activeSupply;
   const runTitle = useMemo(() => {
     if (!activeRun) return t("No run selected");
     return `${runSelectionLabel(activeRun, t)} · ${t(activeRun.status)}`;
@@ -362,10 +397,15 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
   const activeDownloadUrl = activeRun
     ? `/api/clients/${clientId}/renders/download?runId=${encodeURIComponent(activeRun.runId)}`
     : "";
-  const allDownloadUrl = `/api/clients/${clientId}/renders/download`;
+  const allDownloadUrl = `/api/clients/${clientId}/renders/download?limit=200`;
 
   async function startRun() {
     if (!form) return;
+    const requestKey = batchRequestIdempotency.current.begin({
+      clientId,
+      count: form.limit,
+      renderConcurrency: 1,
+    });
     setStarting(true);
     setStartedNotice("");
     setError("");
@@ -374,11 +414,11 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": `exclusive:${clientId}:${crypto.randomUUID()}`,
+          "Idempotency-Key": requestKey,
         },
         body: JSON.stringify({
           count: form.limit,
-          renderConcurrency: form.renderConcurrency,
+          renderConcurrency: 1,
         }),
       });
       const payload = await response.json();
@@ -386,12 +426,19 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
         if (payload.inventory) setInventory(payload.inventory);
         throw new Error(payload.error ?? `Failed to start ${copy.name} batch.`);
       }
+      if (!payload.run || typeof payload.run.runId !== "string" || !payload.run.runId) {
+        throw new Error(`Failed to confirm the started ${copy.name} batch.`);
+      }
+      batchRequestIdempotency.current.markSucceeded(requestKey);
       setActiveRunId(payload.run.runId);
       setActiveRun(payload.run);
       setRuns((current) => [payload.run, ...current.filter((run) => run.runId !== payload.run.runId)]);
-      setStartedNotice(t("Batch queued."));
+      setStartedNotice(payload.run.stage === "supplying-scripts"
+        ? t("Script supply queued; rendering will start automatically after the exact count is ready.")
+        : t("Batch queued."));
       void fetchOverview();
     } catch (startError) {
+      batchRequestIdempotency.current.markFailed(requestKey);
       setError(startError instanceof Error ? startError.message : `Failed to start ${copy.name} batch.`);
     } finally {
       setStarting(false);
@@ -548,15 +595,16 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 <input
                   type="number"
                   min={1}
-                  max={4}
-                  value={form.renderConcurrency}
-                  onChange={(event) => updateForm("renderConcurrency", Number(event.target.value))}
-                  className="h-10 w-full rounded-lg border border-border bg-card px-3 outline-none focus:border-blue-500"
+                  max={1}
+                  value={1}
+                  disabled
+                  className="h-10 w-full cursor-not-allowed rounded-lg border border-border bg-muted px-3 text-muted-foreground"
                 />
               </label>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
               {t("The server automatically reserves the next quality-approved scripts that have not been rendered or queued. It never silently shortens or duplicates a batch.")}
+              {" "}{t("The current single-VPS Exclusive lane is locked to one render worker for memory safety.")}
             </p>
             {inventory && (
               <p className="mt-2 text-xs text-muted-foreground">
@@ -576,12 +624,15 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
               {starting ? t("Starting...") : t(copy.startLabel)}
             </button>
             <span className="text-sm text-muted-foreground">
-              {canStart
-                ? t("The next {count} unrendered scripts will be reserved atomically.", { count: form.limit })
-                : t("Only {available} quality-approved scripts are currently available; add or repair script inventory before starting {count}.", {
-                    available: inventory?.available ?? 0,
-                    count: form.limit,
-                  })}
+              {activeSupply
+                ? t("A script supply run is already active; its exact render batch will start automatically when ready.")
+                : (inventory?.available ?? 0) >= form.limit
+                  ? t("The next {count} unrendered scripts will be reserved atomically.", { count: form.limit })
+                  : t("{available} scripts are ready; the server will supply exactly {shortage} more in safe chunks, then start all {count} videos automatically.", {
+                      available: inventory?.available ?? 0,
+                      shortage: Math.max(0, form.limit - (inventory?.available ?? 0)),
+                      count: form.limit,
+                    })}
             </span>
           </div>
           {startedNotice && (
@@ -656,9 +707,9 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             </button>
             <a
               href={activeDownloadUrl || undefined}
-              aria-disabled={!activeRun || activeRunRenders.length === 0}
+              aria-disabled={!activeRun || activePublishReady === 0}
               className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
-                activeRun && activeRunRenders.length > 0
+                activeRun && activePublishReady > 0
                   ? "border-border hover:bg-muted"
                   : "pointer-events-none cursor-not-allowed border-border opacity-50"
               }`}
@@ -668,15 +719,15 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             </a>
             <a
               href={allDownloadUrl}
-              aria-disabled={renders.length === 0}
+              aria-disabled={allPublishReady === 0}
               className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
-                renders.length > 0
+                allPublishReady > 0
                   ? "border-border hover:bg-muted"
                   : "pointer-events-none cursor-not-allowed border-border opacity-50"
               }`}
             >
               <Archive className="h-3.5 w-3.5" />
-              {t("Download all .tar")}
+              {t("Download latest 200 ready .tar")}
             </a>
           </div>
         </div>
@@ -739,14 +790,20 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                             .filter(Boolean)
                             .join(" · ")}
                         </span>
-                        <a
-                          href={render.url}
-                          download
-                          className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 font-semibold hover:bg-muted"
-                        >
-                          <Download className="h-3 w-3" />
-                          {t("Save")}
-                        </a>
+                        {render.readyToPost ? (
+                          <a
+                            href={render.url}
+                            download
+                            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 font-semibold hover:bg-muted"
+                          >
+                            <Download className="h-3 w-3" />
+                            {t("Save")}
+                          </a>
+                        ) : (
+                          <span className="rounded-md border border-border px-2 py-1 font-semibold text-muted-foreground">
+                            {t("Review only")}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -773,7 +830,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
             <p className="mt-1 text-xs text-muted-foreground">{runTitle}</p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {activeRun && activeRunRenders.length > 0 && (
+            {activeRun && activePublishReady > 0 && (
               <a
                 href={activeDownloadUrl}
                 className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
@@ -795,7 +852,7 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
           <>
             <div className="mt-4 grid gap-3 md:grid-cols-4">
               <div className="rounded-lg border border-border bg-card p-3">
-                <div className="text-xs uppercase text-muted-foreground">{t("Rendered")}</div>
+                <div className="text-xs uppercase text-muted-foreground">{t("Publish ready")}</div>
                 <div className="mt-1 text-xl font-semibold">{renderedCount(activeRun)}/{activeRun.params.limit}</div>
               </div>
               <div className="rounded-lg border border-border bg-card p-3">
@@ -825,11 +882,18 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
                 <div
                   key={output.number}
                   className={`rounded-md border px-2 py-2 text-xs ${
-                    output.videoPath ? "border-emerald-500/60 bg-emerald-500/10" : "border-border bg-card"
+                    output.publishAuthority.readyToPost ? "border-emerald-500/60 bg-emerald-500/10" :
+                      output.status === "failed" ? "border-red-500/60 bg-red-500/10" : "border-border bg-card"
                   }`}
                 >
                   <div className="font-semibold">#{String(output.number).padStart(3, "0")}</div>
-                  <div className="mt-1 text-muted-foreground">{output.videoPath ? formatSize(output.sizeBytes) : t("pending")}</div>
+                  <div className="mt-1 text-muted-foreground">
+                    {output.publishAuthority.readyToPost && output.videoPath
+                      ? formatSize(output.sizeBytes)
+                      : output.status === "failed"
+                        ? t("failed quality gate")
+                        : t("pending")}
+                  </div>
                 </div>
               ))}
             </div>

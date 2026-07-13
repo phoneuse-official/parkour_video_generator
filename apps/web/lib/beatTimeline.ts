@@ -4,6 +4,7 @@ import type {
   BeatTimeline,
   BeatTimelineBeat,
   EvidenceCardType,
+  EvidenceExpectation,
   FrameBroll,
   FrameCaptionGroup,
   FrameSegment,
@@ -13,6 +14,7 @@ import type {
   ViralQaReport,
 } from "./types";
 import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhraseGrouping";
+import { isCallToActionText } from "./ctaText";
 
 const DEFAULT_FPS = 30;
 // Calibrated against the 12 top reference reels (1.7M-6.3M views): winners
@@ -157,6 +159,10 @@ type CompileOptions = {
   appendCta?: boolean;
   ctaText?: string;
   startLineNumber?: number;
+  /** Optional explicit context; when absent the compiler infers Dapital or
+   * Cluely from the complete script before classifying individual beats. */
+  companyId?: string;
+  approvedCtaTokens?: readonly string[];
   /** Per-company speech rates (playbook.playbackRates), resolved server-side. */
   playbackRates?: Record<string, number>;
 };
@@ -231,19 +237,99 @@ function splitChunkIntoBeats(chunk: SpeakerChunk): string[] {
     .filter(Boolean);
 }
 
-function classifyBeat(text: string, index: number, total: number): BeatFunction {
+const LITERAL_NUMBER_WORD =
+  "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|single|double|triple|half|quarter|dozen)";
+const LITERAL_MEASURED_CLAIM = new RegExp(
+  String.raw`(?:\$\s*\d|\b\d+(?:[,.]\d+)*(?:\.\d+)?\s*(?:%|percent|x\b|dollars?|users?|traders?|teams?|followers?|minutes?|hours?|days?|weeks?|months?|offers?|sales?|wins?|losses?|pnl|returns?|leverage)\b|\b${LITERAL_NUMBER_WORD}\s+(?:percent|dollars?|users?|traders?|teams?|followers?|minutes?|hours?|days?|weeks?|months?|offers?|sales?|wins?|losses?|returns?)\b|\b(?:19|20)\d{2}\b)`,
+  "i",
+);
+const LITERAL_SOURCE_SIGNAL =
+  /(?:\b(?:according to|report(?:s|ed)?|study|survey|research|data (?:shows?|showed|found)|article|announcement|policy|verified|timestamp(?:ed)?|leaderboard|pnl|p&l|trade history|receipts?)\b|\b(?:Google|Meta|Amazon|Microsoft|Apple|OpenAI|Anthropic|Nvidia|Robinhood|Coinbase|Binance|Bitcoin|Ethereum|Solana|Federal Reserve|Wall Street|Columbia|Roy Lee|SpaceX|Neuralink|Anduril|Korea|Korean|Japan|Japanese|China|Chinese|Vietnam|Vietnamese|Seoul|Tokyo)\b)/i;
+const LITERAL_UNIVERSAL_EXTERNAL =
+  /\b(?:nobody|no one|everyone|everybody)\b|\b(?:all|every|most|many)\s+(?:accounts?|companies|people|posts?|teams?|traders?|users?)\b/i;
+const DAPITAL_OFFICIAL_PRODUCT_SIGNAL =
+  /\b(?:dapital|trade signals?|rank(?:s|ed|ing)? traders?|performance[- ]ranked|social[- ]first trading feed|global watchlists?|copy trades?|multi[- ]?(?:language|asset|chain)|global market conversations?|creator(?:s)? earn)\b/i;
+const CLUELY_OFFICIAL_PRODUCT_SIGNAL =
+  /\b(?:cluely|overlays?|screen[- ]?share|screen share|listens? to (?:your|the|a)?\s*(?:call|conversation)|sees? (?:your|the) screen|feeds? (?:you|me) (?:the )?(?:answer|response)|suggests? (?:the )?(?:answer|response|follow-up)|live context|real[- ]time (?:answer|assistant|prompt|cue)|invisible (?:desktop )?overlay|only you can see|doesn['’]?t render|does not render|hidden (?:during|on) screen)\b/i;
+
+function inferEvidenceCompanyId(explicitCompanyId: string | undefined, texts: readonly string[]): string | undefined {
+  const explicit = explicitCompanyId?.trim().toLowerCase();
+  if (explicit) return explicit;
+  const script = texts.join("\n");
+  if (/\bdapital\b/i.test(script)) return "dapital";
+  if (/\bcluely\b/i.test(script)) return "cluely";
+  return undefined;
+}
+
+export function defaultCtaTokens(companyId: string | undefined): readonly string[] {
+  if (companyId === "dapital") {
+    return ["ALPHA", "FEED", "CREATOR", "PRIVATE", "TRADE"];
+  }
+  if (companyId === "cluely") {
+    return [
+      "CALL",
+      "INTERVIEW",
+      "MEETING",
+      "NEGOTIATE",
+      "cluelypeter20",
+      // Historical tokens remain bindable for cached golden-v1 contracts.
+      "CLUELY",
+      "CLOSER",
+      "CLUTCH",
+      "INVISIBLE",
+    ];
+  }
+  return [];
+}
+
+export function classifyEvidenceExpectation(
+  text: string,
+  companyId: string | undefined,
+  approvedCtaTokens: readonly string[],
+): EvidenceExpectation {
+  if (isCallToActionText(text, approvedCtaTokens)) return "cta";
+  // Concrete numbers, number words, named external entities, and explicit
+  // source/report language need literal proof. This check intentionally runs
+  // before product recognition so a numerical product claim cannot be
+  // downgraded to a generic official-product demonstration.
+  if (
+    LITERAL_MEASURED_CLAIM.test(text) ||
+    LITERAL_SOURCE_SIGNAL.test(text) ||
+    LITERAL_UNIVERSAL_EXTERNAL.test(text)
+  ) {
+    return "literal_source";
+  }
+  if (/\b(?:dapital|cluely)\b/i.test(text)) return "official_product";
+  if (companyId === "dapital" && DAPITAL_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
+    return "official_product";
+  }
+  if (companyId === "cluely" && CLUELY_OFFICIAL_PRODUCT_SIGNAL.test(text)) {
+    return "official_product";
+  }
+  // Questions, acknowledgements, reactions, transitions, and personal scene
+  // narration still need a relevant visual, but not a fabricated source card.
+  return "semantic";
+}
+
+function classifyBeat(
+  text: string,
+  index: number,
+  total: number,
+  expectation: EvidenceExpectation,
+): BeatFunction {
   const lower = text.toLowerCase();
+  if (expectation === "cta") return "cta";
   if (index === 0) return "hook";
-  if (/\bcomment\b|\balpha\b|\blink\b|\bwaitlist\b/.test(lower)) return "cta";
+  if (/\bguaranteed|stops|leverage|risk|ain't\b/.test(lower)) return "limitation";
+  if (expectation === "official_product") return "proof";
+  if (expectation === "literal_source") return "claim";
   if (index >= total - 2 || /\bexit liquidity|done being|verdict|low-key yeah\b/.test(lower)) {
     return "verdict";
   }
-  if (/\bguaranteed|stops|leverage|risk|ain't\b/.test(lower)) return "limitation";
-  if (/\bdapital|signals|ranked|feed|language wall\b/.test(lower)) return "proof";
   if (/\bnah|but|then|translated|timeline|done|lag|hours|last|first\b/.test(lower)) {
     return "contrast";
   }
-  return /\b5x|korean|chinese|vietnamese|telegrams|market\b/.test(lower) ? "claim" : "claim";
+  return "contrast";
 }
 
 function evidenceTypeFor(functionType: BeatFunction, text: string): EvidenceCardType {
@@ -384,12 +470,20 @@ function beatDurationSec(text: string): number {
 }
 
 export function compileBeatTimelineFromScript(script: string, options: CompileOptions = {}): BeatTimeline {
-  const cta = options.ctaText ?? "Peter: Comment ALPHA if you want the Dapital invite context.";
   const sourceChunks = splitSpeakerScript(script);
+  const companyId = inferEvidenceCompanyId(options.companyId, sourceChunks.map((chunk) => chunk.text));
+  const approvedCtaTokens = options.approvedCtaTokens ?? defaultCtaTokens(companyId);
+  const cta = options.ctaText ?? (
+    companyId === "cluely"
+      ? "Peter: Comment CLUELY if you want the live-call checklist."
+      : "Peter: Comment ALPHA if you want the Dapital invite context."
+  );
   // Don't append a CTA when the script already closes with its own comment-CTA —
   // v3 scripts end with e.g. "ALPHA's in the comments", and appending the default
   // CTA on top produced a jarring double-CTA (operator-reported).
-  const scriptHasCta = /\balpha['’]?s?\s+in\s+the\s+comment|comment\s+["'’]?alpha|drop\s+["'’]?alpha|\bhop on\b|comment\s+trade\b/i.test(script);
+  const scriptHasCta = sourceChunks.some((chunk) =>
+    isCallToActionText(chunk.text, approvedCtaTokens)
+  );
   const appendCta = options.appendCta ?? !scriptHasCta;
   const chunks = appendCta ? [...sourceChunks, ...splitSpeakerScript(cta)] : sourceChunks;
   const beatInputs = chunks.flatMap((chunk) =>
@@ -402,7 +496,8 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
   let cursorSec = 0;
   const total = beatInputs.length;
   const beats = beatInputs.map((input, index): BeatTimelineBeat => {
-    const functionType = classifyBeat(input.text, index, total);
+    const expectation = classifyEvidenceExpectation(input.text, companyId, approvedCtaTokens);
+    const functionType = classifyBeat(input.text, index, total, expectation);
     const cardType = evidenceTypeFor(functionType, input.text);
     const sfxTrigger = sfxTriggerFor(functionType, cardType, input.text);
     const durationSec = beatDurationSec(input.text);
@@ -420,7 +515,8 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
         type: cardType,
         title: cardTitle(cardType, input.text),
         lines: cardLines(input.text, functionType),
-        sourceRequired: cardType !== "none" && cardType !== "cta_card" && cardType !== "verdict_card",
+        expectation,
+        sourceRequired: expectation === "literal_source",
         assetUrl: assetForBeat(cardType, input.text),
       },
       sfx: {
@@ -459,8 +555,16 @@ export function compileBeatTimelineFromSegments(
   segments: BeatSegmentInput[],
   options: Omit<CompileOptions, "startLineNumber"> = {},
 ): BeatTimeline {
-  const cta = options.ctaText ?? "Comment ALPHA if you want the Dapital invite context.";
-  const hasCta = segments.some((segment) => /\bcomment\b|\balpha\b|\blink\b|\bwaitlist\b/i.test(segment.text));
+  const companyId = inferEvidenceCompanyId(options.companyId, segments.map((segment) => segment.text));
+  const approvedCtaTokens = options.approvedCtaTokens ?? defaultCtaTokens(companyId);
+  const cta = options.ctaText ?? (
+    companyId === "cluely"
+      ? "Comment CLUELY if you want the live-call checklist."
+      : "Comment ALPHA if you want the Dapital invite context."
+  );
+  const hasCta = segments.some((segment) =>
+    isCallToActionText(segment.text, approvedCtaTokens)
+  );
   const sourceSegments = options.appendCta === false || hasCta
     ? segments
     : [
@@ -482,7 +586,8 @@ export function compileBeatTimelineFromSegments(
   let cursorSec = 0;
   const total = beatInputs.length;
   const beats = beatInputs.map((input, index): BeatTimelineBeat => {
-    const functionType = classifyBeat(input.text, index, total);
+    const expectation = classifyEvidenceExpectation(input.text, companyId, approvedCtaTokens);
+    const functionType = classifyBeat(input.text, index, total, expectation);
     const cardType = evidenceTypeFor(functionType, input.text);
     const sfxTrigger = sfxTriggerFor(functionType, cardType, input.text);
     const durationSec = beatDurationSec(input.text);
@@ -500,7 +605,8 @@ export function compileBeatTimelineFromSegments(
         type: cardType,
         title: cardTitle(cardType, input.text),
         lines: cardLines(input.text, functionType),
-        sourceRequired: cardType !== "none" && cardType !== "cta_card" && cardType !== "verdict_card",
+        expectation,
+        sourceRequired: expectation === "literal_source",
         assetUrl: assetForBeat(cardType, input.text),
       },
       sfx: {

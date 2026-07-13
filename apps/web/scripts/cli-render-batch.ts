@@ -30,6 +30,7 @@
  * number, B = angle, F = script text; the header row is skipped).
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -51,7 +52,14 @@ import {
   type ExclusiveScriptRow,
 } from "../lib/exclusiveBatchWorkbook";
 import { validateExclusiveBrollMix } from "../lib/exclusiveBatchQuality";
-import type { MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
+import {
+  exclusiveVisualContractDigest,
+  isExclusiveVisualContractAuthority,
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualContract,
+  type ExclusiveVisualContractAuthority,
+} from "../lib/exclusiveVisualContract";
+import type { GenerateResponse, MainCompositionInputProps, TwelveLabsGateReport } from "../lib/types";
 import { getCompanyScopedVariantId } from "../lib/variant";
 import { internalWorkerProxyHeaders } from "../lib/workerProxyAccess";
 
@@ -92,7 +100,34 @@ export type AudioMixGraph = {
 
 export type XlsxScriptRow = ExclusiveScriptRow;
 
-type BatchResult = {
+export function buildExclusiveGenerateRequest(params: {
+  companyId: string;
+  variantId: string;
+  item: XlsxScriptRow;
+  scriptMode: string;
+  authoritativeContractDigest?: string;
+  preflightOnly?: boolean;
+}): Record<string, unknown> {
+  return {
+    companyId: params.companyId,
+    variantId: params.variantId,
+    script: params.item.script,
+    ...(params.item.qualityContract
+      ? { qualityContract: params.item.qualityContract }
+      : {}),
+    enableBroll: true,
+    creativeMode: "diverse",
+    enableCreativeDiversity: true,
+    recordCreativeUsage: true,
+    scriptMode: params.scriptMode,
+    ...(params.authoritativeContractDigest
+      ? { authoritativeContractDigest: params.authoritativeContractDigest }
+      : {}),
+    ...(params.preflightOnly ? { preflightOnly: true } : {}),
+  };
+}
+
+export type BatchResult = {
   number: number;
   variantId: string;
   status: "done" | "cached" | "failed";
@@ -103,9 +138,20 @@ type BatchResult = {
   qaStatus?: "pass" | "repair" | "fail" | "unscored";
   gateScore?: number;
   publishReady?: boolean;
+  contractDigest?: string;
   outputPath?: string;
   error?: string;
 };
+
+export function publishReadyBatchExitCode(
+  results: readonly BatchResult[],
+  expectedCount: number,
+): 0 | 1 {
+  return results.length === expectedCount &&
+    results.every((result) => result.status !== "failed" && result.publishReady === true)
+    ? 0
+    : 1;
+}
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3000";
 const MIN_FINAL_RENDER_BYTES = 5_000_000;
@@ -276,7 +322,7 @@ export function readXlsxScripts(
 
 // --- Runtime pieces (server calls, subprocesses, per-item pipeline). ---
 
-async function readSseUntilDone<T>(
+export async function readSseUntilDone<T>(
   url: string,
   body: unknown,
   onProgress?: (stage: string) => void,
@@ -383,42 +429,146 @@ async function readSseUntilDone<T>(
   });
 }
 
-/** A single web restart (systemd Restart=always brings it back in ~5-10s) used
- * to fail every remaining batch row with ECONNREFUSED — one blip nuked the run.
- * Retry ONLY transient connection errors (web bouncing), waiting for it to come
- * back; real generate/render errors (SSE error events) propagate immediately. */
-function isTransientConnectionError(error: unknown): boolean {
-  const msg = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: string })?.code ?? "";
-  return (
-    /ECONNREFUSED|ECONNRESET|socket hang up|EPIPE|ETIMEDOUT|ENOTFOUND|before a done event|no SSE events/i.test(msg) ||
-    /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE/i.test(code)
-  );
+export function requireExclusiveContractAuthority(
+  value: unknown,
+  companyId: string,
+  script: string,
+): ExclusiveVisualContractAuthority {
+  if (!isExclusiveVisualContractAuthority(value)) {
+    throw new Error("generation server did not return a valid authoritative visual contract");
+  }
+  const issues = validateExclusiveVisualContractBinding(value.contract, companyId, script);
+  if (issues.length > 0) {
+    throw new Error(`generation server returned an authority for the wrong selection: ${issues.join(" ")}`);
+  }
+  return value;
 }
 
-async function readSseUntilDoneResilient<T>(
-  url: string,
-  body: unknown,
-  onProgress?: (stage: string) => void,
-  maxAttempts = 10,
-): Promise<T> {
-  let lastError: unknown = null;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      return await readSseUntilDone<T>(url, body, onProgress);
-    } catch (error) {
-      lastError = error;
-      if (!isTransientConnectionError(error) || attempt >= maxAttempts) {
-        throw error;
-      }
-      const waitMs = Math.min(15000, 4000 * attempt);
-      console.warn(
-        `    ${url} unreachable (attempt ${attempt}/${maxAttempts}: ${error instanceof Error ? error.message.slice(0, 80) : error}); web may be restarting, retrying in ${Math.round(waitMs / 1000)}s`,
-      );
-      await new Promise((r) => setTimeout(r, waitMs));
-    }
+export async function readExclusiveContractAuthoritySidecar(params: {
+  filePath: string;
+  companyId: string;
+  script: string;
+  expectedDigest: string;
+}): Promise<ExclusiveVisualContractAuthority> {
+  let value: unknown;
+  try {
+    value = JSON.parse(await readFile(params.filePath, "utf8")) as unknown;
+  } catch (error) {
+    throw new Error(
+      `authoritative quality-contract sidecar is missing or malformed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+  const authority = requireExclusiveContractAuthority(
+    value,
+    params.companyId,
+    params.script,
+  );
+  if (authority.digest !== params.expectedDigest) {
+    throw new Error(
+      `authoritative quality-contract sidecar does not match preflight ` +
+        `(${params.expectedDigest} -> ${authority.digest})`,
+    );
+  }
+  return authority;
+}
+
+export async function requireExclusiveCachedAuthorityArtifacts(params: {
+  sidecarPath: string;
+  propsPath: string;
+  companyId: string;
+  script: string;
+  expectedDigest: string;
+}): Promise<void> {
+  await readExclusiveContractAuthoritySidecar({
+    filePath: params.sidecarPath,
+    companyId: params.companyId,
+    script: params.script,
+    expectedDigest: params.expectedDigest,
+  });
+  let props: { authoritativeQualityContract?: unknown };
+  try {
+    props = JSON.parse(await readFile(params.propsPath, "utf8")) as {
+      authoritativeQualityContract?: unknown;
+    };
+  } catch (error) {
+    throw new Error(
+      `cached props are missing or malformed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  const propsAuthority = requireExclusiveContractAuthority(
+    props.authoritativeQualityContract,
+    params.companyId,
+    params.script,
+  );
+  if (propsAuthority.digest !== params.expectedDigest) {
+    throw new Error(
+      `cached props authority does not match preflight ` +
+        `(${params.expectedDigest} -> ${propsAuthority.digest})`,
+    );
+  }
+}
+
+async function postJsonOnce<T>(url: string, body: unknown): Promise<T> {
+  const target = new URL(url);
+  const httpModule = target.protocol === "https:" ? https : http;
+  const payload = JSON.stringify(body);
+  return await new Promise<T>((resolve, reject) => {
+    const request = httpModule.request(target, {
+      method: "POST",
+      headers: Object.fromEntries(internalWorkerProxyHeaders({
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "Content-Length": String(Buffer.byteLength(payload)),
+      })),
+    }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk: string) => {
+        text += chunk;
+        if (text.length > 4 * 1024 * 1024) {
+          request.destroy(new Error(`POST ${url} returned an oversized preflight response.`));
+        }
+      });
+      response.on("end", () => {
+        const status = response.statusCode ?? 0;
+        if (status < 200 || status >= 300) {
+          reject(new Error(`POST ${url} failed: HTTP ${status}${text ? ` ${text.slice(0, 300)}` : ""}`));
+          return;
+        }
+        try {
+          resolve(JSON.parse(text) as T);
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      response.on("error", reject);
+    });
+    request.setTimeout(60_000, () => {
+      request.destroy(new Error(`POST ${url} timed out during no-spend contract preflight.`));
+    });
+    request.on("error", reject);
+    request.end(payload);
+  });
+}
+
+export async function requestExclusiveContractPreflight(params: {
+  url: string;
+  request: Record<string, unknown>;
+  companyId: string;
+  script: string;
+}): Promise<ExclusiveVisualContractAuthority> {
+  const response = await postJsonOnce<{
+    authoritativeQualityContract?: unknown;
+  }>(params.url, { ...params.request, preflightOnly: true });
+  return requireExclusiveContractAuthority(
+    response.authoritativeQualityContract,
+    params.companyId,
+    params.script,
+  );
 }
 
 type RunResult = { code: number; stdout: string; stderr: string };
@@ -571,6 +721,156 @@ type CompositionBrollRow = {
   librarySlotTypes?: string[];
 };
 
+export type CompositionContractLineBinding = {
+  lineNumber: number;
+  spokenTextSha256: string;
+  actualSpokenTextSha256: string | null;
+  expectation: string;
+  slot: string;
+  authorizedAssetIds: string[];
+  actualAssetIds: string[];
+  generatedVisualCount: number;
+  unboundVisualCount: number;
+  allowAiConcept: boolean;
+  continuePreviousVisual: boolean;
+  valid: boolean;
+};
+
+export type CompositionContractBindingAudit = {
+  version: ExclusiveVisualContract["version"];
+  companyId: string;
+  scriptSha256: string;
+  contractDigest: string;
+  bindingValid: boolean;
+  issues: string[];
+  lines: CompositionContractLineBinding[];
+};
+
+export type CachedCompositionAudit = {
+  mixDecision?: {
+    ok?: boolean;
+    generatedConceptCount?: number;
+    galleryCount?: number;
+  };
+  contractBinding?: CompositionContractBindingAudit;
+};
+
+export type CompositionSelection = {
+  companyId: string;
+  script: string;
+  qualityContract?: ExclusiveVisualContract;
+};
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function exclusiveContractDigest(contract: ExclusiveVisualContract): string {
+  return exclusiveVisualContractDigest(contract);
+}
+
+function segmentBrolls(segment: Record<string, unknown> | undefined): Array<Record<string, unknown>> {
+  if (!segment) return [];
+  const brolls = segment.brolls;
+  if (Array.isArray(brolls) && brolls.length > 0) {
+    return brolls.filter(
+      (item): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item),
+    );
+  }
+  const broll = segment.broll;
+  return broll && typeof broll === "object" && !Array.isArray(broll)
+    ? [broll as Record<string, unknown>]
+    : [];
+}
+
+/** Bind a rendered composition back to the exact server-reserved selection.
+ * A global "mix looks okay" bit is not enough: every line must either use an
+ * asset authorized for that line, consume the single contracted AI concept,
+ * or be the explicitly approved zero-cost visual continuation. */
+export function buildCompositionContractBindingAudit(
+  props: CliRenderProps,
+  selection: CompositionSelection,
+): CompositionContractBindingAudit | undefined {
+  const contract = selection.qualityContract;
+  if (!contract) return undefined;
+  const issues = validateExclusiveVisualContractBinding(
+    contract,
+    selection.companyId,
+    selection.script,
+  );
+  const segments = (props as { segments?: Array<Record<string, unknown>> }).segments ?? [];
+  const spanningBrolls = (props as { spanningBrolls?: Array<Record<string, unknown>> }).spanningBrolls ?? [];
+  if (spanningBrolls.length > 0) {
+    issues.push("Contract-bound compositions cannot contain unassigned cross-line B-roll.");
+  }
+  const segmentsByLine = new Map<number, Record<string, unknown>>();
+  for (const segment of segments) {
+    const lineNumber = Number(segment.lineNumber);
+    if (Number.isInteger(lineNumber) && !segmentsByLine.has(lineNumber)) {
+      segmentsByLine.set(lineNumber, segment);
+    }
+  }
+  const lines = contract.lines.map((line): CompositionContractLineBinding => {
+    const segment = segmentsByLine.get(line.lineNumber);
+    const brolls = segmentBrolls(segment);
+    const actualAssetIds = [...new Set(
+      brolls
+        .map((broll) => typeof broll.libraryClipId === "string" ? broll.libraryClipId.trim() : "")
+        .filter(Boolean),
+    )].sort();
+    const generatedVisualCount = brolls.filter((broll) => broll.source === "generated").length;
+    const unboundVisualCount = brolls.filter((broll) =>
+      broll.source !== "generated" &&
+      !(typeof broll.libraryClipId === "string" && broll.libraryClipId.trim()),
+    ).length;
+    const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
+    const expectedTextHash = sha256(line.spokenText.replace(/\s+/g, " ").trim());
+    const actualText = typeof segment?.text === "string"
+      ? segment.text.replace(/\s+/g, " ").trim()
+      : null;
+    const actualTextHash = actualText === null ? null : sha256(actualText);
+    const continuation = line.continuePreviousVisual === true;
+    const authorizedAssetsUsed = actualAssetIds.length > 0 &&
+      actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId));
+    const visualBindingValid = continuation
+      ? brolls.length === 0
+      : authorizedAssetIds.length > 0
+        ? authorizedAssetsUsed && generatedVisualCount === 0 && unboundVisualCount === 0
+        : line.allowAiConcept === true && generatedVisualCount >= 1 &&
+          actualAssetIds.length === 0 && unboundVisualCount === 0;
+    const valid = actualTextHash === expectedTextHash && visualBindingValid;
+    if (!valid) {
+      issues.push(`Rendered line ${line.lineNumber} does not match its reserved visual contract.`);
+    }
+    return {
+      lineNumber: line.lineNumber,
+      spokenTextSha256: expectedTextHash,
+      actualSpokenTextSha256: actualTextHash,
+      expectation: line.expectation,
+      slot: line.slot,
+      authorizedAssetIds,
+      actualAssetIds,
+      generatedVisualCount,
+      unboundVisualCount,
+      allowAiConcept: line.allowAiConcept,
+      continuePreviousVisual: continuation,
+      valid,
+    };
+  });
+  if (segmentsByLine.size !== contract.lines.length) {
+    issues.push("Rendered segment count does not match the reserved visual contract.");
+  }
+  return {
+    version: contract.version,
+    companyId: selection.companyId,
+    scriptSha256: contract.scriptSha256,
+    contractDigest: exclusiveContractDigest(contract),
+    bindingValid: issues.length === 0 && lines.every((line) => line.valid),
+    issues: [...new Set(issues)],
+    lines,
+  };
+}
+
 /** Writes <final>.composition.json — the per-video composition audit that the
  * performance data loop joins against (videoId <-> what the video was made
  * of: broll kinds/timing, first brand appearance, AI/official/meme counts). */
@@ -579,7 +879,8 @@ export async function writeCompositionAudit(
   props: CliRenderProps,
   companyId: string,
   variantId: string,
-): Promise<void> {
+  selection?: CompositionSelection,
+): Promise<CachedCompositionAudit & Record<string, unknown>> {
   const fps = (props as { fps?: number }).fps ?? 30;
   const segments = (props as { segments?: Array<Record<string, unknown>> }).segments ?? [];
   const rows: CompositionBrollRow[] = [];
@@ -671,10 +972,14 @@ export async function writeCompositionAudit(
     firstBrandSec,
     brollCounts: counts,
     mixDecision: validateExclusiveBrollMix(props),
+    ...(selection
+      ? { contractBinding: buildCompositionContractBindingAudit(props, selection) }
+      : {}),
     density,
     brolls: rows,
   };
   await writeFile(`${finalPath}.composition.json`, JSON.stringify(audit, null, 2), "utf8");
+  return audit;
 }
 
 async function deliverOutputs(
@@ -772,10 +1077,20 @@ function usage(): string {
     "  node --conditions=react-server --import tsx scripts/cli-render-batch.ts \\",
     "  --xlsx=/path/to/scripts.xlsx [--company=dapital] [--start=1] [--limit=10] \\",
     `  [--base-url=${DEFAULT_BASE_URL}] [--script-mode=soft_ad_short] \\`,
-    "  [--cover=/path/to/cover.png] [--concurrency=3] [--auto-repair-gate --repair-rounds=2] [--execute]",
+    "  [--cover=/path/to/cover.png] [--concurrency=1] [--auto-repair-gate --repair-rounds=1] [--execute]",
     "",
     "Dry-run by default; pass --execute to generate, render, and mux.",
   ].join("\n");
+}
+
+export function parseExclusiveRenderConcurrency(value: string | undefined): 1 {
+  const raw = value ?? "1";
+  if (!/^\d+$/.test(raw) || Number(raw) !== 1) {
+    throw new Error(
+      "--concurrency must be exactly 1 for Exclusive production on the current single 30 GiB VPS.",
+    );
+  }
+  return 1;
 }
 
 type CliArgs = {
@@ -807,15 +1122,12 @@ function parseArgs(): CliArgs {
   }
   const start = Number.parseInt(argValue("start") ?? "1", 10);
   const limit = Number.parseInt(argValue("limit") ?? "10", 10);
-  const concurrency = Number.parseInt(argValue("concurrency") ?? "3", 10);
+  const concurrency = parseExclusiveRenderConcurrency(argValue("concurrency"));
   if (!Number.isFinite(start) || start < 1) {
     throw new Error("--start must be a positive integer.");
   }
   if (!Number.isFinite(limit) || limit < 1) {
     throw new Error("--limit must be a positive integer.");
-  }
-  if (!Number.isFinite(concurrency) || concurrency < 1) {
-    throw new Error("--concurrency must be a positive integer.");
   }
   return {
     company,
@@ -827,11 +1139,14 @@ function parseArgs(): CliArgs {
     cover: argValue("cover"),
     concurrency,
     execute: hasFlag("execute"),
-    // Post-render Twelve Labs gate (enforce vetoes retry the item once via
-    // the normal failure path); disable with --no-gate for smoke runs.
+    // Post-render Twelve Labs is a delivery requirement. --no-gate may still
+    // render a diagnostic file, but that file is quarantined and the item
+    // returns failed instead of being counted as production output.
     gate: !hasFlag("no-gate"),
     autoRepairGate: hasFlag("auto-repair-gate"),
-    repairRounds: Math.max(1, Math.min(2, Number.parseInt(argValue("repair-rounds") ?? "2", 10) || 2)),
+    // First-pass publish-ready rate is the production KPI. Allow one bounded
+    // repair attempt, but never enter repeated paid QA/render loops.
+    repairRounds: 1,
     deliverDir: argValue("deliver-dir") ? path.resolve(argValue("deliver-dir")!) : undefined,
     resultManifest: argValue("result-manifest") ? path.resolve(argValue("result-manifest")!) : undefined,
     // Master x variant fan-out: each extra copy renders under variantId-fN.
@@ -846,18 +1161,53 @@ function isCachedRender(finalPath: string): boolean {
   return existsSync(finalPath) && statSync(finalPath).size > MIN_FINAL_RENDER_BYTES;
 }
 
-type CachedCompositionAudit = {
-  mixDecision?: {
-    ok?: boolean;
-    generatedConceptCount?: number;
-    galleryCount?: number;
-  };
-};
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
 
-export function isTrustedCachedCompositionAudit(audit: CachedCompositionAudit | null): boolean {
-  return audit?.mixDecision?.ok === true &&
-    Number(audit.mixDecision.generatedConceptCount ?? 0) >= 1 &&
-    Number(audit.mixDecision.galleryCount ?? 0) >= 1;
+export function isTrustedCachedCompositionAudit(
+  audit: CachedCompositionAudit | null,
+  selection: CompositionSelection,
+  readyToPost: boolean,
+): boolean {
+  const contract = selection.qualityContract;
+  const binding = audit?.contractBinding;
+  if (
+    !readyToPost ||
+    !contract ||
+    !binding?.bindingValid ||
+    audit?.mixDecision?.ok !== true ||
+    Number(audit.mixDecision.generatedConceptCount ?? 0) < 1 ||
+    Number(audit.mixDecision.galleryCount ?? 0) < 1 ||
+    validateExclusiveVisualContractBinding(contract, selection.companyId, selection.script).length > 0 ||
+    binding.version !== contract.version ||
+    binding.companyId !== selection.companyId ||
+    binding.scriptSha256 !== contract.scriptSha256 ||
+    binding.contractDigest !== exclusiveContractDigest(contract) ||
+    binding.lines.length !== contract.lines.length
+  ) {
+    return false;
+  }
+  return contract.lines.every((line, index) => {
+    const stored = binding.lines[index];
+    const spokenTextSha256 = sha256(line.spokenText.replace(/\s+/g, " ").trim());
+    const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
+    return !!stored && stored.valid && stored.lineNumber === line.lineNumber &&
+      stored.spokenTextSha256 === spokenTextSha256 &&
+      stored.actualSpokenTextSha256 === spokenTextSha256 &&
+      stored.expectation === line.expectation && stored.slot === line.slot &&
+      stored.allowAiConcept === line.allowAiConcept &&
+      stored.continuePreviousVisual === (line.continuePreviousVisual === true) &&
+      sameStrings(stored.authorizedAssetIds, authorizedAssetIds) &&
+      (line.continuePreviousVisual === true
+        ? stored.actualAssetIds.length === 0 && stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
+        : authorizedAssetIds.length > 0
+          ? stored.actualAssetIds.length > 0 &&
+            stored.actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId)) &&
+            stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
+          : line.allowAiConcept === true && stored.actualAssetIds.length === 0 &&
+            stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0);
+  });
 }
 
 async function readCompositionAudit(finalPath: string): Promise<CachedCompositionAudit | null> {
@@ -874,6 +1224,31 @@ async function readGateSidecar(finalPath: string): Promise<TwelveLabsGateReport 
   } catch {
     return null;
   }
+}
+
+/** Move a non-publishable MP4 and its sidecars to names which neither the
+ * inventory scanner nor the recursive artifact reconciler recognizes as a
+ * final video. Keeping the bytes is useful for diagnosis, but they must never
+ * look deliverable merely because a mux completed. */
+export async function quarantineUnreadyRender(
+  finalPath: string,
+  reason: string,
+  now = Date.now(),
+): Promise<string | null> {
+  const safeReason = reason.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "unready";
+  const quarantinePath = `${finalPath}.quarantined-${safeReason}-${now}`;
+  const moves: Array<[string, string]> = [
+    [finalPath, quarantinePath],
+    [`${finalPath}.composition.json`, `${quarantinePath}.composition.json`],
+    [finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json"), `${quarantinePath}.twelvelabs-qa.json`],
+  ];
+  let moved = false;
+  for (const [source, target] of moves) {
+    if (!existsSync(source)) continue;
+    await rename(source, target);
+    moved = true;
+  }
+  return moved ? quarantinePath : null;
 }
 
 type RepairChainSummary = {
@@ -990,7 +1365,7 @@ async function main(): Promise<number> {
   const results: BatchResult[] = [];
   const workItems = scripts.flatMap((item) =>
     fanoutIds(item.variantId ?? buildVariantId(item.number, item.angle))
-      .map((variantId) => ({ ...item, variantId, vetoRetried: false, qualityRetried: false })),
+      .map((variantId) => ({ ...item, variantId })),
   );
   const persistResults = async (): Promise<void> => {
     if (!args.resultManifest) return;
@@ -1017,11 +1392,93 @@ async function main(): Promise<number> {
     let repairCandidate: string | undefined;
     let repairScore: number | undefined;
     let repairChain: string | undefined;
+    const selection: CompositionSelection = {
+      companyId: args.company,
+      script: item.script,
+      qualityContract: item.qualityContract,
+    };
+    let contractAuthority: ExclusiveVisualContractAuthority | undefined;
+    try {
+      if (args.company === "dapital" || args.company === "cluely") {
+        if (!item.qualityContract) {
+          throw new Error("production workbook row has no valid visual quality contract");
+        }
+        const workbookIssues = validateExclusiveVisualContractBinding(
+          item.qualityContract,
+          args.company,
+          item.script,
+        );
+        if (workbookIssues.length > 0) {
+          throw new Error(`production workbook contract is invalid: ${workbookIssues.join(" ")}`);
+        }
+        // This request performs only deterministic script/inventory checks.
+        // It cannot call TTS or AI media. The returned server contract, not
+        // the workbook copy, becomes the sole render/cache/audit authority.
+        contractAuthority = await requestExclusiveContractPreflight({
+          url: `${args.baseUrl}/api/generate`,
+          request: buildExclusiveGenerateRequest({
+            companyId: args.company,
+            variantId,
+            item,
+            scriptMode: args.scriptMode,
+            preflightOnly: true,
+          }),
+          companyId: args.company,
+          script: item.script,
+        });
+        selection.qualityContract = contractAuthority.contract;
+      } else if (item.qualityContract) {
+        const selectionIssues = validateExclusiveVisualContractBinding(
+          item.qualityContract,
+          args.company,
+          item.script,
+        );
+        if (selectionIssues.length > 0) {
+          throw new Error(`current selection contract is invalid: ${selectionIssues.join(" ")}`);
+        }
+      }
+    } catch (error) {
+      const message = `no-spend visual contract preflight failed: ${error instanceof Error ? error.message : error}`;
+      console.error(`[${item.number}] failed ${variantId}: ${message}`);
+      results.push({
+        number: item.number,
+        variantId,
+        status: "failed",
+        error: message.slice(0, 400),
+      });
+      await persistResults();
+      continue;
+    }
+    const currentContractDigest = contractAuthority?.digest ??
+      (selection.qualityContract ? exclusiveContractDigest(selection.qualityContract) : undefined);
     const cachedRenderExists = isCachedRender(finalPath);
     const cachedComposition = cachedRenderExists ? await readCompositionAudit(finalPath) : null;
-    if (cachedRenderExists && isTrustedCachedCompositionAudit(cachedComposition)) {
-      const cachedReport = await readGateSidecar(finalPath);
-      const cachedGate = artifactStore.evaluatePublishGate(cachedReport);
+    const cachedReport = cachedRenderExists ? await readGateSidecar(finalPath) : null;
+    const cachedGate = artifactStore.evaluatePublishGate(cachedReport);
+    let cachedAuthorityTrusted = true;
+    if (cachedRenderExists && contractAuthority) {
+      try {
+        await requireExclusiveCachedAuthorityArtifacts({
+          sidecarPath: generatedPaths.getGeneratedQualityContractPath(args.company, variantId),
+          propsPath: generatedPaths.getGeneratedPropsPath(args.company, variantId),
+          companyId: args.company,
+          script: item.script,
+          expectedDigest: contractAuthority.digest,
+        });
+      } catch (error) {
+        cachedAuthorityTrusted = false;
+        console.warn(
+          `[${item.number}] ${variantId}: cached authority artifacts are untrusted: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+    if (
+      cachedRenderExists &&
+      cachedAuthorityTrusted &&
+      isTrustedCachedCompositionAudit(cachedComposition, selection, cachedGate.readyToPost)
+    ) {
       artifactStore.upsertRenderArtifact({
         id: `exclusive:${args.company}:${variantId}`,
         variantId,
@@ -1039,7 +1496,12 @@ async function main(): Promise<number> {
         gateReportPath: cachedReport ? finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
         readyToPost: cachedGate.readyToPost,
         repairRound: Number(/-repair(\d+)/.exec(variantId)?.[1] ?? 0),
-        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+        metadata: {
+          workbook: args.xlsxPath,
+          scriptNumber: item.number,
+          angle: item.angle,
+          contractDigest: currentContractDigest,
+        },
       });
       console.log(`[${item.number}] ${variantId}: already rendered, qa=${cachedGate.status}, skip`);
       await deliverOutputs(args.deliverDir, finalPath, scopedId);
@@ -1051,15 +1513,35 @@ async function main(): Promise<number> {
         qaStatus: cachedGate.status,
         gateScore: cachedGate.score ?? undefined,
         publishReady: cachedGate.readyToPost,
+        contractDigest: currentContractDigest,
         outputPath: finalPath,
       });
       await persistResults();
       continue;
     }
+    // The final filename is stable across rerenders. Revoke any prior DB
+    // authority before quarantining the old bytes or writing a replacement;
+    // otherwise a new, still-unscored MP4 could temporarily inherit the old
+    // row's ready status merely by appearing at the same path.
+    artifactStore.invalidateRenderArtifactAuthorityByFilePath(finalPath);
     if (cachedRenderExists) {
       console.warn(
-        `[${item.number}] ${variantId}: cached render has no trustworthy AI concept + approved gallery audit; regenerating`,
+        `[${item.number}] ${variantId}: cached render is not publish-ready for the current selection contract; quarantining and regenerating`,
       );
+      try {
+        await quarantineUnreadyRender(finalPath, "stale-or-unready-cache");
+      } catch (error) {
+        const message = `failed to quarantine an untrusted cached render: ${error instanceof Error ? error.message : error}`;
+        console.error(`[${item.number}] failed ${variantId}: ${message}`);
+        results.push({
+          number: item.number,
+          variantId,
+          status: "failed",
+          error: message.slice(0, 400),
+        });
+        await persistResults();
+        continue;
+      }
     }
     const mutedPropsPath = path.join(workDir, `${scopedId}-muted.json`);
     const mutedVideoPath = path.join(workDir, `${scopedId}-muted.mp4`);
@@ -1067,18 +1549,18 @@ async function main(): Promise<number> {
     try {
       console.log(`[${item.number}] generate ${variantId}: ${item.angle}`);
       let lastStage = "";
-      await readSseUntilDoneResilient(
+      // POST exactly once. Once the server accepts this request it may already
+      // be spending on TTS/AI media; reconnecting with another POST after an
+      // ambiguous socket failure can double-bill the same variant.
+      const generateResponse = await readSseUntilDone<GenerateResponse>(
         `${args.baseUrl}/api/generate`,
-        {
+        buildExclusiveGenerateRequest({
           companyId: args.company,
           variantId,
-          script: item.script,
-          enableBroll: true,
-          creativeMode: "diverse",
-          enableCreativeDiversity: true,
-          recordCreativeUsage: true,
+          item,
           scriptMode: args.scriptMode,
-        },
+          authoritativeContractDigest: contractAuthority?.digest,
+        }),
         (stage) => {
           if (stage !== lastStage) {
             console.log(`    ${stage}`);
@@ -1087,8 +1569,40 @@ async function main(): Promise<number> {
         },
       );
 
+      if (contractAuthority) {
+        const returnedAuthority = requireExclusiveContractAuthority(
+          generateResponse.authoritativeQualityContract,
+          args.company,
+          item.script,
+        );
+        if (returnedAuthority.digest !== contractAuthority.digest) {
+          throw new Error(
+            `generation authority changed after preflight (${contractAuthority.digest} -> ${returnedAuthority.digest})`,
+          );
+        }
+        await readExclusiveContractAuthoritySidecar({
+          filePath: generatedPaths.getGeneratedQualityContractPath(args.company, variantId),
+          companyId: args.company,
+          script: item.script,
+          expectedDigest: contractAuthority.digest,
+        });
+      }
+
       const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
       const props = JSON.parse(await readFile(propsPath, "utf8")) as CliRenderProps;
+      if (contractAuthority) {
+        const propsAuthority = requireExclusiveContractAuthority(
+          props.authoritativeQualityContract,
+          args.company,
+          item.script,
+        );
+        if (propsAuthority.digest !== contractAuthority.digest) {
+          throw new Error(
+            `persisted props authority does not match preflight (${contractAuthority.digest} -> ${propsAuthority.digest})`,
+          );
+        }
+        selection.qualityContract = propsAuthority.contract;
+      }
       const brollMix = validateExclusiveBrollMix(props);
       if (!brollMix.ok) {
         throw new Error(
@@ -1130,7 +1644,20 @@ async function main(): Promise<number> {
       for (const tempPath of [mutedPropsPath, mutedVideoPath]) {
         await unlink(tempPath).catch(() => {});
       }
-      await writeCompositionAudit(finalPath, props, args.company, variantId);
+      const compositionAudit = await writeCompositionAudit(
+        finalPath,
+        props,
+        args.company,
+        variantId,
+        selection,
+      );
+      if (!compositionAudit.contractBinding?.bindingValid) {
+        throw new Error(
+          `rendered composition is not bound to the current selection contract: ${
+            compositionAudit.contractBinding?.issues.join(" ") || "contract audit missing"
+          }`,
+        );
+      }
       let gateDecision: string | undefined;
       let gateReport: TwelveLabsGateReport | undefined;
       if (args.gate) {
@@ -1159,24 +1686,13 @@ async function main(): Promise<number> {
         }
         try {
           const { runTwelveLabsFinalGate, evaluateTwelveLabsGate } = await import("@/lib/twelveLabsFinalGate");
-          let report = await runTwelveLabsFinalGate({
+          const report = await runTwelveLabsFinalGate({
             companyId: args.company as never,
             variantId,
             scope: "production",
             videoPath: gateVideoPath,
             inputProps: props as never,
           });
-          if (report.status === "error") {
-            console.warn(`[${item.number}] Twelve Labs QA error — retrying once`);
-            report = await runTwelveLabsFinalGate({
-              companyId: args.company as never,
-              variantId,
-              scope: "production",
-              videoPath: gateVideoPath,
-              inputProps: props as never,
-              force: true,
-            });
-          }
           gateReport = report as TwelveLabsGateReport;
           if (gateVideoPath !== finalPath) {
             // The gate names its sidecar by replacing `.mp4` with
@@ -1184,14 +1700,9 @@ async function main(): Promise<number> {
             // deleted below, so re-home the report beside the delivered file.
             const qaReport = gateVideoPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
             const finalReport = finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
-            await copyFile(qaReport, finalReport).catch(() => {});
+            await copyFile(qaReport, finalReport);
           }
           if (gateReport.status !== "completed") {
-            await rename(finalPath, `${finalPath}.gate-pending`).catch(() => {});
-            await rename(
-              `${finalPath}.composition.json`,
-              `${finalPath}.gate-pending.composition.json`,
-            ).catch(() => {});
             throw new Error(
               `Twelve Labs final QA did not complete (${gateReport.reason ?? gateReport.status}).`,
             );
@@ -1202,17 +1713,16 @@ async function main(): Promise<number> {
             console.log(`[${item.number}] ${note}`);
           }
           if (verdict.veto) {
-            // Quarantine so re-runs re-render instead of treating the
-            // QA-failed file as a cached success.
-            await rename(finalPath, `${finalPath}.vetoed.mp4`).catch(() => {});
-            await rename(`${finalPath}.composition.json`, `${finalPath}.vetoed.composition.json`).catch(() => {});
             throw new Error(`Twelve Labs gate vetoed (confirmed fail): ${verdict.notes[0] ?? ""}`);
           }
         } catch (error) {
-          if (error instanceof Error && /vetoed|final QA did not complete/.test(error.message)) {
-            throw error;
-          }
-          console.warn(`[${item.number}] gate skipped: ${error instanceof Error ? error.message.slice(0, 160) : error}`);
+          // A completed mux is not a product. Any QA exception, outage,
+          // malformed response or not_run state is a failed item; continuing
+          // here used to publish unscored files and turn a red gate into a
+          // green batch card.
+          throw new Error(
+            `Twelve Labs final QA failed closed: ${error instanceof Error ? error.message : error}`,
+          );
         } finally {
           for (const tempPath of [
             qaPropsPath,
@@ -1223,6 +1733,13 @@ async function main(): Promise<number> {
             await unlink(tempPath).catch(() => {});
           }
         }
+      }
+      if (args.gate) {
+        const persistedGateReport = await readGateSidecar(finalPath);
+        if (!persistedGateReport || persistedGateReport.status !== "completed") {
+          throw new Error("Twelve Labs final QA report was not persisted beside the render.");
+        }
+        gateReport = persistedGateReport;
       }
       const sourceGate = artifactStore.evaluatePublishGate(gateReport);
       artifactStore.upsertRenderArtifact({
@@ -1242,15 +1759,20 @@ async function main(): Promise<number> {
         gateReportPath: gateReport ? finalPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
         readyToPost: sourceGate.readyToPost,
         repairRound: 0,
-        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+        metadata: {
+          workbook: args.xlsxPath,
+          scriptNumber: item.number,
+          angle: item.angle,
+          contractDigest: currentContractDigest,
+        },
       });
       if (
         args.autoRepairGate &&
         args.company === "dapital" &&
         args.gate &&
-        (gateReport?.decision === "repair" || gateReport?.decision === "fail")
+        !sourceGate.readyToPost
       ) {
-        console.log(`[${item.number}] auto repair gate ${variantId}: decision=${gateReport.decision} score=${gateReport.publishScore ?? "n/a"}`);
+        console.log(`[${item.number}] auto repair gate ${variantId}: decision=${gateReport?.decision ?? "missing"} score=${gateReport?.publishScore ?? "n/a"}`);
         const repair = await runDapitalAutoRepair({
           variantId,
           baseUrl: args.baseUrl,
@@ -1265,6 +1787,41 @@ async function main(): Promise<number> {
           publishScopedId = getCompanyScopedVariantId(args.company, publishVariantId);
           publishPath = generatedPaths.getGeneratedRenderPath(args.company, publishVariantId);
           gateDecision = repair.decision ?? gateDecision;
+          const repairedPropsPath = generatedPaths.getGeneratedPropsPath(args.company, publishVariantId);
+          const repairedProps = JSON.parse(await readFile(repairedPropsPath, "utf8")) as CliRenderProps;
+          if (contractAuthority) {
+            await requireExclusiveCachedAuthorityArtifacts({
+              sidecarPath: generatedPaths.getGeneratedQualityContractPath(args.company, publishVariantId),
+              propsPath: repairedPropsPath,
+              companyId: args.company,
+              script: item.script,
+              expectedDigest: contractAuthority.digest,
+            });
+            const repairAuthority = requireExclusiveContractAuthority(
+              repairedProps.authoritativeQualityContract,
+              args.company,
+              item.script,
+            );
+            if (repairAuthority.digest !== contractAuthority.digest) {
+              throw new Error(
+                `repair authority does not match the source render (${contractAuthority.digest} -> ${repairAuthority.digest})`,
+              );
+            }
+          }
+          const repairCompositionAudit = await writeCompositionAudit(
+            publishPath,
+            repairedProps,
+            args.company,
+            publishVariantId,
+            selection,
+          );
+          if (!repairCompositionAudit.contractBinding?.bindingValid) {
+            throw new Error(
+              `repair composition is not bound to the current selection contract: ${
+                repairCompositionAudit.contractBinding?.issues.join(" ") || "contract audit missing"
+              }`,
+            );
+          }
           console.log(
             `[${item.number}] auto repair accepted ${publishVariantId}: decision=${repair.decision ?? "n/a"} score=${repair.score ?? "n/a"}`,
           );
@@ -1292,8 +1849,44 @@ async function main(): Promise<number> {
         gateReportPath: publishReport ? publishPath.replace(/\.mp4$/i, ".twelvelabs-qa.json") : undefined,
         readyToPost: publishGate.readyToPost,
         repairRound: Number(/-repair(\d+)/.exec(publishVariantId)?.[1] ?? 0),
-        metadata: { workbook: args.xlsxPath, scriptNumber: item.number, angle: item.angle },
+        metadata: {
+          workbook: args.xlsxPath,
+          scriptNumber: item.number,
+          angle: item.angle,
+          contractDigest: currentContractDigest,
+        },
       });
+      if (publishGate.status !== "pass" || !publishGate.readyToPost) {
+        await quarantineUnreadyRender(
+          publishPath,
+          `gate-${publishGate.status}-${publishReport?.decision ?? publishReport?.status ?? "missing"}`,
+        );
+        if (publishPath !== finalPath) {
+          await quarantineUnreadyRender(
+            finalPath,
+            `source-gate-${sourceGate.status}-${gateReport?.decision ?? gateReport?.status ?? "missing"}`,
+          );
+        }
+        throw new Error(
+          `publish gate rejected ${publishVariantId}: ${publishGate.status}; ${publishGate.reasons.join(" ")}`,
+        );
+      }
+      const publishComposition = await readCompositionAudit(publishPath);
+      if (!isTrustedCachedCompositionAudit(publishComposition, selection, true)) {
+        await quarantineUnreadyRender(publishPath, "composition-contract-mismatch");
+        if (publishPath !== finalPath) {
+          await quarantineUnreadyRender(finalPath, "source-not-publishable");
+        }
+        throw new Error(
+          `publish candidate ${publishVariantId} does not match the current selection contract and cannot be delivered`,
+        );
+      }
+      if (publishPath !== finalPath && !sourceGate.readyToPost) {
+        await quarantineUnreadyRender(
+          finalPath,
+          `superseded-${sourceGate.status}-${gateReport?.decision ?? gateReport?.status ?? "missing"}`,
+        );
+      }
       if (publishVariantId !== variantId) {
         artifactStore.markArtifactSuperseded(`exclusive:${args.company}:${variantId}`, `exclusive:${args.company}:${publishVariantId}`);
       }
@@ -1311,35 +1904,30 @@ async function main(): Promise<number> {
         qaStatus: publishGate.status,
         gateScore: publishGate.score ?? undefined,
         publishReady: publishGate.readyToPost,
+        contractDigest: currentContractDigest,
         outputPath: publishPath,
       });
       await persistResults();
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/vetoed/.test(message) && !item.vetoRetried) {
-        // One in-run retry with a fresh GENERATION (not just re-render): a
-        // deterministic re-render of the same props would fail the gate the
-        // same way; deleting the props forces new TTS/broll/背景 choices.
-        console.warn(`[${item.number}] gate vetoed ${variantId} — regenerating once with fresh seeds`);
-        const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
-        await unlink(propsPath).catch(() => {});
-        item.vetoRetried = true;
-        itemIndex -= 1;
-        continue;
-      }
-      if (/exclusive quality preflight failed/.test(message) && !item.qualityRetried) {
-        console.warn(`[${item.number}] ${message} — regenerating once with fresh B-roll`);
-        const propsPath = generatedPaths.getGeneratedPropsPath(args.company, variantId);
-        await unlink(propsPath).catch(() => {});
-        item.qualityRetried = true;
-        itemIndex -= 1;
-        continue;
+      let message = error instanceof Error ? error.message : String(error);
+      // There is no automatic second POST. Preserve the failed render for
+      // diagnosis under a non-inventory filename, then let a deliberate new
+      // run decide whether another paid generation is warranted.
+      for (const candidate of new Set([publishPath, finalPath])) {
+        try {
+          await quarantineUnreadyRender(candidate, "pipeline-failed");
+        } catch (quarantineError) {
+          message += ` Quarantine failed for ${candidate}: ${
+            quarantineError instanceof Error ? quarantineError.message : quarantineError
+          }`;
+        }
       }
       console.error(`[${item.number}] failed ${variantId}: ${message.slice(0, 400)}`);
       results.push({
         number: item.number,
         variantId,
         status: "failed",
+        contractDigest: currentContractDigest,
         error: message.slice(0, 400),
       });
       await persistResults();
@@ -1358,9 +1946,10 @@ async function main(): Promise<number> {
   const repair = results.filter((result) => result.qaStatus === "repair").length;
   const unscored = results.filter((result) => result.qaStatus === "unscored").length;
   console.log(`SUMMARY: ${succeeded} rendered, ${publishReady} publish-ready, ${repair} repair, ${unscored} unscored, ${results.length - succeeded} failed out of ${results.length}`);
-  // A batch is complete only when every reserved item has a concrete result;
-  // any partial failure stays visible as a failed run instead of a green card.
-  return succeeded === results.length && results.length === workItems.length ? 0 : 1;
+  // A completed mux, cached file, or scored repair is not success. The caller
+  // gets exit 0 only when every reserved item has a current, contract-bound,
+  // publish-ready pass which was eligible for delivery.
+  return publishReadyBatchExitCode(results, workItems.length);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

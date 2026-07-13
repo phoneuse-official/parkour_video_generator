@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 usage() {
   cat >&2 <<'EOF'
@@ -10,7 +11,8 @@ Usage: scripts/run-script-generation-transaction.sh \
 
 Runs the exclusive script generator while holding the shared generation lock.
 The workbook and cross-company ledger are restored on command failure, TERM,
-INT, or HUP. A successful run is left in PENDING_MANUAL_REVIEW state.
+INT, or HUP. A successful standalone run is left in PENDING_MANUAL_REVIEW;
+the automatic supply caller may commit that status only after its own gate.
 EOF
   exit 2
 }
@@ -65,6 +67,7 @@ FLOCK="${PARKOURFORGE_FLOCK_COMMAND:-flock}"
 [ -f "$LEDGER" ] && [ ! -L "$LEDGER" ] || { echo "Ledger must be a regular, non-symlink file: $LEDGER" >&2; exit 2; }
 command -v "$FLOCK" >/dev/null 2>&1 || { echo "flock command not found: $FLOCK" >&2; exit 2; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required for durable transaction writes." >&2; exit 2; }
 
 mkdir -p "$(dirname "$STAGE")" "$(dirname "$LOCK")" "$TXN"
 canonical_file_path() {
@@ -83,16 +86,92 @@ TXN="$(cd "$TXN" && pwd -P)"
   echo "Stage path must differ from workbook and ledger." >&2
   exit 2
 }
-[ ! -e "$STAGE" ] || { echo "Refusing to overwrite existing stage: $STAGE" >&2; exit 2; }
-for state_file in workbook.before.json ledger.before.json pre.sha256 post.sha256 status rejected-stage.json; do
-  [ ! -e "$TXN/$state_file" ] || {
+[ "$WORKBOOK" != "$LEDGER" ] || {
+  echo "Workbook and ledger paths must differ." >&2
+  exit 2
+}
+[ ! -e "$STAGE" ] && [ ! -L "$STAGE" ] \
+  || { echo "Refusing to overwrite existing stage: $STAGE" >&2; exit 2; }
+for state_file in workbook.before.json ledger.before.json pre.sha256 post.sha256 status rejected-stage.json supply-receipt.json; do
+  { [ ! -e "$TXN/$state_file" ] && [ ! -L "$TXN/$state_file" ]; } || {
     echo "Transaction directory already contains $state_file: $TXN" >&2
     exit 2
   }
 done
 
+# Publish transaction evidence/authority durably. The source bytes are fsynced
+# before atomic replace and both affected parent directories are fsynced after.
+# Symlink/non-regular sources and targets fail closed. This function is only
+# reached while this wrapper still owns FD 9's shared generation flock.
+durable_publish() {
+  local source=$1
+  local target=$2
+  local policy=$3
+  python3 - "$source" "$target" "$policy" <<'PY'
+import os
+import stat
+import sys
+
+source, target, policy = sys.argv[1:]
+if policy not in {"absent", "replace", "regular-or-absent"}:
+    raise SystemExit(f"invalid durable publish policy: {policy}")
+
+nofollow = getattr(os, "O_NOFOLLOW", 0)
+source_fd = os.open(source, os.O_RDONLY | nofollow)
+try:
+    source_info = os.fstat(source_fd)
+    if not stat.S_ISREG(source_info.st_mode):
+        raise RuntimeError(f"durable publish source is not a regular file: {source}")
+    os.fchmod(source_fd, 0o600)
+    os.fsync(source_fd)
+finally:
+    os.close(source_fd)
+
+target_exists = os.path.lexists(target)
+if target_exists:
+    target_info = os.lstat(target)
+    if not stat.S_ISREG(target_info.st_mode) or stat.S_ISLNK(target_info.st_mode):
+        raise RuntimeError(f"durable publish target is not a regular file: {target}")
+if policy == "absent" and target_exists:
+    raise RuntimeError(f"durable publish target already exists: {target}")
+if policy == "replace" and not target_exists:
+    raise RuntimeError(f"durable publish target does not exist: {target}")
+
+os.replace(source, target)
+published_info = os.lstat(target)
+if not stat.S_ISREG(published_info.st_mode) or stat.S_ISLNK(published_info.st_mode):
+    raise RuntimeError(f"durable publish result is not a regular file: {target}")
+
+directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow
+for directory in dict.fromkeys((os.path.dirname(source) or ".", os.path.dirname(target) or ".")):
+    directory_fd = os.open(directory, directory_flags)
+    try:
+        if not stat.S_ISDIR(os.fstat(directory_fd).st_mode):
+            raise RuntimeError(f"durable publish parent is not a directory: {directory}")
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+PY
+}
+
+assert_regular_file() {
+  local file=$1
+  [ -f "$file" ] && [ ! -L "$file" ] || {
+    echo "Transaction evidence must be a regular, non-symlink file: $file" >&2
+    return 1
+  }
+}
+
+if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+  assert_regular_file "$LOCK"
+fi
 exec 9>"$LOCK"
 "$FLOCK" -x 9
+
+# Recheck mutable authorities after acquiring the lock, before snapshots or
+# any provider work is allowed to begin.
+assert_regular_file "$WORKBOOK"
+assert_regular_file "$LEDGER"
 
 SIGNAL_RC=0
 SIGNAL_NAME=""
@@ -103,14 +182,15 @@ write_status() {
   local message=$1
   local partial="$TXN/status.$$.partial"
   printf '%s\n' "$message" > "$partial"
-  mv -f -- "$partial" "$TXN/status"
+  durable_publish "$partial" "$TXN/status" regular-or-absent
 }
 
 restore_snapshot() {
   local backup=$1
   local target=$2
   local partial="$target.restore.$$"
-  cp -p -- "$backup" "$partial" && mv -f -- "$partial" "$target"
+  assert_regular_file "$backup" || return 1
+  cp -p -- "$backup" "$partial" && durable_publish "$partial" "$target" replace
 }
 
 finalize() {
@@ -123,7 +203,7 @@ finalize() {
   if [ "$rc" -ne 0 ]; then
     if [ "$BACKUPS_READY" -eq 1 ]; then
       if [ -e "$STAGE" ]; then
-        mv -f -- "$STAGE" "$TXN/rejected-stage.json" || failed=1
+        durable_publish "$STAGE" "$TXN/rejected-stage.json" absent || failed=1
       fi
       restore_snapshot "$TXN/workbook.before.json" "$WORKBOOK" || failed=1
       restore_snapshot "$TXN/ledger.before.json" "$LEDGER" || failed=1
@@ -174,18 +254,20 @@ trap finalize EXIT
 # Prepare complete snapshots before the generator is allowed to mutate either
 # authority. Signals during this section record a safe pre-generation abort.
 cp -p -- "$WORKBOOK" "$TXN/workbook.before.json.partial"
-mv -f -- "$TXN/workbook.before.json.partial" "$TXN/workbook.before.json"
+durable_publish "$TXN/workbook.before.json.partial" "$TXN/workbook.before.json" absent
 cp -p -- "$LEDGER" "$TXN/ledger.before.json.partial"
-mv -f -- "$TXN/ledger.before.json.partial" "$TXN/ledger.before.json"
+durable_publish "$TXN/ledger.before.json.partial" "$TXN/ledger.before.json" absent
 sha256sum "$WORKBOOK" "$LEDGER" > "$TXN/pre.sha256.partial"
-mv -f -- "$TXN/pre.sha256.partial" "$TXN/pre.sha256"
+durable_publish "$TXN/pre.sha256.partial" "$TXN/pre.sha256" absent
 BACKUPS_READY=1
 
 cd "$WEB_ROOT"
 export SCRIPT_GENERATION_DEBUG_REJECTIONS="${SCRIPT_GENERATION_DEBUG_REJECTIONS:-1}"
+export SCRIPT_GENERATION_LEDGER_PATH="$LEDGER"
 GENERATOR_ARGS=(
   --conditions=react-server --import tsx scripts/generate-scripts.ts
   --company="$COMPANY" --count="$COUNT" --out="$STAGE" --append-to="$WORKBOOK"
+  --supply-receipt="$TXN/supply-receipt.json"
 )
 if [ -n "$MAX_ATTEMPTS" ]; then
   GENERATOR_ARGS+=(--max-attempts="$MAX_ATTEMPTS")
@@ -195,8 +277,11 @@ CHILD_PID=$!
 wait "$CHILD_PID"
 CHILD_PID=""
 
-[ -f "$STAGE" ] || { echo "Generator exited successfully without writing stage: $STAGE" >&2; exit 1; }
+assert_regular_file "$STAGE" \
+  || { echo "Generator exited successfully without a regular stage: $STAGE" >&2; exit 1; }
+assert_regular_file "$TXN/supply-receipt.json" \
+  || { echo "Generator exited successfully without a regular supply receipt." >&2; exit 1; }
 sha256sum "$WORKBOOK" "$LEDGER" > "$TXN/post.sha256.partial"
-mv -f -- "$TXN/post.sha256.partial" "$TXN/post.sha256"
+durable_publish "$TXN/post.sha256.partial" "$TXN/post.sha256" absent
 write_status "PENDING_MANUAL_REVIEW"
 trap - EXIT INT TERM HUP

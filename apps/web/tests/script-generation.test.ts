@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  boundExclusiveScriptLedgerEntries,
+  bindExclusiveGoldenCandidateAssignment,
   companyScriptsSchema,
+  formatInventoryAngleAssignment,
+  generateCompanyScripts,
+  historicalHookExclusionPrompt,
   inventoryDialogueReviewPrompt,
   inventoryDialogueReviewSchema,
   inventoryBrandBridgeTemplates,
@@ -16,7 +24,10 @@ import {
   isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
+  partitionContiguousGeneratedScripts,
+  pendingExclusiveGoldenAssignments,
   recoverableCompanyScriptsOutputReason,
+  reviewSourceFreeInventoryDialogue,
   scriptGenerationAngleRotation,
   scriptGenerationAttemptSize,
   scriptGenerationMaxAttempts,
@@ -25,6 +36,7 @@ import {
   scriptGenerationTemperature,
   scriptSimilarity,
   shouldRetryInventoryDialogueReview,
+  shouldPersistExclusiveScriptLedger,
   sourceFreeInventoryPlacementLineWindow,
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
@@ -45,6 +57,7 @@ import {
   validateProductionInventoryScript,
   validateSourceFreeInventoryClaims,
 } from "../lib/scriptGeneration";
+import { exclusiveGoldenProductionAssignments } from "../lib/exclusiveGoldenCorpus";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
 import { readJsonScripts } from "../scripts/cli-render-batch";
 
@@ -75,32 +88,30 @@ const DAPITAL_CTAS = ["ALPHA", "FEED", "CREATOR", "PRIVATE"];
 const CLUELY_CTAS = ["CALL", "INTERVIEW", "MEETING", "NEGOTIATE", "cluelypeter20"];
 
 const INVENTORY_SHAPE_SCRIPT = [
-  "Peter: Your best answer disappears when a difficult live question creates pressure.",
-  "Stewie: My brain simply leaves before I embarrass it in public.",
-  "Peter: Preparation gives notes, but notes cannot reorganize around the question.",
-  "Stewie: So I have a document and no idea which paragraph helps.",
-  "Peter: The problem begins when everyone waits and your practiced opening fails.",
-  "Stewie: That silence feels like a spotlight controlled by someone cruel.",
-  "Peter: A safer workflow keeps useful context nearby during the actual moment.",
-  "Stewie: I still answer, but I stop searching scattered notes while people stare.",
-  "Peter: Cluely keeps live context visible so each response stays focused.",
-  "Stewie: Good, because improvising from panic creates problems and solves nothing.",
-  "Peter: You remain responsible while the workflow helps you stay composed.",
+  "Stewie: Your best answer disappears when a difficult live question creates pressure.",
+  "Peter: My brain simply leaves before I embarrass it in public.",
+  "Stewie: Preparation gives notes, but notes cannot reorganize around the question.",
+  "Peter: So I have a document and no idea which paragraph helps while the client watches me scroll through six useless pages in silence under the bright office lights.",
+  "Stewie: The problem begins when the room goes quiet and your practiced opening fails.",
+  "Peter: That silence feels like a spotlight controlled by someone cruel while my hand keeps clicking the wrong note beside the camera.",
+  "Stewie: A safer workflow keeps useful context nearby during the actual moment.",
+  "Peter: I still answer, but I stop searching scattered notes while people stare.",
+  "Stewie: Cluely keeps live context visible so each response stays focused.",
+  "Peter: Good, because improvising from panic creates problems and solves nothing.",
   "Stewie: Comment CALL and I'll send you the checklist for difficult calls.",
 ].join("\n");
 
 const NATURAL_DAPITAL_SCRIPT = [
-  "Peter: A saved market claim feels convincing when its original link disappears.",
-  "Stewie: So I highlighted the headline and congratulated myself for doing research.",
-  "Peter: That highlight preserved the wording, but it did not preserve context.",
-  "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
-  "Peter: You rush your conclusion, which makes your notes harder to verify.",
-  "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
-  "Peter: I use Dapital to organize global market conversations before comparing their context.",
-  "Stewie: I check the original post and compare its wording with my notes.",
-  "Peter: You separate the claim from the comments before making your final choice.",
-  "Stewie: I write the link beside my notes and mark what changed.",
-  "Peter: You own the decision after checking what the original post clearly said.",
+  "Stewie: A saved market claim feels convincing when its original link disappears from the phone screen beside my open notebook.",
+  "Peter: So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
+  "Stewie: That highlight preserved the wording, but it did not preserve the context surrounding the cropped sentence on my screen.",
+  "Peter: Yeah, I opened more tabs because panic apparently needed office space beside my coffee and scattered handwritten notes.",
+  "Stewie: You rush your conclusion, which makes your notes harder to verify when the link and comments sit in different windows.",
+  "Peter: Fair, I copied the bold sentence because careful reading felt inconvenient while the original paragraph waited underneath it.",
+  "Stewie: I use Dapital to organize global market conversations before comparing their context on the official product screen.",
+  "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
+  "Stewie: You separate the claim from the comments before making your final choice about what belongs in the notebook.",
+  "Peter: I write the link beside my notes and mark what changed between the headline and the original paragraph.",
   "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
 ].join("\n");
 
@@ -120,16 +131,16 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
     assert.equal(scriptGenerationMaxAttempts(1), 12);
     assert.equal(scriptGenerationMaxAttempts(60), 96);
-    assert.equal(sourceFreeInventoryRequestBatchSize("dapital"), 1);
-    assert.equal(sourceFreeInventoryRequestBatchSize("cluely"), 1);
+    assert.equal(sourceFreeInventoryRequestBatchSize("dapital"), 3);
+    assert.equal(sourceFreeInventoryRequestBatchSize("cluely"), 3);
     assert.equal(sourceFreeInventoryRequestBatchSize("future-brand"), 5);
     assert.equal(
       scriptGenerationAttemptSize(4, 0, sourceFreeInventoryRequestBatchSize("dapital")),
-      1,
+      3,
     );
-    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 1), 12);
-    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 16);
-    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 240);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 1), 2);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 4);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 40);
     assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
     assert.equal(scriptGenerationTemperature(1, 1), 0.65);
     assert.equal(scriptGenerationTemperature(2, 1), 0.65);
@@ -197,7 +208,7 @@ describe("script generation screening", () => {
     });
     assert.deepEqual(sourceFreeInventoryPlacementLineWindow("dapital", 12, { min: 45, max: 80 }), {
       minLine: 7,
-      maxLine: 7,
+      maxLine: 10,
     });
     assert.deepEqual(sourceFreeInventoryPlacementLineWindow("cluely", 12, { min: 65, max: 80 }), {
       minLine: 9,
@@ -251,16 +262,26 @@ describe("script generation screening", () => {
       "real-time overlay support",
       "keeping next answer visible",
     ]);
-    assert.equal(safeCluelyAngles.length, 8);
-    assert.ok(safeCluelyAngles.every((angle) =>
-      !/prompts?|overlay|answer\s+(?:visible|support)|next answer|screen|listen|record|invisible|bypass/i.test(angle)
-    ));
+    assert.equal(safeCluelyAngles.length, 60);
+    assert.equal(new Set(safeCluelyAngles.map((angle) => angle.split(":")[0])).size, 60);
+    assert.ok(safeCluelyAngles.every((angle) => /^G\d{2}:/.test(angle)));
     const safeDapitalAngles = sourceFreeInventoryAngles("dapital", ["legacy unsafe angle"]);
-    assert.equal(safeDapitalAngles.length, 12);
-    assert.equal(new Set(safeDapitalAngles.map((angle) => angle.split(":")[0])).size, 12);
-    assert.ok(safeDapitalAngles.every((angle) =>
-      !/named asset|price|signal|setup|performance|prediction|buy|sell|profit|loss/i.test(angle)
-    ));
+    assert.equal(safeDapitalAngles.length, 60);
+    assert.equal(new Set(safeDapitalAngles.map((angle) => angle.split(":")[0])).size, 60);
+    assert.ok(safeDapitalAngles.every((angle) => /^G\d{2}:/.test(angle)));
+    const firstDapitalCycle = sourceFreeInventoryAngles("dapital", [], 1);
+    const secondDapitalCycle = sourceFreeInventoryAngles("dapital", [], 61);
+    assert.equal(firstDapitalCycle[0]?.split(":")[0], "G01");
+    assert.equal(secondDapitalCycle[0]?.split(":")[0], "G01");
+    assert.notEqual(firstDapitalCycle[0], secondDapitalCycle[0]);
+    assert.deepEqual(secondDapitalCycle, sourceFreeInventoryAngles("dapital", [], 61));
+    for (const angle of [...firstDapitalCycle, ...secondDapitalCycle]) {
+      assert.match(angle, /production setting:/i);
+      assert.match(angle, /visible object:/i);
+      assert.match(angle, /physical reaction and comic escalation:/i);
+      assert.match(angle, /dialogue pressure mechanic:/i);
+      assert.doesNotMatch(angle, /\b(?:percent|percentage|price|profit|guaranteed|secret recording|screen-share bypass)\b/i);
+    }
     assert.deepEqual(sourceFreeInventoryAngles("future-brand", ["configured angle"]), ["configured angle"]);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "solana_native_feed multi-chain token feed"), false);
     assert.equal(isSourceFreeInventoryTerritory("dapital", "copy_trade_feed copying trades"), false);
@@ -271,6 +292,129 @@ describe("script generation screening", () => {
     assert.equal(isSourceFreeInventoryTerritory("dapital", "research_context global research context"), true);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
+  });
+
+  it("keeps golden references, briefs, and final numbers bound through disorder and retry", () => {
+    for (const companyId of ["dapital", "cluely"] as const) {
+      assert.deepEqual(
+        exclusiveGoldenProductionAssignments(companyId, 59, 5).map(({ number, referenceId }) => ({
+          number,
+          referenceId,
+        })),
+        [
+          { number: 59, referenceId: "G59" },
+          { number: 60, referenceId: "G60" },
+          { number: 61, referenceId: "G01" },
+          { number: 62, referenceId: "G02" },
+          { number: 63, referenceId: "G03" },
+        ],
+      );
+      assert.deepEqual(
+        exclusiveGoldenProductionAssignments(companyId, 61, 3).map((assignment) => assignment.referenceId),
+        ["G01", "G02", "G03"],
+      );
+      assert.deepEqual(
+        exclusiveGoldenProductionAssignments(companyId, 62, 3).map((assignment) => assignment.referenceId),
+        ["G02", "G03", "G04"],
+      );
+    }
+    assert.deepEqual(
+      sourceFreeInventoryAngles("dapital", [], 59).slice(0, 4).map((brief) => brief.split(":")[0]),
+      ["G59", "G60", "G01", "G02"],
+    );
+
+    const assignments = exclusiveGoldenProductionAssignments("dapital", 59, 5);
+    assert.ok(assignments.every((assignment) =>
+      assignment.brief.startsWith(`${assignment.referenceId}: `)
+    ));
+    const firstWindow = assignments.slice(0, 3);
+    assert.throws(
+      () => validateInventoryScriptResponse({
+        scripts: [
+          { angle: "G59 — only one", lines: INVENTORY_SHAPE_SCRIPT.split("\n") },
+        ],
+      }, firstWindow.length),
+      /exactly 3 items/i,
+    );
+    assert.deepEqual(
+      pendingExclusiveGoldenAssignments(assignments, [], 3),
+      firstWindow,
+      "a short provider envelope must retry the identical reserved slots",
+    );
+    const disorderedProviderAngles = [
+      "G01 — missing-link payoff",
+      "G59 — notebook panic",
+      "G60 — cropped screenshot",
+    ];
+    const disorderedBindings = disorderedProviderAngles.map((angle) =>
+      bindExclusiveGoldenCandidateAssignment(angle, firstWindow)
+    );
+    assert.deepEqual(
+      disorderedBindings.map((assignment) => assignment?.number),
+      [61, 59, 60],
+      "provider response order must not allocate final numbers",
+    );
+
+    // Simulate G60 being rejected while G59/G01 pass. The retry keeps G60's
+    // original #60 brief and does not spend on later slots until the gap closes.
+    const acceptedNumbers = [59, 61];
+    const retryWindow = pendingExclusiveGoldenAssignments(firstWindow, acceptedNumbers, 3);
+    assert.deepEqual(
+      retryWindow.map(({ number, referenceId }) => ({ number, referenceId })),
+      [
+        { number: 60, referenceId: "G60" },
+      ],
+    );
+    const retryBindings = ["G60 — retry"].map((angle) =>
+      bindExclusiveGoldenCandidateAssignment(angle, retryWindow)
+    );
+    const nextWindow = pendingExclusiveGoldenAssignments(assignments, [59, 60, 61], 3);
+    assert.deepEqual(nextWindow.map((assignment) => assignment.number), [62, 63]);
+    const nextBindings = ["G03 — next", "G02 — next"].map((angle) =>
+      bindExclusiveGoldenCandidateAssignment(angle, nextWindow)
+    );
+    const completed = partitionContiguousGeneratedScripts([
+      { number: 61, angle: "G01" },
+      { number: 59, angle: "G59" },
+      ...[...retryBindings, ...nextBindings].map((assignment) => ({
+        number: assignment!.number,
+        angle: assignment!.referenceId,
+      })),
+    ], 59);
+    assert.deepEqual(completed.accepted.map((row) => row.number), [59, 60, 61, 62, 63]);
+    assert.deepEqual(completed.discarded, []);
+
+    const incomplete = partitionContiguousGeneratedScripts([
+      { number: 62 },
+      { number: 59 },
+      { number: 61 },
+    ], 59);
+    assert.deepEqual(incomplete.accepted.map((row) => row.number), [59]);
+    assert.deepEqual(incomplete.discarded.map((row) => row.number), [61, 62]);
+    assert.doesNotMatch(
+      formatInventoryAngleAssignment("G01", assignments[2]!.brief),
+      /^G01:\s*G01:/,
+    );
+  });
+
+  it("keeps strict supply hook history bounded and does not burn partial chunks into the ledger", () => {
+    assert.deepEqual(
+      boundExclusiveScriptLedgerEntries(["oldest", "middle", "newest"], 2),
+      ["middle", "newest"],
+    );
+    assert.equal(shouldPersistExclusiveScriptLedger(2, 3, true), false);
+    assert.equal(shouldPersistExclusiveScriptLedger(3, 3, true), true);
+    assert.equal(shouldPersistExclusiveScriptLedger(2, 3, false), true);
+    assert.equal(shouldPersistExclusiveScriptLedger(0, 3, false), false);
+
+    const historical = Array.from({ length: 95 }, (_, index) => `Stewie: shipped hook ${index + 1}.`);
+    const prompt = historicalHookExclusionPrompt(historical);
+    assert.match(prompt, /HISTORICAL HOOK EXCLUSION/);
+    assert.doesNotMatch(prompt, /shipped hook 5\./);
+    assert.match(prompt, /shipped hook 6\./);
+    assert.match(prompt, /shipped hook 95\./);
+    assert.equal(prompt.split("\n").length, 91);
+    assert.equal(historicalHookExclusionPrompt(["", "   "]), "");
   });
 
   it("locally enforces the exact company_scripts response shape", () => {
@@ -308,11 +452,17 @@ describe("script generation screening", () => {
       }, 2),
       /exactly 2 items/,
     );
+    const twelveLines = [...lines.slice(0, -1), "Peter: Exactly, the notes stay visible while the answer remains mine.", lines.at(-1) ?? ""];
+    for (const flexibleLines of [lines.slice(0, -1), lines, twelveLines]) {
+      assert.doesNotThrow(() => validateInventoryScriptResponse({
+        scripts: [{ angle: "A01 — pressure", lines: flexibleLines }],
+      }));
+    }
     assert.throws(
       () => validateInventoryScriptResponse({
-        scripts: [{ angle: "A01 — pressure", lines: lines.slice(0, -1) }],
+        scripts: [{ angle: "A01 — pressure", lines: lines.slice(0, -2) }],
       }),
-      /exactly 12 items/,
+      /10-12 items/,
     );
     assert.throws(
       () => validateInventoryScriptResponse({
@@ -365,9 +515,9 @@ describe("script generation screening", () => {
     );
     assert.throws(
       () => validateInventoryScriptResponse({
-        scripts: [{ angle: "A01 — pressure", lines: [...lines, lines[0]] }],
+        scripts: [{ angle: "A01 — pressure", lines: [...lines, lines[0], lines[1]] }],
       }),
-      /exactly 12 items/,
+      /10-12 items/,
     );
     assert.throws(
       () => validateInventoryScriptResponse({
@@ -395,37 +545,32 @@ describe("script generation screening", () => {
           : line),
       }],
     }));
-    assert.throws(
-      () => validateInventoryScriptResponse({
-        scripts: [{
-          angle: "A01 — pressure",
-          lines: lines.map((line, index) => index === 1
-            ? "Stewie: This line has seven words after label."
-            : line),
-        }],
-      }),
-      /8-14 spoken words/,
-    );
+    assert.doesNotThrow(() => validateInventoryScriptResponse({
+      scripts: [{
+        angle: "A01 — pressure",
+        lines: lines.map((line, index) => index === 1 ? "Stewie: Wait!" : line),
+      }],
+    }));
     const unicodeWordBudgetBypass = [
-      "Peter: One two three four five six seven eight nine ten 𝘦𝘭𝘦𝘷𝘦𝘯 𝘵𝘸𝘦𝘭𝘷𝘦 𝘵𝘩𝘪𝘳𝘵𝘦𝘦𝘯 𝘧𝘰𝘶𝘳𝘵𝘦𝘦𝘯 𝘧𝘪𝘧𝘵𝘦𝘦𝘯.",
+      `Peter: ${"plain ".repeat(20)}${"𝘦𝘹𝘵𝘳𝘢 ".repeat(13).trim()}.`,
       ...lines.slice(1),
     ];
     assert.throws(
       () => validateInventoryScriptResponse({
         scripts: [{ angle: "A01 — unicode bypass", lines: unicodeWordBudgetBypass }],
       }),
-      /8-14 spoken words/,
+      /1-32 spoken words/,
     );
     assert.throws(
       () => validateInventoryScriptResponse({
         scripts: [{
           angle: "A01 — pressure",
           lines: lines.map((line, index) => index === 1
-            ? "Stewie: This deliberately oversized line contains far too many spoken words for a concise short video dialogue turn today."
+            ? `Stewie: ${"oversized ".repeat(33).trim()}.`
             : line),
         }],
       }),
-      /8-14 spoken words/,
+      /1-32 spoken words/,
     );
     assert.equal(isRecoverableCompanyScriptsOutputError(new SyntaxError("bad json")), true);
     assert.equal(
@@ -434,9 +579,9 @@ describe("script generation screening", () => {
     );
     assert.equal(
       recoverableCompanyScriptsOutputReason(
-        new Error("company_scripts scripts[0].lines[8] must contain 8-14 spoken words"),
+        new Error("company_scripts scripts[0].lines[8] must contain 1-32 spoken words"),
       ),
-      "company_scripts scripts[0].lines[8] must contain 8-14 spoken words",
+      "company_scripts scripts[0].lines[8] must contain 1-32 spoken words",
     );
     assert.equal(
       isRecoverableCompanyScriptsOutputError(
@@ -486,20 +631,38 @@ describe("script generation screening", () => {
     assert.match(prompt, /single line containing the brand is fixed safety copy/i);
     assert.match(prompt, /final CTA is approved fixed resource-offer copy/i);
     assert.match(prompt, /three or more turns merely restate process steps/i);
-    assert.match(prompt, /fewer than two of the transitions from line 8 to 9/i);
+    assert.match(prompt, /sharp pain-first rhythm of the approved golden series/i);
     assert.match(prompt, /implausible verb-object pairings and nonparallel conjunctions or comparisons/i);
     assert.match(prompt, /an omitted verb must not accidentally change the literal meaning/i);
     assert.match(prompt, /actual spoken wording, not a charitable paraphrase/i);
     assert.match(prompt, /nonidiomatic verb-object or preposition pairing/i);
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
-    assert.match(prompt, /For Dapital only, apply literal meaning strictly to the consequence and admission on lines 5-6/i);
-    assert.match(prompt, /Check every independent clause, not only the opening subject/i);
-    assert.match(prompt, /human-sounding action assigned to a post, notes, wording, link, paragraph, screenshot, tab, folder, bookmark, screen, or other object/i);
-    assert.match(prompt, /generic responsibility slogan that does not answer line 10/i);
+    assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
+    assert.match(prompt, /10-12 alternating dialogue turns, target 11/i);
+    assert.match(prompt, /every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction/i);
+    assert.match(prompt, /generic responsibility slogan instead of resolving the opening scene/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
     assert.match(prompt, /\[END SCRIPT 0\]/);
+  });
+
+  it("limits one Luna semantic review to one paid transport attempt", async () => {
+    let seenModel: string | undefined;
+    let seenRequestAttempts: number | undefined;
+    const reviews = await reviewSourceFreeInventoryDialogue(
+      "dapital",
+      [INVENTORY_SHAPE_SCRIPT],
+      "gpt-5.6-luna",
+      async (options) => {
+        seenModel = options.model;
+        seenRequestAttempts = options.requestAttempts;
+        return { reviews: [{ index: 0, pass: true, issues: [] }] };
+      },
+    );
+    assert.equal(seenModel, "gpt-5.6-luna");
+    assert.equal(seenRequestAttempts, 1);
+    assert.deepEqual(reviews, [{ index: 0, pass: true, issues: [] }]);
   });
 
   it("retries only transient semantic review failures", () => {
@@ -534,48 +697,33 @@ describe("script generation screening", () => {
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
     assert.match(dapital, /write Dapital exactly once/i);
     assert.match(dapital, /approved Dapital truth/i);
-    assert.match(dapital, /only product capability/i);
-    assert.match(dapital, /one bounded observation/i);
+    assert.match(dapital, /only this broad, visually demonstrable capability/i);
+    assert.match(dapital, /after the pain is clear/i);
     const dapitalNaturalness = sourceFreeInventoryNaturalnessGuidance("dapital");
     assert.match(dapitalNaturalness, /each turn directly answers/i);
     assert.match(dapitalNaturalness, /a coherent scene/i);
-    assert.match(dapitalNaturalness, /recognizable actions and self-aware admissions/i);
-    assert.match(dapitalNaturalness, /not a workflow or generic moral slogan/i);
-    assert.match(dapitalNaturalness, /vocabulary budget across all lines/i);
-    assert.match(dapitalNaturalness, /no quotation marks/i);
-    assert.match(dapitalNaturalness, /external names, or external events/i);
-    assert.match(dapitalNaturalness, /derive every joke and scene beat from the assigned angle/i);
+    assert.match(dapitalNaturalness, /recognizable behavior/i);
+    assert.match(dapitalNaturalness, /concrete market-information failure/i);
+    assert.match(dapitalNaturalness, /personal counts may describe the fictional scene/i);
+    assert.match(dapitalNaturalness, /external metrics, named events, market outcomes, and product performance need a source/i);
+    assert.match(dapitalNaturalness, /sharp reactions/i);
     const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
     assert.match(dapitalFinalCheck, /finish each line with a period/i);
-    assert.match(dapitalFinalCheck, /a post, a claim, the link/i);
-    assert.match(dapitalFinalCheck, /after the Dapital line/i);
-    assert.match(dapitalFinalCheck, /lines 8-11/i);
-    assert.match(dapitalFinalCheck, /avoid an ambiguous standalone it/i);
-    assert.match(dapitalFinalCheck, /do not use any number or count word/i);
-    assert.match(dapitalFinalCheck, /do not use these exact words/i);
-    assert.match(dapitalFinalCheck, /begin with I or You as the actual grammatical subject/i);
-    assert.match(dapitalFinalCheck, /My or Your followed by an object is not a human subject/i);
-    assert.doesNotMatch(dapitalFinalCheck, /begin each remaining.*line with I or You/i);
+    assert.match(dapitalFinalCheck, /concrete Stewie failure or sharp question/i);
+    assert.match(dapitalFinalCheck, /mention Dapital exactly once after the pain is clear/i);
+    assert.match(dapitalFinalCheck, /visually specific enough/i);
+    assert.match(dapitalFinalCheck, /do not invent external facts/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
-    assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
-    assert.match(dapitalBlueprint, /admit the specific action that caused it/i);
-    assert.match(dapitalBlueprint, /Line 5 states one concrete effect on Stewie/i);
-    assert.match(dapitalBlueprint, /Line 6 lets Stewie begin with I/i);
-    assert.match(dapitalBlueprint, /natural personal conclusion/i);
-    assert.match(dapitalBlueprint, /two or three distinct direct reactions in lines 2-6/i);
-    assert.match(dapitalBlueprint, /at least two of lines 8-11 directly react/i);
-    assert.match(dapitalBlueprint, /must not form a four-step instruction checklist/i);
-    assert.match(dapitalBlueprint, /funny through recognizable behavior, never decorative nonsense/i);
-    assert.match(dapitalBlueprint, /objects remain objects/i);
-    assert.match(dapitalBlueprint, /Lines 8-11 are literal personal observations or reactions/i);
-    assert.match(dapitalBlueprint, /Apply that rule to every independent clause/i);
+    assert.match(dapitalBlueprint, /Stewie opens inside a concrete failure/i);
+    assert.match(dapitalBlueprint, /50-80% progress/i);
+    assert.match(dapitalBlueprint, /10-12 alternating turns, target 11/i);
+    assert.match(dapitalBlueprint, /specific scene, object, action, emotion, source, or official product moment/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
       "inventory dialogue lines must end with terminal punctuation and a complete grammatical thought",
     ]);
     assert.match(retryCorrection, /personal and bounded/i);
-    assert.match(retryCorrection, /post-brand non-CTA lines 8-11/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
@@ -585,17 +733,6 @@ describe("script generation screening", () => {
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
       /replace the scene, core nouns, and verbs/i,
     );
-    const humanActorRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "source-free Dapital inventory lines 8-11 must start with I or You as the human grammatical subject",
-    ]);
-    assert.match(humanActorRetry, /begin with I or You as the actual grammatical subject/i);
-    assert.match(humanActorRetry, /My or Your plus an object does not satisfy the rule/i);
-    const tensionActorRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "source-free Dapital inventory line 5 must start with You as the human experiencer",
-      "source-free Dapital inventory line 6 must start with I as the human actor",
-    ]);
-    assert.match(tensionActorRetry, /line 5, Peter starts with You/i);
-    assert.match(tensionActorRetry, /line 6, Stewie starts with I/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
@@ -611,7 +748,7 @@ describe("script generation screening", () => {
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
       "semantic dialogue review failed: unclear referent",
     ]);
-    assert.match(cluelyRetry, /remaining post-brand non-CTA turn or turns/i);
+    assert.match(cluelyRetry, /single official bridge line/i);
     assert.match(cluelyRetry, /remaining post-brand turn or turns genuine replies/i);
     assert.doesNotMatch(cluelyRetry, /lines 8-11|at least two post-brand/i);
     const cluelyReviewPrompt = inventoryDialogueReviewPrompt("cluely", [INVENTORY_SHAPE_SCRIPT]);
@@ -620,7 +757,7 @@ describe("script generation screening", () => {
     assert.match(cluelyReviewPrompt, /track speaker ownership and point of view/i);
     assert.match(cluelyReviewPrompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.doesNotMatch(cluelyReviewPrompt, /Line 7 is fixed safety copy/i);
-    assert.doesNotMatch(cluelyReviewPrompt, /For Dapital only, apply literal meaning strictly to the consequence and admission on lines 5-6/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /sharp pain-first rhythm of the approved golden series/i);
     assert.doesNotMatch(cluelyReviewPrompt, /object personification|decorative abstraction|poetic or figurative mood imagery/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(!validateInventoryScriptShape(
@@ -640,13 +777,20 @@ describe("script generation screening", () => {
       CLUELY_CTAS,
     ).some((issue) => /offer the resource to the viewer/i.test(issue)));
     assert.ok(validateInventoryScriptShape(
-      INVENTORY_SHAPE_SCRIPT.replace("You remain responsible", "The viewer remains responsible"),
+      INVENTORY_SHAPE_SCRIPT.replace("The problem begins", "The viewer problem begins"),
       CLUELY_CTAS,
     ).some((issue) => /audience placeholder/i.test(issue)));
     assert.ok(validateInventoryScriptShape(
       INVENTORY_SHAPE_SCRIPT.replace(
-        "Your best answer disappears",
-        "Ever notice how your best answer disappears",
+        "Stewie: Your best answer disappears",
+        "Peter: Ever notice how your best answer disappears",
+      ),
+      CLUELY_CTAS,
+    ).some((issue) => /direct declarative punch/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(
+      INVENTORY_SHAPE_SCRIPT.replace(
+        "Stewie: Your best answer disappears",
+        "Stewie: Ever notice how your best answer disappears",
       ),
       CLUELY_CTAS,
     ).some((issue) => /direct declarative punch/i.test(issue)));
@@ -686,14 +830,14 @@ describe("script generation screening", () => {
         CLUELY_CTAS,
       ).some((issue) => /terminal punctuation and a complete grammatical thought/i.test(issue)), completeEnding);
     }
-    assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.`, CLUELY_CTAS)
-      .some((issue) => /exactly 12 lines/i.test(issue)));
+    assert.ok(validateInventoryScriptShape(`${INVENTORY_SHAPE_SCRIPT}\nPeter: Extra line.\nStewie: Another extra line.`, CLUELY_CTAS)
+      .some((issue) => /10-12 lines/i.test(issue)));
     const tooLong = INVENTORY_SHAPE_SCRIPT.replace(
       "Your best answer disappears",
-      `${"extra ".repeat(70)}Your best answer disappears`,
+      `${"extra ".repeat(80)}Your best answer disappears`,
     );
     assert.ok(validateInventoryScriptShape(tooLong, CLUELY_CTAS)
-      .some((issue) => /100-185 spoken words/i.test(issue)));
+      .some((issue) => /145-220 spoken words/i.test(issue)));
 
     const missingCta = INVENTORY_SHAPE_SCRIPT.replace(
       "Stewie: Comment CALL and I'll send you the checklist for difficult calls.",
@@ -740,7 +884,7 @@ describe("script generation screening", () => {
           const lines = INVENTORY_SHAPE_SCRIPT
             .replace(/Cluely/g, fixture.brand)
             .replace(/Comment CALL/g, "Comment ALPHA")
-            .replace("everyone waits", "pressure builds")
+            .replace("the room goes quiet", "pressure builds")
             .replace("actual moment", "difficult moment")
             .replace("creates problems and solves nothing", "creates confusion and resolves little")
             .split("\n");
@@ -800,88 +944,67 @@ describe("script generation screening", () => {
     assert.deepEqual(validateInventoryScriptShape(safeDapital, DAPITAL_CTAS), []);
     assert.deepEqual(validateExclusiveBatchScript("dapital", safeDapital).errors, []);
     assert.deepEqual(validateProductionInventoryScript("dapital", safeDapital), []);
+    assert.ok(validateProductionInventoryScript(
+      "dapital",
+      safeDapital.replace(/^Stewie:/, "Peter:"),
+    ).some((issue) => /golden production scripts must start with Stewie/i.test(issue)));
     assert.equal(safeDapital.match(/\bDapital\b/gi)?.length, 1);
-    const invalidLineFiveActor = safeDapital.replace(
+    const flexibleLineFiveActor = safeDapital.replace(
       "Peter: You rush your conclusion, which makes your notes harder to verify.",
       "Peter: The rushed wording makes your notes harder to verify.",
     );
-    assert.ok(validateSourceFreeInventoryClaims(
+    assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
-      invalidLineFiveActor,
+      flexibleLineFiveActor,
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /line 5 must start with You/i.test(issue)));
-    const invalidLineSixActor = safeDapital.replace(
+    const flexibleLineSixActor = safeDapital.replace(
       "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
       "Stewie: Fair, my shortcut copied the bold sentence before I checked it.",
     );
-    assert.ok(validateSourceFreeInventoryClaims(
+    assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
-      invalidLineSixActor,
+      flexibleLineSixActor,
       /\bDapital\b/i,
       DAPITAL_CTAS,
     ).some((issue) => /line 6 must start with I/i.test(issue)));
     assert.ok(!validateSourceFreeInventoryClaims(
       "cluely",
-      invalidLineFiveActor.replace(/Dapital/g, "Cluely"),
+      flexibleLineFiveActor.replace(/Dapital/g, "Cluely"),
       /\bCluely\b/i,
       CLUELY_CTAS,
     ).some((issue) => /line [56] must start/i.test(issue)));
     for (const line of safeDapital.split("\n")) {
       const words = line.replace(/^(Peter|Stewie):\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
-      assert.ok(words >= 10 && words <= 14, `${words}: ${line}`);
+      assert.ok(words >= 1 && words <= 32, `${words}: ${line}`);
     }
-    const riskyDapital = safeDapital
-      .replace(
-        "So I highlighted the headline and congratulated myself for doing research.",
-        "Nobody checked the original source before repeating that market story.",
-      )
-      .replace(
-        "Yeah, I opened more tabs because panic apparently needed office space.",
-        "The same market meme appears everywhere across my noisy timeline today.",
-      )
-      .replace(
-        "Fair, I copied the bold sentence because careful reading felt inconvenient.",
-        "Fear of missing out feels worse than checking the original source.",
-      );
+    const riskyDapital = safeDapital.replace(
+      "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
+      "A published report measured a 20 percent increase across three teams.",
+    );
     const refusedLaundering = normalizeSourceFreeInventoryCopy(
       "dapital",
       riskyDapital,
       /\bDapital\b/i,
       DAPITAL_CTAS,
     );
-    assert.match(refusedLaundering, /Nobody checked/);
-    assert.match(refusedLaundering, /appears everywhere/);
-    assert.match(refusedLaundering, /Fear of missing out/);
+    assert.match(refusedLaundering, /20 percent increase/);
     assert.ok(validateProductionInventoryScript("dapital", refusedLaundering)
-      .some((issue) => /qualitative market claim/i.test(issue)));
-    for (const absolute of ["none", "nothing", "everything", "many", "most", "several", "entirely", "actually"]) {
-      const unsafeAbsolute = safeDapital.replace(
-        "So I highlighted the headline and congratulated myself for doing research.",
-        `So ${absolute} in my notes could restore the missing source context today.`,
-      );
-      assert.ok(validateSourceFreeInventoryClaims(
-        "dapital",
-        unsafeAbsolute,
-        /\bDapital\b/i,
-        DAPITAL_CTAS,
-      ).some((issue) => /qualitative market claim/i.test(issue)), absolute);
-    }
-    for (const numberWord of ["One", "First", "Second", "Twelfth", "Thirteenth", "Twentieth", "Single", "Double", "Half"]) {
-      const unsafeNumberWord = safeDapital.replace(
-        "A saved market claim feels convincing when its original link disappears.",
-        `${numberWord} saved market claim feels convincing when its original link disappears.`,
-      );
-      assert.ok(validateSourceFreeInventoryClaims(
-        "dapital",
-        unsafeNumberWord,
-        /\bDapital\b/i,
-        DAPITAL_CTAS,
-      ).some((issue) => /number word/i.test(issue)), numberWord);
-    }
+      .some((issue) => /external fact, measured claim, or named source/i.test(issue)));
+    const personalSceneCount = safeDapital.replace(
+      "A saved market claim feels convincing when its original link disappears from the phone screen beside my open notebook.",
+      "Three saved tabs feel convincing when I cannot find the original link.",
+    );
+    assert.ok(!validateSourceFreeInventoryClaims(
+      "dapital",
+      personalSceneCount,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /numerical claim|number word/i.test(issue)));
     for (const unscopedEvidence of ["trend", "facts", "data", "fresh insight", "over time"]) {
       const unsafeEvidence = safeDapital.replace(
-        "So I highlighted the headline and congratulated myself for doing research.",
+        "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
         `So my notes treated ${unscopedEvidence} as a shortcut for careful source comparison.`,
       );
       assert.ok(validateSourceFreeInventoryClaims(
@@ -892,7 +1015,7 @@ describe("script generation screening", () => {
       ).some((issue) => /qualitative market claim/i.test(issue)), unscopedEvidence);
     }
     const unnaturalCopy = safeDapital.replace(
-      "So I highlighted the headline and congratulated myself for doing research.",
+      "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
       "So I skipped the source, made a quick guess, and call it confident.",
     );
     assert.ok(validateSourceFreeInventoryClaims(
@@ -903,7 +1026,7 @@ describe("script generation screening", () => {
     ).some((issue) => /qualitative market claim/i.test(issue)));
     const repetitiveDapital = safeDapital
       .replace("saved market claim", "saved source claim")
-      .replace("highlighted the headline", "highlighted the source headline")
+      .replace("copied the bold sentence", "copied the source sentence")
       .replace("preserved the wording", "preserved the source wording")
       .replace("opened more tabs", "opened more source tabs");
     assert.ok(validateSourceFreeInventoryClaims(
@@ -914,7 +1037,7 @@ describe("script generation screening", () => {
     ).some((issue) => /overuses the word source/i.test(issue)));
     const threeSourceLines = safeDapital
       .replace("saved market claim", "saved source claim")
-      .replace("highlighted the headline", "highlighted the source headline")
+      .replace("copied the bold sentence", "copied the source sentence")
       .replace("preserved the wording", "preserved the source wording");
     assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
@@ -926,7 +1049,7 @@ describe("script generation screening", () => {
     const lateBrandLines = safeDapital.split("\n");
     lateBrandLines[6] = "Peter: The notes stay scattered until I compare the original post carefully.";
     lateBrandLines[7] = `Stewie: ${inventoryBrandBridgeTemplates("dapital")[0]}`;
-    assert.ok(validateSourceFreeInventoryClaims(
+    assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       lateBrandLines.join("\n"),
       /\bDapital\b/i,
@@ -947,8 +1070,8 @@ describe("script generation screening", () => {
     assert.ok(validateProductionInventoryScript("cluely", refusedCluelyLaundering)
       .some((issue) => /surveillance, UI, or bypass claim/i.test(issue)));
     const repeatedDialogue = INVENTORY_SHAPE_SCRIPT.replace(
-      "Peter: Preparation gives notes, but notes cannot reorganize around the question.",
-      "Peter: Your best answer disappears when a difficult live question creates pressure.",
+      "Stewie: Preparation gives notes, but notes cannot reorganize around the question.",
+      "Stewie: Your best answer disappears when a difficult live question creates pressure.",
     );
     assert.ok(validateInventoryScriptShape(repeatedDialogue, CLUELY_CTAS)
       .some((issue) => /repeat an identical dialogue line/i.test(issue)));
@@ -966,7 +1089,7 @@ describe("script generation screening", () => {
     ].join("\n");
     const dapitalIssues = validateSourceFreeInventoryClaims("dapital", unsafeDapital, /\bDapital\b/i, DAPITAL_CTAS);
     assert.ok(dapitalIssues.some((issue) => /exactly once/i.test(issue)));
-    assert.ok(dapitalIssues.some((issue) => /numerical claim/i.test(issue)));
+    assert.ok(dapitalIssues.some((issue) => /external fact, measured claim, or named source/i.test(issue)));
     assert.ok(dapitalIssues.some((issue) => /third-party brand/i.test(issue)));
     assert.ok(dapitalIssues.some((issue) => /unsupported capability/i.test(issue)));
     const manuallyRejectedCanary = [
@@ -1276,9 +1399,6 @@ describe("script generation screening", () => {
       "Peter: Timelines pushed the claim until skepticism disappeared completely.",
       "Peter: Algorithms hid the context while confidence grew louder.",
       "Peter: Platforms caused the market story to feel artificially urgent.",
-      "Peter: Nobody checked the original source before repeating that market story.",
-      "Peter: The same market meme appears everywhere on my timeline.",
-      "Stewie: Fear of missing out feels worse than checking the original source.",
     ]) {
       const issues = validateSourceFreeInventoryClaims(
         "dapital",
@@ -1286,7 +1406,7 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       );
-      assert.ok(issues.some((issue) => /named market asset|qualitative market claim/i.test(issue)), globalTimingClaim);
+      assert.ok(issues.some((issue) => /named market asset|qualitative market claim|external fact, measured claim, or named source/i.test(issue)), globalTimingClaim);
     }
     const unsafeCluely = INVENTORY_SHAPE_SCRIPT.replace(
       "Cluely keeps live context visible so each response stays focused.",
@@ -1370,7 +1490,7 @@ describe("script generation screening", () => {
       ).some((issue) => /pronoun-based product capability/i.test(issue)), naturalCluelyReply);
     }
     const invalidDapitalPostBrandSubject = safeDapital.replace(
-      "Stewie: I check the original post and compare its wording with my notes.",
+      "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
       "Stewie: It simplifies my workflow whenever market claims get confusing during research.",
     );
     for (const naturalStart of [
@@ -1382,7 +1502,7 @@ describe("script generation screening", () => {
       "Stewie: Yeah, you wrote the louder sentence in your margin instead.",
     ]) {
       const naturalPostBrandSubject = safeDapital.replace(
-        "Stewie: I check the original post and compare its wording with my notes.",
+        "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
         naturalStart,
       );
       assert.ok(!validateSourceFreeInventoryClaims(
@@ -1398,10 +1518,10 @@ describe("script generation screening", () => {
       "Stewie: Yeah, your margin note kept the louder sentence instead.",
     ]) {
       const objectSubjectPostBrand = safeDapital.replace(
-        "Stewie: I check the original post and compare its wording with my notes.",
+        "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
         objectSubjectStart,
       );
-      assert.ok(validateSourceFreeInventoryClaims(
+      assert.ok(!validateSourceFreeInventoryClaims(
         "dapital",
         objectSubjectPostBrand,
         /\bDapital\b/i,
@@ -1414,7 +1534,7 @@ describe("script generation screening", () => {
       "Stewie: Wait, I let the platform choose the claim for me.",
     ]) {
       const unsafePostBrandSubject = safeDapital.replace(
-        "Stewie: I check the original post and compare its wording with my notes.",
+        "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
         unsafeNaturalStart,
       );
       assert.ok(validateSourceFreeInventoryClaims(
@@ -1431,7 +1551,6 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     );
     assert.ok(invalidDapitalPostBrandIssues.some((issue) => /pronoun-based product capability/i.test(issue)));
-    assert.ok(invalidDapitalPostBrandIssues.some((issue) => /lines 8-11 must start with I or You as the human grammatical subject/i.test(issue)));
 
     const naturalOrdinals = normalizedBridge.replace(
       "Your best answer disappears when a difficult live question creates pressure.",
@@ -1533,5 +1652,41 @@ describe("json workbook input", () => {
     assert.deepEqual(rows.map((r) => r.number), [2, 3]);
     const bare = readJsonScripts(JSON.stringify([{ angle: "x", script: "Peter: hi" }]), { start: 1, limit: 5 });
     assert.equal(bare[0].number, 1);
+  });
+});
+
+describe("script generation ledger authority", () => {
+  it("fails closed on missing, malformed, invalid-shape, and non-file ledgers before any provider request", async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), "parkourforge-ledger-authority-"));
+    const originalLedgerPath = process.env.SCRIPT_GENERATION_LEDGER_PATH;
+    const originalFetch = globalThis.fetch;
+    let providerRequests = 0;
+    globalThis.fetch = (async () => {
+      providerRequests += 1;
+      throw new Error("provider request must not be reached");
+    }) as typeof fetch;
+    try {
+      const malformedPath = path.join(tempRoot, "malformed.json");
+      const invalidShapePath = path.join(tempRoot, "invalid-shape.json");
+      const directoryPath = path.join(tempRoot, "not-a-file");
+      const missingPath = path.join(tempRoot, "missing.json");
+      await writeFile(malformedPath, "{not-json");
+      await writeFile(invalidShapePath, JSON.stringify({ entries: "not-an-array" }));
+      await mkdir(directoryPath);
+
+      for (const ledgerPath of [malformedPath, invalidShapePath, directoryPath, missingPath]) {
+        process.env.SCRIPT_GENERATION_LEDGER_PATH = ledgerPath;
+        await assert.rejects(
+          generateCompanyScripts({ companyId: "dapital", count: 1, maxAttempts: 1 }),
+          /ledger is unreadable or malformed/i,
+        );
+      }
+      assert.equal(providerRequests, 0);
+    } finally {
+      if (originalLedgerPath === undefined) delete process.env.SCRIPT_GENERATION_LEDGER_PATH;
+      else process.env.SCRIPT_GENERATION_LEDGER_PATH = originalLedgerPath;
+      globalThis.fetch = originalFetch;
+      await rm(tempRoot, { recursive: true, force: true });
+    }
   });
 });

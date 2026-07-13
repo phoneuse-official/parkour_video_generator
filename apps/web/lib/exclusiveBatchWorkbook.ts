@@ -1,5 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { inflateRawSync } from "node:zlib";
+import {
+  isExclusiveVisualContract,
+  type ExclusiveVisualContract,
+} from "@/lib/exclusiveVisualContract";
+import {
+  isExclusiveScriptGenerationProvenance,
+  type ExclusiveScriptGenerationProvenance,
+} from "@/lib/exclusiveScriptProvenance";
 
 export type ExclusiveScriptRow = {
   number: number;
@@ -7,7 +15,42 @@ export type ExclusiveScriptRow = {
   script: string;
   /** Optional exact output id used by a server-reserved selection manifest. */
   variantId?: string;
+  /** Server-revalidated source/asset plan created before paid media work. */
+  qualityContract?: ExclusiveVisualContract;
+  /** Exact writer/reviewer model route receipt, SHA-bound to `script`. */
+  scriptProvenance?: ExclusiveScriptGenerationProvenance;
 };
+
+type ExclusiveScriptWorkbookDocument = Record<string, unknown> & {
+  companyId?: string;
+  scripts: unknown[];
+};
+
+/** Serialize the exact append shape used by both the paid generator and its
+ * no-provider crash recovery. Keeping this byte construction shared lets the
+ * transaction receipt pin an expected post-append SHA instead of accepting a
+ * merely similar or partially appended workbook. */
+export function serializeExclusiveScriptWorkbookAppend(params: {
+  workbookBefore: string;
+  companyId: string;
+  rows: readonly ExclusiveScriptRow[];
+}): string {
+  const parsed = JSON.parse(params.workbookBefore) as unknown;
+  if (!Array.isArray(parsed) && (!parsed || typeof parsed !== "object")) {
+    throw new Error("Append target is not a JSON script workbook.");
+  }
+  const document: ExclusiveScriptWorkbookDocument = Array.isArray(parsed)
+    ? { companyId: params.companyId, scripts: parsed }
+    : parsed as ExclusiveScriptWorkbookDocument;
+  if (!Array.isArray(document.scripts)) {
+    throw new Error("Append target is not a JSON script workbook.");
+  }
+  return JSON.stringify({
+    ...document,
+    companyId: params.companyId,
+    scripts: [...document.scripts, ...params.rows],
+  }, null, 2);
+}
 
 export function slugifyExclusiveAngle(value: string, fallback: string): string {
   const slug = value
@@ -45,6 +88,12 @@ export function readJsonExclusiveScripts(
         angle: String(row.angle ?? ""),
         script: row.script.trim(),
         variantId: safeVariantId(row.variantId),
+        ...(isExclusiveVisualContract(row.qualityContract)
+          ? { qualityContract: row.qualityContract }
+          : {}),
+        ...(isExclusiveScriptGenerationProvenance(row.scriptProvenance, row.script.trim())
+          ? { scriptProvenance: row.scriptProvenance }
+          : {}),
       };
     })
     .filter((row) => row.number >= options.start)
@@ -186,7 +235,11 @@ export async function readExclusiveScriptWorkbook(
   options: { start?: number; limit?: number } = {},
 ): Promise<ExclusiveScriptRow[]> {
   const start = Math.max(1, Math.trunc(options.start ?? 1));
-  const limit = Math.max(1, Math.min(10_000, Math.trunc(options.limit ?? 10_000)));
+  // This workbook is an append-only production inventory. A 10,000-row page
+  // cap made the next ID repeat after roughly seven weeks at scale. Callers
+  // that want a page pass an explicit limit; inventory/ID callers read all.
+  const requestedLimit = options.limit ?? Number.MAX_SAFE_INTEGER;
+  const limit = Math.max(1, Math.min(1_000_000, Math.trunc(requestedLimit)));
   const contents = await readFile(filePath);
   return filePath.toLowerCase().endsWith(".json")
     ? readJsonExclusiveScripts(contents.toString("utf8"), { start, limit })

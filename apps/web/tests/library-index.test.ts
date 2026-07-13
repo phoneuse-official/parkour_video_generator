@@ -25,6 +25,9 @@ before(async () => {
       gateScore: index % 4 === 0 ? 78 : 92,
       readyToPost: index % 4 !== 0,
       repairRound: 0,
+      metadata: index % 3 === 0 && index % 2 === 0 && index % 4 !== 0
+        ? { contractDigest: "a".repeat(64) }
+        : undefined,
     });
   }
 });

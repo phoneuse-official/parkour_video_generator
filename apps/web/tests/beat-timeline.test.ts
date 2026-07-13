@@ -8,6 +8,7 @@ import {
   applyBeatTimelineToFrameProps,
   buildSfxEventsFromBeatTimeline,
   buildViralQaReport,
+  compileBeatTimelineFromSegments,
   compileBeatTimelineFromScript,
   DAPITAL_LANGUAGE_ARBITRAGE_SCRIPT,
 } from "../lib/beatTimeline";
@@ -181,6 +182,49 @@ test("compiles the Dapital language-arbitrage script into dense claim beats", ()
     qa.metrics.estimatedWpm >= 150 && qa.metrics.estimatedWpm <= 180,
     `wpm ${qa.metrics.estimatedWpm}`,
   );
+});
+
+test("separates semantic, official-product, literal-source, and CTA evidence burdens", () => {
+  const timeline = compileBeatTimelineFromSegments([
+    { lineNumber: 1, speaker: "Peter", text: "Exactly. I trusted the bold caption and skipped the link." },
+    { lineNumber: 2, speaker: "Stewie", text: "Okay, what do I actually do with that?" },
+    { lineNumber: 3, speaker: "Peter", text: "Cluely keeps relevant live context organized while I answer." },
+    { lineNumber: 4, speaker: "Stewie", text: "The overlay stays hidden on screen share." },
+    { lineNumber: 5, speaker: "Peter", text: "Conversion improved by 20 percent." },
+    { lineNumber: 6, speaker: "Stewie", text: "Three teams reported the same result." },
+    { lineNumber: 7, speaker: "Peter", text: "I read a comment before replying." },
+    { lineNumber: 8, speaker: "Stewie", text: "Search Cluely for the checklist." },
+  ], { appendCta: false });
+
+  const byLine = new Map(timeline.beats.map((beat) => [beat.lineNumber, beat]));
+  assert.equal(byLine.get(1)?.evidenceCard.expectation, "semantic");
+  assert.equal(byLine.get(1)?.evidenceCard.sourceRequired, false);
+  assert.equal(byLine.get(2)?.evidenceCard.expectation, "semantic");
+  assert.equal(byLine.get(3)?.evidenceCard.expectation, "official_product");
+  assert.equal(byLine.get(3)?.evidenceCard.sourceRequired, false);
+  assert.equal(byLine.get(4)?.evidenceCard.expectation, "official_product");
+  assert.equal(byLine.get(5)?.evidenceCard.expectation, "literal_source");
+  assert.equal(byLine.get(5)?.evidenceCard.sourceRequired, true);
+  assert.equal(byLine.get(6)?.evidenceCard.expectation, "literal_source");
+  assert.equal(byLine.get(6)?.evidenceCard.sourceRequired, true);
+  assert.equal(byLine.get(7)?.evidenceCard.expectation, "semantic");
+  assert.notEqual(byLine.get(7)?.function, "cta");
+  assert.equal(byLine.get(8)?.evidenceCard.expectation, "cta");
+  assert.equal(byLine.get(8)?.function, "cta");
+});
+
+test("requires official product visuals for Dapital capabilities without treating them as external sources", () => {
+  const timeline = compileBeatTimelineFromSegments([
+    { lineNumber: 1, speaker: "Peter", text: "Dapital keeps market posts together while I compare them." },
+    { lineNumber: 2, speaker: "Stewie", text: "The performance-ranked trading feed keeps those posts organized." },
+    { lineNumber: 3, speaker: "Peter", text: "What should I compare now?" },
+  ], { appendCta: false });
+
+  assert.equal(timeline.beats[0]?.evidenceCard.expectation, "official_product");
+  assert.equal(timeline.beats[1]?.evidenceCard.expectation, "official_product");
+  assert.equal(timeline.beats[0]?.evidenceCard.sourceRequired, false);
+  assert.equal(timeline.beats[1]?.evidenceCard.sourceRequired, false);
+  assert.equal(timeline.beats[2]?.evidenceCard.expectation, "semantic");
 });
 
 test("applies beat timeline to render props with keyword captions, evidence broll, sfx, and QA", () => {

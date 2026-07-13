@@ -5,6 +5,12 @@ import path from "node:path";
 import { rename, stat, unlink, writeFile } from "node:fs/promises";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { loadBrandPlaybook, type BrandPlaybook, type PlaybookSlot } from "@/lib/brandPlaybook";
+import {
+  exclusiveContractLineAllowsAiFallback,
+  exclusiveContractLineContinuesPreviousVisual,
+  type ExclusiveVisualContract,
+  type ExclusiveVisualContractLine,
+} from "@/lib/exclusiveVisualContract";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
@@ -226,6 +232,7 @@ async function generateAiBroll(params: {
   spokenText: string;
   context: string;
   seed: string;
+  singlePaidAttempt?: boolean;
 }): Promise<string | null> {
   if (isTestRuntime()) {
     return null;
@@ -237,7 +244,12 @@ async function generateAiBroll(params: {
     return generatedAssetUrl("broll", filename);
   }
   try {
-    const bytes = await generateImageWithOpenAI(prompt, { size: "1536x1024" });
+    const bytes = await generateImageWithOpenAI(prompt, {
+      size: "1536x1024",
+      ...(params.singlePaidAttempt
+        ? { requestAttempts: 1, allowModelFallback: false }
+        : {}),
+    });
     await writeFile(outputPath, bytes);
     if ((await validateLocalImageFile(outputPath)) === false) {
       return null;
@@ -373,19 +385,26 @@ async function galleryBrollForSegment(params: {
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
   seed: string;
+  requiredAssetIds?: readonly string[];
 }): Promise<FrameBroll | null> {
   const { playbook, slot } = params;
   const librarySlot = slot.librarySlot;
   if (params.isPreReveal && (librarySlot === "product_bridge" || librarySlot === "cta_card")) {
     return null;
   }
+  const listedCandidates = await listDapitalLibraryCandidatesForSlot({
+    companyId: playbook.companyId as never,
+    slot: librarySlot,
+    limit: params.requiredAssetIds === undefined ? 4 : 200,
+    segment: plannedSegmentFor(slot, params.segment, params.text, playbook.companyId),
+  });
+  const requiredAssetIds = params.requiredAssetIds === undefined
+    ? undefined
+    : new Set(params.requiredAssetIds.map((assetId) => assetId.trim()).filter(Boolean));
   const candidates = rotateNearTopCandidates(
-    await listDapitalLibraryCandidatesForSlot({
-      companyId: playbook.companyId as never,
-      slot: librarySlot,
-      limit: 4,
-      segment: plannedSegmentFor(slot, params.segment, params.text, playbook.companyId),
-    }),
+    requiredAssetIds === undefined
+      ? listedCandidates
+      : listedCandidates.filter((candidate) => requiredAssetIds.has(candidate.clipId)),
     (candidate) => candidate.score,
     `${params.seed}:${librarySlot}:${params.segment.lineNumber}`,
   );
@@ -454,10 +473,12 @@ async function generatedBrollForSegment(params: {
   videoGenBudget: VideoGenBudget;
   seed: string;
   usedBrollUrls: Set<string>;
+  contractBound?: boolean;
 }): Promise<FrameBroll | null> {
   const beatConfig = params.playbook.beatBroll!;
   const videoConfig = beatConfig.aiVideo;
   const videoEligible =
+    !params.contractBound &&
     videoConfig?.enabled &&
     params.usedVideoCount < videoConfig.maxPerVideo &&
     params.slot.librarySlot !== "hook_graphic" &&
@@ -486,13 +507,18 @@ async function generatedBrollForSegment(params: {
       };
     }
   }
-  if (params.usedGeneratedCount >= beatConfig.maxGeneratedImages) return null;
+  // In contract mode the server has already selected a bounded set of AI-only
+  // lines (and rejected product/proof/CTA AI). Do not apply the legacy whole-
+  // video image cap a second time: each approved AI line gets one cached still
+  // attempt, while a single line still cannot retry or fan out to AI video.
+  if (!params.contractBound && params.usedGeneratedCount >= beatConfig.maxGeneratedImages) return null;
   const generatedUrl = await generateAiBroll({
     playbook: params.playbook,
     slot: params.slot,
     spokenText: params.text,
     context: contextForSegment(params.inputProps, params.segment),
     seed: `${params.seed}:${params.segment.lineNumber}:${params.slot.name}`,
+    singlePaidAttempt: params.contractBound,
   });
   if (!generatedUrl) return null;
   return {
@@ -522,16 +548,32 @@ async function brollForSegment(params: {
   usedBrollUrls: Set<string>;
   isPreReveal: boolean;
   preferGeneratedConcept?: boolean;
+  contractLine?: ExclusiveVisualContractLine;
 }): Promise<FrameBroll | null> {
   const { playbook } = params;
   const beatConfig = playbook.beatBroll!;
   const text = params.beat?.spokenText || params.segment.text;
   let slot = slotForText(playbook, text, params.beat?.function, params.segment.speaker);
+  if (params.contractLine && slot.librarySlot !== params.contractLine.slot) {
+    const contractSlot = beatConfig.slots.find((candidate) =>
+      candidate.librarySlot === params.contractLine?.slot,
+    );
+    if (!contractSlot) {
+      return null;
+    }
+    slot = contractSlot;
+  }
   const isProductSlot = (candidate: PlaybookSlot): boolean =>
     candidate.isProductSlot === true ||
     candidate.librarySlot === "product_bridge" ||
     candidate.librarySlot === "cta_card";
   if (params.isPreReveal && isProductSlot(slot)) {
+    if (params.contractLine) {
+      // Do not silently substitute a semantic clip for a contract-bound
+      // product line. A product reveal before the permitted window is a
+      // script/contract error and must fail closed.
+      return null;
+    }
     // No brand visuals before the first reveal — cover the line with
     // situational footage instead.
     const fallbackName = slot.name === beatConfig.ctaSlot ? undefined : beatConfig.defaultSlot;
@@ -545,13 +587,35 @@ async function brollForSegment(params: {
     return null;
   }
 
-  if (params.preferGeneratedConcept && slot.librarySlot === "concept_visual" && !isProductSlot(slot)) {
+  const contractAllowsAi = exclusiveContractLineAllowsAiFallback(params.contractLine);
+  const contractHasAssets = (params.contractLine?.assetIds.length ?? 0) > 0;
+  if (params.contractLine && contractAllowsAi && !contractHasAssets &&
+    slot.librarySlot === "concept_visual" && !isProductSlot(slot)) {
+    // Each contract-selected AI line owns one paid still attempt. Return its
+    // outcome, including failure, so this same line cannot fall through and
+    // submit a second image request. Other separated AI lines retain their
+    // own independent attempts.
+    return generatedBrollForSegment({
+      ...params,
+      slot,
+      text,
+      startFrame,
+      durationFrames,
+      contractBound: true,
+    });
+  }
+  if (
+    !params.contractLine && params.preferGeneratedConcept &&
+    slot.librarySlot === "concept_visual" &&
+    !isProductSlot(slot)
+  ) {
     const requiredAi = await generatedBrollForSegment({
       ...params,
       slot,
       text,
       startFrame,
       durationFrames,
+      contractBound: false,
     });
     if (requiredAi) return requiredAi;
   }
@@ -564,9 +628,17 @@ async function brollForSegment(params: {
     usedBrollUrls: params.usedBrollUrls,
     isPreReveal: params.isPreReveal,
     seed: params.seed,
+    requiredAssetIds: params.contractLine?.assetIds,
   });
   if (gallery) {
     return gallery;
+  }
+
+  if (params.contractLine) {
+    if (!contractAllowsAi || isProductSlot(slot) || slot.librarySlot === "proof_source") {
+      return null;
+    }
+    return null;
   }
 
   if (isProductSlot(slot)) {
@@ -672,13 +744,30 @@ function buildBrollSfxEvents(playbook: BrandPlaybook, segments: FrameSegment[], 
 
 export async function applyPlaybookBrollToFrameProps(
   inputProps: MainCompositionInputProps,
+  qualityContract?: ExclusiveVisualContract,
 ): Promise<MainCompositionInputProps> {
   const playbook = inputProps.companyId ? loadBrandPlaybook(inputProps.companyId) : null;
   if (!playbook || playbook.brollEngine !== "playbook" || !playbook.beatBroll || !inputProps.beatTimeline) {
     return inputProps;
   }
+  if (
+    qualityContract &&
+    (
+      qualityContract.companyId !== playbook.companyId ||
+      !qualityContract.approved ||
+      qualityContract.errors.length > 0
+    )
+  ) {
+    throw new Error("Playbook B-roll renderer received an invalid exclusive visual contract.");
+  }
   const beatConfig = playbook.beatBroll;
   const brandRegex = wordRegex(playbook.brandMentionPattern);
+  const contractLines = new Map(
+    qualityContract?.companyId === playbook.companyId && qualityContract.approved && qualityContract.errors.length === 0
+      ? qualityContract.lines.map((line) => [line.lineNumber, line] as const)
+      : [],
+  );
+  const contractBound = contractLines.size > 0;
 
   const beatsByLine = new Map<number, BeatTimelineBeat[]>();
   for (const beat of inputProps.beatTimeline.beats) {
@@ -690,7 +779,10 @@ export async function applyPlaybookBrollToFrameProps(
   const seed = seedFromInputProps(inputProps);
   let generatedCount = 0;
   let videoCount = 0;
-  let requiredAiUsed = false;
+  // Legacy renders reserve one generated concept. Contract renders do not use
+  // this global flag: the contract may deliberately alternate several AI
+  // concepts with several approved gallery lines.
+  let legacyRequiredAiUsed = false;
   // Paid-submit budget shared across the whole video: failed generations
   // consume it too, so a broken provider can't multiply billed calls.
   const videoGenBudget: VideoGenBudget = { paidCalls: 0 };
@@ -721,6 +813,11 @@ export async function applyPlaybookBrollToFrameProps(
   }
   for (let index = 0; index < inputProps.segments.length; index += 1) {
     const segment = inputProps.segments[index];
+    const contractLine = contractLines.get(segment.lineNumber);
+    if (exclusiveContractLineContinuesPreviousVisual(contractLine)) {
+      segments.push({ ...segment, broll: null, brolls: [] });
+      continue;
+    }
     if (coveredBySpan.has(index)) {
       // The previous line's spanning clip already covers this one.
       segments.push({ ...segment, broll: null, brolls: [] });
@@ -733,7 +830,7 @@ export async function applyPlaybookBrollToFrameProps(
     }
     // The first brand mention plays the official reveal clip — the brand's
     // first appearance must be the polished promo.
-    if (!hasUsedRevealAd && beatConfig.revealClipId && revealIndex >= 1 && index === revealIndex) {
+    if (!contractLine && !hasUsedRevealAd && beatConfig.revealClipId && revealIndex >= 1 && index === revealIndex) {
       const ad = await cacheDapitalLibraryClipUrl(beatConfig.revealClipId).catch(() => null);
       if (ad && !usedBrollUrls.has(ad.url)) {
         hasUsedRevealAd = true;
@@ -782,17 +879,18 @@ export async function applyPlaybookBrollToFrameProps(
     // (operator: "sometimes two lines can just use one long video"). Kept
     // occasional by the length gates so it reads as a deliberate long take.
     const next = inputProps.segments[index + 1];
-    const spanCandidate = await brollForSegment({
-      playbook, inputProps, segment,
-      beat: targetBeats[0],
-      usedGeneratedCount: generatedCount,
-      usedVideoCount: videoCount,
-      videoGenBudget, brandRefBudget, seed, usedBrollUrls,
-      isPreReveal: isPreReveal(index),
-      preferGeneratedConcept: !requiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
-    });
+    const spanCandidate = contractBound ? null : await brollForSegment({
+        playbook, inputProps, segment,
+        beat: targetBeats[0],
+        usedGeneratedCount: generatedCount,
+        usedVideoCount: videoCount,
+        videoGenBudget, brandRefBudget, seed, usedBrollUrls,
+        isPreReveal: isPreReveal(index),
+        preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
+        contractLine,
+      });
     if (spanCandidate?.source === "generated") {
-      requiredAiUsed = true;
+      legacyRequiredAiUsed = true;
       if (spanCandidate.mediaType === "video") videoCount += 1;
       else generatedCount += 1;
     }
@@ -807,6 +905,7 @@ export async function applyPlaybookBrollToFrameProps(
     const spanEnd = next ? absStartFrame[index + 1] + next.durationInFrames - RHYTHM_GAP_FRAMES : spanStart;
     const spanDurationSec = (spanEnd - spanStart) / fps;
     const spanEligible =
+      !contractBound &&
       !beatConfig.disableCrossLineSpan &&
       spanCandidate &&
       spanClipIsContent &&
@@ -864,6 +963,15 @@ export async function applyPlaybookBrollToFrameProps(
       const wantForMaxHold = Math.ceil(segment.durationInFrames / maxHoldFrames);
       panelCount = Math.min(Math.max(panelCount, Math.min(wantForMaxHold, capByMinHold)), capByMinHold);
     }
+    if (contractLine) {
+      // A contract is line-level. Bound its panel count to the approved asset
+      // set, and reserve one paid generation for each selected AI-only line.
+      // Otherwise a long sentence split into multiple beats could multiply
+      // image/video calls even though preflight approved only one concept.
+      panelCount = contractLine.assetIds.length === 0
+        ? 1
+        : Math.min(panelCount, contractLine.assetIds.length);
+    }
     // Reuse the clip already fetched for the span probe as the first panel so
     // we don't fetch (and pay for / dedup) twice.
     let firstPanelClip: FrameBroll | null = spanCandidate;
@@ -895,10 +1003,11 @@ export async function applyPlaybookBrollToFrameProps(
           seed,
           usedBrollUrls,
           isPreReveal: isPreReveal(index),
-          preferGeneratedConcept: !requiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
+          preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
+          contractLine,
         });
         if (brollRaw?.source === "generated") {
-          requiredAiUsed = true;
+          legacyRequiredAiUsed = true;
           if (brollRaw.mediaType === "video") {
             videoCount += 1;
           } else {
@@ -918,7 +1027,9 @@ export async function applyPlaybookBrollToFrameProps(
           continue;
         }
         const fallbackSlot = beatConfig.slots.find((s) => s.name === beatConfig.defaultSlot) ?? beatConfig.slots[0];
-        const ref = fallbackSlot ? brandReferenceBroll(playbook, segment, fallbackSlot) : null;
+        const ref = !contractLine && fallbackSlot
+          ? brandReferenceBroll(playbook, segment, fallbackSlot)
+          : null;
         if (ref) {
           const placedRef = finalizePanel({ ...ref, startFrame: windowStart, endFrame: windowEnd }, segment);
           if (placedRef) panels.push(placedRef);

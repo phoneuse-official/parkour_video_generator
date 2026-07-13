@@ -107,8 +107,8 @@ async function enqueueExclusive(): Promise<void> {
     label: argValue("label") ?? `${company} exclusive batch ${start}-${start + limit - 1}`,
     kind: "exclusive-batch",
     resourceClass: "render-heavy",
-    resourceUnits: Math.max(1, numberArg("resource-units", 4)),
-    priority: numberArg("priority", 50),
+    resourceUnits: 8,
+    priority: company === "dapital" ? 90 : 80,
     command,
     cwd: WEB_ROOT,
     uniqueKey,
@@ -126,13 +126,16 @@ async function enqueueCommand(): Promise<void> {
   const id = argValue("id");
   const label = argValue("label") ?? id ?? "Scheduled command";
   const kind = (argValue("kind") ?? "generic") as "exclusive-batch" | "remix" | "growth" | "generic";
-  const resourceClass = (argValue("resource") ?? "render-heavy") as "render-heavy" | "light";
+  const requestedResourceClass = (argValue("resource") ?? "render-heavy") as "render-heavy" | "light";
+  const resourceClass = kind === "exclusive-batch" ? "render-heavy" : requestedResourceClass;
   const { task, created } = await enqueueVpsSchedulerTask({
     id,
     label,
     kind,
     resourceClass,
-    resourceUnits: resourceClass === "light" ? 0 : Math.max(1, numberArg("resource-units", 4)),
+    resourceUnits: kind === "exclusive-batch"
+      ? 8
+      : resourceClass === "light" ? 0 : Math.max(1, numberArg("resource-units", 4)),
     priority: numberArg("priority", 10),
     command,
     cwd: argValue("cwd") ?? REPO_ROOT,

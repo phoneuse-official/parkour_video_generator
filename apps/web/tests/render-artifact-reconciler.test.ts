@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { it } from "node:test";
 
+const CONTRACT_DIGEST = "a".repeat(64);
+
 it("deduplicates a shared client render root and classifies exclusive versus production files", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "render-reconcile-"));
   const renders = path.join(root, "renders");
@@ -39,7 +41,7 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
       gateDecision: "pass",
       readyToPost: true,
       repairRound: 0,
-      metadata: { runtimeOwned: true },
+      metadata: { runtimeOwned: true, contractDigest: CONTRACT_DIGEST },
     });
     store.markArtifactSuperseded(
       "exclusive:dapital:runtime-semantic-id",
@@ -80,7 +82,10 @@ it("deduplicates a shared client render root and classifies exclusive versus pro
     assert.equal(preserved?.qaStatus, "superseded");
     assert.equal(preserved?.parentArtifactId, "exclusive:dapital:runtime-parent");
     assert.equal(preserved?.supersededBy, "exclusive:dapital:runtime-repair1");
-    assert.deepEqual(preserved?.metadata, { runtimeOwned: true });
+    assert.deepEqual(preserved?.metadata, {
+      runtimeOwned: true,
+      contractDigest: CONTRACT_DIGEST,
+    });
 
     // Reconciliation may have created the path-hash row first. A later runtime
     // semantic ID must update that same row rather than violate file-path uniqueness.

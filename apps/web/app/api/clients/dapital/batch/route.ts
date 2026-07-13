@@ -7,11 +7,11 @@ import {
   normalizeDapitalBatchParams,
   readDapitalBatchRun,
   startClientBatchRun,
-  startDapitalBatchRun,
 } from "@/lib/dapitalClientBatch";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
+import { requireExclusiveBatchRequestKey } from "@/lib/exclusiveBatchRequestKey";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -57,10 +57,8 @@ async function post(request: NextRequest) {
   try {
     const body = await request.json().catch(() => ({}));
     const params = normalizeDapitalBatchParams(body);
-    const requestKey = request.headers.get("idempotency-key")?.trim();
-    const run = requestKey && /^[a-zA-Z0-9._:-]{8,120}$/.test(requestKey)
-      ? await startClientBatchRun({ ...params, clientId: "dapital" }, { requestKey })
-      : await startDapitalBatchRun(params);
+    const requestKey = requireExclusiveBatchRequestKey(request.headers.get("idempotency-key"));
+    const run = await startClientBatchRun({ ...params, clientId: "dapital" }, { requestKey });
     return NextResponse.json({ ok: true, run });
   } catch (error) {
     if (error instanceof ExclusiveBatchInventoryError) {

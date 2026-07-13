@@ -16,6 +16,8 @@ import {
 import type { CompanyId } from "@/config/brand";
 import { getGeneratedPropsPath, getGeneratedRenderPath } from "@/lib/generatedPathsCore";
 import type {
+  BeatTimelineBeat,
+  EvidenceExpectation,
   MainCompositionInputProps,
   TwelveLabsGateChecks,
   TwelveLabsGateIssue,
@@ -246,15 +248,26 @@ export function buildGatePrompt(params: {
       .map((p) => `[${p.startSec.toFixed(1)}-${p.endSec.toFixed(1)}s] ${p.title}`)
       .join("\n");
   };
-  const allBeats = props.beatTimeline?.beats ?? [];
-  const beatLines = allBeats
-    .filter((beat) => beat.function === "proof" || beat.function === "claim")
-    .slice(0, 80)
-    .map((beat) =>
-      `[${beat.startSec.toFixed(1)}-${(beat.startSec + beat.durationSec).toFixed(1)}s] ${beat.function}` +
-      (beat.evidenceCard.type !== "none" ? ` evidence:${beat.evidenceCard.type}` : "") +
-      ` "${beat.spokenText.slice(0, 80)}"`,
-    )
+  const allBeats = (props.beatTimeline?.beats ?? [])
+    .filter((beat) => beat.spokenText.trim().length > 0);
+  const expectationForBeat = (beat: BeatTimelineBeat): EvidenceExpectation => {
+    if (beat.evidenceCard.expectation) return beat.evidenceCard.expectation;
+    // Historical persisted props predate the richer contract. Preserve their
+    // conservative behavior while allowing every old beat into semantic QA.
+    if (beat.function === "cta") return "cta";
+    return beat.evidenceCard.sourceRequired ? "literal_source" : "semantic";
+  };
+  const buildBeatLines = (spokenTextChars: number): string => allBeats
+    .map((beat) => {
+      const expectation = expectationForBeat(beat);
+      const spoken = spokenTextChars > 0
+        ? ` "${beat.spokenText.slice(0, spokenTextChars)}"`
+        : "";
+      return `[${beat.startSec.toFixed(1)}-${(beat.startSec + beat.durationSec).toFixed(1)}s]` +
+        ` expectation:${expectation} function:${beat.function}` +
+        (beat.evidenceCard.type !== "none" ? ` evidence:${beat.evidenceCard.type}` : "") +
+        spoken;
+    })
     .join("\n");
 
   const assemble = (script: string, beats: string, panels: string): string => [
@@ -298,15 +311,23 @@ export function buildGatePrompt(params: {
         ]
       : []),
     "",
-    "STYLE CONTRACT — this format is meme-forward commentary, not a documentary:",
-    "reaction memes, comedy clips, and atmosphere footage on hook/contrast/reaction/cta",
-    "windows are the INTENDED style. Grade those windows on timing and energy, never",
-    "flag them as generic_visual or broll_mismatch for being memes. Only windows tagged",
-    "proof or claim in the beat timeline require literal, believable evidence panels.",
+    "VISUAL CONTRACT — evaluate EVERY non-empty beat listed in the timeline:",
+    "- semantic: the overlay, character reaction, or intentional visual beat must match",
+    "  the spoken meaning, emotion, and timing. Meme/comedy/atmosphere footage is allowed;",
+    "  never flag them as generic_visual or broll_mismatch for being memes alone. DO flag an",
+    "  unrelated, mistimed, contradictory, or interchangeable visual.",
+    "- official_product: the window MUST show authorized official product material, such",
+    "  as a real operator-approved product capture or an overlay listed as 'official ...'",
+    "  or 'library: <brand>_official_*'. AI concepts, stock scenes, generic app mockups,",
+    "  memes, and gameplay do not satisfy an official_product window.",
+    "- literal_source: the window MUST show literal, believable evidence matching the",
+    "  exact external fact, number, named entity, report, or policy in the narration.",
+    "- cta: the visual must reinforce the requested audience action and must not introduce",
+    "  a different keyword, product, offer, or action.",
     "",
     "Judge whether this video is genuinely ready to publish. Check each item strictly:",
     "1. Is the hook clear within the first 2 seconds (a person skimming must instantly get the tension)?",
-    "2. For windows tagged proof/claim ONLY: does the overlay panel show believable evidence matching the narration? Flag those windows when the panel is unrelated, contradicts the claim, or is missing entirely. Never grade the gameplay background as if it were the evidence, and never flag meme/atmosphere windows under this rule.",
+    "2. Check the expectation tag for EVERY beat. For semantic beats, flag unrelated or mistimed visuals without demanding a source card. For official_product beats, require authorized official product material. For literal_source beats, require literal evidence for the exact claim. Never grade the gameplay background as if it were the evidence.",
     "3. Are captions readable on their own (size, outline, duration)? Flag ONLY when a caption covers the key content of an overlay panel, or is truly unreadable — the busy background behind captions is normal for this format and never a defect.",
     isNonAdGrowthReview
       ? "4. CTA rule: this is non-ad educational Growth content. Do not require a CTA and never report cta_missing for this video."
@@ -335,16 +356,19 @@ export function buildGatePrompt(params: {
   // it is safely under Pegasus's 2000-token hard limit. The panel schedule
   // survives until the last stages — it is the anchor that stops background
   // misattribution, worth more than beat tags under pressure.
-  let beats = beatLines;
+  let beats = buildBeatLines(80);
   let panels = buildPanelLines(56);
   let prompt = assemble(scriptLines, beats, panels);
   const shrinkStages: Array<() => void> = [
     () => { scriptLines = buildScriptLines(64, 60); },
-    () => { beats = ""; },
+    () => { beats = buildBeatLines(48); },
     () => { scriptLines = buildScriptLines(40, 60); },
+    () => { beats = buildBeatLines(28); },
     () => { panels = buildPanelLines(32); },
     () => { scriptLines = buildScriptLines(28, 48); },
+    () => { beats = buildBeatLines(12); },
     () => { scriptLines = buildScriptLines(20, 36); },
+    () => { beats = buildBeatLines(0); },
     () => { panels = ""; },
     () => { scriptLines = buildScriptLines(14, 24); },
   ];

@@ -26,6 +26,16 @@ import { buildSopComplianceReport, inferScriptMode } from "@/lib/sopCompliance";
 import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
 import { normalizeSourceMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
+import { getBrandPlaybook } from "@/lib/brandPlaybooks";
+import {
+  buildExclusiveVisualContract,
+  createExclusiveVisualContractAuthority,
+  isExclusiveVisualContract,
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualContract,
+  type ExclusiveVisualContractAuthority,
+} from "@/lib/exclusiveVisualContract";
+import { validateProductionInventoryScript } from "@/lib/scriptGeneration";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import {
@@ -39,6 +49,7 @@ import {
   ensureGeneratedDirs,
   generatedAssetUrl,
   getGeneratedPropsPath,
+  getGeneratedQualityContractPath,
   writeGeneratedJsonAtomically,
 } from "@/lib/generatedPaths";
 import {
@@ -51,6 +62,7 @@ import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
+import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
 import { preflightStudioMedia } from "@/lib/studioMediaPreflight";
 import {
   isScriptMode,
@@ -994,6 +1006,12 @@ async function post(req: Request) {
     sourceMedia?: unknown;
     scriptMode?: unknown;
     brollMode?: unknown;
+    qualityContract?: unknown;
+    /** No-spend server authority lookup used by the batch CLI before it
+     * decides whether an existing render is a valid cache hit. */
+    preflightOnly?: unknown;
+    /** Pins the actual generation to the exact no-spend preflight result. */
+    authoritativeContractDigest?: unknown;
   };
   try {
     body = await req.json();
@@ -1045,11 +1063,42 @@ async function post(req: Request) {
   const sourceMedia = normalizeSourceMedia(body.sourceMedia);
   const fastLibraryBroll = isFastLibraryBrollMode(body.brollMode);
   const requestedScriptMode = isScriptMode(body.scriptMode) ? body.scriptMode : undefined;
+  const isGoldenExclusiveCompany = company.id === "dapital" || company.id === "cluely";
+  const hasAdIntent = textMentionsCompany(script, company) || textLooksLikeCta(script);
+  const requiresExclusiveQualityPreflight = isGoldenExclusiveCompany && (
+    requestedScriptMode !== "technical_explainer" || hasAdIntent
+  );
+
+  if (
+    isGoldenExclusiveCompany &&
+    requestedScriptMode === "technical_explainer" &&
+    hasAdIntent
+  ) {
+    return NextResponse.json(
+      {
+        error: "Branded Dapital/Cluely scripts cannot use technical_explainer to bypass the exclusive quality contract.",
+        code: "EXCLUSIVE_SCRIPT_MODE_MISMATCH",
+      },
+      { status: 422 },
+    );
+  }
+
+  if (requiresExclusiveQualityPreflight && body.enableBroll === false) {
+    return NextResponse.json(
+      {
+        error: "Dapital/Cluely soft-ad renders require approved B-roll; enableBroll=false is not allowed.",
+        code: "EXCLUSIVE_BROLL_REQUIRED",
+      },
+      { status: 422 },
+    );
+  }
 
   let parsed: InputSegment[];
   try {
     parsed = parseScript(script);
-    parsed = ensureDapitalFinalCta(parsed, company.id, requestedScriptMode);
+    if (!requiresExclusiveQualityPreflight) {
+      parsed = ensureDapitalFinalCta(parsed, company.id, requestedScriptMode);
+    }
   } catch (error) {
     if (error instanceof ScriptParseError) {
       return NextResponse.json(
@@ -1071,7 +1120,119 @@ async function post(req: Request) {
     );
   }
 
+  let authoritativeQualityContract: ExclusiveVisualContract | undefined;
+  let authoritativeQualityContractAuthority: ExclusiveVisualContractAuthority | undefined;
+  if (requiresExclusiveQualityPreflight) {
+    if (body.qualityContract !== undefined && !isExclusiveVisualContract(body.qualityContract)) {
+      return NextResponse.json(
+        {
+          error: "qualityContract is malformed.",
+          code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+        },
+        { status: 422 },
+      );
+    }
+    const submittedContract = isExclusiveVisualContract(body.qualityContract)
+      ? body.qualityContract
+      : undefined;
+    const deterministicIssues = validateProductionInventoryScript(
+      company.id,
+      script,
+      submittedContract,
+    );
+    const submittedBindingIssues = submittedContract
+      ? validateExclusiveVisualContractBinding(submittedContract, company.id, script)
+      : [];
+    const preflightIssues = [...new Set([...deterministicIssues, ...submittedBindingIssues])];
+    if (preflightIssues.length > 0) {
+      return NextResponse.json(
+        {
+          error: "Exclusive script failed the pre-TTS production gate.",
+          code: "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED",
+          issues: preflightIssues,
+        },
+        { status: 422 },
+      );
+    }
+
+    const sopPlaybook = getBrandPlaybook(company);
+    const approvedCtaTokens = [
+      ...(sopPlaybook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
+      ...(sopPlaybook?.cta_library.discount_codes.map((item) => item.code) ?? []),
+    ];
+    // Rebuild from the server's current asset inventory. The caller's
+    // contract is transport metadata, not authority, and sourceUrl/postText
+    // are deliberately not treated as trusted evidence receipts.
+    authoritativeQualityContract = await buildExclusiveVisualContract({
+      companyId: company.id,
+      referenceId: submittedContract?.referenceId ?? "runtime",
+      script,
+      approvedCtaTokens,
+    });
+    if (!authoritativeQualityContract.approved) {
+      return NextResponse.json(
+        {
+          error: "Exclusive script has no complete approved visual plan, so generation stopped before TTS or AI media spend.",
+          code: "EXCLUSIVE_VISUAL_PREFLIGHT_FAILED",
+          issues: authoritativeQualityContract.errors,
+        },
+        { status: 422 },
+      );
+    }
+    authoritativeQualityContractAuthority = createExclusiveVisualContractAuthority(
+      authoritativeQualityContract,
+    );
+    if (
+      body.authoritativeContractDigest !== undefined &&
+      (typeof body.authoritativeContractDigest !== "string" ||
+        !/^[a-f0-9]{64}$/.test(body.authoritativeContractDigest))
+    ) {
+      return NextResponse.json(
+        {
+          error: "authoritativeContractDigest must be a lowercase SHA-256 digest.",
+          code: "EXCLUSIVE_VISUAL_CONTRACT_DIGEST_INVALID",
+        },
+        { status: 422 },
+      );
+    }
+    if (
+      typeof body.authoritativeContractDigest === "string" &&
+      body.authoritativeContractDigest !== authoritativeQualityContractAuthority.digest
+    ) {
+      return NextResponse.json(
+        {
+          error: "Approved visual inventory changed after preflight; request a fresh no-spend contract before generating.",
+          code: "EXCLUSIVE_VISUAL_CONTRACT_CHANGED",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
+  if (body.preflightOnly === true) {
+    if (!authoritativeQualityContractAuthority) {
+      return NextResponse.json(
+        {
+          error: "No-spend visual contract preflight is only available for production-quality Dapital/Cluely scripts.",
+          code: "EXCLUSIVE_VISUAL_PREFLIGHT_NOT_REQUIRED",
+        },
+        { status: 422 },
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      authoritativeQualityContract: authoritativeQualityContractAuthority,
+    });
+  }
+
   const scopedVariantId = getCompanyScopedVariantId(company.id, variantId);
+  const generationLock = await acquireExclusiveGenerationLock({ scopedVariantId });
+  if (!generationLock.acquired) {
+    return NextResponse.json({
+      error: `Generation for ${scopedVariantId} is already in progress.`,
+      code: "GENERATION_IN_PROGRESS",
+    }, { status: 409 });
+  }
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -1104,6 +1265,15 @@ async function post(req: Request) {
 
       try {
         await ensureGeneratedDirs();
+        if (authoritativeQualityContractAuthority) {
+          // Persist the server authority after the scoped generation lock is
+          // owned but before planning, TTS, or AI media can spend anything.
+          await writeGeneratedJsonAtomically(
+            getGeneratedQualityContractPath(company.id, variantId),
+            authoritativeQualityContractAuthority,
+          );
+          send("authority", authoritativeQualityContractAuthority);
+        }
         send("progress", { stage: "planning", progress: 0.05 });
         const recentCreativeUsage = useCreativeDiversity
           ? readRecentCreativeUsage({
@@ -1389,6 +1559,7 @@ async function post(req: Request) {
           companyAssetFolder: company.assetFolder,
           scriptMode,
           background: null,
+          authoritativeQualityContract: authoritativeQualityContractAuthority,
           segments: body.enableBroll === false
             ? rendered.filter((segment): segment is RenderedSegment => segment !== null)
             : extendBrollCoverage(
@@ -1549,8 +1720,10 @@ async function post(req: Request) {
           companyId: company.id,
           enableBroll: body.enableBroll !== false,
           scriptMode,
+          script,
           segments: planned,
           props: renderProps,
+          qualityContract: authoritativeQualityContract,
         });
 
         const variantPath = getGeneratedPropsPath(company.id, variantId);
@@ -1574,6 +1747,7 @@ async function post(req: Request) {
         const message = error instanceof Error ? error.message : String(error);
         send("error", { message });
       } finally {
+        await generationLock.release();
         close();
       }
     },
