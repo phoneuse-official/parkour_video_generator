@@ -354,9 +354,9 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "PROVEN DAPITAL STORY GRAMMAR (derived from the original 60 approved videos):",
       "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-190 spoken words; hard allowance remains 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: Stewie is already losing, confused, late, noisy, or overwhelmed; Peter names the hidden mechanism in plain English.",
-      "Turns 3-5: skepticism, a concrete example, and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans.",
-      "Turns 6-8: reveal Dapital only after the pain is obvious. State only an approved capability, then show how the same scene changes.",
-      "The final 1-2 turns acknowledge judgment or risk, land a memorable punchline, and end with one natural approved CTA without turning the ending into an ad read.",
+      "Turns 3-8: deepen skepticism with concrete examples and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans, and do not name the brand yet.",
+      "Turn 9: reveal Dapital only after the pain is obvious, using only the approved canonical brand bridge.",
+      "Turns 10-12: show how the same scene changes, keep judgment with the person, land a memorable punchline, and end with the approved canonical CTA without turning the ending into an ad read.",
       "Every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction to show. A pure moral, slogan, or process filler line fails.",
     ].join("\n");
   }
@@ -365,9 +365,9 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "PROVEN CLUELY STORY GRAMMAR (derived from the original 60 approved videos):",
       "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-200 spoken words; hard allowance remains 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: open inside one high-pressure call, interview, meeting, negotiation, or awkward pause; Peter identifies the mistake or pressure mechanism.",
-      "Turns 3-5: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice.",
-      "Turns 6-8: reveal Cluely only after the live pressure is obvious. Use only approved live-context/response support language; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",
-      "The final 1-2 turns keep personal judgment with the speaker, land a punchline, and end with one natural approved CTA.",
+      "Turns 3-8: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice, and do not name the brand yet.",
+      "Turn 9: reveal Cluely only after the live pressure is obvious, using only the approved canonical brand bridge; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",
+      "Turns 10-12: keep personal judgment with the speaker, land a punchline, and end with the approved canonical CTA.",
       "Every turn must give an editor a concrete person, action, object, expression, screen, room, or physical reaction to show. Abstract filler fails.",
     ].join("\n");
   }

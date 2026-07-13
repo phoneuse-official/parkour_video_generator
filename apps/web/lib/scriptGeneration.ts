@@ -149,6 +149,20 @@ const INVENTORY_LINE_MAX_WORDS = 32;
 // provider does not reliably enforce JSON Schema regex word counts, so an
 // eight-word margin is intentional; the acceptance gate remains 32.
 const INVENTORY_WRITER_LINE_TARGET_WORDS = 24;
+const STRICT_ANTHROPIC_TURN_SLOTS = Array.from(
+  { length: STRICT_INVENTORY_WRITER_LINES },
+  (_, index) => {
+    const turnNumber = index + 1;
+    const speaker = turnNumber % 2 === 1 ? "Stewie" as const : "Peter" as const;
+    return {
+      key: `turn_${String(turnNumber).padStart(2, "0")}_${speaker.toLowerCase()}`,
+      speaker,
+    };
+  },
+);
+const STRICT_ANTHROPIC_SPEAKER_SEQUENCE = STRICT_ANTHROPIC_TURN_SLOTS
+  .map((slot, index) => `turn ${index + 1} ${slot.speaker}`)
+  .join(", ");
 const INVENTORY_COMPLETE_SENTENCE_END = /[.!?]["'’”)]?$/u;
 const INVENTORY_INCOMPLETE_TRAILING_WORD = /\b(?:(?:a|an|the|and|or|but|because|if|when|while|that|which|whose|whether)|(?:research|source|context|notes?|market|decision|choice)['’]s)\s*[.!?]?["'’”)]?$/i;
 const INVENTORY_ESCAPE_ARTIFACT = /\\/u;
@@ -185,12 +199,13 @@ export function scriptGenerationMaxAttempts(
 }
 
 /** Three candidates amortize Sonnet's long first-token latency without asking
- * the gateway for an unwieldy 60-script document. Override stays bounded so
- * operators can fall back to single-script requests during provider trouble. */
+ * the gateway for an unwieldy 60-script document. The strict Anthropic writer
+ * has exactly three fixed script slots, so the operator override is bounded to
+ * that transport contract while still allowing one-script fallback. */
 export function sourceFreeInventoryRequestBatchSize(companyId: string): number {
   if (companyId !== "dapital" && companyId !== "cluely") return 5;
   const configured = Number.parseInt(process.env.EXCLUSIVE_SCRIPT_REQUEST_BATCH_SIZE ?? "3", 10);
-  return Math.max(1, Math.min(5, Number.isFinite(configured) ? configured : 3));
+  return Math.max(1, Math.min(3, Number.isFinite(configured) ? configured : 3));
 }
 
 export function sourceFreeInventoryMaxAttempts(
@@ -263,6 +278,20 @@ export function sourceFreeInventoryPlacementLineWindow(
   placement: { min: number; max: number },
 ): { minLine: number; maxLine: number } {
   return productPlacementLineWindow(lineCount, placement);
+}
+
+export function strictSourceFreeProductTimingGuidance(
+  companyName: string,
+  placement: { min: number; max: number },
+  writerTargetLines = STRICT_INVENTORY_WRITER_LINES,
+): string {
+  const placementLines = productPlacementLineWindow(writerTargetLines, placement);
+  if (9 < placementLines.minLine || 9 > placementLines.maxLine) {
+    throw new RangeError(
+      `Fixed strict source-free brand turn 9 is outside the configured ${placement.min}-${placement.max}% placement window.`,
+    );
+  }
+  return `HARD product timing: the FIRST ${companyName} mention is the canonical brand bridge at fixed turn 9 of the ${writerTargetLines}-turn script. No other turn may name the brand. Turn 9 remains inside the configured ${placement.min}-${placement.max}% window (valid lines ${placementLines.minLine}-${placementLines.maxLine}).`;
 }
 
 export function scriptGenerationAngleRotation(
@@ -505,9 +534,9 @@ export function sourceFreeInventoryCanonicalCopyGuidance(
     : [];
   return [
     "CANONICAL COPY ENVELOPE — the writer and the local gate must count the same final words:",
-    "Use exactly one BRAND BODY below verbatim, with only the alternating Peter: or Stewie: speaker prefix added. Do not add, remove, or paraphrase a word:",
+    "Use exactly one BRAND BODY below verbatim as the complete spoken body in its assigned turn. Represent the required alternating speaker only through the active output format; do not add a speaker label inside a body-only text field. Do not add, remove, or paraphrase a word:",
     ...brandBodies.map((body) => `- ${JSON.stringify(body)}`),
-    "Use exactly one CTA BODY below verbatim as line 12, with only the required alternating speaker prefix added. Do not add, remove, or paraphrase a word:",
+    "Use exactly one CTA BODY below verbatim as the complete spoken body in turn 12. Represent the required speaker only through the active output format; do not add a speaker label inside a body-only text field. Do not add, remove, or paraphrase a word:",
     ...(ctaBodies.length > 0
       ? ctaBodies.map((body) => `- ${JSON.stringify(body)}`)
       : ["- NO APPROVED CTA BODY IS CONFIGURED; do not invent one."]),
@@ -537,18 +566,18 @@ export function sourceFreeInventoryCtaVocabularyGuidance(
 export function sourceFreeInventoryVisualTurnBlueprint(): string {
   return [
     "FIXED 12-TURN VISUAL ALLOCATION — use every turn exactly as assigned below; do not move, merge, or substitute a visual mode:",
-    "Turn 1: REQUIRED HOOK GALLERY ANCHOR. Use at least 3 exact match terms from that Gxx hook anchor in a present physical scene. Never use the angle brief's unlisted creative object here and never use AI.",
-    "Turn 2: AI CONCEPT A. Use the assigned brief's creative setting or object in a literal present scene that does not strongly match any listed gallery option. Include at least one explicit AI-eligibility noun or action from: phone, screen, laptop, desk, room, call, meeting, interview, camera, headphones, post, headline, link, screenshot, chart, feed, timeline, group chat, message, note, tab, hand, face, eye, door, wall, map, office, calendar, microphone, keyboard, window, scroll, opens, closes, reads, types, stares, points, pauses, sweats, freezes, clicks, shows, holds, walks, sits, stands.",
-    "Turn 3: PURE CONTINUATION REACTION. Begin with Wait, Fair, or Exactly; use at most 8 spoken words and add no fact, product, CTA, visual noun, or action.",
-    "Turn 4: REQUIRED CONCEPT GALLERY ANCHOR 1. Use at least 3 of only that anchor's exact match terms in a present physical scene.",
-    "Turn 5: PURE CONTINUATION REACTION. Begin with a different starter from Wait, Fair, or Exactly; use at most 8 spoken words and add no fact, product, CTA, visual noun, or action.",
-    "Turn 6: AI CONCEPT B. Follow the Turn 2 AI rule with a different brief object or action. Turn 4 is the required strong gallery separator between the two AI concepts.",
-    "Turn 7: NON-ANCHOR GALLERY. Choose one listed concept_visual option that is not either required concept anchor, use at least 3 exact match terms from only that option, and keep the description physical rather than claiming what a chart, post, or source proves.",
-    "Turn 8: REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION. Use at least 3 of only that anchor's exact match terms in a present physical scene. In the same turn, state an explicit unresolved personal tension before the bridge: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed.",
-    "Turn 9: CANONICAL BRAND BRIDGE. Use exactly one listed BRAND BODY verbatim and no other product capability.",
-    "Turn 10: AI CONCEPT C — POST-BRAND PAYOFF. Stay in the same scene and put a clear person or concrete subject near the start. Show one personal observation or action change with a recognized concrete noun or action from the Turn 2 list, but do not say what the product does, add another capability or CTA, or strongly match any listed gallery option.",
-    "Turn 11: PERSONAL-CONCLUSION CONTINUATION. Begin with Wait, Fair, or Exactly and immediately name I, you, or another person. Use at most 8 spoken words, use different wording from Turns 3 and 5, and add no concrete visual noun or action, product, CTA, or external fact; land only the person's judgment or punchline.",
-    "Turn 12: CANONICAL CTA. Use exactly one listed CTA BODY verbatim.",
+    "Turn 1: STEWIE — REQUIRED HOOK GALLERY ANCHOR. Use at least 3 exact match terms from that Gxx hook anchor in a present physical scene. Never use the angle brief's unlisted creative object here and never use AI.",
+    "Turn 2: PETER — AI CONCEPT A. Use the assigned brief's creative setting or object in a literal present scene that does not strongly match any listed gallery option. Include at least one explicit AI-eligibility noun or action from: phone, screen, laptop, desk, room, call, meeting, interview, camera, headphones, post, headline, link, screenshot, chart, feed, timeline, group chat, message, note, tab, hand, face, eye, door, wall, map, office, calendar, microphone, keyboard, window, scroll, opens, closes, reads, types, stares, points, pauses, sweats, freezes, clicks, shows, holds, walks, sits, stands.",
+    "Turn 3: STEWIE — PURE CONTINUATION REACTION. Begin with Wait, Fair, or Exactly; use at most 8 spoken words and add no fact, product, CTA, visual noun, or action.",
+    "Turn 4: PETER — REQUIRED CONCEPT GALLERY ANCHOR 1. Use at least 3 of only that anchor's exact match terms in a present physical scene.",
+    "Turn 5: STEWIE — PURE CONTINUATION REACTION. Begin with a different starter from Wait, Fair, or Exactly; use at most 8 spoken words and add no fact, product, CTA, visual noun, or action.",
+    "Turn 6: PETER — AI CONCEPT B. Follow the Turn 2 AI rule with a different brief object or action. Turn 4 is the required strong gallery separator between the two AI concepts.",
+    "Turn 7: STEWIE — NON-ANCHOR GALLERY. Choose one listed concept_visual option that is not either required concept anchor, use at least 3 exact match terms from only that option, and keep the description physical rather than claiming what a chart, post, or source proves.",
+    "Turn 8: PETER — REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION. Use at least 3 of only that anchor's exact match terms in a present physical scene. In the same turn, state an explicit unresolved personal tension before the bridge: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed.",
+    "Turn 9: STEWIE — CANONICAL BRAND BRIDGE. Use exactly one listed BRAND BODY verbatim and no other product capability.",
+    "Turn 10: PETER — AI CONCEPT C — POST-BRAND PAYOFF. Stay in the same scene and put a clear person or concrete subject near the start. Show one personal observation or action change with a recognized concrete noun or action from the Turn 2 list, but do not say what the product does, add another capability or CTA, or strongly match any listed gallery option.",
+    "Turn 11: STEWIE — PERSONAL-CONCLUSION CONTINUATION. Begin with Wait, Fair, or Exactly and immediately name I, you, or another person. Use at most 8 spoken words, use different wording from Turns 3 and 5, and add no concrete visual noun or action, product, CTA, or external fact; land only the person's judgment or punchline.",
+    "Turn 12: PETER — CANONICAL CTA. Use exactly one listed CTA BODY verbatim.",
     `Reach the required total word target by expanding only substantive Turns 1, 2, 4, 6, 7, 8, and 10 while keeping each at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words. Never lengthen the three continuation reactions or alter the canonical brand and CTA bodies.`,
   ].join("\n");
 }
@@ -565,6 +594,7 @@ export function sourceFreeInventoryHardChecklist(
     companyId === "dapital"
       ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand concrete personal actions or reactions if the draft is short; never add an external fact.`
       : `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and 165-200 spoken words total; the unchanged hard acceptance range is 145-220. Expand concrete personal actions or reactions if the draft is short; never add an external fact.`,
+    `Exact speaker sequence: ${STRICT_ANTHROPIC_SPEAKER_SEQUENCE}. Never swap, repeat, or infer a different speaker.`,
     "Line 3 and line 5 must each begin immediately after the speaker label with a different unmistakable direct-reaction starter from Wait, Fair, or Exactly. Other wording that merely feels reactive does not satisfy this mechanical check.",
     `Count every line after drafting. Every dialogue line must contain at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the Peter: or Stewie: label. Rewrite an overlong line as one shorter complete thought; do not silently add a turn or break alternation.`,
     "Line 1 is the hook and does not satisfy the separate tension gate. Between line 2 and the single brand bridge, include an explicit unresolved personal tension line; safest is the line immediately before the bridge. Use a recognizable form such as I could not compare the post with my note; the original wording, link, context, qualifier, sentence, or notes were missing or lost; or my two summaries disagreed.",
@@ -668,16 +698,19 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
   }
   if (reasons.some((reason) => /complete canonical brand body/i.test(reason))) {
-    corrections.push("Replace the entire brand line with exactly one canonical BRAND BODY listed above verbatim; add only its alternating speaker prefix and delete every extra word.");
+    corrections.push("Replace the entire brand line with exactly one canonical BRAND BODY listed above verbatim as its spoken body; represent the assigned speaker only through the active output format and delete every extra word.");
   }
   if (reasons.some((reason) => /complete canonical CTA body/i.test(reason))) {
-    corrections.push("Replace all of line 12 with exactly one canonical CTA BODY for primary allowedCtas[0] listed above verbatim; add only its alternating speaker prefix and delete every extra word.");
+    corrections.push("Replace the spoken body of turn 12 with exactly one canonical CTA BODY for primary allowedCtas[0] listed above verbatim; represent Peter only through the active output format and delete every extra word.");
   }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
   }
   if (reasons.some((reason) => /explicit reactive turns/i.test(reason))) {
     corrections.push("Rewrite line 3 and line 5 so each begins immediately after its speaker label with a different starter from Wait, Fair, or Exactly. Do not rely on semantically reactive wording outside this mechanical whitelist.");
+  }
+  if (reasons.some((reason) => /alternate Peter and Stewie|Peter and Stewie must alternate|consecutive lines use the same speaker/i.test(reason))) {
+    corrections.push("Restore every speaker field or label to the exact immutable sequence in the preceding hard checklist. Never repeat a speaker on adjacent turns.");
   }
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
     corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit unresolved personal tension using a gate-recognizable form: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed. After drafting, verify that this tension line appears before the brand line, never on or after it.");
@@ -717,6 +750,7 @@ function sourceFreeInventoryRetryInvariant(
   const invariants = [
     "GLOBAL RETRY INVARIANTS — these apply even when the previous rejection named only one issue:",
     `Return exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and recount ${target} spoken words after all edits. The local hard acceptance gates remain unchanged.`,
+    "Keep the immutable speaker sequence from the preceding hard checklist; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
     "Line 3 and line 5 must use different immediate starters from Wait, Fair, or Exactly.",
     "Keep the separate pre-brand tension, all three same-Gxx gallery anchors, the required non-adjacent AI/gallery mix, the single canonical brand bridge, and the canonical line-12 CTA.",
@@ -727,8 +761,13 @@ function sourceFreeInventoryRetryInvariant(
       "Do not use yesterday, last night, last week, last month, earlier today, every, all, most, or many.",
     );
   }
-  invariants.push(sourceFreeInventoryCanonicalCopyGuidance(companyId, allowedCtas));
-  invariants.push(sourceFreeInventoryVisualTurnBlueprint());
+  const primaryCta = allowedCtas[0]?.trim();
+  if (primaryCta) {
+    invariants.push(`The primary canonical CTA token remains exactly ${primaryCta}; do not substitute another configured token.`);
+  }
+  invariants.push(
+    "The preceding canonical-copy envelope and fixed twelve-turn visual-allocation rules remain mandatory and unchanged.",
+  );
   return invariants.join("\n");
 }
 
@@ -1475,6 +1514,93 @@ export function companyScriptsSchema(
   };
 }
 
+function strictAnthropicScriptSlotKey(index: number): string {
+  return `script_${String(index + 1).padStart(2, "0")}`;
+}
+
+function strictAnthropicScriptSlotKeys(expectedCount: number): string[] {
+  if (!Number.isSafeInteger(expectedCount) || expectedCount < 1 || expectedCount > 3) {
+    throw new RangeError("Strict Anthropic company_scripts requires 1-3 fixed script slots.");
+  }
+  return Array.from({ length: expectedCount }, (_, index) => strictAnthropicScriptSlotKey(index));
+}
+
+/** Anthropic cannot enforce maxItems or tuple positions. A fixed object is the
+ * strict writer's transport contract: grammar-constrained script/turn counts,
+ * plus an immutable speaker const at every turn. The normalized response still
+ * passes through the existing array-based local validators and quality gates. */
+export function strictCompanyScriptsAnthropicSchema(
+  expectedCount: number,
+): Record<string, unknown> {
+  const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
+  const turnKeys = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key);
+  const turnDefinition = (speaker: "Peter" | "Stewie"): Record<string, unknown> => ({
+    type: "object",
+    required: ["speaker", "text"],
+    additionalProperties: false,
+    properties: {
+      speaker: {
+        type: "string",
+        const: speaker,
+        description: `the immutable speaker for this turn; must be exactly ${speaker}`,
+      },
+      text: {
+        type: "string",
+        description: `the complete utterance body only, without Peter: or Stewie:; target 1-${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, never exceed the local 32-word gate, and end with terminal punctuation`,
+      },
+    },
+  });
+  const strictScript = {
+    type: "object",
+    required: ["angle", ...turnKeys],
+    additionalProperties: false,
+    properties: {
+      angle: {
+        type: "string",
+        description: "the assigned Gxx ID followed by a 3-8 word content angle title",
+      },
+      ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => [
+        slot.key,
+        { $ref: `#/$defs/${slot.speaker === "Stewie" ? "stewieTurn" : "peterTurn"}` },
+      ])),
+    },
+  };
+  return {
+    type: "object",
+    required: ["scripts"],
+    additionalProperties: false,
+    properties: {
+      scripts: {
+        type: "object",
+        required: scriptSlots,
+        additionalProperties: false,
+        description: `exactly ${expectedCount} scripts in assignment order, with no extras or omissions`,
+        properties: Object.fromEntries(scriptSlots.map((slot) => [
+          slot,
+          { $ref: "#/$defs/strictScript" },
+        ])),
+      },
+    },
+    $defs: {
+      stewieTurn: turnDefinition("Stewie"),
+      peterTurn: turnDefinition("Peter"),
+      strictScript,
+    },
+  };
+}
+
+export function strictCompanyScriptsAnthropicOutputPrompt(expectedCount: number): string {
+  const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
+  const turnSlots = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key).join(", ");
+  return [
+    "STRICT ANTHROPIC FIXED-SLOT OUTPUT — return exactly one root object with exactly one key named scripts.",
+    `scripts is an object with exactly these properties in assignment order: ${scriptSlots.join(", ")}. script_01 corresponds to the first ANGLE ASSIGNMENT, script_02 to the second, and script_03 to the third when present.`,
+    `Each script object contains exactly angle and these twelve turn objects: ${turnSlots}.`,
+    "Each turn object contains exactly speaker and text. The schema fixes speaker to the immutable Stewie/Peter sequence. text contains only the utterance body: do not repeat Peter:, Stewie:, the turn key, or any structural label inside text.",
+    "When another instruction says a phrase begins immediately after the speaker label, put that phrase at the beginning of text. The server assembles the schema-fixed speaker and text, then applies every unchanged local gate.",
+  ].join("\n");
+}
+
 export type InventoryDialogueReview = {
   index: number;
   pass: boolean;
@@ -1691,6 +1817,107 @@ export function normalizeInventoryScriptProviderEnvelope(
     }
   }
   return value;
+}
+
+function strictCompanyScriptsObject(value: unknown, fieldPath: string): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${fieldPath} must be an object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function assertStrictCompanyScriptsKeys(
+  record: Record<string, unknown>,
+  expectedKeys: readonly string[],
+  fieldPath: string,
+): void {
+  const actual = Object.keys(record).sort();
+  const expected = [...expectedKeys].sort();
+  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
+    throw new Error(`${fieldPath} must contain exactly ${expected.join(", ")}`);
+  }
+}
+
+/** Fail-closed adapter for the strict Anthropic fixed-slot wire contract.
+ * It accepts the direct schema root or the one exact schema-name envelope seen
+ * from compatible gateways, but never repairs or accepts the old array shape.
+ * It only serializes the schema-fixed speaker identity into the canonical local
+ * line representation, after which every existing validator and gate runs. */
+export function normalizeStrictCompanyScriptsAnthropicResponse(
+  value: unknown,
+  expectedCount: number,
+): unknown {
+  const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
+  let root = strictCompanyScriptsObject(value, "company_scripts output");
+  if (Object.prototype.hasOwnProperty.call(root, "company_scripts")) {
+    assertStrictCompanyScriptsKeys(root, ["company_scripts"], "company_scripts output envelope");
+    root = strictCompanyScriptsObject(
+      root.company_scripts,
+      "company_scripts output envelope.company_scripts",
+    );
+  }
+  assertStrictCompanyScriptsKeys(root, ["scripts"], "company_scripts output");
+  const scriptsObject = strictCompanyScriptsObject(root.scripts, "company_scripts scripts");
+  assertStrictCompanyScriptsKeys(scriptsObject, scriptSlots, "company_scripts scripts");
+  const expectedScriptKeys = ["angle", ...STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key)];
+  const scripts: InventoryScriptCandidate[] = [];
+
+  for (const [scriptIndex, scriptSlot] of scriptSlots.entries()) {
+    const script = strictCompanyScriptsObject(
+      scriptsObject[scriptSlot],
+      `company_scripts scripts.${scriptSlot}`,
+    );
+    assertStrictCompanyScriptsKeys(
+      script,
+      expectedScriptKeys,
+      `company_scripts scripts.${scriptSlot}`,
+    );
+    if (typeof script.angle !== "string" || script.angle.trim().length === 0) {
+      throw new Error(`company_scripts scripts.${scriptSlot}.angle must be a non-empty string`);
+    }
+    if (INVENTORY_ANGLE_CONTROL.test(script.angle)) {
+      throw new Error(
+        `company_scripts scripts.${scriptSlot}.angle must be a single line without control characters`,
+      );
+    }
+
+    const lines = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => {
+      const turnPath = `company_scripts scripts.${scriptSlot}.${slot.key}`;
+      const turn = strictCompanyScriptsObject(script[slot.key], turnPath);
+      assertStrictCompanyScriptsKeys(turn, ["speaker", "text"], turnPath);
+      // Anthropic documents that string const/enum capitalization can vary.
+      // The fixed slot key remains authoritative; accept casing only, reject a
+      // different speaker, and always emit the canonical slot speaker below.
+      if (typeof turn.speaker !== "string" || turn.speaker.toLowerCase() !== slot.speaker.toLowerCase()) {
+        throw new Error(`${turnPath}.speaker must identify ${slot.speaker} (case-insensitive)`);
+      }
+      if (typeof turn.text !== "string" || turn.text.trim().length === 0) {
+        throw new Error(`${turnPath}.text must be a non-empty string`);
+      }
+      const normalizedTurnText = turn.text.normalize("NFKC");
+      if (
+        INVENTORY_RETRY_DRAFT_CONTROL.test(normalizedTurnText) ||
+        INVENTORY_RETRY_DRAFT_FORMAT_CONTROL.test(normalizedTurnText)
+      ) {
+        throw new Error(`${turnPath}.text must be a single line without control characters`);
+      }
+      if (normalizedTurnText.includes("\\")) {
+        throw new Error(`${turnPath}.text must not contain backslash escape artifacts`);
+      }
+      if (/\b(?:Peter|Stewie)\s*:/iu.test(normalizedTurnText)) {
+        throw new Error(`${turnPath}.text must not contain an embedded speaker label`);
+      }
+      return `${slot.speaker}: ${turn.text.trim()}`;
+    });
+    scripts.push({ angle: script.angle.trim(), lines });
+
+    // Keep the index bound explicit in error paths and future refactors; the
+    // fixed script slot, not object enumeration order, owns assignment order.
+    if (scriptSlot !== strictAnthropicScriptSlotKey(scriptIndex)) {
+      throw new Error("company_scripts scripts fixed-slot order is invalid");
+    }
+  }
+  return { scripts };
 }
 
 function inventoryScriptResponseRows(value: unknown, expectedCount?: number): unknown[] {
@@ -2102,6 +2329,7 @@ export async function generateCompanyScripts(params: {
       if (angleWindow.length === 0) continue;
     }
     const expectedCandidateCount = angleWindow.length || attemptSize;
+    const strictAnthropicFixedSlots = strictSourceFreeCompany && generationProvider === "anthropic";
     const writerTargetLines = strictSourceFreeCompany
       ? STRICT_INVENTORY_WRITER_LINES
       : INVENTORY_SCRIPT_TARGET_LINES;
@@ -2176,13 +2404,17 @@ export async function generateCompanyScripts(params: {
       visualPaletteGuidance,
       strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
       strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
-      `OUTPUT JSON ROOT: return exactly one root object with exactly one key named "scripts". "scripts" is an array containing exactly ${expectedCandidateCount} object${expectedCandidateCount === 1 ? "" : "s"}; every object contains exactly "angle" and "lines". Never put "angle" or "lines" directly on the root, and never wrap the root in "company_scripts".`,
+      strictAnthropicFixedSlots
+        ? strictCompanyScriptsAnthropicOutputPrompt(expectedCandidateCount)
+        : `OUTPUT JSON ROOT: return exactly one root object with exactly one key named "scripts". "scripts" is an array containing exactly ${expectedCandidateCount} object${expectedCandidateCount === 1 ? "" : "s"}; every object contains exactly "angle" and "lines". Never put "angle" or "lines" directly on the root, and never wrap the root in "company_scripts".`,
       acceptedHookGuidance,
-      `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two funny characters riffing, not an ad read.`,
+      strictAnthropicFixedSlots
+        ? `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Use each schema-fixed turn slot exactly once; its speaker const is authoritative. Put only the utterance body in text, with no speaker prefix, embedded newline, hook label, or CTA label. Dialogue must sound like two funny characters riffing, not an ad read.`
+        : `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two funny characters riffing, not an ad read.`,
       `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one hidden mechanism through questions, reactions, and a visual example; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`,
       placement
-        ? params.companyId === "dapital"
-          ? `HARD product timing: the FIRST Dapital mention must land at ${placement.min}-${placement.max}% of dialogue progress (approximately target lines ${placementLines.minLine}-${placementLines.maxLine} in an ${writerTargetLines}-turn script). Do not force a fixed line number.`
+        ? strictSourceFreeCompany
+          ? strictSourceFreeProductTimingGuidance(company.name, placement, writerTargetLines)
           : `HARD product timing: the FIRST ${company.name} mention must land at ${placement.min}-${placement.max}% of dialogue progress (approximately target lines ${placementLines.minLine}-${placementLines.maxLine}).`
         : "",
       sourceFreeInventoryCtaVocabularyGuidance(allowedCtas, strictSourceFreeCompany),
@@ -2219,7 +2451,9 @@ export async function generateCompanyScripts(params: {
       const temperature = params.temperature ?? (
         strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
       );
-      const schema = companyScriptsSchema(expectedCandidateCount, { strictSourceFreeCompany });
+      const schema = strictAnthropicFixedSlots
+        ? strictCompanyScriptsAnthropicSchema(expectedCandidateCount)
+        : companyScriptsSchema(expectedCandidateCount, { strictSourceFreeCompany });
       const rawResult = generationProvider === "anthropic"
         ? await claudeStructuredOutput<unknown>({
             prompt,
@@ -2250,8 +2484,11 @@ export async function generateCompanyScripts(params: {
             // regenerating the same hooks it was just told to avoid.
             temperature,
           });
+      const normalizedProviderResult = strictAnthropicFixedSlots
+        ? normalizeStrictCompanyScriptsAnthropicResponse(rawResult, expectedCandidateCount)
+        : normalizeInventoryScriptProviderEnvelope(rawResult, expectedCandidateCount);
       result = partitionInventoryScriptResponse(
-        normalizeInventoryScriptProviderEnvelope(rawResult, expectedCandidateCount),
+        normalizedProviderResult,
         expectedCandidateCount,
         { expectedLineCount: strictSourceFreeCompany ? STRICT_INVENTORY_WRITER_LINES : undefined },
       );

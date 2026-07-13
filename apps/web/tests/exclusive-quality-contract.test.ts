@@ -79,6 +79,8 @@ describe("exclusive golden corpora", () => {
       assert.match(prompt, /exactly 12 alternating dialogue turns/i);
       assert.match(prompt, /start with Stewie/i);
       assert.match(prompt, /reveal .+ only after the (?:pain|live pressure) is obvious/i);
+      assert.match(prompt, /Turn 9: reveal/i);
+      assert.doesNotMatch(prompt, /Turns 6-8: reveal/i);
       assert.match(prompt, /every turn must give an editor a concrete/i);
     }
   });

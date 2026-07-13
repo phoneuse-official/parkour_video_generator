@@ -20,6 +20,7 @@ import {
   normalizeInventoryBrandBridge,
   normalizeInventoryScriptLine,
   normalizeInventoryScriptProviderEnvelope,
+  normalizeStrictCompanyScriptsAnthropicResponse,
   normalizeSourceFreeInventoryCopy,
   partitionInventoryScriptResponse,
   isSourceFreeInventoryTerritory,
@@ -37,6 +38,9 @@ import {
   sourceFreeInventoryRequestBatchSize,
   sourceFreeInventoryWriterMaxTokens,
   sourceFreeInventoryWriterThinking,
+  strictCompanyScriptsAnthropicOutputPrompt,
+  strictCompanyScriptsAnthropicSchema,
+  strictSourceFreeProductTimingGuidance,
   scriptGenerationTemperature,
   scriptSimilarity,
   shouldRetryInventoryDialogueReview,
@@ -67,6 +71,7 @@ import {
   validateSourceFreeInventoryClaims,
   validateStrictSourceFreeCanonicalCopy,
 } from "../lib/scriptGeneration";
+import { anthropicStructuredOutputTransportSchema } from "../lib/_node/anthropicClient";
 import { exclusiveGoldenProductionAssignments } from "../lib/exclusiveGoldenCorpus";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
 import { readJsonScripts } from "../scripts/cli-render-batch";
@@ -144,6 +149,18 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryRequestBatchSize("dapital"), 3);
     assert.equal(sourceFreeInventoryRequestBatchSize("cluely"), 3);
     assert.equal(sourceFreeInventoryRequestBatchSize("future-brand"), 5);
+    const originalBatchSize = process.env.EXCLUSIVE_SCRIPT_REQUEST_BATCH_SIZE;
+    try {
+      process.env.EXCLUSIVE_SCRIPT_REQUEST_BATCH_SIZE = "5";
+      assert.equal(
+        sourceFreeInventoryRequestBatchSize("dapital"),
+        3,
+        "the operator override cannot exceed the fixed Anthropic script slots",
+      );
+    } finally {
+      if (originalBatchSize === undefined) delete process.env.EXCLUSIVE_SCRIPT_REQUEST_BATCH_SIZE;
+      else process.env.EXCLUSIVE_SCRIPT_REQUEST_BATCH_SIZE = originalBatchSize;
+    }
     assert.equal(
       scriptGenerationAttemptSize(4, 0, sourceFreeInventoryRequestBatchSize("dapital")),
       3,
@@ -704,6 +721,150 @@ describe("script generation screening", () => {
     );
   });
 
+  it("uses a bounded fixed-slot Anthropic contract and preserves every local gate", () => {
+    const asRecord = (value: unknown): Record<string, unknown> => {
+      assert.ok(value && typeof value === "object" && !Array.isArray(value));
+      return value as Record<string, unknown>;
+    };
+    const schema = strictCompanyScriptsAnthropicSchema(3);
+    const transport = anthropicStructuredOutputTransportSchema(schema);
+    const serialized = JSON.stringify(transport);
+    assert.doesNotMatch(serialized, /"type":"array"/u);
+    assert.doesNotMatch(serialized, /"(?:minItems|maxItems|pattern|prefixItems)"/u);
+
+    const root = asRecord(transport);
+    assert.equal(root.additionalProperties, false);
+    const scripts = asRecord(asRecord(root.properties).scripts);
+    assert.equal(scripts.additionalProperties, false);
+    assert.deepEqual(scripts.required, ["script_01", "script_02", "script_03"]);
+    assert.deepEqual(Object.keys(asRecord(scripts.properties)), ["script_01", "script_02", "script_03"]);
+    const definitions = asRecord(root.$defs);
+    const strictScript = asRecord(definitions.strictScript);
+    assert.equal(strictScript.additionalProperties, false);
+    assert.deepEqual(strictScript.required, [
+      "angle",
+      "turn_01_stewie",
+      "turn_02_peter",
+      "turn_03_stewie",
+      "turn_04_peter",
+      "turn_05_stewie",
+      "turn_06_peter",
+      "turn_07_stewie",
+      "turn_08_peter",
+      "turn_09_stewie",
+      "turn_10_peter",
+      "turn_11_stewie",
+      "turn_12_peter",
+    ]);
+    const stewieTurn = asRecord(definitions.stewieTurn);
+    const peterTurn = asRecord(definitions.peterTurn);
+    assert.equal(stewieTurn.additionalProperties, false);
+    assert.equal(peterTurn.additionalProperties, false);
+    assert.equal(asRecord(asRecord(stewieTurn.properties).speaker).const, "Stewie");
+    assert.equal(asRecord(asRecord(peterTurn.properties).speaker).const, "Peter");
+
+    const makeScript = (angle: string): Record<string, unknown> => ({
+      angle,
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
+        const turn = index + 1;
+        const speaker = turn % 2 === 1 ? "Stewie" : "Peter";
+        const key = `turn_${String(turn).padStart(2, "0")}_${speaker.toLowerCase()}`;
+        return [key, { speaker, text: `Turn ${turn} keeps this complete sentence concise.` }];
+      })),
+    });
+    const wire = {
+      scripts: {
+        script_02: makeScript("G10 — second assignment"),
+        script_01: makeScript("G09 — first assignment"),
+      },
+    };
+    const normalized = normalizeStrictCompanyScriptsAnthropicResponse(wire, 2) as {
+      scripts: Array<{ angle: string; lines: string[] }>;
+    };
+    assert.deepEqual(normalized.scripts.map((script) => script.angle), [
+      "G09 — first assignment",
+      "G10 — second assignment",
+    ]);
+    assert.deepEqual(
+      normalized.scripts[0]?.lines.map((line) => line.split(":", 1)[0]),
+      ["Stewie", "Peter", "Stewie", "Peter", "Stewie", "Peter", "Stewie", "Peter", "Stewie", "Peter", "Stewie", "Peter"],
+    );
+    assert.doesNotThrow(() => validateInventoryScriptResponse(
+      normalized,
+      2,
+      { expectedLineCount: 12 },
+    ));
+    const wrapped = normalizeStrictCompanyScriptsAnthropicResponse(
+      { company_scripts: wire },
+      2,
+    ) as typeof normalized;
+    assert.deepEqual(wrapped, normalized, "the exact production-observed schema-name envelope is accepted");
+    assert.throws(
+      () => normalizeStrictCompanyScriptsAnthropicResponse(
+        { company_scripts: wire, extra: true },
+        2,
+      ),
+      /output envelope must contain exactly company_scripts/i,
+    );
+
+    assert.throws(
+      () => normalizeStrictCompanyScriptsAnthropicResponse({ scripts: [] }, 2),
+      /company_scripts scripts must be an object/i,
+    );
+    const missingScript = structuredClone(wire);
+    Reflect.deleteProperty(missingScript.scripts, "script_02");
+    assert.throws(
+      () => normalizeStrictCompanyScriptsAnthropicResponse(missingScript, 2),
+      /must contain exactly script_01, script_02/i,
+    );
+    const extraTurn = structuredClone(wire);
+    Object.assign(extraTurn.scripts.script_01, { turn_13_stewie: { speaker: "Stewie", text: "No." } });
+    assert.throws(
+      () => normalizeStrictCompanyScriptsAnthropicResponse(extraTurn, 2),
+      /scripts\.script_01 must contain exactly/i,
+    );
+    const wrongSpeaker = structuredClone(wire);
+    const wrongTurn = wrongSpeaker.scripts.script_01.turn_02_peter as { speaker: string };
+    wrongTurn.speaker = "Stewie";
+    assert.throws(
+      () => normalizeStrictCompanyScriptsAnthropicResponse(wrongSpeaker, 2),
+      /turn_02_peter\.speaker must identify Peter/i,
+    );
+    const lowerCaseSpeaker = structuredClone(wire);
+    const lowerCaseTurn = lowerCaseSpeaker.scripts.script_01.turn_02_peter as { speaker: string };
+    lowerCaseTurn.speaker = "peter";
+    const lowerCaseNormalized = normalizeStrictCompanyScriptsAnthropicResponse(
+      lowerCaseSpeaker,
+      2,
+    ) as typeof normalized;
+    assert.match(lowerCaseNormalized.scripts[0]?.lines[1] ?? "", /^Peter: /u);
+    for (const unsafeText of [
+      "Peter: embedded label.",
+      "He wrote (Peter: embedded label).",
+      "He wrote（Ｓｔｅｗｉｅ：embedded full-width label).",
+      "Embedded\nnewline.",
+      "Embedded \\! escape.",
+      "Embedded ＼! full-width escape.",
+      "Embedded \u202Eformat control.",
+    ]) {
+      const unsafe = structuredClone(wire);
+      const unsafeTurn = unsafe.scripts.script_01.turn_01_stewie as { text: string };
+      unsafeTurn.text = unsafeText;
+      assert.throws(
+        () => normalizeStrictCompanyScriptsAnthropicResponse(unsafe, 2),
+        /must not contain an embedded speaker label|single line without control characters|backslash escape artifacts/i,
+      );
+    }
+
+    const outputPrompt = strictCompanyScriptsAnthropicOutputPrompt(3);
+    assert.match(outputPrompt, /script_01, script_02, script_03/i);
+    assert.match(outputPrompt, /turn_01_stewie[\s\S]*turn_12_peter/i);
+    assert.match(outputPrompt, /schema fixes speaker/i);
+    assert.match(outputPrompt, /utterance body/i);
+    assert.doesNotMatch(outputPrompt, /scripts is an array|lines array/i);
+    assert.throws(() => strictCompanyScriptsAnthropicSchema(4), /requires 1-3 fixed script slots/i);
+  });
+
   it("requires a strict ordered semantic dialogue review", () => {
     const schema = inventoryDialogueReviewSchema(2) as {
       properties: { reviews: { minItems: number; maxItems: number } };
@@ -847,18 +1008,18 @@ describe("script generation screening", () => {
     assert.match(canonicalCopy, /Count these exact canonical bodies/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
-    assert.match(visualTurnBlueprint, /Turn 1: REQUIRED HOOK GALLERY ANCHOR/i);
-    assert.match(visualTurnBlueprint, /Turn 2: AI CONCEPT A/i);
-    assert.match(visualTurnBlueprint, /Turn 3: PURE CONTINUATION REACTION/i);
-    assert.match(visualTurnBlueprint, /Turn 4: REQUIRED CONCEPT GALLERY ANCHOR 1/i);
-    assert.match(visualTurnBlueprint, /Turn 6: AI CONCEPT B/i);
-    assert.match(visualTurnBlueprint, /Turn 7: NON-ANCHOR GALLERY/i);
-    assert.match(visualTurnBlueprint, /Turn 8: REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION/i);
-    assert.match(visualTurnBlueprint, /Turn 9: CANONICAL BRAND BRIDGE/i);
-    assert.match(visualTurnBlueprint, /Turn 10: AI CONCEPT C — POST-BRAND PAYOFF/i);
-    assert.match(visualTurnBlueprint, /Turn 11: PERSONAL-CONCLUSION CONTINUATION/i);
+    assert.match(visualTurnBlueprint, /Turn 1: STEWIE — REQUIRED HOOK GALLERY ANCHOR/i);
+    assert.match(visualTurnBlueprint, /Turn 2: PETER — AI CONCEPT A/i);
+    assert.match(visualTurnBlueprint, /Turn 3: STEWIE — PURE CONTINUATION REACTION/i);
+    assert.match(visualTurnBlueprint, /Turn 4: PETER — REQUIRED CONCEPT GALLERY ANCHOR 1/i);
+    assert.match(visualTurnBlueprint, /Turn 6: PETER — AI CONCEPT B/i);
+    assert.match(visualTurnBlueprint, /Turn 7: STEWIE — NON-ANCHOR GALLERY/i);
+    assert.match(visualTurnBlueprint, /Turn 8: PETER — REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION/i);
+    assert.match(visualTurnBlueprint, /Turn 9: STEWIE — CANONICAL BRAND BRIDGE/i);
+    assert.match(visualTurnBlueprint, /Turn 10: PETER — AI CONCEPT C — POST-BRAND PAYOFF/i);
+    assert.match(visualTurnBlueprint, /Turn 11: STEWIE — PERSONAL-CONCLUSION CONTINUATION/i);
     assert.match(visualTurnBlueprint, /immediately name I, you, or another person/i);
-    assert.match(visualTurnBlueprint, /Turn 12: CANONICAL CTA/i);
+    assert.match(visualTurnBlueprint, /Turn 12: PETER — CANONICAL CTA/i);
     assert.match(visualTurnBlueprint, /expanding only substantive Turns 1, 2, 4, 6, 7, 8, and 10/i);
     assert.match(dapitalHardChecklist, /FIXED 12-TURN VISUAL ALLOCATION/i);
     assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
@@ -866,6 +1027,7 @@ describe("script generation screening", () => {
     assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
     assert.match(dapitalHardChecklist, /at most 24 spoken words/i);
     assert.match(dapitalHardChecklist, /exactly 12 alternating turns and 165-190 spoken words total/i);
+    assert.match(dapitalHardChecklist, /turn 1 Stewie, turn 2 Peter[\s\S]*turn 12 Peter/i);
     assert.match(dapitalHardChecklist, /Line 1 is the hook and does not satisfy the separate tension gate/i);
     assert.match(dapitalHardChecklist, /explicit unresolved personal tension/i);
     assert.match(dapitalHardChecklist, /do it, compare it, check it, or file it/i);
@@ -885,15 +1047,29 @@ describe("script generation screening", () => {
     ], DAPITAL_CTAS);
     assert.match(retryCorrection, /GLOBAL RETRY INVARIANTS/i);
     assert.match(retryCorrection, /exactly 12 alternating turns/i);
+    assert.match(retryCorrection, /immutable speaker sequence from the preceding hard checklist/i);
     assert.match(retryCorrection, /165-190 spoken words/i);
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(retryCorrection, /do it, compare it, check it, file it/i);
     assert.match(retryCorrection, /yesterday, last night, last week, last month, earlier today/i);
     assert.match(retryCorrection, /That question/i);
+    const reactiveTurnRetry = sourceFreeInventoryRetryGuidance(
+      "dapital",
+      ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"],
+    );
     assert.match(
-      sourceFreeInventoryRetryGuidance("dapital", ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
+      reactiveTurnRetry,
       /line 3 and line 5.*Wait, Fair, or Exactly/i,
+    );
+    assert.doesNotMatch(
+      reactiveTurnRetry,
+      /Restore every speaker field or label to the exact immutable sequence/i,
+      "speaker-specific issue guidance must only appear for a speaker rejection",
+    );
+    assert.match(
+      sourceFreeInventoryRetryGuidance("dapital", ["inventory script must alternate Peter and Stewie on every turn"]),
+      /Restore every speaker field or label to the exact immutable sequence in the preceding hard checklist/i,
     );
     const productionFailureRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
@@ -2073,6 +2249,45 @@ describe("script generation screening", () => {
       "angle-specific correction data stays at the final hard-checklist tail",
     );
     assert.equal((promptSections.at(-1) ?? "").trim().split("\n").at(-1), "G09: FIX ONLY G09");
+
+    const realRetryPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
+      companyId: "dapital",
+      strictSourceFreeCompany: true,
+      visualPalettes: palettes,
+      allowedCtas: DAPITAL_CTAS,
+      retryGuidance: sourceFreeInventoryRetryGuidance(
+        "dapital",
+        ["inventory script must alternate Peter and Stewie on every turn"],
+        DAPITAL_CTAS,
+      ),
+    }, () => "VISUAL WRITER CHECKLIST SENTINEL");
+    assert.equal(
+      [...realRetryPrompt.matchAll(/CANONICAL COPY ENVELOPE/gu)].length,
+      1,
+      "the retry delta must not duplicate the canonical envelope already in the hard checklist",
+    );
+    assert.equal(
+      [...realRetryPrompt.matchAll(/FIXED 12-TURN VISUAL ALLOCATION/gu)].length,
+      1,
+      "the retry delta must not duplicate the visual blueprint already in the hard checklist",
+    );
+    assert.match(realRetryPrompt, /preceding canonical-copy envelope[\s\S]*remain mandatory/i);
+    assert.match(realRetryPrompt, /turn 1 Stewie[\s\S]*turn 12 Peter/i);
+    assert.equal(
+      [...realRetryPrompt.matchAll(/turn 1 Stewie, turn 2 Peter/gu)].length,
+      1,
+      "the retry prompt must contain the complete immutable speaker sequence exactly once",
+    );
+    const productTiming = strictSourceFreeProductTimingGuidance(
+      "Dapital",
+      { min: 45, max: 80 },
+    );
+    assert.match(productTiming, /canonical brand bridge at fixed turn 9/i);
+    assert.doesNotMatch(productTiming, /Do not force a fixed line number/i);
+    assert.throws(
+      () => strictSourceFreeProductTimingGuidance("Dapital", { min: 0, max: 20 }),
+      /turn 9 is outside the configured/i,
+    );
 
     const cluelyPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
       companyId: "cluely",
