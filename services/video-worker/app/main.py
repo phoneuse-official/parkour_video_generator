@@ -108,6 +108,7 @@ from .hard_ads import (
     list_hard_ads,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
+    should_preappend_hard_ad_to_source,
     update_hard_ad,
 )
 from .intake import (
@@ -194,7 +195,6 @@ SCRIPT_INPUT_OPTIONS = [
     {"id": "topic", "name": "Topic"},
     {"id": "script", "name": "Script"},
 ]
-REQUIRED_REMIX_PETER_ID = "peter_interviewcoder"
 EDITOR_SYNC_LOCK = threading.Lock()
 EDITOR_SYNC_IN_FLIGHT: set[str] = set()
 REMIX_SOURCE_REFRESH_STATE_LOCK = threading.Lock()
@@ -1257,15 +1257,16 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
     left_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "left")
     right_count = sum(1 for item in valid_character_ids if available_characters[item].get("slot") == "right")
     valid_character_pair = len(valid_character_ids) == 2 and not unknown_character_ids and left_count == 1 and right_count == 1
-    interviewcoder_peter_ready = valid_character_pair and REQUIRED_REMIX_PETER_ID in valid_character_ids
-    hard_ad_ready = False
-    hard_ad_message = "An enabled InterviewCoder hard ad is required for Remix videos."
-    try:
-        _validated_interviewcoder_hard_ad_id(request.hardAdId)
-        hard_ad_ready = True
-        hard_ad_message = "The enabled InterviewCoder hard ad will be appended to the Remix video."
-    except HTTPException as exc:
-        hard_ad_message = str(exc.detail)
+    selected_hard_ad_id = str(request.hardAdId or "").strip()
+    hard_ad_ready = True
+    hard_ad_message = "No hard ad is selected; only the source video will be remixed."
+    if selected_hard_ad_id:
+        try:
+            _validated_hard_ad_id(selected_hard_ad_id)
+            hard_ad_message = "The selected hard ad will be included in the Remix input."
+        except HTTPException as exc:
+            hard_ad_ready = False
+            hard_ad_message = str(exc.detail)
     backgrounds = background_source_summary()
     wants_soft_ad = str(request.projectMode or "growth") == "ad"
     has_soft_ad_brief = bool(
@@ -1291,17 +1292,8 @@ def _remix_preflight_payload(request: JobCreateRequest) -> dict[str, Any]:
             else "Select one left character track and one Peter appearance.",
         ),
         _preflight_check(
-            "interviewcoder-peter",
-            "InterviewCoder Peter",
-            interviewcoder_peter_ready,
-            True,
-            "InterviewCoder Peter is selected for the right track."
-            if interviewcoder_peter_ready
-            else "InterviewCoder Peter is required for Remix videos.",
-        ),
-        _preflight_check(
-            "interviewcoder-hard-ad",
-            "InterviewCoder hard ad",
+            "hard-ad",
+            "Hard ad",
             hard_ad_ready,
             True,
             hard_ad_message,
@@ -2914,6 +2906,10 @@ def _append_hard_ad_for_job(job_id: str, row, final_path: Path) -> Path:
         return final_path
     if not hard_ad_id:
         return final_path
+    if should_preappend_hard_ad_to_source(row):
+        raise RuntimeError(
+            "Selected hard ad is missing from the Remix input; refusing to append an unchanged ad after rendering."
+        )
     hard_ad = get_hard_ad(hard_ad_id)
     if hard_ad is None:
         raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
@@ -2982,15 +2978,36 @@ def _worker_job_work_dir(row) -> Path:
 def _prepare_worker_source_with_hard_ad(row, source_path: Path) -> Path:
     job_id = str(row["id"])
     work_dir = _worker_job_work_dir(row)
-    legacy_output = hard_ad_source_path(job_id, work_dir)
+    if not should_preappend_hard_ad_to_source(row):
+        update_job(job_id, {"original_path": str(source_path), "work_dir": str(work_dir)})
+        return source_path
+
+    output_path = hard_ad_source_path(job_id, work_dir)
     try:
-        if source_path.resolve() == legacy_output.resolve():
+        if source_path.resolve() == output_path.resolve():
             update_job(job_id, {"original_path": str(source_path), "work_dir": str(work_dir)})
             return source_path
     except OSError:
         pass
-    update_job(job_id, {"original_path": str(source_path), "work_dir": str(work_dir)})
-    return source_path
+    if output_path.exists() and output_path.stat().st_size > 1024:
+        update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+        return output_path
+
+    hard_ad_id = row_hard_ad_id(row)
+    hard_ad = get_hard_ad(hard_ad_id)
+    if hard_ad is None:
+        raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+    update_job(job_id, {"phase": "Preparing Remix input", "progress": 7})
+    append_hard_ad_to_video(
+        main_video=source_path,
+        ad=hard_ad,
+        output_path=output_path,
+        variant_profile=None,
+    )
+    if not output_path.exists() or output_path.stat().st_size < 1024:
+        raise RuntimeError("Failed to include the hard ad in the Remix input.")
+    update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+    return output_path
 
 
 def _ensure_worker_source_original(row) -> Path | None:
@@ -3369,32 +3386,7 @@ def _validated_hard_ad_id(value: str) -> str | None:
     return hard_ad_id
 
 
-def _is_interviewcoder_hard_ad(hard_ad: dict[str, Any] | None) -> bool:
-    if not hard_ad:
-        return False
-    text = " ".join(
-        str(hard_ad.get(key) or "")
-        for key in ("label", "brand", "variant")
-    )
-    return "interviewcoder" in re.sub(r"[\s._-]+", "", text).lower()
-
-
-def _validated_interviewcoder_hard_ad_id(value: str) -> str:
-    hard_ad_id = _validated_hard_ad_id(value)
-    if not hard_ad_id:
-        raise HTTPException(
-            status_code=400,
-            detail="An enabled InterviewCoder hard ad is required for Remix videos.",
-        )
-    if not _is_interviewcoder_hard_ad(get_hard_ad(hard_ad_id)):
-        raise HTTPException(
-            status_code=400,
-            detail="The selected hard ad must belong to InterviewCoder.",
-        )
-    return hard_ad_id
-
-
-def _validated_interviewcoder_character_ids(
+def _validated_character_ids(
     character_ids: list[str],
     available_characters: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
@@ -3411,12 +3403,11 @@ def _validated_interviewcoder_character_ids(
         (item for item in valid if available[item].get("slot") == "left"),
         "",
     )
-    if REQUIRED_REMIX_PETER_ID not in valid:
-        raise HTTPException(
-            status_code=400,
-            detail="InterviewCoder Peter is required for Remix videos.",
-        )
-    return [left_id, REQUIRED_REMIX_PETER_ID]
+    right_id = next(
+        (item for item in valid if available[item].get("slot") == "right"),
+        "",
+    )
+    return [left_id, right_id]
 
 
 def _normalized_parent_title(value: str) -> str:
@@ -3649,7 +3640,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     selected_videos = [item for item in request.sourceVideos if bool(item.get("selected"))]
     if not selected_videos:
         raise HTTPException(status_code=400, detail="Select at least one video.")
-    request.selectedCharacterIds = _validated_interviewcoder_character_ids(request.selectedCharacterIds)
+    request.selectedCharacterIds = _validated_character_ids(request.selectedCharacterIds)
     variant_count = max(1, min(100, int(request.variantCount or 1)))
     if len(selected_videos) * variant_count > 100:
         raise HTTPException(status_code=400, detail="Queue up to 100 remix jobs at once.")
@@ -3661,7 +3652,7 @@ def create_jobs(request: JobCreateRequest) -> dict[str, Any]:
     ]
     if len(selected_source_keys) != len(set(selected_source_keys)):
         raise HTTPException(status_code=400, detail="Each automatically discovered Reel can only be selected once.")
-    hard_ad_id = _validated_interviewcoder_hard_ad_id(request.hardAdId)
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
     payloads = [
         _queue_job_payload(
             video,
@@ -4072,11 +4063,15 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     if str(row["status"] or "") != "COMPLETED":
         raise HTTPException(status_code=400, detail="Only completed jobs can be batch-varied.")
     project_mode = str(row["project_mode"] or "growth")
+    hard_ad_id = _validated_hard_ad_id(request.hardAdId)
+    full_remix_for_hard_ad_change = bool(
+        project_mode == "growth" and hard_ad_id != row_hard_ad_id(row)
+    )
 
     parent_work_dir = Path(str(row["work_dir"] or ""))
-    if not parent_work_dir.exists():
+    if not full_remix_for_hard_ad_change and not parent_work_dir.exists():
         raise HTTPException(status_code=400, detail="Parent job work dir is missing; this video cannot be used as a batch master.")
-    if project_mode == "growth":
+    if project_mode == "growth" and not full_remix_for_hard_ad_change:
         case_video, case_plan, _ = resolve_batch_case_artifacts(parent_work_dir)
         if case_video is None:
             raise HTTPException(status_code=400, detail="Parent job is missing the case video needed for batch variants.")
@@ -4107,10 +4102,9 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     count = max(1, min(100, int(request.count)))
     base_subtitle_template = request.subtitleTemplateId.strip() or str(row["subtitle_template_id"] or "signal-yellow")
     base_subtitle_position = request.subtitlePosition.strip() or str(row["subtitle_position"] or "bottom")
-    hard_ad_id = _validated_interviewcoder_hard_ad_id(request.hardAdId)
     available_characters = {item["id"]: item for item in _all_character_options()}
     base_selected_character_ids = _batch_variant_base_character_ids(row, request, available_characters)
-    base_selected_character_ids = _validated_interviewcoder_character_ids(
+    base_selected_character_ids = _validated_character_ids(
         base_selected_character_ids,
         available_characters,
     )
@@ -4158,7 +4152,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "subtitle_position": subtitle_position,
                 "resolution": str(row["resolution"] or "1080x1920"),
                 "output_label": f"{row['title']} · variant {variant_index}",
-                "original_path": row["original_path"],
+                "original_path": None if full_remix_for_hard_ad_change else row["original_path"],
                 "work_dir": None,
                 "final_path": None,
                 "error_message": None,
@@ -4179,7 +4173,7 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
                 "source_identity_json": row["source_identity_json"] if "source_identity_json" in row.keys() else None,
                 "contamination_manifest_path": (
                     row["contamination_manifest_path"]
-                    if "contamination_manifest_path" in row.keys()
+                    if not full_remix_for_hard_ad_change and "contamination_manifest_path" in row.keys()
                     else None
                 ),
             }

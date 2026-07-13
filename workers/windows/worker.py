@@ -394,7 +394,15 @@ def prepare_local_job(
     local_payload["work_dir"] = str(p.JOBS_DIR / job_id)
     if source_original:
         local_payload["original_path"] = str(source_original)
-    if parent_original and local_payload.get("parent_job_id"):
+    job_hard_ad_id = str(job.get("hardAdId") or job.get("hard_ad_id") or "").strip()
+    parent_hard_ad_id = str(
+        (parent or {}).get("hardAdId") or (parent or {}).get("hard_ad_id") or ""
+    ).strip()
+    if (
+        parent_original
+        and local_payload.get("parent_job_id")
+        and job_hard_ad_id == parent_hard_ad_id
+    ):
         local_payload["original_path"] = str(parent_original)
     insert_job(local_payload)
 

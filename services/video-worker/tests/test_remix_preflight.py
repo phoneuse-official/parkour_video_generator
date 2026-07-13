@@ -147,7 +147,7 @@ class RemixPreflightTests(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertIn("one left character track and one Peter appearance", " ".join(payload["blockingIssues"]))
 
-    def test_preflight_requires_interviewcoder_peter(self) -> None:
+    def test_preflight_accepts_a_non_interviewcoder_peter(self) -> None:
         request = valid_request()
         request.selectedCharacterIds = ["stewie_clean", "peter_clean"]
         with (
@@ -168,10 +168,10 @@ class RemixPreflightTests(unittest.TestCase):
         ):
             payload = worker_main._remix_preflight_payload(request)
 
-        self.assertFalse(payload["ok"])
-        self.assertIn("InterviewCoder Peter", " ".join(payload["blockingIssues"]))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["blockingIssues"], [])
 
-    def test_preflight_requires_interviewcoder_hard_ad(self) -> None:
+    def test_preflight_accepts_no_hard_ad(self) -> None:
         request = valid_request()
         request.hardAdId = ""
         with (
@@ -192,8 +192,11 @@ class RemixPreflightTests(unittest.TestCase):
         ):
             payload = worker_main._remix_preflight_payload(request)
 
-        self.assertFalse(payload["ok"])
-        self.assertIn("hard ad", " ".join(payload["blockingIssues"]).lower())
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["blockingIssues"], [])
+        hard_ad_check = next(check for check in payload["checks"] if check["id"] == "hard-ad")
+        self.assertTrue(hard_ad_check["ok"])
+        self.assertIn("No hard ad", hard_ad_check["message"])
 
     def test_preflight_requires_product_brief_for_soft_ad(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

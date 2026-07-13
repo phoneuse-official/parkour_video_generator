@@ -121,8 +121,8 @@ class HardAdVariantTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), b"existing-final")
             self.assertEqual(list(root.glob(".*.part.mp4")), [])
 
-    def test_hard_ads_are_reserved_for_final_stage_append(self) -> None:
-        self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": "ad_1"}))
+    def test_growth_hard_ads_enter_the_remix_input(self) -> None:
+        self.assertTrue(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": "ad_1"}))
         self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "ad", "hard_ad_id": "ad_1"}))
         self.assertFalse(should_preappend_hard_ad_to_source({"project_mode": "growth", "hard_ad_id": ""}))
 
@@ -142,6 +142,34 @@ class HardAdVariantTests(unittest.TestCase):
                 row_has_preappended_hard_ad_source(
                     {"id": "job_123", "work_dir": str(work_dir), "original_path": str(malicious_name)}
                 )
+            )
+
+    def test_creator_cleanup_stops_before_the_preappended_hard_ad(self) -> None:
+        from app import pipeline
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            row = {
+                "id": "job_1",
+                "work_dir": str(work_dir),
+                "hard_ad_id": "ad_1",
+                "original_path": str(work_dir / "job_1_source_with_hard_ad.mp4"),
+            }
+            with mock.patch.object(
+                pipeline, "get_hard_ad", return_value={"id": "ad_1", "durationSec": 10.0}
+            ):
+                analysis_end = pipeline._creator_analysis_end(row, Path(row["original_path"]), 42.0)
+
+            self.assertEqual(analysis_end, 32.0)
+            self.assertEqual(
+                pipeline._segments_before_time(
+                    [
+                        {"start": 30.0, "end": 33.0, "text": "source outro"},
+                        {"start": 33.0, "end": 38.0, "text": "brand hard ad CTA"},
+                    ],
+                    analysis_end,
+                ),
+                [{"start": 30.0, "end": 32.0, "text": "source outro"}],
             )
 
     def test_local_final_append_skips_preappended_source(self) -> None:
@@ -164,7 +192,7 @@ class HardAdVariantTests(unittest.TestCase):
             self.assertEqual(result, final_output)
             append.assert_not_called()
 
-    def test_prepare_remix_source_leaves_hard_ad_for_final_stage(self) -> None:
+    def test_prepare_remix_source_includes_hard_ad_before_rendering(self) -> None:
         from app import pipeline
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -172,17 +200,31 @@ class HardAdVariantTests(unittest.TestCase):
             source = work_dir / "source.mp4"
             source.write_bytes(b"source-video")
             row = {"project_mode": "growth", "hard_ad_id": "ad_1"}
+            expected = work_dir / "job_1_source_with_hard_ad.mp4"
+
+            def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
+                self.assertEqual(main_video, source)
+                self.assertEqual(ad["id"], "ad_1")
+                output_path.write_bytes(b"combined" * 256)
+                return output_path
 
             with mock.patch.object(
-                pipeline, "normalize_source_video", return_value=source
-            ), mock.patch.object(pipeline, "append_hard_ad_to_video") as append, mock.patch.object(
+                pipeline, "normalize_source_video"
+            ) as normalize, mock.patch.object(
+                pipeline, "get_hard_ad", return_value={"id": "ad_1"}
+            ), mock.patch.object(
+                pipeline, "append_hard_ad_to_video", side_effect=fake_append
+            ) as append, mock.patch.object(
                 pipeline, "update_job"
             ) as update_job:
                 result = pipeline.prepare_remix_source_video("job_1", row, source, work_dir)
 
-            self.assertEqual(result, source)
-            append.assert_not_called()
-            update_job.assert_any_call("job_1", {"original_path": str(result)})
+            self.assertEqual(result, expected)
+            normalize.assert_not_called()
+            append.assert_called_once()
+            update_job.assert_any_call(
+                "job_1", {"original_path": str(expected), "work_dir": str(work_dir)}
+            )
 
     def test_prepare_remix_source_does_not_append_hard_ad_twice(self) -> None:
         from app import pipeline
@@ -223,7 +265,7 @@ class HardAdVariantTests(unittest.TestCase):
             self.assertEqual(result, final_output)
             append.assert_not_called()
 
-    def test_server_worker_source_keeps_raw_source_until_final_append(self) -> None:
+    def test_server_prepares_the_same_remix_input_for_remote_workers(self) -> None:
         from app import main as worker_main
 
         def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
@@ -238,23 +280,25 @@ class HardAdVariantTests(unittest.TestCase):
             row = {"id": "job_1", "work_dir": "", "project_mode": "growth", "hard_ad_id": "ad_1"}
 
             with mock.patch.object(worker_main, "JOBS_DIR", jobs_dir), mock.patch.object(
+                worker_main, "get_hard_ad", return_value={"id": "ad_1"}
+            ), mock.patch.object(
                 worker_main, "append_hard_ad_to_video", side_effect=fake_append
             ) as append, mock.patch.object(worker_main, "update_job") as update_job:
                 result = worker_main._prepare_worker_source_with_hard_ad(row, source)
 
-            self.assertEqual(result, source)
-            append.assert_not_called()
+            expected = jobs_dir / "job_1" / "job_1_source_with_hard_ad.mp4"
+            self.assertEqual(result, expected)
+            append.assert_called_once()
             update_job.assert_any_call(
-                "job_1", {"original_path": str(source), "work_dir": str(jobs_dir / "job_1")}
+                "job_1", {"original_path": str(expected), "work_dir": str(jobs_dir / "job_1")}
             )
 
-    def test_final_stage_appends_hard_ad_exactly_once(self) -> None:
+    def test_growth_final_stage_refuses_to_append_an_unchanged_hard_ad(self) -> None:
         from app import pipeline
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir)
             final_output = work_dir / "final.mp4"
-            appended_output = work_dir / "job_1_with_hard_ad.mp4"
             row = {
                 "id": "job_1",
                 "work_dir": str(work_dir),
@@ -263,22 +307,17 @@ class HardAdVariantTests(unittest.TestCase):
                 "original_path": str(work_dir / "raw_original.mp4"),
             }
 
-            def fake_append(*, main_video: Path, ad: dict, output_path: Path, variant_profile=None) -> Path:
-                self.assertEqual(main_video, final_output)
-                self.assertEqual(output_path, appended_output)
-                return output_path
-
             with mock.patch.object(pipeline, "_remote_worker_mode", return_value=False), mock.patch.object(
                 pipeline, "get_hard_ad", return_value={"id": "ad_1"}
-            ), mock.patch.object(pipeline, "append_hard_ad_to_video", side_effect=fake_append) as append, mock.patch.object(
+            ), mock.patch.object(pipeline, "append_hard_ad_to_video") as append, mock.patch.object(
                 pipeline, "update_job"
             ):
-                result = pipeline._append_hard_ad_if_configured(
-                    "job_1", row, final_output, work_dir
-                )
+                with self.assertRaisesRegex(RuntimeError, "refusing to append an unchanged ad"):
+                    pipeline._append_hard_ad_if_configured(
+                        "job_1", row, final_output, work_dir
+                    )
 
-            self.assertEqual(result, appended_output)
-            append.assert_called_once()
+            append.assert_not_called()
 
     def test_variant_with_different_ad_does_not_inherit_parent_preappend_marker(self) -> None:
         from app import pipeline
@@ -311,12 +350,57 @@ class HardAdVariantTests(unittest.TestCase):
             ), mock.patch.object(
                 pipeline, "append_hard_ad_to_video", return_value=child_work / "child_with_hard_ad.mp4"
             ) as append, mock.patch.object(pipeline, "update_job"):
-                result = pipeline._append_hard_ad_if_configured(
-                    "child", child, final_output, child_work
-                )
+                with self.assertRaisesRegex(RuntimeError, "refusing to append an unchanged ad"):
+                    pipeline._append_hard_ad_if_configured(
+                        "child", child, final_output, child_work
+                    )
 
-            self.assertEqual(result, child_work / "child_with_hard_ad.mp4")
-            append.assert_called_once()
+            append.assert_not_called()
+
+    def test_batch_variant_with_a_different_hard_ad_runs_the_full_remix_path(self) -> None:
+        from app import pipeline
+
+        child = {
+            "id": "child",
+            "parent_job_id": "parent",
+            "project_mode": "growth",
+            "hard_ad_id": "ad_2",
+            "variant_index": 2,
+            "subtitle_template_id": "signal-yellow",
+            "subtitle_position": "bottom",
+            "selected_character_ids": '["stewie_clean", "peter_kled"]',
+        }
+        parent = {
+            "id": "parent",
+            "project_mode": "growth",
+            "hard_ad_id": "ad_1",
+        }
+
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(
+            pipeline, "JOBS_DIR", Path(tmp_dir)
+        ), mock.patch.object(
+            pipeline, "get_job_row", side_effect=lambda job_id: parent if job_id == "parent" else child
+        ), mock.patch.object(
+            pipeline, "render_batch_variant_job"
+        ) as render_batch, mock.patch.object(
+            pipeline, "ensure_local_original", side_effect=RuntimeError("full remix path reached")
+        ) as ensure_source, mock.patch.object(
+            pipeline, "update_job"
+        ), mock.patch.object(
+            pipeline, "refund_failed_job_credits"
+        ), mock.patch.object(
+            pipeline, "set_current_job_context"
+        ), mock.patch.object(
+            pipeline, "update_current_job_work_dir"
+        ), mock.patch.object(
+            pipeline, "clear_current_job_context"
+        ), mock.patch.object(
+            pipeline, "write_variant_visual_profile"
+        ):
+            pipeline.process_queued_job("child")
+
+        render_batch.assert_not_called()
+        ensure_source.assert_called_once()
 
 
 class HardAdHealthTests(unittest.TestCase):

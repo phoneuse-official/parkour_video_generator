@@ -18,27 +18,41 @@ from app.main import (  # noqa: E402
     _normalized_parent_title,
     _queue_job_payload,
     _renamed_job_title_for_parent,
-    _validated_interviewcoder_character_ids,
-    _validated_interviewcoder_hard_ad_id,
+    _validated_character_ids,
+    _validated_hard_ad_id,
     _variant_selected_character_ids,
     create_batch_variants,
 )
 
 
 class JobCreationTests(unittest.TestCase):
-    def test_interviewcoder_remix_preset_rejects_wrong_peter_and_hard_ad(self) -> None:
+    def test_remix_requires_one_left_and_one_right_character(self) -> None:
         from fastapi import HTTPException
 
         available = {
             "stewie_clean": {"id": "stewie_clean", "slot": "left"},
             "peter_clean": {"id": "peter_clean", "slot": "right"},
-            "peter_interviewcoder": {"id": "peter_interviewcoder", "slot": "right"},
+            "peter_kled": {"id": "peter_kled", "slot": "right"},
         }
         with self.assertRaises(HTTPException):
-            _validated_interviewcoder_character_ids(
-                ["stewie_clean", "peter_clean"],
+            _validated_character_ids(
+                ["peter_clean", "peter_kled"],
                 available,
             )
+
+    def test_remix_accepts_any_peter_and_optional_healthy_hard_ad(self) -> None:
+        available = {
+            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
+            "peter_kled": {"id": "peter_kled", "slot": "right"},
+        }
+        self.assertEqual(
+            _validated_character_ids(
+                ["stewie_clean", "peter_kled"],
+                available,
+            ),
+            ["stewie_clean", "peter_kled"],
+        )
+        self.assertIsNone(_validated_hard_ad_id(""))
         with mock.patch(
             "app.main.get_hard_ad",
             return_value={
@@ -49,35 +63,10 @@ class JobCreationTests(unittest.TestCase):
                 "configuredEnabled": True,
                 "health": "available",
             },
-        ), self.assertRaises(HTTPException):
-            _validated_interviewcoder_hard_ad_id("ad_other")
-
-    def test_interviewcoder_remix_preset_accepts_required_assets(self) -> None:
-        available = {
-            "stewie_clean": {"id": "stewie_clean", "slot": "left"},
-            "peter_interviewcoder": {"id": "peter_interviewcoder", "slot": "right"},
-        }
-        self.assertEqual(
-            _validated_interviewcoder_character_ids(
-                ["stewie_clean", "peter_interviewcoder"],
-                available,
-            ),
-            ["stewie_clean", "peter_interviewcoder"],
-        )
-        with mock.patch(
-            "app.main.get_hard_ad",
-            return_value={
-                "id": "ad_interviewcoder",
-                "label": "InterviewCoder CTA",
-                "brand": "InterviewCoder",
-                "enabled": True,
-                "configuredEnabled": True,
-                "health": "available",
-            },
         ):
             self.assertEqual(
-                _validated_interviewcoder_hard_ad_id("ad_interviewcoder"),
-                "ad_interviewcoder",
+                _validated_hard_ad_id("ad_other"),
+                "ad_other",
             )
 
     def test_parent_rename_helpers_normalize_and_variant_titles(self) -> None:
@@ -492,6 +481,7 @@ class JobCreationTests(unittest.TestCase):
                 "target_audience": None,
                 "cta_text": None,
                 "editor_state_json": None,
+                "hard_ad_id": "ad_interviewcoder",
                 "remix_source_key": "instagram:REEL123",
                 "source_identity_json": identity,
                 "contamination_manifest_path": str(work_dir / "creator_contamination_manifest.json"),

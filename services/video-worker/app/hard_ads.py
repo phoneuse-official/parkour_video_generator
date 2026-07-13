@@ -279,11 +279,7 @@ def row_project_mode(row: Any) -> str:
 
 
 def should_preappend_hard_ad_to_source(row: Any) -> bool:
-    # Hard ads are appended only after source sanitization, extraction, visual
-    # QA, subtitles, and composition. This keeps the operator's ad untouched
-    # and prevents source-creator cleanup from cutting an ad CTA.
-    _ = row
-    return False
+    return row_project_mode(row) == "growth" and bool(row_hard_ad_id(row))
 
 
 def row_has_preappended_hard_ad_source(

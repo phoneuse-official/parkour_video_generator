@@ -93,6 +93,56 @@ class RemoteWorkerSourceTests(unittest.TestCase):
 
             self.assertEqual(windows_worker.find_original(work_dir), sanitized)
 
+    def test_windows_variant_keeps_claimed_source_when_hard_ad_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jobs_dir = Path(tmp_dir) / "jobs"
+            parent_original = Path(tmp_dir) / "parent_source_with_hard_ad.mp4"
+            child_original = Path(tmp_dir) / "child_source_with_hard_ad.mp4"
+            parent_original.write_bytes(b"parent")
+            child_original.write_bytes(b"child")
+            inserted: list[dict[str, object]] = []
+            parent = {"id": "parent", "hardAdId": "ad_1"}
+            child = {
+                "id": "child",
+                "parentJobId": "parent",
+                "hardAdId": "ad_2",
+            }
+
+            def payload(value: dict[str, object]) -> dict[str, object]:
+                return {
+                    "id": value["id"],
+                    "parent_job_id": value.get("parentJobId"),
+                    "hard_ad_id": value.get("hardAdId"),
+                }
+
+            with mock.patch.object(windows_worker.p, "JOBS_DIR", jobs_dir), mock.patch.object(
+                windows_worker, "init_db"
+            ), mock.patch.object(
+                windows_worker, "delete_local_job_records"
+            ), mock.patch.object(
+                windows_worker, "find_original", return_value=parent_original
+            ), mock.patch.object(
+                windows_worker, "find_final", return_value=None
+            ), mock.patch.object(
+                windows_worker, "mirror_source_original", return_value=child_original
+            ), mock.patch.object(
+                windows_worker, "mirror_uploaded_source"
+            ), mock.patch.object(
+                windows_worker, "as_insert_payload", side_effect=payload
+            ), mock.patch.object(
+                windows_worker, "insert_job", side_effect=inserted.append
+            ):
+                windows_worker.prepare_local_job(
+                    child,
+                    parent,
+                    parent_bundle_url="",
+                    source_original_url="/api/worker/jobs/child/source-original",
+                    source_original_preappended_hard_ad=True,
+                )
+
+            self.assertEqual(len(inserted), 2)
+            self.assertEqual(inserted[1]["original_path"], str(child_original))
+
     def test_windows_receipt_binds_final_and_creator_commit_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir)
@@ -170,7 +220,7 @@ class RemoteWorkerSourceTests(unittest.TestCase):
             self.assertEqual(result, final_path)
             append.assert_not_called()
 
-    def test_server_variant_with_a_different_ad_does_not_inherit_parent_marker(self) -> None:
+    def test_server_variant_with_a_different_ad_refuses_raw_final_append(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             parent_work = root / "parent"
@@ -191,19 +241,17 @@ class RemoteWorkerSourceTests(unittest.TestCase):
                 "hard_ad_id": "ad_2",
             }
             final_path = child_work / "final.mp4"
-            appended = child_work / "final_hard_ad_ad-2.mp4"
-
             with mock.patch.object(
                 worker_main, "get_job_row", return_value=parent
             ), mock.patch.object(
                 worker_main, "get_hard_ad", return_value={"id": "ad_2", "label": "ad-2"}
             ), mock.patch.object(
-                worker_main, "append_hard_ad_to_video", return_value=appended
+                worker_main, "append_hard_ad_to_video"
             ) as append, mock.patch.object(worker_main, "update_job"):
-                result = worker_main._append_hard_ad_for_job("child", child, final_path)
+                with self.assertRaisesRegex(RuntimeError, "refusing to append an unchanged ad"):
+                    worker_main._append_hard_ad_for_job("child", child, final_path)
 
-            self.assertEqual(result, appended)
-            append.assert_called_once()
+            append.assert_not_called()
 
 
 class RemoteWorkerCompletionApiTests(unittest.TestCase):

@@ -349,13 +349,13 @@ test("remix URL intake can queue a worker job with default character tracks", as
             sourceType: "video",
             sourceLabel: "Instagram video",
             sourceRef: "https://www.instagram.com/p/DS-tWvXE8mn/",
-            selectedCharacterIds: ["stewie_clean", "peter_interviewcoder"],
+            selectedCharacterIds: ["stewie_clean", "peter_clean"],
             subtitleTemplateId: "signal-yellow",
             subtitlePosition: "bottom",
             resolution: "1080x1920",
             projectMode: "growth",
             scriptInputMode: "remix",
-            hardAdId: "ad_interviewcoder",
+            hardAdId: null,
           },
         ],
       }),
@@ -385,14 +385,18 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await page.getByRole("button", { name: /^Load URL$/ }).click();
 
   await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
+  await expect(page.getByText("Peter Clean", { exact: true })).toBeVisible();
+  await expect(page.getByText("InterviewCoder Peter", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /No Ad/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /InterviewCoder CTA/i })).toBeVisible();
   await page.getByLabel("Variants per source").fill("4");
   await page.getByRole("button", { name: /Generate 4 remix videos/i }).click();
 
   await expect.poll(() => preflightRequests.length, { timeout: 5_000 }).toBe(1);
   await expect.poll(() => jobRequests.length, { timeout: 5_000 }).toBe(1);
   expect(preflightRequests[0]?.variantCount).toBe(4);
-  expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_interviewcoder"]);
-  expect(jobRequests[0]?.hardAdId).toBe("ad_interviewcoder");
+  expect(jobRequests[0]?.selectedCharacterIds).toEqual(["stewie_clean", "peter_clean"]);
+  expect(jobRequests[0]?.hardAdId).toBe("");
   expect(jobRequests[0]?.variantCount).toBe(4);
   expect(jobRequests[0]?.variationStrategy).toBe("balanced");
   await expect(page.getByText("Queued 4 remix videos.")).toBeVisible();
