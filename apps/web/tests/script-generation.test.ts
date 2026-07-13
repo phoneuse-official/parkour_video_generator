@@ -432,6 +432,12 @@ describe("script generation screening", () => {
     assert.match(prompt, /fewer than two of the transitions from line 8 to 9/i);
     assert.match(prompt, /implausible verb-object pairings and nonparallel conjunctions or comparisons/i);
     assert.match(prompt, /an omitted verb must not accidentally change the literal meaning/i);
+    assert.match(prompt, /actual spoken wording, not a charitable paraphrase/i);
+    assert.match(prompt, /nonidiomatic verb-object or preposition pairing/i);
+    assert.match(prompt, /track speaker ownership and point of view/i);
+    assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
+    assert.match(prompt, /For Dapital only, apply literal meaning especially strictly to lines 8-11/i);
+    assert.match(prompt, /human-sounding action assigned to a post, notes, wording, link, folder, bookmark, screen, or other object/i);
     assert.match(prompt, /generic responsibility slogan that does not answer line 10/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
@@ -526,7 +532,12 @@ describe("script generation screening", () => {
     assert.doesNotMatch(cluelyRetry, /lines 8-11|at least two post-brand/i);
     const cluelyReviewPrompt = inventoryDialogueReviewPrompt("cluely", [INVENTORY_SHAPE_SCRIPT]);
     assert.match(cluelyReviewPrompt, /single line containing the brand is fixed safety copy/i);
+    assert.match(cluelyReviewPrompt, /actual spoken wording, not a charitable paraphrase/i);
+    assert.match(cluelyReviewPrompt, /track speaker ownership and point of view/i);
+    assert.match(cluelyReviewPrompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.doesNotMatch(cluelyReviewPrompt, /Line 7 is fixed safety copy/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /For Dapital only, apply literal meaning especially strictly to lines 8-11/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /object personification|decorative abstraction|poetic or figurative mood imagery/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(!validateInventoryScriptShape(
       INVENTORY_SHAPE_SCRIPT
