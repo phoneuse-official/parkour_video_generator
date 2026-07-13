@@ -76,7 +76,7 @@ describe("exclusive golden corpora", () => {
   it("derives a flexible pain-first production grammar instead of copying old claims", () => {
     for (const companyId of ["dapital", "cluely"] as const) {
       const prompt = exclusiveGoldenStructurePrompt(companyId);
-      assert.match(prompt, /11-12 alternating dialogue turns, target 11/i);
+      assert.match(prompt, /exactly 12 alternating dialogue turns/i);
       assert.match(prompt, /start with Stewie/i);
       assert.match(prompt, /reveal .+ only after the (?:pain|live pressure) is obvious/i);
       assert.match(prompt, /every turn must give an editor a concrete/i);
@@ -88,12 +88,14 @@ describe("exclusive golden corpora", () => {
       for (const reference of exclusiveGoldenCorpus(companyId)) {
         const prompt = exclusiveGoldenReferencePrompt(reference);
         assert.match(prompt, /Production-safe turn rhythm:/i);
-        assert.match(prompt, /Historical line lengths are not production authority/i);
+        assert.match(prompt, /Historical line lengths and beat count are not production authority/i);
+        assert.match(prompt, /current exact 12-turn writer envelope/i);
         assert.doesNotMatch(prompt, /\b\d+w\b/i);
+        assert.doesNotMatch(prompt, /\s->\s/i, "historical sequence length must not leak through a beat list");
         assert.doesNotMatch(prompt, /Proven turn-length rhythm/i);
       }
     }
-    assert.match(exclusiveGoldenStructurePrompt("dapital"), /Target 155-185 spoken words/i);
+    assert.match(exclusiveGoldenStructurePrompt("dapital"), /Target 165-190 spoken words/i);
     assert.match(exclusiveGoldenStructurePrompt("cluely"), /Target 165-200 spoken words/i);
     const g09 = exclusiveGoldenCorpus("dapital").find((reference) => reference.id === "G09");
     assert.ok(g09);

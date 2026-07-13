@@ -42,6 +42,8 @@ import {
   sourceFreeInventoryPlacementLineWindow,
   sourceFreeInventoryAngles,
   sourceFreeInventoryBrandGuidance,
+  sourceFreeInventoryCanonicalCopyGuidance,
+  sourceFreeInventoryCtaVocabularyGuidance,
   sourceFreeInventoryDialogueBlueprint,
   sourceFreeInventoryFinalCheck,
   sourceFreeInventoryGenerationProvider,
@@ -60,6 +62,7 @@ import {
   validateGeneratedScript,
   validateProductionInventoryScript,
   validateSourceFreeInventoryClaims,
+  validateStrictSourceFreeCanonicalCopy,
 } from "../lib/scriptGeneration";
 import { exclusiveGoldenProductionAssignments } from "../lib/exclusiveGoldenCorpus";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
@@ -174,6 +177,14 @@ describe("script generation screening", () => {
     const fiveSchema = companyScriptsSchema(5) as typeof oneSchema;
     assert.equal(fiveSchema.properties.scripts.minItems, 5);
     assert.equal(fiveSchema.properties.scripts.maxItems, 5);
+    const defaultLineEnvelope = companyScriptsSchema(1) as {
+      properties: { scripts: { items: { properties: { lines: { minItems: number; maxItems: number } } } } };
+    };
+    assert.equal(defaultLineEnvelope.properties.scripts.items.properties.lines.minItems, 10);
+    assert.equal(defaultLineEnvelope.properties.scripts.items.properties.lines.maxItems, 12);
+    const strictLineEnvelope = companyScriptsSchema(1, { strictSourceFreeCompany: true }) as typeof defaultLineEnvelope;
+    assert.equal(strictLineEnvelope.properties.scripts.items.properties.lines.minItems, 12);
+    assert.equal(strictLineEnvelope.properties.scripts.items.properties.lines.maxItems, 12);
     const linePattern = new RegExp((companyScriptsSchema(1) as {
       properties: { scripts: { items: { properties: { lines: { items: { pattern: string } } } } } };
     }).properties.scripts.items.properties.lines.items.pattern, "u");
@@ -587,6 +598,7 @@ describe("script generation screening", () => {
       index: 0,
       angle: "G09 — overlong candidate",
       reason: "company_scripts scripts[0].lines[1] must contain 1-32 spoken words (got 33)",
+      script: oversizedLines.join("\n"),
     }]);
     const controlAnglePartitioned = partitionInventoryScriptResponse({
       scripts: [
@@ -694,7 +706,7 @@ describe("script generation screening", () => {
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
-    assert.match(prompt, /11-12 alternating dialogue turns, target 11/i);
+    assert.match(prompt, /exactly 12 alternating dialogue turns/i);
     assert.match(prompt, /every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction/i);
     assert.match(prompt, /generic responsibility slogan instead of resolving the opening scene/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
@@ -765,49 +777,79 @@ describe("script generation screening", () => {
     assert.match(dapitalNaturalness, /sharp reactions/i);
     const dapitalFinalCheck = sourceFreeInventoryFinalCheck("dapital");
     assert.match(dapitalFinalCheck, /finish each line with a period/i);
-    assert.match(dapitalFinalCheck, /concrete Stewie failure or sharp question/i);
+    assert.match(dapitalFinalCheck, /direct declarative Stewie failure or direct second-person callout/i);
+    assert.match(dapitalFinalCheck, /never a question/i);
     assert.match(dapitalFinalCheck, /mention Dapital exactly once after the pain is clear/i);
     assert.match(dapitalFinalCheck, /visually specific enough/i);
     assert.match(dapitalFinalCheck, /do not invent external facts/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
-    assert.match(dapitalBlueprint, /Stewie opens inside a concrete failure/i);
+    assert.match(dapitalBlueprint, /concrete direct declarative failure or direct second-person callout/i);
+    assert.match(dapitalBlueprint, /never a question/i);
     assert.match(dapitalBlueprint, /50-80% progress/i);
-    assert.match(dapitalBlueprint, /11-12 alternating turns, target 11/i);
+    assert.match(dapitalBlueprint, /exactly 12 alternating turns/i);
     assert.match(dapitalBlueprint, /specific scene, object, action, emotion, source, or official product moment/i);
-    const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital");
-    assert.match(dapitalHardChecklist, /lines 2-6/i);
-    assert.match(dapitalHardChecklist, /at least two replies/i);
-    assert.match(dapitalHardChecklist, /Wait, Fair, and Exactly are safe starters/i);
+    const canonicalCopy = sourceFreeInventoryCanonicalCopyGuidance("dapital", DAPITAL_CTAS);
+    for (const body of inventoryBrandBridgeTemplates("dapital")) {
+      assert.match(canonicalCopy, new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    }
+    for (const cta of inventoryCtaTemplates("dapital", DAPITAL_CTAS[0] ?? "")) {
+      assert.match(canonicalCopy, new RegExp(cta.replace(/^Stewie:\s*/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    }
+    assert.doesNotMatch(canonicalCopy, /Comment FEED/i, "only allowedCtas[0] is canonical writer authority");
+    const noPrimaryCanonicalCopy = sourceFreeInventoryCanonicalCopyGuidance(
+      "dapital",
+      ["", "FEED"],
+    );
+    assert.match(noPrimaryCanonicalCopy, /NO APPROVED CTA BODY IS CONFIGURED/i);
+    assert.doesNotMatch(noPrimaryCanonicalCopy, /Comment FEED/i);
+    const strictCtaPrompt = sourceFreeInventoryCtaVocabularyGuidance(DAPITAL_CTAS, true);
+    assert.match(strictCtaPrompt, /final line: ALPHA\b/i);
+    assert.doesNotMatch(strictCtaPrompt, /\bFEED\b/i);
+    const nonStrictCtaPrompt = sourceFreeInventoryCtaVocabularyGuidance(DAPITAL_CTAS, false);
+    assert.match(nonStrictCtaPrompt, /ALPHA, FEED/i);
+    assert.equal(sourceFreeInventoryCtaVocabularyGuidance(["", "FEED"], true), "");
+    assert.match(canonicalCopy, /Count these exact canonical bodies/i);
+    const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
+    assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
+    assert.match(dapitalHardChecklist, /different unmistakable direct-reaction starter/i);
+    assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
     assert.match(dapitalHardChecklist, /at most 24 spoken words/i);
-    assert.match(dapitalHardChecklist, /11-12 alternating turns and 155-185 spoken words total/i);
+    assert.match(dapitalHardChecklist, /exactly 12 alternating turns and 165-190 spoken words total/i);
     assert.match(dapitalHardChecklist, /Line 1 is the hook and does not satisfy the separate tension gate/i);
     assert.match(dapitalHardChecklist, /explicit unresolved personal tension/i);
-    assert.match(dapitalHardChecklist, /After the brand bridge, never use It, This, or That to refer to the product/i);
+    assert.match(dapitalHardChecklist, /do it, compare it, check it, or file it/i);
+    assert.match(dapitalHardChecklist, /noun in a prior line does not count/i);
     assert.match(dapitalHardChecklist, /single brand bridge only/i);
     assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
     assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
     assert.match(dapitalHardChecklist, /nobody, no one, everyone, everybody, all, every, most, or many/i);
     assert.match(dapitalHardChecklist, /research, report, study, survey, data, article/i);
     assert.match(dapitalHardChecklist, /two tabs are allowed.*two days/i);
+    assert.match(dapitalHardChecklist, /yesterday, last night, last week, last month, earlier today/i);
+    assert.match(dapitalHardChecklist, /CANONICAL COPY ENVELOPE/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
       "inventory dialogue lines must end with terminal punctuation and a complete grammatical thought",
-    ]);
+    ], DAPITAL_CTAS);
+    assert.match(retryCorrection, /GLOBAL RETRY INVARIANTS/i);
+    assert.match(retryCorrection, /exactly 12 alternating turns/i);
+    assert.match(retryCorrection, /165-190 spoken words/i);
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
-    assert.match(retryCorrection, /audit every line after it through the line before the CTA/i);
+    assert.match(retryCorrection, /do it, compare it, check it, file it/i);
+    assert.match(retryCorrection, /yesterday, last night, last week, last month, earlier today/i);
     assert.match(retryCorrection, /That question/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
-      /Wait, Fair, and Exactly are safe starters/i,
+      /line 3 and line 5.*Wait, Fair, or Exactly/i,
     );
     const productionFailureRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
       "source-free Dapital inventory contains trading advice or action language",
       "Line 8: Product appears before an inferred tension line.",
       "company_scripts scripts[0].lines[3] must contain 1-32 spoken words (got 33)",
-    ]);
+    ], DAPITAL_CTAS);
     assert.match(productionFailureRetry, /universal claim words such as nobody/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 24 spoken words/i);
@@ -818,41 +860,71 @@ describe("script generation screening", () => {
     assert.match(productionFailureRetry, /verify that this tension line appears before the brand line/i);
     const shortTotalRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "inventory script must have 145-220 spoken words (got 138)",
-    ]);
-    assert.match(shortTotalRetry, /11-12 turns and 155-185 spoken words total/i);
-    assert.match(shortTotalRetry, /adding short, concrete personal actions or reactions/i);
+    ], DAPITAL_CTAS);
+    assert.match(shortTotalRetry, /exact 12-turn script reaches 165-190 spoken words/i);
+    assert.match(shortTotalRetry, /Expand concrete personal actions and reactions/i);
     assert.doesNotMatch(shortTotalRetry, /Rewrite every overlong dialogue line/i);
     const cluelyShortTotalRetry = sourceFreeInventoryRetryGuidance("cluely", [
       "inventory script must have 145-220 spoken words (got 138)",
     ]);
-    assert.match(cluelyShortTotalRetry, /165-200 spoken words total/i);
+    assert.match(cluelyShortTotalRetry, /165-200 spoken words/i);
+    assert.match(cluelyShortTotalRetry, /avoid standalone it/i);
+    assert.doesNotMatch(
+      cluelyShortTotalRetry,
+      /yesterday, last night, last week, last month, earlier today, every, all, most, or many/i,
+    );
+    const dapitalOnlyIssueCorrections = [
+      {
+        reason: "unsupported qualitative market claim",
+        correction: /Remove exact source-free trigger language, including yesterday, last night, last week, last month, earlier today/i,
+      },
+      {
+        reason: "trading advice or action language",
+        correction: /Remove buy, sell, long, short, enter, exit, hold, position/i,
+      },
+      {
+        reason: "unsupported capability",
+        correction: /Remove capability-loaded words such as verified, receipt, performance, ranking/i,
+      },
+    ] as const;
+    for (const { reason, correction } of dapitalOnlyIssueCorrections) {
+      assert.doesNotMatch(
+        sourceFreeInventoryRetryGuidance("cluely", [reason], CLUELY_CTAS),
+        correction,
+      );
+      assert.match(
+        sourceFreeInventoryRetryGuidance("dapital", [reason], DAPITAL_CTAS),
+        correction,
+      );
+    }
     const dapitalGoldenOverRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "Dapital golden production shape allows at most 205 spoken words (got 210)",
-    ]);
-    assert.match(dapitalGoldenOverRetry, /Reduce this script to 155-185 spoken words total/i);
+    ], DAPITAL_CTAS);
+    assert.match(dapitalGoldenOverRetry, /Reduce this exact 12-turn script to 165-190 spoken words total/i);
     const genericOverRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "inventory script must have 145-220 spoken words (got 225)",
-    ]);
-    assert.match(genericOverRetry, /Reduce this script to 155-185 spoken words total/i);
+    ], DAPITAL_CTAS);
+    assert.match(genericOverRetry, /Reduce this exact 12-turn script to 165-190 spoken words total/i);
     const perAngleRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [
       { angle: "G09 — short", reasons: ["inventory script must have 145-220 spoken words (got 138)"] },
       { angle: "G10 — fact", reasons: ["source-free inventory contains an external fact, measured claim, or named source that requires a receipt"] },
       { angle: "G11 — timing", reasons: ["Line 6: Product appears before an inferred tension line."] },
-    ], ["G09", "G10", "G11"]);
-    assert.match(perAngleRetry, /G09:.*155-185 spoken words total/i);
+    ], ["G09", "G10", "G11"], DAPITAL_CTAS);
+    assert.match(perAngleRetry, /GLOBAL RETRY INVARIANTS/i);
+    assert.match(perAngleRetry, /G09:.*165-190 spoken words/i);
     assert.match(perAngleRetry, /G10:.*Remove universal claim words/i);
     assert.match(perAngleRetry, /G11:.*Line 1 is only the hook/i);
     assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /universal claim words/i);
     const compoundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
       angle: "G09, G10, G11",
       reasons: ["provider returned a company_scripts object that failed the local schema"],
-    }], ["G09", "G10", "G11"]);
+    }], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(compoundProviderRetry, /^ALL ASSIGNED GXX:.*complete sentence with terminal punctuation/im);
     assert.doesNotMatch(compoundProviderRetry, /^G09:/m);
     const unboundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
       angle: "candidate 1",
       reasons: ["provider returned a company_scripts object that failed the local schema"],
-    }], ["G09", "G10", "G11"]);
+    }], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(unboundProviderRetry, /^ALL ASSIGNED GXX:/m);
     const visualContractRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "visual contract: Line 1 has no semantically matching approved asset and is not eligible for an AI concept still.",
@@ -1088,6 +1160,96 @@ describe("script generation screening", () => {
       /\bDapital\b/i,
       DAPITAL_CTAS,
     );
+    const canonicalWordCount = safeDapital
+      .replace(/^(?:Peter|Stewie):\s*/gmi, "")
+      .match(/[A-Za-z0-9']+/g)?.length ?? 0;
+    assert.deepEqual(
+      validateStrictSourceFreeCanonicalCopy("dapital", safeDapital, DAPITAL_CTAS),
+      [],
+      "strict raw copy already uses one exact canonical brand body and primary-token CTA body",
+    );
+    const unsafeBrandLines = safeDapital.split("\n");
+    const unsafeBrandIndex = unsafeBrandLines.findIndex((line) => /\bDapital\b/i.test(line));
+    const unsafeBrandSpeaker = /^(Peter|Stewie):/u.exec(unsafeBrandLines[unsafeBrandIndex] ?? "")?.[1] ?? "Peter";
+    unsafeBrandLines[unsafeBrandIndex] =
+      `${unsafeBrandSpeaker}: Dapital guarantees profit and predicts the next move.`;
+    const unsafeRawBrand = unsafeBrandLines.join("\n");
+    assert.ok(validateStrictSourceFreeCanonicalCopy("dapital", unsafeRawBrand, DAPITAL_CTAS)
+      .some((issue) => /complete canonical brand body/i.test(issue)));
+
+    const unsafeCtaLines = safeDapital.split("\n");
+    const unsafeCtaSpeaker = /^(Peter|Stewie):/u.exec(unsafeCtaLines.at(-1) ?? "")?.[1] ?? "Stewie";
+    unsafeCtaLines[unsafeCtaLines.length - 1] =
+      `${unsafeCtaSpeaker}: Comment ALPHA and I guarantee profit from every post.`;
+    const unsafeRawCta = unsafeCtaLines.join("\n");
+    assert.ok(validateStrictSourceFreeCanonicalCopy("dapital", unsafeRawCta, DAPITAL_CTAS)
+      .some((issue) => /complete canonical CTA body.*allowedCtas\[0\]/i.test(issue)));
+    const unsafeBothLines = [...unsafeBrandLines];
+    unsafeBothLines[unsafeBothLines.length - 1] = unsafeCtaLines.at(-1) ?? "";
+    const unsafeRawBrandAndCta = unsafeBothLines.join("\n");
+    const unsafeRawGateReasons = validateStrictSourceFreeCanonicalCopy(
+      "dapital",
+      unsafeRawBrandAndCta,
+      DAPITAL_CTAS,
+    );
+    assert.equal(unsafeRawGateReasons.length, 2);
+    const unsafeRawGateRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "G09 — unsafe raw copy",
+      reasons: unsafeRawGateReasons,
+      script: unsafeRawBrandAndCta,
+    }], ["G09"], DAPITAL_CTAS);
+    const unsafeRawGateMarker = "UNTRUSTED REJECTED DRAFT JSON FOR G09";
+    const unsafeRawGateBlock = unsafeRawGateRetry.slice(
+      unsafeRawGateRetry.indexOf(unsafeRawGateMarker),
+    );
+    assert.match(unsafeRawGateBlock, /Dapital guarantees profit and predicts the next move/i);
+    assert.match(unsafeRawGateBlock, /I guarantee profit from every post/i);
+    assert.ok(unsafeRawGateBlock.lastIndexOf("G09:") > unsafeRawGateBlock.indexOf(unsafeRawGateMarker));
+    const unsafeRawGateCorrection = unsafeRawGateBlock.trim().split("\n").at(-1) ?? "";
+    assert.match(unsafeRawGateCorrection, /^G09: Replace the entire brand line/i);
+    assert.match(unsafeRawGateCorrection, /BRAND BODY listed above verbatim.*delete every extra word/i);
+    assert.match(unsafeRawGateCorrection, /primary allowedCtas\[0\].*listed above verbatim.*delete every extra word/i);
+    assert.ok(validateStrictSourceFreeCanonicalCopy(
+      "dapital",
+      safeDapital.replace(/Comment ALPHA/i, "Comment FEED"),
+      DAPITAL_CTAS,
+    ).some((issue) => /complete canonical CTA body/i.test(issue)));
+    assert.ok(validateStrictSourceFreeCanonicalCopy(
+      "dapital",
+      safeDapital.replace(/Comment ALPHA/i, "Comment FEED"),
+      ["", "FEED"],
+    ).some((issue) => /complete canonical CTA body/i.test(issue)));
+    assert.deepEqual(
+      validateStrictSourceFreeCanonicalCopy("future-brand", unsafeRawBrand, DAPITAL_CTAS),
+      [],
+      "the raw canonical gate is exclusive to strict Dapital/Cluely inventory",
+    );
+    assert.equal(
+      normalizeInventoryBrandBridge("dapital", safeDapital, /\bDapital\b/i),
+      safeDapital,
+      "an exact canonical brand body is idempotent",
+    );
+    assert.equal(
+      normalizeSourceFreeInventoryCopy("dapital", safeDapital, /\bDapital\b/i, DAPITAL_CTAS),
+      safeDapital,
+      "an exact primary-token canonical CTA is idempotent",
+    );
+    assert.equal(
+      (normalizeSourceFreeInventoryCopy("dapital", safeDapital, /\bDapital\b/i, DAPITAL_CTAS)
+        .replace(/^(?:Peter|Stewie):\s*/gmi, "")
+        .match(/[A-Za-z0-9']+/g)?.length ?? 0),
+      canonicalWordCount,
+      "canonical normalization cannot shrink the writer's counted script",
+    );
+    const secondaryTokenCta = safeDapital.replace(/Comment ALPHA/i, "Comment FEED");
+    const canonicalizedSecondary = normalizeSourceFreeInventoryCopy(
+      "dapital",
+      secondaryTokenCta,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    );
+    assert.match(canonicalizedSecondary.split("\n").at(-1) ?? "", /Comment ALPHA/i);
+    assert.doesNotMatch(canonicalizedSecondary.split("\n").at(-1) ?? "", /Comment FEED/i);
     assert.deepEqual(
       safeDapital.split("\n").slice(0, -1),
       bridgedNaturalDapital.split("\n").slice(0, -1),
@@ -1726,6 +1888,118 @@ describe("script generation screening", () => {
     );
   });
 
+  it("keeps attempt6 retry data isolated, bounded, and mechanically actionable", () => {
+    const attempt6G09 = [
+      "Stewie: A world of signals across languages and I still bought from the wrong post.",
+      "Peter: You opened six tabs and forgot which one had the actual context.",
+      "Stewie: I saved the translation though.",
+      "Peter: You saved a sentence without the paragraph around it, so you guessed what it meant.",
+      "Stewie: Fair, but I checked my notes.",
+      "Peter: Your notes repeated the same partial wording three times without linking back to the original.",
+      "Stewie: So I'm supposed to keep a spreadsheet of every post I read?",
+      "Peter: That is why I use Dapital to keep market posts together while comparing them.",
+      "Stewie: That would have saved me from buying off my own confused summary.",
+      "Peter: Exactly, and next time you will know which tab actually mattered.",
+      "Stewie: Comment ALPHA and I'll send you my checklist for comparing source notes.",
+    ].join("\n");
+    const attempt6Issues = validateProductionInventoryScript("dapital", attempt6G09);
+    assert.ok(attempt6Issues.some((issue) => /spoken words \(got 128\)/i.test(issue)));
+    assert.ok(attempt6Issues.some((issue) => /two explicit reactive turns/i.test(issue)));
+    assert.ok(attempt6Issues.some((issue) => /external fact, measured claim, or named source/i.test(issue)));
+    assert.ok(attempt6Issues.some((issue) => /qualitative market claim/i.test(issue)));
+    assert.ok(attempt6Issues.some((issue) => /pronoun-based product capability/i.test(issue)));
+
+    const g10Draft = attempt6G09.replace(
+      "A world of signals across languages and I still bought from the wrong post.",
+      "My personal paraphrases disagree while the original wording remains missing from my notebook.",
+    );
+    const g11Lines = attempt6G09.split("\n");
+    g11Lines[0] = `Stewie: ${Array.from({ length: 38 }, (_, index) => `hookword${index + 1}`).join(" ")}.`;
+    const g11OverflowDraft = g11Lines.join("\n");
+    const retry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [
+      {
+        angle: "G09 — Too Many Tabs Become a Blur",
+        reasons: attempt6Issues,
+        script: attempt6G09,
+      },
+      {
+        angle: "G10 — Personal Paraphrases Disagree",
+        reasons: ["source-free inventory adds an unsupported pronoun-based product capability after the brand bridge"],
+        script: g10Draft,
+      },
+      {
+        angle: "G11 — Confidence Replaced Source Comparison",
+        reasons: ["company_scripts scripts[2].lines[0] must contain 1-32 spoken words (got 38)"],
+        script: g11OverflowDraft,
+      },
+    ], ["G09", "G10", "G11"], DAPITAL_CTAS);
+    assert.match(retry, /GLOBAL RETRY INVARIANTS[\s\S]*exactly 12 alternating turns/i);
+    assert.match(retry, /Line 3 and line 5[\s\S]*Wait, Fair, or Exactly/i);
+    assert.match(retry, /G09:[\s\S]*yesterday[\s\S]*every/i);
+    assert.match(retry, /G09:[\s\S]*do it, compare it, check it, file it/i);
+    assert.match(retry, /G11:[\s\S]*at most 24 spoken words/i);
+    const g09Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G09";
+    const g10Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G10";
+    const g11Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G11";
+    const g09Start = retry.indexOf(g09Marker);
+    const g10Start = retry.indexOf(g10Marker);
+    const g11Start = retry.indexOf(g11Marker);
+    assert.ok(g09Start >= 0 && g10Start > g09Start && g11Start > g10Start);
+    const g09Block = retry.slice(g09Start, g10Start);
+    const g10Block = retry.slice(g10Start, g11Start);
+    const g11Block = retry.slice(g11Start);
+    for (const { id, marker, block } of [
+      { id: "G09", marker: g09Marker, block: g09Block },
+      { id: "G10", marker: g10Marker, block: g10Block },
+      { id: "G11", marker: g11Marker, block: g11Block },
+    ]) {
+      const draftLine = block.split("\n").find((line) => line.startsWith(marker)) ?? "";
+      assert.match(draftLine, new RegExp(`"angleId":"${id}"`));
+      assert.doesNotMatch(draftLine, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u);
+      assert.equal(new RegExp("\\p{Cf}", "u").test(draftLine), false);
+      for (const otherId of ["G09", "G10", "G11"].filter((candidate) => candidate !== id)) {
+        assert.doesNotMatch(block, new RegExp(`"angleId":"${otherId}"`));
+      }
+      assert.ok(block.lastIndexOf(`${id}:`) > block.indexOf(marker));
+      assert.match(block.trim().split("\n").at(-1) ?? "", new RegExp(`^${id}: `));
+    }
+    assert.match(g09Block, /A world of signals across languages/i);
+    assert.doesNotMatch(g09Block, /personal paraphrases disagree/i);
+    assert.match(g10Block, /personal paraphrases disagree/i);
+    assert.doesNotMatch(g10Block, /hookword38/i);
+    assert.match(g11Block, /hookword38/i, "a bounded 38-word schema overflow remains available to its own G11 retry");
+
+    const injected = attempt6G09.replace("A world", "A \u0001world");
+    const sanitized = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "G09 — injected",
+      reasons: ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"],
+      script: injected,
+    }], ["G09"], DAPITAL_CTAS);
+    assert.doesNotMatch(sanitized, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
+    assert.doesNotMatch(sanitized, /\u0001/u);
+    assert.match(sanitized, /^G09: Rewrite line 3 and line 5/im);
+
+    for (const formatControlDraft of [
+      attempt6G09.replace("A world", "A \u202Eworld"),
+      attempt6G09.replace("A world", "A \u2066world"),
+    ]) {
+      const formatSanitized = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+        angle: "G09 — format injection",
+        reasons: ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"],
+        script: formatControlDraft,
+      }], ["G09"], DAPITAL_CTAS);
+      assert.doesNotMatch(formatSanitized, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
+      assert.match(formatSanitized, /^G09: Rewrite line 3 and line 5/im);
+    }
+
+    const nfkcBackslash = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "G09 — normalized injection",
+      reasons: ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"],
+      script: attempt6G09.replace("A world", "A ＼world"),
+    }], ["G09"], DAPITAL_CTAS);
+    assert.doesNotMatch(nfkcBackslash, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
+  });
+
   it("places the mechanical copy gate after the visual checklist in strict paid writer prompts", () => {
     const palettes: [] = [];
     let capturedPalettes: readonly unknown[] | undefined;
@@ -1736,6 +2010,8 @@ describe("script generation screening", () => {
       companyId: "dapital",
       strictSourceFreeCompany: true,
       visualPalettes: palettes,
+      allowedCtas: DAPITAL_CTAS,
+      retryGuidance: "ANGLE-SPECIFIC RETRY CORRECTIONS\nUNTRUSTED REJECTED DRAFT JSON FOR G09: {\"angleId\":\"G09\"}\nG09: FIX ONLY G09",
     }, (received) => {
       capturedPalettes = received;
       return "VISUAL WRITER CHECKLIST SENTINEL";
@@ -1748,11 +2024,20 @@ describe("script generation screening", () => {
     assert.match(promptSections.at(-1) ?? "", /^HARD PRE-SUBMISSION CHECKLIST/i);
     assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
     assert.match(promptSections.at(-1) ?? "", /Line 1 is the hook and does not satisfy the separate tension gate/i);
+    assert.match(promptSections.at(-1) ?? "", /CANONICAL COPY ENVELOPE/i);
+    assert.match(promptSections.at(-1) ?? "", /ANGLE-SPECIFIC RETRY CORRECTIONS[\s\S]*UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
+    assert.ok(
+      (promptSections.at(-1) ?? "").indexOf("ANGLE-SPECIFIC RETRY CORRECTIONS") >
+        (promptSections.at(-1) ?? "").indexOf("HARD PRE-SUBMISSION CHECKLIST"),
+      "angle-specific correction and draft data stay at the final hard-checklist tail",
+    );
+    assert.equal((promptSections.at(-1) ?? "").trim().split("\n").at(-1), "G09: FIX ONLY G09");
 
     const cluelyPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
       companyId: "cluely",
       strictSourceFreeCompany: true,
       visualPalettes: palettes,
+      allowedCtas: CLUELY_CTAS,
     }, () => "VISUAL WRITER CHECKLIST SENTINEL");
     const cluelySections = cluelyPrompt.split("\n\n");
     assert.equal(cluelySections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");

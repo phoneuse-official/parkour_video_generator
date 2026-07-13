@@ -312,17 +312,23 @@ export function exclusiveGoldenProductionAssignments(
 
 function referenceTurnRhythm(script: string): string {
   const matches = [...script.matchAll(/\b(Peter|Stewie)\s*:\s*/gi)];
-  return matches.map((match, index) => {
+  const shapes = matches.map((match, index) => {
     const next = matches[index + 1];
     const body = script.slice((match.index ?? 0) + match[0].length, next?.index ?? script.length);
     const words = body.match(/[A-Za-z0-9']+/g)?.length ?? 0;
-    const shape = words <= 5
+    return words <= 5
       ? "short reaction"
       : words <= 14
         ? "concise turn"
         : "full explanation";
-    return `${match[1]} ${shape}`;
-  }).join(" -> ");
+  });
+  const present = new Set(shapes);
+  return [
+    "alternating Peter and Stewie replies",
+    ...(present.has("short reaction") ? ["occasional short reactions"] : []),
+    ...(present.has("concise turn") ? ["concise connective turns"] : []),
+    ...(present.has("full explanation") ? ["full explanation beats"] : []),
+  ].join(", ");
 }
 
 /**
@@ -336,7 +342,7 @@ export function exclusiveGoldenReferencePrompt(reference: ExclusiveGoldenReferen
   return [
     `GOLD REFERENCE ${reference.id} — STYLE AND STORY MECHANICS ONLY`,
     `Production-safe turn rhythm: ${referenceTurnRhythm(reference.script)}`,
-    "Historical line lengths are not production authority. Follow the current writer word cap in this request for every turn.",
+    "Historical line lengths and beat count are not production authority. The current exact 12-turn writer envelope and current word limits in this request override the historical sequence.",
     "Use the turn-taking, escalation rhythm, pain-first reveal, specificity, and comic pressure as the positive pattern. The historical angle, dialogue, facts, and product feature are intentionally withheld because they are not evidence for a new video.",
     "COPY BOUNDARY: write completely original sentences. The current approved truth, visual palette, and source rules in this prompt are the only content authority.",
   ].join("\n");
@@ -346,7 +352,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
   if (companyId === "dapital") {
     return [
       "PROVEN DAPITAL STORY GRAMMAR (derived from the original 60 approved videos):",
-      "Write 11-12 alternating dialogue turns, target 11, and start with Stewie. Target 155-185 spoken words; hard allowance 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
+      "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-190 spoken words; hard allowance remains 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: Stewie is already losing, confused, late, noisy, or overwhelmed; Peter names the hidden mechanism in plain English.",
       "Turns 3-5: skepticism, a concrete example, and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans.",
       "Turns 6-8: reveal Dapital only after the pain is obvious. State only an approved capability, then show how the same scene changes.",
@@ -357,7 +363,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
   if (companyId === "cluely") {
     return [
       "PROVEN CLUELY STORY GRAMMAR (derived from the original 60 approved videos):",
-      "Write 11-12 alternating dialogue turns, target 11, and start with Stewie. Target 165-200 spoken words; hard allowance 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
+      "Write exactly 12 alternating dialogue turns and start with Stewie. Target 165-200 spoken words; hard allowance remains 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words while staying inside the current writer cap.",
       "Turns 1-2: open inside one high-pressure call, interview, meeting, negotiation, or awkward pause; Peter identifies the mistake or pressure mechanism.",
       "Turns 3-5: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice.",
       "Turns 6-8: reveal Cluely only after the live pressure is obvious. Use only approved live-context/response support language; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",
