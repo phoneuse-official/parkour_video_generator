@@ -1,3 +1,5 @@
+import { parseStructuredJsonText } from "@/lib/structuredOutput";
+
 const OFFICIAL_ANTHROPIC_API_BASE = "https://api.anthropic.com/v1";
 const DEFAULT_ANTHROPIC_MODEL =
   process.env.ANTHROPIC_SCRIPT_MODEL ?? "claude-sonnet-4-5";
@@ -177,16 +179,24 @@ export async function claudeText(options: ClaudeTextOptions): Promise<string> {
 
 export function parseClaudeStructuredOutput<T>(text: string, schemaName: string): T {
   try {
-    const value = JSON.parse(text) as unknown;
+    const value = parseStructuredJsonText<unknown>(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("root must be an object");
     }
     return value as T;
   } catch (error) {
+    const trimmed = text.trim();
+    const reason = error instanceof Error && error.message === "root must be an object"
+      ? "JSON root must be an object"
+      : trimmed.startsWith("```")
+        ? "invalid or non-exact fenced JSON"
+        : trimmed.startsWith("{")
+          ? "malformed JSON object"
+          : trimmed.startsWith("[")
+            ? "JSON root must be an object"
+            : "non-JSON text";
     throw new SyntaxError(
-      `Anthropic structured output for ${schemaName} was not valid JSON: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `Anthropic structured output for ${schemaName} was not valid JSON: ${reason}`,
     );
   }
 }

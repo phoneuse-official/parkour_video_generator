@@ -50,12 +50,20 @@ describe("provider config", () => {
       parseClaudeStructuredOutput<{ ok: boolean }>(' {"ok": true} ', "probe"),
       { ok: true },
     );
+    assert.deepEqual(
+      parseClaudeStructuredOutput<{ ok: boolean }>('```json\n{"ok":true}\n```', "probe"),
+      { ok: true },
+    );
     assert.throws(
       () => parseClaudeStructuredOutput("[]", "probe"),
-      /Anthropic structured output for probe was not valid JSON/,
+      /JSON root must be an object/,
     );
     assert.throws(
       () => parseClaudeStructuredOutput("not json", "probe"),
+      /non-JSON text/,
+    );
+    assert.throws(
+      () => parseClaudeStructuredOutput('Here is JSON:\n{"ok":true}', "probe"),
       /Anthropic structured output for probe was not valid JSON/,
     );
   });

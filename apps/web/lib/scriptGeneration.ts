@@ -1199,7 +1199,12 @@ export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean 
 }
 
 export function recoverableCompanyScriptsOutputReason(error: unknown): string {
-  if (error instanceof SyntaxError) return "provider returned invalid company_scripts JSON";
+  if (error instanceof SyntaxError) {
+    const detail = error.message.match(/was not valid JSON: (.+)$/)?.[1];
+    return detail
+      ? `provider returned invalid company_scripts JSON (${detail})`
+      : "provider returned invalid company_scripts JSON";
+  }
   if (error instanceof Error && (
     / timed out after \d+s .* for company_scripts\.$/.test(error.message) ||
     /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message)
