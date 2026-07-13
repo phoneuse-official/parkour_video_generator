@@ -77,6 +77,48 @@ describe("generate route scoped variant lock", () => {
       await assert.rejects(access(path.join(generatedDir, "audio")));
       await assert.rejects(access(path.join(generatedDir, "props")));
 
+      await owner.release();
+      const missingProductionAuthority = await generateRoute.POST(new Request(
+        "http://localhost/api/generate",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            companyId: "dapital",
+            variantId: "missing-authority",
+            script: "Stewie: My laptop froze while a crowded post filled the screen.",
+            scriptMode: "soft_ad_short",
+            enableBroll: true,
+          }),
+        },
+      ));
+      assert.equal(missingProductionAuthority.status, 422);
+      assert.equal(
+        (await missingProductionAuthority.json()).code,
+        "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+      );
+
+      const missingSegmentAuthority = await segmentRoute.PATCH(new Request(
+        "http://localhost/api/generate/segment",
+        {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            companyId: "dapital",
+            variantId: "missing-segment-authority",
+            script: "Stewie: My laptop froze while a crowded post filled the screen.",
+            lineNumber: 1,
+            replacementText: "Stewie: My laptop froze while a crowded post filled the screen.",
+            scriptMode: "soft_ad_short",
+          }),
+        },
+      ));
+      assert.equal(missingSegmentAuthority.status, 422);
+      assert.equal(
+        (await missingSegmentAuthority.json()).code,
+        "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+      );
+
       const segmentSource = await readFile(
         path.resolve(import.meta.dirname, "../app/api/generate/segment/route.ts"),
         "utf8",
@@ -91,7 +133,6 @@ describe("generate route scoped variant lock", () => {
         lockScope < propsSnapshot && propsSnapshot < propsWrite,
         "PATCH must snapshot background/style after owning the variant lock and before replacing props",
       );
-      await owner.release();
     } finally {
       if (previous.generatedDir === undefined) delete process.env.GENERATED_DIR;
       else process.env.GENERATED_DIR = previous.generatedDir;

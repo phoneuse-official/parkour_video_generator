@@ -623,7 +623,31 @@ async function loadLibrary(companyId: BrandLibraryCompanyId = "dapital"): Promis
   }
   const allManifestPaths = Array.from(new Set(Object.values(manifestsBySlotFor(companyId)).flat()));
   const manifests = await Promise.all(allManifestPaths.map(parseManifest));
-  const clips = manifests.flat();
+  const parsedClips = manifests.flat();
+  const clipIdCounts = new Map<string, number>();
+  for (const clip of parsedClips) {
+    clipIdCounts.set(clip.clipId, (clipIdCounts.get(clip.clipId) ?? 0) + 1);
+  }
+  const duplicateClipIds = new Set(
+    [...clipIdCounts].flatMap(([clipId, count]) => count > 1 ? [clipId] : []),
+  );
+  if (duplicateClipIds.size > 0) {
+    const conflicts = [...duplicateClipIds].sort().map((clipId) => {
+      const owners = parsedClips
+        .filter((clip) => clip.clipId === clipId)
+        .map((clip) => `${clip.sourceManifest}:${clip.localPath}`)
+        .join(", ");
+      return `${clipId} [${owners}]`;
+    });
+    // A contract and its composition audit identify a library asset by clip
+    // id. If manifests map one id to several files, none of those files is a
+    // safe exact match. Quarantine every conflicting occurrence instead of
+    // letting score/rotation choose a different physical asset at render time.
+    console.error(
+      `[brandLibrary] "${companyId}" quarantined ambiguous duplicate clip ids: ${conflicts.join("; ")}`,
+    );
+  }
+  const clips = parsedClips.filter((clip) => !duplicateClipIds.has(clip.clipId));
   if (clips.length === 0 && allManifestPaths.length > 0) {
     // Every manifest read failed — almost always the external library volume
     // being unmounted. Caching [] would blank the gallery for the entire
@@ -882,6 +906,7 @@ export async function listAllDapitalLibraryClips(
 /** Resolves a library clip to a served /generated URL (copies on demand). */
 export async function cacheDapitalLibraryClipUrl(
   clipId: string,
+  companyId: BrandLibraryCompanyId,
 ): Promise<{
   url: string;
   mediaType: BrollMediaType;
@@ -894,7 +919,7 @@ export async function cacheDapitalLibraryClipUrl(
   approvalBasis: DapitalLibraryClip["approvalBasis"];
   librarySlotTypes: DapitalLibrarySlot[];
 } | null> {
-  const library = await loadLibraries(allLibraryCompanyIds());
+  const library = await loadLibrary(companyId);
   const clip = library.find((item) => item.clipId === clipId);
   if (!clip) {
     return null;

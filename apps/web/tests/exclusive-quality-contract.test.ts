@@ -107,13 +107,33 @@ describe("exclusive golden corpora", () => {
         feature: "approved official product bridge",
         candidateLoader: async ({ slot, segment }) => {
           paletteQueries.push(segment.text);
-          return [candidate(slot, {
-            clipId: `${companyId}-${slot}`,
-            summary: segment.text,
-          })];
+          const candidateCount = slot === "concept_visual" ? 2 : 1;
+          return Array.from({ length: candidateCount }, (_, index) => {
+            const semanticVariant = slot === "concept_visual" ? index + 1 : 0;
+            return candidate(slot, {
+              clipId: `${companyId}-${slot}-${index + 1}`,
+              summary: slot === "product_bridge" || slot === "cta_card"
+                ? "approved official product bridge"
+                : semanticVariant === 0
+                  ? "person reads notes beside a phone screen"
+                  : semanticVariant === 1
+                    ? "analyst checks a chart on a desk monitor"
+                    : "writer compares notes beside a laptop screen",
+              semanticTags: semanticVariant === 0
+                ? ["person", "reads", "notes", "phone", "screen"]
+                : semanticVariant === 1
+                  ? ["analyst", "checks", "chart", "desk", "monitor"]
+                  : ["writer", "compares", "notes", "laptop", "screen"],
+              assetIntents: slot === "product_bridge" || slot === "cta_card"
+                ? ["official_product", "brand_asset"]
+                : ["scene_visual"],
+            });
+          });
         },
       });
       assert.equal(palette.approved, true, palette.errors.join("; "));
+      assert.equal(palette.referenceId, "G01");
+      assert.equal(palette.authoringAnchors.length, 3);
       assert.equal(paletteQueries.length, 5);
       assert.ok(paletteQueries.every((query) => query.includes(nextCycle)));
     }

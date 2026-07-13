@@ -28,6 +28,8 @@ import {
   buildExclusiveVisualPalette,
   classifyExclusiveVisualExpectation,
   exclusiveVisualPalettePrompt,
+  exclusiveVisualWriterOutputErrors,
+  exclusiveVisualWriterChecklist,
   type ExclusiveVisualContract,
   type ExclusiveVisualPalette,
   validateExclusiveVisualContractBinding,
@@ -36,6 +38,7 @@ import {
   exclusiveScriptSha256,
   type ExclusiveScriptGenerationProvenance,
 } from "@/lib/exclusiveScriptProvenance";
+import { sourceFreeInventoryLexicalIssues } from "@/lib/exclusiveSourceFreeLexical";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
 import { openaiStructuredOutput } from "@/lib/openai";
 import {
@@ -515,7 +518,7 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
     corrections.push("Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
   }
   if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
-    corrections.push("Name the person, post, question, or product explicitly; remove any ambiguous it and keep product capabilities on the single official bridge line.");
+    corrections.push("Find the single official bridge line, which is the brand-bridge line, then audit every line after it through the line before the CTA. Keep all product capability on that bridge line. On each audited line, rewrite an ambiguous It, This, or That with an explicit subject such as I, my notes, the person, the post, the wording, or the question; a demonstrative is allowed only when it immediately names that concrete subject, such as That question.");
   }
   if (reasons.some((reason) => /overuses the word/i.test(reason))) {
     corrections.push("Reduce repeated source, context, research, and opinion wording; use concrete nouns such as post, claim, link, wording, and notes instead.");
@@ -533,7 +536,22 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
     corrections.push("Begin two pre-brand replies with unmistakable direct reaction words. Wait, Fair, and Exactly are safe starters.");
   }
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
-    corrections.push("Before the brand line, state one explicit unresolved personal tension: I could not compare the post with my note, the original wording or link was missing or lost, or my two summaries disagreed.");
+    corrections.push("Locate the single brand-bridge line. In an earlier line, and no later than the line immediately before that bridge, state one explicit unresolved personal tension using a gate-recognizable form: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed. After drafting, verify that this tension line appears before the brand line, never on or after it.");
+  }
+  if (reasons.some((reason) => /no semantically matching approved asset and is not eligible for an AI concept still/i.test(reason))) {
+    corrections.push("Rebuild every reported unbindable line from that script's same-Gxx visual palette. Line 1 cannot use AI and must be a short hook built from one listed hook asset's required anchor terms. Every later semantic line must be exactly one of: a strong gallery match using one same-Gxx asset's required anchors; a concrete AI-eligible concept line using an eligibility noun or action from the visual checklist; or a pure reaction of at most 8 spoken words with no new fact, product, visual noun, or action. If the angle's creative object is absent from its palette, use it only on an AI-eligible line and include an eligibility noun or action; never force it into line 1.");
+  }
+  if (reasons.some((reason) => /fewer than two strongly matched non-promotional gallery content lines/i.test(reason))) {
+    corrections.push("Create the required strong non-promotional gallery lines from the script's same-Gxx palette. For each gallery line, use the required safe anchor terms from one listed asset, keep the line literal, and plan a different listed asset for the other gallery line; line 1 counts only when it strongly matches a listed hook asset.");
+  }
+  if (reasons.some((reason) => /required .*authoring anchor|does not strongly bind/i.test(reason))) {
+    corrections.push("Bind all three same-Gxx authoring anchors exactly once: line 1 must use at least 3 match terms from the required hook anchor, and each of the two required concept anchors must use at least 3 of its own match terms on a different later concept_visual line. Do not mix terms from different anchors on one required gallery line.");
+  }
+  if (reasons.some((reason) => /non-adjacent AI\/gallery mix|needs at least \d+ concrete semantic concept line/i.test(reason))) {
+    corrections.push("Plan at least 2 concrete AI-eligible semantic concept lines, never on adjacent visual beats. Put a strongly matched non-promotional gallery line between every pair of AI lines. A pure reaction of at most 8 spoken words, product line, proof line, or CTA does not count as that gallery separator.");
+  }
+  if (reasons.some((reason) => /internal visual planner metadata/i.test(reason))) {
+    corrections.push("Remove every visual-palette label, planner identifier, and asset-like token from both the angle title and spoken dialogue. Use only the natural scene wording and supplied match terms.");
   }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
     corrections.push(companyId === "dapital"
@@ -543,6 +561,31 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
   return corrections.length > 0
     ? `RETRY CORRECTION: ${[...new Set(corrections)].join(" ")}`
     : "";
+}
+
+type CompanyScriptPromptSection = string | false | null | undefined;
+
+type ExclusiveVisualWriterChecklistBuilder = (
+  palettes: readonly ExclusiveVisualPalette[],
+) => string;
+
+/** Keep the most failure-sensitive deterministic checks at the end of the
+ * paid writer request. Exposing the tiny assembler also lets tests capture
+ * the exact prompt tail without sending a provider request. */
+export function finalizeCompanyScriptWriterPrompt(
+  sections: readonly CompanyScriptPromptSection[],
+  params: {
+    companyId: string;
+    strictSourceFreeCompany: boolean;
+    visualPalettes: readonly ExclusiveVisualPalette[];
+  },
+  buildVisualChecklist: ExclusiveVisualWriterChecklistBuilder = exclusiveVisualWriterChecklist,
+): string {
+  return [
+    ...sections,
+    params.strictSourceFreeCompany ? sourceFreeInventoryHardChecklist(params.companyId) : "",
+    params.strictSourceFreeCompany ? buildVisualChecklist(params.visualPalettes) : "",
+  ].filter(Boolean).join("\n\n");
 }
 
 export function sourceFreeInventoryTerritory(companyId: string, territory: string): string {
@@ -782,19 +825,6 @@ export function normalizeInventoryBrandBridge(
   return lines.join("\n");
 }
 
-const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
-const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
-const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
-const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
-const DAPITAL_SOURCE_FREE_UNNATURAL_COPY = /\bcall(?:ed|ing)?\s+it\s+confident\b/i;
-const DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE = /\b(?:trends?|facts?|data|fresh\s+insight|over\s+time)\b/i;
-const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|moves?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
-const DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM = /\b(?:feeds?|timelines?|algorithms?|platforms?)\b(?:['’]s|['’])?(?:\s+[a-z'-]+){0,5}\s+(?:got|gets?|grew|grows?|became|becomes?|turned|turns?|caused|causes?|made|makes?|drove|drives?|pushed|steered|decided|chose|hid|hides?|shredded|faded)\b/i;
-const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:yesterday|last\s+(?:night|week|month)|earlier\s+today)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
-const DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM = /\bpaid\b(?!\s+(?:(?:close|careful|more)\s+)?attention\b)|\b(?:sponsor(?:s|ed|ing|ship|ships)?|affiliates?|commission(?:s|ed|ing)?|kickbacks?|shills?|incentiv(?:e|es|ed|ing|ize|izes|ized|izing)|promot(?:e|es|ed|ing|ion|ions|ional)|compensat(?:e|es|ed|ing|ion)|monetiz(?:e|es|ed|ing|ation))\b|\b(?:earns?|profits?|gets?|takes?|makes?|receives?)\s+(?:money\s+)?(?:when(?:ever)?|every\s+time|a\s+cut|the\s+cut)\b|\b(?:earns?|makes?|gets?|receives?|takes?)\s+(?:money|income|revenue)\b|\bprofits?\s+from\b|\bfinancially\s+rewarded\b|\breward(?:ed|s|ing)\s+(?:for|when|whenever)\b/i;
-const DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM = /\b(?:rigged|manipulat(?:e|es|ed|ing|ion)|insider|next big|predict(?:s|ed|ing|ion|ions|ive|ively)?|predictab(?:le|ility)|forecast(?:s|ed|ing)?|foresee(?:s|n|ing)?|foresaw)\b|\balways\s+knows?\b|\bknows?\s+(?:what(?:'s|\s+is)?\s+(?:(?:comes?|is\s+coming|happens?)\s+)?next|the\s+next|(?:where|when|how)\s+(?:the\s+)?market\s+(?:goes?|moves?|turns?))\b|\bsees?\s+(?:the\s+)?future\b|\bcalls?\s+the\s+next\s+(?:move|trade|signal|setup)\b|\bahead\s+of\s+(?:the\s+)?(?:crowd|market)\b|\b(?:algo(?:rithm)?|feeds?|timeline|platform)\b.{0,50}\b(?:shows?|surfaces?|flags?|spots?|calls?)\b.{0,30}\b(?:pump|dump|(?:green|red)\s+candle|next\s+move|signal|setup)\b|\b(?:feeds?|timeline|platform|algorithm)\b.{0,50}\b(?:tells?|shows?|gives?|hands?|delivers?)\b.{0,30}\b(?:(?:what|which|when|where|how)\s+(?:asset\s+)?to\s+(?:buy|sell|enter|exit|trade)|(?:next|winning|profitable)\s+(?:move|trade|signal|setup))\b|\b(?:pump|dump|candles?)\b.{0,30}\b(?:before|ahead|early)\b|\bnever\s+miss(?:es|ed|ing)?\b.{0,25}\b(?:next\s+)?(?:market\s+)?(?:move|trade|signal|setup|breakout)\b|\b(?:market|asset|coin|token|price|candles?|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\b(?:is|are)\s+(?:about\s+to|going\s+to)\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:market|asset|coin|token|price|BTC|ETH|SOL|Bitcoin|Ethereum|Solana)\b.{0,20}\bwill\s+(?:pump|dump|rally|drop|fall|rise|increase|decrease|moon|crash|break\s*out|(?:go|move|trend)\s+(?:up|down|higher|lower))\b|\b(?:breakout|rally|pump|dump|drop|crash)\s+(?:is|looks)\s+coming\b|\bnext\s+(?:market\s+)?move\s+(?:is|goes?|looks?)\s+(?:up|down|higher|lower)\b/i;
-const DAPITAL_SOURCE_FREE_TRADING_ADVICE = /\b(?:catch|chase|ride|grab)\b.{0,35}\b(?:candles?|pump|dump|move|rally|trade|breakout|dip)\b|\b(?:catch|chase|ride|grab)\s+(?:it|them)\b|\b(?:never|always)\s+trade\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|position|token|coin|stock|setup|signal)\b|\b(?:signal|trade|setup)\s+(?:checklist|playbook|alerts?)\b|\b(?:buy|sell|trade)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:market|trade|position|token|coin|stock|candle|pump|dump|move|dip|rally|breakout)\b|\b(?:buy|sell)\s+(?:now|today|early|before|low(?!-)|high(?!-))\b|\b(?:take|open|close)\s+(?:the|a|this|that|your|my)\s+(?:trade(?!-?off)|position)\b|\b(?:get|jump)\s+(?:in|out)\s+(?:now\s+)?before\s+(?:the\s+)?(?:pump|dump|rally|move|breakout|market|crowd)\b|\b(?:enter|exit|hold)\s+(?:(?:the|a|this|that|your|my)\s+)?(?:trade|position|token|coin|stock)\b|\b(?:go|get)\s+(?:long|short)\b|\b(?:long|short)\s+(?:the|a|this|that|your|my)\s+(?:trade|position|token|coin|stock)\b|\b(?:green|red)\s+candles?\b.{0,30}\b(?:early|before|ahead)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:buy|sell|enter|exit|trade|hold|long|short)\b|\b(?:you|traders?|viewers?)\s+(?:should|must|need\s+to|have\s+to|gotta|better)\s+(?:be|start|keep)\s+(?:buying|selling|entering|exiting|trading|holding)\b/i;
-const CLUELY_SOURCE_FREE_UNSUPPORTED = /\b(?:invisible|overlays?|on[- ]screen|screen share|records?|recorded|recording|listens?|listened|listening|sees? (?:your|the) screen|exact answers?|undetect(?:able|ed)?|bypass(?:es|ed|ing)?|proctor(?:ing)?|cheats?|cheating|secret(?:ly)?|hidden|only you can see|feeds? you|captures? audio)\b/i;
 const SOURCE_FREE_POST_BRAND_IT = /\bit\b/gi;
 const SOURCE_FREE_POST_BRAND_IT_ANTECEDENT = /\b(?:caption|claim|comment|headline|link|note|post|sentence|source|screenshot|thread|wording)\b/i;
 const SOURCE_FREE_POST_BRAND_DEMONSTRATIVE_START = /^(?:Peter|Stewie):\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|So|Yeah|Wait),?\s+)?(?:This|That)\s+(.+)$/i;
@@ -883,38 +913,7 @@ export function validateSourceFreeInventoryClaims(
   if (literalSourceLine) {
     issues.push("source-free inventory contains an external fact, measured claim, or named source that requires a receipt");
   }
-  if (SOURCE_FREE_THIRD_PARTY.test(body)) {
-    issues.push("source-free inventory mentions an unapproved third-party brand or named company");
-  }
-  if (
-    companyId === "dapital" &&
-    DAPITAL_SOURCE_FREE_UNSUPPORTED.test(body)
-  ) {
-    issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
-  }
-  if (
-    companyId === "dapital" &&
-    (DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY.test(body) || DAPITAL_SOURCE_FREE_NAMED_TICKER.test(body))
-  ) {
-    issues.push("source-free Dapital inventory mentions a named market asset, ticker, company, or authority");
-  }
-  if (
-    companyId === "dapital" &&
-    (
-      DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM.test(body) ||
-      DAPITAL_SOURCE_FREE_TRADING_PRESSURE.test(body) ||
-      DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM.test(body) ||
-      DAPITAL_SOURCE_FREE_INCENTIVE_CLAIM.test(body) ||
-      DAPITAL_SOURCE_FREE_PREDICTIVE_CLAIM.test(body) ||
-      DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE.test(body) ||
-      DAPITAL_SOURCE_FREE_UNNATURAL_COPY.test(body)
-    )
-  ) {
-    issues.push("source-free Dapital inventory contains an unsupported qualitative market claim");
-  }
-  if (companyId === "dapital" && DAPITAL_SOURCE_FREE_TRADING_ADVICE.test(body)) {
-    issues.push("source-free Dapital inventory contains trading advice or action language");
-  }
+  issues.push(...sourceFreeInventoryLexicalIssues(companyId, body));
   if (companyId === "dapital") {
     const overusedCoreTerm = [
       { pattern: /\bcontext\b/i, maxLines: 3, label: "context" },
@@ -925,12 +924,6 @@ export function validateSourceFreeInventoryClaims(
     if (overusedCoreTerm) {
       issues.push(`source-free Dapital inventory overuses the word ${overusedCoreTerm.label} instead of advancing the dialogue`);
     }
-  }
-  if (
-    companyId === "cluely" &&
-    CLUELY_SOURCE_FREE_UNSUPPORTED.test(body)
-  ) {
-    issues.push("source-free Cluely inventory contains an unsupported surveillance, UI, or bypass claim");
   }
   if (brandLineIndex >= 0) {
     const postBrandLines = lines.slice(brandLineIndex + 1, -1);
@@ -1782,9 +1775,10 @@ export async function generateCompanyScripts(params: {
           ...goldenReferences.map(exclusiveGoldenReferencePrompt),
         ].join("\n\n")
       : "";
-    const visualPaletteGuidance = angleWindow
+    const orderedVisualPalettes = angleWindow
       .map((angle) => visualPalettes.get(angle.id))
-      .filter((palette): palette is ExclusiveVisualPalette => Boolean(palette))
+      .filter((palette): palette is ExclusiveVisualPalette => Boolean(palette));
+    const visualPaletteGuidance = orderedVisualPalettes
       .map(exclusiveVisualPalettePrompt)
       .join("\n\n");
     const spokenWordGuidance = params.companyId === "dapital"
@@ -1792,7 +1786,7 @@ export async function generateCompanyScripts(params: {
       : params.companyId === "cluely"
         ? "target 165-200 spoken words and never exceed the hard 145-220 range"
         : `use ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_MAX_WORDS} spoken words total`;
-    const prompt = [
+    const prompt = finalizeCompanyScriptWriterPrompt([
       `Write ${expectedCandidateCount} distinct short-form video dialogue scripts for the brand "${company.name}".`,
       strictSourceFreeCompany
         ? "[SOURCE-FREE SOFT AD STRUCTURE] personal scene -> missing context -> personal consequence -> approved brand bridge -> source comparison or organized context -> personal conclusion -> CTA. Context is a personal observation, not proof about markets, people, products, policies, or outcomes."
@@ -1846,8 +1840,11 @@ export async function generateCompanyScripts(params: {
         : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved live-context truth above and must fit an official product asset from the visual palette.",
       historicalHookExclusionPrompt(avoidHooks),
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
-      strictSourceFreeCompany ? sourceFreeInventoryHardChecklist(params.companyId) : "",
-    ].filter(Boolean).join("\n\n");
+    ], {
+      companyId: params.companyId,
+      strictSourceFreeCompany,
+      visualPalettes: orderedVisualPalettes,
+    });
 
     let result: {
       scripts: InventoryScriptCandidate[];
@@ -1994,6 +1991,13 @@ export async function generateCompanyScripts(params: {
           }
         }
       }
+      const assignedVisualPalette = angleId ? visualPalettes.get(angleId) : undefined;
+      if (assignedVisualPalette) {
+        issues.push(...exclusiveVisualWriterOutputErrors(assignedVisualPalette, {
+          angle: candidate.angle,
+          script: normalizedScript,
+        }));
+      }
       const shingles = normalizeForShingles(normalizedScript);
       const tooSimilar = [
         ...ledger,
@@ -2034,6 +2038,8 @@ export async function generateCompanyScripts(params: {
           referenceId,
           script: normalizedScript,
           approvedCtaTokens: allowedCtas,
+          authoringAnchors: assignedVisualPalette?.authoringAnchors,
+          authoringReferenceId: assignedVisualPalette?.referenceId,
         });
         if (!qualityContract.approved) {
           issues.push(...qualityContract.errors.map((reason) => `visual contract: ${reason}`));

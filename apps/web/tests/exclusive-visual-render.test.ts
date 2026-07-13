@@ -8,6 +8,7 @@ import {
   applyBeatTimelineToFrameProps,
   compileBeatTimelineFromSegments,
 } from "../lib/beatTimeline";
+import { loadBrandPlaybook } from "../lib/brandPlaybook";
 import type { ExclusiveVisualContract } from "../lib/exclusiveVisualContract";
 import type { FrameSegment, MainCompositionInputProps } from "../lib/types";
 
@@ -336,7 +337,7 @@ test("Dapital renderer fails closed instead of choosing a decoy for a stale cont
   );
 });
 
-test("Cluely playbook renderer uses contract ids instead of reveal or score defaults", async () => {
+test("Cluely playbook renderer honors contract ids across legacy score and short-line gates", async () => {
   const rows = [
     { speaker: "Stewie", text: "A nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room." },
     { speaker: "Peter", text: "Cluely keeps relevant live context organized while I answer." },
@@ -348,15 +349,39 @@ test("Cluely playbook renderer uses contract ids instead of reveal or score defa
     { ...rows[2], expectation: "cta", slot: "cta_card", assetId: "contract-cluely-cta" },
   ]);
 
-  const rendered = await playbookModule.applyPlaybookBrollToFrameProps(
-    propsWithTimeline("cluely", rows),
-    qualityContract,
-  );
+  const playbook = loadBrandPlaybook("cluely");
+  assert.ok(playbook?.beatBroll);
+  const originalStockMinScore = playbook.beatBroll.stockMinScore;
+  playbook.beatBroll.stockMinScore = 10_000;
+  const props = propsWithTimeline("cluely", rows);
+  props.segments[0]!.durationInFrames = 30;
+  let rendered: MainCompositionInputProps;
+  try {
+    rendered = await playbookModule.applyPlaybookBrollToFrameProps(props, qualityContract);
+  } finally {
+    playbook.beatBroll.stockMinScore = originalStockMinScore;
+  }
   assert.deepEqual(
     rendered.segments.map((item) => item.broll?.libraryClipId),
     ["contract-cluely-hook", "contract-cluely-product", "contract-cluely-cta"],
   );
   assert.equal(rendered.segments.flatMap((item) => item.brolls ?? []).some((item) => /decoy/.test(item.libraryClipId ?? "")), false);
+});
+
+test("Cluely contract AI prompt depicts only the source-free semantic scene", () => {
+  const scene = "A glass maze hangs above the laptop while I point at the missing note.";
+  const prompt = playbookModule.exclusiveContractSemanticAiPrompt(scene);
+  assert.match(prompt, new RegExp(scene.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(prompt, /Cluely|products?|answers?|overlays?|record|listen|hidden|\bUI\b/i);
+  assert.doesNotMatch(prompt, /Nearby context/i);
+});
+
+test("Dapital contract AI prompt depicts only the source-free semantic scene", () => {
+  const scene = "A row of dominoes falls toward an empty chair while the timer runs down.";
+  const prompt = dapitalModule.exclusiveDapitalContractSemanticAiPrompt(scene);
+  assert.match(prompt, new RegExp(scene.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(prompt, /Dapital|products?|answers?|overlays?|Nearby context|surrounding lines/i);
+  assert.match(prompt, /brand-neutral and source-free/i);
 });
 
 test("controlled continuation lines stay on gameplay and never request gallery or AI", async () => {

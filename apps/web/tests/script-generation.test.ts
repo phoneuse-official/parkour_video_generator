@@ -8,6 +8,7 @@ import {
   boundExclusiveScriptLedgerEntries,
   bindExclusiveGoldenCandidateAssignment,
   companyScriptsSchema,
+  finalizeCompanyScriptWriterPrompt,
   formatInventoryAngleAssignment,
   generateCompanyScripts,
   historicalHookExclusionPrompt,
@@ -790,6 +791,8 @@ describe("script generation screening", () => {
     ]);
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
+    assert.match(retryCorrection, /audit every line after it through the line before the CTA/i);
+    assert.match(retryCorrection, /That question/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
       /Wait, Fair, and Exactly are safe starters/i,
@@ -803,7 +806,39 @@ describe("script generation screening", () => {
     assert.match(productionFailureRetry, /universal claim words such as nobody/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 30 spoken words/i);
-    assert.match(productionFailureRetry, /Before the brand line, state one explicit unresolved personal tension/i);
+    assert.match(productionFailureRetry, /no later than the line immediately before that bridge/i);
+    assert.match(productionFailureRetry, /verify that this tension line appears before the brand line/i);
+    const visualContractRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Line 1 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Fewer than two strongly matched non-promotional gallery content lines are available for the mixed B-roll plan.",
+      "visual contract: Approved visual inventory cannot form a non-adjacent AI/gallery mix with two strongly matched gallery content lines and globally unique assets.",
+    ]);
+    assert.match(visualContractRetry, /same-Gxx visual palette/i);
+    assert.match(visualContractRetry, /Line 1 cannot use AI/i);
+    assert.match(visualContractRetry, /angle's creative object.*only on an AI-eligible line/i);
+    assert.match(visualContractRetry, /pure reaction of at most 8 spoken words/i);
+    assert.match(visualContractRetry, /required safe anchor terms from one listed asset/i);
+    assert.match(visualContractRetry, /different listed asset/i);
+    assert.match(visualContractRetry, /at least 2 concrete AI-eligible semantic concept lines/i);
+    assert.match(visualContractRetry, /strongly matched non-promotional gallery line between every pair/i);
+    assert.match(visualContractRetry, /reaction of at most 8 spoken words, product line, proof line, or CTA does not count/i);
+    const anchorBindingRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Line 1 does not strongly bind the required hook authoring anchor.",
+      "visual contract: Required concept authoring anchor 3 is not strongly bound to its own distinct concept_visual line.",
+    ]);
+    assert.match(anchorBindingRetry, /all three same-Gxx authoring anchors exactly once/i);
+    assert.match(anchorBindingRetry, /line 1 must use at least 3 match terms/i);
+    assert.match(anchorBindingRetry, /different later concept_visual line/i);
+    assert.match(
+      sourceFreeInventoryRetryGuidance("dapital", [
+        "visual contract: The script needs at least 2 concrete semantic concept lines eligible for tailored AI stills.",
+      ]),
+      /at least 2 concrete AI-eligible semantic concept lines/i,
+    );
+    assert.match(
+      sourceFreeInventoryRetryGuidance("dapital", ["angle exposes internal visual planner metadata"]),
+      /Remove every visual-palette label, planner identifier, and asset-like token/i,
+    );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
       /replace the scene, core nouns, and verbs/i,
@@ -1637,6 +1672,39 @@ describe("script generation screening", () => {
       sourceFreeInventoryTerritory("dapital", "viral_trader_noise: actual performance"),
       "viral_trader_noise: surrounding research context",
     );
+  });
+
+  it("places the visual contract checklist last in strict paid writer prompts", () => {
+    const palettes: [] = [];
+    let capturedPalettes: readonly unknown[] | undefined;
+    const prompt = finalizeCompanyScriptWriterPrompt([
+      "BASE WRITER REQUEST",
+      "FINAL ORDINARY RULE",
+    ], {
+      companyId: "dapital",
+      strictSourceFreeCompany: true,
+      visualPalettes: palettes,
+    }, (received) => {
+      capturedPalettes = received;
+      return "VISUAL WRITER CHECKLIST SENTINEL";
+    });
+
+    assert.equal(capturedPalettes, palettes, "the current ordered palettes reach the checklist builder");
+    assert.match(prompt, /HARD PRE-SUBMISSION CHECKLIST/i);
+    const promptSections = prompt.split("\n\n");
+    assert.match(promptSections.at(-2) ?? "", /^HARD PRE-SUBMISSION CHECKLIST/i);
+    assert.equal(promptSections.at(-1), "VISUAL WRITER CHECKLIST SENTINEL");
+
+    let nonStrictChecklistCalls = 0;
+    assert.equal(finalizeCompanyScriptWriterPrompt(["BASE"], {
+      companyId: "future-brand",
+      strictSourceFreeCompany: false,
+      visualPalettes: palettes,
+    }, () => {
+      nonStrictChecklistCalls += 1;
+      return "SHOULD NOT APPEAR";
+    }), "BASE");
+    assert.equal(nonStrictChecklistCalls, 0);
   });
 
   it("accepts a well-formed brand-safe script", () => {

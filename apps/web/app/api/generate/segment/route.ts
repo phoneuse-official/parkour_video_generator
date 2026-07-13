@@ -33,10 +33,14 @@ import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
 import {
   ExclusiveRenderPreflightError,
   rebuildExclusiveRenderQualityContract,
+  resolveStoredExclusiveAuthoringAuthority,
+  requiresExclusiveRenderQuality,
 } from "@/lib/exclusiveRenderQuality";
 import {
   createExclusiveVisualContractAuthority,
+  isExclusiveVisualContractAuthority,
   type ExclusiveVisualContract,
+  type ExclusiveVisualContractAuthority,
 } from "@/lib/exclusiveVisualContract";
 import { toFrameSegments } from "@/lib/toFrameSegments";
 import { alignCaptionWordsToTimings, prepareTtsText } from "@/lib/ttsText";
@@ -85,13 +89,23 @@ async function readExistingRenderContext(
 ): Promise<{
   background: SelectedBackgroundVideo | null;
   visualStyle: MainCompositionInputProps["visualStyle"];
+  qualityAuthority?: ExclusiveVisualContractAuthority;
 }> {
   try {
     const raw = await readFile(propsPath, "utf8");
     const props = JSON.parse(raw) as Partial<MainCompositionInputProps>;
+    if (
+      props.authoritativeQualityContract !== undefined &&
+      !isExclusiveVisualContractAuthority(props.authoritativeQualityContract)
+    ) {
+      throw new Error("Existing generated props contain malformed visual contract authority.");
+    }
     return {
       background: isSelectedBackgroundVideo(props.background) ? props.background : null,
       visualStyle: props.visualStyle,
+      qualityAuthority: isExclusiveVisualContractAuthority(props.authoritativeQualityContract)
+        ? props.authoritativeQualityContract
+        : undefined,
     };
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
@@ -101,6 +115,35 @@ async function readExistingRenderContext(
       cause: error,
     });
   }
+}
+
+async function readExistingQualityAuthority(
+  authorityPath: string,
+  companyId: string,
+  script: string,
+  propsAuthority?: ExclusiveVisualContractAuthority,
+): Promise<ExclusiveVisualContractAuthority | undefined> {
+  let sidecarAuthority: ExclusiveVisualContractAuthority | undefined;
+  try {
+    const sidecar = JSON.parse(await readFile(authorityPath, "utf8")) as unknown;
+    if (!isExclusiveVisualContractAuthority(sidecar)) {
+      throw new ExclusiveRenderPreflightError({
+        message: "Existing visual contract sidecar is malformed or its digest does not match.",
+        code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+      });
+    }
+    sidecarAuthority = sidecar;
+  } catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
+  }
+  return resolveStoredExclusiveAuthoringAuthority({
+    companyId,
+    script,
+    propsAuthority,
+    sidecarAuthority,
+  });
 }
 
 function resolveHighlightIndices(
@@ -213,30 +256,7 @@ async function patch(req: Request) {
     requestedScriptMode ??
     inferScriptMode(parsed);
   let qualityContract: ExclusiveVisualContract | undefined;
-  try {
-    qualityContract = await rebuildExclusiveRenderQualityContract({
-      companyId: company.id,
-      script: nextScript,
-      scriptMode,
-      enableBroll: true,
-      referenceId: "segment-repair",
-    });
-  } catch (error) {
-    if (error instanceof ExclusiveRenderPreflightError) {
-      return NextResponse.json(
-        {
-          error: error.message,
-          code: error.code,
-          issues: error.issues,
-        },
-        { status: 422 },
-      );
-    }
-    throw error;
-  }
-  const qualityContractAuthority = qualityContract
-    ? createExclusiveVisualContractAuthority(qualityContract)
-    : undefined;
+  let qualityContractAuthority: ExclusiveVisualContractAuthority | undefined;
 
   const generationLock = await acquireExclusiveGenerationLock({ scopedVariantId });
   if (!generationLock.acquired) {
@@ -257,17 +277,71 @@ async function patch(req: Request) {
     const {
       background: existingBackground,
       visualStyle: existingVisualStyle,
+      qualityAuthority: propsQualityAuthority,
     } = await readExistingRenderContext(propsPath);
-    if (qualityContractAuthority) {
-      // Keep the PATCH path's persisted props and no-spend authority sidecar
-      // on the same digest as the server-rebuilt replacement-script contract.
-      await writeGeneratedJsonAtomically(
+    let existingQualityAuthority: ExclusiveVisualContractAuthority | undefined;
+    try {
+      existingQualityAuthority = await readExistingQualityAuthority(
         getGeneratedQualityContractPath(company.id, variantId),
-        qualityContractAuthority,
+        company.id,
+        body.script,
+        propsQualityAuthority,
+      );
+    } catch (error) {
+      if (error instanceof ExclusiveRenderPreflightError) {
+        return NextResponse.json(
+          { error: error.message, code: error.code, issues: error.issues },
+          { status: 422 },
+        );
+      }
+      throw error;
+    }
+    const isGoldenExclusiveCompany = company.id === "dapital" || company.id === "cluely";
+    const exclusiveQualityRequired = requiresExclusiveRenderQuality({
+      companyId: company.id,
+      script: nextScript,
+      scriptMode,
+    }) || (isGoldenExclusiveCompany && existingQualityAuthority !== undefined);
+    if (
+      exclusiveQualityRequired &&
+      existingQualityAuthority?.contract.authoringAnchors?.length !== 3
+    ) {
+      return NextResponse.json(
+        {
+          error: "Segment repair requires the existing script-bound three-anchor authority; legacy or missing authority cannot be upgraded after writer approval.",
+          code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+        },
+        { status: 422 },
       );
     }
-    // Contract authority is persisted before the planner (an AI call), TTS,
-    // or B-roll resolution can spend anything.
+    try {
+      qualityContract = await rebuildExclusiveRenderQualityContract({
+        companyId: company.id,
+        script: nextScript,
+        scriptMode,
+        enableBroll: true,
+        authoringAuthority: exclusiveQualityRequired ? existingQualityAuthority : undefined,
+        referenceId: "segment-repair",
+      });
+    } catch (error) {
+      if (error instanceof ExclusiveRenderPreflightError) {
+        return NextResponse.json(
+          {
+            error: error.message,
+            code: error.code,
+            issues: error.issues,
+          },
+          { status: 422 },
+        );
+      }
+      throw error;
+    }
+    qualityContractAuthority = qualityContract
+      ? createExclusiveVisualContractAuthority(qualityContract)
+      : undefined;
+    // The in-memory contract gates every paid step below. Persisting only
+    // after the complete props rebuild avoids publishing a new sidecar beside
+    // old props when planner, TTS, or B-roll work fails midway.
     let planned = await planSegments(parsed, company, scriptMode);
     planned = planned.map((segment) => ({ ...segment, scriptMode }));
     const rendered: RenderedSegment[] = [];
@@ -386,6 +460,12 @@ async function patch(req: Request) {
       qualityContract,
     });
     await writeGeneratedJsonAtomically(propsPath, patchedProps);
+    if (qualityContractAuthority) {
+      await writeGeneratedJsonAtomically(
+        getGeneratedQualityContractPath(company.id, variantId),
+        qualityContractAuthority,
+      );
+    }
     await updateHistorySelection({
       companyId: company.id,
       sourceUrl: body.sourceUrl ?? null,

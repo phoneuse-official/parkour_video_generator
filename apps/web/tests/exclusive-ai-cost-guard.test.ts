@@ -18,6 +18,8 @@ describe("Exclusive contract AI cost guard", () => {
     assert.match(openai, /options\.allowModelFallback !== false &&\s*model !== fallbackModel/);
     assert.match(openai, /params\.allowModelFallback !== false &&\s*model !== fallbackModel/);
     assert.match(dapital, /stillOnly: true, singlePaidAttempt: true/);
+    assert.match(dapital, /sourceFreeContract: true/);
+    assert.match(dapital, /options\.sourceFreeContract \? \[\] : await dapitalAiReferenceImages\(\)/);
     assert.match(dapital, /requestAttempts: 1, allowModelFallback: false/);
     assert.match(dapital, /const existingOk = await validateLocalImageFile\(filePath\)/);
     assert.match(playbook, /singlePaidAttempt[\s\S]*requestAttempts: 1, allowModelFallback: false/);

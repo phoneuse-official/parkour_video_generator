@@ -1135,6 +1135,15 @@ async function post(req: Request) {
     const submittedContract = isExclusiveVisualContract(body.qualityContract)
       ? body.qualityContract
       : undefined;
+    if (submittedContract?.authoringAnchors?.length !== 3) {
+      return NextResponse.json(
+        {
+          error: "Dapital/Cluely paid production requires script-bound same-reference authority with exactly one hook and two concept authoring anchors.",
+          code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+        },
+        { status: 422 },
+      );
+    }
     const deterministicIssues = validateProductionInventoryScript(
       company.id,
       script,
@@ -1168,6 +1177,8 @@ async function post(req: Request) {
       referenceId: submittedContract?.referenceId ?? "runtime",
       script,
       approvedCtaTokens,
+      authoringAnchors: submittedContract?.authoringAnchors,
+      authoringReferenceId: submittedContract?.referenceId,
     });
     if (!authoritativeQualityContract.approved) {
       return NextResponse.json(

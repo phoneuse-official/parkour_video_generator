@@ -367,6 +367,17 @@ function dynamicDapitalPrompt(params: {
   ].join("\n");
 }
 
+export function exclusiveDapitalContractSemanticAiPrompt(spokenText: string): string {
+  const scene = spokenText.replace(/\s+/g, " ").trim();
+  return [
+    "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
+    `Illustrate only this concrete physical scene from the current spoken line: ${scene}`,
+    "Keep the people, objects, actions, setting, and emotion literal and immediately readable.",
+    "Keep the scene brand-neutral and source-free, with no readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
+    "Do not add a company identity, logo, commercial offering, trading screen, dashboard, chart, ticker, account, ranking, or capability that is absent from the supplied scene.",
+  ].join("\n");
+}
+
 type DynamicAiBrollResult = {
   url: string;
   mediaType: "image" | "video";
@@ -512,7 +523,7 @@ function storyboardMotionPrompt(spec: AiStoryboardSpec): string {
 async function generateDynamicDapitalAiBroll(
   spec: AiStoryboardSpec,
   seed: string,
-  options: { stillOnly?: boolean; singlePaidAttempt?: boolean } = {},
+  options: { stillOnly?: boolean; singlePaidAttempt?: boolean; sourceFreeContract?: boolean } = {},
 ): Promise<DynamicAiBrollResult | null> {
   // Guard before the disk-cache check so test runs behave the same on every
   // machine and can never reach the paid OpenAI image endpoint.
@@ -566,7 +577,10 @@ async function generateDynamicDapitalAiBroll(
   }
 
   try {
-    const referenceImages = await dapitalAiReferenceImages();
+    // Contract-selected semantic AI must stay source-free. In particular, do
+    // not let the Dapital logo/homepage references turn a neutral concept
+    // scene into invented product or brand proof.
+    const referenceImages = options.sourceFreeContract ? [] : await dapitalAiReferenceImages();
     const bytes = referenceImages.length > 0
       ? await generateImageWithOpenAIReferences({
           prompt,
@@ -605,7 +619,7 @@ async function generateDynamicDapitalAiBrollGuarded(
   spec: AiStoryboardSpec,
   seed: string,
   label: string,
-  options: { stillOnly?: boolean; singlePaidAttempt?: boolean } = {},
+  options: { stillOnly?: boolean; singlePaidAttempt?: boolean; sourceFreeContract?: boolean } = {},
 ): Promise<DynamicAiBrollResult | null> {
   if (isTestRuntime()) {
     return null;
@@ -1134,11 +1148,13 @@ async function resolveDapitalAiFallbackForBeat(params: {
       params.segment.durationInFrames,
       Math.max(0, params.existing.startFrame),
     ),
-    prompt: dynamicDapitalPrompt({
-      segment: params.segment,
-      scriptContext: params.scriptContext,
-      slot: params.slot,
-    }),
+    prompt: params.contractBound
+      ? exclusiveDapitalContractSemanticAiPrompt(params.beat.spokenText)
+      : dynamicDapitalPrompt({
+          segment: params.segment,
+          scriptContext: params.scriptContext,
+          slot: params.slot,
+        }),
     dynamic: true,
   };
   const dynamicResult = await generateDynamicDapitalAiBrollGuarded(
@@ -1146,7 +1162,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
     params.seed,
     `beat ${params.beat.id} ${spec.title}`,
     params.contractBound
-      ? { stillOnly: true, singlePaidAttempt: true }
+      ? { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true }
       : {},
   );
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {

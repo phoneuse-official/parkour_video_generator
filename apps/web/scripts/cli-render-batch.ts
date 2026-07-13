@@ -831,17 +831,26 @@ export function buildCompositionContractBindingAudit(
       : null;
     const actualTextHash = actualText === null ? null : sha256(actualText);
     const continuation = line.continuePreviousVisual === true;
+    const requiredAuthoringAnchor = contract.authoringAnchors?.find((anchor) =>
+      line.assetIds.includes(anchor.clipId)
+    );
+    const requiredAuthoringAnchorUsed = !requiredAuthoringAnchor ||
+      actualAssetIds.includes(requiredAuthoringAnchor.clipId);
     const authorizedAssetsUsed = actualAssetIds.length > 0 &&
       actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId));
     const visualBindingValid = continuation
       ? brolls.length === 0
       : authorizedAssetIds.length > 0
-        ? authorizedAssetsUsed && generatedVisualCount === 0 && unboundVisualCount === 0
+        ? authorizedAssetsUsed && requiredAuthoringAnchorUsed &&
+          generatedVisualCount === 0 && unboundVisualCount === 0
         : line.allowAiConcept === true && generatedVisualCount >= 1 &&
           actualAssetIds.length === 0 && unboundVisualCount === 0;
     const valid = actualTextHash === expectedTextHash && visualBindingValid;
     if (!valid) {
       issues.push(`Rendered line ${line.lineNumber} does not match its reserved visual contract.`);
+    }
+    if (!requiredAuthoringAnchorUsed) {
+      issues.push(`Rendered line ${line.lineNumber} did not use its required authoring anchor clip.`);
     }
     return {
       lineNumber: line.lineNumber,
@@ -1193,6 +1202,9 @@ export function isTrustedCachedCompositionAudit(
     const stored = binding.lines[index];
     const spokenTextSha256 = sha256(line.spokenText.replace(/\s+/g, " ").trim());
     const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
+    const requiredAuthoringAnchor = contract.authoringAnchors?.find((anchor) =>
+      line.assetIds.includes(anchor.clipId)
+    );
     return !!stored && stored.valid && stored.lineNumber === line.lineNumber &&
       stored.spokenTextSha256 === spokenTextSha256 &&
       stored.actualSpokenTextSha256 === spokenTextSha256 &&
@@ -1205,6 +1217,7 @@ export function isTrustedCachedCompositionAudit(
         : authorizedAssetIds.length > 0
           ? stored.actualAssetIds.length > 0 &&
             stored.actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId)) &&
+            (!requiredAuthoringAnchor || stored.actualAssetIds.includes(requiredAuthoringAnchor.clipId)) &&
             stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
           : line.allowAiConcept === true && stored.actualAssetIds.length === 0 &&
             stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0);

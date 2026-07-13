@@ -95,4 +95,38 @@ describe("production B-roll manifest approval", () => {
     assert.equal(clips[0]?.qaStatus, "pass");
     assert.equal(clips[0]?.approvalBasis, "production_metadata");
   });
+
+  it("quarantines every physical asset behind an ambiguous duplicate clip id", async () => {
+    await writeFile(path.join(root, "clips", "approved-duplicate.mp4"), Buffer.alloc(64, 2));
+    await writeFile(path.join(root, "clips", "unique-second.mp4"), Buffer.alloc(64, 3));
+    await writeFile(
+      path.join(root, "manifests", "dapital-real-market-context-v01.yaml"),
+      `clips:
+- clip_id: approved
+  local_path: clips/approved-duplicate.mp4
+  creator_handle: pexels:test
+  rights_status: stock_free_license
+  allowed_use: production
+  slot_types:
+  - concept_visual
+  width: 1920
+  height: 1080
+  duration_sec: 4
+- clip_id: unique-second
+  local_path: clips/unique-second.mp4
+  creator_handle: pexels:test
+  rights_status: stock_free_license
+  allowed_use: production
+  slot_types:
+  - concept_visual
+  width: 1920
+  height: 1080
+  duration_sec: 4
+`,
+      "utf8",
+    );
+    library.clearBrandLibraryCachesForTests();
+    const clips = await library.listAllDapitalLibraryClips("dapital");
+    assert.deepEqual(clips.map((clip) => clip.clipId), ["unique-second"]);
+  });
 });

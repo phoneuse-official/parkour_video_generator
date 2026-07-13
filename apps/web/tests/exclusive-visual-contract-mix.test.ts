@@ -5,6 +5,8 @@ import {
   buildExclusiveVisualPalette,
   buildExclusiveVisualContract,
   exclusiveVisualPalettePrompt,
+  exclusiveVisualWriterOutputErrors,
+  exclusiveVisualWriterChecklist,
   validateExclusiveVisualContractBinding,
 } from "../lib/exclusiveVisualContract";
 import {
@@ -12,6 +14,7 @@ import {
   type DapitalLibraryCandidateSummary,
   type DapitalLibrarySlot,
 } from "../lib/dapitalBrollLibrary";
+import { sourceFreeInventoryLexicalIssues } from "../lib/exclusiveSourceFreeLexical";
 import type { PlannedSegment } from "../lib/types";
 
 const SCRIPT = `Stewie: My laptop froze while a crowded market post filled the screen.
@@ -60,6 +63,24 @@ function candidate(params: {
     approvalBasis: "clip_qa",
     librarySlotTypes: params.roles ?? [params.slot],
   };
+}
+
+const AUTHORING_VARIANTS = [
+  { summary: "person reads a phone notification at night", tags: ["person", "reads", "phone", "notification", "night"] },
+  { summary: "analyst checks a chart on a desk monitor", tags: ["analyst", "checks", "chart", "desk", "monitor"] },
+  { summary: "writer compares notes beside a laptop screen", tags: ["writer", "compares", "notes", "laptop", "screen"] },
+] as const;
+
+function authorableCandidate(params: {
+  clipId: string;
+  slot: DapitalLibrarySlot;
+  variant: number;
+}): DapitalLibraryCandidateSummary {
+  const item = candidate({ clipId: params.clipId, slot: params.slot });
+  const variant = AUTHORING_VARIANTS[params.variant % AUTHORING_VARIANTS.length]!;
+  item.summary = variant.summary;
+  item.semanticTags = [...variant.tags];
+  return item;
 }
 
 function safeCandidateLoader(params: {
@@ -312,10 +333,10 @@ describe("exclusive visual contract mixed-source plan", () => {
     );
   });
 
-  it("keeps palette existence checks loose while hiding product claims from the writer prompt", async () => {
+  it("retains the reference and publishes three strongly matchable safe authoring anchors", async () => {
     const palette = await buildExclusiveVisualPalette({
       companyId: "dapital",
-      referenceId: "palette-safe",
+      referenceId: "G09",
       angle: "an angle with no matching gallery vocabulary",
       teachingPoint: "a different lesson",
       feature: "approved feature truth comes from the playbook",
@@ -340,19 +361,510 @@ describe("exclusive visual contract mixed-source plan", () => {
           });
           leakedOfficialContent.summary = "Discover 100x Trades and creator earnings";
           leakedOfficialContent.semanticTags = ["100x", "earnings", "old_tagline"];
-          return [leakedOfficialContent, candidate({ clipId: "generic-gallery", slot })];
+          return [
+            leakedOfficialContent,
+            authorableCandidate({ clipId: "generic-gallery-one", slot, variant: 1 }),
+            authorableCandidate({ clipId: "generic-gallery-two", slot, variant: 2 }),
+          ];
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "generic-hook-gallery", slot, variant: 0 })];
         }
         return [];
       },
     });
 
     assert.equal(palette.approved, true, palette.errors.join("\n"));
+    assert.equal(palette.referenceId, "G09");
+    assert.equal(palette.authoringAnchors.length, 3);
+    assert.equal(palette.authoringAnchors[0]?.slot, "hook_graphic");
+    assert.deepEqual(
+      palette.authoringAnchors.slice(1).map((anchor) => anchor.slot),
+      ["concept_visual", "concept_visual"],
+    );
+    assert.equal(new Set(palette.authoringAnchors.map((anchor) => anchor.clipId)).size, 3);
+    for (const anchor of palette.authoringAnchors) {
+      assert.ok(anchor.matchTerms.length >= 3);
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", anchor.matchTerms.join(" ")), []);
+      assert.ok(anchor.matchTerms.every((term) =>
+        sourceFreeInventoryLexicalIssues("dapital", term).length === 0
+      ));
+      const sourceCandidate = palette.slots[anchor.slot]?.find((item) => item.clipId === anchor.clipId);
+      assert.ok(sourceCandidate);
+      const relevance = dapitalCandidateSemanticRelevance(sourceCandidate, anchor.matchTerms.join(" "));
+      assert.ok(
+        (relevance.keywordOverlap >= 1 && relevance.keywordCoverage >= 0.5) ||
+        (relevance.keywordOverlap >= 2 && relevance.keywordCoverage >= 0.3) ||
+        relevance.keywordOverlap >= 3,
+      );
+    }
     const prompt = exclusiveVisualPalettePrompt(palette);
     assert.doesNotMatch(prompt, /100x|earnings|old_tagline/i);
     assert.doesNotMatch(prompt, /old-product-as-concept/i);
-    assert.match(prompt, /generic-gallery/);
+    assert.match(prompt, /VISUAL PALETTE FOR G09/);
+    assert.match(prompt, /REQUIRED HOOK GALLERY ANCHOR \(LINE 1; hook-only, never AI\)/);
+    assert.equal((prompt.match(/REQUIRED LATER GALLERY ANCHOR/g) ?? []).length, 2);
+    assert.match(prompt, /match_terms=/);
+    assert.match(prompt, /NEVER write, say, paraphrase, or place an anchor label in dialogue/i);
+    assert.doesNotMatch(prompt, /generic-hook-gallery|generic-gallery-one|generic-gallery-two/i);
+    assert.match(prompt, /analyst checks a chart on a desk monitor/i);
+    assert.match(prompt, /writer compares notes beside a laptop screen/i);
     assert.match(prompt, /capability=approved_official_product_ui/);
     assert.match(prompt, /capability=approved_official_brand_cta/);
+    assert.deepEqual(exclusiveVisualWriterOutputErrors(palette, {
+      angle: "G09 — a natural title",
+      script: "Stewie: A phone notification fills the screen.",
+    }), []);
+    assert.deepEqual(exclusiveVisualWriterOutputErrors(palette, {
+      angle: "G09 — generic gallery one",
+      script: "Stewie: A phone notification fills the screen.",
+    }), ["angle exposes internal visual planner metadata"]);
+    assert.deepEqual(exclusiveVisualWriterOutputErrors(palette, {
+      angle: "G09 — a natural title",
+      script: "Stewie: The generic-gallery-two screen appears.",
+    }), ["dialogue exposes internal visual planner metadata"]);
+  });
+
+  it("filters every writer-exposed anchor term through the final source-free lexical gate", async () => {
+    assert.match(sourceFreeInventoryLexicalIssues("dapital", "chart_move").join(" "), /qualitative market claim/i);
+    assert.match(sourceFreeInventoryLexicalIssues("cluely", "on_screen overlay").join(" "), /surveillance/i);
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G09",
+      angle: "a personal desk comparison",
+      teachingPoint: "compare visible notes",
+      feature: "approved feature truth",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [candidate({ clipId: `${slot}-official-safe`, slot, official: true })];
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "safe-hook-lexical", slot, variant: 0 })];
+        }
+        if (slot === "concept_visual") {
+          const pressureTerm = candidate({ clipId: "a-pressure-term", slot });
+          pressureTerm.score = 999;
+          pressureTerm.summary = "trader desk reviewing candlestick chart monitor move observed";
+          pressureTerm.semanticTags = [
+            "trader", "desk", "reviewing", "candlestick", "chart", "monitor", "move", "observed",
+          ];
+          return [
+            pressureTerm,
+            authorableCandidate({ clipId: "safe-concept-lexical", slot, variant: 2 }),
+          ];
+        }
+        return [];
+      },
+    });
+
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+    assert.equal(palette.authoringAnchors.length, 3);
+    assert.ok(palette.authoringAnchors.some((anchor) => anchor.clipId === "a-pressure-term"));
+    for (const anchor of palette.authoringAnchors) {
+      const writerText = `${anchor.scene} ${anchor.matchTerms.join(" ")}`;
+      assert.doesNotMatch(writerText, /\bmoves?\b/i);
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", writerText), []);
+      assert.ok(anchor.matchTerms.every((term) =>
+        sourceFreeInventoryLexicalIssues("dapital", term).length === 0
+      ));
+    }
+    const prompt = exclusiveVisualPalettePrompt(palette);
+    assert.doesNotMatch(prompt, /\bmoves?\b/i);
+    for (const option of prompt.split("\n").filter((line) => /_graphic option|_visual option|_meme option/.test(line))) {
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", option), []);
+    }
+  });
+
+  it("fails palette preflight before provider work when safe distinct anchors are incomplete", async () => {
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G10",
+      angle: "a folded screenshot beside personal notes",
+      teachingPoint: "compare the visible wording",
+      feature: "approved feature truth",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [candidate({ clipId: `${slot}-official`, slot, official: true })];
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "one-safe-hook", slot, variant: 0 })];
+        }
+        if (slot === "concept_visual") {
+          return [authorableCandidate({ clipId: "one-safe-concept", slot, variant: 1 })];
+        }
+        return [];
+      },
+    });
+
+    assert.equal(palette.approved, false);
+    assert.equal(palette.referenceId, "G10");
+    assert.equal(palette.authoringAnchors.length, 2);
+    assert.match(palette.errors.join(" "), /Fewer than 2 distinct safe strongly authorable concept_visual anchors/i);
+
+    const missingHook = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G10",
+      angle: "a folded screenshot beside personal notes",
+      teachingPoint: "compare the visible wording",
+      feature: "approved feature truth",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [candidate({ clipId: `${slot}-official`, slot, official: true })];
+        }
+        if (slot === "concept_visual") {
+          return [1, 2].map((index) => authorableCandidate({
+            clipId: `safe-concept-${index}`,
+            slot,
+            variant: index,
+          }));
+        }
+        return [];
+      },
+    });
+    assert.equal(missingHook.approved, false);
+    assert.match(missingHook.errors.join(" "), /No safe strongly authorable hook_graphic anchor/i);
+  });
+
+  it("requires concept anchors to be independently authorable, not only different clip ids", async () => {
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G10",
+      angle: "a fictional personal comparison",
+      teachingPoint: "compare visible notes",
+      feature: "approved feature truth",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [candidate({ clipId: `${slot}-official`, slot, official: true })];
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "semantic-hook", slot, variant: 0 })];
+        }
+        if (slot === "concept_visual") {
+          const first = authorableCandidate({ clipId: "semantic-concept-a", slot, variant: 1 });
+          const duplicate = authorableCandidate({ clipId: "semantic-concept-b", slot, variant: 1 });
+          const distinct = authorableCandidate({ clipId: "semantic-concept-c", slot, variant: 2 });
+          first.score = 300;
+          duplicate.score = 299;
+          distinct.score = 200;
+          return [first, duplicate, distinct];
+        }
+        return [];
+      },
+    });
+
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+    assert.deepEqual(
+      palette.authoringAnchors.filter((anchor) => anchor.slot === "concept_visual").map((anchor) => anchor.clipId),
+      ["semantic-concept-a", "semantic-concept-c"],
+    );
+  });
+
+  it("excludes company-specific unsafe authoring candidates without weakening approved inventory", async () => {
+    const unsafeByCompany = {
+      dapital: ["cash profit bitcoin crypto crash pump dump", "screen notes post"],
+      cluely: ["hidden invisible record listen screen-share exact-answer bypass cheat", "laptop notes meeting"],
+    } as const;
+    for (const companyId of ["dapital", "cluely"] as const) {
+      const [unsafeText] = unsafeByCompany[companyId];
+      const palette = await buildExclusiveVisualPalette({
+        companyId,
+        referenceId: "G11",
+        angle: "a source-free personal scene",
+        teachingPoint: "a safe visible comparison",
+        feature: "approved feature truth",
+        candidateLoader: async ({ slot }) => {
+          if (slot === "product_bridge" || slot === "cta_card") {
+            return [candidate({ clipId: `${companyId}-${slot}-official`, slot, official: true })];
+          }
+          if (slot !== "hook_graphic" && slot !== "concept_visual") return [];
+          const unsafe = candidate({ clipId: `${companyId}-${slot}-unsafe`, slot });
+          unsafe.score = 999;
+          unsafe.summary = unsafeText;
+          unsafe.semanticTags = unsafeText.split(/\s+/);
+          const needed = slot === "hook_graphic" ? 1 : 2;
+          return [unsafe, ...Array.from({ length: needed }, (_, index) => {
+            const safe = authorableCandidate({
+              clipId: `${companyId}-${slot}-safe-${index + 1}`,
+              slot,
+              variant: slot === "hook_graphic" ? 0 : index + 1,
+            });
+            safe.score = 100 - index;
+            return safe;
+          })];
+        },
+      });
+
+      assert.equal(palette.approved, true, palette.errors.join("\n"));
+      assert.equal(palette.authoringAnchors.length, 3);
+      assert.ok(palette.authoringAnchors.every((anchor) => !anchor.clipId.endsWith("-unsafe")));
+      assert.ok(palette.slots.hook_graphic?.some((item) => item.clipId.endsWith("-unsafe")));
+      const prompt = exclusiveVisualPalettePrompt(palette);
+      assert.doesNotMatch(prompt, new RegExp(unsafeText.split(" ").join("|"), "i"));
+    }
+  });
+
+  it("filters unsafe official capability media before product and CTA authority", async () => {
+    const officialCandidates = (slot: "product_bridge" | "cta_card") => {
+      const unsafe = candidate({
+        clipId: slot === "product_bridge"
+          ? "cluely_official_cheating_tool_ad__exact_quiz_answer"
+          : "cluely_official_cheating_tool_ad__logo_taglines_card",
+        slot,
+        official: true,
+      });
+      unsafe.score = 999;
+      unsafe.summary = "approved toolbar card";
+      unsafe.semanticTags = ["toolbar", "card"];
+      const safe = candidate({
+        clipId: `cluely-safe-${slot}`,
+        slot,
+        official: true,
+      });
+      safe.score = 100;
+      safe.summary = slot === "product_bridge"
+        ? "live call context panel"
+        : "official brand close";
+      safe.semanticTags = slot === "product_bridge"
+        ? ["live", "call", "context", "panel"]
+        : ["brand", "close", "logo"];
+      return [unsafe, safe];
+    };
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "cluely",
+      referenceId: "G12",
+      angle: "a fictional meeting question",
+      teachingPoint: "organize personal notes",
+      feature: "approved live context organization",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return officialCandidates(slot);
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "cluely-safe-hook", slot, variant: 0 })];
+        }
+        if (slot === "concept_visual") {
+          return [1, 2].map((variant) => authorableCandidate({
+            clipId: `cluely-safe-concept-${variant}`,
+            slot,
+            variant,
+          }));
+        }
+        return [];
+      },
+    });
+
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+    assert.deepEqual(palette.slots.product_bridge?.map((item) => item.clipId), ["cluely-safe-product_bridge"]);
+    assert.deepEqual(palette.slots.cta_card?.map((item) => item.clipId), ["cluely-safe-cta_card"]);
+    assert.doesNotMatch(exclusiveVisualPalettePrompt(palette), /cheating|quiz|answer|taglines/i);
+
+    const blocked = await buildExclusiveVisualPalette({
+      companyId: "cluely",
+      referenceId: "G12",
+      angle: "a fictional meeting question",
+      teachingPoint: "organize personal notes",
+      feature: "approved live context organization",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [officialCandidates(slot)[0]!];
+        }
+        if (slot === "hook_graphic") {
+          return [authorableCandidate({ clipId: "cluely-safe-hook", slot, variant: 0 })];
+        }
+        if (slot === "concept_visual") {
+          return [1, 2].map((variant) => authorableCandidate({
+            clipId: `cluely-safe-concept-${variant}`,
+            slot,
+            variant,
+          }));
+        }
+        return [];
+      },
+    });
+    assert.equal(blocked.approved, false);
+    assert.match(blocked.errors.join(" "), /No approved product_bridge asset|No approved cta_card asset/i);
+  });
+
+  it("keeps licensed literal-source metadata out of source-free authoring anchors", async () => {
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G46",
+      angle: "a fictional source-free personal scene",
+      teachingPoint: "compare visible wording",
+      feature: "approved feature truth",
+      candidateLoader: async ({ slot }) => {
+        if (slot === "product_bridge" || slot === "cta_card") {
+          return [candidate({ clipId: `${slot}-official`, slot, official: true })];
+        }
+        if (slot === "hook_graphic") {
+          const literalSource = candidate({ clipId: "licensed-place-literal", slot });
+          literalSource.score = 999;
+          literalSource.summary = "Tokyo crowd crossing timelapse";
+          literalSource.semanticTags = ["asia_city", "global_signal"];
+          return [literalSource, authorableCandidate({
+            clipId: "safe-source-free-hook",
+            slot,
+            variant: 0,
+          })];
+        }
+        if (slot === "concept_visual") {
+          return [1, 2].map((index) => authorableCandidate({
+            clipId: `safe-source-free-concept-${index}`,
+            slot,
+            variant: index,
+          }));
+        }
+        return [];
+      },
+    });
+
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+    assert.ok(palette.slots.hook_graphic?.some((item) => item.clipId === "licensed-place-literal"));
+    assert.ok(palette.authoringAnchors.every((anchor) => anchor.clipId !== "licensed-place-literal"));
+    assert.doesNotMatch(exclusiveVisualPalettePrompt(palette), /Tokyo|licensed-place-literal/i);
+  });
+
+  it("exports a checklist driven by the unchanged contract mix and continuation rules", async () => {
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G09",
+      angle: "personal source comparison",
+      teachingPoint: "visible notes",
+      feature: "approved product truth",
+      candidateLoader: async ({ slot }) => {
+        const official = slot === "product_bridge" || slot === "cta_card";
+        const count = slot === "concept_visual" ? 2 : 1;
+        if (official) {
+          return [candidate({ clipId: `${slot}-checklist-1`, slot, official: true })];
+        }
+        return Array.from({ length: count }, (_, index) => authorableCandidate({
+          clipId: `${slot}-checklist-${index + 1}`,
+          slot,
+          variant: slot === "hook_graphic" ? 0 : index + 1,
+        }));
+      },
+    });
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+
+    const checklist = exclusiveVisualWriterChecklist([palette]);
+    assert.match(checklist, /G09/);
+    assert.match(checklist, /Line 1 is always hook_graphic-only and can never use AI/i);
+    assert.match(checklist, /all 3 required anchors on 3 separate strong semantic gallery turns/i);
+    assert.match(checklist, /at least 2 concrete semantic concept turns eligible for tailored AI stills/i);
+    assert.match(checklist, /Between every two AI concept turns, place a strongly matched semantic gallery turn/i);
+    assert.match(checklist, /reaction continuation, official product turn, or CTA does not count/i);
+    assert.match(checklist, /exactly one visual mode/i);
+    assert.match(checklist, /8-words-or-fewer reaction/i);
+    assert.match(checklist, /creative object is absent from its same-Gxx palette/i);
+    assert.match(checklist, /never place it on line 1/i);
+  });
+
+  it("makes the same-reference three-anchor authoring plan part of contract authority", async () => {
+    const hookCandidate = authorableCandidate({
+      clipId: "bound-hook-anchor",
+      slot: "hook_graphic",
+      variant: 0,
+    });
+    const conceptCandidates = [1, 2].map((variant) => authorableCandidate({
+      clipId: `bound-concept-anchor-${variant}`,
+      slot: "concept_visual",
+      variant,
+    }));
+    const loader = async ({ slot, segment }: {
+      slot: DapitalLibrarySlot;
+      segment: PlannedSegment;
+    }): Promise<DapitalLibraryCandidateSummary[]> => {
+      if (slot === "hook_graphic") return [hookCandidate];
+      if (slot === "concept_visual") {
+        return [2, 5].includes(segment.lineNumber) ? [] : conceptCandidates;
+      }
+      if (slot === "product_bridge" || slot === "cta_card") {
+        return [candidate({ clipId: `bound-${slot}`, slot, official: true })];
+      }
+      return [];
+    };
+    const palette = await buildExclusiveVisualPalette({
+      companyId: "dapital",
+      referenceId: "G09",
+      angle: "a fictional source comparison",
+      teachingPoint: "compare visible notes",
+      feature: "approved product truth",
+      candidateLoader: loader,
+    });
+    assert.equal(palette.approved, true, palette.errors.join("\n"));
+    const [hook, conceptOne, conceptTwo] = palette.authoringAnchors;
+    assert.ok(hook && conceptOne && conceptTwo);
+    const anchorLine = (anchor: (typeof palette.authoringAnchors)[number]) =>
+      `${anchor.matchTerms.join(" ")} fill the screen.`;
+    const script = [
+      `Stewie: ${anchorLine(hook)}`,
+      "Peter: A glass maze hangs above the desk.",
+      "Stewie: Wait.",
+      `Peter: ${anchorLine(conceptOne)}`,
+      "Stewie: A paper bridge floats beside the laptop.",
+      "Peter: Fair.",
+      "Stewie: Dapital keeps market posts together while I compare them.",
+      "Peter: Exactly.",
+      `Stewie: ${anchorLine(conceptTwo)}`,
+      "Peter: Fine.",
+      "Stewie: Comment ALPHA and I will send the review checklist.",
+    ].join("\n");
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "G09",
+      authoringReferenceId: palette.referenceId,
+      authoringAnchors: palette.authoringAnchors,
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: loader,
+    });
+    assert.equal(contract.approved, true, contract.errors.join("\n"));
+    assert.deepEqual(contract.authoringAnchors, palette.authoringAnchors);
+    assert.deepEqual(contract.lines[0]?.assetIds, [hook.clipId]);
+    assert.deepEqual(contract.lines[3]?.assetIds, [conceptOne.clipId]);
+    assert.deepEqual(contract.lines[8]?.assetIds, [conceptTwo.clipId]);
+    assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", script), []);
+
+    const missingThirdScript = script.replace(
+      anchorLine(conceptTwo),
+      "A calendar floats above the desk.",
+    );
+    const missingThird = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "G09",
+      authoringReferenceId: palette.referenceId,
+      authoringAnchors: palette.authoringAnchors,
+      script: missingThirdScript,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: loader,
+    });
+    assert.equal(missingThird.approved, false);
+    assert.match(missingThird.errors.join(" "), /Required concept authoring anchor/i);
+
+    const wrongReference = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "G10",
+      authoringReferenceId: palette.referenceId,
+      authoringAnchors: palette.authoringAnchors,
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: loader,
+    });
+    assert.equal(wrongReference.approved, false);
+    assert.match(wrongReference.errors.join(" "), /do not match the contract reference/i);
+
+    const tampered = structuredClone(contract);
+    tampered.lines[8]!.assetIds = ["different-gallery-clip"];
+    assert.match(
+      validateExclusiveVisualContractBinding(tampered, "dapital", script).join(" "),
+      /authoring anchor 3 must own exactly one contract line/i,
+    );
+    const anchorRotationPool = structuredClone(contract);
+    anchorRotationPool.lines[0]!.assetIds.push("fallback-gallery-clip");
+    assert.match(
+      validateExclusiveVisualContractBinding(anchorRotationPool, "dapital", script).join(" "),
+      /authoring anchor 1 is not strongly bound to its required primary gallery line/i,
+    );
   });
 
   it("treats a short confirmation as a no-cost gameplay continuation, not another empty AI line", async () => {

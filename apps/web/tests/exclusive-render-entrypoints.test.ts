@@ -8,9 +8,103 @@ import {
   ExclusiveRenderPreflightError,
   isBrandedGoldenExclusiveScript,
   rebuildExclusiveRenderQualityContract,
+  resolveStoredExclusiveAuthoringAuthority,
   requiresExclusiveRenderQuality,
 } from "../lib/exclusiveRenderQuality";
-import type { MainCompositionInputProps } from "../lib/types";
+import {
+  buildExclusiveVisualContract,
+  createExclusiveVisualContractAuthority,
+  validateExclusiveVisualContractBinding,
+  type ExclusiveVisualAuthoringAnchor,
+} from "../lib/exclusiveVisualContract";
+import type {
+  DapitalLibraryCandidateSummary,
+  DapitalLibrarySlot,
+} from "../lib/dapitalBrollLibrary";
+import type { MainCompositionInputProps, PlannedSegment } from "../lib/types";
+
+const AUTHORITATIVE_DAPITAL_SCRIPT = `Stewie: My saved metals note looks convincing until the original link disappears behind the crowded browser window beside my notebook.
+Peter: So I copied the bold sentence into my notebook while my browser tabs hid behind the phone on my desk.
+Stewie: That bright highlight preserved the wording, but it left the surrounding comments outside the cropped sentence on my screen.
+Peter: Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.
+Stewie: You rush your conclusion, which makes the note harder to check when the link and comments sit in different windows.
+Peter: Fair, I copied the loud sentence because careful reading felt inconvenient while the original paragraph waited underneath it.
+Stewie: I use Dapital to keep market posts together while I compare what they say on the official product screen.
+Peter: I reopen the original post and compare its wording with my saved note before closing the crowded browser window.
+Stewie: You separate the claim from the comments before deciding what belongs in the notebook beside your keyboard.
+Peter: I keep the link beside my note and mark what changed between the headline and the original paragraph.
+Stewie: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
+
+const EDITED_NON_ANCHOR_DAPITAL_SCRIPT = AUTHORITATIVE_DAPITAL_SCRIPT.replace(
+  "Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.",
+  "Yeah, I opened one more tab because panic wanted extra desk space beside my coffee and handwritten notes.",
+);
+
+const AUTHORING_ANCHORS: readonly ExclusiveVisualAuthoringAnchor[] = [
+  {
+    slot: "hook_graphic",
+    clipId: "fixture-asset-1",
+    scene: "saved note original link",
+    matchTerms: ["saved", "note", "link"],
+  },
+  {
+    slot: "concept_visual",
+    clipId: "fixture-asset-2",
+    scene: "notebook browser desk",
+    matchTerms: ["notebook", "browser", "desk"],
+  },
+  {
+    slot: "concept_visual",
+    clipId: "fixture-asset-5",
+    scene: "note link comments windows",
+    matchTerms: ["note", "link", "comments", "windows"],
+  },
+];
+
+async function anchoredCandidateLoader(params: {
+  slot: DapitalLibrarySlot;
+  segment: PlannedSegment;
+}): Promise<DapitalLibraryCandidateSummary[]> {
+  if (params.slot === "concept_visual" && [3, 8].includes(params.segment.lineNumber)) {
+    return [];
+  }
+  const official = params.slot === "product_bridge" || params.slot === "cta_card";
+  const anchoredClipId = new Map<number, string>([
+    [1, "fixture-asset-1"],
+    [2, "fixture-asset-2"],
+    [5, "fixture-asset-5"],
+  ]).get(params.segment.lineNumber);
+  return [{
+    clipId: anchoredClipId ?? `${params.slot}-${params.segment.lineNumber}`,
+    slot: params.slot,
+    mediaType: "video",
+    score: 180,
+    group: official ? "official_v1" : "approved_content",
+    summary: params.segment.text,
+    semanticTags: params.segment.text.toLowerCase().match(/[a-z0-9]+/g) ?? [],
+    assetIntents: official ? ["official_product", "brand_asset"] : ["scene_visual"],
+    memeCategories: [],
+    hookUseCases: params.slot === "hook_graphic" ? ["opening_reaction"] : [],
+    sourceManifest: "fixture.yaml",
+    rightsStatus: official ? "official_brand_content" : "stock_free_license",
+    allowedUse: "production",
+    qaStatus: "pass",
+    approvalBasis: "clip_qa",
+    librarySlotTypes: [params.slot],
+  }];
+}
+
+async function buildAnchoredDapitalContract() {
+  return buildExclusiveVisualContract({
+    companyId: "dapital",
+    referenceId: "G09",
+    script: AUTHORITATIVE_DAPITAL_SCRIPT,
+    approvedCtaTokens: ["ALPHA"],
+    authoringAnchors: AUTHORING_ANCHORS,
+    authoringReferenceId: "G09",
+    candidateLoader: anchoredCandidateLoader,
+  });
+}
 
 const bareProps: MainCompositionInputProps = {
   fps: 30,
@@ -21,6 +115,98 @@ const bareProps: MainCompositionInputProps = {
 };
 
 describe("exclusive render entrypoint guard", () => {
+  it("rebuilds from a submitted contract while preserving all three authoring anchors exactly", async () => {
+    const submittedContract = await buildAnchoredDapitalContract();
+    assert.equal(submittedContract.approved, true, submittedContract.errors.join("\n"));
+
+    const rebuilt = await rebuildExclusiveRenderQualityContract({
+      companyId: "dapital",
+      script: AUTHORITATIVE_DAPITAL_SCRIPT,
+      scriptMode: "soft_ad_short",
+      enableBroll: true,
+      submittedContract,
+      candidateLoader: anchoredCandidateLoader,
+    });
+
+    assert.ok(rebuilt);
+    assert.equal(rebuilt.referenceId, submittedContract.referenceId);
+    assert.equal(rebuilt.authoringAnchors?.length, 3);
+    assert.deepEqual(rebuilt.authoringAnchors, submittedContract.authoringAnchors);
+    assert.deepEqual(rebuilt.authoringAnchors, AUTHORING_ANCHORS);
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(rebuilt, "dapital", AUTHORITATIVE_DAPITAL_SCRIPT),
+      [],
+    );
+  });
+
+  it("rebuilds an edited non-anchor line from digest authority without changing its three anchors", async () => {
+    const authoritativeContract = await buildAnchoredDapitalContract();
+    assert.equal(authoritativeContract.approved, true, authoritativeContract.errors.join("\n"));
+    const authoringAuthority = createExclusiveVisualContractAuthority(authoritativeContract);
+
+    const rebuilt = await rebuildExclusiveRenderQualityContract({
+      companyId: "dapital",
+      script: EDITED_NON_ANCHOR_DAPITAL_SCRIPT,
+      scriptMode: "soft_ad_short",
+      enableBroll: true,
+      authoringAuthority,
+      candidateLoader: anchoredCandidateLoader,
+    });
+
+    assert.ok(rebuilt);
+    assert.notEqual(rebuilt.scriptSha256, authoritativeContract.scriptSha256);
+    assert.equal(rebuilt.referenceId, authoritativeContract.referenceId);
+    assert.equal(rebuilt.authoringAnchors?.length, 3);
+    assert.deepEqual(rebuilt.authoringAnchors, authoringAuthority.contract.authoringAnchors);
+    assert.deepEqual(rebuilt.authoringAnchors, AUTHORING_ANCHORS);
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(rebuilt, "dapital", EDITED_NON_ANCHOR_DAPITAL_SCRIPT),
+      [],
+    );
+  });
+
+  it("rejects torn props/sidecar authorities before a stale script can select either one", async () => {
+    const currentContract = await buildAnchoredDapitalContract();
+    const editedContract = await rebuildExclusiveRenderQualityContract({
+      companyId: "dapital",
+      script: EDITED_NON_ANCHOR_DAPITAL_SCRIPT,
+      scriptMode: "soft_ad_short",
+      enableBroll: true,
+      authoringAuthority: createExclusiveVisualContractAuthority(currentContract),
+      candidateLoader: anchoredCandidateLoader,
+    });
+    assert.ok(editedContract);
+    const currentAuthority = createExclusiveVisualContractAuthority(currentContract);
+    const editedAuthority = createExclusiveVisualContractAuthority(editedContract);
+    assert.notEqual(currentAuthority.digest, editedAuthority.digest);
+
+    assert.throws(
+      () => resolveStoredExclusiveAuthoringAuthority({
+        companyId: "dapital",
+        // Even though the stale script binds one candidate, distinct persisted
+        // digests are a torn state and cannot choose authority by caller text.
+        script: AUTHORITATIVE_DAPITAL_SCRIPT,
+        propsAuthority: editedAuthority,
+        sidecarAuthority: currentAuthority,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof ExclusiveRenderPreflightError);
+        assert.equal(error.code, "EXCLUSIVE_VISUAL_CONTRACT_INVALID");
+        assert.match(error.message, /conflicting authorities.*before paid work/i);
+        return true;
+      },
+    );
+    assert.equal(
+      resolveStoredExclusiveAuthoringAuthority({
+        companyId: "dapital",
+        script: EDITED_NON_ANCHOR_DAPITAL_SCRIPT,
+        propsAuthority: editedAuthority,
+        sidecarAuthority: structuredClone(editedAuthority),
+      })?.digest,
+      editedAuthority.digest,
+    );
+  });
+
   it("requires contracts for soft ads and branded technical requests, not historical non-ad explainers", () => {
     const nonBrandScript = "Stewie: My laptop has three tabs open while I look for one saved note.";
     assert.equal(requiresExclusiveRenderQuality({
@@ -174,14 +360,25 @@ describe("exclusive render entrypoint guard", () => {
     const cliBatch = await readFile(path.join(webRoot, "scripts/cli-render-batch.ts"), "utf8");
     const repairCli = await readFile(path.join(webRoot, "scripts/repair-dapital-render.ts"), "utf8");
 
-    const segmentPreflight = segmentRoute.indexOf("qualityContract = await rebuildExclusiveRenderQualityContract");
-    const segmentLock = segmentRoute.indexOf("acquireExclusiveGenerationLock", segmentPreflight);
-    const segmentAuthoritySidecar = segmentRoute.indexOf("getGeneratedQualityContractPath(company.id, variantId)", segmentLock);
+    const segmentAuthorityHelper = segmentRoute.indexOf("async function readExistingQualityAuthority");
+    const segmentAuthorityHelperRead = segmentRoute.indexOf("readFile(authorityPath", segmentAuthorityHelper);
+    const segmentPriorBinding = segmentRoute.indexOf("resolveStoredExclusiveAuthoringAuthority", segmentAuthorityHelperRead);
+    const segmentLock = segmentRoute.indexOf("const generationLock = await acquireExclusiveGenerationLock");
+    const segmentContext = segmentRoute.indexOf("await readExistingRenderContext(propsPath)", segmentLock);
+    const segmentAuthorityRead = segmentRoute.indexOf("await readExistingQualityAuthority", segmentContext);
+    const segmentPreflight = segmentRoute.indexOf("qualityContract = await rebuildExclusiveRenderQualityContract", segmentAuthorityRead);
+    const segmentInheritedAnchors = segmentRoute.indexOf("authoringAuthority: exclusiveQualityRequired", segmentPreflight);
     const segmentPlanner = segmentRoute.indexOf("let planned = await planSegments(parsed, company, scriptMode)");
     const segmentTts = segmentRoute.indexOf("const speech = await synthesizeSpeechDetailed", segmentPlanner);
-    assert.ok(segmentPreflight > 0 && segmentPreflight < segmentLock);
-    assert.ok(segmentLock < segmentAuthoritySidecar && segmentAuthoritySidecar < segmentPlanner);
-    assert.ok(segmentPlanner < segmentTts);
+    const segmentPropsWrite = segmentRoute.indexOf("writeGeneratedJsonAtomically(propsPath, patchedProps)", segmentTts);
+    const segmentAuthoritySidecar = segmentRoute.indexOf("getGeneratedQualityContractPath(company.id, variantId)", segmentPropsWrite);
+    assert.ok(segmentAuthorityHelper > 0 && segmentAuthorityHelper < segmentAuthorityHelperRead);
+    assert.ok(segmentAuthorityHelperRead < segmentPriorBinding && segmentPriorBinding < segmentLock);
+    assert.ok(segmentLock > 0 && segmentLock < segmentContext);
+    assert.ok(segmentContext < segmentAuthorityRead && segmentAuthorityRead < segmentPreflight);
+    assert.ok(segmentPreflight < segmentInheritedAnchors && segmentInheritedAnchors < segmentPlanner);
+    assert.ok(segmentPlanner < segmentTts && segmentTts < segmentPropsWrite);
+    assert.ok(segmentPropsWrite < segmentAuthoritySidecar);
 
     const repairStart = autoProduce.indexOf("async function repairGeneratedPropsFromPayload");
     const repairPreflight = autoProduce.indexOf("await rebuildExclusiveRenderQualityContract", repairStart);
@@ -241,6 +438,7 @@ describe("exclusive render entrypoint guard", () => {
     assert.ok(repairFirstRender < repairPublishMux);
     assert.ok(repairConcurrencyGuard > 0 && repairConcurrencyGuard < repairRoundDispatch);
 
+    const generateAnchorGate = generateRoute.indexOf("EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED");
     const generatePreflight = generateRoute.indexOf("authoritativeQualityContract = await buildExclusiveVisualContract");
     const generateDigestPin = generateRoute.indexOf("body.authoritativeContractDigest !== authoritativeQualityContractAuthority.digest");
     const noSpendReturn = generateRoute.indexOf("if (body.preflightOnly === true)", generatePreflight);
@@ -248,7 +446,8 @@ describe("exclusive render entrypoint guard", () => {
     const generateStream = generateRoute.indexOf("const stream = new ReadableStream", generatePreflight);
     const authoritySidecar = generateRoute.indexOf("getGeneratedQualityContractPath(company.id, variantId)", generateStream);
     const generateTts = generateRoute.indexOf("const speech = await synthesizeSpeechDetailed", generateStream);
-    assert.ok(generatePreflight > 0 && generatePreflight < generateDigestPin);
+    assert.ok(generateAnchorGate > 0 && generateAnchorGate < generatePreflight);
+    assert.ok(generatePreflight < generateDigestPin);
     assert.ok(generateDigestPin < noSpendReturn && noSpendReturn < generateLock);
     assert.ok(generateLock < generateStream && generateStream < authoritySidecar && authoritySidecar < generateTts);
     assert.match(generateRoute, /authoritativeQualityContract:\s*authoritativeQualityContractAuthority/);

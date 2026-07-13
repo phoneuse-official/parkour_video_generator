@@ -9,6 +9,7 @@ import {
   ExclusiveRenderPreflightError,
   rebuildExclusiveRenderQualityContract,
 } from "@/lib/exclusiveRenderQuality";
+import { exclusiveGoldenProductionAssignments } from "@/lib/exclusiveGoldenCorpus";
 import { exclusiveScriptProvenanceIssues } from "@/lib/exclusiveScriptProvenance";
 import { validateExclusiveVisualContractBinding } from "@/lib/exclusiveVisualContract";
 import {
@@ -38,6 +39,37 @@ function requiresVisualQualityContract(clientId: string): boolean {
   return clientId === "dapital" || clientId === "cluely";
 }
 
+function requiredAuthoringAuthorityIssues(
+  clientId: string,
+  row: ExclusiveScriptRow,
+): string[] {
+  if (!requiresVisualQualityContract(clientId)) return [];
+  if (!row.qualityContract) {
+    return ["An approved visual quality contract bound to this script is required for production inventory."];
+  }
+  if (row.qualityContract.authoringAnchors?.length !== 3) {
+    return ["Production inventory requires same-reference authority with exactly one hook and two concept authoring anchors."];
+  }
+  if (!Number.isInteger(row.number) || row.number < 1) return [];
+  const expectedReferenceId = exclusiveGoldenProductionAssignments(
+    clientId,
+    row.number,
+    1,
+  )[0]?.referenceId;
+  if (!expectedReferenceId) {
+    return ["Production inventory cannot resolve the reserved golden reference for this script number."];
+  }
+  const angleReferenceId = /^(G\d{2})\b/i.exec(row.angle.trim())?.[1]?.toUpperCase();
+  return [
+    ...(angleReferenceId === expectedReferenceId
+      ? []
+      : [`Production inventory angle must begin with reserved reference ${expectedReferenceId} for script #${row.number}.`]),
+    ...(row.qualityContract.referenceId === expectedReferenceId
+      ? []
+      : [`Visual contract reference ${row.qualityContract.referenceId || "(blank)"} does not match reserved reference ${expectedReferenceId} for script #${row.number}.`]),
+  ];
+}
+
 /** The single pre-render authority for deciding whether a workbook row may
  * enter Exclusive production. A legacy row remains readable in its workbook,
  * but it cannot consume a production reservation until it has a structurally
@@ -50,9 +82,7 @@ export function exclusiveProductionInventoryRowIssues(
   return [...new Set([
     ...quality.errors,
     ...validateProductionInventoryScript(clientId, row.script, row.qualityContract),
-    ...(requiresVisualQualityContract(clientId) && !row.qualityContract
-      ? ["An approved visual quality contract bound to this script is required for production inventory."]
-      : []),
+    ...requiredAuthoringAuthorityIssues(clientId, row),
   ])];
 }
 
@@ -169,15 +199,11 @@ export async function assessCurrentExclusiveProductionInventory(
 
   for (const row of rows) {
     const fingerprint = exclusiveScriptFingerprint(row.script);
-    // Historical contract shape is not authority here. Missing, malformed, or
-    // script-misbound legacy contracts may still be salvaged when the current
-    // server can build a complete plan without provider/TTS/media spend.
-    const issues = requiresVisualQualityContract(clientId)
-      ? [
-          ...validateExclusiveBatchScript(clientId, row.script).errors,
-          ...validateProductionInventoryScript(clientId, row.script),
-        ]
-      : exclusiveProductionInventoryRowIssues(clientId, row);
+    // Legacy rows remain readable history, but current paid production cannot
+    // infer the writer's same-reference authoring anchors after the fact. Only
+    // an exact script-bound three-anchor authority may be rebuilt against the
+    // server's current approved inventory.
+    const issues = exclusiveProductionInventoryRowIssues(clientId, row);
     issues.push(...currentExclusiveScriptProvenanceIssues(clientId, row));
     if (!Number.isInteger(row.number) || row.number < 1) {
       issues.push("The workbook row has an invalid production number.");
@@ -203,9 +229,7 @@ export async function assessCurrentExclusiveProductionInventory(
           script: row.script,
           scriptMode: "soft_ad_short",
           enableBroll: true,
-          // A historical contract can be malformed or bound to another script.
-          // Preserve only its descriptive reference; rebuild all authority from
-          // the current approved asset inventory.
+          submittedContract: row.qualityContract,
           referenceId: row.qualityContract?.referenceId ?? "production-inventory",
         });
         if (!currentContract) {
@@ -218,6 +242,14 @@ export async function assessCurrentExclusiveProductionInventory(
         );
         if (currentIssues.length > 0) {
           throw new Error(currentIssues.join(" "));
+        }
+        if (
+          currentContract.referenceId !== row.qualityContract?.referenceId ||
+          currentContract.authoringAnchors?.length !== 3 ||
+          JSON.stringify(currentContract.authoringAnchors) !==
+            JSON.stringify(row.qualityContract?.authoringAnchors)
+        ) {
+          throw new Error("Current inventory rebuild did not preserve the exact same-reference three-anchor authority.");
         }
         currentRow = { ...row, qualityContract: currentContract };
       } catch (error) {

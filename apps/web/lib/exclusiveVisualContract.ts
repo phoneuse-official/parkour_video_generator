@@ -10,10 +10,12 @@ import {
   dapitalCandidateSemanticRelevance,
   listDapitalLibraryCandidatesForSlot,
   type BrandLibraryCompanyId,
+  type DapitalCandidateSemanticRelevance,
   type DapitalLibraryCandidateSummary,
   type DapitalLibrarySlot,
 } from "@/lib/dapitalBrollLibrary";
 import { parseScript } from "@/lib/parseScript";
+import { sourceFreeInventoryLexicalIssues } from "@/lib/exclusiveSourceFreeLexical";
 import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
 export type ExclusiveVisualExpectation = EvidenceExpectation;
@@ -41,6 +43,9 @@ export type ExclusiveVisualContract = {
   approved: boolean;
   errors: string[];
   lines: ExclusiveVisualContractLine[];
+  /** Present on newly supplied Exclusive inventory. These three anchors are
+   * part of the signed contract authority, not merely writer suggestions. */
+  authoringAnchors?: ExclusiveVisualAuthoringAnchor[];
 };
 
 export type ExclusiveVisualContractAuthority = {
@@ -51,9 +56,18 @@ export type ExclusiveVisualContractAuthority = {
 
 export type ExclusiveVisualPalette = {
   companyId: string;
+  referenceId: string;
   approved: boolean;
   errors: string[];
   slots: Partial<Record<DapitalLibrarySlot, DapitalLibraryCandidateSummary[]>>;
+  authoringAnchors: ExclusiveVisualAuthoringAnchor[];
+};
+
+export type ExclusiveVisualAuthoringAnchor = {
+  slot: "hook_graphic" | "concept_visual";
+  clipId: string;
+  scene: string;
+  matchTerms: string[];
 };
 
 type CandidateLoader = typeof listDapitalLibraryCandidatesForSlot;
@@ -61,6 +75,50 @@ type CandidateLoader = typeof listDapitalLibraryCandidatesForSlot;
 const LEADING_REACTION = /^(?:bro|wait|nah|seriously|exactly|wild|cooked|panic|freeze|blank|sweat|no way|okay|fine|fair|bet|huh|that was useful)\b/i;
 const EXPLICIT_REACTION_QUESTION = /^(?:what|how|why|who|where|when)\b[^?]*\?\s*$/i;
 const CONCRETE_VISUAL = /\b(?:phone|screen|laptop|desk|room|call|meeting|interview|camera|headphones|post|headline|link|screenshot|chart|feed|timeline|group chat|message|notes?|tabs?|hand|face|eyes?|door|wall|map|office|calendar|microphone|keyboard|window|scroll|opens?|closes?|reads?|types?|stares?|points?|pauses?|sweats?|freezes?|scrolls?|clicks?|shows?|holds?|walks?|sits?|stands?)\b/i;
+const MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS = 8;
+const REQUIRED_AUTHORING_HOOK_ANCHORS = 1;
+const REQUIRED_AUTHORING_CONCEPT_ANCHORS = 2;
+const REQUIRED_AUTHORING_GALLERY_ANCHORS =
+  REQUIRED_AUTHORING_HOOK_ANCHORS + REQUIRED_AUTHORING_CONCEPT_ANCHORS;
+
+const AUTHORING_BOILERPLATE_TERMS = new Set([
+  "approved",
+  "asset",
+  "brand",
+  "clip",
+  "context",
+  "content",
+  "intake",
+  "footage",
+  "generic",
+  "image",
+  "manifest",
+  "metadata",
+  "official",
+  "pexels",
+  "production",
+  "real",
+  "scene",
+  "source",
+  "stock",
+  "video",
+  "visual",
+  "watermark",
+]);
+
+const UNSAFE_AUTHORING_TERMS_BY_COMPANY: Record<string, RegExp> = {
+  dapital: /\b(?:bitcoin|cash|coinbase|crash(?:ed|es|ing)?|crypto(?:currency)?|dump(?:ed|s|ing)?|ethereum|money|nasdaq|nyse|profit(?:able|ed|ing|s)?|pump(?:ed|s|ing)?|robinhood|solana|wall[ _-]?street)\b|new york stock exchange/i,
+  cluely: /\b(?:bypass(?:ed|es|ing)?|cheat(?:ed|s|ing)?|exact[ _-]?answers?|hidden|invisible|listen(?:ed|s|ing)?|record(?:ed|s|ing)?|screen[ _-]?shares?|secret(?:ly)?)\b/i,
+};
+
+const UNSAFE_OFFICIAL_CAPABILITY_BY_COMPANY: Record<string, RegExp> = {
+  dapital: UNSAFE_AUTHORING_TERMS_BY_COMPANY.dapital,
+  // The approved source-free truth is live-context organization while the
+  // person composes their own response. Old ads, exact-answer cards, and
+  // capture/stealth UI are official media, but they are not approved proof of
+  // that narrow capability and must never win product/CTA selection.
+  cluely: /\b(?:answers?|bypass(?:ed|es|ing)?|cheat(?:ed|es|ing)?|exam|exact[ _-]?answers?|hidden|invisible|listen(?:ed|s|ing)?|quiz|record(?:ed|s|ing)?|screen[ _-]?shares?|secret(?:ly)?|stealth|undetectable)\b/i,
+};
 
 function normalizedBody(text: string): string {
   return text.replace(/^(?:Peter|Stewie):\s*/i, "").replace(/\s+/g, " ").trim();
@@ -93,7 +151,7 @@ function isControlledVisualContinuation(params: {
     return false;
   }
   const words = normalizedBody(params.text).match(/[A-Za-z0-9']+/g) ?? [];
-  return words.length > 0 && words.length <= 8;
+  return words.length > 0 && words.length <= MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS;
 }
 
 export function classifyExclusiveVisualExpectation(params: {
@@ -187,12 +245,15 @@ function approvedCandidates(
   spokenText: string,
   slot: DapitalLibrarySlot,
   requireSemanticMatch = true,
+  companyId = "",
 ): DapitalLibraryCandidateSummary[] {
   const production = candidates.filter((candidate) =>
     candidate.allowedUse === "production" && candidate.qaStatus === "pass",
   );
   if (expectation === "official_product" || expectation === "cta") {
-    return production.filter(isOfficialCandidate);
+    return production.filter(isOfficialCandidate).filter((candidate) =>
+      isSafeOfficialCandidate(companyId, candidate),
+    );
   }
   if (expectation === "literal_source") {
     return production.filter(isLiteralProofCandidate);
@@ -276,11 +337,171 @@ function isStrongSemanticGalleryCandidate(
 ): boolean {
   if (!isNonPromotionalGalleryCandidate(candidate)) return false;
   const relevance = semanticCandidateStrength(candidate, spokenText);
+  return isStrongSemanticRelevance(relevance);
+}
+
+function isStrongSemanticRelevance(
+  relevance: Pick<SemanticCandidateStrength, "keywordOverlap" | "keywordCoverage">,
+): boolean {
   return (
     (relevance.keywordOverlap >= 1 && relevance.keywordCoverage >= 0.5) ||
     (relevance.keywordOverlap >= 2 && relevance.keywordCoverage >= 0.3) ||
     relevance.keywordOverlap >= 3
   );
+}
+
+function authoringCandidateDescriptor(
+  candidate: DapitalLibraryCandidateSummary,
+  includeClipId = false,
+): string {
+  return [
+    includeClipId ? candidate.clipId : "",
+    candidate.summary ?? "",
+    candidate.group ?? "",
+    candidate.semanticTags.join(" "),
+    candidate.assetIntents.join(" "),
+    candidate.memeCategories.join(" "),
+    candidate.hookUseCases.join(" "),
+  ].filter(Boolean).join(" ");
+}
+
+function normalizedCandidateSafetyText(
+  candidate: DapitalLibraryCandidateSummary,
+  includeClipId = true,
+): string {
+  return authoringCandidateDescriptor(candidate, includeClipId)
+    .replace(/[_-]+/g, " ")
+    .replace(/[^A-Za-z0-9]+/g, " ")
+    .trim();
+}
+
+function isSafeOfficialCandidate(
+  companyId: string,
+  candidate: DapitalLibraryCandidateSummary,
+): boolean {
+  const unsafe = UNSAFE_OFFICIAL_CAPABILITY_BY_COMPANY[companyId];
+  return !unsafe?.test(normalizedCandidateSafetyText(candidate));
+}
+
+function isSafeAuthoringCandidate(
+  companyId: string,
+  candidate: DapitalLibraryCandidateSummary,
+): boolean {
+  const unsafe = UNSAFE_AUTHORING_TERMS_BY_COMPANY[companyId];
+  if (unsafe?.test(normalizedCandidateSafetyText(candidate))) return false;
+  // Authoring anchors must remain source-free semantic scenes. A clip can be
+  // perfectly licensed and visually useful yet carry a named place or other
+  // metadata that the unchanged evidence classifier correctly treats as a
+  // literal external claim. Do not invite the writer to copy that metadata
+  // into dialogue and discover the conflict only after a paid response.
+  return classifyExclusiveVisualExpectation({
+    companyId,
+    text: authoringCandidateDescriptor(candidate),
+  }) === "semantic";
+}
+
+function safeAuthoringMatchTerms(
+  companyId: string,
+  candidate: DapitalLibraryCandidateSummary,
+): string[] {
+  if (!isNonPromotionalGalleryCandidate(candidate) || !isSafeAuthoringCandidate(companyId, candidate)) {
+    return [];
+  }
+  // Derive the vocabulary through the exact same conservative tokenizer and
+  // stemming path used by the contract matcher. This avoids publishing prompt
+  // synonyms that look useful to a writer but cannot satisfy preflight.
+  const metadataText = authoringCandidateDescriptor(candidate);
+  const matchedMetadataTerms = dapitalCandidateSemanticRelevance(candidate, metadataText).matchedKeywords;
+  const unsafe = UNSAFE_AUTHORING_TERMS_BY_COMPANY[companyId];
+  const matchTerms = [...new Set(matchedMetadataTerms)]
+    .filter((term) => !AUTHORING_BOILERPLATE_TERMS.has(term))
+    .filter((term) => !unsafe?.test(term))
+    .filter((term) => sourceFreeInventoryLexicalIssues(companyId, term).length === 0)
+    .slice(0, 8);
+  if (matchTerms.length < 3) return [];
+
+  // Fail closed unless the exact terms exposed to the writer independently
+  // satisfy today's strong-gallery threshold. The threshold itself remains in
+  // one place: isStrongSemanticRelevance. Palette candidates cache relevance
+  // against the angle query, so this canonical authoring check intentionally
+  // recomputes relevance against the terms that will actually reach dialogue.
+  const canonicalTerms = matchTerms.join(" ");
+  if (sourceFreeInventoryLexicalIssues(companyId, canonicalTerms).length > 0) {
+    return [];
+  }
+  if (classifyExclusiveVisualExpectation({ companyId, text: canonicalTerms }) !== "semantic") {
+    return [];
+  }
+  const canonicalRelevance = dapitalCandidateSemanticRelevance(candidate, canonicalTerms);
+  return isStrongSemanticRelevance(canonicalRelevance) ? matchTerms : [];
+}
+
+function authoringScene(
+  companyId: string,
+  candidate: DapitalLibraryCandidateSummary,
+  matchTerms: readonly string[],
+): string {
+  const summary = (candidate.summary ?? "")
+    .replace(/^pexels stock footage for\s*["']?/i, "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
+  const normalizedSummary = ` ${summary.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+  const normalizedClipId = candidate.clipId.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return summary &&
+    normalizedClipId &&
+    !normalizedSummary.includes(` ${normalizedClipId} `) &&
+    sourceFreeInventoryLexicalIssues(companyId, summary).length === 0
+    ? summary
+    : matchTerms.join(" ");
+}
+
+function authoringAnchorSemanticSignature(anchor: ExclusiveVisualAuthoringAnchor): string {
+  const scene = anchor.scene.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const terms = [...new Set(anchor.matchTerms.map((term) => term.toLowerCase()))]
+    .sort()
+    .join(" ");
+  return `${scene}|${terms}`;
+}
+
+function buildAuthoringAnchors(
+  companyId: string,
+  slots: Partial<Record<DapitalLibrarySlot, DapitalLibraryCandidateSummary[]>>,
+): ExclusiveVisualAuthoringAnchor[] {
+  const anchorFor = (
+    slot: ExclusiveVisualAuthoringAnchor["slot"],
+    candidate: DapitalLibraryCandidateSummary,
+  ): ExclusiveVisualAuthoringAnchor | null => {
+    const matchTerms = safeAuthoringMatchTerms(companyId, candidate);
+    if (matchTerms.length < 3) return null;
+    return {
+      slot,
+      clipId: candidate.clipId,
+      scene: authoringScene(companyId, candidate, matchTerms),
+      matchTerms,
+    };
+  };
+  const ranked = (slot: ExclusiveVisualAuthoringAnchor["slot"]) =>
+    [...(slots[slot] ?? [])]
+      .sort((left, right) => right.score - left.score || left.clipId.localeCompare(right.clipId))
+      .flatMap((candidate) => {
+        const anchor = anchorFor(slot, candidate);
+        return anchor ? [anchor] : [];
+      });
+
+  const hook = ranked("hook_graphic")[0];
+  if (!hook) return [];
+  const usedClipIds = new Set([hook.clipId]);
+  const usedSemanticSignatures = new Set([authoringAnchorSemanticSignature(hook)]);
+  const concepts: ExclusiveVisualAuthoringAnchor[] = [];
+  for (const anchor of ranked("concept_visual")) {
+    const semanticSignature = authoringAnchorSemanticSignature(anchor);
+    if (usedClipIds.has(anchor.clipId) || usedSemanticSignatures.has(semanticSignature)) continue;
+    usedClipIds.add(anchor.clipId);
+    usedSemanticSignatures.add(semanticSignature);
+    concepts.push(anchor);
+    if (concepts.length === REQUIRED_AUTHORING_CONCEPT_ANCHORS) break;
+  }
+  return [hook, ...concepts];
 }
 
 function compareSemanticGalleryCandidates(
@@ -411,7 +632,7 @@ export async function buildExclusiveVisualPalette(params: {
     // A palette is an inventory offered to the writer, not a claim that the
     // current angle already matches a specific clip. Per-line contracts apply
     // the strict semantic match after the writer has produced actual prose.
-    return [slot, approvedCandidates(candidates, expectation, query, slot, false)] as const;
+    return [slot, approvedCandidates(candidates, expectation, query, slot, false, params.companyId)] as const;
   }));
   const bySlot = Object.fromEntries(entries) as Partial<Record<DapitalLibrarySlot, DapitalLibraryCandidateSummary[]>>;
   const errors: string[] = [];
@@ -423,33 +644,200 @@ export async function buildExclusiveVisualPalette(params: {
   if (!hasContentGallery) {
     errors.push(`No approved non-promotional gallery asset is available for ${params.referenceId}.`);
   }
-  return { companyId: params.companyId, approved: errors.length === 0, errors, slots: bySlot };
+  const authoringAnchors = buildAuthoringAnchors(params.companyId, bySlot);
+  const hookAnchorCount = authoringAnchors.filter((anchor) => anchor.slot === "hook_graphic").length;
+  const conceptAnchorCount = authoringAnchors.filter((anchor) => anchor.slot === "concept_visual").length;
+  if (hookAnchorCount < REQUIRED_AUTHORING_HOOK_ANCHORS) {
+    errors.push(`No safe strongly authorable hook_graphic anchor is available for ${params.referenceId}.`);
+  }
+  if (conceptAnchorCount < REQUIRED_AUTHORING_CONCEPT_ANCHORS) {
+    errors.push(
+      `Fewer than ${REQUIRED_AUTHORING_CONCEPT_ANCHORS} distinct safe strongly authorable concept_visual anchors are available for ${params.referenceId}.`,
+    );
+  }
+  return {
+    companyId: params.companyId,
+    referenceId: params.referenceId,
+    approved: errors.length === 0,
+    errors,
+    slots: bySlot,
+    authoringAnchors,
+  };
+}
+
+function normalizedPlannerTokenSequence(value: string): string {
+  return (value.toLowerCase().match(/[a-z0-9]+/g) ?? []).join(" ");
+}
+
+function textContainsPlannerIdentifier(text: string, identifier: string): boolean {
+  const haystack = normalizedPlannerTokenSequence(text);
+  const needle = normalizedPlannerTokenSequence(identifier);
+  return Boolean(needle) && ` ${haystack} `.includes(` ${needle} `);
+}
+
+function paletteClipIds(palette: ExclusiveVisualPalette): string[] {
+  return [...new Set([
+    ...palette.authoringAnchors.map((anchor) => anchor.clipId),
+    ...Object.values(palette.slots).flatMap((candidates) =>
+      (candidates ?? []).map((candidate) => candidate.clipId),
+    ),
+  ].map((clipId) => clipId.trim()).filter(Boolean))];
+}
+
+function writerSafeCandidateProjection(
+  companyId: string,
+  candidate: DapitalLibraryCandidateSummary,
+): { scene: string; matchTerms: string[] } | null {
+  const matchTerms = safeAuthoringMatchTerms(companyId, candidate);
+  if (matchTerms.length < 3) return null;
+  return {
+    scene: authoringScene(companyId, candidate, matchTerms),
+    matchTerms,
+  };
+}
+
+export function exclusiveVisualWriterOutputErrors(
+  palette: ExclusiveVisualPalette,
+  output: { angle: string; script: string },
+): string[] {
+  const identifiers = paletteClipIds(palette);
+  const internalLabel = /\b(?:planner[ _-]?asset|hook[ _-]?anchor|concept[ _-]?anchor(?:[ _-]?\d+)?)\b/i;
+  const leaks = (text: string) =>
+    internalLabel.test(text) || identifiers.some((identifier) =>
+      textContainsPlannerIdentifier(text, identifier),
+    );
+  return [
+    ...(leaks(output.angle) ? ["angle exposes internal visual planner metadata"] : []),
+    ...(leaks(output.script) ? ["dialogue exposes internal visual planner metadata"] : []),
+  ];
 }
 
 export function exclusiveVisualPalettePrompt(palette: ExclusiveVisualPalette): string {
   const lines = Object.entries(palette.slots).flatMap(([slot, candidates]) => {
-    const writerSafeCandidates = (candidates ?? []).filter((candidate) =>
-      slot === "product_bridge" ||
-      slot === "cta_card" ||
-      isNonPromotionalGalleryCandidate(candidate),
-    );
-    return writerSafeCandidates.slice(0, 5).map((candidate) => {
+    const writerSafeCandidates = (candidates ?? []).flatMap<{
+      projection: ReturnType<typeof writerSafeCandidateProjection>;
+    }>((candidate) => {
+      if (slot === "product_bridge" || slot === "cta_card") {
+        return isOfficialCandidate(candidate) && isSafeOfficialCandidate(palette.companyId, candidate)
+          ? [{ projection: null }]
+          : [];
+      }
+      const projection = writerSafeCandidateProjection(palette.companyId, candidate);
+      return projection ? [{ projection }] : [];
+    });
+    return writerSafeCandidates.slice(0, 5).map(({ projection }, index) => {
       if (slot === "product_bridge") {
-        return `${slot}: asset=${candidate.clipId}; capability=approved_official_product_ui`;
+        return `${slot} option ${index + 1}: capability=approved_official_product_ui`;
       }
       if (slot === "cta_card") {
-        return `${slot}: asset=${candidate.clipId}; capability=approved_official_brand_cta`;
+        return `${slot} option ${index + 1}: capability=approved_official_brand_cta`;
       }
-      return `${slot}: asset=${candidate.clipId}; scene=${candidate.summary ?? candidate.semanticTags.join(", ")}; tags=${candidate.semanticTags.slice(0, 8).join(", ")}`;
+      return `${slot} option ${index + 1}: scene=${projection!.scene}; tags=${projection!.matchTerms.join(", ")}`;
     });
   });
-  return [
+  const hookAnchor = palette.authoringAnchors.find((anchor) => anchor.slot === "hook_graphic");
+  const conceptAnchors = palette.authoringAnchors.filter((anchor) => anchor.slot === "concept_visual");
+  const requiredAnchorLines = [
+    ...(hookAnchor
+      ? [`REQUIRED HOOK GALLERY ANCHOR (LINE 1; hook-only, never AI): label=HOOK_ANCHOR; scene=${hookAnchor.scene}; match_terms=${hookAnchor.matchTerms.join(", ")}`]
+      : []),
+    ...conceptAnchors.map((anchor, index) =>
+      `REQUIRED LATER GALLERY ANCHOR ${index + 1} (use on its own later semantic turn): label=CONCEPT_ANCHOR_${index + 1}; scene=${anchor.scene}; match_terms=${anchor.matchTerms.join(", ")}`
+    ),
+  ];
+  const prompt = [
+    `VISUAL PALETTE FOR ${palette.referenceId}`,
+    ...requiredAnchorLines,
+    "Anchor labels are planning metadata only. NEVER write, say, paraphrase, or place an anchor label in dialogue or an angle title; write a natural scene using at least three supplied match terms.",
     "AVAILABLE APPROVED VISUAL PALETTE — write scenes that these assets or a literal AI concept can actually show:",
     ...lines,
     "Product and CTA lines must fit the official product/brand assets above. Do not write a product capability that the palette cannot demonstrate.",
     "Every non-product line needs a concrete visual noun or action. AI concept art is allowed only for semantic scenes, never for factual proof or product UI.",
     "A short reaction or confirmation (for example Exactly, Fair, Bet, or a brief follow-up question) may intentionally return to character + captions + gameplay, but it must introduce no new fact, product claim, CTA, visual object, or action.",
   ].join("\n");
+  if (paletteClipIds(palette).some((clipId) => textContainsPlannerIdentifier(prompt, clipId))) {
+    throw new Error(`Visual palette prompt for ${palette.referenceId} contains a planner asset identifier.`);
+  }
+  return prompt;
+}
+
+export function exclusiveVisualWriterChecklist(
+  palettes: readonly ExclusiveVisualPalette[],
+): string {
+  const references = [...new Set(palettes.map((palette) => palette.referenceId))];
+  const minimumAiCount = minimumAiConceptCount(10);
+  return [
+    `HARD EXCLUSIVE VISUAL WRITER CHECKLIST FOR ${references.join(", ") || "EACH ASSIGNED REFERENCE"}:`,
+    "Use only the VISUAL PALETTE carrying the same Gxx reference as the script.",
+    "Line 1 is always hook_graphic-only and can never use AI; make line 1 strongly match that reference's REQUIRED HOOK GALLERY ANCHOR.",
+    `Use all ${REQUIRED_AUTHORING_GALLERY_ANCHORS} required anchors on ${REQUIRED_AUTHORING_GALLERY_ANCHORS} separate strong semantic gallery turns: one hook plus ${REQUIRED_AUTHORING_CONCEPT_ANCHORS} later gallery turns.`,
+    `Include at least ${minimumAiCount} concrete semantic concept turns eligible for tailored AI stills.`,
+    "If an angle's creative object is absent from its same-Gxx palette, use that object only on an AI-eligible concept turn, include a concrete noun or action recognized by the current AI eligibility rule, and never place it on line 1.",
+    "Between every two AI concept turns, place a strongly matched semantic gallery turn. A reaction continuation, official product turn, or CTA does not count as the separating gallery turn.",
+    `Every semantic non-product turn must choose exactly one visual mode: (1) a strong gallery turn using its required anchor match terms, (2) a concrete concept turn for AI, or (3) a standalone ${MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS}-words-or-fewer reaction that adds no fact, product claim, CTA, visual object, or action and intentionally continues the previous visual.`,
+    "Never authorize AI for proof, official product, or CTA turns, and never put visual palette labels or planner metadata in spoken dialogue.",
+  ].join(" ");
+}
+
+function authoringAnchorLineRelevance(
+  anchor: ExclusiveVisualAuthoringAnchor,
+  spokenText: string,
+): DapitalCandidateSemanticRelevance {
+  return dapitalCandidateSemanticRelevance({
+    summary: anchor.matchTerms.join(" "),
+    group: "",
+    semanticTags: anchor.matchTerms,
+    assetIntents: [],
+    memeCategories: [],
+    hookUseCases: [],
+  }, spokenText);
+}
+
+function lineStronglyUsesAuthoringAnchor(
+  anchor: ExclusiveVisualAuthoringAnchor,
+  spokenText: string,
+): boolean {
+  const relevance = authoringAnchorLineRelevance(anchor, spokenText);
+  return relevance.keywordOverlap >= 3 && isStrongSemanticRelevance(relevance);
+}
+
+function authoringAnchorDefinitionErrors(
+  anchors: readonly ExclusiveVisualAuthoringAnchor[],
+  companyId?: string,
+): string[] {
+  const errors: string[] = [];
+  const hookCount = anchors.filter((anchor) => anchor.slot === "hook_graphic").length;
+  const conceptCount = anchors.filter((anchor) => anchor.slot === "concept_visual").length;
+  if (anchors.length !== REQUIRED_AUTHORING_GALLERY_ANCHORS ||
+      hookCount !== REQUIRED_AUTHORING_HOOK_ANCHORS ||
+      conceptCount !== REQUIRED_AUTHORING_CONCEPT_ANCHORS) {
+    errors.push("Exclusive visual authoring authority must contain exactly one hook and two concept anchors.");
+  }
+  if (new Set(anchors.map((anchor) => anchor.clipId.trim())).size !== anchors.length) {
+    errors.push("Exclusive visual authoring anchor clip ids must be globally unique.");
+  }
+  if (new Set(anchors.map(authoringAnchorSemanticSignature)).size !== anchors.length) {
+    errors.push("Exclusive visual authoring anchors must have distinct authorable semantic signatures.");
+  }
+  for (const [index, anchor] of anchors.entries()) {
+    const terms = [...new Set(anchor.matchTerms.map((term) => term.trim().toLowerCase()).filter(Boolean))];
+    if (!anchor.clipId.trim() || !anchor.scene.trim() || terms.length < 3) {
+      errors.push(`Exclusive visual authoring anchor ${index + 1} is incomplete.`);
+    }
+    if (companyId) {
+      const unsafe = UNSAFE_AUTHORING_TERMS_BY_COMPANY[companyId];
+      const authoringText = `${anchor.scene} ${terms.join(" ")}`
+        .replace(/[_-]+/g, " ")
+        .replace(/[^A-Za-z0-9]+/g, " ");
+      if (unsafe?.test(authoringText) ||
+          sourceFreeInventoryLexicalIssues(companyId, authoringText).length > 0 ||
+          classifyExclusiveVisualExpectation({ companyId, text: anchor.scene }) !== "semantic" ||
+          classifyExclusiveVisualExpectation({ companyId, text: terms.join(" ") }) !== "semantic") {
+        errors.push(`Exclusive visual authoring anchor ${index + 1} is not source-free semantic authority.`);
+      }
+    }
+  }
+  return errors;
 }
 
 export async function buildExclusiveVisualContract(params: {
@@ -458,6 +846,8 @@ export async function buildExclusiveVisualContract(params: {
   script: string;
   approvedCtaTokens?: readonly string[];
   sourceReceiptIds?: readonly string[];
+  authoringAnchors?: readonly ExclusiveVisualAuthoringAnchor[];
+  authoringReferenceId?: string;
   candidateLoader?: CandidateLoader;
 }): Promise<ExclusiveVisualContract> {
   const loader = params.candidateLoader ?? listDapitalLibraryCandidatesForSlot;
@@ -499,7 +889,9 @@ export async function buildExclusiveVisualContract(params: {
             slot,
           }),
         }).catch(() => []);
-    const approved = uniqueCandidates(approvedCandidates(candidates, expectation, segment.text, slot));
+    const approved = uniqueCandidates(
+      approvedCandidates(candidates, expectation, segment.text, slot, true, params.companyId),
+    );
     approvedByLine.set(segment.lineNumber, approved);
     strongGalleryByLine.set(
       segment.lineNumber,
@@ -541,6 +933,67 @@ export async function buildExclusiveVisualContract(params: {
       continuePreviousVisual,
     });
   }
+  const requiredAuthoringAnchors = params.authoringAnchors?.map((anchor) => ({
+    slot: anchor.slot,
+    clipId: anchor.clipId,
+    scene: anchor.scene,
+    matchTerms: [...anchor.matchTerms],
+  }));
+  const forcedPrimaryByLine = new Map<number, DapitalLibraryCandidateSummary>();
+  if (requiredAuthoringAnchors) {
+    if (params.authoringReferenceId !== params.referenceId) {
+      errors.push("Exclusive visual authoring anchors do not match the contract reference.");
+    }
+    errors.push(...authoringAnchorDefinitionErrors(requiredAuthoringAnchors, params.companyId));
+    const hook = requiredAuthoringAnchors.find((anchor) => anchor.slot === "hook_graphic");
+    const hookLine = lines.find((line) => line.lineNumber === 1);
+    const hookCandidate = hook && hookLine
+      ? (strongGalleryByLine.get(hookLine.lineNumber) ?? [])
+          .find((candidate) =>
+            candidate.clipId === hook.clipId && isSafeAuthoringCandidate(params.companyId, candidate),
+          )
+      : undefined;
+    if (!hook || !hookLine || hookLine.slot !== "hook_graphic" ||
+        !lineStronglyUsesAuthoringAnchor(hook, hookLine.spokenText) || !hookCandidate) {
+      errors.push("Line 1 does not strongly bind the required hook authoring anchor.");
+    } else {
+      forcedPrimaryByLine.set(hookLine.lineNumber, hookCandidate);
+    }
+
+    const conceptOptions = requiredAuthoringAnchors
+      .map((anchor, anchorIndex) => ({ anchor, anchorIndex }))
+      .filter(({ anchor }) => anchor.slot === "concept_visual")
+      .map(({ anchor, anchorIndex }) => ({
+        anchor,
+        anchorIndex,
+        options: lines.flatMap((line) => {
+          if (line.slot !== "concept_visual" || line.expectation !== "semantic" ||
+              !lineStronglyUsesAuthoringAnchor(anchor, line.spokenText)) {
+            return [];
+          }
+          const candidate = (strongGalleryByLine.get(line.lineNumber) ?? [])
+            .find((item) =>
+              item.clipId === anchor.clipId && isSafeAuthoringCandidate(params.companyId, item),
+            );
+          return candidate ? [{ lineNumber: line.lineNumber, candidate }] : [];
+        }),
+      }))
+      .sort((left, right) =>
+        left.options.length - right.options.length || left.anchorIndex - right.anchorIndex,
+      );
+    const usedConceptLines = new Set<number>();
+    for (const { anchorIndex, options } of conceptOptions) {
+      const selected = options.find((option) => !usedConceptLines.has(option.lineNumber));
+      if (!selected) {
+        errors.push(
+          `Required concept authoring anchor ${anchorIndex + 1} is not strongly bound to its own distinct concept_visual line.`,
+        );
+        continue;
+      }
+      usedConceptLines.add(selected.lineNumber);
+      forcedPrimaryByLine.set(selected.lineNumber, selected.candidate);
+    }
+  }
   // Build a dynamic mixed-source plan before TTS or image spend. A tailored
   // AI still is mandatory when no STRONGLY relevant non-promotional gallery
   // clip exists, and preferred when the best clip only partially describes a
@@ -551,7 +1004,8 @@ export async function buildExclusiveVisualContract(params: {
   const aiCandidates = lines.filter((line) =>
     line.expectation === "semantic" &&
     line.slot === "concept_visual" &&
-    line.allowAiConcept,
+    line.allowAiConcept &&
+    !forcedPrimaryByLine.has(line.lineNumber),
   );
   const minimumAiCount = minimumAiConceptCount(lines.length);
   // There is deliberately no low fixed AI quota. Alternation, semantic
@@ -630,9 +1084,11 @@ export async function buildExclusiveVisualContract(params: {
           // Semantic lines must use strongly relevant, non-promotional
           // library content. Official product/CTA and literal proof preserve
           // their stricter authority pools.
-          candidates: line.expectation === "semantic"
-            ? strongGalleryByLine.get(line.lineNumber) ?? []
-            : approvedByLine.get(line.lineNumber) ?? [],
+          candidates: forcedPrimaryByLine.has(line.lineNumber)
+            ? [forcedPrimaryByLine.get(line.lineNumber)!]
+            : line.expectation === "semantic"
+              ? strongGalleryByLine.get(line.lineNumber) ?? []
+              : approvedByLine.get(line.lineNumber) ?? [],
         }));
       const primaryByLine = allocateUniquePrimaryAssets(requiredLines);
       if (!primaryByLine) continue;
@@ -692,6 +1148,13 @@ export async function buildExclusiveVisualContract(params: {
       const candidatePool = line.expectation === "semantic"
         ? strongGalleryByLine.get(line.lineNumber) ?? []
         : approvedByLine.get(line.lineNumber) ?? [];
+      if (forcedPrimaryByLine.has(line.lineNumber)) {
+        // A required authoring anchor is a visual promise, not merely the
+        // first option in a rotation pool. Keeping the owner single-asset
+        // makes every renderer resolve the exact gallery clip the writer used.
+        line.assetIds = [primary.clipId];
+        continue;
+      }
       const extras: string[] = [];
       for (const candidate of candidatePool) {
         if (candidate.clipId === primary.clipId || usedAssetIds.has(candidate.clipId)) continue;
@@ -711,6 +1174,7 @@ export async function buildExclusiveVisualContract(params: {
     approved: errors.length === 0,
     errors: [...new Set(errors)],
     lines,
+    ...(requiredAuthoringAnchors ? { authoringAnchors: requiredAuthoringAnchors } : {}),
   };
 }
 
@@ -818,6 +1282,30 @@ export function validateExclusiveVisualContractBinding(
       }
     }
   }
+  if (contract.authoringAnchors) {
+    errors.push(...authoringAnchorDefinitionErrors(contract.authoringAnchors, companyId));
+    for (const [index, anchor] of contract.authoringAnchors.entries()) {
+      const owners = contract.lines.filter((line) => line.assetIds.includes(anchor.clipId));
+      if (owners.length !== 1) {
+        errors.push(
+          `Exclusive visual authoring anchor ${index + 1} must own exactly one contract line.`,
+        );
+        continue;
+      }
+      const owner = owners[0];
+      const slotIsCorrect = anchor.slot === "hook_graphic"
+        ? owner.lineNumber === 1 && owner.slot === "hook_graphic"
+        : owner.lineNumber > 1 && owner.slot === "concept_visual";
+      if (owner.expectation !== "semantic" || !slotIsCorrect ||
+          owner.assetIds[0] !== anchor.clipId ||
+          owner.assetIds.length !== 1 ||
+          !lineStronglyUsesAuthoringAnchor(anchor, owner.spokenText)) {
+        errors.push(
+          `Exclusive visual authoring anchor ${index + 1} is not strongly bound to its required primary gallery line.`,
+        );
+      }
+    }
+  }
   for (const line of contract.lines) {
     if (
       line.allowAiConcept &&
@@ -838,13 +1326,17 @@ export function validateExclusiveVisualContractBinding(
   // The builder now chooses multiple AI stills for 10–12 turn production
   // scripts. Binding keeps golden-v1 rows with one still compatible; its job
   // is to accept a safe range, not silently rewrite historical contracts.
-  const minimumAiCount = 1;
+  const minimumAiCount = contract.authoringAnchors
+    ? minimumAiConceptCount(contract.lines.length)
+    : 1;
   if (aiOnlyLineNumbers.size < minimumAiCount) {
     errors.push(
       `Exclusive visual contract needs at least ${minimumAiCount} tailored semantic AI concept still${minimumAiCount === 1 ? "" : "s"} for this script length.`,
     );
   }
-  const minimumGalleryCount = contract.lines.length < 5 ? 1 : 2;
+  const minimumGalleryCount = contract.authoringAnchors
+    ? REQUIRED_AUTHORING_GALLERY_ANCHORS
+    : contract.lines.length < 5 ? 1 : 2;
   if (galleryContentLineNumbers.size < minimumGalleryCount) {
     errors.push(
       `Exclusive visual contract needs at least ${minimumGalleryCount} non-promotional gallery content line${minimumGalleryCount === 1 ? "" : "s"}.`,
@@ -902,13 +1394,24 @@ export function isExclusiveVisualContract(value: unknown): value is ExclusiveVis
       typeof item.allowAiConcept === "boolean" &&
       (item.continuePreviousVisual === undefined || typeof item.continuePreviousVisual === "boolean");
   };
+  const isAnchor = (anchor: unknown): anchor is ExclusiveVisualAuthoringAnchor => {
+    if (!anchor || typeof anchor !== "object" || Array.isArray(anchor)) return false;
+    const item = anchor as Partial<ExclusiveVisualAuthoringAnchor>;
+    return (item.slot === "hook_graphic" || item.slot === "concept_visual") &&
+      typeof item.clipId === "string" && item.clipId.trim().length > 0 &&
+      typeof item.scene === "string" && item.scene.trim().length > 0 &&
+      Array.isArray(item.matchTerms) && item.matchTerms.length >= 3 &&
+      item.matchTerms.every((term) => typeof term === "string" && term.trim().length > 0);
+  };
   return candidate.version === "golden-v1" &&
     typeof candidate.companyId === "string" &&
     typeof candidate.referenceId === "string" &&
     typeof candidate.scriptSha256 === "string" &&
     typeof candidate.approved === "boolean" &&
     Array.isArray(candidate.errors) && candidate.errors.every((item) => typeof item === "string") &&
-    Array.isArray(candidate.lines) && candidate.lines.every(isLine);
+    Array.isArray(candidate.lines) && candidate.lines.every(isLine) &&
+    (candidate.authoringAnchors === undefined ||
+      (Array.isArray(candidate.authoringAnchors) && candidate.authoringAnchors.every(isAnchor)));
 }
 
 function canonicalJson(value: unknown): string {

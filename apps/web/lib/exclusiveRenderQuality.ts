@@ -3,8 +3,11 @@ import "server-only";
 import { textLooksLikeCallToAction } from "@/lib/ctaAudio";
 import {
   buildExclusiveVisualContract,
+  isExclusiveVisualContractAuthority,
   isExclusiveVisualContract,
   type ExclusiveVisualContract,
+  type ExclusiveVisualContractAuthority,
+  validateExclusiveVisualContractBinding,
 } from "@/lib/exclusiveVisualContract";
 import { getBrandPlaybook } from "@/lib/brandPlaybooks";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
@@ -14,6 +17,7 @@ import type { ScriptMode } from "@/lib/types";
 export type ExclusiveRenderPreflightCode =
   | "EXCLUSIVE_SCRIPT_MODE_MISMATCH"
   | "EXCLUSIVE_BROLL_REQUIRED"
+  | "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED"
   | "EXCLUSIVE_VISUAL_CONTRACT_INVALID"
   | "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED"
   | "EXCLUSIVE_VISUAL_PREFLIGHT_FAILED";
@@ -65,6 +69,61 @@ export function requiresExclusiveRenderQuality(params: {
     isBrandedGoldenExclusiveScript(params.companyId, params.script);
 }
 
+/**
+ * Resolves the persisted authoring authority used by segment repair.
+ * Props and the sidecar are written in different phases by generation paths,
+ * so two distinct valid digests are a torn state, not a basis for choosing
+ * whichever version happens to match caller-supplied script text. Failing
+ * closed prevents a stale client from rolling newer props back through
+ * another paid planner/TTS/media pass.
+ */
+export function resolveStoredExclusiveAuthoringAuthority(params: {
+  companyId: string;
+  script: string;
+  propsAuthority?: unknown;
+  sidecarAuthority?: unknown;
+}): ExclusiveVisualContractAuthority | undefined {
+  for (const [label, value] of [
+    ["props", params.propsAuthority],
+    ["sidecar", params.sidecarAuthority],
+  ] as const) {
+    if (value !== undefined && !isExclusiveVisualContractAuthority(value)) {
+      throw new ExclusiveRenderPreflightError({
+        message: `Existing visual contract ${label} authority is malformed or its digest does not match.`,
+        code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+      });
+    }
+  }
+  const candidates = [...new Map(
+    [params.propsAuthority, params.sidecarAuthority]
+      .filter((authority): authority is ExclusiveVisualContractAuthority =>
+        isExclusiveVisualContractAuthority(authority)
+      )
+      .map((authority) => [authority.digest, authority] as const),
+  ).values()];
+  if (candidates.length === 0) return undefined;
+  if (candidates.length > 1) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Existing props and visual contract sidecar contain conflicting authorities; segment repair stopped before paid work.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+    });
+  }
+  const authority = candidates[0];
+  const issues = validateExclusiveVisualContractBinding(
+    authority.contract,
+    params.companyId,
+    params.script,
+  );
+  if (issues.length > 0) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Existing visual authority does not bind the pre-edit script.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+      issues: issues.map((issue) => `${authority.digest.slice(0, 12)}: ${issue}`),
+    });
+  }
+  return authority;
+}
+
 type CandidateLoader = NonNullable<
   Parameters<typeof buildExclusiveVisualContract>[0]["candidateLoader"]
 >;
@@ -80,10 +139,16 @@ export async function rebuildExclusiveRenderQualityContract(params: {
   scriptMode?: ScriptMode;
   enableBroll: boolean;
   submittedContract?: unknown;
+  /** A digest-verified prior authority whose exact three anchors may be
+   * inherited while rebuilding a user-edited script. The caller must first
+   * verify that the prior contract binds the pre-edit script. */
+  authoringAuthority?: unknown;
   referenceId?: string;
   candidateLoader?: CandidateLoader;
 }): Promise<ExclusiveVisualContract | undefined> {
-  if (!requiresExclusiveRenderQuality(params)) return undefined;
+  const qualityRequired = requiresExclusiveRenderQuality(params) ||
+    params.authoringAuthority !== undefined;
+  if (!qualityRequired) return undefined;
 
   if (
     params.scriptMode === "technical_explainer" &&
@@ -106,10 +171,49 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
     });
   }
+  if (
+    params.authoringAuthority !== undefined &&
+    !isExclusiveVisualContractAuthority(params.authoringAuthority)
+  ) {
+    throw new ExclusiveRenderPreflightError({
+      message: "authoringAuthority is malformed or its digest does not match.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+    });
+  }
+  if (params.submittedContract !== undefined && params.authoringAuthority !== undefined) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Provide either a script-bound qualityContract or a prior authoringAuthority, not both.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+    });
+  }
 
   const submittedContract = isExclusiveVisualContract(params.submittedContract)
     ? params.submittedContract
     : undefined;
+  const authoringAuthority = isExclusiveVisualContractAuthority(params.authoringAuthority)
+    ? params.authoringAuthority as ExclusiveVisualContractAuthority
+    : undefined;
+  const authoringContract = submittedContract ?? authoringAuthority?.contract;
+  if (
+    authoringAuthority &&
+    (
+      authoringContract?.companyId !== params.companyId ||
+      !authoringContract.approved ||
+      authoringContract.errors.length > 0 ||
+      authoringContract.authoringAnchors?.length !== 3
+    )
+  ) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Prior authoring authority is not approved three-anchor authority for this company.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+    });
+  }
+  if (!authoringContract || authoringContract.authoringAnchors?.length !== 3) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Exclusive paid production requires exact same-reference three-anchor authoring authority.",
+      code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+    });
+  }
   const deterministicIssues = validateProductionInventoryScript(
     params.companyId,
     params.script,
@@ -138,9 +242,11 @@ export async function rebuildExclusiveRenderQualityContract(params: {
   ];
   const rebuilt = await buildExclusiveVisualContract({
     companyId: params.companyId,
-    referenceId: submittedContract?.referenceId ?? params.referenceId ?? "runtime",
+    referenceId: authoringContract?.referenceId ?? params.referenceId ?? "runtime",
     script: params.script,
     approvedCtaTokens,
+    authoringAnchors: authoringContract?.authoringAnchors,
+    authoringReferenceId: authoringContract?.referenceId,
     candidateLoader: params.candidateLoader,
   });
   if (!rebuilt.approved) {

@@ -1398,7 +1398,10 @@ async function searchLibrarySemanticCandidates(params: {
     .slice(0, 4);
   const candidates: StudioBrollCandidate[] = [];
   for (const hit of hits) {
-    const cached = await cacheDapitalLibraryClipUrl(hit.clipId).catch(() => null);
+    const cached = await cacheDapitalLibraryClipUrl(
+      hit.clipId,
+      params.companyId,
+    ).catch(() => null);
     if (!cached) {
       continue;
     }

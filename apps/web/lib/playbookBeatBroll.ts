@@ -87,7 +87,26 @@ function slotForText(
   return byName.get(beat.defaultSlot)!;
 }
 
-function promptForSlot(playbook: BrandPlaybook, slot: PlaybookSlot, spokenText: string, context: string): string {
+export function exclusiveContractSemanticAiPrompt(spokenText: string): string {
+  return [
+    "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
+    `Illustrate only this concrete physical scene: ${spokenText}`,
+    "Keep the people, objects, actions, setting, and emotion literal and immediately readable.",
+    "No logos, readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
+    "Do not add any capability or event that is absent from the supplied scene.",
+  ].join("\n");
+}
+
+function promptForSlot(
+  playbook: BrandPlaybook,
+  slot: PlaybookSlot,
+  spokenText: string,
+  context: string,
+  contractBound = false,
+): string {
+  if (contractBound) {
+    return exclusiveContractSemanticAiPrompt(spokenText);
+  }
   if (slot.librarySlot === "hook_graphic") {
     // Hooks get the thumbnail-grade studio template (big claim typography,
     // giant number, evidence collage) — playbook brief/rules feed it via
@@ -233,11 +252,18 @@ async function generateAiBroll(params: {
   context: string;
   seed: string;
   singlePaidAttempt?: boolean;
+  contractBound?: boolean;
 }): Promise<string | null> {
   if (isTestRuntime()) {
     return null;
   }
-  const prompt = promptForSlot(params.playbook, params.slot, params.spokenText, params.context);
+  const prompt = promptForSlot(
+    params.playbook,
+    params.slot,
+    params.spokenText,
+    params.context,
+    params.contractBound,
+  );
   const filename = `${params.playbook.companyId}-ai-${hashValue(`${params.seed}:${params.slot.name}:${params.spokenText}:${prompt}`).slice(0, 16)}.png`;
   const outputPath = path.join(GENERATED_BROLL_DIR, filename);
   if (await cachedGeneratedFileUsable(outputPath, 1_000)) {
@@ -401,6 +427,7 @@ async function galleryBrollForSegment(params: {
   const requiredAssetIds = params.requiredAssetIds === undefined
     ? undefined
     : new Set(params.requiredAssetIds.map((assetId) => assetId.trim()).filter(Boolean));
+  const contractBound = requiredAssetIds !== undefined;
   const candidates = rotateNearTopCandidates(
     requiredAssetIds === undefined
       ? listedCandidates
@@ -419,7 +446,7 @@ async function galleryBrollForSegment(params: {
     // official skits landing on concept/scene lines were the top source of
     // "panel has nothing to do with the narration" (operator complaint).
     // They get a softer bar than stock since intel boosts are organic.
-    if (!isProductSlotHit) {
+    if (!isProductSlotHit && !contractBound) {
       if (isOfficial) {
         if (candidate.score < (playbook.beatBroll!.officialMinScore ?? 110)) {
           continue;
@@ -429,7 +456,10 @@ async function galleryBrollForSegment(params: {
         continue;
       }
     }
-    const cached = await cacheDapitalLibraryClipUrl(candidate.clipId).catch(() => null);
+    const cached = await cacheDapitalLibraryClipUrl(
+      candidate.clipId,
+      playbook.companyId,
+    ).catch(() => null);
     if (!cached || params.usedBrollUrls.has(cached.url)) {
       continue;
     }
@@ -519,6 +549,7 @@ async function generatedBrollForSegment(params: {
     context: contextForSegment(params.inputProps, params.segment),
     seed: `${params.seed}:${params.segment.lineNumber}:${params.slot.name}`,
     singlePaidAttempt: params.contractBound,
+    contractBound: params.contractBound,
   });
   if (!generatedUrl) return null;
   return {
@@ -824,14 +855,17 @@ export async function applyPlaybookBrollToFrameProps(
       continue;
     }
     const beats = beatsByLine.get(segment.lineNumber)?.sort((left, right) => left.startSec - right.startSec) ?? [];
-    if (!shouldUseBroll(playbook, segment, index)) {
+    if (!contractLine && !shouldUseBroll(playbook, segment, index)) {
       segments.push({ ...segment, broll: null, brolls: [] });
       continue;
     }
     // The first brand mention plays the official reveal clip — the brand's
     // first appearance must be the polished promo.
     if (!contractLine && !hasUsedRevealAd && beatConfig.revealClipId && revealIndex >= 1 && index === revealIndex) {
-      const ad = await cacheDapitalLibraryClipUrl(beatConfig.revealClipId).catch(() => null);
+      const ad = await cacheDapitalLibraryClipUrl(
+        beatConfig.revealClipId,
+        playbook.companyId,
+      ).catch(() => null);
       if (ad && !usedBrollUrls.has(ad.url)) {
         hasUsedRevealAd = true;
         usedBrollUrls.add(ad.url);

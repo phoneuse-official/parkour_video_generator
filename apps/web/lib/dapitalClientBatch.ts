@@ -36,6 +36,7 @@ import {
   writeExclusiveSupplyTextAtomic,
 } from "@/lib/exclusiveSupplyTransaction";
 import { acquireExclusiveGenerationLock } from "@/lib/exclusiveGenerationLock";
+import { exclusiveVisualContractDigest } from "@/lib/exclusiveVisualContract";
 import { GENERATED_HISTORY_DIR, GENERATED_RENDERS_DIR } from "@/lib/generatedPaths";
 import type { ExclusiveScriptGenerationProvenance } from "@/lib/exclusiveScriptProvenance";
 import {
@@ -70,6 +71,8 @@ export type ExclusiveBatchItem = {
   angle: string;
   variantId: string;
   fingerprint: string;
+  /** Pins the exact script-bound visual authority copied into selection.json. */
+  qualityContractDigest?: string;
   qualityWarnings: string[];
   scriptProvenance?: ExclusiveScriptGenerationProvenance;
 };
@@ -653,14 +656,22 @@ function parseRunItems(
     const context = `item ${index}`;
     if (!isRunRecord(itemValue)) invalidRunManifest(runPath, `${context} is not an object`);
     const provenanceRequired = clientId === "dapital" || clientId === "cluely";
-    assertRunKeys(itemValue, [
-      "number",
-      "angle",
-      "variantId",
-      "fingerprint",
-      "qualityWarnings",
-      ...(provenanceRequired ? ["scriptProvenance"] : []),
-    ], provenanceRequired ? [] : ["scriptProvenance"], runPath, context);
+    assertRunKeys(
+      itemValue,
+      [
+        "number",
+        "angle",
+        "variantId",
+        "fingerprint",
+        "qualityWarnings",
+        ...(provenanceRequired ? ["scriptProvenance"] : []),
+      ],
+      provenanceRequired
+        ? ["qualityContractDigest"]
+        : ["qualityContractDigest", "scriptProvenance"],
+      runPath,
+      context,
+    );
     if (!Number.isInteger(itemValue.number) || (itemValue.number as number) < 1 ||
         (itemValue.number as number) > 1_000_000_000) {
       invalidRunManifest(runPath, `${context} has an invalid number`);
@@ -677,6 +688,11 @@ function parseRunItems(
     if (!Array.isArray(itemValue.qualityWarnings) || itemValue.qualityWarnings.length > 100 ||
         itemValue.qualityWarnings.some((warning) => !isRunString(warning, 4_096, true))) {
       invalidRunManifest(runPath, `${context} has invalid quality warnings`);
+    }
+    if (itemValue.qualityContractDigest !== undefined &&
+        (typeof itemValue.qualityContractDigest !== "string" ||
+          !RUN_SHA256_PATTERN.test(itemValue.qualityContractDigest))) {
+      invalidRunManifest(runPath, `${context} has an invalid visual quality contract digest`);
     }
     const number = itemValue.number as number;
     if (numbers.has(number) || variants.has(itemValue.variantId) || fingerprints.has(itemValue.fingerprint)) {
@@ -991,7 +1007,10 @@ function parseStoredBatchRun(value: unknown, runDirInput: string): StoredDapital
   return parsed;
 }
 
-async function assertStoredRunSelectionBinding(run: StoredDapitalBatchRun): Promise<void> {
+async function assertStoredRunSelectionBinding(
+  run: StoredDapitalBatchRun,
+  options: { requireQualityContractDigest?: boolean } = {},
+): Promise<void> {
   const selectionInfo = await lstat(run.paths.selectionPath).catch((error: unknown) => {
     throw new Error("Exclusive batch selection evidence cannot be inspected.", { cause: error });
   });
@@ -1027,9 +1046,21 @@ async function assertStoredRunSelectionBinding(run: StoredDapitalBatchRun): Prom
   }
   for (const [index, item] of run.items.entries()) {
     const row = rows[index];
+    const selectionContractDigest = row?.qualityContract
+      ? exclusiveVisualContractDigest(row.qualityContract)
+      : undefined;
+    const qualityContractDigestRequired = options.requireQualityContractDigest === true &&
+      (run.params.clientId === "dapital" || run.params.clientId === "cluely");
+    if (qualityContractDigestRequired && !item.qualityContractDigest) {
+      throw new Error(
+        `Exclusive batch selection item ${index} has no run-pinned visual quality contract digest.`,
+      );
+    }
     if (!row || row.number !== item.number || row.angle !== item.angle ||
         (row.variantId ?? exclusiveVariantId(row.number, row.angle)) !== item.variantId ||
         exclusiveScriptFingerprint(row.script) !== item.fingerprint ||
+        (item.qualityContractDigest !== undefined &&
+          selectionContractDigest !== item.qualityContractDigest) ||
         JSON.stringify(row.scriptProvenance) !== JSON.stringify(item.scriptProvenance)) {
       throw new Error(`Exclusive batch selection item ${index} is not bound to its run manifest evidence.`);
     }
@@ -1109,6 +1140,9 @@ function batchItemFromRow(row: ReservedScriptRow): ExclusiveBatchItem {
     angle: row.angle,
     variantId: row.variantId,
     fingerprint: row.fingerprint,
+    ...(row.qualityContract
+      ? { qualityContractDigest: exclusiveVisualContractDigest(row.qualityContract) }
+      : {}),
     qualityWarnings: row.qualityWarnings,
     ...(row.scriptProvenance ? { scriptProvenance: row.scriptProvenance } : {}),
   };
@@ -2283,6 +2317,7 @@ function mergeSupplySelectionRows(params: {
 }
 
 async function executeStoredBatchRender(run: StoredDapitalBatchRun): Promise<void> {
+  await assertStoredRunSelectionBinding(run, { requireQualityContractDigest: true });
   const webRoot = path.join(repoRoot(), "apps", "web");
   const renderScriptPath = path.join(webRoot, "scripts", "cli-render-batch.ts");
   if (!existsSync(renderScriptPath)) {
@@ -2332,6 +2367,7 @@ export async function runExclusiveBatchSupply(runDirInput: string): Promise<void
   if (runDir !== expectedRunDir) {
     throw new Error("Exclusive supply run directory does not match its server-owned manifest path.");
   }
+  await assertStoredRunSelectionBinding(run, { requireQualityContractDigest: true });
   const root = repoRoot();
   const webRoot = path.join(root, "apps", "web");
   const generatorPath = path.join(webRoot, "scripts", "generate-scripts.ts");
