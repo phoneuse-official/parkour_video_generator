@@ -19,6 +19,8 @@ import {
   scriptGenerationAngleRotation,
   scriptGenerationAttemptSize,
   scriptGenerationMaxAttempts,
+  sourceFreeInventoryMaxAttempts,
+  sourceFreeInventoryRequestBatchSize,
   scriptGenerationTemperature,
   scriptSimilarity,
   shouldRetryInventoryDialogueReview,
@@ -117,6 +119,17 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationAttemptSize(1, 0), 1);
     assert.equal(scriptGenerationMaxAttempts(1), 12);
     assert.equal(scriptGenerationMaxAttempts(60), 96);
+    assert.equal(sourceFreeInventoryRequestBatchSize("dapital"), 1);
+    assert.equal(sourceFreeInventoryRequestBatchSize("cluely"), 1);
+    assert.equal(sourceFreeInventoryRequestBatchSize("future-brand"), 5);
+    assert.equal(
+      scriptGenerationAttemptSize(4, 0, sourceFreeInventoryRequestBatchSize("dapital")),
+      1,
+    );
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 1), 12);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 16);
+    assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 240);
+    assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
     assert.equal(scriptGenerationTemperature(1, 1), 0.65);
     assert.equal(scriptGenerationTemperature(2, 1), 0.65);
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);

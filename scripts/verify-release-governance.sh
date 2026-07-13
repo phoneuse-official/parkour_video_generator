@@ -8,6 +8,7 @@ bash -n \
   scripts/deploy-vps.sh \
   scripts/sync-vps.sh \
   scripts/vps-smoke.sh \
+  scripts/run-script-generation-transaction.sh \
   scripts/provision-vps-runtime.sh \
   scripts/remote-command.sh \
   scripts/migrate-vps-backgrounds.sh \
@@ -25,10 +26,12 @@ python3 -m py_compile \
   scripts/test_deploy_guard.py \
   scripts/verify_systemd_snapshot.py \
   scripts/test_systemd_snapshot.py \
+  scripts/test_script_generation_transaction.py \
   scripts/test_vps_deploy_finalizer.py
 python3 scripts/count_render_processes.py --self-test
 python3 scripts/test_deploy_guard.py
 python3 scripts/test_systemd_snapshot.py
+python3 scripts/test_script_generation_transaction.py
 python3 scripts/test_vps_deploy_finalizer.py
 bash scripts/vps-deploy-phase.sh self-test-release-link
 python3 -m unittest services.video-worker.tests.test_sqlite_maintenance

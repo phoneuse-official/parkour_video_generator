@@ -32,6 +32,7 @@ type ClaudeTextOptions = {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  requestAttempts?: number;
   outputSchema?: Record<string, unknown>;
   deps?: ClaudeClientDeps;
 };
@@ -103,6 +104,7 @@ async function claudeMessage({
   maxTokens = 3000,
   temperature = 0.8,
   timeoutMs,
+  requestAttempts = 4,
   outputSchema,
   deps,
 }: ClaudeTextOptions): Promise<AnthropicMessageResult> {
@@ -140,7 +142,7 @@ async function claudeMessage({
         },
       } : {}),
     }),
-  }, 4, deps?.fetch ?? fetch).finally(() => {
+  }, Math.max(1, Math.floor(requestAttempts)), deps?.fetch ?? fetch).finally(() => {
     if (timeout) {
       clearTimeout(timeout);
     }

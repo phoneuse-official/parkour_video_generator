@@ -26,6 +26,10 @@ async function main(): Promise<number> {
     return 1;
   }
   const count = Math.max(1, Math.min(200, Number.parseInt(argValue("count") ?? "30", 10) || 30));
+  const maxAttemptsArg = argValue("max-attempts");
+  const maxAttempts = maxAttemptsArg === undefined
+    ? undefined
+    : Math.max(1, Number.parseInt(maxAttemptsArg, 10) || 1);
   const appendTarget = argValue("append-to") ? path.resolve(argValue("append-to")!) : undefined;
   let targetDocument: { companyId?: string; scripts: Array<{ number: number; angle: string; script: string; variantId?: string }> } | undefined;
   if (appendTarget) {
@@ -49,6 +53,7 @@ async function main(): Promise<number> {
     count,
     startNumber,
     existingScripts: targetDocument?.scripts.map((row) => row.script),
+    maxAttempts,
   });
 
   await mkdir(path.dirname(outPath), { recursive: true });

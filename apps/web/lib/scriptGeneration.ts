@@ -78,6 +78,25 @@ export function scriptGenerationMaxAttempts(
   return Math.max(12, Math.ceil(Math.max(1, requested) / maxBatchSize) * 8);
 }
 
+/** Vector Engine can keep a slow Anthropic request running after the caller
+ * times out. Strict source-free inventories therefore request one complete
+ * script at a time and cap candidate spend to four attempts per requested
+ * script (with enough room for a small canary to recover). */
+export function sourceFreeInventoryRequestBatchSize(companyId: string): number {
+  return companyId === "dapital" || companyId === "cluely" ? 1 : 5;
+}
+
+export function sourceFreeInventoryMaxAttempts(
+  companyId: string,
+  requested: number,
+  requestBatchSize = sourceFreeInventoryRequestBatchSize(companyId),
+): number {
+  if (companyId === "dapital" || companyId === "cluely") {
+    return Math.max(12, Math.max(1, requested) * 4);
+  }
+  return scriptGenerationMaxAttempts(requested, requestBatchSize);
+}
+
 export function scriptGenerationTemperature(
   attempt: number,
   requested: number,
@@ -1232,6 +1251,7 @@ export async function generateCompanyScripts(params: {
   startNumber?: number;
   temperature?: number;
   existingScripts?: string[];
+  maxAttempts?: number;
 }): Promise<{ accepted: GeneratedScript[]; rejected: RejectedInventoryScript[] }> {
   const company = resolveCompanyConfig(params.companyId as never);
   if (!company) {
@@ -1268,10 +1288,13 @@ export async function generateCompanyScripts(params: {
   const accepted: GeneratedScript[] = [];
   const rejected: RejectedInventoryScript[] = [];
   const debugRejections = process.env.SCRIPT_GENERATION_DEBUG_REJECTIONS === "1";
-  const batchSize = 5;
+  const batchSize = sourceFreeInventoryRequestBatchSize(params.companyId);
   let nextNumber = params.startNumber ?? 1;
   let attempts = 0;
-  const maxAttempts = scriptGenerationMaxAttempts(params.count, batchSize);
+  const defaultMaxAttempts = sourceFreeInventoryMaxAttempts(params.companyId, params.count, batchSize);
+  const maxAttempts = params.maxAttempts === undefined
+    ? defaultMaxAttempts
+    : Math.max(1, Math.min(defaultMaxAttempts, Math.floor(params.maxAttempts)));
 
   const gen = playbook?.scriptGen;
   const configuredHookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
@@ -1404,9 +1427,15 @@ export async function generateCompanyScripts(params: {
             schemaName: "company_scripts",
             schema,
             model: generationModel,
-            maxTokens: 4000,
+            maxTokens: strictSourceFreeCompany && expectedCandidateCount === 1 ? 1200 : 4000,
             temperature,
-            timeoutMs: 180_000,
+            // The gateway has returned valid Sonnet responses after 180s. A
+            // longer caller timeout avoids immediately issuing a second paid
+            // request while the first one is still completing upstream.
+            timeoutMs: 420_000,
+            // Let the outer, quality-aware generation loop own retry spend.
+            // One attempt here must correspond to one paid HTTP request.
+            requestAttempts: 1,
           })
         : await openaiStructuredOutput<unknown>({
             prompt,

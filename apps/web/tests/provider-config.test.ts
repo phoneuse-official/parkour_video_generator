@@ -131,6 +131,30 @@ describe("provider config", () => {
     );
   });
 
+  it("can disable transport retries so a paid generation attempt is one HTTP request", async () => {
+    let calls = 0;
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response("upstream unavailable", { status: 503 });
+    };
+    await assert.rejects(
+      claudeStructuredOutput({
+        prompt: "Return ok.",
+        schemaName: "probe",
+        schema: { type: "object" },
+        model: "claude-sonnet-5",
+        requestAttempts: 1,
+        deps: {
+          apiKey: "test-key",
+          messagesUrl: "https://example.test/v1/messages",
+          fetch: fakeFetch,
+        },
+      }),
+      /failed \(503\)/,
+    );
+    assert.equal(calls, 1);
+  });
+
   it("uses gateway base URLs for xAI-compatible fallbacks", () => {
     assert.equal(
       resolveXaiBaseUrl({ XAI_BASE_URL: "https://vectorengine.ai/v1/" }),
