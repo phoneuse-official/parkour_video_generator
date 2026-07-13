@@ -3,6 +3,7 @@ import "server-only";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { claudeStructuredOutput } from "@/lib/_node/anthropicClient";
 import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import {
   formatActiveScriptModeForPrompt,
@@ -177,8 +178,8 @@ const CLUELY_SOURCE_FREE_ANGLES = [
   "remote_miscommunication_context: a fictional remote conversation where missing context makes the speaker clarify before responding",
 ] as const;
 
-const DEFAULT_EXCLUSIVE_SCRIPT_MODEL = "gpt-5.4";
-const DEFAULT_EXCLUSIVE_SCRIPT_REVIEW_MODEL = "gpt-5.4";
+const DEFAULT_EXCLUSIVE_SCRIPT_MODEL = "claude-sonnet-5";
+const DEFAULT_EXCLUSIVE_SCRIPT_REVIEW_MODEL = "gpt-5.6-luna";
 
 export function sourceFreeInventoryModel(
   companyId: string,
@@ -186,7 +187,12 @@ export function sourceFreeInventoryModel(
 ): string | undefined {
   if (companyId !== "dapital" && companyId !== "cluely") return undefined;
   const configured = override?.trim();
-  if (configured) return configured;
+  if (configured) {
+    if (!/^claude(?:[-_.]|$)/i.test(configured)) {
+      throw new Error("Exclusive source-free script generation requires a Claude model.");
+    }
+    return configured;
+  }
   return DEFAULT_EXCLUSIVE_SCRIPT_MODEL;
 }
 
@@ -198,6 +204,12 @@ export function sourceFreeInventoryReviewModel(
   const configured = override?.trim();
   if (configured) return configured;
   return DEFAULT_EXCLUSIVE_SCRIPT_REVIEW_MODEL;
+}
+
+export function sourceFreeInventoryGenerationProvider(
+  companyId: string,
+): "anthropic" | undefined {
+  return companyId === "dapital" || companyId === "cluely" ? "anthropic" : undefined;
 }
 
 export function sourceFreeInventoryHookStyles(
@@ -257,7 +269,7 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
       "Use specific personal wording such as I, you, my, your, a post, a claim, the link, its wording, and personal notes.",
       "Do not use these exact words or phrases anywhere: all, every, always, never, everyone, everybody, nobody, no one, none, nothing, everything, everywhere, nowhere, many, most, few, several, countless, numerous, entirely, completely, totally, real, actual, actually, hype, tip, tips, gambler, gambling, card, cards, move, moves, trend, trends, facts, data, fresh insight, over time, call it confident, jump in, jumping in, missing out, fear of missing out, or FOMO.",
       "Do not use capability-loaded words such as verified, receipt, receipts, performance, ranking, leaderboard, trade history, copy trade, or alpha outside the approved CTA token.",
-      "On the four non-CTA turns after the Dapital line, lines 8-11, put a human subject near the start: I, You, My, or Your may follow a short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait. Avoid an ambiguous standalone it; if it appears, its immediately named antecedent must be a post or claim, never the product. Do not refer to an app, platform, feed, tool, product, or service after the bridge.",
+      "On the four non-CTA turns after the Dapital line, lines 8-11, begin with I or You as the actual grammatical subject after any short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait. My or Your followed by an object is not a human subject and is rejected. In every later clause, keep people as the actors; an object may only be described literally through what it contains, includes, omits, or lacks. Avoid an ambiguous standalone it; if it appears, its immediately named antecedent must be a post or claim, never the product. Do not refer to an app, platform, feed, tool, product, or service after the bridge.",
       "Outside the approved CTA token ALPHA, do not use any number or count word, including one, two, first, thirteenth, single, double, half, dozen, hundred, or similar count language.",
       "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
@@ -280,15 +292,15 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
       "Line 2 Stewie reacts to that exact object with a self-aware admission about what he did. Do not invent a surreal like-or-as comparison.",
       "Line 3 Peter answers the joke and identifies the missing source context.",
       "Line 4 Stewie names a recognizable physical habit that made the situation worse. Do not invent a decorative object comparison.",
-      "By line 6, reveal one clear human downside from the scene, then let Stewie admit the shortcut that caused it. No required tension word or sentence frame.",
+      "Line 5 states one concrete effect on Stewie with You as the human actor or experiencer. Line 6 lets Stewie begin with I after any short reaction and admit the specific action that caused it. No required tension word or sentence frame.",
       "Line 7 is the single approved Dapital brand bridge.",
       "Across lines 8-11, keep the same scene. Include one concrete discovery and at least two genuine replies. Line 11 answers line 10 with a natural personal conclusion; it need not mention ownership, a call, a choice, or a decision.",
-      "On lines 8-11, put a human subject near the start. I, You, My, or Your may follow a short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait.",
+      "On lines 8-11, begin with I or You as the actual grammatical subject after any short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait. Never use My or Your plus an object as a substitute for the human actor.",
       "Line 12 is the approved CTA.",
       "Use two or three distinct direct reactions in lines 2-6 without repeating the same opening word.",
       "At least two of lines 8-11 directly react to the immediately previous turn with a new concrete detail or self-aware admission. Lines 8-11 must not form a four-step instruction checklist.",
       "People perform actions; objects remain objects. A folder cannot check a link, a pile cannot speak, a desk cannot disappear, a notebook cannot shout, and bookmarks cannot persuade anyone.",
-      "Lines 8-11 are literal personal observations or reactions with no personification or figurative language; posts, links, claims, and notes never speak, hide, shout, decide, or perform human actions.",
+      "Lines 8-11 are literal personal observations or reactions with no personification or figurative language. Apply that rule to every independent clause, not only the opening subject. Posts, links, claims, paragraphs, screenshots, tabs, and notes never soften, speak, hide, shout, decide, remember, judge, or perform human actions.",
       "Every line uses conversational English with clear referents and logical word pairings. Familiar idioms are fine; make the scene funny through recognizable behavior, never decorative nonsense.",
     ].join(" ");
   }
@@ -312,10 +324,19 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
   if (reasons.some((reason) => /unsupported capability/i.test(reason))) {
     corrections.push("Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
   }
-  if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
+  if (reasons.some((reason) =>
+    /pronoun-based product capability|must start with I or You as the human grammatical subject/i.test(reason)
+  )) {
     corrections.push(companyId === "dapital"
-      ? "On post-brand non-CTA lines 8-11, put I, You, My, or Your near the start, optionally after a short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait. If the standalone word it appears, its clear antecedent must be a named post or claim, never the product."
+      ? "On post-brand non-CTA lines 8-11, begin with I or You as the actual grammatical subject, optionally after a short reaction such as Right, Now, Fair, Good, Then, Exactly, Okay, Yeah, Sure, Honestly, Look, Great, Fine, or Wait. My or Your plus an object does not satisfy the rule. If the standalone word it appears, its clear antecedent must be a named post or claim, never the product."
       : "On the remaining post-brand non-CTA turn or turns, use a clear human or concrete subject near the start, optionally after a natural reaction. Never use an ambiguous it or a product surrogate as the subject.");
+  }
+  if (companyId === "dapital" && reasons.some((reason) =>
+    /line 5 must start with You|line 6 must start with I/i.test(reason)
+  )) {
+    corrections.push(
+      "On line 5, Peter starts with You as the human experiencer and states a literal personal consequence. On line 6, Stewie starts with I after any short reaction and admits the concrete action that caused it.",
+    );
   }
   if (reasons.some((reason) => /number word/i.test(reason))) {
     corrections.push("Outside the approved CTA token, remove every number word, including one, two, first, second, dozen, and hundred.");
@@ -334,7 +355,7 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
   }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
     corrections.push(companyId === "dapital"
-      ? "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make at least two post-brand turns genuine reactions, not checklist steps."
+      ? "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. On lines 8-11 begin with I or You as the actual grammatical subject and keep people as actors in every later clause. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make at least two post-brand turns genuine reactions, not checklist steps."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
   }
   return corrections.length > 0
@@ -703,6 +724,12 @@ export function validateSourceFreeInventoryClaims(
     if (overusedCoreTerm) {
       issues.push(`source-free Dapital inventory overuses the word ${overusedCoreTerm.label} instead of advancing the dialogue`);
     }
+    if (!/^Peter:\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|Okay|Yeah|Sure|Honestly|Look|Great|Fine|Wait),?\s+)?You\b/i.test(lines[4] ?? "")) {
+      issues.push("source-free Dapital inventory line 5 must start with You as the human experiencer");
+    }
+    if (!/^Stewie:\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|Okay|Yeah|Sure|Honestly|Look|Great|Fine|Wait),?\s+)?I\b/i.test(lines[5] ?? "")) {
+      issues.push("source-free Dapital inventory line 6 must start with I as the human actor");
+    }
   }
   if (
     companyId === "cluely" &&
@@ -716,10 +743,10 @@ export function validateSourceFreeInventoryClaims(
     if (
       companyId === "dapital" &&
       lines.slice(7, 11).some((line) =>
-        !/^(?:Peter|Stewie):\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|Okay|Yeah|Sure|Honestly|Look|Great|Fine|Wait),?\s+)?(?:I|You|My|Your)\b/i.test(line)
+        !/^(?:Peter|Stewie):\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|Okay|Yeah|Sure|Honestly|Look|Great|Fine|Wait),?\s+)?(?:I|You)\b/i.test(line)
       )
     ) {
-      issues.push("source-free Dapital inventory lines 8-11 must put I, You, My, or Your near the start");
+      issues.push("source-free Dapital inventory lines 8-11 must start with I or You as the human grammatical subject");
     }
     if (
       hasAmbiguousPostBrandIt([...postBrandLines, finalLineForClaims]) ||
@@ -994,7 +1021,7 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
     "Track speaker ownership and point of view throughout the exchange. FAIL an unexplained, ambiguous, or contradictory switch in whose object, notes, action, doubt, reading, or conclusion is being discussed when it breaks the established scene. A normal speaker change with a clear I/my reference is allowed.",
     "For lines 8-11, FAIL when three or more turns merely restate process steps such as check, separate, write, or mark; when fewer than two of the transitions from line 8 to 9, line 9 to 10, and line 10 to 11 concretely respond to the immediately previous turn; when two consecutive turns repeat the same action or conclusion without a new observation or reaction; or when line 11 is a generic responsibility slogan that does not answer line 10.",
     ...(companyId === "dapital" ? [
-      "For Dapital only, apply literal meaning especially strictly to lines 8-11. FAIL object personification, decorative abstraction, poetic or figurative mood imagery, or a human-sounding action assigned to a post, notes, wording, link, folder, bookmark, screen, or other object, even when the intended meaning is guessable. Also fail an ownership switch there when the new I/my reference contradicts or abandons the experience being resolved rather than naturally answering it.",
+      "For Dapital only, apply literal meaning strictly to the consequence and admission on lines 5-6, and especially strictly to lines 8-11. Check every independent clause, not only the opening subject. FAIL object personification, decorative abstraction, poetic or figurative mood imagery, or a human-sounding action assigned to a post, notes, wording, link, paragraph, screenshot, tab, folder, bookmark, screen, or other object, even when the intended meaning is guessable. Also fail an ownership switch there when the new I/my reference contradicts or abandons the experience being resolved rather than naturally answering it.",
     ] : []),
     "Minor punctuation preference alone is not a failure. Be strict about meaning and spoken naturalness. Return one review for each SCRIPT index in the same order. A passing review has an empty issues array; a failing review lists concise line-specific issues.",
     ...scripts.map((script, index) => `[SCRIPT ${index}]\n${script}\n[END SCRIPT ${index}]`),
@@ -1144,15 +1171,24 @@ export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean 
   return error instanceof SyntaxError || (
     error instanceof Error && (
       /^company_scripts (?:output|scripts)/.test(error.message) ||
-      /^OpenAI Responses API timed out after \d+s using .+ for company_scripts\.$/.test(error.message)
+      /^OpenAI Responses API timed out after \d+s using .+ for company_scripts\.$/.test(error.message) ||
+      /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message) ||
+      /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message) ||
+      /^Anthropic Messages API returned no text output\.$/.test(error.message)
     )
   );
 }
 
-function recoverableCompanyScriptsOutputReason(error: unknown): string {
+export function recoverableCompanyScriptsOutputReason(error: unknown): string {
   if (error instanceof SyntaxError) return "provider returned invalid company_scripts JSON";
-  if (error instanceof Error && / timed out after \d+s .* for company_scripts\.$/.test(error.message)) {
+  if (error instanceof Error && (
+    / timed out after \d+s .* for company_scripts\.$/.test(error.message) ||
+    /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message)
+  )) {
     return "provider timed out while returning company_scripts";
+  }
+  if (error instanceof Error && /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message)) {
+    return "provider temporarily failed while returning company_scripts";
   }
   return "provider returned a company_scripts object that failed the local schema";
 }
@@ -1215,6 +1251,7 @@ export async function generateCompanyScripts(params: {
     params.companyId,
     process.env.EXCLUSIVE_SCRIPT_GENERATION_MODEL,
   );
+  const generationProvider = sourceFreeInventoryGenerationProvider(params.companyId);
   const reviewModel = sourceFreeInventoryReviewModel(
     params.companyId,
     process.env.EXCLUSIVE_SCRIPT_REVIEW_MODEL,
@@ -1356,18 +1393,31 @@ export async function generateCompanyScripts(params: {
 
     let result: { scripts: InventoryScriptCandidate[] };
     try {
-      const rawResult = await openaiStructuredOutput<unknown>({
-        prompt,
-        schemaName: "company_scripts",
-        schema: companyScriptsSchema(expectedCandidateCount),
-        model: generationModel,
-        maxOutputTokens: 4000,
-        // Ramp temperature on later retry rounds — the low-temp mode keeps
-        // regenerating the same hooks it was just told to avoid.
-        temperature: params.temperature ?? (
-          strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
-        ),
-      });
+      const temperature = params.temperature ?? (
+        strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
+      );
+      const schema = companyScriptsSchema(expectedCandidateCount);
+      const rawResult = generationProvider === "anthropic"
+        ? await claudeStructuredOutput<unknown>({
+            prompt,
+            system: "You are a senior short-form dialogue writer. Follow every safety, structure, word-budget, and speaker rule exactly.",
+            schemaName: "company_scripts",
+            schema,
+            model: generationModel,
+            maxTokens: 4000,
+            temperature,
+            timeoutMs: 180_000,
+          })
+        : await openaiStructuredOutput<unknown>({
+            prompt,
+            schemaName: "company_scripts",
+            schema,
+            model: generationModel,
+            maxOutputTokens: 4000,
+            // Ramp temperature on later retry rounds — the low-temp mode keeps
+            // regenerating the same hooks it was just told to avoid.
+            temperature,
+          });
       result = validateInventoryScriptResponse(rawResult, expectedCandidateCount);
     } catch (error) {
       if (!isRecoverableCompanyScriptsOutputError(error)) throw error;

@@ -15,6 +15,7 @@ import {
   isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
+  recoverableCompanyScriptsOutputReason,
   scriptGenerationAngleRotation,
   scriptGenerationAttemptSize,
   scriptGenerationMaxAttempts,
@@ -26,6 +27,7 @@ import {
   sourceFreeInventoryBrandGuidance,
   sourceFreeInventoryDialogueBlueprint,
   sourceFreeInventoryFinalCheck,
+  sourceFreeInventoryGenerationProvider,
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryNaturalnessGuidance,
   sourceFreeInventoryRetryGuidance,
@@ -89,7 +91,7 @@ const NATURAL_DAPITAL_SCRIPT = [
   "Stewie: So I highlighted the headline and congratulated myself for doing research.",
   "Peter: That highlight preserved the wording, but it did not preserve context.",
   "Stewie: Yeah, I opened more tabs because panic apparently needed office space.",
-  "Peter: The problem is rushed confidence, which makes your notes harder to verify.",
+  "Peter: You rush your conclusion, which makes your notes harder to verify.",
   "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
   "Peter: I use Dapital to organize global market conversations before comparing their context.",
   "Stewie: I check the original post and compare its wording with my notes.",
@@ -120,14 +122,21 @@ describe("script generation screening", () => {
     assert.equal(scriptGenerationTemperature(3, 1), 0.8);
     assert.equal(scriptGenerationTemperature(22, 51), 0.65);
     assert.equal(scriptGenerationTemperature(23, 51), 0.8);
-    assert.equal(sourceFreeInventoryModel("dapital"), "gpt-5.4");
-    assert.equal(sourceFreeInventoryModel("cluely"), "gpt-5.4");
-    assert.equal(sourceFreeInventoryModel("cluely", " gpt-5.4-mini-custom "), "gpt-5.4-mini-custom");
+    assert.equal(sourceFreeInventoryModel("dapital"), "claude-sonnet-5");
+    assert.equal(sourceFreeInventoryModel("cluely"), "claude-sonnet-5");
+    assert.equal(sourceFreeInventoryModel("cluely", " claude-sonnet-5-custom "), "claude-sonnet-5-custom");
     assert.equal(sourceFreeInventoryModel("future-brand"), undefined);
-    assert.equal(sourceFreeInventoryModel("future-brand", "gpt-5.4-mini"), undefined);
-    assert.equal(sourceFreeInventoryReviewModel("dapital"), "gpt-5.4");
+    assert.equal(sourceFreeInventoryModel("future-brand", "claude-sonnet-5"), undefined);
+    assert.throws(
+      () => sourceFreeInventoryModel("dapital", "gpt-5.6-luna"),
+      /requires a Claude model/,
+    );
+    assert.equal(sourceFreeInventoryGenerationProvider("dapital"), "anthropic");
+    assert.equal(sourceFreeInventoryGenerationProvider("cluely"), "anthropic");
+    assert.equal(sourceFreeInventoryGenerationProvider("future-brand"), undefined);
+    assert.equal(sourceFreeInventoryReviewModel("dapital"), "gpt-5.6-luna");
     assert.equal(sourceFreeInventoryReviewModel("future-brand"), undefined);
-    assert.equal(sourceFreeInventoryReviewModel("future-brand", "gpt-5.4"), undefined);
+    assert.equal(sourceFreeInventoryReviewModel("future-brand", "gpt-5.6-luna"), undefined);
     const oneSchema = companyScriptsSchema(1) as {
       properties: { scripts: { minItems: number; maxItems: number } };
     };
@@ -394,6 +403,12 @@ describe("script generation screening", () => {
       true,
     );
     assert.equal(
+      recoverableCompanyScriptsOutputReason(
+        new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
+      ),
+      "provider timed out while returning company_scripts",
+    );
+    assert.equal(
       isRecoverableCompanyScriptsOutputError(new Error("OpenAI Responses API failed (429)")),
       false,
     );
@@ -436,8 +451,9 @@ describe("script generation screening", () => {
     assert.match(prompt, /nonidiomatic verb-object or preposition pairing/i);
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
-    assert.match(prompt, /For Dapital only, apply literal meaning especially strictly to lines 8-11/i);
-    assert.match(prompt, /human-sounding action assigned to a post, notes, wording, link, folder, bookmark, screen, or other object/i);
+    assert.match(prompt, /For Dapital only, apply literal meaning strictly to the consequence and admission on lines 5-6/i);
+    assert.match(prompt, /Check every independent clause, not only the opening subject/i);
+    assert.match(prompt, /human-sounding action assigned to a post, notes, wording, link, paragraph, screenshot, tab, folder, bookmark, screen, or other object/i);
     assert.match(prompt, /generic responsibility slogan that does not answer line 10/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
@@ -457,6 +473,18 @@ describe("script generation screening", () => {
     assert.equal(shouldRetryInventoryDialogueReview(new Error("missing OPENAI API key")), false);
     assert.equal(shouldRetryInventoryDialogueReview(new Error("model gpt-5.4 unavailable")), false);
     assert.equal(shouldRetryInventoryDialogueReview(new Error("unknown provider failure")), false);
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(
+        new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
+      ),
+      true,
+    );
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(
+        new Error("Anthropic Messages API failed (503): upstream unavailable"),
+      ),
+      true,
+    );
   });
 
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
@@ -483,12 +511,14 @@ describe("script generation screening", () => {
     assert.match(dapitalFinalCheck, /avoid an ambiguous standalone it/i);
     assert.match(dapitalFinalCheck, /do not use any number or count word/i);
     assert.match(dapitalFinalCheck, /do not use these exact words/i);
-    assert.match(dapitalFinalCheck, /put a human subject near the start/i);
+    assert.match(dapitalFinalCheck, /begin with I or You as the actual grammatical subject/i);
+    assert.match(dapitalFinalCheck, /My or Your followed by an object is not a human subject/i);
     assert.doesNotMatch(dapitalFinalCheck, /begin each remaining.*line with I or You/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /Line 2 Stewie reacts/i);
-    assert.match(dapitalBlueprint, /let Stewie admit the shortcut/i);
-    assert.match(dapitalBlueprint, /By line 6, reveal one clear human downside/i);
+    assert.match(dapitalBlueprint, /admit the specific action that caused it/i);
+    assert.match(dapitalBlueprint, /Line 5 states one concrete effect on Stewie/i);
+    assert.match(dapitalBlueprint, /Line 6 lets Stewie begin with I/i);
     assert.match(dapitalBlueprint, /natural personal conclusion/i);
     assert.match(dapitalBlueprint, /two or three distinct direct reactions in lines 2-6/i);
     assert.match(dapitalBlueprint, /at least two of lines 8-11 directly react/i);
@@ -496,6 +526,7 @@ describe("script generation screening", () => {
     assert.match(dapitalBlueprint, /funny through recognizable behavior, never decorative nonsense/i);
     assert.match(dapitalBlueprint, /objects remain objects/i);
     assert.match(dapitalBlueprint, /Lines 8-11 are literal personal observations or reactions/i);
+    assert.match(dapitalBlueprint, /Apply that rule to every independent clause/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -512,6 +543,17 @@ describe("script generation screening", () => {
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
       /replace the scene, core nouns, and verbs/i,
     );
+    const humanActorRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "source-free Dapital inventory lines 8-11 must start with I or You as the human grammatical subject",
+    ]);
+    assert.match(humanActorRetry, /begin with I or You as the actual grammatical subject/i);
+    assert.match(humanActorRetry, /My or Your plus an object does not satisfy the rule/i);
+    const tensionActorRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "source-free Dapital inventory line 5 must start with You as the human experiencer",
+      "source-free Dapital inventory line 6 must start with I as the human actor",
+    ]);
+    assert.match(tensionActorRetry, /line 5, Peter starts with You/i);
+    assert.match(tensionActorRetry, /line 6, Stewie starts with I/i);
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
@@ -536,7 +578,7 @@ describe("script generation screening", () => {
     assert.match(cluelyReviewPrompt, /track speaker ownership and point of view/i);
     assert.match(cluelyReviewPrompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.doesNotMatch(cluelyReviewPrompt, /Line 7 is fixed safety copy/i);
-    assert.doesNotMatch(cluelyReviewPrompt, /For Dapital only, apply literal meaning especially strictly to lines 8-11/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /For Dapital only, apply literal meaning strictly to the consequence and admission on lines 5-6/i);
     assert.doesNotMatch(cluelyReviewPrompt, /object personification|decorative abstraction|poetic or figurative mood imagery/i);
     assert.deepEqual(validateInventoryScriptShape(INVENTORY_SHAPE_SCRIPT, CLUELY_CTAS), []);
     assert.ok(!validateInventoryScriptShape(
@@ -661,6 +703,8 @@ describe("script generation screening", () => {
             .replace("creates problems and solves nothing", "creates confusion and resolves little")
             .split("\n");
           lines[6] = lines[8] ?? "";
+          lines[4] = "Peter: You lose your place when your saved claim has no link nearby.";
+          lines[5] = "Stewie: Fair, I copied the wording and ignored where it came from.";
           lines[8] = "Peter: You separate the claim from the comments before making your final choice.";
           lines[9] = "Stewie: I slow down because guessing from panic creates confusion and resolves little.";
           return lines.join("\n");
@@ -715,6 +759,32 @@ describe("script generation screening", () => {
     assert.deepEqual(validateExclusiveBatchScript("dapital", safeDapital).errors, []);
     assert.deepEqual(validateProductionInventoryScript("dapital", safeDapital), []);
     assert.equal(safeDapital.match(/\bDapital\b/gi)?.length, 1);
+    const invalidLineFiveActor = safeDapital.replace(
+      "Peter: You rush your conclusion, which makes your notes harder to verify.",
+      "Peter: The rushed wording makes your notes harder to verify.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      invalidLineFiveActor,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /line 5 must start with You/i.test(issue)));
+    const invalidLineSixActor = safeDapital.replace(
+      "Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.",
+      "Stewie: Fair, my shortcut copied the bold sentence before I checked it.",
+    );
+    assert.ok(validateSourceFreeInventoryClaims(
+      "dapital",
+      invalidLineSixActor,
+      /\bDapital\b/i,
+      DAPITAL_CTAS,
+    ).some((issue) => /line 6 must start with I/i.test(issue)));
+    assert.ok(!validateSourceFreeInventoryClaims(
+      "cluely",
+      invalidLineFiveActor.replace(/Dapital/g, "Cluely"),
+      /\bCluely\b/i,
+      CLUELY_CTAS,
+    ).some((issue) => /line [56] must start/i.test(issue)));
     for (const line of safeDapital.split("\n")) {
       const words = line.replace(/^(Peter|Stewie):\s*/, "").match(/[A-Za-z0-9']+/g)?.length ?? 0;
       assert.ok(words >= 10 && words <= 14, `${words}: ${line}`);
@@ -1264,10 +1334,10 @@ describe("script generation screening", () => {
     for (const naturalStart of [
       "Stewie: Right, I compared the original wording with my saved notes.",
       "Stewie: Now I can see where my own summary changed the wording.",
-      "Stewie: Fair, my notes skipped the sentence before that claim.",
-      "Stewie: Okay, my notes copied the headline but skipped its qualifier.",
+      "Stewie: Fair, I noticed that my notes skipped the earlier sentence.",
+      "Stewie: Okay, I copied the headline but skipped its important qualifier.",
       "Stewie: Honestly, I can see where my summary changed the wording.",
-      "Stewie: Yeah, your margin note kept the louder sentence instead.",
+      "Stewie: Yeah, you wrote the louder sentence in your margin instead.",
     ]) {
       const naturalPostBrandSubject = safeDapital.replace(
         "Stewie: I check the original post and compare its wording with my notes.",
@@ -1279,6 +1349,22 @@ describe("script generation screening", () => {
         /\bDapital\b/i,
         DAPITAL_CTAS,
       ).some((issue) => /lines 8-11 must put/i.test(issue)), naturalStart);
+    }
+    for (const objectSubjectStart of [
+      "Stewie: Fair, my notes skipped the sentence before that claim.",
+      "Stewie: Okay, my notes copied the headline but skipped its qualifier.",
+      "Stewie: Yeah, your margin note kept the louder sentence instead.",
+    ]) {
+      const objectSubjectPostBrand = safeDapital.replace(
+        "Stewie: I check the original post and compare its wording with my notes.",
+        objectSubjectStart,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        objectSubjectPostBrand,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /must start with I or You as the human grammatical subject/i.test(issue)), objectSubjectStart);
     }
     for (const unsafeNaturalStart of [
       "Stewie: Honestly, I use it to organize every answer for me.",
@@ -1303,7 +1389,7 @@ describe("script generation screening", () => {
       DAPITAL_CTAS,
     );
     assert.ok(invalidDapitalPostBrandIssues.some((issue) => /pronoun-based product capability/i.test(issue)));
-    assert.ok(invalidDapitalPostBrandIssues.some((issue) => /lines 8-11 must put I, You, My, or Your near the start/i.test(issue)));
+    assert.ok(invalidDapitalPostBrandIssues.some((issue) => /lines 8-11 must start with I or You as the human grammatical subject/i.test(issue)));
 
     const naturalOrdinals = normalizedBridge.replace(
       "Your best answer disappears when a difficult live question creates pressure.",

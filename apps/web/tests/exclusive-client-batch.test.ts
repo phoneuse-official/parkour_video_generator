@@ -40,7 +40,7 @@ const VALID_DAPITAL_SCRIPT = `Peter: A saved TOPIC market claim feels convincing
 Stewie: So I highlighted the headline and congratulated myself for doing research.
 Peter: That highlight preserved the wording, but it did not preserve context.
 Stewie: Yeah, I opened more tabs because panic apparently needed office space.
-Peter: The problem is rushed confidence, which makes your notes harder to verify.
+Peter: You rush your conclusion, which makes your notes harder to verify.
 Stewie: Fair, I copied the bold sentence because careful reading felt inconvenient.
 Peter: Dapital organizes global market conversations, which makes their context easier for me to compare.
 Stewie: I check the original post and compare its wording with my notes.

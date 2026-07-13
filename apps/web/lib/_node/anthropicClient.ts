@@ -11,6 +11,18 @@ type AnthropicTextBlock = {
 
 type AnthropicMessagesResponse = {
   content?: AnthropicTextBlock[];
+  stop_reason?: string | null;
+};
+
+type AnthropicMessageResult = {
+  text: string;
+  stopReason: string | null;
+};
+
+type ClaudeClientDeps = {
+  apiKey?: string;
+  messagesUrl?: string;
+  fetch?: typeof fetch;
 };
 
 type ClaudeTextOptions = {
@@ -20,6 +32,13 @@ type ClaudeTextOptions = {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  outputSchema?: Record<string, unknown>;
+  deps?: ClaudeClientDeps;
+};
+
+type ClaudeStructuredOutputOptions = Omit<ClaudeTextOptions, "outputSchema"> & {
+  schemaName: string;
+  schema: Record<string, unknown>;
 };
 
 function sleep(ms: number): Promise<void> {
@@ -34,12 +53,13 @@ async function fetchWithRetry(
   url: string,
   init: RequestInit,
   attempts = 4,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
-      const response = await fetch(url, init);
+      const response = await fetchImpl(url, init);
       if (!response.ok && isRetryableStatus(response.status) && attempt < attempts) {
         await response.text().catch(() => "");
         await sleep(1000 * 2 ** (attempt - 1));
@@ -76,20 +96,22 @@ export function resolveAnthropicMessagesUrl(env: EnvLike = process.env): string 
   return base.endsWith("/messages") ? base : `${base}/messages`;
 }
 
-export async function claudeText({
+async function claudeMessage({
   prompt,
   system,
   model = DEFAULT_ANTHROPIC_MODEL,
   maxTokens = 3000,
   temperature = 0.8,
   timeoutMs,
-}: ClaudeTextOptions): Promise<string> {
-  const apiKey = getAnthropicApiKey();
+  outputSchema,
+  deps,
+}: ClaudeTextOptions): Promise<AnthropicMessageResult> {
+  const apiKey = deps?.apiKey ?? getAnthropicApiKey();
   const controller = timeoutMs && timeoutMs > 0 ? new AbortController() : null;
   const timeout = controller
     ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
-  const response = await fetchWithRetry(resolveAnthropicMessagesUrl(), {
+  const response = await fetchWithRetry(deps?.messagesUrl ?? resolveAnthropicMessagesUrl(), {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -109,8 +131,16 @@ export async function claudeText({
           content: prompt,
         },
       ],
+      ...(outputSchema ? {
+        output_config: {
+          format: {
+            type: "json_schema",
+            schema: outputSchema,
+          },
+        },
+      } : {}),
     }),
-  }).finally(() => {
+  }, 4, deps?.fetch ?? fetch).finally(() => {
     if (timeout) {
       clearTimeout(timeout);
     }
@@ -129,9 +159,80 @@ export async function claudeText({
       .join("")
       .trim() ?? "";
 
-  if (!text) {
+  return {
+    text,
+    stopReason: typeof payload.stop_reason === "string" ? payload.stop_reason : null,
+  };
+}
+
+export async function claudeText(options: ClaudeTextOptions): Promise<string> {
+  const result = await claudeMessage(options);
+  if (!result.text) {
     throw new Error("Anthropic Messages API returned no text output.");
   }
+  return result.text;
+}
 
-  return text;
+export function parseClaudeStructuredOutput<T>(text: string, schemaName: string): T {
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("root must be an object");
+    }
+    return value as T;
+  } catch (error) {
+    throw new SyntaxError(
+      `Anthropic structured output for ${schemaName} was not valid JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
+
+export function assertClaudeStructuredStopReason(
+  stopReason: string | null,
+  schemaName: string,
+): void {
+  if (stopReason === "refusal") {
+    throw new Error(`Anthropic structured output for ${schemaName} stopped with refusal.`);
+  }
+  if (stopReason === "max_tokens") {
+    throw new Error(`Anthropic structured output for ${schemaName} reached max_tokens.`);
+  }
+  if (stopReason && stopReason !== "end_turn" && stopReason !== "stop_sequence") {
+    throw new Error(
+      `Anthropic structured output for ${schemaName} stopped with unsupported reason ${stopReason}.`,
+    );
+  }
+}
+
+export async function claudeStructuredOutput<T>({
+  schemaName,
+  schema,
+  system,
+  ...options
+}: ClaudeStructuredOutputOptions): Promise<T> {
+  let result: AnthropicMessageResult;
+  try {
+    result = await claudeMessage({
+      ...options,
+      system: [
+        system,
+        `Return only one JSON object matching the ${schemaName} schema. Do not add markdown or commentary.`,
+      ].filter(Boolean).join("\n"),
+      outputSchema: schema,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(
+        `Anthropic Messages API timed out using ${options.model ?? DEFAULT_ANTHROPIC_MODEL} for ${schemaName}.`,
+      );
+    }
+    throw error;
+  }
+  assertClaudeStructuredStopReason(result.stopReason, schemaName);
+  if (!result.text) {
+    throw new Error("Anthropic Messages API returned no text output.");
+  }
+  return parseClaudeStructuredOutput<T>(result.text, schemaName);
 }

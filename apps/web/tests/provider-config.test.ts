@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveAnthropicMessagesUrl } from "../lib/_node/anthropicClient";
+import {
+  assertClaudeStructuredStopReason,
+  claudeStructuredOutput,
+  claudeText,
+  parseClaudeStructuredOutput,
+  resolveAnthropicMessagesUrl,
+} from "../lib/_node/anthropicClient";
 import { resolveOpenAIBaseUrl } from "../lib/_node/openaiConfig";
 import { resolveXaiBaseUrl } from "../lib/_node/xaiClient";
 import { hasProviderKey } from "../lib/providers/config";
@@ -36,6 +42,92 @@ describe("provider config", () => {
     assert.equal(
       resolveAnthropicMessagesUrl({ ANTHROPIC_BASE_URL: "https://vectorengine.ai/v1/messages" }),
       "https://vectorengine.ai/v1/messages",
+    );
+  });
+
+  it("parses Anthropic JSON-schema output and rejects non-object roots", () => {
+    assert.deepEqual(
+      parseClaudeStructuredOutput<{ ok: boolean }>(' {"ok": true} ', "probe"),
+      { ok: true },
+    );
+    assert.throws(
+      () => parseClaudeStructuredOutput("[]", "probe"),
+      /Anthropic structured output for probe was not valid JSON/,
+    );
+    assert.throws(
+      () => parseClaudeStructuredOutput("not json", "probe"),
+      /Anthropic structured output for probe was not valid JSON/,
+    );
+  });
+
+  it("fails closed on Anthropic structured-output refusal and truncation", () => {
+    assert.doesNotThrow(() => assertClaudeStructuredStopReason("end_turn", "probe"));
+    assert.doesNotThrow(() => assertClaudeStructuredStopReason(null, "probe"));
+    assert.throws(
+      () => assertClaudeStructuredStopReason("refusal", "probe"),
+      /stopped with refusal/,
+    );
+    assert.throws(
+      () => assertClaudeStructuredStopReason("max_tokens", "probe"),
+      /reached max_tokens/,
+    );
+    assert.throws(
+      () => assertClaudeStructuredStopReason("pause_turn", "probe"),
+      /unsupported reason pause_turn/,
+    );
+  });
+
+  it("sends JSON schema only for structured Anthropic requests and honors stop reasons", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses: Array<Record<string, unknown>> = [];
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      const payload = responses.shift() ?? {
+        content: [{ type: "text", text: '{"ok":true}' }],
+        stop_reason: "end_turn",
+      };
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const deps = {
+      apiKey: "test-key",
+      messagesUrl: "https://example.test/v1/messages",
+      fetch: fakeFetch,
+    };
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      properties: { ok: { type: "boolean" } },
+      required: ["ok"],
+    };
+
+    assert.deepEqual(await claudeStructuredOutput<{ ok: boolean }>({
+      prompt: "Return ok.",
+      schemaName: "probe",
+      schema,
+      model: "claude-sonnet-5",
+      deps,
+    }), { ok: true });
+    assert.deepEqual(
+      bodies[0]?.output_config,
+      { format: { type: "json_schema", schema } },
+    );
+
+    responses.push({ content: [{ type: "text", text: "plain" }], stop_reason: "end_turn" });
+    assert.equal(await claudeText({ prompt: "plain", model: "claude-sonnet-5", deps }), "plain");
+    assert.equal("output_config" in (bodies[1] ?? {}), false);
+
+    responses.push({ content: [], stop_reason: "refusal" });
+    await assert.rejects(
+      claudeStructuredOutput({ prompt: "x", schemaName: "probe", schema, model: "claude-sonnet-5", deps }),
+      /stopped with refusal/,
+    );
+    responses.push({ content: [{ type: "text", text: "{}" }], stop_reason: "max_tokens" });
+    await assert.rejects(
+      claudeStructuredOutput({ prompt: "x", schemaName: "probe", schema, model: "claude-sonnet-5", deps }),
+      /reached max_tokens/,
     );
   });
 
