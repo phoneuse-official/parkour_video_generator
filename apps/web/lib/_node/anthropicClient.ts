@@ -230,7 +230,7 @@ export async function claudeStructuredOutput<T>({
       ...options,
       system: [
         system,
-        `Return only one JSON object matching the ${schemaName} schema. Do not add markdown or commentary.`,
+        "Return only one JSON object matching the supplied JSON schema exactly. Put the schema properties directly on the root object; never wrap the result in a schema-name key. Do not add markdown or commentary.",
       ].filter(Boolean).join("\n"),
       outputSchema: schema,
     });

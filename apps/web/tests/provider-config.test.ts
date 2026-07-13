@@ -122,6 +122,8 @@ describe("provider config", () => {
       bodies[0]?.output_config,
       { format: { type: "json_schema", schema } },
     );
+    assert.match(String(bodies[0]?.system), /schema properties directly on the root object/);
+    assert.doesNotMatch(String(bodies[0]?.system), /\bprobe\b/);
 
     responses.push({ content: [{ type: "text", text: "plain" }], stop_reason: "end_turn" });
     assert.equal(await claudeText({ prompt: "plain", model: "claude-sonnet-5", deps }), "plain");
