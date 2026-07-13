@@ -410,6 +410,12 @@ describe("script generation screening", () => {
       true,
     );
     assert.equal(
+      recoverableCompanyScriptsOutputReason(
+        new Error("company_scripts scripts[0].lines[8] must contain 8-14 spoken words"),
+      ),
+      "company_scripts scripts[0].lines[8] must contain 8-14 spoken words",
+    );
+    assert.equal(
       isRecoverableCompanyScriptsOutputError(
         new Error("OpenAI Responses API timed out after 90s using gpt-4.1 for company_scripts."),
       ),

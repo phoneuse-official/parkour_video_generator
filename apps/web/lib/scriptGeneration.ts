@@ -1205,6 +1205,12 @@ export function recoverableCompanyScriptsOutputReason(error: unknown): string {
       ? `provider returned invalid company_scripts JSON (${detail})`
       : "provider returned invalid company_scripts JSON";
   }
+  if (error instanceof Error && /^company_scripts (?:output|scripts)/.test(error.message)) {
+    // These validator messages contain only field paths and rule bounds, not
+    // provider output. Preserve them so the next paid writer attempt can fix
+    // the exact shape, line-count, or word-budget violation.
+    return error.message;
+  }
   if (error instanceof Error && (
     / timed out after \d+s .* for company_scripts\.$/.test(error.message) ||
     /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message)
