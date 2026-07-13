@@ -3,6 +3,7 @@ import "server-only";
 import { textLooksLikeCallToAction } from "@/lib/ctaAudio";
 import {
   buildExclusiveVisualContract,
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   isExclusiveVisualContractAuthority,
   isExclusiveVisualContract,
   type ExclusiveVisualContract,
@@ -10,8 +11,12 @@ import {
   validateExclusiveVisualContractBinding,
 } from "@/lib/exclusiveVisualContract";
 import { getBrandPlaybook } from "@/lib/brandPlaybooks";
+import { parseScript } from "@/lib/parseScript";
 import { resolveCompanyConfig } from "@/lib/playbookCompanyConfig";
-import { validateProductionInventoryScript } from "@/lib/scriptGeneration";
+import {
+  validateProductionInventoryScript,
+  validateStrictSourceFreeCanonicalCopy,
+} from "@/lib/scriptGeneration";
 import type { ScriptMode } from "@/lib/types";
 
 export type ExclusiveRenderPreflightCode =
@@ -200,33 +205,37 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       authoringContract?.companyId !== params.companyId ||
       !authoringContract.approved ||
       authoringContract.errors.length > 0 ||
-      authoringContract.authoringAnchors?.length !== 3
+      authoringContract.authoringAnchors?.length !== 3 ||
+      authoringContract.authoringPlanVersion !==
+        EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
     )
   ) {
     throw new ExclusiveRenderPreflightError({
-      message: "Prior authoring authority is not approved three-anchor authority for this company.",
+      message: "Prior authoring authority is not approved current three-anchor authority for this company.",
       code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
     });
   }
-  if (!authoringContract || authoringContract.authoringAnchors?.length !== 3) {
+  if (
+    !authoringContract ||
+    authoringContract.authoringAnchors?.length !== 3 ||
+    authoringContract.authoringPlanVersion !==
+      EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
+  ) {
     throw new ExclusiveRenderPreflightError({
-      message: "Exclusive paid production requires exact same-reference three-anchor authoring authority.",
+      message: `Exclusive paid production requires exact same-reference three-anchor ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} authoring authority.`,
       code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
     });
   }
-  const deterministicIssues = validateProductionInventoryScript(
-    params.companyId,
-    params.script,
-    submittedContract,
-  );
-  if (deterministicIssues.length > 0) {
+  const dialogueLineCount = parseScript(params.script).length;
+  if (dialogueLineCount !== 12) {
     throw new ExclusiveRenderPreflightError({
       message: "Exclusive script failed the pre-TTS production gate.",
       code: "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED",
-      issues: deterministicIssues,
+      issues: [
+        `${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} requires exactly 12 dialogue lines (got ${dialogueLineCount}).`,
+      ],
     });
   }
-
   const company = resolveCompanyConfig(params.companyId);
   if (!company) {
     throw new ExclusiveRenderPreflightError({
@@ -240,6 +249,26 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     ...(playbook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
     ...(playbook?.cta_library.discount_codes.map((item) => item.code) ?? []),
   ];
+  const deterministicIssues = [...new Set([
+    ...validateProductionInventoryScript(
+      params.companyId,
+      params.script,
+      submittedContract,
+    ),
+    ...validateStrictSourceFreeCanonicalCopy(
+      params.companyId,
+      params.script,
+      approvedCtaTokens,
+      true,
+    ),
+  ])];
+  if (deterministicIssues.length > 0) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Exclusive script failed the pre-TTS production gate.",
+      code: "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED",
+      issues: deterministicIssues,
+    });
+  }
   const rebuilt = await buildExclusiveVisualContract({
     companyId: params.companyId,
     referenceId: authoringContract?.referenceId ?? params.referenceId ?? "runtime",
@@ -247,6 +276,7 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     approvedCtaTokens,
     authoringAnchors: authoringContract?.authoringAnchors,
     authoringReferenceId: authoringContract?.referenceId,
+    authoringPlanVersion: authoringContract.authoringPlanVersion,
     candidateLoader: params.candidateLoader,
   });
   if (!rebuilt.approved) {
@@ -254,6 +284,27 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       message: "Exclusive script has no complete approved visual plan, so generation stopped before paid work.",
       code: "EXCLUSIVE_VISUAL_PREFLIGHT_FAILED",
       issues: rebuilt.errors,
+    });
+  }
+  if (
+    rebuilt.authoringPlanVersion !== authoringContract.authoringPlanVersion ||
+    rebuilt.authoringPlanVersion !== EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
+  ) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Exclusive visual rebuild did not preserve the current authoring plan authority.",
+      code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
+    });
+  }
+  const rebuiltDeterministicIssues = validateProductionInventoryScript(
+    params.companyId,
+    params.script,
+    rebuilt,
+  );
+  if (rebuiltDeterministicIssues.length > 0) {
+    throw new ExclusiveRenderPreflightError({
+      message: "Rebuilt exclusive script failed the final pre-TTS production gate.",
+      code: "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED",
+      issues: rebuiltDeterministicIssues,
     });
   }
   return rebuilt;

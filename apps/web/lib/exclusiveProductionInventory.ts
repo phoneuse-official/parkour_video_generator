@@ -11,7 +11,11 @@ import {
 } from "@/lib/exclusiveRenderQuality";
 import { exclusiveGoldenProductionAssignments } from "@/lib/exclusiveGoldenCorpus";
 import { exclusiveScriptProvenanceIssues } from "@/lib/exclusiveScriptProvenance";
-import { validateExclusiveVisualContractBinding } from "@/lib/exclusiveVisualContract";
+import {
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+  validateExclusiveVisualContractBinding,
+} from "@/lib/exclusiveVisualContract";
+import { parseScript } from "@/lib/parseScript";
 import {
   sourceFreeInventoryModel,
   sourceFreeInventoryReviewModel,
@@ -47,20 +51,40 @@ function requiredAuthoringAuthorityIssues(
   if (!row.qualityContract) {
     return ["An approved visual quality contract bound to this script is required for production inventory."];
   }
-  if (row.qualityContract.authoringAnchors?.length !== 3) {
-    return ["Production inventory requires same-reference authority with exactly one hook and two concept authoring anchors."];
+  const issues: string[] = [];
+  if (
+    row.qualityContract.authoringPlanVersion !==
+      EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
+  ) {
+    issues.push(
+      `Production inventory requires explicit ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} authoring authority.`,
+    );
   }
-  if (!Number.isInteger(row.number) || row.number < 1) return [];
+  if (parseScript(row.script).length !== 12) {
+    issues.push(
+      `Production inventory under ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} requires exactly 12 dialogue lines.`,
+    );
+  }
+  if (row.qualityContract.authoringAnchors?.length !== 3) {
+    issues.push(
+      "Production inventory requires same-reference authority with exactly one hook and two concept authoring anchors.",
+    );
+  }
+  if (!Number.isInteger(row.number) || row.number < 1) return issues;
   const expectedReferenceId = exclusiveGoldenProductionAssignments(
     clientId,
     row.number,
     1,
   )[0]?.referenceId;
   if (!expectedReferenceId) {
-    return ["Production inventory cannot resolve the reserved golden reference for this script number."];
+    return [
+      ...issues,
+      "Production inventory cannot resolve the reserved golden reference for this script number.",
+    ];
   }
   const angleReferenceId = /^(G\d{2})\b/i.exec(row.angle.trim())?.[1]?.toUpperCase();
   return [
+    ...issues,
     ...(angleReferenceId === expectedReferenceId
       ? []
       : [`Production inventory angle must begin with reserved reference ${expectedReferenceId} for script #${row.number}.`]),
@@ -246,10 +270,16 @@ export async function assessCurrentExclusiveProductionInventory(
         if (
           currentContract.referenceId !== row.qualityContract?.referenceId ||
           currentContract.authoringAnchors?.length !== 3 ||
+          currentContract.authoringPlanVersion !==
+            EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION ||
+          currentContract.authoringPlanVersion !==
+            row.qualityContract?.authoringPlanVersion ||
           JSON.stringify(currentContract.authoringAnchors) !==
             JSON.stringify(row.qualityContract?.authoringAnchors)
         ) {
-          throw new Error("Current inventory rebuild did not preserve the exact same-reference three-anchor authority.");
+          throw new Error(
+            "Current inventory rebuild did not preserve the exact same-reference three-anchor dynamic authoring authority.",
+          );
         }
         currentRow = { ...row, qualityContract: currentContract };
       } catch (error) {

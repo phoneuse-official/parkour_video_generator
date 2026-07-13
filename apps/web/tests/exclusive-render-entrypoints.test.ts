@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -14,6 +15,7 @@ import {
 import {
   buildExclusiveVisualContract,
   createExclusiveVisualContractAuthority,
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   validateExclusiveVisualContractBinding,
   type ExclusiveVisualAuthoringAnchor,
 } from "../lib/exclusiveVisualContract";
@@ -23,21 +25,22 @@ import type {
 } from "../lib/dapitalBrollLibrary";
 import type { MainCompositionInputProps, PlannedSegment } from "../lib/types";
 
-const AUTHORITATIVE_DAPITAL_SCRIPT = `Stewie: My saved metals note looks convincing until the original link disappears behind the crowded browser window beside my notebook.
-Peter: So I copied the bold sentence into my notebook while my browser tabs hid behind the phone on my desk.
-Stewie: That bright highlight preserved the wording, but it left the surrounding comments outside the cropped sentence on my screen.
-Peter: Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.
-Stewie: You rush your conclusion, which makes the note harder to check when the link and comments sit in different windows.
-Peter: Fair, I copied the loud sentence because careful reading felt inconvenient while the original paragraph waited underneath it.
-Stewie: I use Dapital to keep market posts together while I compare what they say on the official product screen.
-Peter: I reopen the original post and compare its wording with my saved note before closing the crowded browser window.
-Stewie: You separate the claim from the comments before deciding what belongs in the notebook beside your keyboard.
-Peter: I keep the link beside my note and mark what changed between the headline and the original paragraph.
-Stewie: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
+const AUTHORITATIVE_DAPITAL_SCRIPT = `Stewie: My saved metals note looks convincing until the original link disappears behind a crowded browser window.
+Peter: I copied the bold sentence into my notebook while browser tabs hid behind the phone on my desk.
+Stewie: That bright highlight preserved the wording but cropped the surrounding comments off my screen.
+Peter: Yeah, I opened another tab because panic wanted more desk space beside my coffee.
+Stewie: You rush the conclusion while the note, link, and comments sit in different windows.
+Peter: Fair, careful reading felt inconvenient while the original paragraph waited underneath the screenshot.
+Stewie: I stare at the cropped sentence while my notebook still leaves the question unanswered.
+Peter: You finally reopen the original post and compare the wording with the saved note.
+Stewie: Dapital helps me keep market posts together while I compare what they say.
+Peter: Now I keep the link beside my note and mark what changed in the paragraph.
+Stewie: Exactly, I compare the saved wording before trusting the loudest browser tab.
+Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
 
 const EDITED_NON_ANCHOR_DAPITAL_SCRIPT = AUTHORITATIVE_DAPITAL_SCRIPT.replace(
-  "Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.",
-  "Yeah, I opened one more tab because panic wanted extra desk space beside my coffee and handwritten notes.",
+  "Yeah, I opened another tab because panic wanted more desk space beside my coffee.",
+  "Yeah, I opened one more tab because panic wanted extra desk space beside my coffee.",
 );
 
 const AUTHORING_ANCHORS: readonly ExclusiveVisualAuthoringAnchor[] = [
@@ -102,6 +105,7 @@ async function buildAnchoredDapitalContract() {
     approvedCtaTokens: ["ALPHA"],
     authoringAnchors: AUTHORING_ANCHORS,
     authoringReferenceId: "G09",
+    authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
     candidateLoader: anchoredCandidateLoader,
   });
 }
@@ -130,6 +134,10 @@ describe("exclusive render entrypoint guard", () => {
 
     assert.ok(rebuilt);
     assert.equal(rebuilt.referenceId, submittedContract.referenceId);
+    assert.equal(
+      rebuilt.authoringPlanVersion,
+      EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+    );
     assert.equal(rebuilt.authoringAnchors?.length, 3);
     assert.deepEqual(rebuilt.authoringAnchors, submittedContract.authoringAnchors);
     assert.deepEqual(rebuilt.authoringAnchors, AUTHORING_ANCHORS);
@@ -163,6 +171,105 @@ describe("exclusive render entrypoint guard", () => {
       validateExclusiveVisualContractBinding(rebuilt, "dapital", EDITED_NON_ANCHOR_DAPITAL_SCRIPT),
       [],
     );
+  });
+
+  it("rejects a deleted plan marker and an eleven-line anchored authority before inventory lookup", async () => {
+    const submittedContract = await buildAnchoredDapitalContract();
+    assert.equal(submittedContract.approved, true, submittedContract.errors.join("\n"));
+    let candidateLoads = 0;
+    const candidateLoader = async () => {
+      candidateLoads += 1;
+      return [];
+    };
+
+    await assert.rejects(
+      () => rebuildExclusiveRenderQualityContract({
+        companyId: "dapital",
+        script: AUTHORITATIVE_DAPITAL_SCRIPT,
+        scriptMode: "soft_ad_short",
+        enableBroll: true,
+        submittedContract: {
+          ...submittedContract,
+          authoringPlanVersion: undefined,
+        },
+        candidateLoader,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof ExclusiveRenderPreflightError);
+        assert.equal(error.code, "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED");
+        assert.match(error.message, /dynamic-multi-ai-v1 authoring authority/i);
+        return true;
+      },
+    );
+
+    const elevenLineScript = AUTHORITATIVE_DAPITAL_SCRIPT
+      .split("\n")
+      .slice(0, -1)
+      .join("\n");
+    await assert.rejects(
+      () => rebuildExclusiveRenderQualityContract({
+        companyId: "dapital",
+        script: elevenLineScript,
+        scriptMode: "soft_ad_short",
+        enableBroll: true,
+        submittedContract: {
+          ...submittedContract,
+          scriptSha256: createHash("sha256").update(elevenLineScript).digest("hex"),
+          lines: submittedContract.lines.slice(0, -1),
+        },
+        candidateLoader,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof ExclusiveRenderPreflightError);
+        assert.equal(error.code, "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED");
+        assert.match(error.issues.join(" "), /requires exactly 12 dialogue lines \(got 11\)/i);
+        return true;
+      },
+    );
+    assert.equal(candidateLoads, 0);
+  });
+
+  it("revalidates canonical line 9 and CTA line 12 against the rebuilt contract", async () => {
+    const authoritativeContract = await buildAnchoredDapitalContract();
+    assert.equal(authoritativeContract.approved, true, authoritativeContract.errors.join("\n"));
+    const authoringAuthority = createExclusiveVisualContractAuthority(authoritativeContract);
+    const editedScripts = [
+      AUTHORITATIVE_DAPITAL_SCRIPT.replace(
+        "Dapital helps me keep market posts together while I compare what they say.",
+        "I use Dapital to keep market posts together while checking what they say.",
+      ),
+      AUTHORITATIVE_DAPITAL_SCRIPT.replace(
+        "Comment ALPHA and I'll send you my checklist for reviewing market claims.",
+        "Comment ALPHA and I'll send you a practical checklist for reviewing market claims.",
+      ),
+    ];
+    let candidateLoads = 0;
+
+    for (const [index, script] of editedScripts.entries()) {
+      await assert.rejects(
+        () => rebuildExclusiveRenderQualityContract({
+          companyId: "dapital",
+          script,
+          scriptMode: "soft_ad_short",
+          enableBroll: true,
+          authoringAuthority,
+          candidateLoader: async (params) => {
+            candidateLoads += 1;
+            return anchoredCandidateLoader(params);
+          },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof ExclusiveRenderPreflightError);
+          assert.equal(error.code, "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED");
+          assert.match(
+            error.issues.join(" "),
+            index === 0 ? /canonical brand body/i : /canonical CTA body/i,
+          );
+          return true;
+        },
+      );
+    }
+    assert.equal(candidateLoads, 0, "canonical copy edits fail before inventory lookup");
   });
 
   it("rejects torn props/sidecar authorities before a stale script can select either one", async () => {
@@ -438,16 +545,16 @@ describe("exclusive render entrypoint guard", () => {
     assert.ok(repairFirstRender < repairPublishMux);
     assert.ok(repairConcurrencyGuard > 0 && repairConcurrencyGuard < repairRoundDispatch);
 
-    const generateAnchorGate = generateRoute.indexOf("EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED");
-    const generatePreflight = generateRoute.indexOf("authoritativeQualityContract = await buildExclusiveVisualContract");
+    const generatePreflight = generateRoute.indexOf("authoritativeQualityContract = await rebuildExclusiveRenderQualityContract");
+    const generateSubmittedAuthority = generateRoute.indexOf("submittedContract,", generatePreflight);
     const generateDigestPin = generateRoute.indexOf("body.authoritativeContractDigest !== authoritativeQualityContractAuthority.digest");
     const noSpendReturn = generateRoute.indexOf("if (body.preflightOnly === true)", generatePreflight);
     const generateLock = generateRoute.indexOf("acquireExclusiveGenerationLock", noSpendReturn);
     const generateStream = generateRoute.indexOf("const stream = new ReadableStream", generatePreflight);
     const authoritySidecar = generateRoute.indexOf("getGeneratedQualityContractPath(company.id, variantId)", generateStream);
     const generateTts = generateRoute.indexOf("const speech = await synthesizeSpeechDetailed", generateStream);
-    assert.ok(generateAnchorGate > 0 && generateAnchorGate < generatePreflight);
-    assert.ok(generatePreflight < generateDigestPin);
+    assert.ok(generatePreflight > 0 && generatePreflight < generateSubmittedAuthority);
+    assert.ok(generateSubmittedAuthority < generateDigestPin);
     assert.ok(generateDigestPin < noSpendReturn && noSpendReturn < generateLock);
     assert.ok(generateLock < generateStream && generateStream < authoritySidecar && authoritySidecar < generateTts);
     assert.match(generateRoute, /authoritativeQualityContract:\s*authoritativeQualityContractAuthority/);

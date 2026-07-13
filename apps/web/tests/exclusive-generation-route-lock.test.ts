@@ -98,6 +98,49 @@ describe("generate route scoped variant lock", () => {
         "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
       );
 
+      const legacyAnchoredAuthority = await generateRoute.POST(new Request(
+        "http://localhost/api/generate",
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            companyId: "dapital",
+            variantId: "legacy-anchored-authority",
+            script,
+            scriptMode: "soft_ad_short",
+            enableBroll: true,
+            qualityContract: {
+              version: "golden-v1",
+              companyId: "dapital",
+              referenceId: "G01",
+              scriptSha256: "legacy-script-hash",
+              approved: true,
+              errors: [],
+              lines: [{
+                lineNumber: 1,
+                spokenText: "My laptop has three tabs open while I look for one saved note.",
+                expectation: "semantic",
+                slot: "hook_graphic",
+                visualIntent: "legacy hook",
+                assetIds: ["legacy-hook"],
+                allowAiConcept: false,
+              }],
+              authoringAnchors: [
+                { slot: "hook_graphic", clipId: "legacy-hook", scene: "person reads phone", matchTerms: ["person", "reads", "phone"] },
+                { slot: "concept_visual", clipId: "legacy-concept-a", scene: "analyst checks chart", matchTerms: ["analyst", "checks", "chart"] },
+                { slot: "concept_visual", clipId: "legacy-concept-b", scene: "writer compares notes", matchTerms: ["writer", "compares", "notes"] },
+              ],
+            },
+          }),
+        },
+      ));
+      assert.equal(legacyAnchoredAuthority.status, 422);
+      assert.equal(
+        (await legacyAnchoredAuthority.json()).code,
+        "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
+        "the paid POST must reject three-anchor legacy authority that lacks dynamic-multi-ai-v1",
+      );
+
       const missingSegmentAuthority = await segmentRoute.PATCH(new Request(
         "http://localhost/api/generate/segment",
         {

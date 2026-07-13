@@ -20,6 +20,10 @@ import type { EvidenceExpectation, PlannedSegment } from "@/lib/types";
 
 export type ExclusiveVisualExpectation = EvidenceExpectation;
 
+export const EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION = "dynamic-multi-ai-v1" as const;
+export type ExclusiveVisualAuthoringPlanVersion =
+  typeof EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
+
 export type ExclusiveVisualContractLine = {
   lineNumber: number;
   spokenText: string;
@@ -46,6 +50,10 @@ export type ExclusiveVisualContract = {
   /** Present on newly supplied Exclusive inventory. These three anchors are
    * part of the signed contract authority, not merely writer suggestions. */
   authoringAnchors?: ExclusiveVisualAuthoringAnchor[];
+  /** Explicit authority marker for current production inventory. Historical
+   * golden-v1 contracts remain readable, but cannot silently acquire the new
+   * twelve-turn plan merely because they happen to contain twelve lines. */
+  authoringPlanVersion?: ExclusiveVisualAuthoringPlanVersion;
 };
 
 export type ExclusiveVisualContractAuthority = {
@@ -74,34 +82,73 @@ type CandidateLoader = typeof listDapitalLibraryCandidatesForSlot;
 
 const LEADING_REACTION = /^(?:bro|wait|nah|seriously|exactly|wild|cooked|panic|freeze|blank|sweat|no way|okay|fine|fair|bet|huh|that was useful)\b/i;
 const EXPLICIT_REACTION_QUESTION = /^(?:what|how|why|who|where|when)\b[^?]*\?\s*$/i;
-const CONCRETE_VISUAL = /\b(?:phone|screen|laptop|desk|room|call|meeting|interview|camera|headphones|post|headline|link|screenshot|chart|feed|timeline|group chat|message|notes?|tabs?|hand|face|eyes?|door|wall|map|office|calendar|microphone|keyboard|window|scroll|opens?|closes?|reads?|types?|stares?|points?|pauses?|sweats?|freezes?|scrolls?|clicks?|shows?|holds?|walks?|sits?|stands?)\b/i;
+/** Writer-facing examples are kept beside the authoritative matcher. Keep
+ * this list narrow: an ordinary abstract word must never authorize paid image
+ * generation by itself. */
+export const EXCLUSIVE_AI_CONCEPT_VISUAL_PROMPT_TERMS = [
+  "phone", "screen", "laptop", "desk", "room", "call", "meeting", "interview",
+  "camera", "headphones", "post", "headline", "link", "screenshot", "chart",
+  "feed", "timeline", "group chat", "message", "note", "tab", "door", "wall",
+  "map", "office", "calendar", "microphone", "keyboard",
+  "window", "notebook", "paper", "page", "paragraph", "printout", "chair",
+  "scroll", "read/reading", "typing/typed", "stare", "pause", "sweat", "freeze",
+  "click", "walk", "sit",
+].join(", ");
+
+const CONCRETE_VISUAL = /\b(?:phones?|screens?|laptops?|desks?|rooms?|calls?|meetings?|interviews?|cameras?|headphones?|posts?|headlines?|links?|screenshots?|charts?|feeds?|timelines?|group chats?|messages?|notes?|tabs?|doors?|walls?|maps?|offices?|calendars?|microphones?|keyboards?|windows?|notebooks?|papers?|pages?|paragraphs?|printouts?|chairs?|scroll(?:s|ed|ing)?|read(?:s|ing)?|typ(?:ed|ing)|star(?:e|es|ed|ing)|paus(?:e|es|ed|ing)|sweat(?:s|ed|ing)?|freez(?:e|es|ing)|froze|click(?:s|ed|ing)?|walk(?:s|ed|ing)?|sit(?:s|ting)?|sat)\b/i;
+const ABSTRACT_VISUAL_IDIOMS = [
+  /\broom for (?:doubt|improvement|debate|error)\b/gi,
+  /\bon the same page\b/gi,
+  /\b(?:idea|concept|lesson|answer|reason)\s+click(?:ed|s)?\b/gi,
+  /\bwalk me through (?:it|that|this)\b/gi,
+  /\b(?:it|that|this)\s+(?:is|was)\s+(?:your|my|his|her|their|our)\s+call\b/gi,
+] as const;
+
+export function exclusiveVisualTextAllowsAiConcept(text: string): boolean {
+  const withoutAbstractIdioms = ABSTRACT_VISUAL_IDIOMS.reduce(
+    (value, pattern) => value.replace(pattern, " "),
+    text,
+  );
+  return CONCRETE_VISUAL.test(withoutAbstractIdioms);
+}
 const MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS = 8;
 const REQUIRED_AUTHORING_HOOK_ANCHORS = 1;
 const REQUIRED_AUTHORING_CONCEPT_ANCHORS = 2;
 const REQUIRED_AUTHORING_GALLERY_ANCHORS =
   REQUIRED_AUTHORING_HOOK_ANCHORS + REQUIRED_AUTHORING_CONCEPT_ANCHORS;
+const CURRENT_AUTHORING_LINE_COUNT = 12;
+const CURRENT_AUTHORING_PRODUCT_LINE = 9;
+const CURRENT_AUTHORING_CTA_LINE = 12;
 
 const AUTHORING_BOILERPLATE_TERMS = new Set([
   "approved",
+  "advertising",
   "asset",
+  "broad",
   "brand",
   "clip",
   "context",
   "content",
+  "cutaway",
+  "cutaways",
   "intake",
+  "external",
   "footage",
   "generic",
   "image",
   "manifest",
   "metadata",
   "official",
+  "observed",
   "pexels",
   "production",
   "real",
   "scene",
   "source",
   "stock",
+  "useful",
   "video",
+  "visible",
   "visual",
   "watermark",
 ]);
@@ -131,7 +178,7 @@ function isReactionLine(text: string): boolean {
   // reaction_meme for short connective emotion that can safely continue on
   // gameplay; the current production libraries intentionally have no generic
   // reaction filler pool.
-  return !CONCRETE_VISUAL.test(body) &&
+  return !exclusiveVisualTextAllowsAiConcept(body) &&
     (LEADING_REACTION.test(body) || EXPLICIT_REACTION_QUESTION.test(body));
 }
 
@@ -146,7 +193,7 @@ function isControlledVisualContinuation(params: {
     params.expectation !== "semantic" ||
     params.slot !== "reaction_meme" ||
     !isReactionLine(params.text) ||
-    CONCRETE_VISUAL.test(params.text)
+    exclusiveVisualTextAllowsAiConcept(params.text)
   ) {
     return false;
   }
@@ -444,6 +491,20 @@ function authoringScene(
   const summary = (candidate.summary ?? "")
     .replace(/^pexels stock footage for\s*["']?/i, "")
     .replace(/^["']|["']$/g, "")
+    // Rights/QA and retrieval metadata are not scene direction. Letting the
+    // writer copy phrases such as "real time", "no watermark observed", or
+    // "no visible app advertising" produced stiff dialogue and occasionally
+    // crossed the unchanged source-free claims gate.
+    .replace(/^real\s+/i, "")
+    .replace(/\breal[ -]?time\b/gi, "")
+    .replace(/\bstock price movement\b/gi, "stock chart")
+    .replace(/\bexternal\b/gi, "")
+    .replace(/,?\s*no visible app advertising\b/gi, "")
+    .replace(/,?\s*no watermark observed\b/gi, "")
+    .replace(/,?\s*useful for broad market-context cutaways\b/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.])/g, "$1")
+    .replace(/^[,\s]+|[,\s]+$/g, "")
     .trim();
   const normalizedSummary = ` ${summary.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
   const normalizedClipId = candidate.clipId.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -765,13 +826,13 @@ export function exclusiveVisualWriterChecklist(
   palettes: readonly ExclusiveVisualPalette[],
 ): string {
   const references = [...new Set(palettes.map((palette) => palette.referenceId))];
-  const minimumAiCount = minimumAiConceptCount(10);
+  const minimumAiCount = minimumAiConceptCount(CURRENT_AUTHORING_LINE_COUNT);
   return [
     `HARD EXCLUSIVE VISUAL WRITER CHECKLIST FOR ${references.join(", ") || "EACH ASSIGNED REFERENCE"}:`,
     "Use only the VISUAL PALETTE carrying the same Gxx reference as the script.",
     "Line 1 is always hook_graphic-only and can never use AI; make line 1 strongly match that reference's REQUIRED HOOK GALLERY ANCHOR.",
     `Use all ${REQUIRED_AUTHORING_GALLERY_ANCHORS} required anchors on ${REQUIRED_AUTHORING_GALLERY_ANCHORS} separate strong semantic gallery turns: one hook plus ${REQUIRED_AUTHORING_CONCEPT_ANCHORS} later gallery turns.`,
-    `Include at least ${minimumAiCount} concrete semantic concept turns eligible for tailored AI stills.`,
+    `Include at least ${minimumAiCount} concrete semantic concept turns eligible for tailored AI stills. This is a safety floor, never a target or ceiling: add as many further AI-eligible scenes as the dialogue genuinely needs (commonly 3-5 or more) while preserving the gallery-separation rule.`,
     "If an angle's creative object is absent from its same-Gxx palette, use that object only on an AI-eligible concept turn, include a concrete noun or action recognized by the current AI eligibility rule, and never place it on line 1.",
     "Between every two AI concept turns, place a strongly matched semantic gallery turn. A reaction continuation, official product turn, or CTA does not count as the separating gallery turn.",
     `Every semantic non-product turn must choose exactly one visual mode: (1) a strong gallery turn using its required anchor match terms, (2) a concrete concept turn for AI, or (3) a standalone ${MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS}-words-or-fewer reaction that adds no fact, product claim, CTA, visual object, or action and intentionally continues the previous visual.`,
@@ -849,6 +910,7 @@ export async function buildExclusiveVisualContract(params: {
   sourceReceiptIds?: readonly string[];
   authoringAnchors?: readonly ExclusiveVisualAuthoringAnchor[];
   authoringReferenceId?: string;
+  authoringPlanVersion?: ExclusiveVisualAuthoringPlanVersion;
   candidateLoader?: CandidateLoader;
 }): Promise<ExclusiveVisualContract> {
   const loader = params.candidateLoader ?? listDapitalLibraryCandidatesForSlot;
@@ -902,7 +964,7 @@ export async function buildExclusiveVisualContract(params: {
     );
     const allowAiConcept = !continuePreviousVisual && expectation === "semantic" &&
       slot === "concept_visual" &&
-      CONCRETE_VISUAL.test(segment.text);
+      exclusiveVisualTextAllowsAiConcept(segment.text);
     const sourceReceiptId = expectation === "literal_source" ? sourceReceipts[0] : undefined;
     if (expectation === "literal_source" && !sourceReceiptId) {
       errors.push(`Line ${segment.lineNumber} makes a literal external claim without a trusted source receipt.`);
@@ -940,6 +1002,33 @@ export async function buildExclusiveVisualContract(params: {
     scene: anchor.scene,
     matchTerms: [...anchor.matchTerms],
   }));
+  const usesCurrentAuthoringPlan =
+    params.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
+  if (params.authoringPlanVersion !== undefined && !usesCurrentAuthoringPlan) {
+    errors.push("Unsupported exclusive visual authoring plan version.");
+  }
+  if (usesCurrentAuthoringPlan) {
+    if (!requiredAuthoringAnchors) {
+      errors.push("Current exclusive visual authoring plan requires signed gallery anchors.");
+    }
+    if (lines.length !== CURRENT_AUTHORING_LINE_COUNT) {
+      errors.push(
+        `Current exclusive visual authoring plan requires exactly ${CURRENT_AUTHORING_LINE_COUNT} dialogue lines.`,
+      );
+    }
+    const productLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
+    if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
+      errors.push(
+        `Current exclusive visual authoring plan requires the official product bridge on line ${CURRENT_AUTHORING_PRODUCT_LINE}.`,
+      );
+    }
+    const ctaLine = lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
+    if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
+      errors.push(
+        `Current exclusive visual authoring plan requires the canonical CTA on line ${CURRENT_AUTHORING_CTA_LINE}.`,
+      );
+    }
+  }
   const forcedPrimaryByLine = new Map<number, DapitalLibraryCandidateSummary>();
   if (requiredAuthoringAnchors) {
     if (params.authoringReferenceId !== params.referenceId) {
@@ -1176,6 +1265,9 @@ export async function buildExclusiveVisualContract(params: {
     errors: [...new Set(errors)],
     lines,
     ...(requiredAuthoringAnchors ? { authoringAnchors: requiredAuthoringAnchors } : {}),
+    ...(params.authoringPlanVersion
+      ? { authoringPlanVersion: params.authoringPlanVersion }
+      : {}),
   };
 }
 
@@ -1186,6 +1278,21 @@ export function validateExclusiveVisualContractBinding(
 ): string[] {
   const errors: string[] = [];
   if (contract.version !== "golden-v1") errors.push("Unsupported exclusive visual contract version.");
+  const usesCurrentAuthoringPlan =
+    contract.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION;
+  if (contract.authoringPlanVersion !== undefined && !usesCurrentAuthoringPlan) {
+    errors.push("Unsupported exclusive visual authoring plan version.");
+  }
+  if (usesCurrentAuthoringPlan) {
+    if (contract.lines.length !== CURRENT_AUTHORING_LINE_COUNT) {
+      errors.push(
+        `Current exclusive visual authoring plan requires exactly ${CURRENT_AUTHORING_LINE_COUNT} contract lines.`,
+      );
+    }
+    if (!contract.authoringAnchors) {
+      errors.push("Current exclusive visual authoring plan requires signed gallery anchors.");
+    }
+  }
   if (contract.companyId !== companyId) errors.push("Exclusive visual contract company does not match the render request.");
   const hash = createHash("sha256").update(script).digest("hex");
   if (contract.scriptSha256 !== hash) errors.push("Exclusive visual contract does not match the script text.");
@@ -1307,6 +1414,20 @@ export function validateExclusiveVisualContractBinding(
       }
     }
   }
+  if (usesCurrentAuthoringPlan) {
+    const productLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_PRODUCT_LINE);
+    if (productLine?.expectation !== "official_product" || productLine.slot !== "product_bridge") {
+      errors.push(
+        `Current exclusive visual contract line ${CURRENT_AUTHORING_PRODUCT_LINE} is not the official product bridge.`,
+      );
+    }
+    const ctaLine = contract.lines.find((line) => line.lineNumber === CURRENT_AUTHORING_CTA_LINE);
+    if (ctaLine?.expectation !== "cta" || ctaLine.slot !== "cta_card") {
+      errors.push(
+        `Current exclusive visual contract line ${CURRENT_AUTHORING_CTA_LINE} is not the canonical CTA.`,
+      );
+    }
+  }
   for (const line of contract.lines) {
     if (
       line.allowAiConcept &&
@@ -1316,7 +1437,7 @@ export function validateExclusiveVisualContractBinding(
         // golden-v1 predates the production 10–12 turn contract. Keep tiny
         // cached fixtures/legacy rows bindable, while all real production
         // contracts must still carry a concrete, renderable scene.
-        (contract.lines.length < 5 || CONCRETE_VISUAL.test(line.spokenText))
+        (contract.lines.length < 5 || exclusiveVisualTextAllowsAiConcept(line.spokenText))
       )
     ) {
       errors.push(
@@ -1412,7 +1533,9 @@ export function isExclusiveVisualContract(value: unknown): value is ExclusiveVis
     Array.isArray(candidate.errors) && candidate.errors.every((item) => typeof item === "string") &&
     Array.isArray(candidate.lines) && candidate.lines.every(isLine) &&
     (candidate.authoringAnchors === undefined ||
-      (Array.isArray(candidate.authoringAnchors) && candidate.authoringAnchors.every(isAnchor)));
+      (Array.isArray(candidate.authoringAnchors) && candidate.authoringAnchors.every(isAnchor))) &&
+    (candidate.authoringPlanVersion === undefined ||
+      candidate.authoringPlanVersion === EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION);
 }
 
 function canonicalJson(value: unknown): string {

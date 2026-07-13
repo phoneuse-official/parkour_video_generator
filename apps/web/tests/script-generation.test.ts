@@ -1009,19 +1009,19 @@ describe("script generation screening", () => {
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
     assert.match(visualTurnBlueprint, /Turn 1: STEWIE — REQUIRED HOOK GALLERY ANCHOR/i);
-    assert.match(visualTurnBlueprint, /Turn 2: PETER — AI CONCEPT A/i);
-    assert.match(visualTurnBlueprint, /Turn 3: STEWIE — PURE CONTINUATION REACTION/i);
-    assert.match(visualTurnBlueprint, /Turn 4: PETER — REQUIRED CONCEPT GALLERY ANCHOR 1/i);
-    assert.match(visualTurnBlueprint, /Turn 6: PETER — AI CONCEPT B/i);
-    assert.match(visualTurnBlueprint, /Turn 7: STEWIE — NON-ANCHOR GALLERY/i);
-    assert.match(visualTurnBlueprint, /Turn 8: PETER — REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION/i);
+    assert.match(visualTurnBlueprint, /Turns 2-8: develop one connected pre-brand scene/i);
+    assert.match(visualTurnBlueprint, /both REQUIRED LATER GALLERY ANCHORS exactly once on two different semantic turns/i);
+    assert.match(visualTurnBlueprint, /no concept-anchor line number is predetermined/i);
+    assert.match(visualTurnBlueprint, /at least two.*normally 3-5 or more.*no prompt-side maximum/i);
+    assert.match(visualTurnBlueprint, /Between every pair of AI scenes.*strongly matched non-promotional gallery turn/i);
+    assert.match(visualTurnBlueprint, /Turns 3 and 5.*two different starters from Wait, Fair, or Exactly/i);
     assert.match(visualTurnBlueprint, /Turn 9: STEWIE — CANONICAL BRAND BRIDGE/i);
-    assert.match(visualTurnBlueprint, /Turn 10: PETER — AI CONCEPT C — POST-BRAND PAYOFF/i);
-    assert.match(visualTurnBlueprint, /Turn 11: STEWIE — PERSONAL-CONCLUSION CONTINUATION/i);
-    assert.match(visualTurnBlueprint, /immediately name I, you, or another person/i);
+    assert.match(visualTurnBlueprint, /Turns 10-11: stay in the same scene/i);
+    assert.match(visualTurnBlueprint, /gallery asset, an eligible AI scene, or a safe short continuation/i);
     assert.match(visualTurnBlueprint, /Turn 12: PETER — CANONICAL CTA/i);
-    assert.match(visualTurnBlueprint, /expanding only substantive Turns 1, 2, 4, 6, 7, 8, and 10/i);
-    assert.match(dapitalHardChecklist, /FIXED 12-TURN VISUAL ALLOCATION/i);
+    assert.match(visualTurnBlueprint, /page, paragraph, printout, chair/i);
+    assert.match(dapitalHardChecklist, /SIGNED DYNAMIC 12-TURN VISUAL PLAN/i);
+    assert.doesNotMatch(dapitalHardChecklist, /exactly three|lines 2, 6, and 10/i);
     assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
     assert.match(dapitalHardChecklist, /different unmistakable direct-reaction starter/i);
     assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
@@ -1060,7 +1060,7 @@ describe("script generation screening", () => {
     );
     assert.match(
       reactiveTurnRetry,
-      /line 3 and line 5.*Wait, Fair, or Exactly/i,
+      /line 3 and line 5.*two different starters from Wait, Fair, or Exactly/i,
     );
     assert.doesNotMatch(
       reactiveTurnRetry,
@@ -1159,26 +1159,25 @@ describe("script generation screening", () => {
       "visual contract: Approved visual inventory cannot form a non-adjacent AI/gallery mix with two strongly matched gallery content lines and globally unique assets.",
     ]);
     assert.match(visualContractRetry, /same-Gxx visual palette/i);
-    assert.match(visualContractRetry, /Line 1 cannot use AI/i);
-    assert.match(visualContractRetry, /angle's creative object.*only on an AI-eligible line/i);
-    assert.match(visualContractRetry, /pure reaction of at most 8 spoken words/i);
+    assert.match(visualContractRetry, /Line 1.*cannot use AI/i);
+    assert.match(visualContractRetry, /pure continuation reaction of at most 8 spoken words/i);
     assert.match(visualContractRetry, /required safe anchor terms from one listed asset/i);
     assert.match(visualContractRetry, /different listed asset/i);
-    assert.match(visualContractRetry, /at least 2 concrete AI-eligible semantic concept lines/i);
-    assert.match(visualContractRetry, /strongly matched non-promotional gallery line between every pair/i);
-    assert.match(visualContractRetry, /reaction of at most 8 spoken words, product line, proof line, or CTA does not count/i);
+    assert.match(visualContractRetry, /at least two concrete AI-eligible semantic scenes/i);
+    assert.match(visualContractRetry, /3-5 or more is allowed.*no low maximum/i);
+    assert.match(visualContractRetry, /strongly matched non-promotional gallery turn between every pair/i);
     const anchorBindingRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "visual contract: Line 1 does not strongly bind the required hook authoring anchor.",
       "visual contract: Required concept authoring anchor 3 is not strongly bound to its own distinct concept_visual line.",
     ]);
     assert.match(anchorBindingRetry, /all three same-Gxx authoring anchors exactly once/i);
-    assert.match(anchorBindingRetry, /line 1 must use at least 3 match terms/i);
-    assert.match(anchorBindingRetry, /different later concept_visual line/i);
+    assert.match(anchorBindingRetry, /hook anchor on line 1 and each concept anchor on its own different later semantic turn/i);
+    assert.match(anchorBindingRetry, /Each owner line must use at least 3/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", [
         "visual contract: The script needs at least 2 concrete semantic concept lines eligible for tailored AI stills.",
       ]),
-      /at least 2 concrete AI-eligible semantic concept lines/i,
+      /at least two concrete AI-eligible semantic scenes/i,
     );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["angle exposes internal visual planner metadata"]),
@@ -1195,6 +1194,10 @@ describe("script generation screening", () => {
     assert.doesNotMatch(cluely, /own|ownership/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /each turn directly answers/i);
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /not a workflow or generic moral slogan/i);
+    assert.doesNotMatch(
+      `${sourceFreeInventoryDialogueBlueprint("dapital")} ${sourceFreeInventoryDialogueBlueprint("cluely")}`,
+      /hidden mechanism/i,
+    );
     assert.doesNotMatch(sourceFreeInventoryDialogueBlueprint("cluely"), /personal ownership/i);
     assert.match(sourceFreeInventoryFinalCheck("cluely"), /after the Cluely line/i);
     assert.match(sourceFreeInventoryFinalCheck("cluely"), /clear human or concrete subject near the start/i);
@@ -1395,6 +1398,14 @@ describe("script generation screening", () => {
       [],
       "strict raw copy already uses one exact canonical brand body and primary-token CTA body",
     );
+    const movedBrandLines = safeDapital.split("\n");
+    [movedBrandLines[7], movedBrandLines[8]] = [movedBrandLines[8] ?? "", movedBrandLines[7] ?? ""];
+    assert.ok(validateStrictSourceFreeCanonicalCopy(
+      "dapital",
+      movedBrandLines.join("\n"),
+      DAPITAL_CTAS,
+      true,
+    ).some((issue) => /fixed line 9/i.test(issue)));
     const unsafeBrandLines = safeDapital.split("\n");
     const unsafeBrandIndex = unsafeBrandLines.findIndex((line) => /\bDapital\b/i.test(line));
     const unsafeBrandSpeaker = /^(Peter|Stewie):/u.exec(unsafeBrandLines[unsafeBrandIndex] ?? "")?.[1] ?? "Peter";
@@ -1430,8 +1441,8 @@ describe("script generation screening", () => {
     assert.doesNotMatch(unsafeRawGateRetry, /Dapital guarantees profit and predicts the next move/i);
     assert.doesNotMatch(unsafeRawGateRetry, /I guarantee profit from every post/i);
     const unsafeRawGateCorrection = unsafeRawGateRetry.match(/^G09:.*$/m)?.[0] ?? "";
-    assert.match(unsafeRawGateCorrection, /^G09: Replace the entire brand line/i);
-    assert.match(unsafeRawGateCorrection, /BRAND BODY listed above verbatim.*delete every extra word/i);
+    assert.match(unsafeRawGateCorrection, /^G09: Put exactly one canonical BRAND BODY/i);
+    assert.match(unsafeRawGateCorrection, /fixed line 9.*delete every extra word/i);
     assert.match(unsafeRawGateCorrection, /primary allowedCtas\[0\].*listed above verbatim.*delete every extra word/i);
     assert.ok(validateStrictSourceFreeCanonicalCopy(
       "dapital",
@@ -2158,7 +2169,7 @@ describe("script generation screening", () => {
       },
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(retry, /GLOBAL RETRY INVARIANTS[\s\S]*exactly 12 alternating turns/i);
-    assert.match(retry, /Line 3 and line 5[\s\S]*Wait, Fair, or Exactly/i);
+    assert.match(retry, /Line 3 and line 5[\s\S]*Wait, Fair, and Exactly/i);
     assert.match(retry, /G09:[\s\S]*yesterday[\s\S]*every/i);
     assert.match(retry, /G09:[\s\S]*do it, compare it, check it, file it/i);
     assert.match(retry, /G11:[\s\S]*at most 24 spoken words/i);
@@ -2267,11 +2278,11 @@ describe("script generation screening", () => {
       "the retry delta must not duplicate the canonical envelope already in the hard checklist",
     );
     assert.equal(
-      [...realRetryPrompt.matchAll(/FIXED 12-TURN VISUAL ALLOCATION/gu)].length,
+      [...realRetryPrompt.matchAll(/SIGNED DYNAMIC 12-TURN VISUAL PLAN/gu)].length,
       1,
       "the retry delta must not duplicate the visual blueprint already in the hard checklist",
     );
-    assert.match(realRetryPrompt, /preceding canonical-copy envelope[\s\S]*remain mandatory/i);
+    assert.match(realRetryPrompt, /preceding canonical-copy envelope[\s\S]*signed dynamic twelve-turn visual-plan rules remain mandatory/i);
     assert.match(realRetryPrompt, /turn 1 Stewie[\s\S]*turn 12 Peter/i);
     assert.equal(
       [...realRetryPrompt.matchAll(/turn 1 Stewie, turn 2 Peter/gu)].length,

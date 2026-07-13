@@ -12,6 +12,7 @@ import {
   exclusiveGoldenReferencePrompt,
   exclusiveGoldenStructurePrompt,
 } from "../lib/exclusiveGoldenCorpus";
+import { sourceFreeInventoryLexicalIssues } from "../lib/exclusiveSourceFreeLexical";
 import {
   buildExclusiveVisualContract,
   buildExclusiveVisualPalette,
@@ -81,6 +82,7 @@ describe("exclusive golden corpora", () => {
       assert.match(prompt, /reveal .+ only after the (?:pain|live pressure) is obvious/i);
       assert.match(prompt, /Turn 9: reveal/i);
       assert.doesNotMatch(prompt, /Turns 6-8: reveal/i);
+      assert.doesNotMatch(prompt, /hidden mechanism/i);
       assert.match(prompt, /every turn must give an editor a concrete/i);
     }
   });
@@ -104,12 +106,21 @@ describe("exclusive golden corpora", () => {
     assert.doesNotMatch(exclusiveGoldenReferencePrompt(g09), /\b35w\b/i);
   });
 
-  it("keeps writer-facing Dapital production briefs free of the literal-source research token", () => {
-    for (let number = 1; number <= 180; number += 1) {
-      const referenceId = `G${String(((number - 1) % 60) + 1).padStart(2, "0")}`;
-      const brief = exclusiveGoldenProductionAngleBrief("dapital", referenceId, number);
-      assert.ok(brief);
-      assert.doesNotMatch(brief, /\bresearch\b/i, `#${number} ${referenceId}`);
+  it("keeps every rotating production brief inside the same source-free lexical policy as final dialogue", () => {
+    // Nineteen production cycles exercise every dialogue-pressure variant in
+    // addition to the independently rotating setting/object/reaction pools.
+    for (const companyId of ["dapital", "cluely"] as const) {
+      for (let number = 1; number <= 1_140; number += 1) {
+        const referenceId = `G${String(((number - 1) % 60) + 1).padStart(2, "0")}`;
+        const brief = exclusiveGoldenProductionAngleBrief(companyId, referenceId, number);
+        assert.ok(brief);
+        assert.deepEqual(
+          sourceFreeInventoryLexicalIssues(companyId, brief),
+          [],
+          `${companyId} #${number} ${referenceId}: ${brief}`,
+        );
+      assert.doesNotMatch(brief, /outside facts|hidden mechanism/i);
+      }
     }
   });
 

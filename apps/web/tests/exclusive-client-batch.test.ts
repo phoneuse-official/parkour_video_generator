@@ -19,6 +19,7 @@ let exclusiveVariantId: typeof import("../lib/exclusiveBatchWorkbook")["exclusiv
 let artifactStore: typeof import("../lib/renderArtifactStore");
 let classifyExclusiveVisualExpectation: typeof import("../lib/exclusiveVisualContract")["classifyExclusiveVisualExpectation"];
 let exclusiveVisualContractDigest: typeof import("../lib/exclusiveVisualContract")["exclusiveVisualContractDigest"];
+const TEST_DYNAMIC_MULTI_AI_PLAN_VERSION = "dynamic-multi-ai-v1" as const;
 const originalBatchEnvironment = {
   DAPITAL_SCRIPT_XLSX: process.env.DAPITAL_SCRIPT_XLSX,
   DAPITAL_RENDER_DIR: process.env.DAPITAL_RENDER_DIR,
@@ -59,17 +60,18 @@ after(async () => {
   }
 });
 
-const VALID_DAPITAL_SCRIPT = `Stewie: My saved TOPIC note looks convincing until the original link disappears behind the crowded browser window beside my notebook.
-Peter: So I copied the bold sentence into my notebook while my browser tabs hid behind the phone on my desk.
-Stewie: That bright highlight preserved the wording, but it left the surrounding comments outside the cropped sentence on my screen.
-Peter: Yeah, I opened another tab because panic apparently needed more office space beside my coffee and scattered handwritten notes.
-Stewie: You rush your conclusion, which makes the note harder to check when the link and comments sit in different windows.
-Peter: Fair, I copied the loud sentence because careful reading felt inconvenient while the original paragraph waited underneath it.
-Stewie: I use Dapital to keep market posts together while I compare what they say on the official product screen.
-Peter: I reopen the original post and compare its wording with my saved note before closing the crowded browser window.
-Stewie: You separate the claim from the comments before deciding what belongs in the notebook beside your keyboard.
-Peter: I keep the link beside my note and mark what changed between the headline and the original paragraph.
-Stewie: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
+const VALID_DAPITAL_SCRIPT = `Stewie: My saved TOPIC note looks convincing until the original link disappears behind a crowded browser window.
+Peter: I copied the bold sentence into my notebook while browser tabs hid behind the phone on my desk.
+Stewie: That bright highlight preserved the wording but cropped the surrounding comments off my screen.
+Peter: Yeah, I opened another tab because panic wanted more desk space beside my coffee.
+Stewie: You rush the conclusion while the note, link, and comments sit in different windows.
+Peter: Fair, careful reading felt inconvenient while the original paragraph waited underneath the screenshot.
+Stewie: I stare at the cropped sentence while my notebook still leaves the question unanswered.
+Peter: You finally reopen the original post and compare the wording with the saved note.
+Stewie: Dapital helps me keep market posts together while I compare what they say.
+Peter: Now I keep the link beside my note and mark what changed in the paragraph.
+Stewie: Exactly, I compare the saved wording before trusting the loudest browser tab.
+Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
 Stewie: You just catch the green candle early and ride it today.
@@ -203,6 +205,7 @@ function qualityContractFor(script: string, number = 1): ExclusiveVisualContract
     scriptSha256: createHash("sha256").update(script).digest("hex"),
     approved: true,
     errors: [],
+    authoringPlanVersion: TEST_DYNAMIC_MULTI_AI_PLAN_VERSION,
     authoringAnchors,
     lines: classifiedLines.map(({ spokenText, expectation, slot }, index) => {
       const aiOnly = aiLineIndexes.has(index);
@@ -912,6 +915,65 @@ describe("exclusive client auto-resume selection", () => {
     assert.match(nonVectorIssues.join(" "), /does not match required https:\/\/vectorengine\.ai/i);
   });
 
+  it("rejects missing plan markers, eleven-line authority, and marker loss during current rebuild", async () => {
+    const {
+      assessCurrentExclusiveProductionInventory,
+      exclusiveProductionInventoryRowIssues,
+    } = await import("../lib/exclusiveProductionInventory");
+    const script = scriptFor("explicit authority marker");
+    const qualityContract = qualityContractFor(script, 1);
+    const row = {
+      number: 1,
+      angle: goldenAngle(1, "explicit authority marker"),
+      script,
+      qualityContract,
+      scriptProvenance: scriptProvenanceFor(script),
+    };
+
+    const currentIssues = exclusiveProductionInventoryRowIssues("dapital", row);
+    assert.doesNotMatch(
+      currentIssues.join(" "),
+      /requires explicit dynamic-multi-ai-v1|requires exactly 12 dialogue lines/i,
+    );
+    assert.match(
+      exclusiveProductionInventoryRowIssues("dapital", {
+        ...row,
+        qualityContract: {
+          ...qualityContract,
+          authoringPlanVersion: undefined,
+        },
+      }).join(" "),
+      /requires explicit dynamic-multi-ai-v1 authoring authority/i,
+    );
+
+    const elevenLineScript = script.split("\n").slice(0, -1).join("\n");
+    assert.match(
+      exclusiveProductionInventoryRowIssues("dapital", {
+        ...row,
+        script: elevenLineScript,
+        qualityContract: qualityContractFor(elevenLineScript, 1),
+        scriptProvenance: scriptProvenanceFor(elevenLineScript),
+      }).join(" "),
+      /requires exactly 12 dialogue lines/i,
+    );
+
+    const rebuiltWithoutMarker = await assessCurrentExclusiveProductionInventory(
+      "dapital",
+      [row],
+      {
+        rebuildCurrentContract: async (params) => ({
+          ...(params.submittedContract as ExclusiveVisualContract),
+          authoringPlanVersion: undefined,
+        }),
+      },
+    );
+    assert.equal(rebuiltWithoutMarker.producible, 0);
+    assert.match(
+      rebuiltWithoutMarker.rejected[0]?.issues.join(" ") ?? "",
+      /authoring plan|dynamic authoring authority/i,
+    );
+  });
+
   it("preserves three-anchor authority, excludes legacy rows, and auto-supplies the exact shortage", async () => {
     const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
     await rm(batchRoot, { recursive: true, force: true });
@@ -1117,6 +1179,10 @@ describe("exclusive client auto-resume selection", () => {
     assert.ok(selectedContract);
     assert.deepEqual(selectedContract.lines[3]?.assetIds, ["current-approved-asset-line-4"]);
     assert.deepEqual(selectedContract.authoringAnchors, historicalContract.authoringAnchors);
+    assert.equal(
+      selectedContract.authoringPlanVersion,
+      TEST_DYNAMIC_MULTI_AI_PLAN_VERSION,
+    );
     assert.notEqual(
       exclusiveVisualContractDigest(selectedContract),
       exclusiveVisualContractDigest(historicalContract),

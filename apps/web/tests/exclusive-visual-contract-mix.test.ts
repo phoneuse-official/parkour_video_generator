@@ -4,7 +4,9 @@ import { describe, it } from "node:test";
 import {
   buildExclusiveVisualPalette,
   buildExclusiveVisualContract,
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   exclusiveVisualPalettePrompt,
+  exclusiveVisualTextAllowsAiConcept,
   exclusiveVisualWriterOutputErrors,
   exclusiveVisualWriterChecklist,
   validateExclusiveVisualContractBinding,
@@ -403,7 +405,8 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.doesNotMatch(prompt, /old-product-as-concept/i);
     assert.match(prompt, /VISUAL PALETTE FOR G09/);
     assert.match(prompt, /REQUIRED HOOK GALLERY ANCHOR \(LINE 1; hook-only, never AI\)/);
-    assert.equal((prompt.match(/REQUIRED LATER GALLERY ANCHOR/g) ?? []).length, 2);
+    assert.equal((prompt.match(/REQUIRED LATER GALLERY ANCHOR \d/g) ?? []).length, 2);
+    assert.doesNotMatch(prompt, /TURN 4 ONLY|TURN 8 ONLY/i);
     assert.match(prompt, /match_terms=/);
     assert.match(prompt, /NEVER write, say, paraphrase, or place an anchor label in dialogue/i);
     assert.doesNotMatch(prompt, /generic-hook-gallery|generic-gallery-one|generic-gallery-two/i);
@@ -751,6 +754,8 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.match(checklist, /Line 1 is always hook_graphic-only and can never use AI/i);
     assert.match(checklist, /all 3 required anchors on 3 separate strong semantic gallery turns/i);
     assert.match(checklist, /at least 2 concrete semantic concept turns eligible for tailored AI stills/i);
+    assert.match(checklist, /safety floor, never a target or ceiling/i);
+    assert.match(checklist, /commonly 3-5 or more/i);
     assert.match(checklist, /Between every two AI concept turns, place a strongly matched semantic gallery turn/i);
     assert.match(checklist, /reaction continuation, official product turn, or CTA does not count/i);
     assert.match(checklist, /exactly one visual mode/i);
@@ -759,6 +764,118 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.match(checklist, /never place it on line 1/i);
     assert.match(checklist, /gallery anchor terms only to describe a present physical person, object, screen, or action/i);
     assert.match(checklist, /Never turn an anchor into a claim about what a post, screenshot, translation, chart, pattern, or source actually/i);
+  });
+
+  it("keeps the signed current plan dynamic and approves three, four, or five semantically required AI stills", async () => {
+    const hook = authorableCandidate({ clipId: "dynamic-hook-anchor", slot: "hook_graphic", variant: 0 });
+    const conceptOne = authorableCandidate({ clipId: "dynamic-concept-anchor-1", slot: "concept_visual", variant: 1 });
+    const conceptTwo = authorableCandidate({ clipId: "dynamic-concept-anchor-2", slot: "concept_visual", variant: 2 });
+    const gallerySeven = candidate({ clipId: "dynamic-gallery-seven", slot: "concept_visual" });
+    gallerySeven.summary = "reader studies a printed page at a library table";
+    gallerySeven.semanticTags = ["reader", "studies", "printed", "page", "library", "table"];
+    const galleryTen = candidate({ clipId: "dynamic-gallery-ten", slot: "concept_visual" });
+    galleryTen.summary = "person reads a notebook beside a desk lamp";
+    galleryTen.semanticTags = ["person", "reads", "notebook", "desk", "lamp"];
+    const anchors = [
+      { slot: "hook_graphic" as const, clipId: hook.clipId, scene: hook.summary ?? "person reads a phone notification at night", matchTerms: ["person", "reads", "phone", "notification", "night"] },
+      { slot: "concept_visual" as const, clipId: conceptOne.clipId, scene: conceptOne.summary ?? "analyst checks a chart on a desk monitor", matchTerms: ["analyst", "checks", "chart", "desk", "monitor"] },
+      { slot: "concept_visual" as const, clipId: conceptTwo.clipId, scene: conceptTwo.summary ?? "writer compares notes beside a laptop screen", matchTerms: ["writer", "compares", "notes", "laptop", "screen"] },
+    ];
+
+    for (const expectedAiCount of [3, 4, 5]) {
+      const lineEight = expectedAiCount >= 4
+        ? "Peter: A wall of clocks melts around a silent microphone."
+        : "Peter: Fair, I can slow down now.";
+      const lineEleven = expectedAiCount >= 5
+        ? "Stewie: A tiny door opens inside a giant keyboard."
+        : "Stewie: Exactly, I trust my own judgment.";
+      const script = [
+        "Stewie: A person reads a phone notification at night.",
+        "Peter: A glass maze hangs above a wooden chair.",
+        "Stewie: An analyst checks a chart on a desk monitor.",
+        "Peter: A paper bridge folds beside an office window.",
+        "Stewie: A writer compares notes beside a laptop screen.",
+        "Peter: A locked calendar floats above an empty chair.",
+        "Stewie: A reader studies a printed page at a library table.",
+        lineEight,
+        "Stewie: That is why I use Dapital to keep market posts together while comparing them.",
+        "Peter: A person reads a notebook beside a desk lamp.",
+        lineEleven,
+        "Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.",
+      ].join("\n");
+      const aiLines = new Set([2, 4, 6, ...(expectedAiCount >= 4 ? [8] : []), ...(expectedAiCount >= 5 ? [11] : [])]);
+      const contract = await buildExclusiveVisualContract({
+        companyId: "dapital",
+        referenceId: "G09",
+        authoringReferenceId: "G09",
+        authoringAnchors: anchors,
+        authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+        script,
+        approvedCtaTokens: ["ALPHA"],
+        candidateLoader: async ({ slot, segment }) => {
+          if (slot === "product_bridge" || slot === "cta_card") {
+            return [candidate({ clipId: `dynamic-${expectedAiCount}-${slot}`, slot, official: true })];
+          }
+          if (aiLines.has(segment.lineNumber) || slot === "reaction_meme") return [];
+          const byLine = new Map<number, DapitalLibraryCandidateSummary>([
+            [1, hook], [3, conceptOne], [5, conceptTwo], [7, gallerySeven], [10, galleryTen],
+          ]);
+          const item = byLine.get(segment.lineNumber);
+          return item && item.slot === slot ? [item] : [];
+        },
+      });
+      assert.equal(contract.approved, true, `${expectedAiCount}: ${contract.errors.join("\n")}`);
+      assert.equal(contract.authoringPlanVersion, EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION);
+      assert.deepEqual(
+        contract.lines.filter((line) => line.allowAiConcept && line.assetIds.length === 0)
+          .map((line) => line.lineNumber),
+        [...aiLines],
+      );
+      assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", script), []);
+
+      const elevenLine = script.split("\n").filter((_, index) => index !== 10).join("\n");
+      const blocked = await buildExclusiveVisualContract({
+        companyId: "dapital",
+        referenceId: "G09",
+        authoringReferenceId: "G09",
+        authoringAnchors: anchors,
+        authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
+        script: elevenLine,
+        approvedCtaTokens: ["ALPHA"],
+        candidateLoader: async () => [],
+      });
+      assert.equal(blocked.approved, false);
+      assert.match(blocked.errors.join(" "), /requires exactly 12 dialogue lines/i);
+    }
+  });
+
+  it("recognizes attempt10 physical scenes without authorizing abstract lookalikes", () => {
+    for (const text of [
+      "You spun your chair away from the folded printout.",
+      "The original wording was still on the folded page.",
+      "You were reading the saved page slowly.",
+    ]) {
+      assert.equal(exclusiveVisualTextAllowsAiConcept(text), true, text);
+    }
+    for (const text of [
+      "That was my turn.",
+      "It remains a remote possibility.",
+      "Check your judgment.",
+      "That was a brief answer.",
+      "I stand by my decision.",
+      "That is the point.",
+      "Keep an open mind.",
+      "The claim still holds.",
+      "I can show why.",
+      "I face the truth.",
+      "There is room for doubt.",
+      "We are on the same page.",
+      "The idea clicked.",
+      "Walk me through it.",
+      "It is your call.",
+    ]) {
+      assert.equal(exclusiveVisualTextAllowsAiConcept(text), false, text);
+    }
   });
 
   it("makes the same-reference three-anchor authoring plan part of contract authority", async () => {

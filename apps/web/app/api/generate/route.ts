@@ -26,16 +26,16 @@ import { buildSopComplianceReport, inferScriptMode } from "@/lib/sopCompliance";
 import { buildBrollAssetQaReport } from "@/lib/brollAssetQa";
 import { normalizeSourceMedia } from "@/lib/sourceMedia";
 import { applyExclusiveBeatPipeline } from "@/lib/beatRenderProps";
-import { getBrandPlaybook } from "@/lib/brandPlaybooks";
 import {
-  buildExclusiveVisualContract,
   createExclusiveVisualContractAuthority,
   isExclusiveVisualContract,
-  validateExclusiveVisualContractBinding,
   type ExclusiveVisualContract,
   type ExclusiveVisualContractAuthority,
 } from "@/lib/exclusiveVisualContract";
-import { validateProductionInventoryScript } from "@/lib/scriptGeneration";
+import {
+  ExclusiveRenderPreflightError,
+  rebuildExclusiveRenderQualityContract,
+} from "@/lib/exclusiveRenderQuality";
 import { resolveBrollsForSegment } from "@/lib/broll";
 import { generatedSegmentAudioFileName } from "@/lib/generatedAudio";
 import {
@@ -1135,57 +1135,32 @@ async function post(req: Request) {
     const submittedContract = isExclusiveVisualContract(body.qualityContract)
       ? body.qualityContract
       : undefined;
-    if (submittedContract?.authoringAnchors?.length !== 3) {
-      return NextResponse.json(
-        {
-          error: "Dapital/Cluely paid production requires script-bound same-reference authority with exactly one hook and two concept authoring anchors.",
-          code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
-        },
-        { status: 422 },
-      );
-    }
-    const deterministicIssues = validateProductionInventoryScript(
-      company.id,
-      script,
-      submittedContract,
-    );
-    const submittedBindingIssues = submittedContract
-      ? validateExclusiveVisualContractBinding(submittedContract, company.id, script)
-      : [];
-    const preflightIssues = [...new Set([...deterministicIssues, ...submittedBindingIssues])];
-    if (preflightIssues.length > 0) {
-      return NextResponse.json(
-        {
-          error: "Exclusive script failed the pre-TTS production gate.",
-          code: "EXCLUSIVE_SCRIPT_PREFLIGHT_FAILED",
-          issues: preflightIssues,
-        },
-        { status: 422 },
-      );
-    }
-
-    const sopPlaybook = getBrandPlaybook(company);
-    const approvedCtaTokens = [
-      ...(sopPlaybook?.cta_library.comment_keywords.map((item) => item.keyword) ?? []),
-      ...(sopPlaybook?.cta_library.discount_codes.map((item) => item.code) ?? []),
-    ];
     // Rebuild from the server's current asset inventory. The caller's
     // contract is transport metadata, not authority, and sourceUrl/postText
     // are deliberately not treated as trusted evidence receipts.
-    authoritativeQualityContract = await buildExclusiveVisualContract({
-      companyId: company.id,
-      referenceId: submittedContract?.referenceId ?? "runtime",
-      script,
-      approvedCtaTokens,
-      authoringAnchors: submittedContract?.authoringAnchors,
-      authoringReferenceId: submittedContract?.referenceId,
-    });
-    if (!authoritativeQualityContract.approved) {
+    try {
+      authoritativeQualityContract = await rebuildExclusiveRenderQualityContract({
+        companyId: company.id,
+        script,
+        scriptMode: requestedScriptMode,
+        enableBroll: body.enableBroll !== false,
+        submittedContract,
+        referenceId: submittedContract?.referenceId ?? "runtime",
+      });
+    } catch (error) {
+      if (error instanceof ExclusiveRenderPreflightError) {
+        return NextResponse.json(
+          { error: error.message, code: error.code, issues: error.issues },
+          { status: 422 },
+        );
+      }
+      throw error;
+    }
+    if (!authoritativeQualityContract) {
       return NextResponse.json(
         {
-          error: "Exclusive script has no complete approved visual plan, so generation stopped before TTS or AI media spend.",
-          code: "EXCLUSIVE_VISUAL_PREFLIGHT_FAILED",
-          issues: authoritativeQualityContract.errors,
+          error: "Exclusive script did not produce a server-owned visual contract.",
+          code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
         },
         { status: 422 },
       );
