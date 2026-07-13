@@ -641,6 +641,37 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
 
 function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: readonly string[]): string {
   const corrections: string[] = [];
+  const visualContractReasons = reasons.filter((reason) => /^visual contract:\s*/i.test(reason));
+  const isValidLineNumber = (value: number): boolean =>
+    Number.isSafeInteger(value) && value >= 1 && value <= STRICT_INVENTORY_WRITER_LINES;
+  const isValidConceptAnchorOrdinal = (value: number): boolean =>
+    Number.isSafeInteger(value) && value >= 1 && value <= 2;
+  const isValidMandatoryAiLine = (value: number): boolean =>
+    isValidLineNumber(value) && value !== 1 && value !== 9 && value !== 12;
+  const reportedUnbindableLines = [...new Set(visualContractReasons.flatMap((reason) =>
+    [...reason.matchAll(/\bLine (\d+) has no semantically matching approved asset/gi)]
+      .map((match) => Number.parseInt(match[1] ?? "", 10))
+      .filter(isValidLineNumber)
+  ))].sort((left, right) => left - right);
+  const reportedConceptAnchors = [...new Set(visualContractReasons.flatMap((reason) =>
+    [...reason.matchAll(/Required concept authoring anchor (\d+)/gi)]
+      .map((match) => Number.parseInt(match[1] ?? "", 10))
+      .filter(isValidConceptAnchorOrdinal)
+  ))].sort((left, right) => left - right);
+  const reportedMandatoryAiPairs = [...new Set(visualContractReasons.flatMap((reason) =>
+    [...reason.matchAll(/Mandatory AI lines (\d+) and (\d+) cannot satisfy the non-adjacent AI\/gallery mix/gi)]
+      .flatMap((match) => {
+        const left = Number.parseInt(match[1] ?? "", 10);
+        const right = Number.parseInt(match[2] ?? "", 10);
+        return isValidMandatoryAiLine(left) && isValidMandatoryAiLine(right) && left < right
+          ? [`${left}-${right}`]
+          : [];
+      })
+  ))].sort((left, right) => {
+    const [leftStart = 0, leftEnd = 0] = left.split("-").map(Number);
+    const [rightStart = 0, rightEnd = 0] = right.split("-").map(Number);
+    return leftStart - rightStart || leftEnd - rightEnd;
+  });
   let totalWordBudget: "under" | "over" | null = null;
   for (const reason of reasons) {
     const rangeMatch = /inventory script must have (\d+)-(\d+) spoken words \(got (\d+)\)/i.exec(reason);
@@ -712,15 +743,24 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit unresolved personal tension using a gate-recognizable form: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed. After drafting, verify that this tension line appears before the brand line, never on or after it.");
   }
   if (reasons.some((reason) => /no semantically matching approved asset and is not eligible for an AI concept still/i.test(reason))) {
-    corrections.push("Repair every reported semantic turn using one of the three valid dynamic modes: strongly match one same-Gxx visual palette gallery option, give a literal AI-ready scene with a recognized concrete noun or action, or reduce it to a pure continuation reaction of at most 8 spoken words with no new object or action. Line 1 must keep the hook anchor and cannot use AI. Product, proof, and CTA turns cannot use AI.");
+    const lineScope = reportedUnbindableLines.length > 0
+      ? `Repair reported line${reportedUnbindableLines.length === 1 ? "" : "s"} ${reportedUnbindableLines.join(", ")}`
+      : "Repair every reported semantic turn";
+    corrections.push(`${lineScope} using one of the three valid dynamic modes: strongly match one same-Gxx visual palette gallery option, give a literal AI-ready scene with an exact recognized noun or action from the AI eligibility list, or reduce it to a pure continuation reaction of at most 8 spoken words with no new object or action. Line 1 must keep the hook anchor and cannot use AI. Product, proof, and CTA turns cannot use AI.`);
   }
   if (reasons.some((reason) => /fewer than two strongly matched non-promotional gallery content lines/i.test(reason))) {
     corrections.push("Create the required strong non-promotional gallery lines from the script's same-Gxx palette. For each gallery line, use the required safe anchor terms from one listed asset, keep the line literal, and plan a different listed asset for the other gallery line; line 1 counts only when it strongly matches a listed hook asset.");
   }
   if (reasons.some((reason) => /required .*authoring anchor|does not strongly bind/i.test(reason))) {
-    corrections.push("Bind all three same-Gxx authoring anchors exactly once: the hook anchor on line 1 and each concept anchor on its own different later semantic turn. Each owner line must use at least 3 of only its own anchor's match terms. The concept-anchor line numbers are deliberately dynamic; do not mix terms from different anchors.");
+    const anchorScope = reportedConceptAnchors.length > 0
+      ? `The failed concept anchor ordinal${reportedConceptAnchors.length === 1 ? " is" : "s are"} ${reportedConceptAnchors.join(", ")}.`
+      : "";
+    corrections.push(`Bind all three same-Gxx authoring anchors exactly once: the hook anchor on line 1 and each concept anchor on its own different later semantic turn. ${anchorScope} Copy all three mandatory_exact_words from each anchor verbatim into only that anchor's owner line. The concept-anchor line numbers are deliberately dynamic; do not mix terms from different anchors.`.replace(/\s+/g, " ").trim());
   }
   if (reasons.some((reason) => /non-adjacent AI\/gallery mix|needs at least \d+ concrete semantic concept line/i.test(reason))) {
+    if (reportedMandatoryAiPairs.length > 0) {
+      corrections.push(`Repair mandatory AI separator blocker pair${reportedMandatoryAiPairs.length === 1 ? "" : "s"} ${reportedMandatoryAiPairs.join(", ")}: place a strongly matched non-promotional same-Gxx gallery owner between each pair, or rewrite either endpoint as that strong gallery owner. A continuation, product/proof turn, CTA, or merely weak gallery match cannot separate AI scenes.`);
+    }
     corrections.push("Create at least two concrete AI-eligible semantic scenes, then add every further AI scene the meaning warrants—3-5 or more is allowed and there is no low maximum. Put a strongly matched non-promotional gallery turn between every pair of AI scenes; a continuation, product/proof turn, or CTA does not count as the separator.");
   }
   if (reasons.some((reason) => /current exclusive visual authoring plan|authoring plan version/i.test(reason))) {
@@ -1542,10 +1582,31 @@ function strictAnthropicScriptSlotKeys(expectedCount: number): string[] {
  * passes through the existing array-based local validators and quality gates. */
 export function strictCompanyScriptsAnthropicSchema(
   expectedCount: number,
+  canonicalAuthority?: {
+    companyId: string;
+    allowedCtas: readonly string[];
+  },
 ): Record<string, unknown> {
   const scriptSlots = strictAnthropicScriptSlotKeys(expectedCount);
   const turnKeys = STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => slot.key);
-  const turnDefinition = (speaker: "Peter" | "Stewie"): Record<string, unknown> => ({
+  const canonicalBrandBodies = canonicalAuthority
+    ? inventoryBrandBridgeTemplates(canonicalAuthority.companyId)
+    : [];
+  const primaryCtaToken = canonicalAuthority?.allowedCtas[0]?.trim() ?? "";
+  const canonicalCtaBodies = canonicalAuthority && primaryCtaToken
+    ? inventoryCtaTemplates(canonicalAuthority.companyId, primaryCtaToken, "Stewie")
+        .map((line) => line.replace(/^Stewie:\s*/i, ""))
+    : [];
+  if (canonicalAuthority && canonicalBrandBodies.length === 0) {
+    throw new Error(`No canonical brand body is configured for ${canonicalAuthority.companyId}.`);
+  }
+  if (canonicalAuthority && canonicalCtaBodies.length === 0) {
+    throw new Error(`No canonical CTA body is configured for ${canonicalAuthority.companyId}.`);
+  }
+  const turnDefinition = (
+    speaker: "Peter" | "Stewie",
+    options: { exactBodies?: readonly string[]; description?: string } = {},
+  ): Record<string, unknown> => ({
     type: "object",
     required: ["speaker", "text"],
     additionalProperties: false,
@@ -1557,10 +1618,21 @@ export function strictCompanyScriptsAnthropicSchema(
       },
       text: {
         type: "string",
-        description: `the complete utterance body only, without Peter: or Stewie:; target 1-${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, never exceed the local 32-word gate, and end with terminal punctuation`,
+        ...(options.exactBodies?.length
+          ? { enum: [...options.exactBodies] }
+          : {}),
+        description: options.description ??
+          `the complete utterance body only, without Peter: or Stewie:; target 1-${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, never exceed the local 32-word gate, and end with terminal punctuation`,
       },
     },
   });
+  const definitionForTurn = (turnNumber: number, speaker: "Peter" | "Stewie"): string => {
+    if (canonicalAuthority && turnNumber === 9) return "canonicalBrandTurn";
+    if (canonicalAuthority && turnNumber === 12) return "canonicalCtaTurn";
+    if (canonicalAuthority && turnNumber === 10) return "postBrandPeterTurn";
+    if (canonicalAuthority && turnNumber === 11) return "postBrandStewieTurn";
+    return speaker === "Stewie" ? "stewieTurn" : "peterTurn";
+  };
   const strictScript = {
     type: "object",
     required: ["angle", ...turnKeys],
@@ -1570,9 +1642,9 @@ export function strictCompanyScriptsAnthropicSchema(
         type: "string",
         description: "the assigned Gxx ID followed by a 3-8 word content angle title",
       },
-      ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((slot) => [
+      ...Object.fromEntries(STRICT_ANTHROPIC_TURN_SLOTS.map((slot, index) => [
         slot.key,
-        { $ref: `#/$defs/${slot.speaker === "Stewie" ? "stewieTurn" : "peterTurn"}` },
+        { $ref: `#/$defs/${definitionForTurn(index + 1, slot.speaker)}` },
       ])),
     },
   };
@@ -1595,6 +1667,24 @@ export function strictCompanyScriptsAnthropicSchema(
     $defs: {
       stewieTurn: turnDefinition("Stewie"),
       peterTurn: turnDefinition("Peter"),
+      ...(canonicalAuthority
+        ? {
+            canonicalBrandTurn: turnDefinition("Stewie", {
+              exactBodies: canonicalBrandBodies,
+              description: "turn 9 canonical brand body; choose exactly one enum value verbatim and add no other word",
+            }),
+            postBrandPeterTurn: turnDefinition("Peter", {
+              description: "turn 10 human observation, action, reaction, or punchline in the same scene; never add product behavior, capability, or a pronoun that implies one",
+            }),
+            postBrandStewieTurn: turnDefinition("Stewie", {
+              description: "turn 11 human observation, action, reaction, or punchline in the same scene; never add product behavior, capability, or a pronoun that implies one",
+            }),
+            canonicalCtaTurn: turnDefinition("Peter", {
+              exactBodies: canonicalCtaBodies,
+              description: "turn 12 canonical CTA body; choose exactly one enum value verbatim and add no other word",
+            }),
+          }
+        : {}),
       strictScript,
     },
   };
@@ -2466,7 +2556,10 @@ export async function generateCompanyScripts(params: {
         strictSourceFreeCompany ? 0.45 : scriptGenerationTemperature(attempts, params.count, batchSize)
       );
       const schema = strictAnthropicFixedSlots
-        ? strictCompanyScriptsAnthropicSchema(expectedCandidateCount)
+        ? strictCompanyScriptsAnthropicSchema(expectedCandidateCount, {
+            companyId: params.companyId,
+            allowedCtas,
+          })
         : companyScriptsSchema(expectedCandidateCount, { strictSourceFreeCompany });
       const rawResult = generationProvider === "anthropic"
         ? await claudeStructuredOutput<unknown>({

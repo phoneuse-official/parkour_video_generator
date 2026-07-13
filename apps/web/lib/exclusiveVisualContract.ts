@@ -786,7 +786,22 @@ export function exclusiveVisualPalettePrompt(palette: ExclusiveVisualPalette): s
       const projection = writerSafeCandidateProjection(palette.companyId, candidate);
       return projection ? [{ projection }] : [];
     });
-    return writerSafeCandidates.slice(0, 5).map(({ projection }, index) => {
+    const projectionSignature = (projection: NonNullable<ReturnType<typeof writerSafeCandidateProjection>>): string => {
+      const scene = projection.scene.trim().toLowerCase().replace(/\s+/g, " ");
+      const terms = [...new Set(projection.matchTerms.map((term) => term.trim().toLowerCase()))]
+        .filter(Boolean)
+        .sort()
+        .join("|");
+      return `${scene}|${terms}`;
+    };
+    const distinctWriterOptions = writerSafeCandidates.filter(({ projection }, index, rows) => {
+      if (!projection) return index === 0;
+      const signature = projectionSignature(projection);
+      return rows.findIndex((row) => row.projection &&
+        projectionSignature(row.projection) === signature
+      ) === index;
+    });
+    return distinctWriterOptions.slice(0, 4).map(({ projection }, index) => {
       if (slot === "product_bridge") {
         return `${slot} option ${index + 1}: capability=approved_official_product_ui`;
       }
@@ -798,18 +813,20 @@ export function exclusiveVisualPalettePrompt(palette: ExclusiveVisualPalette): s
   });
   const hookAnchor = palette.authoringAnchors.find((anchor) => anchor.slot === "hook_graphic");
   const conceptAnchors = palette.authoringAnchors.filter((anchor) => anchor.slot === "concept_visual");
+  const mandatoryWords = (anchor: ExclusiveVisualAuthoringAnchor): string =>
+    anchor.matchTerms.slice(0, 3).join(", ");
   const requiredAnchorLines = [
     ...(hookAnchor
-      ? [`REQUIRED HOOK GALLERY ANCHOR (LINE 1; hook-only, never AI): label=HOOK_ANCHOR; scene=${hookAnchor.scene}; match_terms=${hookAnchor.matchTerms.join(", ")}`]
+      ? [`REQUIRED HOOK GALLERY ANCHOR (LINE 1; hook-only, never AI): label=HOOK_ANCHOR; scene=${hookAnchor.scene}; mandatory_exact_words=${mandatoryWords(hookAnchor)}; additional_match_terms=${hookAnchor.matchTerms.slice(3).join(", ") || "none"}`]
       : []),
     ...conceptAnchors.map((anchor, index) =>
-      `REQUIRED LATER GALLERY ANCHOR ${index + 1} (use on its own later semantic turn): label=CONCEPT_ANCHOR_${index + 1}; scene=${anchor.scene}; match_terms=${anchor.matchTerms.join(", ")}`
+      `REQUIRED LATER GALLERY ANCHOR ${index + 1} (use on its own later semantic turn): label=CONCEPT_ANCHOR_${index + 1}; scene=${anchor.scene}; mandatory_exact_words=${mandatoryWords(anchor)}; additional_match_terms=${anchor.matchTerms.slice(3).join(", ") || "none"}`
     ),
   ];
   const prompt = [
     `VISUAL PALETTE FOR ${palette.referenceId}`,
     ...requiredAnchorLines,
-    "Anchor labels are planning metadata only. NEVER write, say, paraphrase, or place an anchor label in dialogue or an angle title; write a natural scene using at least three supplied match terms.",
+    "Anchor labels are planning metadata only. NEVER write, say, paraphrase, or place an anchor label in dialogue or an angle title. For each required anchor, put all three mandatory_exact_words verbatim together on its one natural owner line; extra match terms are optional.",
     "AVAILABLE APPROVED VISUAL PALETTE — write scenes that these assets or a literal AI concept can actually show:",
     ...lines,
     "Product and CTA lines must fit the official product/brand assets above. Do not write a product capability that the palette cannot demonstrate.",
@@ -832,10 +849,12 @@ export function exclusiveVisualWriterChecklist(
     "Use only the VISUAL PALETTE carrying the same Gxx reference as the script.",
     "Line 1 is always hook_graphic-only and can never use AI; make line 1 strongly match that reference's REQUIRED HOOK GALLERY ANCHOR.",
     `Use all ${REQUIRED_AUTHORING_GALLERY_ANCHORS} required anchors on ${REQUIRED_AUTHORING_GALLERY_ANCHORS} separate strong semantic gallery turns: one hook plus ${REQUIRED_AUTHORING_CONCEPT_ANCHORS} later gallery turns.`,
+    "For each required anchor, copy all three mandatory_exact_words verbatim into its one owner turn. The two later owner turns remain dynamic and must be different from each other.",
     `Include at least ${minimumAiCount} concrete semantic concept turns eligible for tailored AI stills. This is a safety floor, never a target or ceiling: add as many further AI-eligible scenes as the dialogue genuinely needs (commonly 3-5 or more) while preserving the gallery-separation rule.`,
     "If an angle's creative object is absent from its same-Gxx palette, use that object only on an AI-eligible concept turn, include a concrete noun or action recognized by the current AI eligibility rule, and never place it on line 1.",
     "Between every two AI concept turns, place a strongly matched semantic gallery turn. A reaction continuation, official product turn, or CTA does not count as the separating gallery turn.",
     `Every semantic non-product turn must choose exactly one visual mode: (1) a strong gallery turn using its required anchor match terms, (2) a concrete concept turn for AI, or (3) a standalone ${MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS}-words-or-fewer reaction that adds no fact, product claim, CTA, visual object, or action and intentionally continues the previous visual.`,
+    `Before returning JSON, privately label every turn G, A, C, PRODUCT, or CTA, then remove the labels. G must contain at least three exact tags from one listed gallery option; A must contain an exact noun or action from the AI eligibility list; C must satisfy the ${MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS}-word continuation rule. Rewrite every unlabeled turn, and keep a G turn between every pair of A turns.`,
     "Use gallery anchor terms only to describe a present physical person, object, screen, or action. Never turn an anchor into a claim about what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did.",
     "Never authorize AI for proof, official product, or CTA turns, and never put visual palette labels or planner metadata in spoken dialogue.",
   ].join(" ");
@@ -956,12 +975,10 @@ export async function buildExclusiveVisualContract(params: {
       approvedCandidates(candidates, expectation, segment.text, slot, true, params.companyId),
     );
     approvedByLine.set(segment.lineNumber, approved);
-    strongGalleryByLine.set(
-      segment.lineNumber,
-      approved
-        .filter((candidate) => isStrongSemanticGalleryCandidate(candidate, segment.text))
-        .sort((left, right) => compareSemanticGalleryCandidates(segment.text, left, right)),
-    );
+    const strongGallery = approved
+      .filter((candidate) => isStrongSemanticGalleryCandidate(candidate, segment.text))
+      .sort((left, right) => compareSemanticGalleryCandidates(segment.text, left, right));
+    strongGalleryByLine.set(segment.lineNumber, strongGallery);
     const allowAiConcept = !continuePreviousVisual && expectation === "semantic" &&
       slot === "concept_visual" &&
       exclusiveVisualTextAllowsAiConcept(segment.text);
@@ -975,7 +992,12 @@ export async function buildExclusiveVisualContract(params: {
     if (expectation === "literal_source" && approved.length === 0) {
       errors.push(`Line ${segment.lineNumber} has no real proof asset for its literal claim.`);
     }
-    if (expectation === "semantic" && approved.length === 0 && !allowAiConcept && !continuePreviousVisual) {
+    // Allocation requires a strong semantic gallery match. A merely approved
+    // weak-overlap candidate cannot rescue a non-AI semantic line, so report
+    // that deterministic blocker directly instead of hiding it behind the
+    // aggregate mix error below.
+    if (expectation === "semantic" && strongGallery.length === 0 &&
+        !allowAiConcept && !continuePreviousVisual) {
       errors.push(`Line ${segment.lineNumber} has no semantically matching approved asset and is not eligible for an AI concept still.`);
     }
     lines.push({
@@ -1051,11 +1073,10 @@ export async function buildExclusiveVisualContract(params: {
     }
 
     const conceptOptions = requiredAuthoringAnchors
-      .map((anchor, anchorIndex) => ({ anchor, anchorIndex }))
-      .filter(({ anchor }) => anchor.slot === "concept_visual")
-      .map(({ anchor, anchorIndex }) => ({
+      .filter((anchor) => anchor.slot === "concept_visual")
+      .map((anchor, conceptAnchorIndex) => ({
         anchor,
-        anchorIndex,
+        conceptAnchorIndex,
         options: lines.flatMap((line) => {
           if (line.slot !== "concept_visual" || line.expectation !== "semantic" ||
               !lineStronglyUsesAuthoringAnchor(anchor, line.spokenText)) {
@@ -1069,14 +1090,15 @@ export async function buildExclusiveVisualContract(params: {
         }),
       }))
       .sort((left, right) =>
-        left.options.length - right.options.length || left.anchorIndex - right.anchorIndex,
+        left.options.length - right.options.length ||
+        left.conceptAnchorIndex - right.conceptAnchorIndex,
       );
     const usedConceptLines = new Set<number>();
-    for (const { anchorIndex, options } of conceptOptions) {
+    for (const { conceptAnchorIndex, options } of conceptOptions) {
       const selected = options.find((option) => !usedConceptLines.has(option.lineNumber));
       if (!selected) {
         errors.push(
-          `Required concept authoring anchor ${anchorIndex + 1} is not strongly bound to its own distinct concept_visual line.`,
+          `Required concept authoring anchor ${conceptAnchorIndex + 1} is not strongly bound to its own distinct concept_visual line.`,
         );
         continue;
       }
@@ -1111,6 +1133,29 @@ export async function buildExclusiveVisualContract(params: {
   const visualIndexByLine = new Map(
     visualSequence.map((line, index) => [line.lineNumber, index] as const),
   );
+  const orderedMandatoryAiLines = [...mandatoryAiLineNumbers].sort(
+    (left, right) =>
+      (visualIndexByLine.get(left) ?? Number.MAX_SAFE_INTEGER) -
+      (visualIndexByLine.get(right) ?? Number.MAX_SAFE_INTEGER),
+  );
+  for (let index = 1; index < orderedMandatoryAiLines.length; index += 1) {
+    const previousLine = orderedMandatoryAiLines[index - 1]!;
+    const currentLine = orderedMandatoryAiLines[index]!;
+    const previousVisualIndex = visualIndexByLine.get(previousLine);
+    const currentVisualIndex = visualIndexByLine.get(currentLine);
+    if (previousVisualIndex === undefined || currentVisualIndex === undefined) continue;
+    const hasStrongGalleryBetween = visualSequence
+      .slice(previousVisualIndex + 1, currentVisualIndex)
+      .some((line) =>
+        line.expectation === "semantic" &&
+        (strongGalleryByLine.get(line.lineNumber) ?? []).length > 0,
+      );
+    if (!hasStrongGalleryBetween) {
+      errors.push(
+        `Mandatory AI lines ${previousLine} and ${currentLine} cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.`,
+      );
+    }
+  }
   const aiNeedScore = (line: ExclusiveVisualContractLine): number => {
     const gallery = strongGalleryByLine.get(line.lineNumber) ?? [];
     if (gallery.length === 0) return 10_000;

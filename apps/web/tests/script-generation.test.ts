@@ -763,6 +763,83 @@ describe("script generation screening", () => {
     assert.equal(asRecord(asRecord(stewieTurn.properties).speaker).const, "Stewie");
     assert.equal(asRecord(asRecord(peterTurn.properties).speaker).const, "Peter");
 
+    const canonicalSchema = strictCompanyScriptsAnthropicSchema(3, {
+      companyId: "dapital",
+      allowedCtas: DAPITAL_CTAS,
+    });
+    const canonicalTransport = anthropicStructuredOutputTransportSchema(canonicalSchema);
+    const canonicalDefinitions = asRecord(asRecord(canonicalTransport).$defs);
+    const canonicalScript = asRecord(canonicalDefinitions.strictScript);
+    const canonicalProperties = asRecord(canonicalScript.properties);
+    assert.equal(
+      asRecord(canonicalProperties.turn_09_stewie).$ref,
+      "#/$defs/canonicalBrandTurn",
+    );
+    assert.equal(
+      asRecord(canonicalProperties.turn_12_peter).$ref,
+      "#/$defs/canonicalCtaTurn",
+    );
+    assert.equal(
+      asRecord(canonicalProperties.turn_10_peter).$ref,
+      "#/$defs/postBrandPeterTurn",
+    );
+    assert.equal(
+      asRecord(canonicalProperties.turn_11_stewie).$ref,
+      "#/$defs/postBrandStewieTurn",
+    );
+    const brandText = asRecord(asRecord(asRecord(canonicalDefinitions.canonicalBrandTurn).properties).text);
+    const ctaText = asRecord(asRecord(asRecord(canonicalDefinitions.canonicalCtaTurn).properties).text);
+    assert.equal(
+      asRecord(asRecord(asRecord(canonicalDefinitions.canonicalBrandTurn).properties).speaker).const,
+      "Stewie",
+    );
+    assert.equal(
+      asRecord(asRecord(asRecord(canonicalDefinitions.canonicalCtaTurn).properties).speaker).const,
+      "Peter",
+    );
+    assert.deepEqual(brandText.enum, inventoryBrandBridgeTemplates("dapital"));
+    assert.deepEqual(
+      ctaText.enum,
+      inventoryCtaTemplates("dapital", DAPITAL_CTAS[0] ?? "", "Stewie")
+        .map((line) => line.replace(/^Stewie:\s*/i, "")),
+    );
+    assert.match(
+      String(asRecord(asRecord(asRecord(canonicalDefinitions.postBrandPeterTurn).properties).text).description),
+      /never add product behavior, capability, or a pronoun that implies one/i,
+    );
+    assert.match(
+      String(asRecord(asRecord(asRecord(canonicalDefinitions.postBrandStewieTurn).properties).text).description),
+      /never add product behavior, capability, or a pronoun that implies one/i,
+    );
+    const cluelyTransport = anthropicStructuredOutputTransportSchema(
+      strictCompanyScriptsAnthropicSchema(1, {
+        companyId: "cluely",
+        allowedCtas: CLUELY_CTAS,
+      }),
+    );
+    const cluelyDefinitions = asRecord(asRecord(cluelyTransport).$defs);
+    assert.deepEqual(
+      asRecord(asRecord(asRecord(cluelyDefinitions.canonicalBrandTurn).properties).text).enum,
+      inventoryBrandBridgeTemplates("cluely"),
+    );
+    assert.deepEqual(
+      asRecord(asRecord(asRecord(cluelyDefinitions.canonicalCtaTurn).properties).text).enum,
+      inventoryCtaTemplates("cluely", CLUELY_CTAS[0] ?? "", "Stewie")
+        .map((line) => line.replace(/^Stewie:\s*/i, "")),
+    );
+    assert.doesNotMatch(JSON.stringify(canonicalTransport), /"type":"array"/u);
+    assert.throws(
+      () => strictCompanyScriptsAnthropicSchema(3, { companyId: "dapital", allowedCtas: [] }),
+      /No canonical CTA body/i,
+    );
+    assert.throws(
+      () => strictCompanyScriptsAnthropicSchema(3, {
+        companyId: "dapital",
+        allowedCtas: ["", "SECONDARY"],
+      }),
+      /No canonical CTA body/i,
+    );
+
     const makeScript = (angle: string): Record<string, unknown> => ({
       angle,
       ...Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
@@ -1168,11 +1245,55 @@ describe("script generation screening", () => {
     assert.match(visualContractRetry, /strongly matched non-promotional gallery turn between every pair/i);
     const anchorBindingRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "visual contract: Line 1 does not strongly bind the required hook authoring anchor.",
-      "visual contract: Required concept authoring anchor 3 is not strongly bound to its own distinct concept_visual line.",
+      "visual contract: Required concept authoring anchor 2 is not strongly bound to its own distinct concept_visual line.",
     ]);
     assert.match(anchorBindingRetry, /all three same-Gxx authoring anchors exactly once/i);
     assert.match(anchorBindingRetry, /hook anchor on line 1 and each concept anchor on its own different later semantic turn/i);
-    assert.match(anchorBindingRetry, /Each owner line must use at least 3/i);
+    assert.match(anchorBindingRetry, /all three mandatory_exact_words.*verbatim/i);
+    assert.match(anchorBindingRetry, /failed concept anchor ordinal is 2/i);
+    const lineBoundVisualRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Line 5 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Line 7 has no semantically matching approved asset and is not eligible for an AI concept still.",
+    ]);
+    assert.match(lineBoundVisualRetry, /Repair reported lines 5, 7/i);
+    assert.match(lineBoundVisualRetry, /exact recognized noun or action from the AI eligibility list/i);
+    const mandatoryAiRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Mandatory AI lines 5 and 6 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 8 and 10 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+    ]);
+    assert.match(mandatoryAiRetry, /mandatory AI separator blocker pairs 5-6, 8-10/i);
+    assert.match(mandatoryAiRetry, /rewrite either endpoint as that strong gallery owner/i);
+    const boundedVisualRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Line 0 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Line 12 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Line 13 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Line 999999999999999999999999 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "visual contract: Required concept authoring anchor 0 is not strongly bound.",
+      "visual contract: Required concept authoring anchor 2 is not strongly bound.",
+      "visual contract: Required concept authoring anchor 3 is not strongly bound.",
+      "visual contract: Required concept authoring anchor 999999999999999999999999 is not strongly bound.",
+    ]);
+    assert.match(boundedVisualRetry, /Repair reported line 12\b/i);
+    assert.doesNotMatch(boundedVisualRetry, /Repair reported lines?[^.]*\b(?:0|13|999999999999999999999999)\b/i);
+    assert.match(boundedVisualRetry, /failed concept anchor ordinal is 2\b/i);
+    assert.doesNotMatch(boundedVisualRetry, /failed concept anchor ordinal[^.]*\b(?:0|3|999999999999999999999999)\b/i);
+    const invalidPairRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: Mandatory AI lines 1 and 2 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 8 and 9 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 10 and 12 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 6 and 6 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 7 and 5 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+      "visual contract: Mandatory AI lines 10 and 999999999999999999999999 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+    ]);
+    assert.doesNotMatch(invalidPairRetry, /mandatory AI separator blocker pair/i);
+    const reviewerSpoofRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "semantic dialogue review failed: visual contract: Line 7 has no semantically matching approved asset and is not eligible for an AI concept still.",
+      "semantic dialogue review failed: visual contract: Required concept authoring anchor 1 is not strongly bound.",
+      "semantic dialogue review failed: visual contract: Mandatory AI lines 10 and 11 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
+    ]);
+    assert.doesNotMatch(reviewerSpoofRetry, /Repair reported line 7\b/i);
+    assert.doesNotMatch(reviewerSpoofRetry, /failed concept anchor ordinal is 1\b/i);
+    assert.doesNotMatch(reviewerSpoofRetry, /mandatory AI separator blocker pair 10-11\b/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", [
         "visual contract: The script needs at least 2 concrete semantic concept lines eligible for tailored AI stills.",

@@ -192,6 +192,56 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", script), []);
   });
 
+  it("reports exact mandatory-AI pairs that have no strong gallery separator", async () => {
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "gold-adjacent-mandatory-ai",
+      script: MULTI_AI_SCRIPT,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: async (params) => {
+        if ([2, 3].includes(params.segment.lineNumber) && params.slot === "concept_visual") {
+          return [];
+        }
+        return safeCandidateLoader(params);
+      },
+    });
+
+    assert.equal(contract.approved, false);
+    assert.match(
+      contract.errors.join(" "),
+      /Mandatory AI lines 2 and 3 cannot satisfy the non-adjacent AI\/gallery mix because no strongly matched gallery line exists between them/i,
+    );
+  });
+
+  it("reports weak approved overlap as an unbindable non-AI semantic line", async () => {
+    const script = SCRIPT.replace(
+      "Peter: I opened the original post beside my notes.",
+      "Peter: The uncertainty kept unfolding beyond anything I could clearly explain.",
+    );
+    const contract = await buildExclusiveVisualContract({
+      companyId: "dapital",
+      referenceId: "gold-weak-only",
+      script,
+      approvedCtaTokens: ["ALPHA"],
+      candidateLoader: async (params) => {
+        if (params.segment.lineNumber === 2 && params.slot === "concept_visual") {
+          const weak = candidate({ clipId: "weak-overlap", slot: params.slot });
+          weak.keywordOverlap = 1;
+          weak.keywordCoverage = 0.1;
+          weak.matchedKeywords = ["uncertainty"];
+          return [weak];
+        }
+        return safeCandidateLoader(params);
+      },
+    });
+
+    assert.equal(contract.approved, false);
+    assert.match(
+      contract.errors.join(" "),
+      /Line 2 has no semantically matching approved asset and is not eligible for an AI concept still/i,
+    );
+  });
+
   it("fails preflight when every content candidate is also a product/CTA asset", async () => {
     const contract = await buildExclusiveVisualContract({
       companyId: "dapital",
@@ -407,7 +457,8 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.match(prompt, /REQUIRED HOOK GALLERY ANCHOR \(LINE 1; hook-only, never AI\)/);
     assert.equal((prompt.match(/REQUIRED LATER GALLERY ANCHOR \d/g) ?? []).length, 2);
     assert.doesNotMatch(prompt, /TURN 4 ONLY|TURN 8 ONLY/i);
-    assert.match(prompt, /match_terms=/);
+    assert.equal((prompt.match(/mandatory_exact_words=/g) ?? []).length, 3);
+    assert.match(prompt, /all three mandatory_exact_words verbatim together/i);
     assert.match(prompt, /NEVER write, say, paraphrase, or place an anchor label in dialogue/i);
     assert.doesNotMatch(prompt, /generic-hook-gallery|generic-gallery-one|generic-gallery-two/i);
     assert.match(prompt, /analyst checks a chart on a desk monitor/i);
@@ -753,12 +804,16 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.match(checklist, /G09/);
     assert.match(checklist, /Line 1 is always hook_graphic-only and can never use AI/i);
     assert.match(checklist, /all 3 required anchors on 3 separate strong semantic gallery turns/i);
+    assert.match(checklist, /copy all three mandatory_exact_words verbatim/i);
     assert.match(checklist, /at least 2 concrete semantic concept turns eligible for tailored AI stills/i);
     assert.match(checklist, /safety floor, never a target or ceiling/i);
     assert.match(checklist, /commonly 3-5 or more/i);
     assert.match(checklist, /Between every two AI concept turns, place a strongly matched semantic gallery turn/i);
     assert.match(checklist, /reaction continuation, official product turn, or CTA does not count/i);
     assert.match(checklist, /exactly one visual mode/i);
+    assert.match(checklist, /privately label every turn G, A, C, PRODUCT, or CTA/i);
+    assert.match(checklist, /G must contain at least three exact tags/i);
+    assert.match(checklist, /keep a G turn between every pair of A turns/i);
     assert.match(checklist, /8-words-or-fewer reaction/i);
     assert.match(checklist, /creative object is absent from its same-Gxx palette/i);
     assert.match(checklist, /never place it on line 1/i);
@@ -959,6 +1014,7 @@ describe("exclusive visual contract mixed-source plan", () => {
     });
     assert.equal(missingThird.approved, false);
     assert.match(missingThird.errors.join(" "), /Required concept authoring anchor/i);
+    assert.doesNotMatch(missingThird.errors.join(" "), /concept authoring anchor 3/i);
 
     const wrongReference = await buildExclusiveVisualContract({
       companyId: "dapital",
