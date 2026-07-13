@@ -1,9 +1,9 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import type { CompanyId } from "../config/brand";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
+import { isDirectExecution } from "../lib/_node/directExecution";
 import { openaiVisionStructuredOutput } from "../lib/_node/openaiClient";
 import {
   extractAudioMp3,
@@ -558,7 +558,7 @@ async function main() {
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

@@ -1,10 +1,10 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import type { CompanyId } from "../config/brand";
 import { runApifyActor } from "../lib/_node/apifyRunner";
 import { asArray, asNumber, asRecord, asString } from "../lib/_node/coerce";
+import { isDirectExecution } from "../lib/_node/directExecution";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import { cacheToDisk, fetchMedia } from "../lib/_node/mediaDownload";
 import type { Word } from "../lib/types";
@@ -698,7 +698,7 @@ async function main() {
   console.log(`Wrote ${records.length} records to ${ACCOUNT_REFERENCES_PATH}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

@@ -1,9 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { runApifyActor } from "../lib/_node/apifyRunner";
 import { asNumber, asString } from "../lib/_node/coerce";
+import { isDirectExecution } from "../lib/_node/directExecution";
 
 const ACTOR_ID = "3C7L8IMQOkq3isV2Y";
 const WAIT_FOR_FINISH_SEC = 180;
@@ -151,7 +151,7 @@ async function main() {
   console.log(`Saved ${references.length} references to ${path.relative(process.cwd(), outputPath)}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

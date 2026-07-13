@@ -11,8 +11,9 @@ import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
+import { isDirectExecution } from "@/lib/_node/directExecution";
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
 import type { MainCompositionInputProps, TwelveLabsGateReport } from "@/lib/types";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
@@ -380,7 +381,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;

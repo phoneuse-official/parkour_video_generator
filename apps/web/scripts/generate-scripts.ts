@@ -9,8 +9,8 @@
  */
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
+import { isDirectExecution } from "@/lib/_node/directExecution";
 import {
   serializeExclusiveScriptWorkbookAppend,
   type ExclusiveScriptRow,
@@ -210,7 +210,7 @@ async function main(): Promise<number> {
   return accepted.length >= count ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

@@ -37,9 +37,10 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { isCompanyId } from "../config/brand";
+import { isDirectExecution } from "../lib/_node/directExecution";
 import { isPlaybookCompany } from "../lib/brandPlaybook";
 import { loadEnvFiles } from "../lib/_node/loadEnv";
 import { computeBrollDensity } from "../lib/brollDensity";
@@ -1952,7 +1953,7 @@ async function main(): Promise<number> {
   return publishReadyBatchExitCode(results, workItems.length);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;

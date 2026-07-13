@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { isDirectExecution } from "@/lib/_node/directExecution";
 import { isPlaybookCompany } from "@/lib/brandPlaybook";
 import {
   exclusiveVariantId,
@@ -457,13 +457,20 @@ function wrappedSchedulerCommand(params: {
   logPath: string;
   exitCodePath: string;
   completedAtPath: string;
+  resultManifestPath: string;
 }): string {
   return [
     "set -o pipefail",
     `${params.command} >> ${shellQuote(params.logPath)} 2>&1`,
     "code=$?",
-    `printf "%s" "$code" > ${shellQuote(params.exitCodePath)}`,
+    `if [ "$code" -eq 0 ] && { [ ! -f ${shellQuote(params.resultManifestPath)} ] || ` +
+      `[ -L ${shellQuote(params.resultManifestPath)} ] || [ ! -s ${shellQuote(params.resultManifestPath)} ]; }; then`,
+    `  printf "%s\\n" ${shellQuote("Exclusive batch runner exited 0 without a non-empty regular result manifest.")} ` +
+      `>> ${shellQuote(params.logPath)}`,
+    "  code=1",
+    "fi",
     `date -u +"%Y-%m-%dT%H:%M:%SZ" > ${shellQuote(params.completedAtPath)}`,
+    `printf "%s" "$code" > ${shellQuote(params.exitCodePath)}`,
     "exit \"$code\"",
   ].join("\n");
 }
@@ -491,6 +498,7 @@ function persistedSchedulerTaskForRun(run: BatchSchedulerIdentity): PersistedExc
     logPath: run.paths.logPath,
     exitCodePath: run.paths.exitCodePath,
     completedAtPath: run.paths.completedAtPath,
+    resultManifestPath: run.paths.resultManifestPath,
   });
   const selectionHash = createHash("sha256")
     .update(
@@ -1818,13 +1826,36 @@ export async function readClientBatchRun(
   const schedulerTask = run.schedulerTaskId
     ? (await readVpsSchedulerState()).tasks.find((task) => task.id === run.schedulerTaskId)
     : undefined;
+  const outputs = await findOutputs(params, run.items, paths.resultManifestPath);
+  const hasCompleteSupplyEvidence = !run.supply || (
+    run.stage === "rendering" &&
+    run.supply.completedCount === run.supply.shortage &&
+    Boolean(run.supply.completedAt)
+  );
+  const hasCompleteOutputEvidence =
+    run.stage === "rendering" &&
+    hasCompleteSupplyEvidence &&
+    run.items.length === params.limit &&
+    outputs.length === params.limit &&
+    outputs.every((output) =>
+      output.publishAuthority.readyToPost === true &&
+      output.publishAuthority.qaStatus === "pass" &&
+      typeof output.publishAuthority.gateScore === "number" &&
+      output.publishAuthority.gateScore >= 85 &&
+      (output.status === "done" || output.status === "cached") &&
+      typeof output.videoPath === "string" && output.videoPath.length > 0 &&
+      typeof output.sizeBytes === "number" && output.sizeBytes > 0 &&
+      typeof output.contractDigest === "string" && RUN_SHA256_PATTERN.test(output.contractDigest)
+    );
   const status = exitCode === undefined
     ? schedulerTask?.status === "queued" || schedulerTask?.status === "running" ||
       schedulerTask?.status === "paused" || schedulerTask?.status === "cancelled" ||
-      schedulerTask?.status === "failed" || schedulerTask?.status === "completed"
+      schedulerTask?.status === "failed"
       ? schedulerTask.status
-      : run.status
-    : exitCode === 0 ? "completed" : "failed";
+      : schedulerTask?.status === "completed" ? "failed" : run.status
+    : exitCode === 0 && Boolean(completedAt) && hasCompleteOutputEvidence
+      ? "completed"
+      : "failed";
   const {
     schedulerTask: _schedulerTask,
     preflightEvidence: _preflightEvidence,
@@ -1838,7 +1869,7 @@ export async function readClientBatchRun(
     exitCode,
     completedAt,
     logTail: await readTail(paths.logPath),
-    outputs: await findOutputs(params, run.items, paths.resultManifestPath),
+    outputs,
   };
 }
 
@@ -2662,7 +2693,7 @@ export async function startDapitalBatchRun(params: DapitalBatchParams): Promise<
   return startClientBatchRun({ ...params, clientId: "dapital" });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   const supplyRunDir = process.argv.slice(2)
     .find((argument) => argument.startsWith("--run-supply="))
     ?.slice("--run-supply=".length);

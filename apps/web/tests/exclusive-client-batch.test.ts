@@ -460,6 +460,19 @@ describe("exclusive client auto-resume selection", () => {
     assert.equal(supplyTask?.priority, 90, "Dapital must win when both Exclusive clients are queued");
     assert.match(supplyTask?.command ?? "", /--run-supply=/);
     assert.doesNotMatch(supplyTask?.command ?? "", /scripts\/generate-scripts\.ts/);
+    assert.match(
+      supplyTask?.command ?? "",
+      /Exclusive batch runner exited 0 without a non-empty regular result manifest/,
+      "a zero-exit runner must not become completed without result evidence",
+    );
+    assert.match(supplyTask?.command ?? "", /\[ ! -f '[^']+\/results\.json' \]/);
+    assert.match(supplyTask?.command ?? "", /\[ -L '[^']+\/results\.json' \]/);
+    assert.match(supplyTask?.command ?? "", /\[ ! -s '[^']+\/results\.json' \]/);
+    assert.ok(
+      (supplyTask?.command ?? "").indexOf("completed-at.txt") <
+        (supplyTask?.command ?? "").lastIndexOf("exit-code.txt"),
+      "the exit receipt must be the final durable terminal receipt",
+    );
     assert.match(supplyRun.logTail, /Supplying scripts/);
     const normalTasks = scheduler.tasks?.filter((task) => task.id !== supplyRun.schedulerTaskId) ?? [];
     assert.ok(normalTasks.every((task) => /--run-batch=/.test(task.command ?? "")),
@@ -534,11 +547,16 @@ describe("exclusive client auto-resume selection", () => {
     // its persisted key must resolve to the old run and never enqueue spend.
     await writeFile(supplyRun.paths.exitCodePath, "0\n");
     await writeFile(supplyRun.paths.completedAtPath, new Date().toISOString());
+    const falseZeroExit = await batchModule.readClientBatchRun("dapital", supplyRun.runId);
+    assert.equal(falseZeroExit.exitCode, 0);
+    assert.equal(falseZeroExit.status, "failed",
+      "exit 0 without a completed supply transition and exact ready outputs must fail closed");
     const completedRetry = await startClientBatchRun(params, {
       requestKey: "supply-shortage-001",
       inventoryAssessment: currentInventoryPassThrough,
     });
     assert.equal(completedRetry.runId, supplyRun.runId);
+    assert.equal(completedRetry.status, "failed");
     const schedulerAfterCompletedRetry = JSON.parse(
       await readFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, "utf8"),
     ) as { tasks?: unknown[] };
@@ -591,6 +609,48 @@ describe("exclusive client auto-resume selection", () => {
       }],
     }, /output 0 contract digest is invalid/i);
     await writeFile(runManifestPath, validRunManifestRaw);
+
+    const readyResults = [];
+    for (const item of first.items ?? []) {
+      const source = rows.find((row) => row.number === item.number);
+      assert.ok(source);
+      const contractDigest = exclusiveVisualContractDigest(source.qualityContract);
+      const videoPath = path.join(outputDir, `dapital-${item.variantId}.mp4`);
+      await writeFile(videoPath, `ready-${item.variantId}`);
+      artifactStore.upsertRenderArtifact({
+        id: `exclusive-ready-completion-${item.variantId}`,
+        variantId: item.variantId,
+        companyId: "dapital",
+        pipeline: "exclusive",
+        role: "render",
+        groupId: first.runId,
+        title: item.angle,
+        filePath: videoPath,
+        qaStatus: "pass",
+        gateScore: 92,
+        gateDecision: "pass",
+        readyToPost: true,
+        repairRound: 0,
+        metadata: { contractDigest },
+      });
+      readyResults.push({
+        number: item.number,
+        variantId: item.variantId,
+        status: "done",
+        outputPath: videoPath,
+        qaStatus: "pass",
+        gateScore: 92,
+        publishReady: true,
+        contractDigest,
+      });
+    }
+    await writeFile(first.paths.resultManifestPath!, JSON.stringify({ results: readyResults }));
+    await writeFile(first.paths.completedAtPath, new Date().toISOString());
+    await writeFile(first.paths.exitCodePath, "0\n");
+    const evidenceComplete = await batchModule.readClientBatchRun("dapital", first.runId);
+    assert.equal(evidenceComplete.status, "completed");
+    assert.equal(evidenceComplete.outputs.length, first.params.limit);
+    assert.ok(evidenceComplete.outputs.every((output) => output.publishAuthority.readyToPost));
   });
 
   it("treats a validated ready repair as consuming its original workbook variant", async () => {

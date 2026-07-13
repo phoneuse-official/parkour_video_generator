@@ -12,8 +12,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 
+import { isDirectExecution } from "@/lib/_node/directExecution";
 import { validatePlaybook, type BrandPlaybook } from "@/lib/brandPlaybook";
 import {
   DAPITAL_LIBRARY_SLOTS,
@@ -198,7 +198,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isDirectExecution(import.meta.url)) {
   main()
     .then((code) => {
       process.exitCode = code;
