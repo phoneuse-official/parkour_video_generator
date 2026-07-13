@@ -20,6 +20,7 @@ import {
   normalizeInventoryScriptLine,
   normalizeInventoryScriptProviderEnvelope,
   normalizeSourceFreeInventoryCopy,
+  partitionInventoryScriptResponse,
   isSourceFreeInventoryTerritory,
   isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
@@ -44,6 +45,7 @@ import {
   sourceFreeInventoryFinalCheck,
   sourceFreeInventoryGenerationProvider,
   sourceFreeInventoryHookStyles,
+  sourceFreeInventoryHardChecklist,
   sourceFreeInventoryNaturalnessGuidance,
   sourceFreeInventoryRetryGuidance,
   sourceFreeInventoryModel,
@@ -561,16 +563,54 @@ describe("script generation screening", () => {
       }),
       /1-32 spoken words/,
     );
+    const oversizedLines = lines.map((line, index) => index === 1
+      ? `Stewie: ${"oversized ".repeat(33).trim()}.`
+      : line);
     assert.throws(
       () => validateInventoryScriptResponse({
-        scripts: [{
-          angle: "A01 — pressure",
-          lines: lines.map((line, index) => index === 1
-            ? `Stewie: ${"oversized ".repeat(33).trim()}.`
-            : line),
-        }],
+        scripts: [{ angle: "A01 — pressure", lines: oversizedLines }],
       }),
       /1-32 spoken words/,
+    );
+    const partitioned = partitionInventoryScriptResponse({
+      scripts: [
+        { angle: "G09 — overlong candidate", lines: oversizedLines },
+        { angle: "G10 — valid sibling", lines },
+      ],
+    }, 2);
+    assert.deepEqual(partitioned.scripts, [
+      { angle: "G10 — valid sibling", lines },
+    ]);
+    assert.deepEqual(partitioned.rejected, [{
+      index: 0,
+      angle: "G09 — overlong candidate",
+      reason: "company_scripts scripts[0].lines[1] must contain 1-32 spoken words",
+    }]);
+    const controlAnglePartitioned = partitionInventoryScriptResponse({
+      scripts: [
+        { angle: "G09 — injected\r\nforged \u001b[31m", lines },
+        { angle: "G10 — valid sibling", lines },
+      ],
+    }, 2);
+    assert.deepEqual(controlAnglePartitioned.scripts, [
+      { angle: "G10 — valid sibling", lines },
+    ]);
+    assert.deepEqual(controlAnglePartitioned.rejected, [{
+      index: 0,
+      angle: "candidate 1",
+      reason: "company_scripts scripts[0].angle must be a single line without control characters",
+    }]);
+    assert.doesNotMatch(
+      JSON.stringify(controlAnglePartitioned.rejected),
+      /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u,
+      "provider-controlled candidate labels remain safe for journal and CLI logs",
+    );
+    assert.throws(
+      () => partitionInventoryScriptResponse({
+        scripts: [{ angle: "G10 — valid sibling", lines }],
+      }, 2),
+      /exactly 2 items/,
+      "root exact-count authority remains fail-closed before candidate salvage",
     );
     assert.equal(isRecoverableCompanyScriptsOutputError(new SyntaxError("bad json")), true);
     assert.equal(
@@ -587,13 +627,26 @@ describe("script generation screening", () => {
       isRecoverableCompanyScriptsOutputError(
         new Error("OpenAI Responses API timed out after 90s using gpt-4.1 for company_scripts."),
       ),
-      true,
+      false,
+    );
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(
+        new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
+      ),
+      false,
     );
     assert.equal(
       recoverableCompanyScriptsOutputReason(
         new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
       ),
-      "provider timed out while returning company_scripts",
+      "provider timeout left company_scripts completion and billing ambiguous; automatic retry is forbidden",
+    );
+    assert.equal(
+      isRecoverableCompanyScriptsOutputError(
+        new Error("Anthropic Messages API failed (503): upstream unavailable"),
+      ),
+      true,
+      "an explicit upstream 5xx remains bounded by the outer attempt budget",
     );
     assert.equal(
       isRecoverableCompanyScriptsOutputError(new Error("OpenAI Responses API failed (429)")),
@@ -682,7 +735,7 @@ describe("script generation screening", () => {
       isRecoverableCompanyScriptsOutputError(
         new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
       ),
-      true,
+      false,
     );
     assert.equal(
       isRecoverableCompanyScriptsOutputError(
@@ -699,6 +752,7 @@ describe("script generation screening", () => {
     assert.match(dapital, /approved Dapital truth/i);
     assert.match(dapital, /only this broad, visually demonstrable capability/i);
     assert.match(dapital, /after the pain is clear/i);
+    assert.doesNotMatch(dapital, /\bIt does not predict/i);
     const dapitalNaturalness = sourceFreeInventoryNaturalnessGuidance("dapital");
     assert.match(dapitalNaturalness, /each turn directly answers/i);
     assert.match(dapitalNaturalness, /a coherent scene/i);
@@ -718,6 +772,17 @@ describe("script generation screening", () => {
     assert.match(dapitalBlueprint, /50-80% progress/i);
     assert.match(dapitalBlueprint, /10-12 alternating turns, target 11/i);
     assert.match(dapitalBlueprint, /specific scene, object, action, emotion, source, or official product moment/i);
+    const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital");
+    assert.match(dapitalHardChecklist, /lines 2-6/i);
+    assert.match(dapitalHardChecklist, /at least two replies/i);
+    assert.match(dapitalHardChecklist, /Wait, Fair, and Exactly are safe starters/i);
+    assert.match(dapitalHardChecklist, /at most 30 spoken words/i);
+    assert.match(dapitalHardChecklist, /explicit unresolved personal tension/i);
+    assert.match(dapitalHardChecklist, /After the brand bridge, never use It, This, or That to refer to the product/i);
+    assert.match(dapitalHardChecklist, /single brand bridge only/i);
+    assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
+    assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
+    assert.match(dapitalHardChecklist, /nobody, no one, everyone, everybody, all, every, most, or many/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -727,8 +792,18 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["inventory dialogue needs at least two explicit reactive turns in lines 2-6"]),
-      /choose distinct starters such as Wait, Fair, or Exactly/i,
+      /Wait, Fair, and Exactly are safe starters/i,
     );
+    const productionFailureRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
+      "source-free Dapital inventory contains trading advice or action language",
+      "Line 8: Product appears before an inferred tension line.",
+      "company_scripts scripts[0].lines[3] must contain 1-32 spoken words",
+    ]);
+    assert.match(productionFailureRetry, /universal claim words such as nobody/i);
+    assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
+    assert.match(productionFailureRetry, /at most 30 spoken words/i);
+    assert.match(productionFailureRetry, /Before the brand line, state one explicit unresolved personal tension/i);
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
       /replace the scene, core nouns, and verbs/i,

@@ -103,6 +103,7 @@ describe("provider config", () => {
       apiKey: "test-key",
       messagesUrl: "https://example.test/v1/messages",
       fetch: fakeFetch,
+      claimUsage: async () => undefined,
     };
     const schema = {
       type: "object",
@@ -143,6 +144,7 @@ describe("provider config", () => {
 
   it("can disable transport retries so a paid generation attempt is one HTTP request", async () => {
     let calls = 0;
+    let claims = 0;
     const fakeFetch: typeof fetch = async () => {
       calls += 1;
       return new Response("upstream unavailable", { status: 503 });
@@ -158,11 +160,52 @@ describe("provider config", () => {
           apiKey: "test-key",
           messagesUrl: "https://example.test/v1/messages",
           fetch: fakeFetch,
+          claimUsage: async (kind, model) => {
+            assert.equal(kind, "responses");
+            assert.equal(model, "claude-sonnet-5");
+            claims += 1;
+          },
         },
       }),
       /failed \(503\)/,
     );
     assert.equal(calls, 1);
+    assert.equal(claims, 1);
+  });
+
+  it("keeps the Anthropic deadline armed until the response body is consumed", async () => {
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      const signal = init?.signal;
+      return new Response(new ReadableStream({
+        start(controller) {
+          signal?.addEventListener("abort", () => {
+            controller.error(new DOMException("Aborted", "AbortError"));
+          }, { once: true });
+        },
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const startedAt = Date.now();
+    await assert.rejects(
+      claudeStructuredOutput({
+        prompt: "Return ok.",
+        schemaName: "probe",
+        schema: { type: "object" },
+        model: "claude-sonnet-5",
+        timeoutMs: 25,
+        requestAttempts: 1,
+        deps: {
+          apiKey: "test-key",
+          messagesUrl: "https://example.test/v1/messages",
+          fetch: fakeFetch,
+          claimUsage: async () => undefined,
+        },
+      }),
+      /timed out using claude-sonnet-5 for probe/,
+    );
+    assert.ok(Date.now() - startedAt < 1_000);
   });
 
   it("uses gateway base URLs for xAI-compatible fallbacks", () => {

@@ -99,6 +99,9 @@ type StructuredOutputOptions = {
   /** Bound transport retries when the caller already owns a paid-attempt
    * budget. The default preserves existing behavior for other features. */
   requestAttempts?: number;
+  /** Optionally shorten (never extend) the configured end-to-end response
+   * deadline. The deadline remains armed through complete body consumption. */
+  timeoutMs?: number;
 };
 
 type TextOutputOptions = {
@@ -896,6 +899,7 @@ export async function openaiStructuredOutput<T>({
   temperature = 0.2,
   reasoningEffort,
   requestAttempts = 4,
+  timeoutMs: requestedTimeoutMs,
 }: StructuredOutputOptions): Promise<T> {
   await ensureProviderEnvLoaded();
   model ??= defaultStructuredModel();
@@ -906,10 +910,14 @@ export async function openaiStructuredOutput<T>({
     content.push({ type: "input_image", image_url: image.dataUrl });
   }
 
-  const timeoutMs = responseTimeoutForSchema(schemaName);
+  const configuredTimeoutMs = responseTimeoutForSchema(schemaName);
+  const timeoutMs = requestedTimeoutMs === undefined
+    ? configuredTimeoutMs
+    : Math.max(1, Math.min(configuredTimeoutMs, Math.floor(requestedTimeoutMs)));
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
+  let payload: ResponseOutput;
   try {
     response = await fetchWithRetry(`${openAIApiBase()}/responses`, {
       method: "POST",
@@ -940,6 +948,24 @@ export async function openaiStructuredOutput<T>({
       }),
     }, Math.max(1, Math.min(4, Math.floor(requestAttempts))), () =>
       claimOpenAIUsageBudget("responses", model));
+
+    if (!response.ok) {
+      const body = await response.text();
+      rememberProviderUnavailable("responses", model, response.status, body);
+      await recordOpenAIUsage({
+        kind: "responses",
+        model,
+        status: "error",
+        schemaName,
+        note: body.slice(0, 500),
+      });
+      throw new Error(`OpenAI Responses API failed (${response.status}): ${body}`);
+    }
+
+    // fetch() resolves once headers arrive. Keep the same AbortController
+    // armed while the JSON body is consumed so a stalled gateway cannot leave
+    // a paid scheduler unit hanging indefinitely after a 200 response.
+    payload = (await response.json()) as ResponseOutput;
   } catch (error) {
     if (isAbortError(error)) {
       throw new Error(
@@ -950,21 +976,6 @@ export async function openaiStructuredOutput<T>({
   } finally {
     clearTimeout(timeout);
   }
-
-  if (!response.ok) {
-    const body = await response.text();
-    rememberProviderUnavailable("responses", model, response.status, body);
-    await recordOpenAIUsage({
-      kind: "responses",
-      model,
-      status: "error",
-      schemaName,
-      note: body.slice(0, 500),
-    });
-    throw new Error(`OpenAI Responses API failed (${response.status}): ${body}`);
-  }
-
-  const payload = (await response.json()) as ResponseOutput;
   const text = extractOutputText(payload);
   if (!text) {
     await recordOpenAIUsage({

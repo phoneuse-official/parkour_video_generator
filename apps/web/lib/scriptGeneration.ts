@@ -142,6 +142,7 @@ const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A
 const INVENTORY_ELLIPSIS = /(?:\.{3,}|…)/u;
 const INVENTORY_SOFT_HOOK = /^(?:(?:Peter|Stewie):\s*)?(?:ever\s+notice|have\s+you\s+ever|did\s+you\s+ever|you\s+ever|sometimes|i\s+wish|did\s+you\s+know)\b/i;
 const INVENTORY_REACTIVE_TURN = /^(?:so|that|yeah|yes|exactly|right|wait|okay|fair|great|sure|because|look|honestly|then|which|good|fine|bro|wow|seriously|basically)\b/i;
+const INVENTORY_ANGLE_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 const INVENTORY_STRUCTURAL_LABEL = String.raw`(?:hook|setup|context|problem|pain|tension|reaction|explanation|mechanism|proof|solution|product(?:[\s_-]+bridge)?|bridge|payoff|cta|call(?:[\s_-]+to[\s_-]+action)?|close)`;
 const INVENTORY_STRUCTURAL_LABEL_LEAK = new RegExp(
   String.raw`^(?:Peter|Stewie):\s*(?:\*{1,2}|_{1,2})?(?:\[\s*)?${INVENTORY_STRUCTURAL_LABEL}(?:\s*(?:[/|&]|\+)\s*${INVENTORY_STRUCTURAL_LABEL})*(?=\s*(?:\]|\*|_|:|[-–—]|$))(?:\s*\])?(?:\*{1,2}|_{1,2})?\s*(?::|[-–—])?`,
@@ -401,7 +402,7 @@ export function sourceFreeInventoryAngles(
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "APPROVED DAPITAL TRUTH: Dapital is a social-first trading-discovery feed that brings market conversations across languages and assets into one place so a person can compare the surrounding context. Use only this broad, visually demonstrable capability in a source-free script. It does not predict moves, guarantee earlier information, verify profits, recommend trades, or promise results. Write Dapital exactly once after the pain is clear.";
+    return "APPROVED DAPITAL TRUTH: Dapital is a social-first trading-discovery feed that brings market conversations across languages and assets into one place so a person can compare the surrounding context. Use only this broad, visually demonstrable capability in a source-free script. Do not attribute predictions, earlier information, profit verification, trade recommendations, or promised results to the product. Write Dapital exactly once after the pain is clear.";
   }
   if (companyId === "cluely") {
     return "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes a response. This is the only product capability in the dialogue. After the bridge, keep the same scene and show one concrete observation about the question or personal notes. End with a natural personal conclusion; do not enumerate a workflow or use a generic moral slogan. Write Cluely exactly once in the brand bridge.";
@@ -451,6 +452,30 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
   return "Finish every dialogue line with terminal punctuation and a complete grammatical thought.";
 }
 
+/** Put high-risk production constraints in the writer's first request, not
+ * only in retry feedback. The word-count target deliberately leaves a
+ * two-word margin below the local 32-word schema cap. */
+export function sourceFreeInventoryHardChecklist(companyId: string): string {
+  const shared = [
+    "HARD PRE-SUBMISSION CHECKLIST — verify every item before returning JSON:",
+    "In lines 2-6, at least two replies must begin immediately after the speaker label with unmistakable direct reaction words. Wait, Fair, and Exactly are safe starters.",
+    "Every dialogue line must contain at most 30 spoken words, excluding the Peter: or Stewie: label. Split any longer thought into another turn without breaking alternation.",
+    "Before the single brand bridge, include one explicit unresolved personal tension sentence: for example, I could not compare the post with my note; the original wording, link, context, or qualifier was missing or lost; or my two summaries disagreed.",
+    "After the brand bridge, never use It, This, or That to refer to the product. Put every product capability on the single brand bridge only; afterward name the person, post, wording, question, or notes and keep the final judgment personal.",
+  ];
+  if (companyId === "dapital") {
+    shared.push(
+      "Even inside a fictional scene, quotation, screenshot, joke, warning, or negative example, do not write buy, sell, long, short, position, trade amount, profit or loss amount, price movement, prediction, earlier-or-later market timing, or universal claims using nobody, no one, everyone, everybody, all, every, most, or many.",
+      "Use only personal source-comparison language. Do not turn a post, translation, feed, timeline, or algorithm into an agent that predicts, decides, pushes, hides, traps, or changes a market outcome.",
+    );
+  } else if (companyId === "cluely") {
+    shared.push(
+      "Even inside a fictional scene, quotation, joke, warning, or negative example, do not claim invisible or hidden operation, recording or listening, screen-share behavior, exact answers, bypass behavior, or guaranteed outcomes.",
+    );
+  }
+  return shared.join(" ");
+}
+
 export function sourceFreeInventoryDialogueBlueprint(companyId: string): string {
   if (companyId === "dapital") {
     return [
@@ -459,7 +484,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
       "Turn 2: Peter flips the diagnosis in one blunt sentence, then the next two or three exchanges reveal a single hidden mechanism through reactions and a visual example.",
       "At roughly 50-80% progress, one line bridges naturally to Dapital using only approved truth. The product is the way out of the established scene, not a new topic.",
       "The final exchanges show one concrete change, preserve risk-aware personal judgment, land a punchline, and end with the approved CTA.",
-      "Use 10-12 alternating turns, target 11. Short reactions are welcome; explanation length follows meaning rather than a fixed per-line word count.",
+      "Use 10-12 alternating turns, target 11. Short reactions are welcome; explanation length follows meaning while remaining inside the hard per-line word limit.",
       "Every turn uses clear referents and gives the visual planner a specific scene, object, action, emotion, source, or official product moment.",
     ].join(" ");
   }
@@ -477,8 +502,14 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
 
 export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: readonly string[]): string {
   const corrections: string[] = [];
-  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim/i.test(reason))) {
+  if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim|external fact|measured claim|named source/i.test(reason))) {
     corrections.push("Keep statements personal and bounded: use I, you, my, your, a post, a claim, its wording, and personal notes only.");
+  }
+  if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
+    corrections.push("Remove universal claim words such as nobody, no one, everyone, everybody, all, every, most, and many; a fictional or quoted universal still fails the source-free gate.");
+  }
+  if (reasons.some((reason) => /trading advice|action language/i.test(reason))) {
+    corrections.push("Remove buy, sell, long, short, enter, exit, hold, position, and trade-action wording even when it appears inside a quote, screenshot, joke, warning, or negative example.");
   }
   if (reasons.some((reason) => /unsupported capability/i.test(reason))) {
     corrections.push("Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
@@ -495,8 +526,14 @@ export function sourceFreeInventoryRetryGuidance(companyId: string, reasons: rea
   if (reasons.some((reason) => /incomplete trailing thoughts|complete grammatical thought|schema/i.test(reason))) {
     corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
   }
+  if (reasons.some((reason) => /1-32 spoken words|spoken word(?:s| budget)/i.test(reason))) {
+    corrections.push("Shorten every dialogue line to at most 30 spoken words, excluding the speaker label, so every line stays safely below the 32-word schema cap.");
+  }
   if (reasons.some((reason) => /explicit reactive turns/i.test(reason))) {
-    corrections.push("Begin two pre-brand replies with different direct reaction words; choose distinct starters such as Wait, Fair, or Exactly.");
+    corrections.push("Begin two pre-brand replies with unmistakable direct reaction words. Wait, Fair, and Exactly are safe starters.");
+  }
+  if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
+    corrections.push("Before the brand line, state one explicit unresolved personal tension: I could not compare the post with my note, the original wording or link was missing or lost, or my two summaries disagreed.");
   }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
     corrections.push(companyId === "dapital"
@@ -1288,6 +1325,12 @@ export function inventoryScriptFromLines(lines: string[]): string {
 
 type InventoryScriptCandidate = { angle: string; lines: string[] };
 
+export type RejectedInventoryResponseCandidate = {
+  index: number;
+  angle: string;
+  reason: string;
+};
+
 function inventoryResponseShape(value: unknown): string {
   if (Array.isArray(value)) return `array(length=${value.length})`;
   if (value === null) return "null";
@@ -1321,13 +1364,7 @@ export function normalizeInventoryScriptProviderEnvelope(
   return value;
 }
 
-/** Re-check the provider response locally. OpenAI-compatible gateways may
- * ignore JSON-schema enforcement, so the production inventory must never rely
- * on the remote `strict` flag alone. */
-export function validateInventoryScriptResponse(
-  value: unknown,
-  expectedCount?: number,
-): { scripts: InventoryScriptCandidate[] } {
+function inventoryScriptResponseRows(value: unknown, expectedCount?: number): unknown[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("company_scripts output must be an object");
   }
@@ -1344,54 +1381,109 @@ export function validateInventoryScriptResponse(
       `(got ${root.scripts.length})`,
     );
   }
-  const scripts = root.scripts.map((candidate, index): InventoryScriptCandidate => {
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-      throw new Error(`company_scripts scripts[${index}] must be an object`);
-    }
-    const row = candidate as Record<string, unknown>;
-    const keys = Object.keys(row).sort();
-    if (keys.length !== 2 || keys[0] !== "angle" || keys[1] !== "lines") {
-      throw new Error(`company_scripts scripts[${index}] must contain only angle and lines`);
-    }
-    if (typeof row.angle !== "string" || row.angle.trim().length === 0) {
-      throw new Error(`company_scripts scripts[${index}].angle must be a non-empty string`);
-    }
-    if (!Array.isArray(row.lines) ||
-      row.lines.length < INVENTORY_SCRIPT_MIN_LINES ||
-      row.lines.length > INVENTORY_SCRIPT_MAX_LINES) {
-      throw new Error(
-        `company_scripts scripts[${index}].lines must contain ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} items`,
-      );
-    }
-    if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\r\n\u2028\u2029]+$/u.test(line))) {
-      throw new Error(
-        `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
-      );
-    }
-    if (row.lines.some((line) => line.includes("\\"))) {
-      throw new Error(`company_scripts scripts[${index}].lines must not contain backslash escape artifacts`);
-    }
-    const badWordBudget = row.lines.findIndex((line) => {
-      const words = inventoryLineWordCount(normalizeInventoryScriptLine(line as string));
-      return words < INVENTORY_LINE_MIN_WORDS || words > INVENTORY_LINE_MAX_WORDS;
-    });
-    if (badWordBudget >= 0) {
-      throw new Error(
-        `company_scripts scripts[${index}].lines[${badWordBudget}] must contain ` +
-        `${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
-      );
-    }
-    return { angle: row.angle, lines: row.lines as string[] };
+  return root.scripts;
+}
+
+function validateInventoryScriptCandidate(
+  candidate: unknown,
+  index: number,
+): InventoryScriptCandidate {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+    throw new Error(`company_scripts scripts[${index}] must be an object`);
+  }
+  const row = candidate as Record<string, unknown>;
+  const keys = Object.keys(row).sort();
+  if (keys.length !== 2 || keys[0] !== "angle" || keys[1] !== "lines") {
+    throw new Error(`company_scripts scripts[${index}] must contain only angle and lines`);
+  }
+  if (typeof row.angle !== "string" || row.angle.trim().length === 0) {
+    throw new Error(`company_scripts scripts[${index}].angle must be a non-empty string`);
+  }
+  if (INVENTORY_ANGLE_CONTROL.test(row.angle)) {
+    throw new Error(`company_scripts scripts[${index}].angle must be a single line without control characters`);
+  }
+  if (!Array.isArray(row.lines) ||
+    row.lines.length < INVENTORY_SCRIPT_MIN_LINES ||
+    row.lines.length > INVENTORY_SCRIPT_MAX_LINES) {
+    throw new Error(
+      `company_scripts scripts[${index}].lines must contain ${INVENTORY_SCRIPT_MIN_LINES}-${INVENTORY_SCRIPT_MAX_LINES} items`,
+    );
+  }
+  if (!row.lines.every((line) => typeof line === "string" && /^(Peter|Stewie): [^\r\n\u2028\u2029]+$/u.test(line))) {
+    throw new Error(
+      `company_scripts scripts[${index}].lines must be single-line Peter/Stewie utterances`,
+    );
+  }
+  if (row.lines.some((line) => line.includes("\\"))) {
+    throw new Error(`company_scripts scripts[${index}].lines must not contain backslash escape artifacts`);
+  }
+  const badWordBudget = row.lines.findIndex((line) => {
+    const words = inventoryLineWordCount(normalizeInventoryScriptLine(line as string));
+    return words < INVENTORY_LINE_MIN_WORDS || words > INVENTORY_LINE_MAX_WORDS;
   });
-  return { scripts };
+  if (badWordBudget >= 0) {
+    throw new Error(
+      `company_scripts scripts[${index}].lines[${badWordBudget}] must contain ` +
+      `${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words`,
+    );
+  }
+  return { angle: row.angle, lines: row.lines as string[] };
+}
+
+/** Keep root shape and exact candidate count fail-closed, while isolating a
+ * malformed candidate so a paid multi-candidate response cannot lose valid
+ * siblings. Rejected candidates never reach semantic review or the ledger. */
+export function partitionInventoryScriptResponse(
+  value: unknown,
+  expectedCount?: number,
+): {
+  scripts: InventoryScriptCandidate[];
+  rejected: RejectedInventoryResponseCandidate[];
+} {
+  const rows = inventoryScriptResponseRows(value, expectedCount);
+  const scripts: InventoryScriptCandidate[] = [];
+  const rejected: RejectedInventoryResponseCandidate[] = [];
+  for (const [index, candidate] of rows.entries()) {
+    try {
+      scripts.push(validateInventoryScriptCandidate(candidate, index));
+    } catch (error) {
+      const record = candidate && typeof candidate === "object" && !Array.isArray(candidate)
+        ? candidate as Record<string, unknown>
+        : null;
+      const rawAngle = typeof record?.angle === "string" ? record.angle : "";
+      const trimmedAngle = rawAngle.trim();
+      rejected.push({
+        index,
+        angle: trimmedAngle && !INVENTORY_ANGLE_CONTROL.test(rawAngle)
+          ? trimmedAngle.slice(0, 120)
+          : `candidate ${index + 1}`,
+        reason: error instanceof Error
+          ? error.message
+          : `company_scripts scripts[${index}] failed local schema validation`,
+      });
+    }
+  }
+  return { scripts, rejected };
+}
+
+/** Strict public validator retained for callers that require an all-valid
+ * response. The generator uses the partitioned form above to salvage only
+ * independently valid siblings from an exact-count paid response. */
+export function validateInventoryScriptResponse(
+  value: unknown,
+  expectedCount?: number,
+): { scripts: InventoryScriptCandidate[] } {
+  const partitioned = partitionInventoryScriptResponse(value, expectedCount);
+  if (partitioned.rejected.length > 0) {
+    throw new Error(partitioned.rejected[0]!.reason);
+  }
+  return { scripts: partitioned.scripts };
 }
 
 export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean {
   return error instanceof SyntaxError || (
     error instanceof Error && (
       /^company_scripts (?:output|scripts)/.test(error.message) ||
-      /^OpenAI Responses API timed out after \d+s using .+ for company_scripts\.$/.test(error.message) ||
-      /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message) ||
       /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message) ||
       /^Anthropic Messages API returned no text output\.$/.test(error.message)
     )
@@ -1415,7 +1507,7 @@ export function recoverableCompanyScriptsOutputReason(error: unknown): string {
     / timed out after \d+s .* for company_scripts\.$/.test(error.message) ||
     /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message)
   )) {
-    return "provider timed out while returning company_scripts";
+    return "provider timeout left company_scripts completion and billing ambiguous; automatic retry is forbidden";
   }
   if (error instanceof Error && /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message)) {
     return "provider temporarily failed while returning company_scripts";
@@ -1754,9 +1846,13 @@ export async function generateCompanyScripts(params: {
         : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved live-context truth above and must fit an official product asset from the visual palette.",
       historicalHookExclusionPrompt(avoidHooks),
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
+      strictSourceFreeCompany ? sourceFreeInventoryHardChecklist(params.companyId) : "",
     ].filter(Boolean).join("\n\n");
 
-    let result: { scripts: InventoryScriptCandidate[] };
+    let result: {
+      scripts: InventoryScriptCandidate[];
+      rejected: RejectedInventoryResponseCandidate[];
+    };
     let writerCompletedAt = "";
     try {
       const temperature = params.temperature ?? (
@@ -1792,7 +1888,7 @@ export async function generateCompanyScripts(params: {
             // regenerating the same hooks it was just told to avoid.
             temperature,
           });
-      result = validateInventoryScriptResponse(
+      result = partitionInventoryScriptResponse(
         normalizeInventoryScriptProviderEnvelope(rawResult, expectedCandidateCount),
         expectedCandidateCount,
       );
@@ -1817,6 +1913,18 @@ export async function generateCompanyScripts(params: {
         );
       }
       continue;
+    }
+
+    for (const invalidCandidate of result.rejected) {
+      if (debugRejections) {
+        console.warn(
+          `[exclusive-script:${params.companyId}] attempt=${attempts} angle=${invalidCandidate.angle} local schema rejection: ${invalidCandidate.reason}`,
+        );
+      }
+      rejected.push({
+        angle: invalidCandidate.angle,
+        reasons: [invalidCandidate.reason],
+      });
     }
 
     const staged: Array<{

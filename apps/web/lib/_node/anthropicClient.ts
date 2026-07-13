@@ -1,4 +1,5 @@
 import { parseStructuredJsonText } from "@/lib/structuredOutput";
+import { claimOpenAIUsageBudget } from "@/lib/_node/openaiClient";
 
 const OFFICIAL_ANTHROPIC_API_BASE = "https://api.anthropic.com/v1";
 const DEFAULT_ANTHROPIC_MODEL =
@@ -25,6 +26,7 @@ type ClaudeClientDeps = {
   apiKey?: string;
   messagesUrl?: string;
   fetch?: typeof fetch;
+  claimUsage?: typeof claimOpenAIUsageBudget;
 };
 
 type ClaudeTextOptions = {
@@ -57,10 +59,15 @@ async function fetchWithRetry(
   init: RequestInit,
   attempts = 4,
   fetchImpl: typeof fetch = fetch,
+  beforeAttempt?: () => Promise<void>,
 ): Promise<Response> {
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= attempts; attempt++) {
+    // Reserve the shared response budget immediately before every outbound
+    // attempt. Retried HTTP requests are separately billable and must never
+    // be hidden behind a single counter claim.
+    await beforeAttempt?.();
     try {
       const response = await fetchImpl(url, init);
       if (!response.ok && isRetryableStatus(response.status) && attempt < attempts) {
@@ -115,58 +122,64 @@ async function claudeMessage({
   const timeout = controller
     ? setTimeout(() => controller.abort(), timeoutMs)
     : null;
-  const response = await fetchWithRetry(deps?.messagesUrl ?? resolveAnthropicMessagesUrl(), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    signal: controller?.signal,
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      temperature,
-      system,
-      messages: [
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
-      ...(outputSchema ? {
-        output_config: {
-          format: {
-            type: "json_schema",
-            schema: outputSchema,
+  try {
+    const response = await fetchWithRetry(deps?.messagesUrl ?? resolveAnthropicMessagesUrl(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      signal: controller?.signal,
+      body: JSON.stringify({
+        model,
+        max_tokens: maxTokens,
+        temperature,
+        system,
+        messages: [
+          {
+            role: "user",
+            content: prompt,
           },
-        },
-      } : {}),
-    }),
-  }, Math.max(1, Math.floor(requestAttempts)), deps?.fetch ?? fetch).finally(() => {
+        ],
+        ...(outputSchema ? {
+          output_config: {
+            format: {
+              type: "json_schema",
+              schema: outputSchema,
+            },
+          },
+        } : {}),
+      }),
+    }, Math.max(1, Math.floor(requestAttempts)), deps?.fetch ?? fetch, () =>
+      (deps?.claimUsage ?? claimOpenAIUsageBudget)("responses", model));
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new Error(`Anthropic Messages API failed (${response.status}): ${body}`);
+    }
+
+    // Keep the deadline armed until the entire body has been consumed. A
+    // gateway can send headers and then stall; clearing at fetch() resolution
+    // would leave a paid transient unit hung without an execution deadline.
+    const payload = (await response.json()) as AnthropicMessagesResponse;
+    const text =
+      payload.content
+        ?.filter((part): part is AnthropicTextBlock => part.type === "text")
+        .map((part) => part.text)
+        .join("")
+        .trim() ?? "";
+
+    return {
+      text,
+      stopReason: typeof payload.stop_reason === "string" ? payload.stop_reason : null,
+    };
+  } finally {
     if (timeout) {
       clearTimeout(timeout);
     }
-  });
-
-  if (!response.ok) {
-    const body = await response.text();
-    throw new Error(`Anthropic Messages API failed (${response.status}): ${body}`);
   }
-
-  const payload = (await response.json()) as AnthropicMessagesResponse;
-  const text =
-    payload.content
-      ?.filter((part): part is AnthropicTextBlock => part.type === "text")
-      .map((part) => part.text)
-      .join("")
-      .trim() ?? "";
-
-  return {
-    text,
-    stopReason: typeof payload.stop_reason === "string" ? payload.stop_reason : null,
-  };
 }
 
 export async function claudeText(options: ClaudeTextOptions): Promise<string> {

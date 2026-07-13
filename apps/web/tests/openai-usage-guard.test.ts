@@ -339,6 +339,86 @@ describe("OpenAI cross-process usage guard", () => {
     assert.equal(state.responses, 1);
   });
 
+  it("counts Anthropic-compatible requests against the shared responses ceiling", async () => {
+    const attemptDir = path.join(generatedDir, "anthropic-response-budget");
+    const source = [
+      "let outboundAttempts = 0;",
+      "globalThis.fetch = async () => { outboundAttempts += 1; return Response.json({ content: [{ type: 'text', text: '{\\\"ok\\\":true}' }], stop_reason: 'end_turn' }); };",
+      "const { claudeStructuredOutput } = await import('./lib/_node/anthropicClient.ts');",
+      "const options = { prompt: 'mock only', schemaName: 'mock_anthropic_budget', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false }, model: 'claude-sonnet-5', requestAttempts: 1 };",
+      "await claudeStructuredOutput(options);",
+      "try {",
+      "  await claudeStructuredOutput(options);",
+      "  throw new Error('expected the shared response budget to block the second request');",
+      "} catch (error) {",
+      "  if (!/daily responses limit reached/i.test(error instanceof Error ? error.message : String(error))) throw error;",
+      "}",
+      "if (outboundAttempts !== 1) throw new Error(`expected one outbound attempt, saw ${outboundAttempts}`);",
+    ].join("\n");
+    await execFileAsync(process.execPath, [
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "--eval",
+      source,
+    ], {
+      cwd: webRoot,
+      env: {
+        ...process.env,
+        GENERATED_DIR: attemptDir,
+        ANTHROPIC_API_KEY: "mock-key-never-sent",
+        OPENAI_DAILY_RESPONSES_LIMIT: "1",
+        OPENAI_DAILY_IMAGE_LIMIT: "1",
+      },
+      maxBuffer: 1024 * 1024,
+    });
+    const state = JSON.parse(await readFile(
+      path.join(attemptDir, "history", "openai-usage-guard.json"),
+      "utf8",
+    )) as { responses?: number };
+    assert.equal(state.responses, 1);
+  });
+
+  it("keeps the OpenAI response deadline armed through body consumption", async () => {
+    const attemptDir = path.join(generatedDir, "openai-body-timeout");
+    const source = [
+      "globalThis.fetch = async (_input, init) => new Response(new ReadableStream({ start(controller) { init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')), { once: true }); } }), { status: 200, headers: { 'content-type': 'application/json' } });",
+      "const { openaiStructuredOutput } = await import('./lib/_node/openaiClient.ts');",
+      "const startedAt = Date.now();",
+      "try {",
+      "  await openaiStructuredOutput({ prompt: 'mock only', schemaName: 'mock_body_timeout', schema: { type: 'object', properties: {}, additionalProperties: false }, requestAttempts: 1, timeoutMs: 25 });",
+      "  throw new Error('expected the response body deadline to abort');",
+      "} catch (error) {",
+      "  if (!/Responses API timed out/i.test(error instanceof Error ? error.message : String(error))) throw error;",
+      "}",
+      "if (Date.now() - startedAt >= 1000) throw new Error('response body deadline did not fire promptly');",
+    ].join("\n");
+    await execFileAsync(process.execPath, [
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "--eval",
+      source,
+    ], {
+      cwd: webRoot,
+      env: {
+        ...process.env,
+        GENERATED_DIR: attemptDir,
+        OPENAI_API_KEY: "mock-key-never-sent",
+        OPENAI_DAILY_RESPONSES_LIMIT: "2",
+        OPENAI_DAILY_IMAGE_LIMIT: "2",
+      },
+      maxBuffer: 1024 * 1024,
+    });
+    const state = JSON.parse(await readFile(
+      path.join(attemptDir, "history", "openai-usage-guard.json"),
+      "utf8",
+    )) as { responses?: number };
+    assert.equal(state.responses, 1);
+  });
+
   it("fails closed on malformed current-day state before any outbound HTTP attempt", async () => {
     const malformedDir = path.join(generatedDir, "malformed-state");
     const historyDir = path.join(malformedDir, "history");
