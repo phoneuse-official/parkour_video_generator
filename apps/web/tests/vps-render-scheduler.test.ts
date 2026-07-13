@@ -694,6 +694,15 @@ describe("VPS render scheduler gate", () => {
     }, resumed, 2);
     assert.equal(args[args.indexOf("--unit") + 1], resumed);
     assert.ok(args.includes("--collect"));
+    const systemdProperties = args.filter((_, index) => args[index - 1] === "--property");
+    assert.deepEqual(systemdProperties, [
+      "EnvironmentFile=/opt/parkourforge/.env.local",
+      "EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env",
+      "OOMScoreAdjust=500",
+      "Nice=5",
+      "Restart=no",
+    ]);
+    assert.equal(systemdProperties.some((property) => property.startsWith("Environment=")), false);
     assert.deepEqual(args.slice(-3, -1), ["/bin/bash", "-lc"]);
     assert.match(args.at(-1) ?? "", /\/bin\/bash -lc 'pnpm render'/);
     assert.throws(
