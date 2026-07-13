@@ -12,6 +12,7 @@ from pathlib import Path
 
 PATTERNS = (
     re.compile(r"cli-render-batch"),
+    re.compile(r"lib/dapitalClientBatch\.ts.*--run-(?:supply|batch)="),
     re.compile(r"remotion(?:[^A-Za-z0-9]|$).*render"),
 )
 
@@ -53,8 +54,14 @@ def self_test() -> None:
         assert count_render_processes(root) == 1
         _fake_process(root, 102, "node", "node cli-render-batch.ts --execute")
         _fake_process(root, 103, "node", "node remotion render Composition out.mp4")
-        assert count_render_processes(root) == 3
-        assert count_render_processes(root, exclude_pids={101, 102, 103}) == 0
+        _fake_process(
+            root,
+            104,
+            "node",
+            "node apps/web/lib/dapitalClientBatch.ts --run-supply=/data/run",
+        )
+        assert count_render_processes(root) == 4
+        assert count_render_processes(root, exclude_pids={101, 102, 103, 104}) == 0
     print("render process counter self-test passed (0/1/N)")
 
 

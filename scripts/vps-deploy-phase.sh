@@ -87,6 +87,34 @@ require_unit_stopped() {
   return 1
 }
 
+validate_exclusive_production_workbook() {
+  local release_root="$1" company_id="$2" workbook="$3"
+  local node="$release_root/.runtime/node-bin/node"
+  local checker="$release_root/apps/web/scripts/check-exclusive-production-inventory.ts"
+  local env_file=/opt/parkourforge/.env.local
+  local counts total producible excluded
+  [ -x "$node" ] || { echo "Pinned Node is missing for Exclusive inventory validation: $node" >&2; return 1; }
+  [ -f "$checker" ] || { echo "Exclusive inventory validator is missing: $checker" >&2; return 1; }
+  [ -f "$workbook" ] || { echo "Exclusive workbook is missing: $workbook" >&2; return 1; }
+  [ -f "$env_file" ] || { echo "Production env is missing for Exclusive inventory validation: $env_file" >&2; return 1; }
+  counts=$(
+    cd "$release_root/apps/web" || exit 1
+    "$node" --env-file="$env_file" --conditions=react-server --import tsx "$checker" \
+      "--company=$company_id" "--workbook=$workbook" --format=tsv
+  )
+  IFS="$(printf '\t')" read -r total producible excluded <<EOF
+$counts
+EOF
+  [[ "$total" =~ ^[0-9]+$ ]] || { echo "Invalid Exclusive inventory total for $company_id: $counts" >&2; return 1; }
+  [[ "$producible" =~ ^[0-9]+$ ]] || { echo "Invalid Exclusive producible count for $company_id: $counts" >&2; return 1; }
+  [[ "$excluded" =~ ^[0-9]+$ ]] || { echo "Invalid Exclusive excluded count for $company_id: $counts" >&2; return 1; }
+  [ $((producible + excluded)) -eq "$total" ] || {
+    echo "Exclusive inventory accounting mismatch for $company_id: $counts" >&2
+    return 1
+  }
+  echo "$company_id production inventory: $producible producible contracts; $excluded historical/invalid rows retained ($total total)."
+}
+
 prepare_runtime() {
   stage="$1"
   state_root=/opt/parkourforge-runtime
@@ -106,29 +134,14 @@ prepare_runtime() {
     web_stage=$(mktemp -d "$state_root/.web-local.migrating.XXXXXX")
     chmod 0700 "$web_stage"
     cp -a "$legacy_web/." "$web_stage/"
-    python3 - "$web_stage" <<'PY'
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-checks = {"dapital-scripts-v3.json": 50, "cluely-scripts-v3-client.json": 50}
-for name, minimum in checks.items():
-    payload = json.loads((root / name).read_text())
-    count = len(payload if isinstance(payload, list) else payload.get("scripts", []))
-    if count < minimum:
-        raise SystemExit(f"{name} has only {count} scripts (<{minimum})")
-(root / ".migration-complete").write_text("validated\n")
-PY
+    validate_exclusive_production_workbook "$stage" dapital "$web_stage/dapital-scripts-v3.json"
+    validate_exclusive_production_workbook "$stage" cluely "$web_stage/cluely-scripts-v3-client.json"
+    printf 'validated\n' > "$web_stage/.migration-complete"
     mv -T "$web_stage" "$web_state"
   fi
   chmod 0700 "$web_state"
-  python3 - "$web_state" <<'PY'
-import json, pathlib, sys
-root = pathlib.Path(sys.argv[1])
-for name, minimum in (("dapital-scripts-v3.json", 50), ("cluely-scripts-v3-client.json", 50)):
-    payload = json.loads((root / name).read_text())
-    count = len(payload if isinstance(payload, list) else payload.get("scripts", []))
-    if count < minimum:
-        raise SystemExit(f"invalid external state: {name} count={count}")
-PY
+  validate_exclusive_production_workbook "$stage" dapital "$web_state/dapital-scripts-v3.json"
+  validate_exclusive_production_workbook "$stage" cluely "$web_state/cluely-scripts-v3-client.json"
 
   projectx_state="$state_root/projectx"
   if [ ! -f "$projectx_state/.migration-complete" ]; then

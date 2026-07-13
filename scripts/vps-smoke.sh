@@ -42,6 +42,25 @@ process_env_val() {
     | awk -F= -v k="$key" '$1==k {print substr($0, length(k)+2)}' \
     | tail -1
 }
+session_json_is_open_access() {
+  printf '%s' "$1" | "$PYTHON" -c '
+import json
+import sys
+
+payload = json.load(sys.stdin)
+operator = payload.get("operator")
+valid = (
+    payload.get("ok") is True
+    and payload.get("configured") is True
+    and payload.get("authenticationRequired") is False
+    and isinstance(operator, dict)
+    and operator.get("email") == "open-access@parkourforge.local"
+    and operator.get("name") == "Open Access"
+    and operator.get("expiresAt") is None
+)
+raise SystemExit(0 if valid else 1)
+' >/dev/null 2>&1
+}
 
 # ── 1. systemd units ─────────────────────────────────────────────────────
 # Required core units. NOTE: never `systemctl restart` a list containing a unit
@@ -168,8 +187,10 @@ else
              NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE DAPITAL_BROLL_LIBRARY_ROOT \
              DAPITAL_RENDER_DIR CLUELY_RENDER_DIR DAPITAL_SCRIPT_XLSX \
              CLUELY_SCRIPT_XLSX DAPITAL_COVER_IMAGE CLUELY_COVER_IMAGE \
-             SPEED_MEME_SELECTED_DIR OPERATOR_AUTH_SECRET OPERATOR_EMAIL \
+             SPEED_MEME_SELECTED_DIR OPERATOR_AUTH_DISABLED \
+             OPERATOR_AUTH_SECRET OPERATOR_EMAIL \
              OPERATOR_PASSWORD_HASH ARTIFACT_DOWNLOAD_SECRET \
+             OPENAI_DAILY_IMAGE_LIMIT OPENAI_DAILY_RESPONSES_LIMIT \
              HARD_AD_UPLOAD_TICKET_SECRET HARD_AD_UPLOAD_ALLOWED_ORIGINS; do
     v=$(env_val "$key")
     [ -n "$v" ] && ok "env $key set" || bad "env $key MISSING in $ENV_FILE"
@@ -210,6 +231,42 @@ else
       && ok "unit $unit shares the hard-ad upload CORS origins" \
       || bad "unit $unit hard-ad upload CORS origins are missing or differ"
   done
+  openai_image_limit=$(env_val OPENAI_DAILY_IMAGE_LIMIT)
+  openai_responses_limit=$(env_val OPENAI_DAILY_RESPONSES_LIMIT)
+  operator_auth_disabled=$(env_val OPERATOR_AUTH_DISABLED)
+  [ "$operator_auth_disabled" = "1" ] \
+    && ok "deploy env explicitly sets OPERATOR_AUTH_DISABLED=1" \
+    || bad "deploy env OPERATOR_AUTH_DISABLED must be exactly 1"
+  for budget in "images:$openai_image_limit" "responses:$openai_responses_limit"; do
+    budget_name=${budget%%:*}
+    budget_value=${budget#*:}
+    case "$budget_value" in
+      ""|*[!0-9]*)
+        bad "OpenAI daily $budget_name budget must be a finite positive integer (0 means unlimited, not disabled)"
+        ;;
+      *)
+        if [ "$budget_value" -gt 0 ]; then
+          ok "OpenAI daily $budget_name budget is finite ($budget_value/day)"
+        else
+          bad "OpenAI daily $budget_name budget must be positive (0 means unlimited, not disabled)"
+        fi
+        ;;
+    esac
+  done
+  for unit in $web_runtime_units; do
+    live_operator_auth_disabled=$(process_env_val "$unit" OPERATOR_AUTH_DISABLED)
+    live_image_limit=$(process_env_val "$unit" OPENAI_DAILY_IMAGE_LIMIT)
+    live_responses_limit=$(process_env_val "$unit" OPENAI_DAILY_RESPONSES_LIMIT)
+    [ "$live_operator_auth_disabled" = "1" ] \
+      && ok "unit $unit loaded OPERATOR_AUTH_DISABLED=1" \
+      || bad "unit $unit OPERATOR_AUTH_DISABLED='$live_operator_auth_disabled' (expected 1)"
+    [ "$live_image_limit" = "$openai_image_limit" ] && [ -n "$live_image_limit" ] \
+      && ok "unit $unit loaded OPENAI_DAILY_IMAGE_LIMIT=$live_image_limit" \
+      || bad "unit $unit OPENAI_DAILY_IMAGE_LIMIT='$live_image_limit' differs from deploy env"
+    [ "$live_responses_limit" = "$openai_responses_limit" ] && [ -n "$live_responses_limit" ] \
+      && ok "unit $unit loaded OPENAI_DAILY_RESPONSES_LIMIT=$live_responses_limit" \
+      || bad "unit $unit OPENAI_DAILY_RESPONSES_LIMIT='$live_responses_limit' differs from deploy env"
+  done
   # web must execute locally, never self-proxy (checklist rule)
   if [ -n "$(env_val PRODUCTION_WORKER_BASE_URL)" ]; then
     bad "PRODUCTION_WORKER_BASE_URL set in $ENV_FILE — web service would self-proxy"
@@ -222,9 +279,15 @@ fi
 RELEASE_MANIFEST="$ROOT/.release-manifest.json"
 if [ -f "$RELEASE_MANIFEST" ]; then
   release_sha=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sha", ""))' "$RELEASE_MANIFEST" 2>/dev/null)
-  [ -n "$release_sha" ] && [ "$release_sha" != "unknown" ] \
-    && ok "release manifest identifies $release_sha" \
-    || bad "release manifest has no valid sha"
+  if [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    ok "release manifest identifies 40-hex sha $release_sha"
+    resolved_release=$(readlink -f "$ROOT" 2>/dev/null)
+    [ "$resolved_release" = "/opt/parkourforge-releases/$release_sha" ] \
+      && ok "current symlink resolves to manifest release" \
+      || bad "current root '$resolved_release' does not match manifest release /opt/parkourforge-releases/$release_sha"
+  else
+    bad "release manifest has no valid 40-hex sha"
+  fi
   rollback_record=$("$PYTHON" -c 'import json,sys; r=json.load(open(sys.argv[1])).get("rollback",{}); print("\t".join(str(r.get(k,"")) for k in ("preActivationSnapshot","remixMarkerState","previousTarget")))' "$RELEASE_MANIFEST" 2>/dev/null)
   IFS="$(printf '\t')" read -r rollback_snapshot rollback_marker_state rollback_previous <<EOF
 $rollback_record
@@ -402,15 +465,34 @@ check_file "$live_dapital_scripts"  "dapital workbook"
 check_file "$live_cluely_scripts"   "cluely workbook"
 check_file "$live_dapital_cover"  "dapital cover image"
 check_file "$live_cluely_cover"   "cluely cover image"
-script_count() {
-  "$PYTHON" -c 'import json,sys; p=json.load(open(sys.argv[1])); print(len(p if isinstance(p,list) else p.get("scripts",[])))' "$1" 2>/dev/null
+check_production_inventory() {
+  local company_id="$1" workbook="$2"
+  local checker="$ROOT/apps/web/scripts/check-exclusive-production-inventory.ts"
+  local node="$ROOT/.runtime/node-bin/node"
+  local counts total producible excluded
+  if counts=$(
+    cd "$ROOT/apps/web" 2>/dev/null &&
+    "$node" --env-file="$ENV_FILE" --conditions=react-server --import tsx "$checker" \
+      "--company=$company_id" "--workbook=$workbook" --format=tsv 2>/dev/null
+  ); then
+    IFS="$(printf '\t')" read -r total producible excluded <<EOF
+$counts
+EOF
+    if ! [[ "$total" =~ ^[0-9]+$ && "$producible" =~ ^[0-9]+$ && "$excluded" =~ ^[0-9]+$ ]]; then
+      bad "$company_id production inventory returned malformed counts: $counts"
+    elif [ $((producible + excluded)) -ne "$total" ]; then
+      bad "$company_id production inventory accounting mismatch: $counts"
+    elif [ "$producible" -gt 0 ]; then
+      ok "$company_id workbook has $producible producible contracts ($excluded historical/invalid retained)"
+    else
+      warn "$company_id workbook has 0 producible contracts; all $excluded historical rows are retained and the first batch must auto-supply its shortage"
+    fi
+  else
+    bad "$company_id production inventory validation failed"
+  fi
 }
-dapital_count=$(script_count "$live_dapital_scripts")
-cluely_count=$(script_count "$live_cluely_scripts")
-[ "$dapital_count" -ge 50 ] && ok "dapital workbook has $dapital_count scripts" \
-  || bad "dapital workbook has only ${dapital_count:-0} scripts"
-[ "$cluely_count" -ge 50 ] && ok "cluely workbook has $cluely_count scripts" \
-  || bad "cluely workbook has only ${cluely_count:-0} scripts"
+check_production_inventory dapital "$live_dapital_scripts"
+check_production_inventory cluely "$live_cluely_scripts"
 check_pool "$(env_val DAPITAL_BROLL_LIBRARY_ROOT)/clips" "broll library clips" 10
 check_pool "$GEN_DIR/broll"        "materialized generated-broll pool" 50
 check_pool "$GEN_DIR/backgrounds"  "backgrounds pool" 5
@@ -452,6 +534,21 @@ nginx -t >/dev/null 2>&1 && ok "nginx -t passes" || bad "nginx -t FAILS"
 baks=$(ls /etc/nginx/sites-enabled/*.bak 2>/dev/null)
 [ -z "$baks" ] && ok "no .bak files in sites-enabled" \
               || bad "backup files inside sites-enabled (nginx loads ALL files): $baks"
+
+local_session_json=$(curl -fsS --max-time 10 \
+  http://127.0.0.1:3000/api/auth/session 2>/dev/null || true)
+if session_json_is_open_access "$local_session_json"; then
+  ok "local session API confirms authenticationRequired=false with Open Access identity"
+else
+  bad "local session API must return authenticationRequired=false with Open Access identity"
+fi
+public_session_json=$(curl -fsS --max-time 10 \
+  "$PRODUCTION_ORIGIN/api/auth/session" 2>/dev/null || true)
+if session_json_is_open_access "$public_session_json"; then
+  ok "canonical public session API confirms authenticationRequired=false with Open Access identity"
+else
+  bad "canonical public session API must return authenticationRequired=false with Open Access identity"
+fi
 
 # ── 10. public HTTPS seams (through nginx, as Vercel/browsers see them) ──
 PUB=$(env_val NEXT_PUBLIC_VIDEO_WORKER_PUBLIC_BASE)
@@ -519,13 +616,8 @@ if [ -n "$PUB" ]; then
   # same TLS vhost, Nginx locations, app auth, and worker proxy policy that will
   # become public at commit.
   c=$(code "$PUB/api/clients/dapital/renders")
-  if [ "$(env_val OPERATOR_AUTH_DISABLED)" = 1 ]; then
-    [ "$c" = "200" ] && ok "renders API without login -> 200 (explicit open access)" \
-                     || bad "renders API without login -> $c (expected 200)"
-  else
-    [ "$c" = "403" ] && ok "renders API without token -> 403 (auth gate armed)" \
-                     || bad "renders API without token -> $c (expected 403)"
-  fi
+  [ "$c" = "200" ] && ok "renders API without login -> 200 (explicit open access)" \
+                   || bad "renders API without login -> $c (expected 200)"
   direct_worker_c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
     http://127.0.0.1:8789/api/jobs)
   [ "$direct_worker_c" = "403" ] && ok "direct Worker jobs without token -> 403" \
@@ -602,6 +694,12 @@ case "$version_json" in
     [ -n "${release_sha:-}" ] && [ "$route_sha" = "$release_sha" ] \
       && ok "version API matches release manifest ($route_sha)" \
       || bad "version API sha '$route_sha' does not match manifest '${release_sha:-missing}'"
+    route_image_limit=$(printf '%s' "$version_json" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("openAIUsageBudget",{}).get("images",{}).get("limit",""))' 2>/dev/null)
+    route_responses_limit=$(printf '%s' "$version_json" | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("openAIUsageBudget",{}).get("responses",{}).get("limit",""))' 2>/dev/null)
+    [ "$route_image_limit" = "$(env_val OPENAI_DAILY_IMAGE_LIMIT)" ] \
+      && [ "$route_responses_limit" = "$(env_val OPENAI_DAILY_RESPONSES_LIMIT)" ] \
+      && ok "version API reports the finite OpenAI budgets loaded by the web process" \
+      || bad "version API OpenAI budgets differ from deploy env (images=$route_image_limit responses=$route_responses_limit)"
     ;;
   *) bad "version API did not return release identity" ;;
 esac

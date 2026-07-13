@@ -113,6 +113,14 @@ deploy = (root / "scripts/deploy-vps.sh").read_text()
 phase = (root / "scripts/vps-deploy-phase.sh").read_text()
 finalizer = (root / "scripts/vps-deploy-finalizer.sh").read_text()
 smoke = (root / "scripts/vps-smoke.sh").read_text()
+assert "check-exclusive-production-inventory.ts" in phase
+assert "producible contracts" in phase
+assert '--env-file="$env_file"' in phase
+assert "check-exclusive-production-inventory.ts" in smoke
+assert "production inventory validation failed" in smoke
+assert '--env-file="$ENV_FILE"' in smoke
+assert "len(payload if isinstance(payload, list)" not in phase
+assert "script_count()" not in smoke
 for required in (
     "transaction-active",
     "recovery-required",
@@ -316,13 +324,41 @@ assert "systemctl start --wait parkourforge-sqlite-backup.service" in phase_help
 assert 'backup_result=$(systemctl show parkourforge-sqlite-backup.service -p Result --value)' in phase_helper
 assert "persistent deployment finalizer installed" in smoke
 assert "independent deployment finalizer template loaded" in smoke
+env_key_block_start = smoke.index("for key in GENERATED_DIR")
+env_key_block = smoke[env_key_block_start:smoke.index("; do", env_key_block_start)]
+assert "OPERATOR_AUTH_DISABLED" in env_key_block
 for required in (
     'env_val OPERATOR_AUTH_DISABLED',
+    'operator_auth_disabled=$(env_val OPERATOR_AUTH_DISABLED)',
+    '[ "$operator_auth_disabled" = "1" ]',
+    'deploy env OPERATOR_AUTH_DISABLED must be exactly 1',
+    'live_operator_auth_disabled=$(process_env_val "$unit" OPERATOR_AUTH_DISABLED)',
+    '[ "$live_operator_auth_disabled" = "1" ]',
+    'unit $unit loaded OPERATOR_AUTH_DISABLED=1',
+    'payload.get("authenticationRequired") is False',
+    'operator.get("email") == "open-access@parkourforge.local"',
+    'operator.get("name") == "Open Access"',
+    "http://127.0.0.1:3000/api/auth/session",
+    '"$PRODUCTION_ORIGIN/api/auth/session"',
+    'if session_json_is_open_access "$local_session_json"; then',
+    'if session_json_is_open_access "$public_session_json"; then',
+    "local session API confirms authenticationRequired=false with Open Access identity",
+    "canonical public session API confirms authenticationRequired=false with Open Access identity",
     "renders API without login -> 200 (explicit open access)",
     "direct Worker jobs without token -> 403",
     "unsigned worker download -> 403",
+    "OPENAI_DAILY_IMAGE_LIMIT",
+    "OPENAI_DAILY_RESPONSES_LIMIT",
+    "0 means unlimited, not disabled",
+    "version API reports the finite OpenAI budgets loaded by the web process",
+    "release manifest identifies 40-hex sha",
+    "current symlink resolves to manifest release",
 ):
     assert required in smoke, required
+renders_probe_start = smoke.index('c=$(code "$PUB/api/clients/dapital/renders")')
+renders_probe = smoke[renders_probe_start:smoke.index("direct_worker_c=", renders_probe_start)]
+assert "403" not in renders_probe
+assert "auth gate armed" not in smoke
 assert "/etc/systemd/system/parkourforge-.service.d" in phase
 for unit in root.glob("deploy/systemd/parkourforge-*.service"):
     text = unit.read_text()
