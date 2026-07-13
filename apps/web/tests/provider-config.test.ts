@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  anthropicStructuredOutputTransportSchema,
+  assertAnthropicStructuredOutputTransportSchema,
   assertClaudeStructuredStopReason,
   claudeStructuredOutput,
   claudeText,
@@ -82,6 +84,162 @@ describe("provider config", () => {
     assert.throws(
       () => assertClaudeStructuredStopReason("pause_turn", "probe"),
       /unsupported reason pause_turn/,
+    );
+  });
+
+  it("projects validation-only constraints out of the Anthropic wire schema without mutating the original", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        maxItems: { type: "string", default: "property name stays intact" },
+        pattern: { type: "boolean" },
+        format: { type: "number" },
+        scripts: {
+          type: "array",
+          minItems: 3,
+          maxItems: 3,
+          description: "exactly 3 scripts",
+          items: {
+            type: "object",
+            properties: {
+              lines: {
+                type: "array",
+                minItems: 12,
+                maxItems: 12,
+                items: {
+                  type: "string",
+                  minLength: 4,
+                  maxLength: 180,
+                  pattern: "^(Peter|Stewie): .{1,180}$",
+                },
+              },
+            },
+            required: ["lines"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["maxItems", "pattern", "format", "scripts"],
+      additionalProperties: false,
+    };
+    const original = JSON.stringify(schema);
+    const projected = anthropicStructuredOutputTransportSchema(schema) as {
+      properties: {
+        scripts: {
+          minItems?: number;
+          maxItems?: number;
+          description: string;
+          items: {
+            properties: {
+              lines: {
+                minItems?: number;
+                maxItems?: number;
+                description: string;
+                items: {
+                  minLength?: number;
+                  maxLength?: number;
+                  pattern?: string;
+                  description: string;
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+
+    assert.equal(JSON.stringify(schema), original);
+    const projectedPropertyNames = Object.keys(
+      projected.properties as unknown as Record<string, unknown>,
+    );
+    assert.deepEqual(projectedPropertyNames, ["maxItems", "pattern", "format", "scripts"]);
+    assert.equal(projected.properties.scripts.minItems, undefined);
+    assert.equal(projected.properties.scripts.maxItems, undefined);
+    assert.match(projected.properties.scripts.description, /exactly 3 scripts/i);
+    assert.match(projected.properties.scripts.description, /exactly 3 items.*validates/i);
+    const lines = projected.properties.scripts.items.properties.lines;
+    assert.equal(lines.minItems, undefined);
+    assert.equal(lines.maxItems, undefined);
+    assert.match(lines.description, /exactly 12 items.*validates/i);
+    assert.equal(lines.items.minLength, undefined);
+    assert.equal(lines.items.maxLength, undefined);
+    assert.equal(lines.items.pattern, undefined);
+    assert.match(lines.items.description, /regex pattern.*validated/i);
+    assert.doesNotThrow(() => assertAnthropicStructuredOutputTransportSchema(projected));
+  });
+
+  it("rejects an unsupported Anthropic wire schema before usage claim or fetch", async () => {
+    let calls = 0;
+    let claims = 0;
+    const rejectBeforeSpend = async (
+      schema: Record<string, unknown>,
+      expected: RegExp,
+    ): Promise<void> => {
+      await assert.rejects(claudeStructuredOutput({
+        prompt: "Return ok.",
+        schemaName: "probe",
+        schema,
+        model: "claude-sonnet-5",
+        deps: {
+          apiKey: "test-key",
+          messagesUrl: "https://example.test/v1/messages",
+          fetch: async () => {
+            calls += 1;
+            return new Response("should not run", { status: 500 });
+          },
+          claimUsage: async () => {
+            claims += 1;
+          },
+        },
+      }), expected);
+    };
+    await rejectBeforeSpend({
+      type: "object",
+      oneOf: [
+        {
+          type: "object",
+          properties: { ok: { type: "boolean" } },
+          required: ["ok"],
+          additionalProperties: false,
+        },
+      ],
+      additionalProperties: false,
+    }, /unsupported oneOf/);
+    await rejectBeforeSpend({
+      type: "object",
+      properties: {
+        node: { $ref: "#/$defs/node" },
+      },
+      required: ["node"],
+      additionalProperties: false,
+      $defs: {
+        node: {
+          type: "object",
+          properties: {
+            next: { $ref: "#/$defs/node" },
+          },
+          required: ["next"],
+          additionalProperties: false,
+        },
+      },
+    }, /cannot be recursive/);
+    await rejectBeforeSpend({
+      type: "object",
+      properties: { ok: { type: "boolean", contentEncoding: "base64" } },
+      required: ["ok"],
+      additionalProperties: false,
+    }, /unsupported or unknown contentEncoding/);
+    await rejectBeforeSpend({
+      type: "object",
+      properties: { missing: { $ref: "#/$defs/missing" } },
+      required: ["missing"],
+      additionalProperties: false,
+    }, /unresolved local \$ref/);
+    assert.equal(calls, 0);
+    assert.equal(claims, 0);
+    assert.throws(
+      () => assertAnthropicStructuredOutputTransportSchema({ type: "array", maxItems: 3 }),
+      /unsupported maxItems/,
     );
   });
 

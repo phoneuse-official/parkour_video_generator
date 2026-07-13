@@ -57,6 +57,7 @@ import {
   sourceFreeInventoryModel,
   sourceFreeInventoryReviewModel,
   sourceFreeInventoryTerritory,
+  sourceFreeInventoryVisualTurnBlueprint,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
   validateInventoryScriptResponse,
@@ -197,13 +198,15 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryReviewModel("future-brand"), undefined);
     assert.equal(sourceFreeInventoryReviewModel("future-brand", "gpt-5.6-luna"), undefined);
     const oneSchema = companyScriptsSchema(1) as {
-      properties: { scripts: { minItems: number; maxItems: number } };
+      properties: { scripts: { minItems: number; maxItems: number; description: string } };
     };
     assert.equal(oneSchema.properties.scripts.minItems, 1);
     assert.equal(oneSchema.properties.scripts.maxItems, 1);
+    assert.match(oneSchema.properties.scripts.description, /exactly 1 scripts/i);
     const fiveSchema = companyScriptsSchema(5) as typeof oneSchema;
     assert.equal(fiveSchema.properties.scripts.minItems, 5);
     assert.equal(fiveSchema.properties.scripts.maxItems, 5);
+    assert.match(fiveSchema.properties.scripts.description, /exactly 5 scripts/i);
     const defaultLineEnvelope = companyScriptsSchema(1) as {
       properties: { scripts: { items: { properties: { lines: { minItems: number; maxItems: number } } } } };
     };
@@ -500,6 +503,12 @@ describe("script generation screening", () => {
         scripts: [{ angle: "A01 — pressure", lines: flexibleLines }],
       }));
     }
+    assert.doesNotThrow(() => validateInventoryScriptResponse({
+      scripts: [{ angle: "G09 — strict writer", lines: twelveLines }],
+    }, 1, { expectedLineCount: 12 }));
+    assert.throws(() => validateInventoryScriptResponse({
+      scripts: [{ angle: "G09 — strict writer", lines }],
+    }, 1, { expectedLineCount: 12 }), /must contain exactly 12 items/);
     assert.throws(
       () => validateInventoryScriptResponse({
         scripts: [{ angle: "A01 — pressure", lines: lines.slice(0, -2) }],
@@ -837,6 +846,21 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryCtaVocabularyGuidance(["", "FEED"], true), "");
     assert.match(canonicalCopy, /Count these exact canonical bodies/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
+    const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
+    assert.match(visualTurnBlueprint, /Turn 1: REQUIRED HOOK GALLERY ANCHOR/i);
+    assert.match(visualTurnBlueprint, /Turn 2: AI CONCEPT A/i);
+    assert.match(visualTurnBlueprint, /Turn 3: PURE CONTINUATION REACTION/i);
+    assert.match(visualTurnBlueprint, /Turn 4: REQUIRED CONCEPT GALLERY ANCHOR 1/i);
+    assert.match(visualTurnBlueprint, /Turn 6: AI CONCEPT B/i);
+    assert.match(visualTurnBlueprint, /Turn 7: NON-ANCHOR GALLERY/i);
+    assert.match(visualTurnBlueprint, /Turn 8: REQUIRED CONCEPT GALLERY ANCHOR 2 plus PRE-BRAND TENSION/i);
+    assert.match(visualTurnBlueprint, /Turn 9: CANONICAL BRAND BRIDGE/i);
+    assert.match(visualTurnBlueprint, /Turn 10: AI CONCEPT C — POST-BRAND PAYOFF/i);
+    assert.match(visualTurnBlueprint, /Turn 11: PERSONAL-CONCLUSION CONTINUATION/i);
+    assert.match(visualTurnBlueprint, /immediately name I, you, or another person/i);
+    assert.match(visualTurnBlueprint, /Turn 12: CANONICAL CTA/i);
+    assert.match(visualTurnBlueprint, /expanding only substantive Turns 1, 2, 4, 6, 7, 8, and 10/i);
+    assert.match(dapitalHardChecklist, /FIXED 12-TURN VISUAL ALLOCATION/i);
     assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
     assert.match(dapitalHardChecklist, /different unmistakable direct-reaction starter/i);
     assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
@@ -1225,14 +1249,11 @@ describe("script generation screening", () => {
       reasons: unsafeRawGateReasons,
       script: unsafeRawBrandAndCta,
     }], ["G09"], DAPITAL_CTAS);
-    const unsafeRawGateMarker = "UNTRUSTED REJECTED DRAFT JSON FOR G09";
-    const unsafeRawGateBlock = unsafeRawGateRetry.slice(
-      unsafeRawGateRetry.indexOf(unsafeRawGateMarker),
-    );
-    assert.match(unsafeRawGateBlock, /Dapital guarantees profit and predicts the next move/i);
-    assert.match(unsafeRawGateBlock, /I guarantee profit from every post/i);
-    assert.ok(unsafeRawGateBlock.lastIndexOf("G09:") > unsafeRawGateBlock.indexOf(unsafeRawGateMarker));
-    const unsafeRawGateCorrection = unsafeRawGateBlock.trim().split("\n").at(-1) ?? "";
+    assert.match(unsafeRawGateRetry, /Prior provider drafts are deliberately omitted/i);
+    assert.doesNotMatch(unsafeRawGateRetry, /UNTRUSTED REJECTED DRAFT JSON/i);
+    assert.doesNotMatch(unsafeRawGateRetry, /Dapital guarantees profit and predicts the next move/i);
+    assert.doesNotMatch(unsafeRawGateRetry, /I guarantee profit from every post/i);
+    const unsafeRawGateCorrection = unsafeRawGateRetry.match(/^G09:.*$/m)?.[0] ?? "";
     assert.match(unsafeRawGateCorrection, /^G09: Replace the entire brand line/i);
     assert.match(unsafeRawGateCorrection, /BRAND BODY listed above verbatim.*delete every extra word/i);
     assert.match(unsafeRawGateCorrection, /primary allowedCtas\[0\].*listed above verbatim.*delete every extra word/i);
@@ -1965,36 +1986,28 @@ describe("script generation screening", () => {
     assert.match(retry, /G09:[\s\S]*yesterday[\s\S]*every/i);
     assert.match(retry, /G09:[\s\S]*do it, compare it, check it, file it/i);
     assert.match(retry, /G11:[\s\S]*at most 24 spoken words/i);
-    const g09Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G09";
-    const g10Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G10";
-    const g11Marker = "UNTRUSTED REJECTED DRAFT JSON FOR G11";
-    const g09Start = retry.indexOf(g09Marker);
-    const g10Start = retry.indexOf(g10Marker);
-    const g11Start = retry.indexOf(g11Marker);
+    assert.match(retry, /Prior provider drafts are deliberately omitted/i);
+    assert.doesNotMatch(retry, /UNTRUSTED REJECTED DRAFT JSON/i);
+    assert.doesNotMatch(retry, /A world of signals across languages/i);
+    assert.doesNotMatch(retry, /personal paraphrases disagree/i);
+    assert.doesNotMatch(retry, /hookword38/i);
+    const g09Start = retry.search(/^G09:/m);
+    const g10Start = retry.search(/^G10:/m);
+    const g11Start = retry.search(/^G11:/m);
     assert.ok(g09Start >= 0 && g10Start > g09Start && g11Start > g10Start);
     const g09Block = retry.slice(g09Start, g10Start);
     const g10Block = retry.slice(g10Start, g11Start);
     const g11Block = retry.slice(g11Start);
-    for (const { id, marker, block } of [
-      { id: "G09", marker: g09Marker, block: g09Block },
-      { id: "G10", marker: g10Marker, block: g10Block },
-      { id: "G11", marker: g11Marker, block: g11Block },
+    for (const { id, block } of [
+      { id: "G09", block: g09Block },
+      { id: "G10", block: g10Block },
+      { id: "G11", block: g11Block },
     ]) {
-      const draftLine = block.split("\n").find((line) => line.startsWith(marker)) ?? "";
-      assert.match(draftLine, new RegExp(`"angleId":"${id}"`));
-      assert.doesNotMatch(draftLine, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u);
-      assert.equal(new RegExp("\\p{Cf}", "u").test(draftLine), false);
       for (const otherId of ["G09", "G10", "G11"].filter((candidate) => candidate !== id)) {
-        assert.doesNotMatch(block, new RegExp(`"angleId":"${otherId}"`));
+        assert.doesNotMatch(block, new RegExp(`^${otherId}:`, "m"));
       }
-      assert.ok(block.lastIndexOf(`${id}:`) > block.indexOf(marker));
-      assert.match(block.trim().split("\n").at(-1) ?? "", new RegExp(`^${id}: `));
+      assert.match(block, new RegExp(`^${id}: `));
     }
-    assert.match(g09Block, /A world of signals across languages/i);
-    assert.doesNotMatch(g09Block, /personal paraphrases disagree/i);
-    assert.match(g10Block, /personal paraphrases disagree/i);
-    assert.doesNotMatch(g10Block, /hookword38/i);
-    assert.match(g11Block, /hookword38/i, "a bounded 38-word schema overflow remains available to its own G11 retry");
 
     const injected = attempt6G09.replace("A world", "A \u0001world");
     const sanitized = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
@@ -2038,7 +2051,7 @@ describe("script generation screening", () => {
       strictSourceFreeCompany: true,
       visualPalettes: palettes,
       allowedCtas: DAPITAL_CTAS,
-      retryGuidance: "ANGLE-SPECIFIC RETRY CORRECTIONS\nUNTRUSTED REJECTED DRAFT JSON FOR G09: {\"angleId\":\"G09\"}\nG09: FIX ONLY G09",
+      retryGuidance: "ANGLE-SPECIFIC RETRY CORRECTIONS\nPrior provider drafts are deliberately omitted.\nG09: FIX ONLY G09",
     }, (received) => {
       capturedPalettes = received;
       return "VISUAL WRITER CHECKLIST SENTINEL";
@@ -2052,11 +2065,12 @@ describe("script generation screening", () => {
     assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
     assert.match(promptSections.at(-1) ?? "", /Line 1 is the hook and does not satisfy the separate tension gate/i);
     assert.match(promptSections.at(-1) ?? "", /CANONICAL COPY ENVELOPE/i);
-    assert.match(promptSections.at(-1) ?? "", /ANGLE-SPECIFIC RETRY CORRECTIONS[\s\S]*UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
+    assert.match(promptSections.at(-1) ?? "", /ANGLE-SPECIFIC RETRY CORRECTIONS[\s\S]*Prior provider drafts are deliberately omitted/i);
+    assert.doesNotMatch(promptSections.at(-1) ?? "", /UNTRUSTED REJECTED DRAFT JSON/i);
     assert.ok(
       (promptSections.at(-1) ?? "").indexOf("ANGLE-SPECIFIC RETRY CORRECTIONS") >
         (promptSections.at(-1) ?? "").indexOf("HARD PRE-SUBMISSION CHECKLIST"),
-      "angle-specific correction and draft data stay at the final hard-checklist tail",
+      "angle-specific correction data stays at the final hard-checklist tail",
     );
     assert.equal((promptSections.at(-1) ?? "").trim().split("\n").at(-1), "G09: FIX ONLY G09");
 
