@@ -757,6 +757,8 @@ describe("exclusive visual contract mixed-source plan", () => {
     assert.match(checklist, /8-words-or-fewer reaction/i);
     assert.match(checklist, /creative object is absent from its same-Gxx palette/i);
     assert.match(checklist, /never place it on line 1/i);
+    assert.match(checklist, /gallery anchor terms only to describe a present physical person, object, screen, or action/i);
+    assert.match(checklist, /Never turn an anchor into a claim about what a post, screenshot, translation, chart, pattern, or source actually/i);
   });
 
   it("makes the same-reference three-anchor authoring plan part of contract authority", async () => {

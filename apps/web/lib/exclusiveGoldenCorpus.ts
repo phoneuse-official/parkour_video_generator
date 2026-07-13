@@ -73,18 +73,18 @@ export function exclusiveGoldenReference(
 }
 
 const SAFE_DAPITAL_THEMES = [
-  "a noisy fictional group chat repeats one paraphrase until the original post is hard to find",
-  "a confident saved market claim has no source link, so the speaker pauses before trusting it",
-  "a translated post loses tone and surrounding context while moving between languages",
-  "a cropped screenshot removes the sentence that changes the meaning",
-  "saved market posts pile up until the speaker cannot remember which note belongs to which source",
-  "personal research notes lose attribution and blur observation with opinion",
-  "a dramatic headline feels convincing until the surrounding explanation is opened",
-  "two personal summaries disagree and force the speaker back to the original wording",
-  "too many open research tabs blur together during one fictional decision",
-  "a claim changes through repeated paraphrasing inside a fictional chat",
-  "a personal decision journal exposes where confidence replaced source comparison",
-  "an old saved post feels persuasive until its original context is checked again",
+  "a fictional group chat leaves the speaker unable to find which saved post their paraphrase came from",
+  "a saved personal claim has no source link in the notes, so the speaker pauses before trusting memory",
+  "the speaker cannot compare translated wording with the original because their saved context is missing",
+  "the speaker has a cropped screenshot but cannot find the surrounding sentence",
+  "saved market posts pile up until the speaker cannot match personal notes to source links",
+  "personal source-checking notes lose attribution and blur observation with opinion",
+  "the speaker opens the surrounding explanation before deciding how persuasive a dramatic headline feels",
+  "two personal summaries disagree and send the speaker back to check the original wording",
+  "too many open source-checking tabs blur together during one fictional decision",
+  "the speaker's personal paraphrases disagree, so the original wording is unclear",
+  "a personal decision journal shows that confidence replaced source comparison",
+  "an old saved post has no context note, so the speaker reopens the original before deciding",
 ] as const;
 
 const SAFE_CLUELY_THEMES = [
@@ -105,13 +105,13 @@ const SAFE_CLUELY_THEMES = [
 const DAPITAL_PRODUCTION_SETTINGS = [
   "a fictional apartment desk lit by a small lamp",
   "a quiet cafe corner with a phone beside a notebook",
-  "a kitchen table covered with personal research notes",
+  "a kitchen table covered with personal source-checking notes",
   "a home-office chair facing a crowded browser",
   "a park bench where the speaker checks a saved post",
   "a commuter seat with a phone balanced above a backpack",
   "a bedroom floor where loose notes surround a laptop",
   "a library table with muted headphones and open notes",
-  "an office break-room table during a personal research pause",
+  "an office break-room table during a personal source-checking pause",
   "a living-room coffee table with a laptop and phone",
   "a hallway chair where the speaker reopens an original post",
 ] as const;
@@ -316,7 +316,12 @@ function referenceTurnRhythm(script: string): string {
     const next = matches[index + 1];
     const body = script.slice((match.index ?? 0) + match[0].length, next?.index ?? script.length);
     const words = body.match(/[A-Za-z0-9']+/g)?.length ?? 0;
-    return `${match[1]} ${words}w`;
+    const shape = words <= 5
+      ? "short reaction"
+      : words <= 14
+        ? "concise turn"
+        : "full explanation";
+    return `${match[1]} ${shape}`;
   }).join(" -> ");
 }
 
@@ -330,7 +335,8 @@ function referenceTurnRhythm(script: string): string {
 export function exclusiveGoldenReferencePrompt(reference: ExclusiveGoldenReference): string {
   return [
     `GOLD REFERENCE ${reference.id} — STYLE AND STORY MECHANICS ONLY`,
-    `Proven turn-length rhythm: ${referenceTurnRhythm(reference.script)}`,
+    `Production-safe turn rhythm: ${referenceTurnRhythm(reference.script)}`,
+    "Historical line lengths are not production authority. Follow the current writer word cap in this request for every turn.",
     "Use the turn-taking, escalation rhythm, pain-first reveal, specificity, and comic pressure as the positive pattern. The historical angle, dialogue, facts, and product feature are intentionally withheld because they are not evidence for a new video.",
     "COPY BOUNDARY: write completely original sentences. The current approved truth, visual palette, and source rules in this prompt are the only content authority.",
   ].join("\n");
@@ -340,9 +346,9 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
   if (companyId === "dapital") {
     return [
       "PROVEN DAPITAL STORY GRAMMAR (derived from the original 60 approved videos):",
-      "Write 10-12 alternating dialogue turns, target 11, and start with Stewie. Target 155-185 spoken words; hard allowance 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
+      "Write 11-12 alternating dialogue turns, target 11, and start with Stewie. Target 155-185 spoken words; hard allowance 145-205. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
       "Turns 1-2: Stewie is already losing, confused, late, noisy, or overwhelmed; Peter names the hidden mechanism in plain English.",
-      "Turns 3-5: skepticism, a concrete example, and the real personal cost. Keep the scene visual and specific instead of delivering abstract research slogans.",
+      "Turns 3-5: skepticism, a concrete example, and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans.",
       "Turns 6-8: reveal Dapital only after the pain is obvious. State only an approved capability, then show how the same scene changes.",
       "The final 1-2 turns acknowledge judgment or risk, land a memorable punchline, and end with one natural approved CTA without turning the ending into an ad read.",
       "Every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction to show. A pure moral, slogan, or process filler line fails.",
@@ -351,7 +357,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
   if (companyId === "cluely") {
     return [
       "PROVEN CLUELY STORY GRAMMAR (derived from the original 60 approved videos):",
-      "Write 10-12 alternating dialogue turns, target 11, and start with Stewie. Target 160-200 spoken words; hard allowance 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
+      "Write 11-12 alternating dialogue turns, target 11, and start with Stewie. Target 165-200 spoken words; hard allowance 145-220. Short reactions may be 1-5 words and a useful Peter explanation may exceed 20 words.",
       "Turns 1-2: open inside one high-pressure call, interview, meeting, negotiation, or awkward pause; Peter identifies the mistake or pressure mechanism.",
       "Turns 3-5: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice.",
       "Turns 6-8: reveal Cluely only after the live pressure is obvious. Use only approved live-context/response support language; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",

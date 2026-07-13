@@ -49,6 +49,7 @@ import {
   sourceFreeInventoryHardChecklist,
   sourceFreeInventoryNaturalnessGuidance,
   sourceFreeInventoryRetryGuidance,
+  sourceFreeInventoryRetryGuidanceByAngle,
   sourceFreeInventoryModel,
   sourceFreeInventoryReviewModel,
   sourceFreeInventoryTerritory,
@@ -223,7 +224,7 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeHookStyle("a concrete panic scene"), "a concrete panic scene");
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "trading stress before better signal discovery"),
-      "trading stress before calmer source-comparison research workflow",
+      "trading stress before calmer source-comparison workflow",
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha across languages"),
@@ -231,11 +232,11 @@ describe("script generation screening", () => {
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "buy_hold_sell_meme_timing: retail timing meme"),
-      "research_habit_meme: a fictional meme contrasts noisy repetition with checking the original source; keep the dialogue focused on a concrete personal realization",
+      "source_check_habit_meme: a fictional meme contrasts noisy repetition with checking the original source; keep the dialogue focused on a concrete personal realization",
     );
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "trading_stress_meme: better signal discovery"),
-      "research_overload_meme: a fictional stress meme about information overload and repeated opinions; end with a concrete observation about the original wording",
+      "source_check_overload_meme: a fictional stress meme about information overload and repeated opinions; end with a concrete observation about the original wording",
     );
     for (const safeTerritory of [
       sourceFreeInventoryTerritory("dapital", "language_arbitrage: global alpha"),
@@ -585,7 +586,7 @@ describe("script generation screening", () => {
     assert.deepEqual(partitioned.rejected, [{
       index: 0,
       angle: "G09 — overlong candidate",
-      reason: "company_scripts scripts[0].lines[1] must contain 1-32 spoken words",
+      reason: "company_scripts scripts[0].lines[1] must contain 1-32 spoken words (got 33)",
     }]);
     const controlAnglePartitioned = partitionInventoryScriptResponse({
       scripts: [
@@ -693,7 +694,7 @@ describe("script generation screening", () => {
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
-    assert.match(prompt, /10-12 alternating dialogue turns, target 11/i);
+    assert.match(prompt, /11-12 alternating dialogue turns, target 11/i);
     assert.match(prompt, /every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction/i);
     assert.match(prompt, /generic responsibility slogan instead of resolving the opening scene/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
@@ -771,19 +772,23 @@ describe("script generation screening", () => {
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /Stewie opens inside a concrete failure/i);
     assert.match(dapitalBlueprint, /50-80% progress/i);
-    assert.match(dapitalBlueprint, /10-12 alternating turns, target 11/i);
+    assert.match(dapitalBlueprint, /11-12 alternating turns, target 11/i);
     assert.match(dapitalBlueprint, /specific scene, object, action, emotion, source, or official product moment/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital");
     assert.match(dapitalHardChecklist, /lines 2-6/i);
     assert.match(dapitalHardChecklist, /at least two replies/i);
     assert.match(dapitalHardChecklist, /Wait, Fair, and Exactly are safe starters/i);
-    assert.match(dapitalHardChecklist, /at most 30 spoken words/i);
+    assert.match(dapitalHardChecklist, /at most 24 spoken words/i);
+    assert.match(dapitalHardChecklist, /11-12 alternating turns and 155-185 spoken words total/i);
+    assert.match(dapitalHardChecklist, /Line 1 is the hook and does not satisfy the separate tension gate/i);
     assert.match(dapitalHardChecklist, /explicit unresolved personal tension/i);
     assert.match(dapitalHardChecklist, /After the brand bridge, never use It, This, or That to refer to the product/i);
     assert.match(dapitalHardChecklist, /single brand bridge only/i);
     assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
     assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
     assert.match(dapitalHardChecklist, /nobody, no one, everyone, everybody, all, every, most, or many/i);
+    assert.match(dapitalHardChecklist, /research, report, study, survey, data, article/i);
+    assert.match(dapitalHardChecklist, /two tabs are allowed.*two days/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
       "source-free inventory adds an unsupported pronoun-based product capability after the brand bridge",
@@ -801,13 +806,54 @@ describe("script generation screening", () => {
       "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
       "source-free Dapital inventory contains trading advice or action language",
       "Line 8: Product appears before an inferred tension line.",
-      "company_scripts scripts[0].lines[3] must contain 1-32 spoken words",
+      "company_scripts scripts[0].lines[3] must contain 1-32 spoken words (got 33)",
     ]);
     assert.match(productionFailureRetry, /universal claim words such as nobody/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
-    assert.match(productionFailureRetry, /at most 30 spoken words/i);
-    assert.match(productionFailureRetry, /no later than the line immediately before that bridge/i);
+    assert.match(productionFailureRetry, /at most 24 spoken words/i);
+    assert.match(productionFailureRetry, /two days/i);
+    assert.match(productionFailureRetry, /post, screenshot, translation, chart, pattern, or source actually/i);
+    assert.match(productionFailureRetry, /Line 1 is only the hook/i);
+    assert.match(productionFailureRetry, /Between line 2 and the line immediately before the bridge/i);
     assert.match(productionFailureRetry, /verify that this tension line appears before the brand line/i);
+    const shortTotalRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "inventory script must have 145-220 spoken words (got 138)",
+    ]);
+    assert.match(shortTotalRetry, /11-12 turns and 155-185 spoken words total/i);
+    assert.match(shortTotalRetry, /adding short, concrete personal actions or reactions/i);
+    assert.doesNotMatch(shortTotalRetry, /Rewrite every overlong dialogue line/i);
+    const cluelyShortTotalRetry = sourceFreeInventoryRetryGuidance("cluely", [
+      "inventory script must have 145-220 spoken words (got 138)",
+    ]);
+    assert.match(cluelyShortTotalRetry, /165-200 spoken words total/i);
+    const dapitalGoldenOverRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "Dapital golden production shape allows at most 205 spoken words (got 210)",
+    ]);
+    assert.match(dapitalGoldenOverRetry, /Reduce this script to 155-185 spoken words total/i);
+    const genericOverRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "inventory script must have 145-220 spoken words (got 225)",
+    ]);
+    assert.match(genericOverRetry, /Reduce this script to 155-185 spoken words total/i);
+    const perAngleRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [
+      { angle: "G09 — short", reasons: ["inventory script must have 145-220 spoken words (got 138)"] },
+      { angle: "G10 — fact", reasons: ["source-free inventory contains an external fact, measured claim, or named source that requires a receipt"] },
+      { angle: "G11 — timing", reasons: ["Line 6: Product appears before an inferred tension line."] },
+    ], ["G09", "G10", "G11"]);
+    assert.match(perAngleRetry, /G09:.*155-185 spoken words total/i);
+    assert.match(perAngleRetry, /G10:.*Remove universal claim words/i);
+    assert.match(perAngleRetry, /G11:.*Line 1 is only the hook/i);
+    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /universal claim words/i);
+    const compoundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "G09, G10, G11",
+      reasons: ["provider returned a company_scripts object that failed the local schema"],
+    }], ["G09", "G10", "G11"]);
+    assert.match(compoundProviderRetry, /^ALL ASSIGNED GXX:.*complete sentence with terminal punctuation/im);
+    assert.doesNotMatch(compoundProviderRetry, /^G09:/m);
+    const unboundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
+      angle: "candidate 1",
+      reasons: ["provider returned a company_scripts object that failed the local schema"],
+    }], ["G09", "G10", "G11"]);
+    assert.match(unboundProviderRetry, /^ALL ASSIGNED GXX:/m);
     const visualContractRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "visual contract: Line 1 has no semantically matching approved asset and is not eligible for an AI concept still.",
       "visual contract: Fewer than two strongly matched non-promotional gallery content lines are available for the mixed B-roll plan.",
@@ -1148,7 +1194,13 @@ describe("script generation screening", () => {
     const threeSourceLines = safeDapital
       .replace("saved market claim", "saved source claim")
       .replace("copied the bold sentence", "copied the source sentence")
-      .replace("preserved the wording", "preserved the source wording");
+      .replace("preserved the wording", "preserved the source wording")
+      .replace("checklist for comparing source notes", "checklist for reviewing market claims");
+    assert.equal(
+      threeSourceLines.split("\n").filter((line) => /\bsources?\b/i.test(line)).length,
+      3,
+      "the boundary fixture must contain exactly three source-bearing lines, including any normalized CTA",
+    );
     assert.ok(!validateSourceFreeInventoryClaims(
       "dapital",
       threeSourceLines,
@@ -1670,11 +1722,11 @@ describe("script generation screening", () => {
       .some((issue) => /numerical claim/i.test(issue)));
     assert.equal(
       sourceFreeInventoryTerritory("dapital", "viral_trader_noise: actual performance"),
-      "viral_trader_noise: surrounding research context",
+      "viral_trader_noise: surrounding source context",
     );
   });
 
-  it("places the visual contract checklist last in strict paid writer prompts", () => {
+  it("places the mechanical copy gate after the visual checklist in strict paid writer prompts", () => {
     const palettes: [] = [];
     let capturedPalettes: readonly unknown[] | undefined;
     const prompt = finalizeCompanyScriptWriterPrompt([
@@ -1692,8 +1744,20 @@ describe("script generation screening", () => {
     assert.equal(capturedPalettes, palettes, "the current ordered palettes reach the checklist builder");
     assert.match(prompt, /HARD PRE-SUBMISSION CHECKLIST/i);
     const promptSections = prompt.split("\n\n");
-    assert.match(promptSections.at(-2) ?? "", /^HARD PRE-SUBMISSION CHECKLIST/i);
-    assert.equal(promptSections.at(-1), "VISUAL WRITER CHECKLIST SENTINEL");
+    assert.equal(promptSections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");
+    assert.match(promptSections.at(-1) ?? "", /^HARD PRE-SUBMISSION CHECKLIST/i);
+    assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
+    assert.match(promptSections.at(-1) ?? "", /Line 1 is the hook and does not satisfy the separate tension gate/i);
+
+    const cluelyPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
+      companyId: "cluely",
+      strictSourceFreeCompany: true,
+      visualPalettes: palettes,
+    }, () => "VISUAL WRITER CHECKLIST SENTINEL");
+    const cluelySections = cluelyPrompt.split("\n\n");
+    assert.equal(cluelySections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");
+    assert.match(cluelySections.at(-1) ?? "", /165-200 spoken words total/i);
+    assert.match(cluelySections.at(-1) ?? "", /Use visual anchor terms only to describe the present physical/i);
 
     let nonStrictChecklistCalls = 0;
     assert.equal(finalizeCompanyScriptWriterPrompt(["BASE"], {

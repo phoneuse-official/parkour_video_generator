@@ -775,6 +775,7 @@ export function exclusiveVisualWriterChecklist(
     "If an angle's creative object is absent from its same-Gxx palette, use that object only on an AI-eligible concept turn, include a concrete noun or action recognized by the current AI eligibility rule, and never place it on line 1.",
     "Between every two AI concept turns, place a strongly matched semantic gallery turn. A reaction continuation, official product turn, or CTA does not count as the separating gallery turn.",
     `Every semantic non-product turn must choose exactly one visual mode: (1) a strong gallery turn using its required anchor match terms, (2) a concrete concept turn for AI, or (3) a standalone ${MAX_CONTROLLED_VISUAL_CONTINUATION_WORDS}-words-or-fewer reaction that adds no fact, product claim, CTA, visual object, or action and intentionally continues the previous visual.`,
+    "Use gallery anchor terms only to describe a present physical person, object, screen, or action. Never turn an anchor into a claim about what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did.",
     "Never authorize AI for proof, official product, or CTA turns, and never put visual palette labels or planner metadata in spoken dialogue.",
   ].join(" ");
 }

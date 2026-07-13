@@ -9,6 +9,7 @@ import {
   exclusiveGoldenCorpus,
   exclusiveGoldenCorpusHealth,
   exclusiveGoldenProductionAngleBrief,
+  exclusiveGoldenReferencePrompt,
   exclusiveGoldenStructurePrompt,
 } from "../lib/exclusiveGoldenCorpus";
 import {
@@ -75,10 +76,36 @@ describe("exclusive golden corpora", () => {
   it("derives a flexible pain-first production grammar instead of copying old claims", () => {
     for (const companyId of ["dapital", "cluely"] as const) {
       const prompt = exclusiveGoldenStructurePrompt(companyId);
-      assert.match(prompt, /10-12 alternating dialogue turns, target 11/i);
+      assert.match(prompt, /11-12 alternating dialogue turns, target 11/i);
       assert.match(prompt, /start with Stewie/i);
       assert.match(prompt, /reveal .+ only after the (?:pain|live pressure) is obvious/i);
       assert.match(prompt, /every turn must give an editor a concrete/i);
+    }
+  });
+
+  it("projects all golden rhythms without exposing legacy overlong line counts", () => {
+    for (const companyId of ["dapital", "cluely"] as const) {
+      for (const reference of exclusiveGoldenCorpus(companyId)) {
+        const prompt = exclusiveGoldenReferencePrompt(reference);
+        assert.match(prompt, /Production-safe turn rhythm:/i);
+        assert.match(prompt, /Historical line lengths are not production authority/i);
+        assert.doesNotMatch(prompt, /\b\d+w\b/i);
+        assert.doesNotMatch(prompt, /Proven turn-length rhythm/i);
+      }
+    }
+    assert.match(exclusiveGoldenStructurePrompt("dapital"), /Target 155-185 spoken words/i);
+    assert.match(exclusiveGoldenStructurePrompt("cluely"), /Target 165-200 spoken words/i);
+    const g09 = exclusiveGoldenCorpus("dapital").find((reference) => reference.id === "G09");
+    assert.ok(g09);
+    assert.doesNotMatch(exclusiveGoldenReferencePrompt(g09), /\b35w\b/i);
+  });
+
+  it("keeps writer-facing Dapital production briefs free of the literal-source research token", () => {
+    for (let number = 1; number <= 180; number += 1) {
+      const referenceId = `G${String(((number - 1) % 60) + 1).padStart(2, "0")}`;
+      const brief = exclusiveGoldenProductionAngleBrief("dapital", referenceId, number);
+      assert.ok(brief);
+      assert.doesNotMatch(brief, /\bresearch\b/i, `#${number} ${referenceId}`);
     }
   });
 
@@ -146,6 +173,14 @@ describe("exclusive visual contract", () => {
       companyId: "dapital",
       text: "I stare at three open tabs on my laptop.",
     }), "semantic");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "I repeated the wrong summary for two days.",
+    }), "literal_source");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "My summary was not research.",
+    }), "literal_source");
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "Three teams reported a measured 20 percent increase.",
