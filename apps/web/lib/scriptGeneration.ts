@@ -1123,6 +1123,29 @@ function inventoryResponseShape(value: unknown): string {
   return typeof value;
 }
 
+/** Some compatible gateways collapse a one-item array to its exact item or
+ * add the schema name as a transport envelope. Normalize only the two shapes
+ * observed in production, then run the unchanged strict local validator. */
+export function normalizeInventoryScriptProviderEnvelope(
+  value: unknown,
+  expectedCount: number,
+): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const root = value as Record<string, unknown>;
+  const keys = Object.keys(root).sort();
+  if (expectedCount === 1 && keys.length === 2 && keys[0] === "angle" && keys[1] === "lines") {
+    return { scripts: [root] };
+  }
+  if (keys.length === 1 && keys[0] === "company_scripts") {
+    const nested = root.company_scripts;
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      const nestedKeys = Object.keys(nested as Record<string, unknown>);
+      if (nestedKeys.length === 1 && nestedKeys[0] === "scripts") return nested;
+    }
+  }
+  return value;
+}
+
 /** Re-check the provider response locally. OpenAI-compatible gateways may
  * ignore JSON-schema enforcement, so the production inventory must never rely
  * on the remote `strict` flag alone. */
@@ -1395,6 +1418,7 @@ export async function generateCompanyScripts(params: {
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
       strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
       strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
+      `OUTPUT JSON ROOT: return exactly one root object with exactly one key named "scripts". "scripts" is an array containing exactly ${expectedCandidateCount} object${expectedCandidateCount === 1 ? "" : "s"}; every object contains exactly "angle" and "lines". Never put "angle" or "lines" directly on the root, and never wrap the root in "company_scripts".`,
       retryGuidance,
       acceptedHookGuidance,
       `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write EXACTLY ${INVENTORY_SCRIPT_LINE_COUNT} dialogue lines. HARD WORD BUDGET: each line must contain ${INVENTORY_LINE_MIN_WORDS}-${INVENTORY_LINE_MAX_WORDS} spoken words after its speaker label, and the complete script must contain ${INVENTORY_SCRIPT_MIN_WORDS}-${INVENTORY_SCRIPT_LINE_COUNT * INVENTORY_LINE_MAX_WORDS} spoken words. Count each line and the complete script before returning it. Return those turns in the JSON "lines" array with a single utterance per item and no embedded newline. Use no three-dot pause or ellipsis; each utterance must be a complete spoken thought. Start line 1 with Peter, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Required labels describe semantic structure only: do not print or speak labels such as "hook:", "tension:", "proof:", "solution:", or "CTA:" after a speaker name. Dialogue must sound like two funny characters riffing, not an ad read — natural banter, punchlines, interruptions.`,
@@ -1458,7 +1482,10 @@ export async function generateCompanyScripts(params: {
             // regenerating the same hooks it was just told to avoid.
             temperature,
           });
-      result = validateInventoryScriptResponse(rawResult, expectedCandidateCount);
+      result = validateInventoryScriptResponse(
+        normalizeInventoryScriptProviderEnvelope(rawResult, expectedCandidateCount),
+        expectedCandidateCount,
+      );
     } catch (error) {
       if (!isRecoverableCompanyScriptsOutputError(error)) throw error;
       if (debugRejections) {

@@ -10,6 +10,7 @@ import {
   inventoryScriptFromLines,
   normalizeInventoryBrandBridge,
   normalizeInventoryScriptLine,
+  normalizeInventoryScriptProviderEnvelope,
   normalizeSourceFreeInventoryCopy,
   isSourceFreeInventoryTerritory,
   isRecoverableCompanyScriptsOutputError,
@@ -274,6 +275,28 @@ describe("script generation screening", () => {
 
   it("locally enforces the exact company_scripts response shape", () => {
     const lines = INVENTORY_SHAPE_SCRIPT.split("\n");
+    const singleCandidate = { angle: "A01 — pressure", lines };
+    assert.deepEqual(
+      validateInventoryScriptResponse(normalizeInventoryScriptProviderEnvelope(singleCandidate, 1), 1),
+      { scripts: [singleCandidate] },
+    );
+    assert.deepEqual(
+      validateInventoryScriptResponse(normalizeInventoryScriptProviderEnvelope({
+        company_scripts: { scripts: [singleCandidate] },
+      }, 1), 1),
+      { scripts: [singleCandidate] },
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse(normalizeInventoryScriptProviderEnvelope({
+        ...singleCandidate,
+        extra: true,
+      }, 1), 1),
+      /only a "scripts" array/,
+    );
+    assert.throws(
+      () => validateInventoryScriptResponse(normalizeInventoryScriptProviderEnvelope(singleCandidate, 2), 2),
+      /only a "scripts" array/,
+    );
     assert.deepEqual(validateInventoryScriptResponse({
       scripts: [{ angle: "A01 — pressure", lines }],
     }, 1), {
