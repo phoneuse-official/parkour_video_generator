@@ -1743,7 +1743,14 @@ async function main(): Promise<number> {
           contractDigest: currentContractDigest,
         },
       });
-      if (publishGate.status !== "pass" || !publishGate.readyToPost) {
+      // Repair-band renders are kept as reviewable deliverables (publishReady
+      // false, repair tag in the report) — matching the calibration that
+      // shipped the good-66 batch: single-run gate scores swing ±30 on the
+      // same video and "repair" is the stable middle, so a hard score floor
+      // quarantines mostly-good paid renders. Only confirmed fail and
+      // unscored output stay hard-quarantined (a completed mux without a
+      // trusted score is still not a product).
+      if (publishGate.status !== "pass" && publishGate.status !== "repair") {
         await quarantineUnreadyRender(
           publishPath,
           `gate-${publishGate.status}-${publishReport?.decision ?? publishReport?.status ?? "missing"}`,

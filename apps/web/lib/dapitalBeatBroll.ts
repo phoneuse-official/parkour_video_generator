@@ -631,7 +631,11 @@ async function generateDynamicDapitalAiBrollGuarded(
   if (isTestRuntime()) {
     return null;
   }
-  if (dynamicAiBrollCircuitOpen()) {
+  // Contract-bound lines (sourceFreeContract) reserve assetIds:[] slots that
+  // ONLY a generated visual can satisfy — a library fallback is contractually
+  // impossible and a null here fails the composition binding for the whole
+  // render. The circuit breaker must not starve those lines.
+  if (!options.sourceFreeContract && dynamicAiBrollCircuitOpen()) {
     console.warn(
       `[dapitalBeatBroll] dynamic AI b-roll circuit open; using library fallback for ${label}`,
     );
@@ -1172,7 +1176,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
         }),
     dynamic: true,
   };
-  const dynamicResult = await generateDynamicDapitalAiBrollGuarded(
+  let dynamicResult = await generateDynamicDapitalAiBrollGuarded(
     spec,
     params.seed,
     `beat ${params.beat.id} ${spec.title}`,
@@ -1180,6 +1184,18 @@ async function resolveDapitalAiFallbackForBeat(params: {
       ? { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true }
       : {},
   );
+  if (!dynamicResult && contractBound) {
+    // A timed-out contract-bound image leaves the line visually empty and the
+    // whole render fails its binding audit. Retry once: the abandoned first
+    // request usually finishes past the guard and lands in the deterministic
+    // disk cache (same seed/spec → same path), so this is cheap or free.
+    dynamicResult = await generateDynamicDapitalAiBrollGuarded(
+      spec,
+      params.seed,
+      `beat ${params.beat.id} ${spec.title} (contract retry)`,
+      { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true },
+    );
+  }
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {
     return null;
   }
