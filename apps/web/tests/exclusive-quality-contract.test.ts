@@ -110,7 +110,7 @@ describe("exclusive golden corpora", () => {
 
   it("keeps every rotating production brief inside the same source-free lexical policy as final dialogue", () => {
     // Nineteen production cycles exercise every dialogue-pressure variant in
-    // addition to the independently rotating setting/object/reaction pools.
+    // addition to the independently rotating optional-setting pool.
     for (const companyId of ["dapital", "cluely"] as const) {
       for (let number = 1; number <= 1_140; number += 1) {
         const referenceId = `G${String(((number - 1) % 60) + 1).padStart(2, "0")}`;
@@ -121,9 +121,52 @@ describe("exclusive golden corpora", () => {
           [],
           `${companyId} #${number} ${referenceId}: ${brief}`,
         );
-      assert.doesNotMatch(brief, /outside facts|hidden mechanism/i);
+        assert.doesNotMatch(
+          brief,
+          /outside facts|hidden mechanism|visible object|opening object|object Stewie trusted|visible behavior|visible interpretations/i,
+        );
       }
     }
+  });
+
+  it("blocks trading fills without rejecting ordinary uses of filled", () => {
+    for (const text of [
+      "Confidence filled in the sentence your translation left out.",
+      "A crowded market post filled the screen.",
+      "The dashboard glow filled the room.",
+      "I filled the blank in my notes.",
+      "I checked what got filled in the form.",
+      "The app was closed when sunlight filled the room.",
+      "Dapital stayed open while a crowded post filled the screen.",
+    ]) {
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", text), [], text);
+    }
+    for (const text of [
+      "Dapital shows what got filled.",
+      "The order was filled.",
+      "I compared the filled order.",
+      "The platform tracks my trade fills.",
+      "Dapital fills orders.",
+      "The app filled my order.",
+      "Dapital logs fills.",
+    ]) {
+      assert.ok(
+        sourceFreeInventoryLexicalIssues("dapital", text)
+          .some((issue) => /unsupported capability or performance claim/i.test(issue)),
+        text,
+      );
+    }
+  });
+
+  it("does not reintroduce the props and reactions that distorted the canary drafts", () => {
+    const g10 = exclusiveGoldenProductionAngleBrief("dapital", "G10", 130);
+    const g11 = exclusiveGoldenProductionAngleBrief("dapital", "G11", 131);
+    assert.ok(g10);
+    assert.ok(g11);
+    assert.match(g10, /SCRIPT THESIS[\s\S]*EXPLANATORY ANGLE[\s\S]*PRODUCT ROLE IN THIS STORY/i);
+    assert.match(g11, /SCRIPT THESIS[\s\S]*EXPLANATORY ANGLE[\s\S]*PRODUCT ROLE IN THIS STORY/i);
+    assert.doesNotMatch(g10, /folded screenshot|muted headphones|spin(?:s|ning)? the chair|turns? it back/i);
+    assert.doesNotMatch(g11, /translated post beside the original|eyes keep returning to the missing detail/i);
   });
 
   it("rotates the same golden reference into deterministic source-free production scenes", async () => {
@@ -134,10 +177,13 @@ describe("exclusive golden corpora", () => {
       assert.ok(nextCycle);
       assert.notEqual(first, nextCycle);
       assert.equal(nextCycle, exclusiveGoldenProductionAngleBrief(companyId, "G01", 61));
-      assert.match(nextCycle, /production setting:/i);
-      assert.match(nextCycle, /visible object:/i);
-      assert.match(nextCycle, /physical reaction and comic escalation:/i);
-      assert.match(nextCycle, /dialogue pressure mechanic:/i);
+      assert.match(nextCycle, /SCRIPT THESIS/i);
+      assert.match(nextCycle, /EXPLANATORY ANGLE:/i);
+      assert.match(nextCycle, /PRODUCT ROLE IN THIS STORY:/i);
+      assert.match(nextCycle, /optional setting inspiration:/i);
+      assert.match(nextCycle, /natural dialogue priority:/i);
+      assert.match(nextCycle, /setting is optional/i);
+      assert.doesNotMatch(nextCycle, /visible object:|physical reaction and comic escalation:/i);
       const longRotation = Array.from({ length: 200 }, (_, cycle) =>
         exclusiveGoldenProductionAngleBrief(companyId, "G01", cycle * 60 + 1));
       assert.equal(new Set(longRotation).size, longRotation.length);

@@ -103,26 +103,26 @@ const SAFE_CLUELY_THEMES = [
 ] as const;
 
 const DAPITAL_PRODUCTION_SETTINGS = [
-  "a fictional apartment desk lit by a small lamp",
-  "a quiet cafe corner with a phone beside a notebook",
-  "a kitchen table covered with personal source-checking notes",
-  "a home-office chair facing a crowded browser",
-  "a park bench where the speaker checks a saved post",
-  "a commuter seat with a phone balanced above a backpack",
-  "a bedroom floor where loose notes surround a laptop",
-  "a library table with muted headphones and open notes",
-  "an office break-room table during a personal source-checking pause",
-  "a living-room coffee table with a laptop and phone",
-  "a hallway chair where the speaker reopens an original post",
+  "a fictional apartment desk",
+  "a quiet cafe corner",
+  "a kitchen table",
+  "a home office",
+  "a park bench",
+  "a commuter seat",
+  "a bedroom floor",
+  "a library table",
+  "an office break-room table",
+  "a living-room coffee table",
+  "a hallway seating area",
 ] as const;
 
 const CLUELY_PRODUCTION_SETTINGS = [
   "a fictional video call at a tidy home-office desk",
   "a quiet meeting room while a difficult question hangs in the air",
-  "a kitchen-table remote interview with notes beside the laptop",
+  "a kitchen-table remote interview",
   "a coworking booth during an awkward client follow-up",
   "a presentation desk just as the prepared opening changes direction",
-  "a living-room work call with scattered personal notes",
+  "a living-room work call",
   "a small conference room during a tense question-and-answer exchange",
   "a cafe work table where a remote conversation suddenly becomes serious",
   "a bedroom desk during a practice interview that stops feeling rehearsed",
@@ -130,77 +130,25 @@ const CLUELY_PRODUCTION_SETTINGS = [
   "a shared workspace where the speaker must clarify the question first",
 ] as const;
 
-const DAPITAL_VISIBLE_OBJECTS = [
-  "a phone, an open notebook, and a missing-link placeholder",
-  "a cropped screenshot beside a handwritten source note",
-  "a laptop with crowded tabs and a cooling coffee mug",
-  "two conflicting personal summaries on separate sheets of paper",
-  "a translated post beside the original saved page",
-  "a stack of bookmarks and one empty attribution field",
-  "a bold headline above the surrounding paragraph",
-  "a group-chat printout beside the original wording",
-  "sticky notes that no longer identify their sources",
-  "a decision journal beside an unchecked saved post",
-  "a phone search field and a notebook with crossed-out paraphrases",
-  "a browser tab row beside a pen circling the original link",
-  "a folded screenshot printout that hides the lower paragraph",
-] as const;
-
-const CLUELY_VISIBLE_OBJECTS = [
-  "a laptop camera, a question card, and scattered personal notes",
-  "a muted microphone icon beside a handwritten response outline",
-  "a client brief buried under unrelated note pages",
-  "a presentation remote beside a newly opened question sheet",
-  "a notebook tab that points to the wrong conversation topic",
-  "a half-written response beside the exact question on paper",
-  "a desk timer beside a calm breathing note",
-  "a negotiation prompt beside a crossed-out memorized answer",
-  "a headset, a blank page, and one relevant note card",
-  "a laptop trackpad beside a stack of poorly sorted notes",
-  "a meeting agenda beside a question that was not on it",
-  "a pen hovering over the wrong paragraph in a client brief",
-  "a prepared opening card flipped over after the first question",
-] as const;
-
-const PRODUCTION_PHYSICAL_REACTIONS = [
-  "Stewie confidently points at the wrong page before slowly lowering his hand",
-  "Stewie freezes mid-gesture while Peter slides the relevant object back into view",
-  "Stewie shuffles the papers faster until one sheet lands upside down",
-  "Stewie celebrates too early, then notices the missing context and sinks into the chair",
-  "Stewie hides one messy note behind another while Peter watches in silence",
-  "Stewie taps the screen with confidence, pauses, and checks the notebook again",
-  "Stewie leans toward the camera, loses the thought, and physically resets his posture",
-  "Stewie spins the chair away from the problem before Peter turns it back",
-  "Stewie holds up the wrong object as proof and quietly swaps it for the right one",
-  "Stewie starts a victory pose that collapses into an embarrassed shrug",
-  "Stewie covers the clutter with one hand while Peter uncovers the key page",
-  "Stewie reaches for another shortcut, then stops with his hand in midair",
-  "Stewie stares at the mess, takes one deliberate breath, and separates the useful item",
-  "Stewie pushes every note toward Peter until Peter returns only the relevant one",
-  "Stewie mimics total confidence while his eyes keep returning to the missing detail",
-  "Stewie tries to leave the scene, then backs into frame when the contradiction appears",
-  "Stewie raises the phone like a trophy before Peter points to what the crop removed",
-] as const;
-
 const PRODUCTION_DIALOGUE_PRESSURE = [
   "Stewie defends an impulsive shortcut; Peter exposes the exact moment it stopped matching the scene",
   "Peter asks one narrowing question each time Stewie tries to change the subject",
-  "Stewie gives an overconfident summary; Peter makes him compare it with the visible object",
+  "Stewie gives an overconfident summary; Peter makes him compare it with a detail already established in the scene",
   "Stewie mistakes speed for clarity; Peter slows the exchange until the missing context becomes obvious",
   "Peter lets Stewie's first answer fail naturally, then names the underlying mechanism in plain English",
   "Stewie keeps adding unrelated detail; Peter removes one distraction at a time",
   "Stewie treats the awkward pause as an emergency; Peter turns the pause into a careful check",
   "Peter challenges one vague word from Stewie, forcing the next reply to become concrete",
-  "Stewie tries a memorized slogan; Peter asks what the person can actually see and do in the scene",
+  "Stewie tries a memorized slogan; Peter asks what the person actually knows and does in the scene",
   "Peter mirrors Stewie's logic back to him until the contradiction becomes the punchline",
   "Stewie wants a magic answer; Peter keeps personal judgment with him and offers only the approved bridge",
-  "Peter contrasts the object Stewie trusted with the object he ignored, without inventing outside claims",
-  "Stewie blames the situation; Peter traces the confusion back to one visible behavior",
+  "Peter contrasts the version Stewie trusted with the detail he ignored, without inventing outside claims",
+  "Stewie blames the situation; Peter traces the confusion back to one established behavior",
   "Peter turns Stewie's dramatic complaint into a concrete before-and-after inside the same scene",
   "Stewie rushes to a conclusion; Peter makes him restate the original question before continuing",
   "Peter refuses a checklist and solves one immediate point of confusion through back-and-forth",
-  "Stewie attempts a second shortcut; Peter catches it with a callback to the opening object",
-  "Peter makes Stewie choose between two visible interpretations and explain the choice personally",
+  "Stewie attempts a second shortcut; Peter catches it with a callback to the opening mistake",
+  "Peter makes Stewie choose between two stated interpretations and explain the choice personally",
   "Stewie expects certainty; Peter lands the joke by preserving uncertainty and improving the comparison",
 ] as const;
 
@@ -220,9 +168,9 @@ function productionVariantItem(
 
 /**
  * Turn one of the sixty proven story skeletons into a new, deterministic
- * production scene. The four co-prime pools yield a very long rotation while
- * staying inside fictional, source-free behavior: they contain no metrics,
- * outside facts, named events, or historical product features.
+ * production scene. The setting and dialogue-pressure pools yield a long
+ * rotation while staying inside fictional, source-free behavior: they contain
+ * no metrics, outside facts, named events, or historical product features.
  */
 export function exclusiveGoldenProductionAngleBrief(
   companyId: string,
@@ -235,17 +183,8 @@ export function exclusiveGoldenProductionAngleBrief(
   const productionCycle = Math.floor((positiveInteger(globalScriptNumber) - 1) / Math.max(1, corpus.length));
   const themes = companyId === "dapital" ? SAFE_DAPITAL_THEMES : SAFE_CLUELY_THEMES;
   const settings = companyId === "dapital" ? DAPITAL_PRODUCTION_SETTINGS : CLUELY_PRODUCTION_SETTINGS;
-  const objects = companyId === "dapital" ? DAPITAL_VISIBLE_OBJECTS : CLUELY_VISIBLE_OBJECTS;
   const theme = themes[(reference.number - 1) % themes.length];
   const setting = productionVariantItem(settings, reference.number, productionCycle, 3, 5);
-  const visibleObject = productionVariantItem(objects, reference.number, productionCycle, 5, 7);
-  const physicalReaction = productionVariantItem(
-    PRODUCTION_PHYSICAL_REACTIONS,
-    reference.number,
-    productionCycle,
-    7,
-    11,
-  );
   const dialoguePressure = productionVariantItem(
     PRODUCTION_DIALOGUE_PRESSURE,
     reference.number,
@@ -257,13 +196,12 @@ export function exclusiveGoldenProductionAngleBrief(
     ? "official Dapital social-first market-conversation feed across languages and assets"
     : "official Cluely live-context organization while the person composes their own response";
   return [
-    `${reference.id}: ${theme}`,
-    `production setting: ${setting}`,
-    `visible object: ${visibleObject}`,
-    `physical reaction and comic escalation: ${physicalReaction}`,
-    `dialogue pressure mechanic: ${dialoguePressure}`,
-    `current safe product bridge: ${currentBridge}`,
-  ].join(" | ");
+    `${reference.id}: SCRIPT THESIS — ${theme}`,
+    `EXPLANATORY ANGLE: ${dialoguePressure}`,
+    `PRODUCT ROLE IN THIS STORY: after the personal problem is understood, connect that same problem to the ${currentBridge}; do not change the subject or add another capability`,
+    `OPTIONAL SETTING INSPIRATION: ${setting}`,
+    "NATURAL DIALOGUE PRIORITY: make the cause-and-effect easy to follow. The setting is optional; omit it when it does not help the exchange. Never add a prop, physical action, or analogy merely to satisfy this brief.",
+  ].join("\n");
 }
 
 export function exclusiveGoldenAngleBriefs(

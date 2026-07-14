@@ -44,6 +44,7 @@ import {
   scriptGenerationTemperature,
   scriptSimilarity,
   shouldRetryInventoryDialogueReview,
+  shouldContinueSourceFreeInventoryGeneration,
   shouldPersistExclusiveScriptLedger,
   sourceFreeInventoryPlacementLineWindow,
   sourceFreeInventoryAngles,
@@ -133,6 +134,21 @@ const NATURAL_DAPITAL_SCRIPT = [
   "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
 ].join("\n");
 
+const G11_CANARY_SCRIPT = [
+  "Stewie: I'm sitting in this hallway chair with the translated post open right next to my original saved page again.",
+  "Peter: You keep glancing at the saved page because the translation skipped a detail.",
+  "Stewie: Wait, so my confident answer skipped straight past the missing detail?",
+  "Peter: Restate the original question calmly before you act so confident about the answer you gave.",
+  "Stewie: Fair, my original question was simply what the post actually claimed first.",
+  "Peter: Good, now compare that exact question with the translated line you rushed through so fast.",
+  "Stewie: My two saved pages did not match once I lined up the actual wording.",
+  "Peter: That's the gap, confidence filled in the sentence your translation actually left out completely.",
+  "Stewie: Dapital helps me keep market posts together while I compare what they say.",
+  "Peter: So the translated post and your original page sit side by side on your hallway chair now.",
+  "Stewie: I stopped acting so sure the moment my eyes stopped skipping past the missing detail.",
+  "Peter: Comment ALPHA and I'll send you my checklist for comparing source notes.",
+].join("\n");
+
 describe("script generation screening", () => {
   it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
     assert.equal(inventoryScriptFromLines(INVENTORY_SHAPE_SCRIPT.split("\n")), INVENTORY_SHAPE_SCRIPT);
@@ -173,6 +189,25 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 4), 4);
     assert.equal(sourceFreeInventoryMaxAttempts("dapital", 60), 40);
     assert.equal(sourceFreeInventoryMaxAttempts("future-brand", 60), 96);
+    const continuation = (overrides: Partial<Parameters<typeof shouldContinueSourceFreeInventoryGeneration>[0]> = {}) =>
+      shouldContinueSourceFreeInventoryGeneration({
+        companyId: "dapital",
+        requestedCount: 3,
+        acceptedCount: 0,
+        attempts: 0,
+        baseMaxAttempts: 2,
+        allowPartialTopUp: true,
+        ...overrides,
+      });
+    assert.equal(continuation(), true);
+    assert.equal(continuation({ attempts: 1 }), true);
+    assert.equal(continuation({ attempts: 2 }), false, "zero accepted scripts do not buy a top-up");
+    assert.equal(continuation({ attempts: 2, acceptedCount: 1 }), true);
+    assert.equal(continuation({ attempts: 2, acceptedCount: 2, companyId: "cluely" }), true);
+    assert.equal(continuation({ attempts: 3, acceptedCount: 1 }), false, "the top-up cannot repeat");
+    assert.equal(continuation({ attempts: 2, acceptedCount: 3 }), false, "a complete chunk stops");
+    assert.equal(continuation({ attempts: 2, acceptedCount: 1, allowPartialTopUp: false }), false);
+    assert.equal(continuation({ attempts: 2, acceptedCount: 1, companyId: "future-brand" }), false);
     assert.equal(sourceFreeInventoryWriterMaxTokens(1), 2_900);
     assert.equal(sourceFreeInventoryWriterMaxTokens(2), 4_600);
     assert.equal(
@@ -341,10 +376,15 @@ describe("script generation screening", () => {
     assert.notEqual(firstDapitalCycle[0], secondDapitalCycle[0]);
     assert.deepEqual(secondDapitalCycle, sourceFreeInventoryAngles("dapital", [], 61));
     for (const angle of [...firstDapitalCycle, ...secondDapitalCycle]) {
-      assert.match(angle, /production setting:/i);
-      assert.match(angle, /visible object:/i);
-      assert.match(angle, /physical reaction and comic escalation:/i);
-      assert.match(angle, /dialogue pressure mechanic:/i);
+      assert.match(angle, /optional setting inspiration:/i);
+      assert.match(angle, /SCRIPT THESIS/i);
+      assert.match(angle, /EXPLANATORY ANGLE:/i);
+      assert.match(angle, /PRODUCT ROLE IN THIS STORY:/i);
+      assert.match(angle, /natural dialogue priority:/i);
+      assert.match(angle, /setting is optional/i);
+      assert.match(angle, /Never add a prop, physical action, or analogy merely to satisfy this brief/i);
+      assert.doesNotMatch(angle, /visible object:|physical reaction and comic escalation:/i);
+      assert.doesNotMatch(angle, /opening object|object Stewie trusted|visible behavior|visible interpretations/i);
       assert.doesNotMatch(angle, /\b(?:percent|percentage|price|profit|guaranteed|secret recording|screen-share bypass)\b/i);
     }
     assert.deepEqual(sourceFreeInventoryAngles("future-brand", ["configured angle"]), ["configured angle"]);
@@ -357,6 +397,13 @@ describe("script generation screening", () => {
     assert.equal(isSourceFreeInventoryTerritory("dapital", "research_context global research context"), true);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "salary negotiation statistic"), false);
     assert.equal(isSourceFreeInventoryTerritory("cluely", "live_call_brain_freeze response support"), true);
+  });
+
+  it("does not reject the canary's ordinary filled phrase or missing-detail tension", () => {
+    assert.deepEqual(validateProductionInventoryScript("dapital", G11_CANARY_SCRIPT), []);
+    const exclusiveReport = validateExclusiveBatchScript("dapital", G11_CANARY_SCRIPT);
+    assert.equal(exclusiveReport.ok, true, exclusiveReport.errors.join("\n"));
+    assert.ok(!exclusiveReport.errors.some((error) => /before an inferred tension/i.test(error)));
   });
 
   it("keeps golden references, briefs, and final numbers bound through disorder and retry", () => {
@@ -475,6 +522,8 @@ describe("script generation screening", () => {
     const historical = Array.from({ length: 95 }, (_, index) => `Stewie: shipped hook ${index + 1}.`);
     const prompt = historicalHookExclusionPrompt(historical);
     assert.match(prompt, /HISTORICAL HOOK EXCLUSION/);
+    assert.match(prompt, /different concrete situation, point of tension, and sentence shape/i);
+    assert.doesNotMatch(prompt, /opening image, object, action/i);
     assert.doesNotMatch(prompt, /shipped hook 5\./);
     assert.match(prompt, /shipped hook 6\./);
     assert.match(prompt, /shipped hook 95\./);
@@ -982,6 +1031,8 @@ describe("script generation screening", () => {
     assert.match(prompt, /nonidiomatic verb-object or preposition pairing/i);
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
+    assert.match(prompt, /ordinary speaker-owned note, page, or object is not by itself a failure/i);
+    assert.match(prompt, /material ambiguity, contradiction, or broken scene/i);
     assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
     assert.match(prompt, /exactly 12 alternating dialogue turns/i);
     assert.match(prompt, /protect the conversation first/i);
@@ -1041,6 +1092,10 @@ describe("script generation screening", () => {
   it("keeps source-free inventory guidance and CTA shape deterministic", () => {
     const dapital = sourceFreeInventoryBrandGuidance("dapital", "Dapital");
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
+    assert.match(dapital, /PRODUCT BACKGROUND — DAPITAL/i);
+    assert.match(dapital, /WHY IT BELONGS IN THE STORY/i);
+    assert.match(dapital, /STORY JOB/i);
+    assert.match(dapital, /answers only that already-established comparison problem/i);
     assert.match(dapital, /write Dapital exactly once/i);
     assert.match(dapital, /approved Dapital truth/i);
     assert.match(dapital, /only this broad, visually demonstrable capability/i);
@@ -1098,7 +1153,10 @@ describe("script generation screening", () => {
     assert.match(visualTurnBlueprint, /Turns 1-8: develop one connected pre-brand scene/i);
     assert.match(visualTurnBlueprint, /Write natural, concrete dialogue from the assigned brief/i);
     assert.match(visualTurnBlueprint, /never copy stock-footage tags or distort a line to force a gallery match/i);
-    assert.match(visualTurnBlueprint, /Turns 3 and 5.*two different starters from Wait, Fair, or Exactly/i);
+    assert.match(visualTurnBlueprint, /Within Turns 2-6.*at least two natural direct reactions/i);
+    assert.match(visualTurnBlueprint, /Wait, Fair, Exactly, Right, So, or Yeah/i);
+    assert.match(visualTurnBlueprint, /Do not reserve fixed turn numbers or force an awkward starter/i);
+    assert.doesNotMatch(visualTurnBlueprint, /missing from my note|my two summaries disagreed/i);
     assert.match(visualTurnBlueprint, /Turn 9: STEWIE — CANONICAL BRAND BRIDGE/i);
     assert.match(visualTurnBlueprint, /Turns 10-11: stay in the same scene/i);
     assert.match(visualTurnBlueprint, /Turn 12: PETER — CANONICAL CTA/i);
@@ -1106,7 +1164,7 @@ describe("script generation screening", () => {
     assert.match(visualTurnBlueprint, /Product, proof, and CTA visuals remain real\/official only/i);
     assert.doesNotMatch(
       visualTurnBlueprint,
-      /REQUIRED .*GALLERY ANCHOR|mandatory_exact_words|at least two.*AI|3-5|Between every pair of AI scenes|gallery quota|AI quota|alternation puzzle/i,
+      /REQUIRED .*GALLERY ANCHOR|mandatory_exact_words|at least two.*\bAI\b|3-5|Between every pair of AI scenes|gallery quota|AI quota|alternation puzzle/i,
     );
     assert.match(dapitalHardChecklist, /12-TURN COPY PLAN/i);
     assert.match(dapitalHardChecklist, /visual selection happens only after the dialogue passes its copy gates/i);
@@ -1115,14 +1173,17 @@ describe("script generation screening", () => {
       dapitalHardChecklist,
       /SIGNED DYNAMIC|mandatory_exact_words|REQUIRED .*GALLERY ANCHOR|gallery turn between every pair|non-adjacent AI/i,
     );
-    assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
-    assert.match(dapitalHardChecklist, /different unmistakable direct-reaction starter/i);
-    assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
+    assert.match(dapitalHardChecklist, /Within lines 2-6, at least two replies/i);
+    assert.match(dapitalHardChecklist, /natural conversational reaction/i);
+    assert.match(dapitalHardChecklist, /Do not force those replies onto fixed line numbers/i);
+    assert.match(dapitalHardChecklist, /never add a new note, page, prop, or second summary just to pass this gate/i);
+    assert.doesNotMatch(dapitalHardChecklist, /missing from my note|my two summaries disagreed/i);
     assert.match(dapitalHardChecklist, /at most 24 spoken words/i);
     assert.match(dapitalHardChecklist, /exactly 12 alternating turns and 165-190 spoken words total/i);
     assert.match(dapitalHardChecklist, /turn 1 Stewie, turn 2 Peter[\s\S]*turn 12 Peter/i);
     assert.match(dapitalHardChecklist, /Line 1 is the hook and does not satisfy the separate tension gate/i);
-    assert.match(dapitalHardChecklist, /explicit unresolved personal tension/i);
+    assert.match(dapitalHardChecklist, /explicit first-person unresolved problem/i);
+    assert.match(dapitalHardChecklist, /Reuse nouns already established in the scene/i);
     assert.match(dapitalHardChecklist, /do it, compare it, check it, or file it/i);
     assert.match(dapitalHardChecklist, /noun in a prior line does not count/i);
     assert.match(dapitalHardChecklist, /single brand bridge only/i);
@@ -1153,7 +1214,7 @@ describe("script generation screening", () => {
     );
     assert.match(
       reactiveTurnRetry,
-      /line 3 and line 5.*two different starters from Wait, Fair, or Exactly/i,
+      /Within lines 2-6.*at least two replies.*natural conversational reactions/i,
     );
     assert.doesNotMatch(
       reactiveTurnRetry,
@@ -1174,7 +1235,8 @@ describe("script generation screening", () => {
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 24 spoken words/i);
     assert.match(productionFailureRetry, /two days/i);
-    assert.match(productionFailureRetry, /post, screenshot, translation, chart, pattern, or source actually/i);
+    assert.match(productionFailureRetry, /attribute unverified real-world content, timing, performance, or outcomes/i);
+    assert.match(productionFailureRetry, /do not introduce a new note, page, or prop solely to pass the tension gate/i);
     assert.match(productionFailureRetry, /Line 1 is only the hook/i);
     assert.match(productionFailureRetry, /Between line 2 and the line immediately before the bridge/i);
     assert.match(productionFailureRetry, /verify that this tension line appears before the brand line/i);
@@ -1182,7 +1244,8 @@ describe("script generation screening", () => {
       "inventory script must have 145-220 spoken words (got 138)",
     ], DAPITAL_CTAS);
     assert.match(shortTotalRetry, /exact 12-turn script reaches 165-190 spoken words/i);
-    assert.match(shortTotalRetry, /Expand concrete personal actions and reactions/i);
+    assert.match(shortTotalRetry, /Expand scene-relevant reasoning, observations, or reactions/i);
+    assert.match(shortTotalRetry, /Do not add external facts or decorative actions/i);
     assert.doesNotMatch(shortTotalRetry, /Rewrite every overlong dialogue line/i);
     const cluelyShortTotalRetry = sourceFreeInventoryRetryGuidance("cluely", [
       "inventory script must have 145-220 spoken words (got 138)",
@@ -1277,6 +1340,10 @@ describe("script generation screening", () => {
       /replace the scene, core nouns, and verbs/i,
     );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
+    assert.match(cluely, /PRODUCT BACKGROUND — CLUELY/i);
+    assert.match(cluely, /WHY IT BELONGS IN THE STORY/i);
+    assert.match(cluely, /STORY JOB/i);
+    assert.match(cluely, /answers only that already-established context problem/i);
     assert.match(cluely, /write Cluely exactly once/i);
     assert.match(cluely, /approved Cluely truth/i);
     assert.match(cluely, /one concrete observation/i);
@@ -1285,7 +1352,7 @@ describe("script generation screening", () => {
     assert.match(sourceFreeInventoryNaturalnessGuidance("cluely"), /not a workflow or generic moral slogan/i);
     assert.doesNotMatch(
       `${sourceFreeInventoryDialogueBlueprint("dapital")} ${sourceFreeInventoryDialogueBlueprint("cluely")}`,
-      /hidden mechanism/i,
+      /hidden mechanism|visual example|physical behavior/i,
     );
     assert.doesNotMatch(sourceFreeInventoryDialogueBlueprint("cluely"), /personal ownership/i);
     assert.match(sourceFreeInventoryFinalCheck("cluely"), /after the Cluely line/i);
@@ -2258,7 +2325,7 @@ describe("script generation screening", () => {
       },
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(retry, /GLOBAL RETRY INVARIANTS[\s\S]*exactly 12 alternating turns/i);
-    assert.match(retry, /Line 3 and line 5[\s\S]*Wait, Fair, and Exactly/i);
+    assert.match(retry, /Within lines 2-6[\s\S]*at least two natural replies/i);
     assert.match(retry, /G09:[\s\S]*yesterday[\s\S]*every/i);
     assert.match(retry, /G09:[\s\S]*do it, compare it, check it, file it/i);
     assert.match(retry, /G11:[\s\S]*at most 24 spoken words/i);
@@ -2293,7 +2360,7 @@ describe("script generation screening", () => {
     }], ["G09"], DAPITAL_CTAS);
     assert.doesNotMatch(sanitized, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
     assert.doesNotMatch(sanitized, /\u0001/u);
-    assert.match(sanitized, /^G09: Rewrite line 3 and line 5/im);
+    assert.match(sanitized, /^G09: Within lines 2-6, rewrite at least two replies/im);
 
     for (const formatControlDraft of [
       attempt6G09.replace("A world", "A \u202Eworld"),
@@ -2305,7 +2372,7 @@ describe("script generation screening", () => {
         script: formatControlDraft,
       }], ["G09"], DAPITAL_CTAS);
       assert.doesNotMatch(formatSanitized, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
-      assert.match(formatSanitized, /^G09: Rewrite line 3 and line 5/im);
+      assert.match(formatSanitized, /^G09: Within lines 2-6, rewrite at least two replies/im);
     }
 
     const nfkcBackslash = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
@@ -2448,7 +2515,7 @@ describe("script generation screening", () => {
     assert.match(cluelySections.at(-1) ?? "", /165-200 spoken words total/i);
     assert.match(
       cluelySections.at(-1) ?? "",
-      /Never invent what a post, screenshot, translation, chart, pattern, or source actually said/i,
+      /Do not present real external content or market behavior as fact without a source receipt/i,
     );
     assert.match(
       cluelySections.at(-1) ?? "",

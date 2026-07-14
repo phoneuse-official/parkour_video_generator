@@ -125,6 +125,8 @@ describe("SOP compliance", () => {
       "The original tone is missing after I copied that translated caption.",
       "Your notes lack the post link, so the claims blur together.",
       "That shortcut dropped the qualifier and left nothing to compare.",
+      "The translation skipped a detail before I compared the pages.",
+      "One detail was missing when I compared the saved versions.",
     ]) {
       assert.equal(
         inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),
@@ -137,6 +139,7 @@ describe("SOP compliance", () => {
       "I skipped lunch while reading the saved post again.",
       "I found my lost notebook under the coffee mug.",
       "The saved post is missing a thumbnail beside the caption.",
+      "The translation preserved every detail on the saved page.",
     ]) {
       assert.notEqual(
         inferScriptLineLabel({ text, speaker: "Peter" }, 4, 12, COMPANY_CONFIGS.dapital),

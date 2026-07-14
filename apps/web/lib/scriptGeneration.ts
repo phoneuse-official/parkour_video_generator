@@ -126,7 +126,7 @@ export function historicalHookExclusionPrompt(hooks: readonly string[]): string 
     .slice(-90);
   if (boundedHooks.length === 0) return "";
   return [
-    "HISTORICAL HOOK EXCLUSION — do NOT reuse or closely paraphrase these shipped hooks. Build line 1 around a different concrete opening image, object, action, and sentence shape:",
+    "HISTORICAL HOOK EXCLUSION — do NOT reuse or closely paraphrase these shipped hooks. Build line 1 around a different concrete situation, point of tension, and sentence shape:",
     ...boundedHooks,
   ].join("\n");
 }
@@ -219,6 +219,28 @@ export function sourceFreeInventoryMaxAttempts(
     return Math.max(2, rounds * Math.max(1, Math.min(3, attemptsPerRound || 2)));
   }
   return scriptGenerationMaxAttempts(requested, requestBatchSize);
+}
+
+/** Keep the normal attempt budget unchanged. Strict source-free batches may
+ * spend one additional request only when the base budget already produced at
+ * least one accepted sibling but did not complete the atomic chunk. */
+export function shouldContinueSourceFreeInventoryGeneration(params: {
+  companyId: string;
+  requestedCount: number;
+  acceptedCount: number;
+  attempts: number;
+  baseMaxAttempts: number;
+  allowPartialTopUp: boolean;
+}): boolean {
+  const requestedCount = Math.max(0, Math.floor(params.requestedCount));
+  const acceptedCount = Math.max(0, Math.floor(params.acceptedCount));
+  const attempts = Math.max(0, Math.floor(params.attempts));
+  const baseMaxAttempts = Math.max(0, Math.floor(params.baseMaxAttempts));
+  if (requestedCount === 0 || acceptedCount >= requestedCount) return false;
+  if (attempts < baseMaxAttempts) return true;
+  const strictSourceFreeCompany = params.companyId === "dapital" || params.companyId === "cluely";
+  return params.allowPartialTopUp && strictSourceFreeCompany && attempts === baseMaxAttempts &&
+    acceptedCount > 0;
 }
 
 /** Sonnet 5 exhausted the old 6,300-token total-output budget before returning
@@ -472,10 +494,22 @@ export function sourceFreeInventoryAngles(
 
 export function sourceFreeInventoryBrandGuidance(companyId: string, brandName: string): string {
   if (companyId === "dapital") {
-    return "APPROVED DAPITAL TRUTH: Dapital is a social-first trading-discovery feed that brings market conversations across languages and assets into one place so a person can compare the surrounding context. Use only this broad, visually demonstrable capability in a source-free script. Do not attribute predictions, earlier information, profit verification, trade recommendations, or promised results to the product. Write Dapital exactly once after the pain is clear.";
+    return [
+      "PRODUCT BACKGROUND — DAPITAL:",
+      "APPROVED DAPITAL TRUTH: Dapital is a social-first trading-discovery feed that brings market conversations across languages and assets into one place so a person can compare the surrounding context.",
+      "WHY IT BELONGS IN THE STORY: the characters first experience fragmented posts, missing context, or conflicting wording; Dapital then answers only that already-established comparison problem instead of starting a new topic.",
+      "STORY JOB: make the audience understand the personal information problem and its cause before the fixed bridge, then show the person comparing context and keeping the final judgment.",
+      "BOUNDARY: use only this broad, visually demonstrable capability. Do not attribute predictions, earlier information, profit verification, trade recommendations, or promised results to the product. Write Dapital exactly once after the pain is clear.",
+    ].join("\n");
   }
   if (companyId === "cluely") {
-    return "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes a response. This is the only product capability in the dialogue. After the bridge, keep the same scene and show one concrete observation about the question or personal notes. End with a natural personal conclusion; do not enumerate a workflow or use a generic moral slogan. Write Cluely exactly once in the brand bridge.";
+    return [
+      "PRODUCT BACKGROUND — CLUELY:",
+      "APPROVED CLUELY TRUTH: Cluely helps keep relevant live context organized while a person composes a response.",
+      "WHY IT BELONGS IN THE STORY: the characters first experience a live question, scattered context, or a broken train of thought; Cluely then answers only that already-established context problem instead of starting a new topic.",
+      "STORY JOB: make the audience understand the pressure and its cause before the fixed bridge, then keep the same conversation and let the person compose the response and retain judgment.",
+      "BOUNDARY: this is the only product capability in the dialogue. After the bridge, show one concrete observation about an already-established question or detail. End with a natural personal conclusion; do not enumerate a workflow or use a generic moral slogan. Write Cluely exactly once in the brand bridge.",
+    ].join("\n");
   }
   return `${brandName} may be framed only as neutral help with the workflow in the assigned angle. Do not attribute specific capabilities, metrics, policies, outcomes, availability, pricing, or customer claims.`;
 }
@@ -565,8 +599,8 @@ export function sourceFreeInventoryVisualTurnBlueprint(): string {
   return [
     "12-TURN COPY PLAN — visual selection happens only after the dialogue passes its copy gates:",
     "Turns 1-8: develop one connected pre-brand scene. Write natural, concrete dialogue from the assigned brief; never copy stock-footage tags or distort a line to force a gallery match.",
-    "Turns 3 and 5: begin with two different starters from Wait, Fair, or Exactly so the exchange contains unmistakable reactions. They may be short no-object continuations or substantive semantic turns; their visual mode is not fixed.",
-    "Before Turn 9: include one unmistakable first-person unresolved tension clause, such as I could not compare the post with my note; the original wording was missing from my note; or my two summaries disagreed. Do not change I or my to you or your.",
+    "Within Turns 2-6, include at least two natural direct reactions that begin with a conversational response fitting the prior line, such as Wait, Fair, Exactly, Right, So, or Yeah. Do not reserve fixed turn numbers or force an awkward starter.",
+    "Before Turn 9: state one unmistakable first-person unresolved problem using only people, details, and wording already established in the scene. Explain what the speaker still cannot determine or compare; never introduce a note, page, prop, or second summary solely to satisfy this gate.",
     "Turn 9: STEWIE — CANONICAL BRAND BRIDGE. Use exactly one listed BRAND BODY verbatim and no other product capability.",
     "Turns 10-11: stay in the same scene, show a personal observation, action change, reaction, or punchline, and keep a clear person or concrete subject near the start. Do not add another product capability or CTA.",
     "Turn 12: PETER — CANONICAL CTA. Use exactly one listed CTA BODY verbatim.",
@@ -584,15 +618,15 @@ export function sourceFreeInventoryHardChecklist(
   const shared = [
     "HARD PRE-SUBMISSION CHECKLIST — verify every item before returning JSON:",
     companyId === "dapital"
-      ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand concrete personal actions or reactions if the draft is short; never add an external fact.`
-      : `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and 165-200 spoken words total; the unchanged hard acceptance range is 145-220. Expand concrete personal actions or reactions if the draft is short; never add an external fact.`,
+      ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`
+      : `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and 165-200 spoken words total; the unchanged hard acceptance range is 145-220. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`,
     `Exact speaker sequence: ${STRICT_ANTHROPIC_SPEAKER_SEQUENCE}. Never swap, repeat, or infer a different speaker.`,
-    "Line 3 and line 5 must each begin immediately after the speaker label with a different unmistakable direct-reaction starter from Wait, Fair, or Exactly. Other wording that merely feels reactive does not satisfy this mechanical check.",
+    "Within lines 2-6, at least two replies must begin with a natural conversational reaction that directly answers the prior line, such as Wait, Fair, Exactly, Right, So, or Yeah. Do not force those replies onto fixed line numbers or use an awkward starter.",
     `Count every line after drafting. Every dialogue line must contain at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the Peter: or Stewie: label. Rewrite an overlong line as one shorter complete thought; do not silently add a turn or break alternation.`,
-    "Line 1 is the hook and does not satisfy the separate tension gate. Between line 2 and the single brand bridge, include an explicit unresolved personal tension line; safest is the line immediately before the bridge. Use a recognizable form such as I could not compare the post with my note; the original wording, link, context, qualifier, sentence, or notes were missing or lost; or my two summaries disagreed.",
+    "Line 1 is the hook and does not satisfy the separate tension gate. Between line 2 and the single brand bridge, include an explicit first-person unresolved problem. Reuse nouns already established in the scene and make clear what the speaker still cannot determine or compare; never add a new note, page, prop, or second summary just to pass this gate.",
     "After the brand bridge, a standalone it is rejected unless caption, claim, comment, headline, link, note, post, sentence, source, screenshot, thread, or wording appears earlier in that same line. A noun in a prior line does not count. Phrases such as do it, compare it, check it, or file it therefore fail. Safest: use no standalone it after the bridge, repeat the concrete noun, and begin This or That only when it immediately names a concrete subject such as That question.",
     "Put every product capability on the single brand bridge only; afterward name the person, post, wording, question, or notes and keep the final judgment personal.",
-    "Never invent what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did.",
+    "Do not present real external content or market behavior as fact without a source receipt. A fictional personal scene may compare two visible versions or notice that an established detail is missing, but it must not quote or claim real-world content, timing, performance, or outcomes.",
   ];
   if (companyId === "dapital") {
     shared.push(
@@ -616,7 +650,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
     return [
       "DAPITAL DIALOGUE BLUEPRINT:",
       "Turn 1: Stewie opens with a concrete direct declarative failure or direct second-person callout that makes the cost instantly visible; never a question.",
-      "Turn 2: Peter flips the diagnosis in one blunt sentence, then the next two or three exchanges reveal a single underlying mechanism through reactions and a visual example.",
+      "Turn 2: Peter flips the diagnosis in one blunt sentence, then the next two or three exchanges reveal a single underlying mechanism through reactions and a concrete detail already established in the scene.",
       "At roughly 50-80% progress, one line bridges naturally to Dapital using only approved truth. The product is the way out of the established scene, not a new topic.",
       "The final exchanges show one concrete change, preserve risk-aware personal judgment, land a punchline, and end with the approved CTA.",
       `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Short reactions are welcome; explanation length follows meaning while remaining inside the hard per-line word limit.`,
@@ -626,7 +660,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
   if (companyId === "cluely") {
     return [
       "CLUELY DIALOGUE BLUEPRINT:",
-      "Stewie opens inside one concrete high-pressure call or interview failure. Peter answers with a blunt diagnosis; the next exchanges escalate through reactions and physical behavior.",
+      "Stewie opens inside one concrete high-pressure call or interview failure. Peter answers with a blunt diagnosis; the next exchanges escalate through reactions and concrete consequences inside the same scene.",
       "At roughly 65-80% progress, one line bridges to the approved Cluely live-context truth. Never add invisible, hidden, recording, bypass, or guaranteed-outcome claims.",
       "Keep the same scene through the ending, show one concrete improvement, preserve the speaker's judgment, land a punchline, and end with the approved CTA.",
       `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Keep every reply natural, specific, and connected to the same scene.`,
@@ -654,20 +688,20 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     }
   }
   if (totalWordBudget === "under") {
-    corrections.push(`The previous draft fell below the hard word floor. Expand concrete personal actions and reactions until the exact ${STRICT_INVENTORY_WRITER_LINES}-turn script reaches ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words. Do not add external facts, and keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
+    corrections.push(`The previous draft fell below the hard word floor. Expand scene-relevant reasoning, observations, or reactions until the exact ${STRICT_INVENTORY_WRITER_LINES}-turn script reaches ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words. Do not add external facts or decorative actions, and keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   } else if (totalWordBudget === "over") {
     const target = companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`;
     corrections.push(`Reduce this exact ${STRICT_INVENTORY_WRITER_LINES}-turn script to ${target} spoken words total without deleting its pre-brand tension. Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   }
   if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim|external fact|measured claim|named source/i.test(reason))) {
-    corrections.push("Keep statements personal and bounded: use I, you, my, your, a post, a claim, its wording, and personal notes only.");
+    corrections.push("Keep statements personal and bounded. Reuse people and concrete nouns already established in the scene; do not add an outside fact or a new prop merely to satisfy a gate.");
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /qualitative market claim/i.test(reason))) {
     corrections.push("Remove exact source-free trigger language, including yesterday, last night, last week, last month, earlier today, every, all, most, many, trends, facts, data, fresh insight, over time, hype, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. A fictional personal scene does not make those words safe.");
   }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
-    corrections.push("Remove universal claim words such as nobody, no one, everyone, everybody, all, every, most, and many; a fictional or quoted universal still fails the source-free gate. Remove evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or claim what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did. Safe alternatives describe personal uncertainty: my two summaries disagree; I cannot find the original wording; or I could not compare the post with my notes.");
+    corrections.push("Remove universal claim words such as nobody, no one, everyone, everybody, all, every, most, and many; a fictional or quoted universal still fails the source-free gate. Remove evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /trading advice|action language/i.test(reason))) {
@@ -699,13 +733,13 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
   }
   if (reasons.some((reason) => /explicit reactive turns/i.test(reason))) {
-    corrections.push("Rewrite line 3 and line 5 so they begin immediately after their speaker labels with two different starters from Wait, Fair, or Exactly. Do not rely on semantically reactive wording outside this mechanical whitelist.");
+    corrections.push("Within lines 2-6, rewrite at least two replies so they begin with natural conversational reactions that directly answer the preceding line. Use a fitting response such as Wait, Fair, Exactly, Right, So, or Yeah; do not force fixed line numbers or awkward starter words.");
   }
   if (reasons.some((reason) => /alternate Peter and Stewie|Peter and Stewie must alternate|consecutive lines use the same speaker/i.test(reason))) {
     corrections.push("Restore every speaker field or label to the exact immutable sequence in the preceding hard checklist. Never repeat a speaker on adjacent turns.");
   }
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
-    corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit unresolved personal tension using a gate-recognizable form: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed. After drafting, verify that this tension line appears before the brand line, never on or after it.");
+    corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit first-person unresolved problem using nouns already established in the scene, and make clear what the speaker still cannot determine or compare. Do not add a new note, page, prop, or second summary just to pass the gate. Verify that this tension line appears before the brand line, never on or after it.");
   }
   if (reasons.some((reason) => /current exclusive visual authoring plan|authoring plan version/i.test(reason))) {
     corrections.push("Keep exactly 12 turns, the canonical brand body on line 9, and the canonical CTA body on line 12. The server owns gallery-versus-AI selection after copy acceptance.");
@@ -735,7 +769,7 @@ function sourceFreeInventoryRetryInvariant(
     `Return exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and recount ${target} spoken words after all edits. The local hard acceptance gates remain unchanged.`,
     "Keep the immutable speaker sequence from the preceding hard checklist; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
-    "Line 3 and line 5 must use two different immediate starters from Wait, Fair, and Exactly.",
+    "Within lines 2-6, keep at least two natural replies that begin with conversational reactions and directly answer the preceding line; no fixed line number or exact starter is required.",
     "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
     "Write for dialogue quality. The server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes.",
     "After the brand bridge, avoid standalone it; do it and compare it fail without an allowed concrete noun earlier in that same line.",
@@ -1735,6 +1769,7 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
     "Judge the actual spoken wording, not a charitable paraphrase. An understandable intended meaning does not rescue a nonidiomatic verb-object or preposition pairing, or an unclear referent.",
     "At a copy-edit level, FAIL implausible verb-object pairings and nonparallel conjunctions or comparisons. Words such as instead of, more than, while, and because must connect compatible actions or objects; an omitted verb must not accidentally change the literal meaning of the sentence.",
     "Track speaker ownership and point of view throughout the exchange. FAIL an unexplained, ambiguous, or contradictory switch in whose object, notes, action, doubt, reading, or conclusion is being discussed when it breaks the established scene. A normal speaker change with a clear I/my reference is allowed.",
+    "Introducing an ordinary speaker-owned note, page, or object is not by itself a failure when that line clearly establishes it. FAIL only when the introduction creates a material ambiguity, contradiction, or broken scene.",
     "FAIL when three or more turns merely restate process steps; when consecutive turns do not concretely respond to the prior turn; when two turns repeat the same conclusion without a new observation or reaction; or when the ending becomes a generic responsibility slogan instead of resolving the opening scene.",
     ...(companyId === "dapital" ? [
       "For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, unsupported market facts, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene.",
@@ -2246,9 +2281,10 @@ export async function generateCompanyScripts(params: {
     Math.min(5, Number.parseInt(process.env.EXCLUSIVE_SCRIPT_PROVIDER_FAILURE_CIRCUIT ?? "3", 10) || 3),
   );
   const defaultMaxAttempts = sourceFreeInventoryMaxAttempts(params.companyId, params.count, batchSize);
-  const maxAttempts = params.maxAttempts === undefined
+  const baseMaxAttempts = params.maxAttempts === undefined
     ? defaultMaxAttempts
     : Math.max(1, Math.min(defaultMaxAttempts, Math.floor(params.maxAttempts)));
+  const allowPartialTopUp = params.maxAttempts === undefined;
 
   const gen = playbook?.scriptGen;
   const configuredHookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
@@ -2301,7 +2337,14 @@ export async function generateCompanyScripts(params: {
   const consumed = new Set<string>();
   const unavailable = new Set<string>();
   let activeGoldenAssignments: readonly ExclusiveGoldenProductionAssignment[] = [];
-  while (accepted.length < params.count && attempts < maxAttempts) {
+  while (shouldContinueSourceFreeInventoryGeneration({
+    companyId: params.companyId,
+    requestedCount: params.count,
+    acceptedCount: accepted.length,
+    attempts,
+    baseMaxAttempts,
+    allowPartialTopUp,
+  })) {
     attempts += 1;
     const family = sourceFreeHookStyle(hookStyles[(attempts - 1) % hookStyles.length]);
     const attemptSize = scriptGenerationAttemptSize(params.count, accepted.length, batchSize);
@@ -2397,7 +2440,7 @@ export async function generateCompanyScripts(params: {
         )
       : "";
     const acceptedHookGuidance = strictSourceFreeCompany && accepted.length > 0
-      ? `APPROVED-HOOK VARIETY: use a different opening image, noun, and sentence shape from these already accepted hooks:\n${accepted
+      ? `APPROVED-HOOK VARIETY: use a clearly different opening situation and sentence shape from these already accepted hooks:\n${accepted
           .slice(-12)
           .map((item) => item.script.split("\n")[0] ?? "")
           .join("\n")}`
@@ -2455,7 +2498,7 @@ export async function generateCompanyScripts(params: {
       strictAnthropicFixedSlots
         ? `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Use each schema-fixed turn slot exactly once; its speaker const is authoritative. Put only the utterance body in text, with no speaker prefix, embedded newline, hook label, or CTA label. Dialogue must sound like two funny characters riffing, not an ad read.`
         : `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two funny characters riffing, not an ad read.`,
-      `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a visual example; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`,
+      `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a concrete detail or consequence already established in the scene; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`,
       placement
         ? strictSourceFreeCompany
           ? strictSourceFreeProductTimingGuidance(company.name, placement, writerTargetLines)
@@ -2477,7 +2520,7 @@ export async function generateCompanyScripts(params: {
         ? "This Dapital inventory has no external source receipt. Do not state external metrics, specific asset moves, named-company events, market timing claims, prices, percentages, performance outcomes, or trading instructions. Personal scene counts such as two open tabs are allowed when they are plainly fictional behavior, not evidence. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
         : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       historicalHookExclusionPrompt(avoidHooks),
-      `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
+      `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,
     ], {
       companyId: params.companyId,
       strictSourceFreeCompany,
@@ -2719,11 +2762,10 @@ export async function generateCompanyScripts(params: {
       }
       const referenceId = angleId?.startsWith("G") ? angleId : "G01";
       let qualityContract: ExclusiveVisualContract | null = null;
-      // The writer has only two allowed outer attempts. Aggregate every local
-      // contract-safety rejection into the same feedback pass even when a lexical,
-      // canonical-copy, timing, or dedup gate already failed. Otherwise the
-      // second response can fix the first visible issue only to discover a
-      // previously hidden local visual error after paid attempts are exhausted.
+      // The writer has a bounded base budget plus at most one partial-success
+      // top-up. Aggregate every local contract-safety rejection into the same
+      // feedback pass even when a lexical, canonical-copy, timing, or dedup gate
+      // already failed, so a later response sees all known local issues at once.
       if (
         isGoldenExclusiveCompany(params.companyId) &&
         assignedVisualPalette &&

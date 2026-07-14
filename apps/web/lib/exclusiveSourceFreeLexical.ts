@@ -1,7 +1,8 @@
 import "server-only";
 
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
-const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|fills?|filled|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_TRADING_FILL = /\b(?:(?:orders?|trades?|positions?|executions?)\s+(?:(?:gets?|got|is|are|was|were|being|has|have|had)\s+)?filled|filled\s+(?:orders?|trades?|positions?|executions?)|(?:my|your|our|their|his|her)\s+fills?|(?:trade|order|position|execution)\s+fills?|(?:Dapital|app|product|platform|feed)\b[^\n.!?]{0,60}\b(?:fills?|filled)\b(?!\s+(?:(?:the|a|my|your|our|their)\s+)?(?:room|screen|blank|sentence|form)\b)|(?:fills?|filled)\b(?!\s+(?:(?:the|a|my|your|our|their)\s+)?(?:room|screen|blank|sentence|form)\b)[^\n.!?]{0,60}\b(?:Dapital|app|product|platform|feed))\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
 const DAPITAL_SOURCE_FREE_UNNATURAL_COPY = /\bcall(?:ed|ing)?\s+it\s+confident\b/i;
@@ -29,7 +30,10 @@ export function sourceFreeInventoryLexicalIssues(
   if (SOURCE_FREE_THIRD_PARTY.test(normalizedText)) {
     issues.push("source-free inventory mentions an unapproved third-party brand or named company");
   }
-  if (companyId === "dapital" && DAPITAL_SOURCE_FREE_UNSUPPORTED.test(normalizedText)) {
+  if (
+    companyId === "dapital" &&
+    (DAPITAL_SOURCE_FREE_UNSUPPORTED.test(normalizedText) || DAPITAL_SOURCE_FREE_TRADING_FILL.test(normalizedText))
+  ) {
     issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
   }
   if (
