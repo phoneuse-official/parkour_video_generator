@@ -357,7 +357,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "Turns 3-8: deepen skepticism with concrete examples and the real personal cost. Keep the scene visual and specific instead of delivering abstract slogans, and do not name the brand yet.",
       "Turn 9: reveal Dapital only after the pain is obvious, using only the approved canonical brand bridge.",
       "Turns 10-12: show how the same scene changes, keep judgment with the person, land a memorable punchline, and end with the approved canonical CTA without turning the ending into an ad read.",
-      "Every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction to show. A pure moral, slogan, or process filler line fails.",
+      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, or separate shot. A pure moral, slogan, or process filler line still fails as copy.",
     ].join("\n");
   }
   if (companyId === "cluely") {
@@ -368,7 +368,7 @@ export function exclusiveGoldenStructurePrompt(companyId: string): string {
       "Turns 3-8: escalate with concrete behavior and sharp back-and-forth, not generic productivity advice, and do not name the brand yet.",
       "Turn 9: reveal Cluely only after the live pressure is obvious, using only the approved canonical brand bridge; never claim invisibility, secret recording, bypass, cheating, guaranteed outcomes, or a hidden screen-share overlay.",
       "Turns 10-12: keep personal judgment with the speaker, land a punchline, and end with the approved canonical CTA.",
-      "Every turn must give an editor a concrete person, action, object, expression, screen, room, or physical reaction to show. Abstract filler fails.",
+      "Keep the overall scene concrete and easy to follow, but protect the conversation first. A short natural reaction may simply answer the previous turn and continue its visual; it does not need a new prop, action, screen, room, or separate shot. Abstract filler still fails as copy.",
     ].join("\n");
   }
   return "Write a pain-first, concrete, visually filmable dialogue that introduces the product only after the tension is clear.";

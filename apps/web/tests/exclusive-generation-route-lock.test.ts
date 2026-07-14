@@ -98,14 +98,14 @@ describe("generate route scoped variant lock", () => {
         "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
       );
 
-      const legacyAnchoredAuthority = await generateRoute.POST(new Request(
+      const explicitLegacyAuthority = await generateRoute.POST(new Request(
         "http://localhost/api/generate",
         {
           method: "POST",
           headers,
           body: JSON.stringify({
             companyId: "dapital",
-            variantId: "legacy-anchored-authority",
+            variantId: "explicit-legacy-v1-authority",
             script,
             scriptMode: "soft_ad_short",
             enableBroll: true,
@@ -116,6 +116,7 @@ describe("generate route scoped variant lock", () => {
               scriptSha256: "legacy-script-hash",
               approved: true,
               errors: [],
+              authoringPlanVersion: "dynamic-multi-ai-v1",
               lines: [{
                 lineNumber: 1,
                 spokenText: "My laptop has three tabs open while I look for one saved note.",
@@ -134,11 +135,11 @@ describe("generate route scoped variant lock", () => {
           }),
         },
       ));
-      assert.equal(legacyAnchoredAuthority.status, 422);
+      assert.equal(explicitLegacyAuthority.status, 422);
       assert.equal(
-        (await legacyAnchoredAuthority.json()).code,
+        (await explicitLegacyAuthority.json()).code,
         "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
-        "the paid POST must reject three-anchor legacy authority that lacks dynamic-multi-ai-v1",
+        "the paid POST must reject explicit dynamic-multi-ai-v1 authority from current production",
       );
 
       const missingSegmentAuthority = await segmentRoute.PATCH(new Request(

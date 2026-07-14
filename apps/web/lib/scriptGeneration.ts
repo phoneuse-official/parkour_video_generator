@@ -28,9 +28,7 @@ import {
   buildExclusiveVisualContract,
   buildExclusiveVisualPalette,
   classifyExclusiveVisualExpectation,
-  EXCLUSIVE_AI_CONCEPT_VISUAL_PROMPT_TERMS,
   EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
-  exclusiveVisualPalettePrompt,
   exclusiveVisualWriterOutputErrors,
   exclusiveVisualWriterChecklist,
   type ExclusiveVisualContract,
@@ -141,7 +139,7 @@ const INVENTORY_SCRIPT_MIN_WORDS = 145;
 const INVENTORY_SCRIPT_MAX_WORDS = 220;
 // The provider-facing envelope is intentionally narrower than the unchanged
 // 10-12 / 145-220 local acceptance gate. Twelve turns lower the average words
-// needed per line while leaving room for the mandatory visual and story beats.
+// needed per line while leaving room for the required copy and story beats.
 const STRICT_INVENTORY_WRITER_LINES = 12;
 const DAPITAL_WRITER_MIN_WORDS = 165;
 const DAPITAL_WRITER_MAX_WORDS = 190;
@@ -510,7 +508,7 @@ export function sourceFreeInventoryFinalCheck(companyId: string): string {
       "Start with a concrete direct declarative Stewie failure or direct second-person callout, never a question. Let Peter explain one mechanism, not a checklist of morals.",
       "Mention Dapital exactly once after the pain is clear. Use only the approved product truth and keep the claim visually demonstrable with an official asset.",
       "Do not give buy, sell, leverage, or specific-asset instructions; do not promise alpha, profit, rank, access, timing, or outcomes; do not invent external facts.",
-      "Every non-product turn must be visually specific enough for a real clip, reaction meme, or literal AI concept image.",
+      "Write for natural dialogue and story clarity first. A short reaction may continue the previous visual; never add an object, action, or comparison merely to manufacture a new shot.",
       "Use ordinary terminal punctuation directly. Do not use backslashes, escaped punctuation, quotation marks, dashes as unfinished pauses, ellipses, or a final word that is a conjunction, preposition, or unfinished possessive.",
     ].join(" ");
   }
@@ -565,16 +563,14 @@ export function sourceFreeInventoryCtaVocabularyGuidance(
  * gallery. */
 export function sourceFreeInventoryVisualTurnBlueprint(): string {
   return [
-    "SIGNED DYNAMIC 12-TURN VISUAL PLAN — copy positions are fixed, but gallery, AI, and continuation ownership stays semantic and may vary by script:",
-    "Turn 1: STEWIE — REQUIRED HOOK GALLERY ANCHOR. Use at least 3 exact match terms from that Gxx hook anchor in a present physical scene. Never use AI here.",
-    "Turns 2-8: develop one connected pre-brand scene. Bind both REQUIRED LATER GALLERY ANCHORS exactly once on two different semantic turns, using at least 3 terms from only that anchor. Place each anchor where it naturally matches the dialogue; no concept-anchor line number is predetermined.",
-    `Across eligible semantic turns, create literal AI-ready scenes with at least one recognized noun or action from: ${EXCLUSIVE_AI_CONCEPT_VISUAL_PROMPT_TERMS}. Use at least two, then add as many more as semantic need warrants—normally 3-5 or more can be appropriate, with no prompt-side maximum. Between every pair of AI scenes, keep a strongly matched non-promotional gallery turn; a continuation, product/proof turn, or CTA is not a separator.`,
+    "12-TURN COPY PLAN — visual selection happens only after the dialogue passes its copy gates:",
+    "Turns 1-8: develop one connected pre-brand scene. Write natural, concrete dialogue from the assigned brief; never copy stock-footage tags or distort a line to force a gallery match.",
     "Turns 3 and 5: begin with two different starters from Wait, Fair, or Exactly so the exchange contains unmistakable reactions. They may be short no-object continuations or substantive semantic turns; their visual mode is not fixed.",
     "Before Turn 9: include one unmistakable first-person unresolved tension clause, such as I could not compare the post with my note; the original wording was missing from my note; or my two summaries disagreed. Do not change I or my to you or your.",
     "Turn 9: STEWIE — CANONICAL BRAND BRIDGE. Use exactly one listed BRAND BODY verbatim and no other product capability.",
-    "Turns 10-11: stay in the same scene, show a personal observation, action change, reaction, or punchline, and keep a clear person or concrete subject near the start. Either turn may use a matched gallery asset, an eligible AI scene, or a safe short continuation as its actual meaning requires. Do not add another product capability or CTA.",
+    "Turns 10-11: stay in the same scene, show a personal observation, action change, reaction, or punchline, and keep a clear person or concrete subject near the start. Do not add another product capability or CTA.",
     "Turn 12: PETER — CANONICAL CTA. Use exactly one listed CTA BODY verbatim.",
-    `Keep every turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words. Product, proof, and CTA turns are never AI-eligible. Do not force a low AI cap or an exact AI count; the signed local allocator makes the final semantic choice before any image spend.`,
+    `Keep every turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words. The server later uses a strong approved gallery match when one exists and otherwise uses AI for a semantic line. Product, proof, and CTA visuals remain real/official only.`,
   ].join("\n");
 }
 
@@ -596,7 +592,7 @@ export function sourceFreeInventoryHardChecklist(
     "Line 1 is the hook and does not satisfy the separate tension gate. Between line 2 and the single brand bridge, include an explicit unresolved personal tension line; safest is the line immediately before the bridge. Use a recognizable form such as I could not compare the post with my note; the original wording, link, context, qualifier, sentence, or notes were missing or lost; or my two summaries disagreed.",
     "After the brand bridge, a standalone it is rejected unless caption, claim, comment, headline, link, note, post, sentence, source, screenshot, thread, or wording appears earlier in that same line. A noun in a prior line does not count. Phrases such as do it, compare it, check it, or file it therefore fail. Safest: use no standalone it after the bridge, repeat the concrete noun, and begin This or That only when it immediately names a concrete subject such as That question.",
     "Put every product capability on the single brand bridge only; afterward name the person, post, wording, question, or notes and keep the final judgment personal.",
-    "Use visual anchor terms only to describe the present physical person, object, screen, or action. Never invent what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did.",
+    "Never invent what a post, screenshot, translation, chart, pattern, or source actually said, omitted, proved, predicted, or did.",
   ];
   if (companyId === "dapital") {
     shared.push(
@@ -624,7 +620,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
       "At roughly 50-80% progress, one line bridges naturally to Dapital using only approved truth. The product is the way out of the established scene, not a new topic.",
       "The final exchanges show one concrete change, preserve risk-aware personal judgment, land a punchline, and end with the approved CTA.",
       `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Short reactions are welcome; explanation length follows meaning while remaining inside the hard per-line word limit.`,
-      "Every turn uses clear referents and gives the visual planner a specific scene, object, action, emotion, source, or official product moment.",
+      "Every turn uses clear referents and advances the same recognizable scene or idea; visual selection happens after the copy passes.",
     ].join(" ");
   }
   if (companyId === "cluely") {
@@ -633,7 +629,7 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
       "Stewie opens inside one concrete high-pressure call or interview failure. Peter answers with a blunt diagnosis; the next exchanges escalate through reactions and physical behavior.",
       "At roughly 65-80% progress, one line bridges to the approved Cluely live-context truth. Never add invisible, hidden, recording, bypass, or guaranteed-outcome claims.",
       "Keep the same scene through the ending, show one concrete improvement, preserve the speaker's judgment, land a punchline, and end with the approved CTA.",
-      `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Every turn must be visually filmable.`,
+      `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns. Keep every reply natural, specific, and connected to the same scene.`,
     ].join(" ");
   }
   return "Build a real exchange: reactions and answers must advance the scene instead of alternating standalone explanations.";
@@ -641,37 +637,6 @@ export function sourceFreeInventoryDialogueBlueprint(companyId: string): string 
 
 function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: readonly string[]): string {
   const corrections: string[] = [];
-  const visualContractReasons = reasons.filter((reason) => /^visual contract:\s*/i.test(reason));
-  const isValidLineNumber = (value: number): boolean =>
-    Number.isSafeInteger(value) && value >= 1 && value <= STRICT_INVENTORY_WRITER_LINES;
-  const isValidConceptAnchorOrdinal = (value: number): boolean =>
-    Number.isSafeInteger(value) && value >= 1 && value <= 2;
-  const isValidMandatoryAiLine = (value: number): boolean =>
-    isValidLineNumber(value) && value !== 1 && value !== 9 && value !== 12;
-  const reportedUnbindableLines = [...new Set(visualContractReasons.flatMap((reason) =>
-    [...reason.matchAll(/\bLine (\d+) has no semantically matching approved asset/gi)]
-      .map((match) => Number.parseInt(match[1] ?? "", 10))
-      .filter(isValidLineNumber)
-  ))].sort((left, right) => left - right);
-  const reportedConceptAnchors = [...new Set(visualContractReasons.flatMap((reason) =>
-    [...reason.matchAll(/Required concept authoring anchor (\d+)/gi)]
-      .map((match) => Number.parseInt(match[1] ?? "", 10))
-      .filter(isValidConceptAnchorOrdinal)
-  ))].sort((left, right) => left - right);
-  const reportedMandatoryAiPairs = [...new Set(visualContractReasons.flatMap((reason) =>
-    [...reason.matchAll(/Mandatory AI lines (\d+) and (\d+) cannot satisfy the non-adjacent AI\/gallery mix/gi)]
-      .flatMap((match) => {
-        const left = Number.parseInt(match[1] ?? "", 10);
-        const right = Number.parseInt(match[2] ?? "", 10);
-        return isValidMandatoryAiLine(left) && isValidMandatoryAiLine(right) && left < right
-          ? [`${left}-${right}`]
-          : [];
-      })
-  ))].sort((left, right) => {
-    const [leftStart = 0, leftEnd = 0] = left.split("-").map(Number);
-    const [rightStart = 0, rightEnd = 0] = right.split("-").map(Number);
-    return leftStart - rightStart || leftEnd - rightEnd;
-  });
   let totalWordBudget: "under" | "over" | null = null;
   for (const reason of reasons) {
     const rangeMatch = /inventory script must have (\d+)-(\d+) spoken words \(got (\d+)\)/i.exec(reason);
@@ -692,7 +657,7 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push(`The previous draft fell below the hard word floor. Expand concrete personal actions and reactions until the exact ${STRICT_INVENTORY_WRITER_LINES}-turn script reaches ${companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`} spoken words. Do not add external facts, and keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   } else if (totalWordBudget === "over") {
     const target = companyId === "cluely" ? "165-200" : `${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS}`;
-    corrections.push(`Reduce this exact ${STRICT_INVENTORY_WRITER_LINES}-turn script to ${target} spoken words total without deleting its required anchors or pre-brand tension. Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
+    corrections.push(`Reduce this exact ${STRICT_INVENTORY_WRITER_LINES}-turn script to ${target} spoken words total without deleting its pre-brand tension. Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`);
   }
   if (reasons.some((reason) => /qualitative market claim|numerical claim|unsupported capability|evidence or timing claim|external fact|measured claim|named source/i.test(reason))) {
     corrections.push("Keep statements personal and bounded: use I, you, my, your, a post, a claim, its wording, and personal notes only.");
@@ -742,32 +707,11 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
     corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit unresolved personal tension using a gate-recognizable form: I could not compare the post with my note; the original wording, link, context, qualifier, sentence, claim, or notes were missing or lost; or my two summaries disagreed. After drafting, verify that this tension line appears before the brand line, never on or after it.");
   }
-  if (reasons.some((reason) => /no semantically matching approved asset and is not eligible for an AI concept still/i.test(reason))) {
-    const lineScope = reportedUnbindableLines.length > 0
-      ? `Repair reported line${reportedUnbindableLines.length === 1 ? "" : "s"} ${reportedUnbindableLines.join(", ")}`
-      : "Repair every reported semantic turn";
-    corrections.push(`${lineScope} using one of the three valid dynamic modes: strongly match one same-Gxx visual palette gallery option, give a literal AI-ready scene with an exact recognized noun or action from the AI eligibility list, or reduce it to a pure continuation reaction of at most 8 spoken words with no new object or action. Line 1 must keep the hook anchor and cannot use AI. Product, proof, and CTA turns cannot use AI.`);
-  }
-  if (reasons.some((reason) => /fewer than two strongly matched non-promotional gallery content lines/i.test(reason))) {
-    corrections.push("Create the required strong non-promotional gallery lines from the script's same-Gxx palette. For each gallery line, use the required safe anchor terms from one listed asset, keep the line literal, and plan a different listed asset for the other gallery line; line 1 counts only when it strongly matches a listed hook asset.");
-  }
-  if (reasons.some((reason) => /required .*authoring anchor|does not strongly bind/i.test(reason))) {
-    const anchorScope = reportedConceptAnchors.length > 0
-      ? `The failed concept anchor ordinal${reportedConceptAnchors.length === 1 ? " is" : "s are"} ${reportedConceptAnchors.join(", ")}.`
-      : "";
-    corrections.push(`Bind all three same-Gxx authoring anchors exactly once: the hook anchor on line 1 and each concept anchor on its own different later semantic turn. ${anchorScope} Copy all three mandatory_exact_words from each anchor verbatim into only that anchor's owner line. The concept-anchor line numbers are deliberately dynamic; do not mix terms from different anchors.`.replace(/\s+/g, " ").trim());
-  }
-  if (reasons.some((reason) => /non-adjacent AI\/gallery mix|needs at least \d+ concrete semantic concept line/i.test(reason))) {
-    if (reportedMandatoryAiPairs.length > 0) {
-      corrections.push(`Repair mandatory AI separator blocker pair${reportedMandatoryAiPairs.length === 1 ? "" : "s"} ${reportedMandatoryAiPairs.join(", ")}: place a strongly matched non-promotional same-Gxx gallery owner between each pair, or rewrite either endpoint as that strong gallery owner. A continuation, product/proof turn, CTA, or merely weak gallery match cannot separate AI scenes.`);
-    }
-    corrections.push("Create at least two concrete AI-eligible semantic scenes, then add every further AI scene the meaning warrants—3-5 or more is allowed and there is no low maximum. Put a strongly matched non-promotional gallery turn between every pair of AI scenes; a continuation, product/proof turn, or CTA does not count as the separator.");
-  }
   if (reasons.some((reason) => /current exclusive visual authoring plan|authoring plan version/i.test(reason))) {
-    corrections.push("Return the signed dynamic-multi-ai twelve-turn plan unchanged: exactly 12 turns, hook anchor on line 1, canonical brand on line 9, canonical CTA on line 12, and both concept anchors on different later semantic turns. Gallery, AI, and continuation ownership remains dynamic and must follow meaning rather than a fixed line map.");
+    corrections.push("Keep exactly 12 turns, the canonical brand body on line 9, and the canonical CTA body on line 12. The server owns gallery-versus-AI selection after copy acceptance.");
   }
   if (reasons.some((reason) => /internal visual planner metadata/i.test(reason))) {
-    corrections.push("Remove every visual-palette label, planner identifier, and asset-like token from both the angle title and spoken dialogue. Use only the natural scene wording and supplied match terms.");
+    corrections.push("Remove every visual-palette label, planner identifier, and asset-like token from both the angle title and spoken dialogue. Use only natural scene wording.");
   }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
     corrections.push(companyId === "dapital"
@@ -792,8 +736,8 @@ function sourceFreeInventoryRetryInvariant(
     "Keep the immutable speaker sequence from the preceding hard checklist; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
     "Line 3 and line 5 must use two different immediate starters from Wait, Fair, and Exactly.",
-    "Keep the separate first-person pre-brand tension, the hook anchor on line 1, both concept anchors on different later semantic turns, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
-    "Keep visual ownership dynamic: use at least two AI-eligible semantic scenes and add further ones whenever meaning warrants, with no low maximum and one strongly matched non-promotional gallery turn between every pair.",
+    "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
+    "Write for dialogue quality. The server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes.",
     "After the brand bridge, avoid standalone it; do it and compare it fail without an allowed concrete noun earlier in that same line.",
   ];
   if (companyId === "dapital") {
@@ -806,7 +750,7 @@ function sourceFreeInventoryRetryInvariant(
     invariants.push(`The primary canonical CTA token remains exactly ${primaryCta}; do not substitute another configured token.`);
   }
   invariants.push(
-    "The preceding canonical-copy envelope and signed dynamic twelve-turn visual-plan rules remain mandatory and unchanged.",
+    "The preceding canonical-copy envelope and twelve-turn copy rules remain mandatory and unchanged.",
   );
   return invariants.join("\n");
 }
@@ -874,7 +818,7 @@ export function sourceFreeInventoryRetryGuidanceByAngle(
     ? [
         "ANGLE-SPECIFIC RETRY CORRECTIONS — apply only each Gxx correction to that same reserved Gxx script:",
         sourceFreeInventoryRetryInvariant(companyId, allowedCtas),
-        "Prior provider drafts are deliberately omitted from the retry prompt. Rebuild each Gxx script from its authoritative palette and deterministic correction instead of copying rejected provider text.",
+        "Prior provider drafts are deliberately omitted from the retry prompt. Rebuild each Gxx script from its assigned story brief and deterministic copy correction instead of copying rejected provider text.",
         ...corrections,
       ].join("\n")
     : "";
@@ -2472,9 +2416,6 @@ export async function generateCompanyScripts(params: {
     const orderedVisualPalettes = angleWindow
       .map((angle) => visualPalettes.get(angle.id))
       .filter((palette): palette is ExclusiveVisualPalette => Boolean(palette));
-    const visualPaletteGuidance = orderedVisualPalettes
-      .map(exclusiveVisualPalettePrompt)
-      .join("\n\n");
     const spokenWordGuidance = params.companyId === "dapital"
       ? `target ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words and never exceed the hard 145-205 range`
       : params.companyId === "cluely"
@@ -2505,7 +2446,6 @@ export async function generateCompanyScripts(params: {
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
       goldenGuidance,
-      visualPaletteGuidance,
       strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
       strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
       strictAnthropicFixedSlots
@@ -2534,8 +2474,8 @@ export async function generateCompanyScripts(params: {
       !strictSourceFreeCompany && company.scriptGuardrails?.length ? `HARD RULES — never violate: ${company.scriptGuardrails.join(" | ")}` : "",
       // Factual/safety floor only — the brand's edgy tone is intentional and encouraged above.
       params.companyId === "dapital"
-        ? "This Dapital inventory has no external source receipt. Do not state external metrics, specific asset moves, named-company events, market timing claims, prices, percentages, performance outcomes, or trading instructions. Personal scene counts such as two open tabs are allowed when they are plainly fictional behavior, not evidence. The one Dapital line may use only the approved product truth above and must fit an official product asset from the visual palette."
-        : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved live-context truth above and must fit an official product asset from the visual palette.",
+        ? "This Dapital inventory has no external source receipt. Do not state external metrics, specific asset moves, named-company events, market timing claims, prices, percentages, performance outcomes, or trading instructions. Personal scene counts such as two open tabs are allowed when they are plainly fictional behavior, not evidence. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
+        : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
       historicalHookExclusionPrompt(avoidHooks),
       `Each script must take a genuinely different angle AND a different hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of visibly different opening images, nouns, scenes, and sentence shapes.`,
     ], {
@@ -2780,7 +2720,7 @@ export async function generateCompanyScripts(params: {
       const referenceId = angleId?.startsWith("G") ? angleId : "G01";
       let qualityContract: ExclusiveVisualContract | null = null;
       // The writer has only two allowed outer attempts. Aggregate every local
-      // visual-plan rejection into the same feedback pass even when a lexical,
+      // contract-safety rejection into the same feedback pass even when a lexical,
       // canonical-copy, timing, or dedup gate already failed. Otherwise the
       // second response can fix the first visible issue only to discover a
       // previously hidden local visual error after paid attempts are exhausted.
@@ -2794,8 +2734,6 @@ export async function generateCompanyScripts(params: {
           referenceId,
           script: normalizedScript,
           approvedCtaTokens: allowedCtas,
-          authoringAnchors: assignedVisualPalette?.authoringAnchors,
-          authoringReferenceId: assignedVisualPalette?.referenceId,
           authoringPlanVersion: EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
         });
         if (!qualityContract.approved) {

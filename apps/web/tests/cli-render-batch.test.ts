@@ -523,6 +523,12 @@ describe("cached Exclusive composition trust", () => {
     assert.equal(isTrustedCachedCompositionAudit(wrongBinding, selection, true), false);
   });
 
+  it("does not invent a global AI or gallery minimum beyond the signed line binding", () => {
+    const { audit, selection } = trustedFixture();
+    audit.mixDecision = { ok: true, generatedConceptCount: 0, galleryCount: 0 };
+    assert.equal(isTrustedCachedCompositionAudit(audit, selection, true), true);
+  });
+
   it("invalidates legacy composition sidecars even when their global mix looked healthy", () => {
     const selection = { companyId: "dapital", script: CACHE_SCRIPT, qualityContract: cacheContract() };
     assert.equal(isTrustedCachedCompositionAudit({

@@ -65,11 +65,6 @@ function requiredAuthoringAuthorityIssues(
       `Production inventory under ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} requires exactly 12 dialogue lines.`,
     );
   }
-  if (row.qualityContract.authoringAnchors?.length !== 3) {
-    issues.push(
-      "Production inventory requires same-reference authority with exactly one hook and two concept authoring anchors.",
-    );
-  }
   if (!Number.isInteger(row.number) || row.number < 1) return issues;
   const expectedReferenceId = exclusiveGoldenProductionAssignments(
     clientId,
@@ -223,10 +218,9 @@ export async function assessCurrentExclusiveProductionInventory(
 
   for (const row of rows) {
     const fingerprint = exclusiveScriptFingerprint(row.script);
-    // Legacy rows remain readable history, but current paid production cannot
-    // infer the writer's same-reference authoring anchors after the fact. Only
-    // an exact script-bound three-anchor authority may be rebuilt against the
-    // server's current approved inventory.
+    // Legacy rows remain readable history, but current paid production still
+    // requires an exact script-bound current-version authority before it may
+    // be rebuilt against the server's approved inventory.
     const issues = exclusiveProductionInventoryRowIssues(clientId, row);
     issues.push(...currentExclusiveScriptProvenanceIssues(clientId, row));
     if (!Number.isInteger(row.number) || row.number < 1) {
@@ -269,16 +263,13 @@ export async function assessCurrentExclusiveProductionInventory(
         }
         if (
           currentContract.referenceId !== row.qualityContract?.referenceId ||
-          currentContract.authoringAnchors?.length !== 3 ||
           currentContract.authoringPlanVersion !==
             EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION ||
           currentContract.authoringPlanVersion !==
-            row.qualityContract?.authoringPlanVersion ||
-          JSON.stringify(currentContract.authoringAnchors) !==
-            JSON.stringify(row.qualityContract?.authoringAnchors)
+            row.qualityContract?.authoringPlanVersion
         ) {
           throw new Error(
-            "Current inventory rebuild did not preserve the exact same-reference three-anchor dynamic authoring authority.",
+            "Current inventory rebuild did not preserve the exact same-reference semantic visual authority.",
           );
         }
         currentRow = { ...row, qualityContract: currentContract };

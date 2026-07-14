@@ -7,6 +7,7 @@ import {
 } from "@/lib/beatTimeline";
 import { isPlaybookCompany, loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { applyDapitalGalleryBrollToFrameProps } from "@/lib/dapitalBeatBroll";
+import { buildCompositionContractBindingAudit } from "@/lib/exclusiveCompositionBinding";
 import {
   validateExclusiveVisualContractBinding,
   type ExclusiveVisualContract,
@@ -78,7 +79,22 @@ export async function applyExclusiveBeatPipeline(params: {
   const withBeats = applyBeatTimelineToFrameProps(params.props, beatTimeline);
   // dapital keeps its proven storyboard applier; every other playbook
   // company (cluely and all future onboards) runs the generic engine.
-  return params.companyId === "dapital"
+  const renderedProps = await (params.companyId === "dapital"
     ? applyDapitalGalleryBrollToFrameProps(withBeats, params.qualityContract)
-    : applyPlaybookBrollToFrameProps(withBeats, params.qualityContract);
+    : applyPlaybookBrollToFrameProps(withBeats, params.qualityContract));
+  if (params.qualityContract) {
+    const binding = buildCompositionContractBindingAudit(renderedProps, {
+      companyId: params.companyId,
+      script: contractScript,
+      qualityContract: params.qualityContract,
+    });
+    if (!binding?.bindingValid) {
+      throw new Error(
+        `Exclusive beat pipeline output is not bound to its visual contract: ${
+          binding?.issues.join(" ") || "contract audit missing"
+        }`,
+      );
+    }
+  }
+  return renderedProps;
 }

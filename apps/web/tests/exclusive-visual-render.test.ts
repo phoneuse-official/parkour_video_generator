@@ -22,8 +22,9 @@ let contractModule: typeof import("../lib/exclusiveVisualContract");
 
 type FixtureClip = {
   clipId: string;
-  slot: "hook_graphic" | "concept_visual" | "product_bridge" | "cta_card";
+  slot: "hook_graphic" | "proof_source" | "concept_visual" | "product_bridge" | "cta_card";
   summary: string;
+  semanticTags?: string[];
   creatorHandle: string;
   rightsStatus: "stock_free_license" | "official_brand_content";
   group: string;
@@ -48,7 +49,8 @@ function clipYaml(clip: FixtureClip): string {
     "  semantic_tags:",
     ...(official
       ? ["    - product_ui", "    - official_product", "    - cta"]
-      : ["    - laptop", "    - screen", "    - meeting", "    - notes"]),
+      : (clip.semanticTags ?? ["laptop", "screen", "meeting", "notes"])
+          .map((tag) => `    - ${tag}`)),
     "  asset_intents:",
     ...(official
       ? ["    - product_ui", "    - screen_recording", "    - brand_asset", "    - cta_visual"]
@@ -114,6 +116,15 @@ before(async () => {
       rightsStatus: "stock_free_license",
       group: "approved_content",
     },
+    {
+      clipId: "contract-dap-history",
+      slot: "concept_visual",
+      summary: "history archive",
+      semanticTags: ["history"],
+      creatorHandle: "approvedstock",
+      rightsStatus: "stock_free_license",
+      group: "approved_content",
+    },
   ]);
   await writeManifest("manifests/dapital-official-drive-assets-v01.yaml", [
     ...["contract-dap-product", "decoy-dap-product"].map((clipId): FixtureClip => ({
@@ -160,6 +171,14 @@ before(async () => {
     },
   ]);
   await writeManifest("manifests/cluely-official-sections-v05.yaml", [
+    ...["contract-cluely-proof", "decoy-cluely-proof"].map((clipId): FixtureClip => ({
+      clipId,
+      slot: "proof_source",
+      summary: "approved source page showing the original wording",
+      creatorHandle: "trycluely",
+      rightsStatus: "official_brand_content",
+      group: "official_v5",
+    })),
     ...["contract-cluely-product", "decoy-cluely-product"].map((clipId): FixtureClip => ({
       clipId,
       slot: "product_bridge",
@@ -237,8 +256,8 @@ function contract(
   companyId: string,
   rows: Array<{
     text: string;
-    expectation: "semantic" | "official_product" | "cta";
-    slot: "hook_graphic" | "concept_visual" | "reaction_meme" | "product_bridge" | "cta_card";
+    expectation: "semantic" | "literal_source" | "official_product" | "cta";
+    slot: "hook_graphic" | "proof_source" | "concept_visual" | "reaction_meme" | "product_bridge" | "cta_card";
     assetId?: string;
     allowAiConcept?: boolean;
     continuePreviousVisual?: boolean;
@@ -277,6 +296,36 @@ test("contract clip filter can only narrow an already-safe candidate list", () =
   assert.equal(libraryModule.restrictCandidatesToRequiredClipIds(candidates, undefined), candidates);
 });
 
+test("contract AI fallback allows semantic slots and denies strict visual slots", () => {
+  const base: ExclusiveVisualContract["lines"][number] = {
+    lineNumber: 1,
+    spokenText: "I paused and pictured the moment clearly.",
+    expectation: "semantic",
+    slot: "concept_visual",
+    visualIntent: "semantic fallback",
+    assetIds: [],
+    allowAiConcept: true,
+  };
+  for (const slot of ["hook_graphic", "concept_visual", "reaction_meme"] as const) {
+    assert.equal(
+      contractModule.exclusiveContractLineAllowsAiFallback({ ...base, slot }),
+      true,
+      slot,
+    );
+  }
+  for (const slot of ["proof_source", "product_bridge", "cta_card"] as const) {
+    assert.equal(
+      contractModule.exclusiveContractLineAllowsAiFallback({ ...base, slot }),
+      false,
+      slot,
+    );
+  }
+  assert.equal(
+    contractModule.exclusiveContractLineAllowsAiFallback({ ...base, assetIds: ["approved-real-id"] }),
+    false,
+  );
+});
+
 test("Dapital renderer uses only the contract-approved clip id for each line", async () => {
   const rows = [
     { speaker: "Stewie", text: "My laptop froze while a crowded market post filled the screen." },
@@ -298,6 +347,21 @@ test("Dapital renderer uses only the contract-approved clip id for each line", a
     ["contract-dap-hook", "contract-dap-product", "contract-dap-cta"],
   );
   assert.equal(rendered.segments.flatMap((item) => item.brolls ?? []).some((item) => /decoy/.test(item.libraryClipId ?? "")), false);
+});
+
+test("Dapital contract asset bypasses the legacy two-keyword claim threshold", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "I checked the history." },
+  ];
+  const qualityContract = contract("dapital", [
+    { ...rows[0], expectation: "semantic", slot: "concept_visual", assetId: "contract-dap-history" },
+  ]);
+
+  const rendered = await dapitalModule.applyDapitalGalleryBrollToFrameProps(
+    propsWithTimeline("dapital", rows),
+    qualityContract,
+  );
+  assert.equal(rendered.segments[0].broll?.libraryClipId, "contract-dap-history");
 });
 
 test("Dapital renderer fails closed instead of choosing a decoy for a stale contract id", async () => {
@@ -368,20 +432,134 @@ test("Cluely playbook renderer honors contract ids across legacy score and short
   assert.equal(rendered.segments.flatMap((item) => item.brolls ?? []).some((item) => /decoy/.test(item.libraryClipId ?? "")), false);
 });
 
-test("Cluely contract AI prompt depicts only the source-free semantic scene", () => {
-  const scene = "A glass maze hangs above the laptop while I point at the missing note.";
+test("Cluely renders exact pre-reveal proof and fails closed for a stale proof id", async () => {
+  const rows = [
+    { speaker: "Stewie", text: "The approved source page showed the original wording." },
+    { speaker: "Peter", text: "Cluely keeps relevant live context organized while I answer." },
+    { speaker: "Stewie", text: "Comment CLUELY and I will send the call checklist." },
+  ];
+  const qualityContract = contract("cluely", [
+    { ...rows[0], expectation: "literal_source", slot: "proof_source", assetId: "contract-cluely-proof" },
+    { ...rows[1], expectation: "official_product", slot: "product_bridge", assetId: "contract-cluely-product" },
+    { ...rows[2], expectation: "cta", slot: "cta_card", assetId: "contract-cluely-cta" },
+  ]);
+
+  const rendered = await playbookModule.applyPlaybookBrollToFrameProps(
+    propsWithTimeline("cluely", rows),
+    qualityContract,
+  );
+  assert.deepEqual(
+    rendered.segments.map((item) => item.broll?.libraryClipId),
+    ["contract-cluely-proof", "contract-cluely-product", "contract-cluely-cta"],
+  );
+
+  const stale = structuredClone(qualityContract);
+  stale.lines[0]!.assetIds = ["missing-cluely-proof"];
+  const staleRendered = await playbookModule.applyPlaybookBrollToFrameProps(
+    propsWithTimeline("cluely", rows),
+    stale,
+  );
+  assert.equal(staleRendered.segments[0].broll, null);
+  assert.equal(
+    staleRendered.segments[0].brolls?.some((item) => item.libraryClipId === "decoy-cluely-proof") ?? false,
+    false,
+  );
+  assert.equal(
+    staleRendered.segments[0].brolls?.some((item) => item.source === "generated") ?? false,
+    false,
+  );
+});
+
+test("both renderers reuse an explicitly required safe id only after normal dedupe", async () => {
+  const cases = [
+    {
+      companyId: "dapital" as const,
+      clipId: "contract-dap-hook",
+      apply: dapitalModule.applyDapitalGalleryBrollToFrameProps,
+    },
+    {
+      companyId: "cluely" as const,
+      clipId: "contract-cluely-hook",
+      apply: playbookModule.applyPlaybookBrollToFrameProps,
+    },
+  ];
+  for (const item of cases) {
+    const rows = [
+      { speaker: "Stewie", text: "My laptop froze while the silent room watched the screen." },
+      { speaker: "Peter", text: "The same laptop screen held the moment while I took a breath." },
+    ];
+    const qualityContract = contract(item.companyId, rows.map((row) => ({
+      ...row,
+      expectation: "semantic" as const,
+      slot: "hook_graphic" as const,
+      assetId: item.clipId,
+    })));
+
+    const rendered = await item.apply(propsWithTimeline(item.companyId, rows), qualityContract);
+    assert.deepEqual(
+      rendered.segments.map((segment) => segment.broll?.libraryClipId),
+      [item.clipId, item.clipId],
+      item.companyId,
+    );
+  }
+});
+
+test("Cluely contract AI prompt supports a restrained metaphor without adding product claims", () => {
+  const scene = "That was the moment my confidence disappeared.";
   const prompt = playbookModule.exclusiveContractSemanticAiPrompt(scene);
   assert.match(prompt, new RegExp(scene.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(prompt, /real-world scene or one restrained, immediately readable visual metaphor/i);
   assert.doesNotMatch(prompt, /Cluely|products?|answers?|overlays?|record|listen|hidden|\bUI\b/i);
   assert.doesNotMatch(prompt, /Nearby context/i);
 });
 
-test("Dapital contract AI prompt depicts only the source-free semantic scene", () => {
-  const scene = "A row of dominoes falls toward an empty chair while the timer runs down.";
+test("Dapital contract AI prompt supports a restrained metaphor while staying source-free", () => {
+  const scene = "That was the moment my confidence disappeared.";
   const prompt = dapitalModule.exclusiveDapitalContractSemanticAiPrompt(scene);
   assert.match(prompt, new RegExp(scene.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(prompt, /real-world scene or one restrained, immediately readable visual metaphor/i);
   assert.doesNotMatch(prompt, /Dapital|products?|answers?|overlays?|Nearby context|surrounding lines/i);
   assert.match(prompt, /brand-neutral and source-free/i);
+});
+
+test("contract AI prompts use the complete line after beat compilation splits it", () => {
+  const spokenText = "I opened the laptop, pointed at the crowded screen, compared every note, and then read the original post again before making a final careful decision.";
+  const timeline = compileBeatTimelineFromSegments([
+    { lineNumber: 1, speaker: "Peter", text: spokenText },
+  ], { appendCta: false });
+  assert.ok(timeline.beats.length >= 2);
+  const firstBeatText = timeline.beats[0]!.spokenText;
+  assert.notEqual(firstBeatText, spokenText);
+  assert.doesNotMatch(firstBeatText, /final careful decision/i);
+
+  const contractLine: ExclusiveVisualContract["lines"][number] = {
+    lineNumber: 1,
+    spokenText,
+    expectation: "semantic",
+    slot: "concept_visual",
+    visualIntent: `concept_visual: ${spokenText}`,
+    assetIds: [],
+    allowAiConcept: true,
+  };
+  const cases = [
+    {
+      label: "dapital",
+      resolveText: dapitalModule.exclusiveDapitalContractAiSpokenText,
+      prompt: dapitalModule.exclusiveDapitalContractSemanticAiPrompt,
+    },
+    {
+      label: "cluely",
+      resolveText: playbookModule.exclusiveContractAiSpokenText,
+      prompt: playbookModule.exclusiveContractSemanticAiPrompt,
+    },
+  ];
+
+  for (const item of cases) {
+    const resolvedText = item.resolveText(contractLine, firstBeatText);
+    assert.equal(resolvedText, spokenText, item.label);
+    assert.match(item.prompt(resolvedText), /final careful decision/i, item.label);
+    assert.equal(item.resolveText(undefined, firstBeatText), firstBeatText, item.label);
+  }
 });
 
 test("controlled continuation lines stay on gameplay and never request gallery or AI", async () => {
@@ -421,7 +599,7 @@ test("controlled continuation lines stay on gameplay and never request gallery o
   }
 });
 
-test("several AI-only lines can alternate with approved gallery without hidden fallback", async () => {
+test("adjacent AI-only semantic lines are consumed independently without hidden fallback", async () => {
   const cases = [
     {
       companyId: "dapital" as const,
@@ -448,16 +626,16 @@ test("several AI-only lines can alternate with approved gallery without hidden f
         ? "My laptop froze while a crowded market post filled the screen."
         : "A nervous candidate stared at the laptop while a difficult interview question filled the silent meeting room." },
       { speaker: "Peter", text: "I pictured ten tabs collapsing into one calm workspace." },
-      { speaker: "Stewie", text: "The candidate organized interview notes beside the laptop screen during the quiet client meeting call." },
-      { speaker: "Peter", text: "I pictured the clutter fading while the next clear step came into focus." },
+      { speaker: "Stewie", text: "I pictured the clutter fading while the next clear step came into focus." },
+      { speaker: "Peter", text: "The candidate organized interview notes beside the laptop screen during the quiet client meeting call." },
       { speaker: "Stewie", text: `${brand} keeps the relevant context organized while I decide.` },
       { speaker: "Peter", text: `Comment ${item.companyId === "dapital" ? "ALPHA" : "CLUELY"} and I will send the checklist.` },
     ];
     const qualityContract = contract(item.companyId, [
       { ...rows[0], expectation: "semantic", slot: "hook_graphic", assetId: item.hookId },
       { ...rows[1], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
-      { ...rows[2], expectation: "semantic", slot: "concept_visual", assetId: item.galleryId },
-      { ...rows[3], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
+      { ...rows[2], expectation: "semantic", slot: "concept_visual", allowAiConcept: true },
+      { ...rows[3], expectation: "semantic", slot: "concept_visual", assetId: item.galleryId },
       { ...rows[4], expectation: "official_product", slot: "product_bridge", assetId: item.productId },
       { ...rows[5], expectation: "cta", slot: "cta_card", assetId: item.ctaId },
     ]);
@@ -465,11 +643,11 @@ test("several AI-only lines can alternate with approved gallery without hidden f
     const rendered = await item.apply(propsWithTimeline(item.companyId, rows), qualityContract);
     // Test mode blocks paid generation. Both AI-only rows must therefore stay
     // empty instead of silently substituting a gallery/product/CTA clip. The
-    // approved rows around them still render, proving the alternating plan is
-    // consumed line by line rather than collapsed by a global one-AI flag.
+    // adjacent decisions are consumed line by line without a hidden global
+    // one-AI or alternation rule.
     assert.equal(rendered.segments[1].broll, null);
-    assert.equal(rendered.segments[3].broll, null);
-    assert.equal(rendered.segments[2].broll?.libraryClipId, item.galleryId);
+    assert.equal(rendered.segments[2].broll, null);
+    assert.equal(rendered.segments[3].broll?.libraryClipId, item.galleryId);
     assert.equal(rendered.segments[4].broll?.libraryClipId, item.productId);
     assert.equal(rendered.segments[5].broll?.libraryClipId, item.ctaId);
     assert.equal(

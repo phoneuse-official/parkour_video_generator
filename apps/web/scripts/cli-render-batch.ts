@@ -54,6 +54,12 @@ import {
 } from "../lib/exclusiveBatchWorkbook";
 import { validateExclusiveBrollMix } from "../lib/exclusiveBatchQuality";
 import {
+  buildCompositionContractBindingAudit,
+  type CompositionContractBindingAudit,
+  type CompositionContractLineBinding,
+  type CompositionSelection,
+} from "../lib/exclusiveCompositionBinding";
+import {
   exclusiveVisualContractDigest,
   isExclusiveVisualContractAuthority,
   validateExclusiveVisualContractBinding,
@@ -83,6 +89,13 @@ type SfxEventProps = {
 export type CliRenderProps = MainCompositionInputProps & {
   musicBed?: MusicBedProps;
   sfxEvents?: SfxEventProps[];
+};
+
+export { buildCompositionContractBindingAudit };
+export type {
+  CompositionContractBindingAudit,
+  CompositionContractLineBinding,
+  CompositionSelection,
 };
 
 export type AudioMixSources = {
@@ -722,31 +735,6 @@ type CompositionBrollRow = {
   librarySlotTypes?: string[];
 };
 
-export type CompositionContractLineBinding = {
-  lineNumber: number;
-  spokenTextSha256: string;
-  actualSpokenTextSha256: string | null;
-  expectation: string;
-  slot: string;
-  authorizedAssetIds: string[];
-  actualAssetIds: string[];
-  generatedVisualCount: number;
-  unboundVisualCount: number;
-  allowAiConcept: boolean;
-  continuePreviousVisual: boolean;
-  valid: boolean;
-};
-
-export type CompositionContractBindingAudit = {
-  version: ExclusiveVisualContract["version"];
-  companyId: string;
-  scriptSha256: string;
-  contractDigest: string;
-  bindingValid: boolean;
-  issues: string[];
-  lines: CompositionContractLineBinding[];
-};
-
 export type CachedCompositionAudit = {
   mixDecision?: {
     ok?: boolean;
@@ -756,129 +744,12 @@ export type CachedCompositionAudit = {
   contractBinding?: CompositionContractBindingAudit;
 };
 
-export type CompositionSelection = {
-  companyId: string;
-  script: string;
-  qualityContract?: ExclusiveVisualContract;
-};
-
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
 export function exclusiveContractDigest(contract: ExclusiveVisualContract): string {
   return exclusiveVisualContractDigest(contract);
-}
-
-function segmentBrolls(segment: Record<string, unknown> | undefined): Array<Record<string, unknown>> {
-  if (!segment) return [];
-  const brolls = segment.brolls;
-  if (Array.isArray(brolls) && brolls.length > 0) {
-    return brolls.filter(
-      (item): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item),
-    );
-  }
-  const broll = segment.broll;
-  return broll && typeof broll === "object" && !Array.isArray(broll)
-    ? [broll as Record<string, unknown>]
-    : [];
-}
-
-/** Bind a rendered composition back to the exact server-reserved selection.
- * A global "mix looks okay" bit is not enough: every line must either use an
- * asset authorized for that line, consume the single contracted AI concept,
- * or be the explicitly approved zero-cost visual continuation. */
-export function buildCompositionContractBindingAudit(
-  props: CliRenderProps,
-  selection: CompositionSelection,
-): CompositionContractBindingAudit | undefined {
-  const contract = selection.qualityContract;
-  if (!contract) return undefined;
-  const issues = validateExclusiveVisualContractBinding(
-    contract,
-    selection.companyId,
-    selection.script,
-  );
-  const segments = (props as { segments?: Array<Record<string, unknown>> }).segments ?? [];
-  const spanningBrolls = (props as { spanningBrolls?: Array<Record<string, unknown>> }).spanningBrolls ?? [];
-  if (spanningBrolls.length > 0) {
-    issues.push("Contract-bound compositions cannot contain unassigned cross-line B-roll.");
-  }
-  const segmentsByLine = new Map<number, Record<string, unknown>>();
-  for (const segment of segments) {
-    const lineNumber = Number(segment.lineNumber);
-    if (Number.isInteger(lineNumber) && !segmentsByLine.has(lineNumber)) {
-      segmentsByLine.set(lineNumber, segment);
-    }
-  }
-  const lines = contract.lines.map((line): CompositionContractLineBinding => {
-    const segment = segmentsByLine.get(line.lineNumber);
-    const brolls = segmentBrolls(segment);
-    const actualAssetIds = [...new Set(
-      brolls
-        .map((broll) => typeof broll.libraryClipId === "string" ? broll.libraryClipId.trim() : "")
-        .filter(Boolean),
-    )].sort();
-    const generatedVisualCount = brolls.filter((broll) => broll.source === "generated").length;
-    const unboundVisualCount = brolls.filter((broll) =>
-      broll.source !== "generated" &&
-      !(typeof broll.libraryClipId === "string" && broll.libraryClipId.trim()),
-    ).length;
-    const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
-    const expectedTextHash = sha256(line.spokenText.replace(/\s+/g, " ").trim());
-    const actualText = typeof segment?.text === "string"
-      ? segment.text.replace(/\s+/g, " ").trim()
-      : null;
-    const actualTextHash = actualText === null ? null : sha256(actualText);
-    const continuation = line.continuePreviousVisual === true;
-    const requiredAuthoringAnchor = contract.authoringAnchors?.find((anchor) =>
-      line.assetIds.includes(anchor.clipId)
-    );
-    const requiredAuthoringAnchorUsed = !requiredAuthoringAnchor ||
-      actualAssetIds.includes(requiredAuthoringAnchor.clipId);
-    const authorizedAssetsUsed = actualAssetIds.length > 0 &&
-      actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId));
-    const visualBindingValid = continuation
-      ? brolls.length === 0
-      : authorizedAssetIds.length > 0
-        ? authorizedAssetsUsed && requiredAuthoringAnchorUsed &&
-          generatedVisualCount === 0 && unboundVisualCount === 0
-        : line.allowAiConcept === true && generatedVisualCount >= 1 &&
-          actualAssetIds.length === 0 && unboundVisualCount === 0;
-    const valid = actualTextHash === expectedTextHash && visualBindingValid;
-    if (!valid) {
-      issues.push(`Rendered line ${line.lineNumber} does not match its reserved visual contract.`);
-    }
-    if (!requiredAuthoringAnchorUsed) {
-      issues.push(`Rendered line ${line.lineNumber} did not use its required authoring anchor clip.`);
-    }
-    return {
-      lineNumber: line.lineNumber,
-      spokenTextSha256: expectedTextHash,
-      actualSpokenTextSha256: actualTextHash,
-      expectation: line.expectation,
-      slot: line.slot,
-      authorizedAssetIds,
-      actualAssetIds,
-      generatedVisualCount,
-      unboundVisualCount,
-      allowAiConcept: line.allowAiConcept,
-      continuePreviousVisual: continuation,
-      valid,
-    };
-  });
-  if (segmentsByLine.size !== contract.lines.length) {
-    issues.push("Rendered segment count does not match the reserved visual contract.");
-  }
-  return {
-    version: contract.version,
-    companyId: selection.companyId,
-    scriptSha256: contract.scriptSha256,
-    contractDigest: exclusiveContractDigest(contract),
-    bindingValid: issues.length === 0 && lines.every((line) => line.valid),
-    issues: [...new Set(issues)],
-    lines,
-  };
 }
 
 /** Writes <final>.composition.json — the per-video composition audit that the
@@ -1187,8 +1058,6 @@ export function isTrustedCachedCompositionAudit(
     !contract ||
     !binding?.bindingValid ||
     audit?.mixDecision?.ok !== true ||
-    Number(audit.mixDecision.generatedConceptCount ?? 0) < 1 ||
-    Number(audit.mixDecision.galleryCount ?? 0) < 1 ||
     validateExclusiveVisualContractBinding(contract, selection.companyId, selection.script).length > 0 ||
     binding.version !== contract.version ||
     binding.companyId !== selection.companyId ||
@@ -1202,9 +1071,6 @@ export function isTrustedCachedCompositionAudit(
     const stored = binding.lines[index];
     const spokenTextSha256 = sha256(line.spokenText.replace(/\s+/g, " ").trim());
     const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
-    const requiredAuthoringAnchor = contract.authoringAnchors?.find((anchor) =>
-      line.assetIds.includes(anchor.clipId)
-    );
     return !!stored && stored.valid && stored.lineNumber === line.lineNumber &&
       stored.spokenTextSha256 === spokenTextSha256 &&
       stored.actualSpokenTextSha256 === spokenTextSha256 &&
@@ -1217,7 +1083,6 @@ export function isTrustedCachedCompositionAudit(
         : authorizedAssetIds.length > 0
           ? stored.actualAssetIds.length > 0 &&
             stored.actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId)) &&
-            (!requiredAuthoringAnchor || stored.actualAssetIds.includes(requiredAuthoringAnchor.clipId)) &&
             stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
           : line.allowAiConcept === true && stored.actualAssetIds.length === 0 &&
             stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0);
@@ -1616,6 +1481,14 @@ async function main(): Promise<number> {
           );
         }
         selection.qualityContract = propsAuthority.contract;
+      }
+      const preRenderContractBinding = buildCompositionContractBindingAudit(props, selection);
+      if (!preRenderContractBinding?.bindingValid) {
+        throw new Error(
+          `generated composition is not bound to the current selection contract before render: ${
+            preRenderContractBinding?.issues.join(" ") || "contract audit missing"
+          }`,
+        );
       }
       const brollMix = validateExclusiveBrollMix(props);
       if (!brollMix.ok) {

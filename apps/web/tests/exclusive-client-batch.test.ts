@@ -19,7 +19,8 @@ let exclusiveVariantId: typeof import("../lib/exclusiveBatchWorkbook")["exclusiv
 let artifactStore: typeof import("../lib/renderArtifactStore");
 let classifyExclusiveVisualExpectation: typeof import("../lib/exclusiveVisualContract")["classifyExclusiveVisualExpectation"];
 let exclusiveVisualContractDigest: typeof import("../lib/exclusiveVisualContract")["exclusiveVisualContractDigest"];
-const TEST_DYNAMIC_MULTI_AI_PLAN_VERSION = "dynamic-multi-ai-v1" as const;
+const TEST_CURRENT_AUTHORING_PLAN_VERSION = "semantic-gallery-first-v2" as const;
+const TEST_LEGACY_AUTHORING_PLAN_VERSION = "dynamic-multi-ai-v1" as const;
 const originalBatchEnvironment = {
   DAPITAL_SCRIPT_XLSX: process.env.DAPITAL_SCRIPT_XLSX,
   DAPITAL_RENDER_DIR: process.env.DAPITAL_RENDER_DIR,
@@ -161,43 +162,6 @@ function qualityContractFor(script: string, number = 1): ExclusiveVisualContract
       slot: fixtureSlotForLine({ index, spokenText, expectation }),
     };
   });
-  const authoringAnchors = [
-    {
-      slot: "hook_graphic" as const,
-      clipId: "fixture-asset-1",
-      scene: "saved note original link",
-      matchTerms: ["saved", "note", "link"],
-    },
-    {
-      slot: "concept_visual" as const,
-      clipId: "fixture-asset-2",
-      scene: "notebook browser desk",
-      matchTerms: ["notebook", "browser", "desk"],
-    },
-    {
-      slot: "concept_visual" as const,
-      clipId: "fixture-asset-5",
-      scene: "note link comments windows",
-      matchTerms: ["note", "link", "comments", "windows"],
-    },
-  ];
-  const anchorLineIndexes = new Set([0, 1, 4]);
-  const aiLineIndexes = new Set<number>();
-  for (const [index, line] of classifiedLines.entries()) {
-    if (
-      anchorLineIndexes.has(index) ||
-      line.expectation !== "semantic" ||
-      line.slot !== "concept_visual" ||
-      !FIXTURE_CONCRETE_VISUAL.test(line.spokenText)
-    ) {
-      continue;
-    }
-    const lastAiIndex = [...aiLineIndexes].at(-1);
-    if (lastAiIndex === undefined || index - lastAiIndex >= 3) {
-      aiLineIndexes.add(index);
-    }
-    if (aiLineIndexes.size === 2) break;
-  }
   return {
     version: "golden-v1" as const,
     companyId: "dapital",
@@ -205,10 +169,8 @@ function qualityContractFor(script: string, number = 1): ExclusiveVisualContract
     scriptSha256: createHash("sha256").update(script).digest("hex"),
     approved: true,
     errors: [],
-    authoringPlanVersion: TEST_DYNAMIC_MULTI_AI_PLAN_VERSION,
-    authoringAnchors,
+    authoringPlanVersion: TEST_CURRENT_AUTHORING_PLAN_VERSION,
     lines: classifiedLines.map(({ spokenText, expectation, slot }, index) => {
-      const aiOnly = aiLineIndexes.has(index);
       return {
         lineNumber: index + 1,
         spokenText,
@@ -221,10 +183,37 @@ function qualityContractFor(script: string, number = 1): ExclusiveVisualContract
         ...(expectation === "literal_source"
           ? { sourceReceiptId: "fixture-source-receipt" }
           : {}),
-        assetIds: aiOnly ? [] : [`fixture-asset-${index + 1}`],
-        allowAiConcept: aiOnly,
+        assetIds: [`fixture-asset-${index + 1}`],
+        allowAiConcept: false,
       };
     }),
+  };
+}
+
+function legacyQualityContractFor(script: string, number: number): ExclusiveVisualContract {
+  return {
+    ...qualityContractFor(script, number),
+    authoringPlanVersion: TEST_LEGACY_AUTHORING_PLAN_VERSION,
+    authoringAnchors: [
+      {
+        slot: "hook_graphic",
+        clipId: "fixture-asset-1",
+        scene: "saved note original link",
+        matchTerms: ["saved", "note", "link"],
+      },
+      {
+        slot: "concept_visual",
+        clipId: "fixture-asset-2",
+        scene: "notebook browser desk",
+        matchTerms: ["notebook", "browser", "desk"],
+      },
+      {
+        slot: "concept_visual",
+        clipId: "fixture-asset-5",
+        scene: "note link comments windows",
+        matchTerms: ["note", "link", "comments", "windows"],
+      },
+    ],
   };
 }
 
@@ -915,7 +904,7 @@ describe("exclusive client auto-resume selection", () => {
     assert.match(nonVectorIssues.join(" "), /does not match required https:\/\/vectorengine\.ai/i);
   });
 
-  it("rejects missing plan markers, eleven-line authority, and marker loss during current rebuild", async () => {
+  it("accepts zero-AI gallery-first authority and rejects missing or legacy plan markers", async () => {
     const {
       assessCurrentExclusiveProductionInventory,
       exclusiveProductionInventoryRowIssues,
@@ -931,9 +920,11 @@ describe("exclusive client auto-resume selection", () => {
     };
 
     const currentIssues = exclusiveProductionInventoryRowIssues("dapital", row);
+    assert.equal(qualityContract.lines.filter((line) => line.allowAiConcept).length, 0);
+    assert.equal(qualityContract.authoringAnchors, undefined);
     assert.doesNotMatch(
       currentIssues.join(" "),
-      /requires explicit dynamic-multi-ai-v1|requires exactly 12 dialogue lines/i,
+      /requires explicit semantic-gallery-first-v2|requires exactly 12 dialogue lines/i,
     );
     assert.match(
       exclusiveProductionInventoryRowIssues("dapital", {
@@ -943,7 +934,16 @@ describe("exclusive client auto-resume selection", () => {
           authoringPlanVersion: undefined,
         },
       }).join(" "),
-      /requires explicit dynamic-multi-ai-v1 authoring authority/i,
+      /requires explicit semantic-gallery-first-v2 authoring authority/i,
+    );
+
+    assert.match(
+      exclusiveProductionInventoryRowIssues("dapital", {
+        ...row,
+        qualityContract: legacyQualityContractFor(script, 1),
+      }).join(" "),
+      /requires explicit semantic-gallery-first-v2 authoring authority/i,
+      "explicit dynamic-multi-ai-v1 history must not enter current production",
     );
 
     const elevenLineScript = script.split("\n").slice(0, -1).join("\n");
@@ -970,11 +970,11 @@ describe("exclusive client auto-resume selection", () => {
     assert.equal(rebuiltWithoutMarker.producible, 0);
     assert.match(
       rebuiltWithoutMarker.rejected[0]?.issues.join(" ") ?? "",
-      /authoring plan|dynamic authoring authority/i,
+      /exact same-reference semantic visual authority|semantic-gallery-first-v2 authoring authority|authoring plan/i,
     );
   });
 
-  it("preserves three-anchor authority, excludes legacy rows, and auto-supplies the exact shortage", async () => {
+  it("preserves current gallery-first authority, excludes explicit legacy-v1 rows, and auto-supplies the exact shortage", async () => {
     const batchRoot = path.join(generatedDir, "history", "exclusive-client-batches", "dapital");
     await rm(batchRoot, { recursive: true, force: true });
     await writeFile(process.env.VPS_RENDER_SCHEDULER_STATE_PATH!, JSON.stringify({
@@ -994,12 +994,12 @@ describe("exclusive client auto-resume selection", () => {
     const currentAssetGapScript = scriptFor("current asset gap");
     const wrongModelScript = scriptFor("wrong model receipt");
     const nonVectorScript = scriptFor("non vector receipt");
-    const legacyNoAnchorScript = scriptFor("legacy no anchor authority");
+    const legacyV1Script = scriptFor("explicit legacy v1 authority");
     const historicalContract = qualityContractFor(validScript, 101);
     const historicalRows = [
       {
         number: 101,
-        angle: goldenAngle(101, "legacy safe contract"),
+        angle: goldenAngle(101, "current gallery-first contract"),
         script: validScript,
         qualityContract: historicalContract,
         scriptProvenance: scriptProvenanceFor(validScript),
@@ -1063,13 +1063,10 @@ describe("exclusive client auto-resume selection", () => {
       },
       {
         number: 108,
-        angle: goldenAngle(108, "legacy contract without authoring anchors"),
-        script: legacyNoAnchorScript,
-        qualityContract: {
-          ...qualityContractFor(legacyNoAnchorScript, 108),
-          authoringAnchors: undefined,
-        },
-        scriptProvenance: scriptProvenanceFor(legacyNoAnchorScript),
+        angle: goldenAngle(108, "explicit legacy-v1 contract"),
+        script: legacyV1Script,
+        qualityContract: legacyQualityContractFor(legacyV1Script, 108),
+        scriptProvenance: scriptProvenanceFor(legacyV1Script),
       },
     ];
     await writeFile(workbookPath, JSON.stringify({ scripts: historicalRows }, null, 2));
@@ -1093,7 +1090,7 @@ describe("exclusive client auto-resume selection", () => {
         }
         const submitted = rebuildParams.submittedContract as ExclusiveVisualContract;
         assert.ok(submitted);
-        assert.equal(submitted.authoringAnchors?.length, 3);
+        assert.equal(submitted.authoringAnchors, undefined);
         return {
           ...submitted,
           lines: submitted.lines.map((line, index) => index === 0
@@ -1135,12 +1132,12 @@ describe("exclusive client auto-resume selection", () => {
     );
     assert.match(
       directAssessment.rejected.find((row) => row.number === 108)?.issues.join(" ") ?? "",
-      /exactly one hook and two concept authoring anchors/i,
+      /requires explicit semantic-gallery-first-v2 authoring authority/i,
     );
     assert.deepEqual(
       directAssessment.producibleRows.map((row) => row.number),
       [101],
-      `only an exact script-bound three-anchor authority is eligible: ${JSON.stringify(directAssessment.rejected)}`,
+      `only an exact script-bound current gallery-first authority is eligible: ${JSON.stringify(directAssessment.rejected)}`,
     );
 
     assert.deepEqual(await batchModule.getClientBatchInventory(
@@ -1178,10 +1175,10 @@ describe("exclusive client auto-resume selection", () => {
     const selectedContract = selection.scripts?.[0]?.qualityContract;
     assert.ok(selectedContract);
     assert.deepEqual(selectedContract.lines[3]?.assetIds, ["current-approved-asset-line-4"]);
-    assert.deepEqual(selectedContract.authoringAnchors, historicalContract.authoringAnchors);
+    assert.equal(selectedContract.authoringAnchors, undefined);
     assert.equal(
       selectedContract.authoringPlanVersion,
-      TEST_DYNAMIC_MULTI_AI_PLAN_VERSION,
+      TEST_CURRENT_AUTHORING_PLAN_VERSION,
     );
     assert.notEqual(
       exclusiveVisualContractDigest(selectedContract),
@@ -1199,7 +1196,7 @@ describe("exclusive client auto-resume selection", () => {
       "the public run item must retain the exact provider-route receipt",
     );
     assert.equal(currentInventoryRebuilds, 6,
-      "direct check, inventory preview, and reservation rebuild only provenance-valid anchored rows");
+      "direct check, inventory preview, and reservation rebuild only provenance-valid current rows");
 
     const reservedItem = run.items?.[0];
     assert.ok(reservedItem);

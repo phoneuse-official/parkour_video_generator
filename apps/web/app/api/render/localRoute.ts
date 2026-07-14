@@ -31,6 +31,7 @@ import { writeRenderedPostTextFile } from "@/lib/renderPostText";
 import { canReuseExistingRender } from "@/lib/renderReuse";
 import { buildDapitalRenderQa } from "@/lib/dapitalRenderQa";
 import { narrationGainForText } from "@/lib/ctaAudio";
+import { buildPersistedCompositionContractBindingAudit } from "@/lib/exclusiveCompositionBinding";
 import {
   preflightRenderMedia,
   type RenderMediaPreflightIssue,
@@ -1423,6 +1424,18 @@ export async function POST(req: Request) {
         }
         const renderWarnings: Array<{ code: string; message: string }> = [];
         inputProps = await normalizeGifBrollForRender(inputProps);
+        const persistedContractBinding = buildPersistedCompositionContractBindingAudit(
+          inputProps,
+          company.id,
+        );
+        const contractBound = persistedContractBinding !== undefined;
+        if (persistedContractBinding && !persistedContractBinding.bindingValid) {
+          throw new Error(
+            `Persisted render props are not bound to their authoritative visual contract: ${
+              persistedContractBinding.issues.join(" ") || "contract audit missing"
+            }`,
+          );
+        }
         if (canReuseExistingRender({
           reuseExistingRender,
           inputPropsMtimeMs: inputPropsStats.mtimeMs,
@@ -1473,7 +1486,7 @@ export async function POST(req: Request) {
         if (!mediaPreflight.ok) {
           const blockingIssues = mediaPreflight.issues.filter((issue) => issue.kind !== "broll");
           const skippedBrollIssues = mediaPreflight.issues.filter((issue) => issue.kind === "broll");
-          if (blockingIssues.length === 0 && skippedBrollIssues.length > 0) {
+          if (!contractBound && blockingIssues.length === 0 && skippedBrollIssues.length > 0) {
             inputProps = dropFailedBrollRefs(inputProps, skippedBrollIssues);
             renderWarnings.push({
               code: "broll_preflight_skipped",

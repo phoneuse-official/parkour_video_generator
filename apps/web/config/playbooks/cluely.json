@@ -82,6 +82,12 @@
         "durationFrames": 120,
         "librarySlot": "hook_graphic",
         "aiBrief": "Show a stressed professional on a live video call at a laptop, frozen before answering, with subtle blue assistant glow and tense call-room lighting."
+      },
+      {
+        "name": "proof_source",
+        "durationFrames": 150,
+        "librarySlot": "proof_source",
+        "aiBrief": "Use only the exact approved real source asset selected by the visual contract; never synthesize proof."
       }
     ],
     "aiVideo": {

@@ -83,7 +83,9 @@ describe("exclusive golden corpora", () => {
       assert.match(prompt, /Turn 9: reveal/i);
       assert.doesNotMatch(prompt, /Turns 6-8: reveal/i);
       assert.doesNotMatch(prompt, /hidden mechanism/i);
-      assert.match(prompt, /every turn must give an editor a concrete/i);
+      assert.match(prompt, /protect the conversation first/i);
+      assert.match(prompt, /short natural reaction may simply answer the previous turn and continue its visual/i);
+      assert.doesNotMatch(prompt, /every turn must give an editor/i);
     }
   });
 
@@ -175,7 +177,7 @@ describe("exclusive golden corpora", () => {
       });
       assert.equal(palette.approved, true, palette.errors.join("; "));
       assert.equal(palette.referenceId, "G01");
-      assert.equal(palette.authoringAnchors.length, 3);
+      assert.equal("authoringAnchors" in palette, false);
       assert.equal(paletteQueries.length, 5);
       assert.ok(paletteQueries.every((query) => query.includes(nextCycle)));
     }
@@ -232,7 +234,13 @@ describe("exclusive visual contract", () => {
       "official_product",
       "cta",
     ]);
-    assert.equal(contract.lines.filter((line) => line.allowAiConcept && line.assetIds.length === 0).length, 1);
+    assert.ok(
+      contract.lines.filter((line) => line.expectation === "semantic")
+        .every((line) => line.assetIds.length > 0 || line.continuePreviousVisual),
+      "strong semantic gallery matches should be used without forcing an AI quota",
+    );
+    assert.equal(contract.lines.filter((line) =>
+      line.allowAiConcept && line.assetIds.length === 0 && !line.continuePreviousVisual).length, 0);
     assert.ok(contract.lines.some((line) => line.slot === "hook_graphic" && line.assetIds.length > 0));
     assert.ok(contract.lines.filter((line) => line.expectation === "official_product" || line.expectation === "cta")
       .every((line) => line.assetIds.length > 0));
@@ -240,9 +248,10 @@ describe("exclusive visual contract", () => {
     const duplicated = structuredClone(contract);
     const assignedLines = duplicated.lines.filter((line) => line.assetIds.length > 0);
     assignedLines[1].assetIds = [assignedLines[0].assetIds[0]];
-    assert.match(
-      validateExclusiveVisualContractBinding(duplicated, "dapital", script).join(" "),
-      /assigned to both line/i,
+    assert.deepEqual(
+      validateExclusiveVisualContractBinding(duplicated, "dapital", script),
+      [],
+      "cross-line asset reuse is a best-effort variety concern, not a contract failure",
     );
     assert.match(
       validateExclusiveVisualContractBinding(contract, "dapital", `${script}\nPeter: Changed.`).join(" "),
@@ -286,13 +295,6 @@ describe("exclusive visual contract", () => {
 
     for (const protectedExpectation of ["literal_source", "official_product", "cta"] as const) {
       const downgraded = structuredClone(contract);
-      const existingAi = downgraded.lines.find((line) =>
-        line.allowAiConcept && line.assetIds.length === 0,
-      );
-      assert.ok(existingAi);
-      existingAi.allowAiConcept = false;
-      existingAi.assetIds = [`restored-gallery-${protectedExpectation}`];
-
       const protectedLine = downgraded.lines.find((line) =>
         line.expectation === protectedExpectation,
       );

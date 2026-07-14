@@ -165,7 +165,8 @@ export type ExclusiveBrollMixReport = {
   errors: string[];
 };
 
-/** Hard pre-render gate for the operator's requested AI + approved-gallery mix. */
+/** Hard pre-render safety gate. The authoritative visual contract decides the
+ * per-line gallery/AI mix; neither source has a global minimum. */
 export function validateExclusiveBrollMix(props: MainCompositionInputProps): ExclusiveBrollMixReport {
   const assets = [...props.segments.flatMap(segmentBrolls), ...(props.spanningBrolls ?? [])];
   const generatedCount = assets.filter((asset) => asset.source === "generated").length;
@@ -174,18 +175,25 @@ export function validateExclusiveBrollMix(props: MainCompositionInputProps): Exc
   ).length;
   const galleryCount = assets.filter(isGalleryAsset).length;
   const errors: string[] = [];
-  if (generatedConceptCount < 1) errors.push("No AI-generated concept_visual B-roll was attached.");
-  if (galleryCount < 1) errors.push("No approved gallery/library B-roll was attached.");
   if (props.qualityReport?.sopCompliance?.script.status === "fail") {
     errors.push("Script SOP compliance failed.");
   }
-  const unsafeGenerated = assets.find((asset) => asset.source === "generated" && (
-    asset.sopSlotType === "proof_source" ||
-    asset.sopSlotType === "product_bridge" ||
-    asset.sopSlotType === "cta_card" ||
-    /\b(?:proof_source|product_bridge|cta_card|fake ui|dashboard|pricing|login|checkout)\b/i
-      .test(`${asset.query ?? ""} ${asset.title ?? ""}`)
-  ));
-  if (unsafeGenerated) errors.push("Generated B-roll is assigned to a proof, product, or CTA slot.");
+  const invalidGenerated = assets.find((asset) =>
+    asset.source === "generated" &&
+    asset.sopSlotType !== "hook_graphic" &&
+    asset.sopSlotType !== "concept_visual" &&
+    asset.sopSlotType !== "reaction_meme"
+  );
+  if (invalidGenerated) {
+    if (
+      invalidGenerated.sopSlotType === "proof_source" ||
+      invalidGenerated.sopSlotType === "product_bridge" ||
+      invalidGenerated.sopSlotType === "cta_card"
+    ) {
+      errors.push("Generated B-roll is assigned to a proof, product, or CTA slot.");
+    } else {
+      errors.push("Generated B-roll must be assigned to a semantic hook, concept, or reaction slot.");
+    }
+  }
   return { ok: errors.length === 0, generatedCount, generatedConceptCount, galleryCount, errors };
 }

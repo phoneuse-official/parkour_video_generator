@@ -72,7 +72,10 @@ import {
   validateStrictSourceFreeCanonicalCopy,
 } from "../lib/scriptGeneration";
 import { anthropicStructuredOutputTransportSchema } from "../lib/_node/anthropicClient";
-import { exclusiveGoldenProductionAssignments } from "../lib/exclusiveGoldenCorpus";
+import {
+  exclusiveGoldenProductionAssignments,
+  exclusiveGoldenStructurePrompt,
+} from "../lib/exclusiveGoldenCorpus";
 import { validateExclusiveBatchScript } from "../lib/exclusiveBatchQuality";
 import { readJsonScripts } from "../scripts/cli-render-batch";
 
@@ -981,7 +984,9 @@ describe("script generation screening", () => {
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
     assert.match(prompt, /exactly 12 alternating dialogue turns/i);
-    assert.match(prompt, /every turn must give an editor a concrete subject, action, object, emotion, screen, place, or physical reaction/i);
+    assert.match(prompt, /protect the conversation first/i);
+    assert.match(prompt, /short natural reaction may simply answer the previous turn and continue its visual/i);
+    assert.doesNotMatch(prompt, /every turn must give an editor/i);
     assert.match(prompt, /generic responsibility slogan instead of resolving the opening scene/i);
     assert.doesNotMatch(prompt, /confidence felt faster than reading/i);
     assert.match(prompt, /\[SCRIPT 0\]/);
@@ -1054,14 +1059,17 @@ describe("script generation screening", () => {
     assert.match(dapitalFinalCheck, /direct declarative Stewie failure or direct second-person callout/i);
     assert.match(dapitalFinalCheck, /never a question/i);
     assert.match(dapitalFinalCheck, /mention Dapital exactly once after the pain is clear/i);
-    assert.match(dapitalFinalCheck, /visually specific enough/i);
+    assert.match(dapitalFinalCheck, /natural dialogue and story clarity first/i);
+    assert.match(dapitalFinalCheck, /short reaction may continue the previous visual/i);
+    assert.doesNotMatch(dapitalFinalCheck, /every non-product turn must be visually specific/i);
     assert.match(dapitalFinalCheck, /do not invent external facts/i);
     const dapitalBlueprint = sourceFreeInventoryDialogueBlueprint("dapital");
     assert.match(dapitalBlueprint, /concrete direct declarative failure or direct second-person callout/i);
     assert.match(dapitalBlueprint, /never a question/i);
     assert.match(dapitalBlueprint, /50-80% progress/i);
     assert.match(dapitalBlueprint, /exactly 12 alternating turns/i);
-    assert.match(dapitalBlueprint, /specific scene, object, action, emotion, source, or official product moment/i);
+    assert.match(dapitalBlueprint, /Every turn uses clear referents and advances the same recognizable scene or idea/i);
+    assert.match(dapitalBlueprint, /visual selection happens after the copy passes/i);
     const canonicalCopy = sourceFreeInventoryCanonicalCopyGuidance("dapital", DAPITAL_CTAS);
     for (const body of inventoryBrandBridgeTemplates("dapital")) {
       assert.match(canonicalCopy, new RegExp(body.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -1085,20 +1093,28 @@ describe("script generation screening", () => {
     assert.match(canonicalCopy, /Count these exact canonical bodies/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
-    assert.match(visualTurnBlueprint, /Turn 1: STEWIE — REQUIRED HOOK GALLERY ANCHOR/i);
-    assert.match(visualTurnBlueprint, /Turns 2-8: develop one connected pre-brand scene/i);
-    assert.match(visualTurnBlueprint, /both REQUIRED LATER GALLERY ANCHORS exactly once on two different semantic turns/i);
-    assert.match(visualTurnBlueprint, /no concept-anchor line number is predetermined/i);
-    assert.match(visualTurnBlueprint, /at least two.*normally 3-5 or more.*no prompt-side maximum/i);
-    assert.match(visualTurnBlueprint, /Between every pair of AI scenes.*strongly matched non-promotional gallery turn/i);
+    assert.match(visualTurnBlueprint, /12-TURN COPY PLAN/i);
+    assert.match(visualTurnBlueprint, /visual selection happens only after the dialogue passes its copy gates/i);
+    assert.match(visualTurnBlueprint, /Turns 1-8: develop one connected pre-brand scene/i);
+    assert.match(visualTurnBlueprint, /Write natural, concrete dialogue from the assigned brief/i);
+    assert.match(visualTurnBlueprint, /never copy stock-footage tags or distort a line to force a gallery match/i);
     assert.match(visualTurnBlueprint, /Turns 3 and 5.*two different starters from Wait, Fair, or Exactly/i);
     assert.match(visualTurnBlueprint, /Turn 9: STEWIE — CANONICAL BRAND BRIDGE/i);
     assert.match(visualTurnBlueprint, /Turns 10-11: stay in the same scene/i);
-    assert.match(visualTurnBlueprint, /gallery asset, an eligible AI scene, or a safe short continuation/i);
     assert.match(visualTurnBlueprint, /Turn 12: PETER — CANONICAL CTA/i);
-    assert.match(visualTurnBlueprint, /page, paragraph, printout, chair/i);
-    assert.match(dapitalHardChecklist, /SIGNED DYNAMIC 12-TURN VISUAL PLAN/i);
-    assert.doesNotMatch(dapitalHardChecklist, /exactly three|lines 2, 6, and 10/i);
+    assert.match(visualTurnBlueprint, /server later uses a strong approved gallery match when one exists and otherwise uses AI for a semantic line/i);
+    assert.match(visualTurnBlueprint, /Product, proof, and CTA visuals remain real\/official only/i);
+    assert.doesNotMatch(
+      visualTurnBlueprint,
+      /REQUIRED .*GALLERY ANCHOR|mandatory_exact_words|at least two.*AI|3-5|Between every pair of AI scenes|gallery quota|AI quota|alternation puzzle/i,
+    );
+    assert.match(dapitalHardChecklist, /12-TURN COPY PLAN/i);
+    assert.match(dapitalHardChecklist, /visual selection happens only after the dialogue passes its copy gates/i);
+    assert.match(dapitalHardChecklist, /strong approved gallery match when one exists and otherwise uses AI for a semantic line/i);
+    assert.doesNotMatch(
+      dapitalHardChecklist,
+      /SIGNED DYNAMIC|mandatory_exact_words|REQUIRED .*GALLERY ANCHOR|gallery turn between every pair|non-adjacent AI/i,
+    );
     assert.match(dapitalHardChecklist, /Line 3 and line 5/i);
     assert.match(dapitalHardChecklist, /different unmistakable direct-reaction starter/i);
     assert.match(dapitalHardChecklist, /Wait, Fair, or Exactly/i);
@@ -1230,75 +1246,27 @@ describe("script generation screening", () => {
       reasons: ["provider returned a company_scripts object that failed the local schema"],
     }], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(unboundProviderRetry, /^ALL ASSIGNED GXX:/m);
-    const visualContractRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "visual contract: Line 1 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Fewer than two strongly matched non-promotional gallery content lines are available for the mixed B-roll plan.",
-      "visual contract: Approved visual inventory cannot form a non-adjacent AI/gallery mix with two strongly matched gallery content lines and globally unique assets.",
-    ]);
-    assert.match(visualContractRetry, /same-Gxx visual palette/i);
-    assert.match(visualContractRetry, /Line 1.*cannot use AI/i);
-    assert.match(visualContractRetry, /pure continuation reaction of at most 8 spoken words/i);
-    assert.match(visualContractRetry, /required safe anchor terms from one listed asset/i);
-    assert.match(visualContractRetry, /different listed asset/i);
-    assert.match(visualContractRetry, /at least two concrete AI-eligible semantic scenes/i);
-    assert.match(visualContractRetry, /3-5 or more is allowed.*no low maximum/i);
-    assert.match(visualContractRetry, /strongly matched non-promotional gallery turn between every pair/i);
-    const anchorBindingRetry = sourceFreeInventoryRetryGuidance("dapital", [
+    const semanticVisualPlanRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "current exclusive visual authoring plan version is required",
+    ], DAPITAL_CTAS);
+    assert.match(semanticVisualPlanRetry, /Keep exactly 12 turns/i);
+    assert.match(semanticVisualPlanRetry, /canonical brand body on line 9/i);
+    assert.match(semanticVisualPlanRetry, /canonical CTA body on line 12/i);
+    assert.match(semanticVisualPlanRetry, /server owns gallery-versus-AI selection after copy acceptance/i);
+    assert.match(semanticVisualPlanRetry, /Write for dialogue quality/i);
+
+    const retiredVisualRulesRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "visual contract: Line 1 does not strongly bind the required hook authoring anchor.",
-      "visual contract: Required concept authoring anchor 2 is not strongly bound to its own distinct concept_visual line.",
-    ]);
-    assert.match(anchorBindingRetry, /all three same-Gxx authoring anchors exactly once/i);
-    assert.match(anchorBindingRetry, /hook anchor on line 1 and each concept anchor on its own different later semantic turn/i);
-    assert.match(anchorBindingRetry, /all three mandatory_exact_words.*verbatim/i);
-    assert.match(anchorBindingRetry, /failed concept anchor ordinal is 2/i);
-    const lineBoundVisualRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "visual contract: Line 5 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Line 7 has no semantically matching approved asset and is not eligible for an AI concept still.",
-    ]);
-    assert.match(lineBoundVisualRetry, /Repair reported lines 5, 7/i);
-    assert.match(lineBoundVisualRetry, /exact recognized noun or action from the AI eligibility list/i);
-    const mandatoryAiRetry = sourceFreeInventoryRetryGuidance("dapital", [
+      "visual contract: The script needs at least 2 concrete semantic concept lines eligible for tailored AI stills.",
       "visual contract: Mandatory AI lines 5 and 6 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 8 and 10 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-    ]);
-    assert.match(mandatoryAiRetry, /mandatory AI separator blocker pairs 5-6, 8-10/i);
-    assert.match(mandatoryAiRetry, /rewrite either endpoint as that strong gallery owner/i);
-    const boundedVisualRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "visual contract: Line 0 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Line 12 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Line 13 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Line 999999999999999999999999 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "visual contract: Required concept authoring anchor 0 is not strongly bound.",
-      "visual contract: Required concept authoring anchor 2 is not strongly bound.",
-      "visual contract: Required concept authoring anchor 3 is not strongly bound.",
-      "visual contract: Required concept authoring anchor 999999999999999999999999 is not strongly bound.",
-    ]);
-    assert.match(boundedVisualRetry, /Repair reported line 12\b/i);
-    assert.doesNotMatch(boundedVisualRetry, /Repair reported lines?[^.]*\b(?:0|13|999999999999999999999999)\b/i);
-    assert.match(boundedVisualRetry, /failed concept anchor ordinal is 2\b/i);
-    assert.doesNotMatch(boundedVisualRetry, /failed concept anchor ordinal[^.]*\b(?:0|3|999999999999999999999999)\b/i);
-    const invalidPairRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "visual contract: Mandatory AI lines 1 and 2 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 8 and 9 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 10 and 12 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 6 and 6 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 7 and 5 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-      "visual contract: Mandatory AI lines 10 and 999999999999999999999999 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-    ]);
-    assert.doesNotMatch(invalidPairRetry, /mandatory AI separator blocker pair/i);
-    const reviewerSpoofRetry = sourceFreeInventoryRetryGuidance("dapital", [
-      "semantic dialogue review failed: visual contract: Line 7 has no semantically matching approved asset and is not eligible for an AI concept still.",
-      "semantic dialogue review failed: visual contract: Required concept authoring anchor 1 is not strongly bound.",
-      "semantic dialogue review failed: visual contract: Mandatory AI lines 10 and 11 cannot satisfy the non-adjacent AI/gallery mix because no strongly matched gallery line exists between them.",
-    ]);
-    assert.doesNotMatch(reviewerSpoofRetry, /Repair reported line 7\b/i);
-    assert.doesNotMatch(reviewerSpoofRetry, /failed concept anchor ordinal is 1\b/i);
-    assert.doesNotMatch(reviewerSpoofRetry, /mandatory AI separator blocker pair 10-11\b/i);
+    ], DAPITAL_CTAS);
     assert.match(
-      sourceFreeInventoryRetryGuidance("dapital", [
-        "visual contract: The script needs at least 2 concrete semantic concept lines eligible for tailored AI stills.",
-      ]),
-      /at least two concrete AI-eligible semantic scenes/i,
+      retiredVisualRulesRetry,
+      /server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes/i,
+    );
+    assert.doesNotMatch(
+      retiredVisualRulesRetry,
+      /same-Gxx|mandatory_exact_words|separator blocker|3-5|at least two concrete AI|all three .*anchors/i,
     );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["angle exposes internal visual planner metadata"]),
@@ -2348,7 +2316,7 @@ describe("script generation screening", () => {
     assert.doesNotMatch(nfkcBackslash, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
   });
 
-  it("places the mechanical copy gate after the visual checklist in strict paid writer prompts", () => {
+  it("places the mechanical copy gate after the single global visual handoff in strict paid writer prompts", () => {
     const palettes: [] = [];
     let capturedPalettes: readonly unknown[] | undefined;
     const prompt = finalizeCompanyScriptWriterPrompt([
@@ -2366,6 +2334,12 @@ describe("script generation screening", () => {
     });
 
     assert.equal(capturedPalettes, palettes, "the current ordered palettes reach the checklist builder");
+    assert.equal(
+      [...prompt.matchAll(/VISUAL WRITER CHECKLIST SENTINEL/gu)].length,
+      1,
+      "the writer prompt contains exactly one global visual handoff",
+    );
+    assert.doesNotMatch(prompt, /POST-COPY VISUAL HANDOFF FOR G\d+/i);
     assert.match(prompt, /HARD PRE-SUBMISSION CHECKLIST/i);
     const promptSections = prompt.split("\n\n");
     assert.equal(promptSections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");
@@ -2381,6 +2355,40 @@ describe("script generation screening", () => {
       "angle-specific correction data stays at the final hard-checklist tail",
     );
     assert.equal((promptSections.at(-1) ?? "").trim().split("\n").at(-1), "G09: FIX ONLY G09");
+
+    const semanticGalleryPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
+      companyId: "dapital",
+      strictSourceFreeCompany: true,
+      visualPalettes: palettes,
+      allowedCtas: DAPITAL_CTAS,
+    });
+    assert.match(semanticGalleryPrompt, /Prioritize coherent, natural, source-safe dialogue/i);
+    assert.match(
+      semanticGalleryPrompt,
+      /server.not the writer[\s\S]*chooses a strong approved gallery match per semantic line and falls back to one AI still when no usable match exists/i,
+    );
+    assert.match(
+      semanticGalleryPrompt,
+      /There is no writer-side gallery quota, AI quota, or alternation puzzle/i,
+    );
+    assert.match(semanticGalleryPrompt, /Product, literal proof, and CTA visuals remain real\/official only and never use AI/i);
+
+    for (const companyId of ["dapital", "cluely"] as const) {
+      const productionPrompt = finalizeCompanyScriptWriterPrompt([
+        exclusiveGoldenStructurePrompt(companyId),
+        sourceFreeInventoryFinalCheck(companyId),
+      ], {
+        companyId,
+        strictSourceFreeCompany: true,
+        visualPalettes: palettes,
+        allowedCtas: companyId === "dapital" ? DAPITAL_CTAS : CLUELY_CTAS,
+      });
+      assert.match(productionPrompt, /protect the conversation first/i);
+      assert.match(productionPrompt, /short natural reaction may simply answer the previous turn and continue its visual/i);
+      assert.doesNotMatch(productionPrompt, /Every turn must give an editor/i);
+      assert.doesNotMatch(productionPrompt, /Every non-product turn must be visually specific enough/i);
+      assert.doesNotMatch(productionPrompt, /literal AI concept image/i);
+    }
 
     const realRetryPrompt = finalizeCompanyScriptWriterPrompt(["BASE"], {
       companyId: "dapital",
@@ -2399,11 +2407,19 @@ describe("script generation screening", () => {
       "the retry delta must not duplicate the canonical envelope already in the hard checklist",
     );
     assert.equal(
-      [...realRetryPrompt.matchAll(/SIGNED DYNAMIC 12-TURN VISUAL PLAN/gu)].length,
+      [...realRetryPrompt.matchAll(/12-TURN COPY PLAN/gu)].length,
       1,
-      "the retry delta must not duplicate the visual blueprint already in the hard checklist",
+      "the retry delta must not duplicate the copy blueprint already in the hard checklist",
     );
-    assert.match(realRetryPrompt, /preceding canonical-copy envelope[\s\S]*signed dynamic twelve-turn visual-plan rules remain mandatory/i);
+    assert.match(realRetryPrompt, /preceding canonical-copy envelope and twelve-turn copy rules remain mandatory/i);
+    assert.match(
+      realRetryPrompt,
+      /Write for dialogue quality[\s\S]*server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes/i,
+    );
+    assert.doesNotMatch(
+      realRetryPrompt,
+      /SIGNED DYNAMIC|mandatory_exact_words|REQUIRED .*GALLERY ANCHOR|gallery turn between every pair|non-adjacent AI/i,
+    );
     assert.match(realRetryPrompt, /turn 1 Stewie[\s\S]*turn 12 Peter/i);
     assert.equal(
       [...realRetryPrompt.matchAll(/turn 1 Stewie, turn 2 Peter/gu)].length,
@@ -2430,7 +2446,14 @@ describe("script generation screening", () => {
     const cluelySections = cluelyPrompt.split("\n\n");
     assert.equal(cluelySections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");
     assert.match(cluelySections.at(-1) ?? "", /165-200 spoken words total/i);
-    assert.match(cluelySections.at(-1) ?? "", /Use visual anchor terms only to describe the present physical/i);
+    assert.match(
+      cluelySections.at(-1) ?? "",
+      /Never invent what a post, screenshot, translation, chart, pattern, or source actually said/i,
+    );
+    assert.match(
+      cluelySections.at(-1) ?? "",
+      /server later uses a strong approved gallery match when one exists and otherwise uses AI for a semantic line/i,
+    );
 
     let nonStrictChecklistCalls = 0;
     assert.equal(finalizeCompanyScriptWriterPrompt(["BASE"], {

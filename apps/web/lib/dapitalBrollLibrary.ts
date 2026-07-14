@@ -1161,6 +1161,7 @@ export async function resolveDapitalLibraryBroll(params: {
     (candidate) => candidate.score,
     params.varietySeed ? `${params.varietySeed}:${params.slot}:${params.segment.lineNumber}` : undefined,
   );
+  let reusableRequired: ResolvedDapitalBroll | null = null;
 
   for (const { clip } of candidates) {
     if (
@@ -1170,10 +1171,7 @@ export async function resolveDapitalLibraryBroll(params: {
       continue;
     }
     const cached = await cacheClip(clip);
-    if (params.usedBrollUrls?.has(cached.url)) {
-      continue;
-    }
-    return {
+    const resolved: ResolvedDapitalBroll = {
       ...cached,
       source: "manual",
       sourceDurationSec: clip.durationSec,
@@ -1195,6 +1193,18 @@ export async function resolveDapitalLibraryBroll(params: {
       approvalBasis: clip.approvalBasis,
       librarySlotTypes: clip.slotTypes,
     };
+    if (params.usedBrollUrls?.has(cached.url)) {
+      // Legacy selection continues to avoid repeats. A signed contract may
+      // explicitly authorize the same safe clip on more than one line (most
+      // commonly when product/proof/CTA share a small official pool). Prefer
+      // every unused required option first, then reuse only if the required
+      // pool is exhausted instead of leaving the later line blank.
+      if (params.requiredClipIds !== undefined && !reusableRequired) {
+        reusableRequired = resolved;
+      }
+      continue;
+    }
+    return resolved;
   }
-  return null;
+  return reusableRequired;
 }

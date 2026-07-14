@@ -90,11 +90,18 @@ function slotForText(
 export function exclusiveContractSemanticAiPrompt(spokenText: string): string {
   return [
     "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
-    `Illustrate only this concrete physical scene: ${spokenText}`,
-    "Keep the people, objects, actions, setting, and emotion literal and immediately readable.",
+    `Illustrate this spoken line as a clear real-world scene or one restrained, immediately readable visual metaphor: ${spokenText}`,
+    "Prefer literal people, objects, actions, settings, and emotion when the line provides them. For an abstract line, use one simple visual metaphor without inventing an event or fact.",
     "No logos, readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
     "Do not add any capability or event that is absent from the supplied scene.",
   ].join("\n");
+}
+
+export function exclusiveContractAiSpokenText(
+  contractLine: Pick<ExclusiveVisualContractLine, "spokenText"> | undefined,
+  beatSpokenText: string,
+): string {
+  return contractLine?.spokenText ?? beatSpokenText;
 }
 
 function promptForSlot(
@@ -436,9 +443,10 @@ async function galleryBrollForSegment(params: {
     `${params.seed}:${librarySlot}:${params.segment.lineNumber}`,
   );
   const isProductSlotHit = librarySlot === "product_bridge" || librarySlot === "cta_card";
+  let reusableRequired: FrameBroll | null = null;
   for (const candidate of candidates) {
     const isOfficial = /^official_v\d+$/.test(candidate.group ?? "");
-    if (params.isPreReveal && isOfficial) {
+    if (params.isPreReveal && isOfficial && !contractBound) {
       continue; // No brand content before the reveal, in any slot.
     }
     const isCuratedMeme = /meme/i.test(candidate.group ?? "");
@@ -460,13 +468,12 @@ async function galleryBrollForSegment(params: {
       candidate.clipId,
       playbook.companyId,
     ).catch(() => null);
-    if (!cached || params.usedBrollUrls.has(cached.url)) {
+    if (!cached) {
       continue;
     }
-    params.usedBrollUrls.add(cached.url);
     const startFrame = Math.max(0, Math.min(params.segment.durationInFrames - 1, startFrameForSlot(params.segment, slot)));
     const durationFrames = durationFramesForSlot(slot, params.segment, startFrame);
-    return {
+    const resolved: FrameBroll = {
       url: cached.url,
       startFrame,
       endFrame: Math.min(params.segment.durationInFrames, startFrame + durationFrames),
@@ -486,8 +493,17 @@ async function galleryBrollForSegment(params: {
       sopSlotType: librarySlot,
       librarySlotTypes: cached.librarySlotTypes,
     };
+    if (params.usedBrollUrls.has(cached.url)) {
+      // Keep legacy variety, but let a contract reuse an explicitly required
+      // safe id after every unused id in that required pool has been tried.
+      if (contractBound && !reusableRequired) reusableRequired = resolved;
+      continue;
+    }
+    params.usedBrollUrls.add(cached.url);
+    return resolved;
   }
-  return null;
+  if (reusableRequired) params.usedBrollUrls.add(reusableRequired.url);
+  return reusableRequired;
 }
 
 async function generatedBrollForSegment(params: {
@@ -621,15 +637,15 @@ async function brollForSegment(params: {
   const contractAllowsAi = exclusiveContractLineAllowsAiFallback(params.contractLine);
   const contractHasAssets = (params.contractLine?.assetIds.length ?? 0) > 0;
   if (params.contractLine && contractAllowsAi && !contractHasAssets &&
-    slot.librarySlot === "concept_visual" && !isProductSlot(slot)) {
+    slot.librarySlot !== "proof_source" && !isProductSlot(slot)) {
     // Each contract-selected AI line owns one paid still attempt. Return its
     // outcome, including failure, so this same line cannot fall through and
-    // submit a second image request. Other separated AI lines retain their
-    // own independent attempts.
+    // submit a second image request. Every other selected AI line, including
+    // an adjacent one, retains its own independent attempt.
     return generatedBrollForSegment({
       ...params,
       slot,
-      text,
+      text: exclusiveContractAiSpokenText(params.contractLine, text),
       startFrame,
       durationFrames,
       contractBound: true,
@@ -811,8 +827,7 @@ export async function applyPlaybookBrollToFrameProps(
   let generatedCount = 0;
   let videoCount = 0;
   // Legacy renders reserve one generated concept. Contract renders do not use
-  // this global flag: the contract may deliberately alternate several AI
-  // concepts with several approved gallery lines.
+  // this global flag: several selected concepts may be adjacent.
   let legacyRequiredAiUsed = false;
   // Paid-submit budget shared across the whole video: failed generations
   // consume it too, so a broken provider can't multiply billed calls.

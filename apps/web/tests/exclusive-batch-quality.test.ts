@@ -173,7 +173,7 @@ describe("exclusive B-roll mix gate", () => {
     });
   });
 
-  it("does not count a CTA-only library asset as the required content gallery mix", () => {
+  it("allows zero content-gallery assets when the contract chose AI", () => {
     const report = validateExclusiveBrollMix(mixProps([
       frameBroll({
         source: "generated",
@@ -189,12 +189,12 @@ describe("exclusive B-roll mix gate", () => {
       }),
     ]));
 
-    assert.equal(report.ok, false);
+    assert.equal(report.ok, true, report.errors.join("\n"));
     assert.equal(report.galleryCount, 0);
-    assert.ok(report.errors.some((error) => /No approved gallery\/library B-roll/i.test(error)));
+    assert.deepEqual(report.errors, []);
   });
 
-  it("does not count a content-tagged gallery asset placed in a final product or CTA slot", () => {
+  it("does not miscount a final product or CTA asset as content gallery", () => {
     for (const sopSlotType of ["product_bridge", "cta_card"] as const) {
       const report = validateExclusiveBrollMix(mixProps([
         frameBroll({
@@ -212,9 +212,9 @@ describe("exclusive B-roll mix gate", () => {
         }),
       ]));
 
-      assert.equal(report.ok, false, sopSlotType);
+      assert.equal(report.ok, true, `${sopSlotType}: ${report.errors.join("\n")}`);
       assert.equal(report.galleryCount, 0, sopSlotType);
-      assert.ok(report.errors.some((error) => /approved gallery/i.test(error)), sopSlotType);
+      assert.deepEqual(report.errors, [], sopSlotType);
     }
   });
 
@@ -277,10 +277,29 @@ describe("exclusive B-roll mix gate", () => {
     assert.equal(report.ok, false);
     assert.equal(report.generatedCount, 1);
     assert.equal(report.generatedConceptCount, 0);
-    assert.ok(report.errors.some((error) => /concept_visual/i.test(error)));
+    assert.ok(report.errors.some((error) => /semantic hook, concept, or reaction slot/i.test(error)));
   });
 
-  it("does not count a multi-role proof and CTA clip as non-promotional gallery content", () => {
+  it("does not reject a semantic AI scene merely because its natural text mentions app-like objects", () => {
+    for (const query of [
+      "I closed the login tab and took a breath.",
+      "The dashboard glow filled the room.",
+      "Pricing was still open on my laptop.",
+      "I pictured a checkout line winding around the desk.",
+    ]) {
+      const report = validateExclusiveBrollMix(mixProps([
+        frameBroll({
+          source: "generated",
+          mediaType: "image",
+          query,
+          sopSlotType: "concept_visual",
+        }),
+      ]));
+      assert.equal(report.ok, true, `${query}: ${report.errors.join("\n")}`);
+    }
+  });
+
+  it("allows a real multi-role proof and CTA clip without counting it as content gallery", () => {
     const report = validateExclusiveBrollMix(mixProps([
       frameBroll({
         source: "generated",
@@ -296,8 +315,8 @@ describe("exclusive B-roll mix gate", () => {
       }),
     ]));
 
-    assert.equal(report.ok, false);
+    assert.equal(report.ok, true, report.errors.join("\n"));
     assert.equal(report.galleryCount, 0);
-    assert.ok(report.errors.some((error) => /approved gallery/i.test(error)));
+    assert.deepEqual(report.errors, []);
   });
 });

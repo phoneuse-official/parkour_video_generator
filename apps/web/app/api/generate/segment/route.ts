@@ -38,6 +38,7 @@ import {
 } from "@/lib/exclusiveRenderQuality";
 import {
   createExclusiveVisualContractAuthority,
+  EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION,
   isExclusiveVisualContractAuthority,
   type ExclusiveVisualContract,
   type ExclusiveVisualContractAuthority,
@@ -304,11 +305,12 @@ async function patch(req: Request) {
     }) || (isGoldenExclusiveCompany && existingQualityAuthority !== undefined);
     if (
       exclusiveQualityRequired &&
-      existingQualityAuthority?.contract.authoringAnchors?.length !== 3
+      existingQualityAuthority?.contract.authoringPlanVersion !==
+        EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
     ) {
       return NextResponse.json(
         {
-          error: "Segment repair requires the existing script-bound three-anchor authority; legacy or missing authority cannot be upgraded after writer approval.",
+          error: "Segment repair requires the existing current-version script-bound visual authority; legacy or missing authority cannot be upgraded after writer approval.",
           code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
         },
         { status: 422 },

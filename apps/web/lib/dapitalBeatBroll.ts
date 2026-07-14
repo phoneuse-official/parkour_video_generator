@@ -371,11 +371,18 @@ export function exclusiveDapitalContractSemanticAiPrompt(spokenText: string): st
   const scene = spokenText.replace(/\s+/g, " ").trim();
   return [
     "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
-    `Illustrate only this concrete physical scene from the current spoken line: ${scene}`,
-    "Keep the people, objects, actions, setting, and emotion literal and immediately readable.",
+    `Illustrate the current spoken line as a clear real-world scene or one restrained, immediately readable visual metaphor: ${scene}`,
+    "Prefer literal people, objects, actions, settings, and emotion when the line provides them. For an abstract line, use one simple visual metaphor without inventing an event or fact.",
     "Keep the scene brand-neutral and source-free, with no readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
     "Do not add a company identity, logo, commercial offering, trading screen, dashboard, chart, ticker, account, ranking, or capability that is absent from the supplied scene.",
   ].join("\n");
+}
+
+export function exclusiveDapitalContractAiSpokenText(
+  contractLine: Pick<ExclusiveVisualContractLine, "spokenText"> | undefined,
+  beatSpokenText: string,
+): string {
+  return contractLine?.spokenText ?? beatSpokenText;
 }
 
 type DynamicAiBrollResult = {
@@ -1128,12 +1135,20 @@ async function resolveDapitalAiFallbackForBeat(params: {
   seed: string;
   scriptContext: string;
   aiBudget: DynamicAiBudget;
-  contractBound?: boolean;
+  contractLine?: ExclusiveVisualContractLine;
 }): Promise<FrameBroll | null> {
   if (isTestRuntime()) {
     return null;
   }
-  if (dapitalNeedsReadableEvidencePanel(params.beat.spokenText)) {
+  const contractBound = Boolean(params.contractLine);
+  const aiSpokenText = exclusiveDapitalContractAiSpokenText(
+    params.contractLine,
+    params.beat.spokenText,
+  );
+  if (
+    !contractBound &&
+    dapitalNeedsReadableEvidencePanel(params.beat.spokenText)
+  ) {
     return null;
   }
   if (!hasDynamicAiBudget(params.aiBudget)) {
@@ -1148,8 +1163,8 @@ async function resolveDapitalAiFallbackForBeat(params: {
       params.segment.durationInFrames,
       Math.max(0, params.existing.startFrame),
     ),
-    prompt: params.contractBound
-      ? exclusiveDapitalContractSemanticAiPrompt(params.beat.spokenText)
+    prompt: contractBound
+      ? exclusiveDapitalContractSemanticAiPrompt(aiSpokenText)
       : dynamicDapitalPrompt({
           segment: params.segment,
           scriptContext: params.scriptContext,
@@ -1161,7 +1176,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
     spec,
     params.seed,
     `beat ${params.beat.id} ${spec.title}`,
-    params.contractBound
+    contractBound
       ? { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true }
       : {},
   );
@@ -1522,7 +1537,9 @@ export async function applyDapitalGalleryBrollToFrameProps(
             varietySeed: variantSeed,
             requiredClipIds: contractLine?.assetIds,
             minClaimKeywordOverlap:
-              specificClaim && (slot === "product_bridge" || slot === "proof_source" || slot === "concept_visual")
+              !contractLine &&
+              specificClaim &&
+              (slot === "product_bridge" || slot === "proof_source" || slot === "concept_visual")
                 ? 2
                 : undefined,
           });
@@ -1557,14 +1574,14 @@ export async function applyDapitalGalleryBrollToFrameProps(
         continue;
       }
 
-      // Library came up empty for this beat. Use AI only as a bounded gap-fill
-      // for genuinely specific scenes/claims; otherwise leave the slot empty
-      // instead of turning the whole render into AI B-roll.
+      // A signed semantic contract has already ruled out literal proof,
+      // product, and CTA roles. Trust its AI fallback decision even when a
+      // generic keyword heuristic would otherwise mistake the line for proof.
       const contractAllowsAi = contractLine
         ? exclusiveContractLineAllowsAiFallback(contractLine)
         : true;
       if (
-        !needsReadableEvidence &&
+        (!needsReadableEvidence || Boolean(contractLine && contractAllowsAi)) &&
         (
           contractLine
             ? contractAllowsAi
@@ -1585,7 +1602,7 @@ export async function applyDapitalGalleryBrollToFrameProps(
           seed: `${variantSeed}:${segment.id}:${beat.id}`,
           scriptContext,
           aiBudget,
-          contractBound: Boolean(contractLine),
+          contractLine,
         });
         if (aiFallback) {
           resolvedBrolls.push(aiFallback);

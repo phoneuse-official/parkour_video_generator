@@ -144,9 +144,9 @@ export async function rebuildExclusiveRenderQualityContract(params: {
   scriptMode?: ScriptMode;
   enableBroll: boolean;
   submittedContract?: unknown;
-  /** A digest-verified prior authority whose exact three anchors may be
-   * inherited while rebuilding a user-edited script. The caller must first
-   * verify that the prior contract binds the pre-edit script. */
+  /** A digest-verified prior authority whose reference and current plan
+   * version may be inherited while rebuilding a user-edited script. The
+   * caller must first verify that it binds the pre-edit script. */
   authoringAuthority?: unknown;
   referenceId?: string;
   candidateLoader?: CandidateLoader;
@@ -205,24 +205,22 @@ export async function rebuildExclusiveRenderQualityContract(params: {
       authoringContract?.companyId !== params.companyId ||
       !authoringContract.approved ||
       authoringContract.errors.length > 0 ||
-      authoringContract.authoringAnchors?.length !== 3 ||
       authoringContract.authoringPlanVersion !==
         EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
     )
   ) {
     throw new ExclusiveRenderPreflightError({
-      message: "Prior authoring authority is not approved current three-anchor authority for this company.",
+      message: "Prior authoring authority is not approved current semantic visual authority for this company.",
       code: "EXCLUSIVE_VISUAL_CONTRACT_INVALID",
     });
   }
   if (
     !authoringContract ||
-    authoringContract.authoringAnchors?.length !== 3 ||
     authoringContract.authoringPlanVersion !==
       EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION
   ) {
     throw new ExclusiveRenderPreflightError({
-      message: `Exclusive paid production requires exact same-reference three-anchor ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} authoring authority.`,
+      message: `Exclusive paid production requires exact same-reference ${EXCLUSIVE_DYNAMIC_MULTI_AI_PLAN_VERSION} visual authority.`,
       code: "EXCLUSIVE_AUTHORING_AUTHORITY_REQUIRED",
     });
   }
@@ -274,8 +272,6 @@ export async function rebuildExclusiveRenderQualityContract(params: {
     referenceId: authoringContract?.referenceId ?? params.referenceId ?? "runtime",
     script: params.script,
     approvedCtaTokens,
-    authoringAnchors: authoringContract?.authoringAnchors,
-    authoringReferenceId: authoringContract?.referenceId,
     authoringPlanVersion: authoringContract.authoringPlanVersion,
     candidateLoader: params.candidateLoader,
   });
