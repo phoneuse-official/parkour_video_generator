@@ -25,6 +25,12 @@ def slugify(value: str, fallback: str) -> str:
 def read_scripts(xlsx_path: Path, start: int, limit: int) -> list[dict[str, str]]:
     workbook = load_workbook(xlsx_path, read_only=True, data_only=True)
     sheet = workbook["Dapital_60_Scripts_EN"] if "Dapital_60_Scripts_EN" in workbook.sheetnames else workbook.worksheets[0]
+    # Column 7 is only a spoken CTA in the old 60-script workbook. Newer books
+    # (Dapital_200_Scripts_EN) carry "Variant Hints" there — appending those as
+    # a spoken closer would read remix instructions aloud in the video. Trust
+    # the header, not the column position.
+    header = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
+    col6_is_cta = len(header) > 6 and "cta" in str(header[6] or "").lower()
     rows: list[dict[str, str]] = []
     for row in sheet.iter_rows(min_row=2, values_only=True):
         number = row[0]
@@ -32,7 +38,7 @@ def read_scripts(xlsx_path: Path, start: int, limit: int) -> list[dict[str, str]
         script = str(row[5] or "").strip()
         if not script:
             continue
-        cta = str(row[6] or "").strip() if len(row) > 6 else ""
+        cta = str(row[6] or "").strip() if col6_is_cta and len(row) > 6 else ""
         if cta and cta.lower() not in script.lower():
             # Spoken CTA carried in its own column; the closer speaks it.
             closer = "Peter" if re.search(r"(?im)^peter\s*:", script) else "Stewie"
