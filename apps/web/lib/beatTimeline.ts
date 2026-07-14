@@ -244,12 +244,15 @@ const LITERAL_MEASURED_CLAIM = new RegExp(
   "i",
 );
 const LITERAL_SOURCE_SIGNAL =
-  /(?:\b(?:according to|report(?:s|ed)?|study|survey|research|data (?:shows?|showed|found)|article|announcement|policy|verified|timestamp(?:ed)?|leaderboard|pnl|p&l|trade history|receipts?)\b|\b(?:Google|Meta|Amazon|Microsoft|Apple|OpenAI|Anthropic|Nvidia|Robinhood|Coinbase|Binance|Bitcoin|Ethereum|Solana|Federal Reserve|Wall Street|Columbia|Roy Lee|SpaceX|Neuralink|Anduril|Korea|Korean|Japan|Japanese|China|Chinese|Vietnam|Vietnamese|Seoul|Tokyo)\b)/i;
+  /(?:\b(?:according to|report(?:s|ed)?|stud(?:y|ies)|surveys?|research(?:ers?)?|data (?:shows?|showed|found|finds?|says?|said|reports?|reported|suggests?|suggested|indicates?|indicated|proves?|proved|reveals?|revealed|confirms?|confirmed|demonstrates?|demonstrated)|articles?|announcements?|polic(?:y|ies)|verified|timestamp(?:ed)?|leaderboard|pnl|p&l|trade history|receipts?)\b|\b(?:Google|Meta|Amazon|Microsoft|Apple|OpenAI|Anthropic|Nvidia|Robinhood|Coinbase|Binance|Bitcoin|Ethereum|Solana|Federal Reserve|Securities and Exchange Commission|Wall Street|Reuters|Bloomberg|CNBC|CoinDesk|Columbia|Roy Lee|SpaceX|Neuralink|Anduril|Korea|Korean|Japan|Japanese|China|Chinese|Vietnam|Vietnamese|Seoul|Tokyo)\b)/i;
+const LITERAL_CASE_SENSITIVE_AUTHORITY = /\bSEC\b/;
+const NON_EVIDENTIARY_RESEARCH_JUDGMENT =
+  /\b(?:(?:is|are|was|were)\s+not|(?:isn|aren|wasn|weren)['’]t|(?:that|this|it)(?:['’]s|\s+is)\s+not)\s+research\b/gi;
 const LITERAL_GROUP_QUANTIFIER =
   /\b(?:all|every|most|many)\s+(?:accounts?|companies|people|posts?|teams?|traders?|users?)\b/i;
 const LITERAL_UNIVERSAL_PRONOUN = /\b(?:nobody|no one|everyone|everybody)\b/i;
 const LITERAL_EXTERNAL_UNIVERSAL_SCOPE =
-  /\b(?:online|worldwide|in the (?:market|industry|world)|among (?:accounts?|companies|people|teams?|traders?|users?))\b/i;
+  /\b(?:online|worldwide|globally|on the internet|in trading|(?:in|across|throughout) the (?:market|industry|world)|around the world|(?:among|across|throughout) (?:accounts?|companies|people|teams?|traders?|users?))\b/i;
 const BOUNDED_PERSONAL_UNIVERSAL_SCENE =
   /\b(?:nobody|no one)\b[^\n.!?]{0,25}\b(?:kept|saved)\b[^\n.!?]{0,25}\boriginal\s+(?:message|post)\b[^\n.!?]{0,45}\bthey\b[^\n.!?]{0,20}\btheir\s+own\s+(?:summary|version)\b/i;
 const DAPITAL_OFFICIAL_PRODUCT_SIGNAL =
@@ -277,6 +280,12 @@ function hasLiteralUniversalExternal(text: string): boolean {
       )
     )
   );
+}
+
+function hasLiteralSourceSignal(text: string): boolean {
+  const evidenceText = text.replace(NON_EVIDENTIARY_RESEARCH_JUDGMENT, " ");
+  return LITERAL_SOURCE_SIGNAL.test(evidenceText) ||
+    LITERAL_CASE_SENSITIVE_AUTHORITY.test(evidenceText);
 }
 
 export function defaultCtaTokens(companyId: string | undefined): readonly string[] {
@@ -312,7 +321,7 @@ export function classifyEvidenceExpectation(
   // downgraded to a generic official-product demonstration.
   if (
     LITERAL_MEASURED_CLAIM.test(text) ||
-    LITERAL_SOURCE_SIGNAL.test(text) ||
+    hasLiteralSourceSignal(text) ||
     hasLiteralUniversalExternal(text)
   ) {
     return "literal_source";

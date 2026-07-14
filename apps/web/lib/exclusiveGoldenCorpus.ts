@@ -83,7 +83,7 @@ const SAFE_DAPITAL_THEMES = [
   "two personal summaries disagree and send the speaker back to check the original wording",
   "too many open source-checking tabs blur together during one fictional decision",
   "the speaker's personal paraphrases disagree, so the original wording is unclear",
-  "a personal decision journal shows that confidence replaced source comparison",
+  "a personal decision journal compares the market posts behind a choice and exposes where confidence replaced source comparison",
   "an old saved post has no context note, so the speaker reopens the original before deciding",
 ] as const;
 

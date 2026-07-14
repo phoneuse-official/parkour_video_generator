@@ -60,6 +60,7 @@ import {
   sourceFreeInventoryHookStyles,
   sourceFreeInventoryHardChecklist,
   sourceFreeInventoryNaturalnessGuidance,
+  sourceFreeInventoryPersonas,
   sourceFreeInventoryRetryGuidance,
   sourceFreeInventoryRetryGuidanceByAngle,
   sourceFreeInventoryModel,
@@ -1145,10 +1146,23 @@ describe("script generation screening", () => {
 
   it("requires a strict ordered semantic dialogue review", () => {
     const schema = inventoryDialogueReviewSchema(2) as {
-      properties: { reviews: { minItems: number; maxItems: number } };
+      properties: {
+        reviews: {
+          minItems: number;
+          maxItems: number;
+          items: {
+            properties: {
+              pass: { description: string };
+              issues: { description: string };
+            };
+          };
+        };
+      };
     };
     assert.equal(schema.properties.reviews.minItems, 2);
     assert.equal(schema.properties.reviews.maxItems, 2);
+    assert.match(schema.properties.reviews.items.properties.pass.description, /material.*minor colloquial/i);
+    assert.match(schema.properties.reviews.items.properties.issues.description, /material.*never list style preferences/i);
     assert.deepEqual(validateInventoryDialogueReviewResponse({
       reviews: [
         { index: 0, pass: true, issues: [] },
@@ -1170,14 +1184,23 @@ describe("script generation screening", () => {
     const prompt = inventoryDialogueReviewPrompt("dapital", [INVENTORY_SHAPE_SCRIPT]);
     assert.match(prompt, /final senior short-form dialogue editor/i);
     assert.match(prompt, /comic images make literal sense/i);
-    assert.match(prompt, /single line containing the brand is fixed safety copy/i);
-    assert.match(prompt, /final CTA is approved fixed resource-offer copy/i);
+    assert.match(prompt, /material-blocker threshold/i);
+    assert.match(prompt, /mildly personified/i);
+    assert.match(prompt, /already passed deterministic canonical-copy checks/i);
+    assert.match(prompt, /Never report either as noncanonical/i);
+    assert.match(prompt, /same established source-comparison problem/i);
+    assert.match(prompt, /which sources are being compared/i);
+    assert.match(prompt, /Do not fail clear colloquial shorthand/i);
+    assert.match(prompt, /one debatable collocation/i);
+    assert.match(prompt, /production-level material-blocker threshold/i);
+    assert.match(prompt, /one small imperfection/i);
+    assert.match(prompt, /repeated nonidiomatic phrasing/i);
+    assert.match(prompt, /robotic exposition across multiple turns/i);
+    assert.match(prompt, /conspicuously forced comparison/i);
+    assert.match(prompt, /machine-written fails/i);
     assert.match(prompt, /three or more turns merely restate process steps/i);
     assert.match(prompt, /sharp pain-first rhythm of the approved golden series/i);
-    assert.match(prompt, /implausible verb-object pairings and nonparallel conjunctions or comparisons/i);
-    assert.match(prompt, /an omitted verb must not accidentally change the literal meaning/i);
-    assert.match(prompt, /actual spoken wording, not a charitable paraphrase/i);
-    assert.match(prompt, /nonidiomatic verb-object or preposition pairing/i);
+    assert.doesNotMatch(prompt, /implausible verb-object pairings|actual spoken wording, not a charitable paraphrase|nonidiomatic verb-object/i);
     assert.match(prompt, /track speaker ownership and point of view/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.match(prompt, /ordinary speaker-owned note, page, or object is not by itself a failure/i);
@@ -1243,6 +1266,10 @@ describe("script generation screening", () => {
     assert.doesNotMatch(dapital, /50x|SpaceX|Neuralink|Anduril|PnL|467\.69/i);
     assert.match(dapital, /PRODUCT BACKGROUND — DAPITAL/i);
     assert.match(dapital, /WHY IT BELONGS IN THE STORY/i);
+    assert.match(dapital, /ANGLE-TO-PRODUCT MAP/i);
+    assert.match(dapital, /Before turn 9, establish the market post, source wording, or conversation/i);
+    assert.match(dapital, /journals are where that context became fragmented/i);
+    assert.match(dapital, /not a separate product problem/i);
     assert.match(dapital, /STORY JOB/i);
     assert.match(dapital, /answers only that already-established comparison problem/i);
     assert.match(dapital, /write Dapital exactly once/i);
@@ -1297,14 +1324,29 @@ describe("script generation screening", () => {
     assert.match(canonicalCopy, /Count these exact canonical bodies/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
     const dapitalWriterChecklist = sourceFreeInventoryWriterChecklist("dapital", DAPITAL_CTAS);
+    const cluelyWriterChecklist = sourceFreeInventoryWriterChecklist("cluely", CLUELY_CTAS);
+    const dapitalPersonas = sourceFreeInventoryPersonas("dapital");
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
+    assert.match(dapitalPersonas.stewie, /market-post reader/i);
+    assert.doesNotMatch(dapitalPersonas.stewie, /\btrader\b/i);
     assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
     assert.match(dapitalWriterChecklist, /approved canonical brand bridge listed in this prompt/i);
     assert.match(dapitalWriterChecklist, /advance the assigned thesis/i);
-    assert.match(dapitalWriterChecklist, /Do not pad with repeated lessons.*random objects.*forced analogies/i);
+    assert.match(dapitalWriterChecklist, /closed fictional story chain/i);
+    assert.match(dapitalWriterChecklist, /concrete personal consequence before turn 9/i);
+    assert.match(dapitalWriterChecklist, /Each turn adds a new beat/i);
+    assert.match(dapitalWriterChecklist, /one closed cast and source chain/i);
+    assert.match(dapitalWriterChecklist, /After turn 9, introduce no new person, account, post, summary, or source/i);
+    assert.match(dapitalWriterChecklist, /Do not cite research/i);
+    assert.match(dapitalWriterChecklist, /Avoid buy, sell, long, short, enter, exit, hold, position/i);
+    assert.match(dapitalWriterChecklist, /Do not pad with stage directions.*random objects.*forced analogies/i);
     assert.match(dapitalWriterChecklist, /full fact, lexical, timing, deduplication, and visual-safety gates after writing/i);
     assert.doesNotMatch(dapitalWriterChecklist, /HARD PRE-SUBMISSION CHECKLIST|CANONICAL COPY ENVELOPE|12-TURN COPY PLAN|Exact lexical scan/i);
     assert.ok(dapitalWriterChecklist.length < 2_000, "the writer-facing checklist stays compact");
+    assert.match(cluelyWriterChecklist, /closed fictional live-conversation chain/i);
+    assert.match(cluelyWriterChecklist, /establish the question, relevant notes, participants, and pressure/i);
+    assert.match(cluelyWriterChecklist, /same established conversation/i);
+    assert.doesNotMatch(cluelyWriterChecklist, /market-post reader|source chain|person, post, summary/i);
     assert.match(visualTurnBlueprint, /12-TURN COPY PLAN/i);
     assert.match(visualTurnBlueprint, /visual selection happens only after the dialogue passes its copy gates/i);
     assert.match(visualTurnBlueprint, /Turns 1-8: develop one connected pre-brand scene/i);
@@ -1346,9 +1388,10 @@ describe("script generation screening", () => {
     assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
     assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
     assert.match(dapitalHardChecklist, /sweeping claims about real markets, groups, or outcomes/i);
-    assert.match(dapitalHardChecklist, /research, report, study, survey, data, article/i);
+    assert.match(dapitalHardChecklist, /report, study, survey, article.*claim-bearing research.*research shows/i);
     assert.match(dapitalHardChecklist, /two tabs are allowed.*two days/i);
-    assert.match(dapitalHardChecklist, /bounded personal group or time anchor is allowed/i);
+    assert.match(dapitalHardChecklist, /Avoid universal group quantifiers.*personally opened, saved, or compared/i);
+    assert.match(dapitalHardChecklist, /first-person time anchor.*speaker's own notes or memory/i);
     assert.match(dapitalHardChecklist, /CANONICAL COPY ENVELOPE/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
@@ -1362,7 +1405,8 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(retryCorrection, /line-opening It/i);
-    assert.match(retryCorrection, /bounded personal group or time anchor is allowed/i);
+    assert.match(retryCorrection, /Avoid universal group quantifiers.*personally opened, saved, or compared/i);
+    assert.match(retryCorrection, /first-person time anchor.*speaker's own notes or memory/i);
     assert.match(retryCorrection, /That question/i);
     const retiredReactiveTurnRetry = sourceFreeInventoryRetryGuidance(
       "dapital",
@@ -1385,7 +1429,8 @@ describe("script generation screening", () => {
       "Line 8: Product appears before an inferred tension line.",
       "company_scripts scripts[0].lines[3] must contain 1-32 spoken words (got 33)",
     ], DAPITAL_CTAS);
-    assert.match(productionFailureRetry, /sweeping universal claims about real external groups or outcomes/i);
+    assert.match(productionFailureRetry, /Remove universal claims using nobody, no one, everyone, everybody, all, every, most, or many/i);
+    assert.match(productionFailureRetry, /named companies, assets, authorities, reports, studies, surveys, articles, data claims/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 24 spoken words/i);
     assert.match(productionFailureRetry, /two days/i);
@@ -1449,9 +1494,9 @@ describe("script generation screening", () => {
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(perAngleRetry, /GLOBAL RETRY INVARIANTS/i);
     assert.match(perAngleRetry, /G09:.*165-190 spoken words/i);
-    assert.match(perAngleRetry, /G10:.*Remove sweeping universal claims/i);
+    assert.match(perAngleRetry, /G10:.*Remove universal claims using nobody, no one, everyone/i);
     assert.match(perAngleRetry, /G11:.*A concrete line-1 pain hook may establish the problem/i);
-    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /sweeping universal claims/i);
+    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /Remove universal claims using nobody/i);
     const compoundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
       angle: "G09, G10, G11",
       reasons: ["provider returned a company_scripts object that failed the local schema"],
@@ -1491,7 +1536,7 @@ describe("script generation screening", () => {
     );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
-      /replace the scene, core nouns, and verbs/i,
+      /closed cast.*after turn 9 introduce none.*distinct beats.*concrete personal consequence.*same scene/i,
     );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /PRODUCT BACKGROUND — CLUELY/i);
@@ -1521,10 +1566,14 @@ describe("script generation screening", () => {
     assert.match(cluelyRetry, /remaining post-brand turn or turns genuine replies/i);
     assert.doesNotMatch(cluelyRetry, /lines 8-11|at least two post-brand/i);
     const cluelyReviewPrompt = inventoryDialogueReviewPrompt("cluely", [INVENTORY_SHAPE_SCRIPT]);
-    assert.match(cluelyReviewPrompt, /single line containing the brand is fixed safety copy/i);
-    assert.match(cluelyReviewPrompt, /actual spoken wording, not a charitable paraphrase/i);
+    assert.match(cluelyReviewPrompt, /already passed deterministic canonical-copy checks/i);
+    assert.match(cluelyReviewPrompt, /material-blocker threshold/i);
+    assert.match(cluelyReviewPrompt, /Do not fail clear colloquial shorthand/i);
     assert.match(cluelyReviewPrompt, /track speaker ownership and point of view/i);
     assert.match(cluelyReviewPrompt, /normal speaker change with a clear I\/my reference is allowed/i);
+    assert.match(cluelyReviewPrompt, /same established live-question or conversational-context problem/i);
+    assert.match(cluelyReviewPrompt, /which question, notes, or conversational context matters/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /source-comparison problem|which sources are being compared/i);
     assert.doesNotMatch(cluelyReviewPrompt, /Line 7 is fixed safety copy/i);
     assert.doesNotMatch(cluelyReviewPrompt, /sharp pain-first rhythm of the approved golden series/i);
     assert.doesNotMatch(cluelyReviewPrompt, /object personification|decorative abstraction|poetic or figurative mood imagery/i);
@@ -1856,6 +1905,29 @@ describe("script generation screening", () => {
     assert.match(refusedLaundering, /20 percent increase/);
     assert.ok(validateProductionInventoryScript("dapital", refusedLaundering)
       .some((issue) => /external fact, measured claim, or named source/i.test(issue)));
+    for (const externalClaim of [
+      "Research says people changed their behavior.",
+      "Research clearly shows people changed their behavior.",
+      "Research on saved posts found a pattern.",
+      "Researchers found a pattern.",
+      "Studies show people changed their behavior.",
+      "The data indicates a pattern.",
+      "Reuters says the market changed.",
+      "The SEC says the policy changed.",
+      "Nobody across the market kept the original message; they kept their own summary.",
+      "No one around the world saved the original post; they kept their own version.",
+    ]) {
+      const unsafeClaim = safeDapital.replace(
+        "So I copied the bold sentence into my notebook while my browser tabs hid behind the phone.",
+        externalClaim,
+      );
+      assert.ok(validateSourceFreeInventoryClaims(
+        "dapital",
+        unsafeClaim,
+        /\bDapital\b/i,
+        DAPITAL_CTAS,
+      ).some((issue) => /external fact, measured claim, or named source/i.test(issue)), externalClaim);
+    }
     const personalSceneCount = safeDapital.replace(
       "A saved market claim feels convincing when its original link disappears from the phone screen beside my open notebook.",
       "Three saved tabs feel convincing when I cannot find the original link.",
@@ -2725,7 +2797,10 @@ describe("script generation screening", () => {
     assert.match(promptSections.at(-1) ?? "", /FINAL WRITER CHECK/i);
     assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
     assert.match(promptSections.at(-1) ?? "", /Turn 1 is a direct declarative pain hook/i);
-    assert.match(promptSections.at(-1) ?? "", /unresolved comparison or missing context unmistakable/i);
+    assert.match(promptSections.at(-1) ?? "", /closed fictional story chain/i);
+    assert.match(promptSections.at(-1) ?? "", /concrete personal consequence before turn 9/i);
+    assert.match(promptSections.at(-1) ?? "", /Each turn adds a new beat/i);
+    assert.match(promptSections.at(-1) ?? "", /After turn 9, introduce no new person, account, post, summary, or source/i);
     assert.match(promptSections.at(-1) ?? "", /approved canonical brand bridge listed in this prompt/i);
     assert.match(promptSections.at(-1) ?? "", /That is why I use Dapital to keep market posts together/i);
     assert.doesNotMatch(promptSections.at(-1) ?? "", /12-TURN COPY PLAN|Exact lexical scan/i);

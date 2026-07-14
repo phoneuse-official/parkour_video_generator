@@ -139,8 +139,17 @@ async function main(): Promise<number> {
       console.log(`  - [${item.angle}] ${item.reasons.join("; ")}`);
     }
     if (process.env.SCRIPT_GENERATION_DEBUG_REJECTIONS === "1") {
-      const debugExamples = rejected.filter((item) => item.script).slice(0, 3);
-      if (debugExamples.length > 0) console.log("debug rejected scripts (first 3 with candidate text):");
+      const configuredDebugLimit = Number.parseInt(
+        process.env.SCRIPT_GENERATION_DEBUG_REJECTION_LIMIT ?? "3",
+        10,
+      );
+      const debugLimit = Number.isFinite(configuredDebugLimit)
+        ? Math.max(0, Math.min(12, configuredDebugLimit))
+        : 3;
+      const debugExamples = rejected.filter((item) => item.script).slice(0, debugLimit);
+      if (debugExamples.length > 0) {
+        console.log(`debug rejected scripts (up to ${debugLimit} with candidate text):`);
+      }
       for (const item of debugExamples) {
         console.log(`\n[${item.angle}]\n${item.script}`);
       }

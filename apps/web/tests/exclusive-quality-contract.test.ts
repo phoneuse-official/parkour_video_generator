@@ -260,6 +260,34 @@ describe("exclusive visual contract", () => {
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
       text: "My summary was not research.",
+    }), "semantic");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Eleven tabs and zero original source, that's not research, that's a haunted house tour.",
+    }), "semantic");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Research shows traders changed their behavior.",
+    }), "literal_source");
+    for (const claimBearingSource of [
+      "Research clearly shows people changed their behavior.",
+      "Research on saved posts found a pattern.",
+      "Researchers found a pattern.",
+      "Studies show people changed their behavior.",
+      "Surveys show people changed their behavior.",
+      "Articles say people changed their behavior.",
+      "The data indicates a pattern.",
+      "Reuters says the market changed.",
+      "SEC says the policy changed.",
+    ]) {
+      assert.equal(classifyExclusiveVisualExpectation({
+        companyId: "dapital",
+        text: claimBearingSource,
+      }), "literal_source", claimBearingSource);
+    }
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Every tab says the same thing, and everyone's screenshotting the exact same chart.",
     }), "literal_source");
     assert.equal(classifyExclusiveVisualExpectation({
       companyId: "dapital",
@@ -283,6 +311,10 @@ describe("exclusive visual contract", () => {
       "Nobody copied a post before trading.",
       "Everyone saved the post before trading.",
       "Nobody worldwide kept the original post; they replaced it with their own summary.",
+      "Nobody across the market kept the original post; they replaced it with their own summary.",
+      "No one around the world saved the original post; they kept their own version.",
+      "Nobody on the internet kept the original message; they kept their own version.",
+      "No one in trading saved the original post; they kept their own summary.",
     ]) {
       assert.equal(classifyExclusiveVisualExpectation({
         companyId: "dapital",
