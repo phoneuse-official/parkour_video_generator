@@ -141,6 +141,23 @@ export async function proxy(request: NextRequest, event: NextFetchEvent) {
   }
 
   if (authDisabled) {
+    // Open-access mode must never hand the internal worker token to anonymous
+    // internet callers. On hosts where the token is configured (the VPS behind
+    // the Vercel proxy hop; Vercel itself sits behind platform auth and is
+    // exempt), unauthenticated mutating API requests stop here — every
+    // legitimate machine caller carries the token and was already admitted
+    // above as internalWorker.
+    if (
+      process.env.WORKER_PROXY_TOKEN?.trim() &&
+      !process.env.VERCEL &&
+      MUTATING_METHODS.has(request.method.toUpperCase()) &&
+      pathname.startsWith("/api/")
+    ) {
+      return withSecurityHeaders(NextResponse.json(
+        { error: "Write requests require the internal worker proxy token." },
+        { status: 401 },
+      ));
+    }
     return forwardAuthorizedRequest(request, event, openAccessOperatorIdentity());
   }
 

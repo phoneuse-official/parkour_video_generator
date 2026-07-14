@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhraseGrouping";
 import { isCallToActionText } from "./ctaText";
+import { pickDapitalCta } from "./dapitalCta";
 
 const DEFAULT_FPS = 30;
 // Calibrated against the 12 top reference reels (1.7M-6.3M views): winners
@@ -503,7 +504,7 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
   const cta = options.ctaText ?? (
     companyId === "cluely"
       ? "Peter: Comment CLUELY if you want the live-call checklist."
-      : "Peter: Comment ALPHA if you want the Dapital invite context."
+      : `Peter: ${pickDapitalCta(approvedCtaTokens[0] ?? "ALPHA", script)}`
   );
   // Don't append a CTA when the script already closes with its own comment-CTA —
   // v3 scripts end with e.g. "ALPHA's in the comments", and appending the default
@@ -587,7 +588,10 @@ export function compileBeatTimelineFromSegments(
   const cta = options.ctaText ?? (
     companyId === "cluely"
       ? "Comment CLUELY if you want the live-call checklist."
-      : "Comment ALPHA if you want the Dapital invite context."
+      : pickDapitalCta(
+          approvedCtaTokens[0] ?? "ALPHA",
+          segments.map((segment) => segment.text).join("\n"),
+        )
   );
   const hasCta = segments.some((segment) =>
     isCallToActionText(segment.text, approvedCtaTokens)

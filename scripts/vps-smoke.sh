@@ -242,14 +242,13 @@ else
     budget_value=${budget#*:}
     case "$budget_value" in
       ""|*[!0-9]*)
-        bad "OpenAI daily $budget_name budget must be a finite positive integer (0 means unlimited, not disabled)"
+        bad "OpenAI daily $budget_name budget must be a non-negative integer (0 means unlimited, not disabled)"
+        ;;
+      0)
+        ok "OpenAI daily $budget_name budget is unlimited (0 means unlimited, not disabled)"
         ;;
       *)
-        if [ "$budget_value" -gt 0 ]; then
-          ok "OpenAI daily $budget_name budget is finite ($budget_value/day)"
-        else
-          bad "OpenAI daily $budget_name budget must be positive (0 means unlimited, not disabled)"
-        fi
+        ok "OpenAI daily $budget_name budget is finite ($budget_value/day)"
         ;;
     esac
   done

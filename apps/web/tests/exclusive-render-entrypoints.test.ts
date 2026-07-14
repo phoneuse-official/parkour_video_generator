@@ -36,7 +36,7 @@ Peter: You finally reopen the original post and compare the wording with the sav
 Stewie: Dapital helps me keep market posts together while I compare what they say.
 Peter: Now I keep the link beside my note and mark what changed in the paragraph.
 Stewie: Exactly, I compare the saved wording before trusting the loudest browser tab.
-Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
+Peter: Comment ALPHA and I'll send you the best way to hop on.`;
 
 const EDITED_DAPITAL_SCRIPT = AUTHORITATIVE_DAPITAL_SCRIPT.replace(
   "Yeah, I opened another tab because panic wanted more desk space beside my coffee.",
@@ -287,8 +287,8 @@ describe("exclusive render entrypoint guard", () => {
         "I use Dapital to keep market posts together while checking what they say.",
       ),
       AUTHORITATIVE_DAPITAL_SCRIPT.replace(
-        "Comment ALPHA and I'll send you my checklist for reviewing market claims.",
-        "Comment ALPHA and I'll send you a practical checklist for reviewing market claims.",
+        "Comment ALPHA and I'll send you the best way to hop on.",
+        "Comment ALPHA and I'll send you a quick way to hop on.",
       ),
     ];
     let candidateLoads = 0;

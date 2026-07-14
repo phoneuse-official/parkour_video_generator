@@ -72,7 +72,7 @@ Peter: You finally reopen the original post and compare the wording with the sav
 Stewie: Dapital helps me keep market posts together while I compare what they say.
 Peter: Now I keep the link beside my note and mark what changed in the paragraph.
 Stewie: Exactly, I compare the saved wording before trusting the loudest browser tab.
-Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.`;
+Peter: Comment ALPHA and I'll send you the best way to hop on.`;
 
 const REJECTED_DAPITAL_SCRIPT = `Peter: The buy-hold-sell meme is a parade for whoever sells you the “!”.
 Stewie: You just catch the green candle early and ride it today.

@@ -123,6 +123,9 @@ describe("Next proxy security boundary", () => {
     }), event);
     assert.equal(crossOriginWrite.status, 403);
 
+    // Open-access mode must never hand the internal worker token to anonymous
+    // callers. A same-origin mutating API request WITHOUT the token is rejected
+    // outright when the token is configured (VPS behind the Vercel proxy hop).
     const sameOriginWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
       method: "POST",
       headers: {
@@ -130,9 +133,28 @@ describe("Next proxy security boundary", () => {
         "sec-fetch-site": "same-origin",
       },
     }), event);
-    assert.equal(sameOriginWrite.status, 200);
+    assert.equal(sameOriginWrite.status, 401);
+
+    // The legitimate machine caller (Vercel hop / batch runner / production
+    // worker) carries the token and is admitted as the internal worker.
+    const tokenedWrite = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      method: "POST",
+      headers: {
+        origin: "https://parkourforge.example",
+        "sec-fetch-site": "same-origin",
+        [WORKER_PROXY_TOKEN_HEADER]: "internal-secret",
+      },
+    }), event);
+    assert.equal(tokenedWrite.status, 200);
+
+    // A non-mutating open-access read still passes and gets the operator
+    // identity injected (reads stay open; only writes require the token).
+    const openAccessRead = await proxy(new NextRequest("https://parkourforge.example/api/clients", {
+      headers: { origin: "https://parkourforge.example", "sec-fetch-site": "same-origin" },
+    }), event);
+    assert.equal(openAccessRead.status, 200);
     assert.equal(
-      sameOriginWrite.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
+      openAccessRead.headers.get(`x-middleware-request-${WORKER_PROXY_TOKEN_HEADER.toLowerCase()}`),
       "internal-secret",
     );
 

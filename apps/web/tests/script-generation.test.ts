@@ -138,7 +138,7 @@ const NATURAL_DAPITAL_SCRIPT = [
   "Peter: I check the original post and compare its wording with my saved notes before closing the crowded browser window.",
   "Stewie: You separate the claim from the comments before making your final choice about what belongs in the notebook.",
   "Peter: I write the link beside my notes and mark what changed between the headline and the original paragraph.",
-  "Stewie: Comment ALPHA and I'll send you a checklist for reviewing market claims.",
+  "Stewie: Comment ALPHA and I'll send you the best way to hop on.",
 ].join("\n");
 
 const G11_CANARY_SCRIPT = [
@@ -153,7 +153,7 @@ const G11_CANARY_SCRIPT = [
   "Stewie: Dapital helps me keep market posts together while I compare what they say.",
   "Peter: So the translated post and your original page sit side by side on your hallway chair now.",
   "Stewie: I stopped acting so sure the moment my eyes stopped skipping past the missing detail.",
-  "Peter: Comment ALPHA and I'll send you my checklist for comparing source notes.",
+  "Peter: Comment ALPHA and I'll send you the best way to hop on.",
 ].join("\n");
 
 const PARAPHRASE_CANARY_SCRIPT = [
@@ -168,7 +168,7 @@ const PARAPHRASE_CANARY_SCRIPT = [
   "Stewie: That is why I use Dapital to keep market posts together while comparing them.",
   "Peter: Good, now you're checking wording instead of trusting whoever texted you first.",
   "Stewie: Turns out my friends' three summaries all missed the same one line.",
-  "Peter: Comment ALPHA and I'll send you my workflow for checking original posts.",
+  "Peter: Comment ALPHA and I'll send you the best way to hop on.",
 ].join("\n");
 
 const CONFIDENCE_JOURNAL_CANARY_SCRIPT = [
@@ -183,7 +183,7 @@ const CONFIDENCE_JOURNAL_CANARY_SCRIPT = [
   "Stewie: Dapital helps me keep market posts together while I compare what they say.",
   "Peter: Better, now write down the actual question before you write down how you felt.",
   "Stewie: Fine, new entry: question first, feelings second, comparison before confidence this time.",
-  "Peter: Comment ALPHA and I'll send you my checklist for tracing claims to original posts.",
+  "Peter: Comment ALPHA and I'll send you the best way to hop on.",
 ].join("\n");
 
 describe("script generation screening", () => {
@@ -1312,6 +1312,16 @@ describe("script generation screening", () => {
     for (const cta of inventoryCtaTemplates("dapital", DAPITAL_CTAS[0] ?? "")) {
       assert.match(canonicalCopy, new RegExp(cta.replace(/^Stewie:\s*/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     }
+    assert.deepEqual(
+      inventoryCtaTemplates("dapital", "ALPHA"),
+      [
+        "Stewie: Comment ALPHA and I'll send you the best way to hop on.",
+        "Stewie: Comment ALPHA and I'll send you the best way to hop on today.",
+        "Stewie: Comment ALPHA and I'll send you the best way to hop on right now.",
+        "Stewie: Comment ALPHA and I'll send you the best way to hop on early.",
+      ],
+    );
+    assert.doesNotMatch(canonicalCopy, /checklist|workflow for checking|link to see it yourself/i);
     assert.doesNotMatch(canonicalCopy, /Comment FEED/i, "only allowedCtas[0] is canonical writer authority");
     const noPrimaryCanonicalCopy = sourceFreeInventoryCanonicalCopyGuidance(
       "dapital",
@@ -1699,6 +1709,19 @@ describe("script generation screening", () => {
       assert.match(template, /I'll send you/i);
       assert.doesNotMatch(template, /send me/i);
       assert.doesNotMatch(template, /for market noise/i);
+    }
+    for (const legacyCta of [
+      "Peter: Comment ALPHA and I'll send you my checklist for reviewing market claims.",
+      "Peter: Comment ALPHA and I'll send you my workflow for checking original posts.",
+      "Peter: Comment ALPHA and I'll send you my checklist for comparing source notes.",
+      "Peter: Comment ALPHA and I'll send you the link to see it yourself.",
+    ]) {
+      const legacyScript = G11_CANARY_SCRIPT.split("\n").slice(0, -1).concat(legacyCta).join("\n");
+      assert.ok(
+        validateStrictSourceFreeCanonicalCopy("dapital", legacyScript, DAPITAL_CTAS, true)
+          .some((issue) => /complete canonical CTA body/i.test(issue)),
+        legacyCta,
+      );
     }
     for (const fixture of [
       { companyId: "dapital", brand: "Dapital", allowedCtas: DAPITAL_CTAS },

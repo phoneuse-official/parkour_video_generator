@@ -14,6 +14,7 @@ import {
   formatActiveScriptModeForPrompt,
   getBrandPlaybook,
 } from "@/lib/brandPlaybooks";
+import { dapitalCtaTemplates } from "@/lib/dapitalCta";
 import { validateExclusiveBatchScript } from "@/lib/exclusiveBatchQuality";
 import {
   exclusiveGoldenAngleBriefs,
@@ -1129,12 +1130,7 @@ export function inventoryCtaTemplates(
   speaker: "Peter" | "Stewie" = "Stewie",
 ): string[] {
   if (companyId === "dapital") {
-    return [
-      `${speaker}: Comment ${token} and I'll send you my checklist for reviewing market claims.`,
-      `${speaker}: Comment ${token} and I'll send you my workflow for checking original posts.`,
-      `${speaker}: Comment ${token} and I'll send you my checklist for tracing claims to original posts.`,
-      `${speaker}: Comment ${token} and I'll send you my checklist for comparing source notes.`,
-    ];
+    return dapitalCtaTemplates(token).map((line) => `${speaker}: ${line}`);
   }
   if (companyId === "cluely") {
     return [
