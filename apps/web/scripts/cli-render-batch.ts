@@ -904,6 +904,10 @@ export async function muxFinalVideo(
     "-b:a",
     "192k",
     "-shortest",
+    // Front-load the moov atom: browser previews and platform uploads need
+    // metadata before the file body, or a 60MB render buffers forever.
+    "-movflags",
+    "+faststart",
     "-f",
     "mp4",
     tempPath,
