@@ -158,10 +158,13 @@ describe("semantic gallery-first visual contract", () => {
     assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", SIX_LINE_SCRIPT), []);
   });
 
-  it("falls back to AI for weak or absent gallery matches without rejecting the script", async () => {
+  it("uses a keyword-relevant library clip before AI and keeps AI for true gaps", async () => {
+    // Operator hierarchy: an approved clip that matched a spoken-line keyword
+    // (even below the strong-coverage bar) outranks AI; AI is reserved for
+    // lines where the library has nothing relevant (see the all-AI test).
     const contract = await buildExclusiveVisualContract({
       companyId: "dapital",
-      referenceId: "weak-to-ai",
+      referenceId: "weak-to-library",
       script: SIX_LINE_SCRIPT,
       approvedCtaTokens: ["ALPHA"],
       candidateLoader: async ({ slot, segment }) => {
@@ -178,10 +181,13 @@ describe("semantic gallery-first visual contract", () => {
     });
 
     assert.equal(contract.approved, true, contract.errors.join("\n"));
-    const semantic = contract.lines.filter((line) => line.expectation === "semantic");
+    const semantic = contract.lines.filter(
+      (line) => line.expectation === "semantic" && !line.continuePreviousVisual,
+    );
     assert.ok(semantic.length > 0);
-    assert.ok(semantic.every((line) => line.assetIds.length === 0 && line.allowAiConcept));
-    assert.equal(contract.lines.flatMap((line) => line.assetIds).some((id) => id.startsWith("weak-decoy")), false);
+    assert.ok(semantic.every(
+      (line) => line.assetIds.length === 1 && line.assetIds[0] === `weak-decoy-${line.lineNumber}`,
+    ));
   });
 
   it("allows adjacent AI fallbacks and an all-AI semantic plan", async () => {

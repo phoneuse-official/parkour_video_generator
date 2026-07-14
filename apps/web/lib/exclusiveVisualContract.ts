@@ -286,6 +286,19 @@ function uniqueCandidates(
   });
 }
 
+function officialFirstAppearanceRank(candidate: DapitalLibraryCandidateSummary): number {
+  const idText = [
+    candidate.clipId,
+    candidate.summary ?? "",
+    candidate.assetIntents.join(" "),
+  ].join(" ").toLowerCase();
+  const adHint = /\bad\b|advert|intro|promo|commercial|brand[ _-]?film/.test(idText);
+  if (candidate.mediaType === "video" && adHint) return 0;
+  if (candidate.mediaType === "video") return 1;
+  if (adHint) return 2;
+  return 3;
+}
+
 function isNonPromotionalGalleryCandidate(candidate: DapitalLibraryCandidateSummary): boolean {
   const roles = candidate.librarySlotTypes;
   return candidate.rightsStatus !== "official_brand_content" && roles.some((role) =>
@@ -534,6 +547,7 @@ export async function buildExclusiveVisualContract(params: {
   const lines: ExclusiveVisualContractLine[] = [];
   const approvedByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   const strongGalleryByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
+  const semanticFallbackByLine = new Map<number, DapitalLibraryCandidateSummary[]>();
   for (const [index, segment] of parsed.entries()) {
     const expectation = classifyExclusiveVisualExpectation({
       companyId: params.companyId,
@@ -574,6 +588,25 @@ export async function buildExclusiveVisualContract(params: {
       .filter((candidate) => isStrongSemanticGalleryCandidate(candidate, segment.text))
       .sort((left, right) => compareSemanticGalleryCandidates(segment.text, left, right));
     strongGalleryByLine.set(segment.lineNumber, strongGallery);
+    // Operator hierarchy: the curated library outranks AI. Approved clips
+    // that matched a spoken-line keyword (score>=55 + overlap>0) are a valid
+    // second tier below the strong-match bar; AI is the LAST tier, not the
+    // default for every concept line.
+    const semanticFallback = expectation === "semantic"
+      ? approved
+          .filter((candidate) => isNonPromotionalGalleryCandidate(candidate))
+          .sort((left, right) => compareSemanticGalleryCandidates(segment.text, left, right))
+      : [];
+    if (expectation === "semantic" && slot === "hook_graphic" && semanticFallback.length === 0) {
+      // Hook lines are thematic, not lexical — the operator's collected hook
+      // library rarely shares literal keywords with a hook line. Fall back to
+      // approved production hook clips ranked by library score.
+      const hookPool = uniqueCandidates(
+        approvedCandidates(candidates, expectation, segment.text, slot, false, params.companyId),
+      ).filter((candidate) => isNonPromotionalGalleryCandidate(candidate));
+      semanticFallback.push(...hookPool);
+    }
+    semanticFallbackByLine.set(segment.lineNumber, semanticFallback);
     // Copy quality is authoritative. Any semantic beat without a usable
     // approved gallery match may receive one AI still; proof, product, and CTA
     // expectations remain ineligible by construction. Short reaction turns
@@ -636,6 +669,7 @@ export async function buildExclusiveVisualContract(params: {
   // Resolve each line independently. A strong approved gallery match always
   // wins, even when the same best-fit clip also served an earlier line. AI is
   // reserved for a real semantic gap, not for enforcing global uniqueness.
+  const firstOfficialLine = lines.find((line) => line.expectation === "official_product");
   for (const line of lines) {
     if (exclusiveContractLineContinuesPreviousVisual(line)) {
       line.assetIds = [];
@@ -643,7 +677,8 @@ export async function buildExclusiveVisualContract(params: {
     }
     if (line.expectation === "semantic") {
       const gallery = strongGalleryByLine.get(line.lineNumber) ?? [];
-      const primary = gallery[0];
+      const fallback = semanticFallbackByLine.get(line.lineNumber) ?? [];
+      const primary = gallery[0] ?? fallback[0];
       if (primary) {
         line.assetIds = [primary.clipId];
       } else if (line.allowAiConcept) {
@@ -655,7 +690,17 @@ export async function buildExclusiveVisualContract(params: {
       }
       continue;
     }
-    const primary = (approvedByLine.get(line.lineNumber) ?? [])[0];
+    const approvedForLine = approvedByLine.get(line.lineNumber) ?? [];
+    // The brand's first appearance must be the polished official promo VIDEO,
+    // never a static UI capture (operator rule, ported from the good-66
+    // renderer's officialAdIntro block which a bound contract bypasses).
+    const ranked = line === firstOfficialLine
+      ? [...approvedForLine].sort(
+          (left, right) =>
+            officialFirstAppearanceRank(left) - officialFirstAppearanceRank(right),
+        )
+      : approvedForLine;
+    const primary = ranked[0];
     if (primary) line.assetIds = [primary.clipId];
   }
 

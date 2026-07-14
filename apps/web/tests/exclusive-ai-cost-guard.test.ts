@@ -17,15 +17,17 @@ describe("Exclusive contract AI cost guard", () => {
     assert.match(openai, /allowModelFallback\?: boolean/);
     assert.match(openai, /options\.allowModelFallback !== false &&\s*model !== fallbackModel/);
     assert.match(openai, /params\.allowModelFallback !== false &&\s*model !== fallbackModel/);
-    assert.match(dapital, /stillOnly: true, singlePaidAttempt: true/);
+    // Operator rule: contract AI stills go through the same image-to-video
+    // animation step as every other dapital AI broll (stillOnly must NOT be
+    // forced); the single-paid-attempt and source-free discipline stay.
+    assert.match(dapital, /\{ singlePaidAttempt: true, sourceFreeContract: true \}/);
+    assert.doesNotMatch(dapital, /stillOnly: true, singlePaidAttempt: true/);
     assert.match(dapital, /sourceFreeContract: true/);
     assert.match(dapital, /options\.sourceFreeContract \? \[\] : await dapitalAiReferenceImages\(\)/);
     assert.match(dapital, /requestAttempts: 1, allowModelFallback: false/);
     assert.match(dapital, /const existingOk = await validateLocalImageFile\(filePath\)/);
     assert.match(playbook, /singlePaidAttempt[\s\S]*requestAttempts: 1, allowModelFallback: false/);
     assert.match(playbook, /if \(await cachedGeneratedFileUsable\(outputPath, 1_000\)\)/);
-    // Motion for contract stills is free and deterministic at render time;
-    // image-to-video is intentionally outside the contract path.
     assert.match(brollLayer, /const isStillBroll = broll\.mediaType !== "video"/);
     assert.match(brollLayer, /const kenBurnsZoom = isStillBroll/);
   });

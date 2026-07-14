@@ -368,13 +368,15 @@ function dynamicDapitalPrompt(params: {
 }
 
 export function exclusiveDapitalContractSemanticAiPrompt(spokenText: string): string {
+  // Operator-calibrated style: short, and it must depict the line's own
+  // scene — the gate repeatedly flags images that default to a trader at a
+  // desk instead of what the line actually paints.
   const scene = spokenText.replace(/\s+/g, " ").trim();
   return [
-    "Create a realistic cinematic horizontal 16:9 B-roll still for a fast dialogue video.",
-    `Illustrate the current spoken line as a clear real-world scene or one restrained, immediately readable visual metaphor: ${scene}`,
-    "Prefer literal people, objects, actions, settings, and emotion when the line provides them. For an abstract line, use one simple visual metaphor without inventing an event or fact.",
-    "Keep the scene brand-neutral and source-free, with no readable text, captions, subtitles, watermarks, floating panels, software interfaces, assistant suggestions, or invented claims.",
-    "Do not add a company identity, logo, commercial offering, trading screen, dashboard, chart, ticker, account, ranking, or capability that is absent from the supplied scene.",
+    "Create a realistic cinematic 16:9 B-roll still for a fast dialogue video.",
+    `Spoken line: "${scene}"`,
+    "Depict the specific scene the line describes — its literal people, objects, actions, setting, and emotion — as a clear real-world scene or one restrained, immediately readable visual metaphor. Do not default to a person at a desk with charts unless the line is about that.",
+    "Keep it brand-neutral and source-free: no logos, no readable text, no software UI, no charts, no invented claims.",
   ].join("\n");
 }
 
@@ -1176,12 +1178,15 @@ async function resolveDapitalAiFallbackForBeat(params: {
         }),
     dynamic: true,
   };
+  // Contract lines keep single-attempt + source-free discipline but MUST NOT
+  // force stillOnly: the operator's pipeline animates AI stills into motion
+  // clips (image-to-video); animation failure already falls back to the still.
   let dynamicResult = await generateDynamicDapitalAiBrollGuarded(
     spec,
     params.seed,
     `beat ${params.beat.id} ${spec.title}`,
     contractBound
-      ? { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true }
+      ? { singlePaidAttempt: true, sourceFreeContract: true }
       : {},
   );
   if (!dynamicResult && contractBound) {
@@ -1193,7 +1198,7 @@ async function resolveDapitalAiFallbackForBeat(params: {
       spec,
       params.seed,
       `beat ${params.beat.id} ${spec.title} (contract retry)`,
-      { stillOnly: true, singlePaidAttempt: true, sourceFreeContract: true },
+      { singlePaidAttempt: true, sourceFreeContract: true },
     );
   }
   if (!dynamicResult || params.usedBrollUrls.has(dynamicResult.url)) {

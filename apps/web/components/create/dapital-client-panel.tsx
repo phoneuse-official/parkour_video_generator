@@ -303,7 +303,19 @@ export function DapitalClientPanel({ clientId = "dapital" }: { clientId?: Exclus
       if (!response.ok || !payload.ok) {
         throw new Error(payload.error ?? t("Failed to load renders."));
       }
-      setRenders(payload.renders ?? []);
+      // Signed media URLs get a fresh expires+sig on every poll. Swapping the
+      // <video src> every 5s aborts and restarts the whole download, so the
+      // player never finishes buffering. Keep the previously issued URL for
+      // files that haven't changed (the 15-minute TTL outlives a session).
+      setRenders((previous) => {
+        const prior = new Map(previous.map((entry) => [entry.file, entry]));
+        return ((payload.renders ?? []) as ClientRenderEntry[]).map((entry) => {
+          const old = prior.get(entry.file);
+          return old && old.modifiedAt === entry.modifiedAt
+            ? { ...entry, url: old.url, coverUrl: old.coverUrl }
+            : entry;
+        });
+      });
       setReports(payload.reports ?? []);
     } catch (fetchError) {
       setRendersError(fetchError instanceof Error ? fetchError.message : t("Failed to load renders."));

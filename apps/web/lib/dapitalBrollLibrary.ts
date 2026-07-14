@@ -326,6 +326,13 @@ const MANIFESTS_BY_SLOT: Record<DapitalLibrarySlot, string[]> = {
     "manifests/dapital-user-provided-memes-v01.yaml",
     "manifests/clips.yaml",
     "manifests/dapital-stock-intake-v01.yaml",
+    // The operator-collected hook libraries carry thematic clips that also
+    // serve mid-script concept lines; without them here the contract matcher
+    // never even sees them for the 10 concept slots per script.
+    "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+    "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+    "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+    "manifests/dapital-clean-hook-review-v04.yaml",
   ],
   reaction_meme: [
     "manifests/dapital-user-provided-memes-v01.yaml",

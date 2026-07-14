@@ -143,7 +143,11 @@
         "manifests/dapital-real-market-context-v01.yaml",
         "manifests/dapital-user-provided-memes-v01.yaml",
         "manifests/clips.yaml",
-        "manifests/dapital-stock-intake-v01.yaml"
+        "manifests/dapital-stock-intake-v01.yaml",
+        "manifests/dapital-user-provided-authority-speedclips-v01.yaml",
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml",
+        "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+        "manifests/dapital-clean-hook-review-v04.yaml"
       ],
       "reaction_meme": [
         "manifests/dapital-user-provided-memes-v01.yaml",
