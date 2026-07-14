@@ -692,22 +692,22 @@ export function sourceFreeInventoryWriterChecklist(
   const wordTarget = companyId === "cluely" ? "165-200" : "165-190";
   const primaryCta = allowedCtas[0]?.trim();
   const companySafety = companyId === "dapital"
-    ? "Keep source-free content strictly personal: say what Stewie saved, compared, forgot, or could not trace. Do not cite research, reports, studies, surveys, articles, or data, and do not state what unnamed people, posts, charts, accounts, crowds, or markets supposedly did. Avoid buy, sell, long, short, enter, exit, hold, position, and trade-action wording even in jokes or paraphrases."
+    ? "Keep it personal: say only what Stewie saved, compared, forgot, or could not trace. Cite no research, report, study, survey, article, or data. Claim nothing about unnamed people, posts, charts, accounts, crowds, or markets. Avoid buy, sell, long, short, enter, exit, hold, position, and trade-action wording, even in jokes."
     : "Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes.";
   const storyGuidance = companyId === "dapital"
     ? [
-        "Turn 1 is a direct declarative pain hook. Turns 2-8 follow one closed fictional story chain: establish the people and source material once, expose one cause, and show one concrete personal consequence before turn 9.",
+        "Turn 1 is a direct declarative pain hook. Turns 2-8 follow one closed fictional story: establish people and source material once, expose one cause, then show an observable consequence—the speaker's summary proves wrong, they redo a comparison, or their conclusion changes—before turn 9.",
         "Each turn adds a new beat—observation, pushback, cause, consequence, or decision—instead of rephrasing the same missing-context lesson.",
-        "Keep one closed cast and source chain. Introduce every person, post, summary, and comparison before it matters. After turn 9, introduce no new person, account, post, summary, or source; turns 10-11 resolve the same established material.",
+        "Keep the same people and source material consistent from start to finish. Do not silently add, drop, or rename a person, post, summary, or version once established.",
       ]
     : [
-        "Turn 1 is a direct declarative pain hook. Turns 2-8 follow one closed fictional live-conversation chain: establish the question, relevant notes, participants, and pressure once, expose one cause, and show one concrete personal consequence before turn 9.",
+        "Turn 1 is a direct declarative pain hook. Turns 2-8 follow one closed fictional live-conversation chain: establish the question, notes, participants, and pressure once, expose one cause, and show one observable personal consequence—the prepared response no longer fits, preparation must be redone, or the response changes—before turn 9.",
         "Each turn adds a new beat—observation, pushback, cause, consequence, or response—instead of rephrasing the same pressure or missing-context lesson.",
-        "Keep one closed cast and conversation chain. Introduce every participant, question, note, and comparison before it matters. After turn 9, introduce no new person, question, note, or topic; turns 10-11 resolve the same established conversation.",
+        "Keep the same participants, question, and notes consistent from start to finish. Do not silently add, drop, or rename a person, note, page, or response once established.",
       ];
   return [
     "FINAL WRITER CHECK — prioritize a coherent, funny conversation over mechanical decoration:",
-    `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${wordTarget} spoken words total. Keep each turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`,
+    `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${wordTarget} spoken words total. Keep each turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words. Use ordinary terminal punctuation, never ellipses.`,
     ...storyGuidance,
     "Turn 9 uses one approved canonical brand bridge listed in this prompt. Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability. Turn 12 uses one approved canonical CTA listed in this prompt" +
       (primaryCta ? ` with ${primaryCta}` : "") + ".",
@@ -818,7 +818,7 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
   }
   if (reasons.some((reason) => /semantic dialogue review/i.test(reason))) {
     corrections.push(companyId === "dapital"
-      ? "Rebuild the dialogue around one closed cast and one established source chain. Introduce every person, post, summary, and comparison before it matters; after turn 9 introduce none. Make turns 3-8 add distinct beats and one concrete personal consequence instead of repeating missing context. Keep humor grounded, referents clear, and turns 10-11 focused on resolving the same scene in natural spoken English."
+      ? "Rebuild around one clear cast and source chain. Keep people, posts, summaries, and counts consistent; if something changes, explain it in the dialogue. Make turns 3-8 add distinct beats instead of repeating missing context. Discovering that the speaker's own summary was wrong, redoing a comparison, or changing a conclusion is a sufficient consequence; do not invent external harm. Keep humor grounded, referents clear, and resolve the same scene in natural spoken English."
       : "Use idiomatic spoken English throughout; remove forced object comparisons and surreal metaphors, keep each referent clear, and make humor come from recognizable behavior. Replace the scene, core nouns, and verbs instead of merely swapping synonyms. Make the remaining post-brand turn or turns genuine replies, not checklist steps.");
   }
   return corrections.length > 0
@@ -1948,6 +1948,9 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
   const sceneClarityObjects = companyId === "dapital"
     ? "which sources are being compared"
     : "which question, notes, or conversational context matters";
+  const continuityObjects = companyId === "dapital"
+    ? "people, posts, tabs, summaries, and versions"
+    : "participants, questions, notes, pages, and responses";
   return [
     `You are the final senior short-form dialogue editor for ${companyId}. Review ${scripts.length} candidate scripts.`,
     exclusiveGoldenStructurePrompt(companyId),
@@ -1957,8 +1960,9 @@ export function inventoryDialogueReviewPrompt(companyId: string, scripts: readon
     `The brand line and final CTA have already passed deterministic canonical-copy checks. Never report either as noncanonical, unsupported, or the wrong approved wording. Judge the brand line only on whether it resolves ${brandResolutionProblem}, and judge the CTA only on whether its approved resource fits the scene.`,
     `FAIL wording when it materially obscures who did what, ${sceneClarityObjects}, the cause and consequence, or the scene's point. Also FAIL repeated nonidiomatic phrasing, robotic exposition across multiple turns, a conspicuously forced comparison, or wording that sounds genuinely unnatural or nonsensical aloud.`,
     "Do not fail clear colloquial shorthand, mild personification, one debatable collocation, an isolated article or preposition choice, small redundancy, or another isolated polishable phrase when the conversation remains easy to follow. One such phrase may pass; repeated or conspicuous awkwardness that makes the dialogue sound machine-written fails.",
-    "Track speaker ownership and point of view throughout the exchange. FAIL an unexplained, ambiguous, or contradictory switch in whose object, notes, action, doubt, reading, or conclusion is being discussed when it breaks the established scene. A normal speaker change with a clear I/my reference is allowed.",
+    `Track ownership and continuity of ${continuityObjects}. FAIL a contradiction or an unexplained addition or drop that changes the scene, such as naming three friends but accounting for only two. Explained changes are allowed. A normal speaker change with a clear I/my reference is allowed.`,
     "Introducing an ordinary speaker-owned note, page, or object is not by itself a failure when that line clearly establishes it. FAIL only when the introduction creates a material ambiguity, contradiction, or broken scene.",
+    "A grounded discovery that the speaker's own understanding, summary, notes, or response was wrong—or that they wasted a comparison or changed their conclusion—can satisfy the personal consequence. Do not demand fabricated financial loss, public harm, or another dramatic external event.",
     "FAIL when three or more turns merely restate process steps; when consecutive turns do not concretely respond to the prior turn; when two turns repeat the same conclusion without a new observation or reaction; or when the ending becomes a generic responsibility slogan instead of resolving the opening scene.",
     ...(companyId === "dapital" ? [
       "For Dapital, preserve the sharp pain-first rhythm of the approved golden series. FAIL decorative abstraction, confusing ownership switches, unsupported market facts, trading instructions, or a product reveal that changes the subject instead of resolving the opening scene.",

@@ -1201,8 +1201,12 @@ describe("script generation screening", () => {
     assert.match(prompt, /three or more turns merely restate process steps/i);
     assert.match(prompt, /sharp pain-first rhythm of the approved golden series/i);
     assert.doesNotMatch(prompt, /implausible verb-object pairings|actual spoken wording, not a charitable paraphrase|nonidiomatic verb-object/i);
-    assert.match(prompt, /track speaker ownership and point of view/i);
+    assert.match(prompt, /Track ownership and continuity of people, posts, tabs, summaries, and versions/i);
     assert.match(prompt, /normal speaker change with a clear I\/my reference is allowed/i);
+    assert.match(prompt, /naming three friends but accounting for only two/i);
+    assert.match(prompt, /Explained changes are allowed/i);
+    assert.match(prompt, /grounded discovery.*own understanding, summary, notes, or response was wrong/i);
+    assert.match(prompt, /Do not demand fabricated financial loss, public harm/i);
     assert.match(prompt, /ordinary speaker-owned note, page, or object is not by itself a failure/i);
     assert.match(prompt, /material ambiguity, contradiction, or broken scene/i);
     assert.match(prompt, /product reveal that changes the subject instead of resolving the opening scene/i);
@@ -1332,20 +1336,22 @@ describe("script generation screening", () => {
     assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
     assert.match(dapitalWriterChecklist, /approved canonical brand bridge listed in this prompt/i);
     assert.match(dapitalWriterChecklist, /advance the assigned thesis/i);
-    assert.match(dapitalWriterChecklist, /closed fictional story chain/i);
-    assert.match(dapitalWriterChecklist, /concrete personal consequence before turn 9/i);
+    assert.match(dapitalWriterChecklist, /closed fictional story/i);
+    assert.match(dapitalWriterChecklist, /observable consequence.*summary proves wrong.*redo a comparison.*conclusion changes.*before turn 9/i);
     assert.match(dapitalWriterChecklist, /Each turn adds a new beat/i);
-    assert.match(dapitalWriterChecklist, /one closed cast and source chain/i);
-    assert.match(dapitalWriterChecklist, /After turn 9, introduce no new person, account, post, summary, or source/i);
-    assert.match(dapitalWriterChecklist, /Do not cite research/i);
+    assert.match(dapitalWriterChecklist, /same people and source material consistent.*silently add, drop, or rename.*person, post, summary, or version/i);
+    assert.match(dapitalWriterChecklist, /ordinary terminal punctuation, never ellipses/i);
+    assert.match(dapitalWriterChecklist, /Cite no research/i);
     assert.match(dapitalWriterChecklist, /Avoid buy, sell, long, short, enter, exit, hold, position/i);
     assert.match(dapitalWriterChecklist, /Do not pad with stage directions.*random objects.*forced analogies/i);
     assert.match(dapitalWriterChecklist, /full fact, lexical, timing, deduplication, and visual-safety gates after writing/i);
     assert.doesNotMatch(dapitalWriterChecklist, /HARD PRE-SUBMISSION CHECKLIST|CANONICAL COPY ENVELOPE|12-TURN COPY PLAN|Exact lexical scan/i);
     assert.ok(dapitalWriterChecklist.length < 2_000, "the writer-facing checklist stays compact");
     assert.match(cluelyWriterChecklist, /closed fictional live-conversation chain/i);
-    assert.match(cluelyWriterChecklist, /establish the question, relevant notes, participants, and pressure/i);
-    assert.match(cluelyWriterChecklist, /same established conversation/i);
+    assert.match(cluelyWriterChecklist, /establish the question, notes, participants, and pressure/i);
+    assert.match(cluelyWriterChecklist, /observable personal consequence.*prepared response no longer fits.*preparation must be redone.*response changes/i);
+    assert.match(cluelyWriterChecklist, /same participants, question, and notes consistent.*silently add, drop, or rename.*person, note, page, or response/i);
+    assert.match(cluelyWriterChecklist, /same scene/i);
     assert.doesNotMatch(cluelyWriterChecklist, /market-post reader|source chain|person, post, summary/i);
     assert.match(visualTurnBlueprint, /12-TURN COPY PLAN/i);
     assert.match(visualTurnBlueprint, /visual selection happens only after the dialogue passes its copy gates/i);
@@ -1536,7 +1542,7 @@ describe("script generation screening", () => {
     );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["semantic dialogue review failed: unclear referent"]),
-      /closed cast.*after turn 9 introduce none.*distinct beats.*concrete personal consequence.*same scene/i,
+      /clear cast and source chain.*counts consistent.*if something changes, explain it.*redoing a comparison.*sufficient consequence.*same scene/i,
     );
     const cluely = sourceFreeInventoryBrandGuidance("cluely", "Cluely");
     assert.match(cluely, /PRODUCT BACKGROUND — CLUELY/i);
@@ -1569,11 +1575,14 @@ describe("script generation screening", () => {
     assert.match(cluelyReviewPrompt, /already passed deterministic canonical-copy checks/i);
     assert.match(cluelyReviewPrompt, /material-blocker threshold/i);
     assert.match(cluelyReviewPrompt, /Do not fail clear colloquial shorthand/i);
-    assert.match(cluelyReviewPrompt, /track speaker ownership and point of view/i);
+    assert.match(cluelyReviewPrompt, /track ownership and continuity of participants, questions, notes, pages, and responses/i);
     assert.match(cluelyReviewPrompt, /normal speaker change with a clear I\/my reference is allowed/i);
     assert.match(cluelyReviewPrompt, /same established live-question or conversational-context problem/i);
     assert.match(cluelyReviewPrompt, /which question, notes, or conversational context matters/i);
     assert.doesNotMatch(cluelyReviewPrompt, /source-comparison problem|which sources are being compared/i);
+    assert.match(cluelyReviewPrompt, /naming three friends but accounting for only two/i);
+    assert.match(cluelyReviewPrompt, /Explained changes are allowed/i);
+    assert.doesNotMatch(cluelyReviewPrompt, /people, posts, tabs, summaries, and versions/i);
     assert.doesNotMatch(cluelyReviewPrompt, /Line 7 is fixed safety copy/i);
     assert.doesNotMatch(cluelyReviewPrompt, /sharp pain-first rhythm of the approved golden series/i);
     assert.doesNotMatch(cluelyReviewPrompt, /object personification|decorative abstraction|poetic or figurative mood imagery/i);
@@ -2797,10 +2806,10 @@ describe("script generation screening", () => {
     assert.match(promptSections.at(-1) ?? "", /FINAL WRITER CHECK/i);
     assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
     assert.match(promptSections.at(-1) ?? "", /Turn 1 is a direct declarative pain hook/i);
-    assert.match(promptSections.at(-1) ?? "", /closed fictional story chain/i);
-    assert.match(promptSections.at(-1) ?? "", /concrete personal consequence before turn 9/i);
+    assert.match(promptSections.at(-1) ?? "", /closed fictional story/i);
+    assert.match(promptSections.at(-1) ?? "", /observable consequence.*summary proves wrong.*redo a comparison.*conclusion changes.*before turn 9/i);
     assert.match(promptSections.at(-1) ?? "", /Each turn adds a new beat/i);
-    assert.match(promptSections.at(-1) ?? "", /After turn 9, introduce no new person, account, post, summary, or source/i);
+    assert.match(promptSections.at(-1) ?? "", /same people and source material consistent.*silently add, drop, or rename.*person, post, summary, or version/i);
     assert.match(promptSections.at(-1) ?? "", /approved canonical brand bridge listed in this prompt/i);
     assert.match(promptSections.at(-1) ?? "", /That is why I use Dapital to keep market posts together/i);
     assert.doesNotMatch(promptSections.at(-1) ?? "", /12-TURN COPY PLAN|Exact lexical scan/i);
