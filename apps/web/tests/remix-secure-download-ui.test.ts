@@ -25,11 +25,13 @@ describe("Create Remix secure downloads", () => {
     assert.doesNotMatch(fixEditor, /video\.src\s*=\s*`\/api\/jobs/);
   });
 
-  it("locks new Remix work to the InterviewCoder preset", () => {
-    assert.match(panel, /REQUIRED_REMIX_PETER_ID = "peter_interviewcoder"/);
-    assert.match(panel, /isInterviewCoderHardAd/);
-    assert.match(panel, /An enabled InterviewCoder hard ad is required for Remix videos/);
-    assert.doesNotMatch(panel, /t\("No Ad"\)/);
+  it("allows every available Peter and makes hard ads optional", () => {
+    assert.match(panel, /characters\.filter\(\(character\) => character\.slot === "right"\)/);
+    assert.match(panel, /const \[hardAdId, setHardAdId\] = useState\(""\)/);
+    assert.match(panel, /hardAds\.filter\(\(ad\) => ad\.enabled\)/);
+    assert.match(panel, /onClick=\{\(\) => setHardAdId\(""\)\}/);
+    assert.match(panel, /t\("No Ad"\)/);
+    assert.doesNotMatch(panel, /REQUIRED_REMIX_PETER_ID|isInterviewCoderHardAd/);
   });
 
   it("keeps the native video controls inside the preview dialog", () => {

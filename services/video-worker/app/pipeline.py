@@ -74,6 +74,7 @@ from .hard_ads import (
     hard_ad_source_path,
     row_hard_ad_id,
     row_has_preappended_hard_ad_source,
+    should_preappend_hard_ad_to_source,
 )
 from .green_screen_qa import (
     detect_green_contamination,
@@ -291,6 +292,10 @@ def _append_hard_ad_if_configured(job_id: str, row, final_output: Path, work_dir
         return final_output
     if not hard_ad_id:
         return final_output
+    if should_preappend_hard_ad_to_source(row):
+        raise RuntimeError(
+            "Selected hard ad is missing from the Remix input; refusing to append an unchanged ad after rendering."
+        )
     hard_ad = get_hard_ad(hard_ad_id)
     if hard_ad is None:
         raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
@@ -2263,13 +2268,32 @@ def normalize_source_video(job_id: str, source: Path, work_dir: Path) -> Path:
 
 
 def prepare_remix_source_video(job_id: str, row, source: Path, work_dir: Path) -> Path:
-    legacy_output = hard_ad_source_path(job_id, work_dir)
-    try:
-        if source.resolve() == legacy_output.resolve():
-            update_job(job_id, {"original_path": str(source), "work_dir": str(work_dir)})
-            return source
-    except OSError:
-        pass
+    if should_preappend_hard_ad_to_source(row):
+        output_path = hard_ad_source_path(job_id, work_dir)
+        try:
+            if source.resolve() == output_path.resolve():
+                update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+                return output_path
+        except OSError:
+            pass
+        if output_path.exists() and output_path.stat().st_size > 1024:
+            update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+            return output_path
+        hard_ad_id = row_hard_ad_id(row)
+        hard_ad = get_hard_ad(hard_ad_id)
+        if hard_ad is None:
+            raise RuntimeError(f"Hard ad asset is missing: {hard_ad_id}")
+        update_job(job_id, {"phase": "Preparing Remix input", "progress": 7})
+        append_hard_ad_to_video(
+            main_video=source,
+            ad=hard_ad,
+            output_path=output_path,
+            variant_profile=None,
+        )
+        if not output_path.exists() or output_path.stat().st_size < 1024:
+            raise RuntimeError("Failed to include the hard ad in the Remix input.")
+        update_job(job_id, {"original_path": str(output_path), "work_dir": str(work_dir)})
+        return output_path
 
     normalized_path = normalize_source_video(job_id, source, work_dir)
     update_job(job_id, {"original_path": str(normalized_path)})
@@ -3474,15 +3498,21 @@ def process_queued_job(job_id: str) -> None:
 
     # Variant jobs (background-swap batch) have their own render path
     parent_job_id = row["parent_job_id"] if "parent_job_id" in row.keys() else None
-    try:
-        if parent_job_id:
+    render_full_remix_variant = False
+    if parent_job_id and str(row["project_mode"] or "growth") == "growth":
+        parent_row = get_job_row(str(parent_job_id))
+        render_full_remix_variant = bool(
+            parent_row is not None
+            and row_hard_ad_id(parent_row) != row_hard_ad_id(row)
+        )
+    if parent_job_id and not render_full_remix_variant:
+        try:
             if str(row["project_mode"] or "growth") == "ad":
                 render_soft_ad_job(job_id)
                 return
             render_batch_variant_job(job_id)
             return
-    finally:
-        if parent_job_id:
+        finally:
             STOP_REQUESTED_JOB_IDS.discard(job_id)
             clear_current_job_context(job_id)
 
