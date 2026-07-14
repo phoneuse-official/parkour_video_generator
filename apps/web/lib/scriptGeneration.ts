@@ -173,7 +173,6 @@ const INVENTORY_ESCAPE_ARTIFACT = /\\/u;
 const PUNCTUATION_ONLY_QUOTED_PHRASE = /“[^A-Za-z0-9\r\n\u2028\u2029]*”|"[^A-Za-z0-9\r\n\u2028\u2029]*"|‘[^A-Za-z0-9\r\n\u2028\u2029]*’|(?<![A-Za-z0-9])'[^A-Za-z0-9\r\n\u2028\u2029]*'(?![A-Za-z0-9])/u;
 const INVENTORY_ELLIPSIS = /(?:\.{3,}|…)/u;
 const INVENTORY_SOFT_HOOK = /^(?:(?:Peter|Stewie):\s*)?(?:ever\s+notice|have\s+you\s+ever|did\s+you\s+ever|you\s+ever|sometimes|i\s+wish|did\s+you\s+know)\b/i;
-const INVENTORY_REACTIVE_TURN = /^(?:so|that|yeah|yes|exactly|right|wait|okay|fair|great|sure|because|look|honestly|then|which|good|fine|bro|wow|seriously|basically)\b/i;
 const INVENTORY_ANGLE_CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 // Rejected writer text is reflected into a later paid prompt as quoted JSON.
 // Keep this sanitizer stricter than acceptance gates: Unicode format controls
@@ -636,8 +635,8 @@ export function sourceFreeInventoryVisualTurnBlueprint(): string {
   return [
     "12-TURN COPY PLAN — visual selection happens only after the dialogue passes its copy gates:",
     "Turns 1-8: develop one connected pre-brand scene. Write natural, concrete dialogue from the assigned brief; never copy stock-footage tags or distort a line to force a gallery match.",
-    "Within Turns 2-6, include at least two natural direct reactions that begin with a conversational response fitting the prior line, such as Wait, Fair, Exactly, Right, So, or Yeah. Do not reserve fixed turn numbers or force an awkward starter.",
-    "Before Turn 9: state one unmistakable first-person unresolved problem using only people, details, and wording already established in the scene. Explain what the speaker still cannot determine or compare; never introduce a note, page, prop, or second summary solely to satisfy this gate.",
+    "Let replies react naturally to the prior line. Short responses such as Wait, Fair, Exactly, Right, So, or Yeah are welcome when they fit, but there is no starter-word quota or fixed reaction turn.",
+    "Before Turn 9: make one first-person unresolved problem unmistakable using only people, details, and wording already established in the scene. A concrete pain hook may establish it when later replies keep developing that same problem; otherwise state what the speaker still cannot determine or compare. Never introduce a note, page, prop, or second summary solely to satisfy this gate.",
     "Turn 9: STEWIE — CANONICAL BRAND BRIDGE. Use exactly one listed BRAND BODY verbatim and no other product capability.",
     "Turns 10-11: stay in the same scene, show a personal observation, action change, reaction, or punchline, and keep a clear person or concrete subject near the start. Do not add another product capability or CTA.",
     "Turn 12: PETER — CANONICAL CTA. Use exactly one listed CTA BODY verbatim.",
@@ -658,17 +657,17 @@ export function sourceFreeInventoryHardChecklist(
       ? `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and ${DAPITAL_WRITER_MIN_WORDS}-${DAPITAL_WRITER_MAX_WORDS} spoken words total; the unchanged hard acceptance range is 145-205. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`
       : `Use exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and 165-200 spoken words total; the unchanged hard acceptance range is 145-220. Expand scene-relevant reasoning, observations, or reactions if the draft is short; never add an external fact or decorative action.`,
     `Exact speaker sequence: ${STRICT_ANTHROPIC_SPEAKER_SEQUENCE}. Never swap, repeat, or infer a different speaker.`,
-    "Within lines 2-6, at least two replies must begin with a natural conversational reaction that directly answers the prior line, such as Wait, Fair, Exactly, Right, So, or Yeah. Do not force those replies onto fixed line numbers or use an awkward starter.",
+    "Every reply must directly answer the prior line. Use natural reactions where they fit, without a starter-word quota or fixed line number.",
     `Count every line after drafting. Every dialogue line must contain at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the Peter: or Stewie: label. Rewrite an overlong line as one shorter complete thought; do not silently add a turn or break alternation.`,
-    "Line 1 is the hook and does not satisfy the separate tension gate. Between line 2 and the single brand bridge, include an explicit first-person unresolved problem. Reuse nouns already established in the scene and make clear what the speaker still cannot determine or compare; never add a new note, page, prop, or second summary just to pass this gate.",
-    "After the brand bridge, a standalone it is rejected unless caption, claim, comment, headline, link, note, post, sentence, source, screenshot, thread, or wording appears earlier in that same line. A noun in a prior line does not count. Phrases such as do it, compare it, check it, or file it therefore fail. Safest: use no standalone it after the bridge, repeat the concrete noun, and begin This or That only when it immediately names a concrete subject such as That question.",
+    "Make one first-person unresolved problem clear before the single brand bridge. A concrete line-1 pain hook may establish it when the following turns keep developing that same problem; otherwise state what the speaker still cannot determine or compare. Reuse nouns already established in the scene and never add a new note, page, prop, or second summary just to pass this gate.",
+    "After the brand bridge, do not begin a line with It when that could imply another product capability. Object pronouns are allowed when the person is clearly acting on an established claim, post, question, or disagreement. Begin This or That only when it immediately names a concrete subject such as That question.",
     "Put every product capability on the single brand bridge only; afterward name the person, post, wording, question, or notes and keep the final judgment personal.",
     "Do not present real external content or market behavior as fact without a source receipt. A fictional personal scene may compare two visible versions or notice that an established detail is missing, but it must not quote or claim real-world content, timing, performance, or outcomes.",
   ];
   if (companyId === "dapital") {
     shared.push(
       "Even inside a fictional scene, quotation, screenshot, joke, warning, or negative example, do not write buy, sell, long, short, position, trade amount, profit or loss amount, price movement, prediction, earlier-or-later market timing, or universal claims using nobody, no one, everyone, everybody, all, every, most, or many.",
-      "Exact lexical scan: do not write yesterday, last night, last week, last month, earlier today, every, all, most, or many anywhere in spoken dialogue. Personal fictional framing does not exempt these tokens from the source-free gate.",
+      "Do not make a dated external market claim or a universal claim using every, all, most, or many. A bounded personal time anchor is allowed when it describes only the speaker's own notes or memory and asserts no outside event, result, or timing advantage.",
       "Do not use evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, or trade history in spoken dialogue. Personal object counts such as two tabs are allowed; measured time spans such as two days and counts tied to users, traders, results, or performance are not.",
       "Use only personal source-comparison language. Do not turn a post, translation, feed, timeline, or algorithm into an agent that predicts, decides, pushes, hides, traps, or changes a market outcome.",
     );
@@ -697,8 +696,8 @@ export function sourceFreeInventoryWriterChecklist(
   return [
     "FINAL WRITER CHECK — prioritize a coherent, funny conversation over mechanical decoration:",
     `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${wordTarget} spoken words total. Keep each turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`,
-    "Turn 1 is a direct declarative pain hook. Turns 2-8 unpack one connected fictional personal problem; within turns 2-6 use at least two natural replies, and before turn 9 make the speaker's unresolved comparison or missing context unmistakable without inventing a prop just to satisfy the rule.",
-    "Turn 9 uses one schema-provided canonical brand bridge. Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability. Turn 12 uses one schema-provided canonical CTA" +
+    "Turn 1 is a direct declarative pain hook. Turns 2-8 unpack one connected fictional personal problem through replies that directly answer each other; before turn 9 make the unresolved comparison or missing context unmistakable without inventing a prop just to satisfy the rule.",
+    "Turn 9 uses one approved canonical brand bridge listed in this prompt. Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability. Turn 12 uses one approved canonical CTA listed in this prompt" +
       (primaryCta ? ` with ${primaryCta}` : "") + ".",
     "Every reply must answer the previous turn, use clear nouns and pronouns, and advance the assigned thesis. Short reactions are welcome. Do not pad with repeated lessons, stage directions, random objects, forced analogies, or stock-footage vocabulary.",
     companySafety,
@@ -759,7 +758,7 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /qualitative market claim/i.test(reason))) {
-    corrections.push("Remove exact source-free trigger language, including yesterday, last night, last week, last month, earlier today, every, all, most, many, trends, facts, data, fresh insight, over time, hype, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. A fictional personal scene does not make those words safe.");
+    corrections.push("Remove external timing claims, universal claims using every, all, most, or many, trends, facts, data, fresh insight, over time, hype, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. A bounded personal time anchor is allowed only when it does not assert an outside event, result, or timing advantage.");
   }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
     corrections.push("Remove universal claim words such as nobody, no one, everyone, everybody, all, every, most, and many; a fictional or quoted universal still fails the source-free gate. Remove evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
@@ -773,7 +772,7 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Remove capability-loaded words such as verified, receipt, performance, ranking, leaderboard, trade history, copy trade, and alpha outside the CTA token.");
   }
   if (reasons.some((reason) => /pronoun-based product capability/i.test(reason))) {
-    corrections.push("Find the single official bridge line, which is the brand-bridge line, then audit every later line including the CTA. A standalone it passes only when caption, claim, comment, headline, link, note, post, sentence, source, screenshot, thread, or wording appears earlier in that same line; a noun in the prior line does not count. Rewrite do it, compare it, check it, file it, and every line-opening It with the explicit noun. Safest: use no standalone it after the bridge. A line-opening This or That must immediately name a concrete subject, such as That question.");
+    corrections.push("Audit every line after the official bridge. Replace any line-opening It that could imply product behavior with a clear human or concrete subject. Object pronouns are allowed when the person is plainly restating, comparing, checking, or reading an established claim, post, question, or disagreement. A line-opening This or That must immediately name a concrete subject, such as That question.");
   }
   if (reasons.some((reason) => /overuses the word/i.test(reason))) {
     corrections.push("Reduce repeated source, context, and opinion wording; use concrete nouns such as post, claim, link, wording, and notes instead.");
@@ -785,22 +784,19 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
   }
   if (reasons.some((reason) => /complete canonical brand body/i.test(reason))) {
-    corrections.push("Use exactly one schema-provided canonical brand body verbatim on fixed line 9 and nowhere else; represent the assigned speaker only through the output field and delete every extra word.");
+    corrections.push("Use exactly one approved canonical brand body listed in the prompt on fixed line 9 and nowhere else; represent the assigned speaker only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /complete canonical CTA body/i.test(reason))) {
-    corrections.push("Replace turn 12 with exactly one schema-provided canonical CTA body for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
+    corrections.push("Replace turn 12 with exactly one approved canonical CTA body listed in the prompt for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
-  }
-  if (reasons.some((reason) => /explicit reactive turns/i.test(reason))) {
-    corrections.push("Within lines 2-6, rewrite at least two replies so they begin with natural conversational reactions that directly answer the preceding line. Use a fitting response such as Wait, Fair, Exactly, Right, So, or Yeah; do not force fixed line numbers or awkward starter words.");
   }
   if (reasons.some((reason) => /alternate Peter and Stewie|Peter and Stewie must alternate|consecutive lines use the same speaker/i.test(reason))) {
     corrections.push("Restore every speaker field to the schema-fixed immutable sequence. Never repeat a speaker on adjacent turns.");
   }
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
-    corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit first-person unresolved problem using nouns already established in the scene, and make clear what the speaker still cannot determine or compare. Do not add a new note, page, prop, or second summary just to pass the gate. Verify that this tension line appears before the brand line, never on or after it.");
+    corrections.push("Locate the single brand-bridge line and make one first-person unresolved problem unmistakable before it. A concrete line-1 pain hook may establish the problem when later turns keep developing that same problem; otherwise state what the speaker still cannot determine or compare before the bridge. Reuse nouns already established in the scene, do not add a new note, page, prop, or second summary just to pass the gate, and never introduce the product before the problem.");
   }
   if (reasons.some((reason) => /current exclusive visual authoring plan|authoring plan version/i.test(reason))) {
     corrections.push("Keep exactly 12 turns, the canonical brand body on line 9, and the canonical CTA body on line 12. The server owns gallery-versus-AI selection after copy acceptance.");
@@ -830,21 +826,21 @@ function sourceFreeInventoryRetryInvariant(
     `Return exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and recount ${target} spoken words after all edits. The local hard acceptance gates remain unchanged.`,
     "Keep the schema-fixed immutable speaker sequence; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
-    "Within lines 2-6, keep at least two natural replies that begin with conversational reactions and directly answer the preceding line; no fixed line number or exact starter is required.",
+    "Keep every reply connected to the preceding line. Natural reactions need no fixed starter word or quota.",
     "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
     "Write for dialogue quality. The server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes.",
-    "After the brand bridge, avoid standalone it; do it and compare it fail without an allowed concrete noun earlier in that same line.",
+    "After the brand bridge, avoid a line-opening It that could imply a new product capability. Object pronouns are fine when the person is clearly acting on an established claim, post, question, or disagreement.",
   ];
   if (companyId === "dapital") {
     invariants.push(
-      "Do not use yesterday, last night, last week, last month, earlier today, every, all, most, or many.",
+      "Do not make dated external market claims or universal claims using every, all, most, or many. A bounded personal time anchor is allowed when it does not assert an external event, result, or timing advantage.",
     );
   }
   const primaryCta = allowedCtas[0]?.trim();
   if (primaryCta) {
     invariants.push(`The primary canonical CTA token remains exactly ${primaryCta}; do not substitute another configured token.`);
   }
-  invariants.push("The schema-provided canonical brand and CTA bodies remain mandatory and unchanged.");
+  invariants.push("The prompt-listed canonical brand and CTA bodies remain mandatory and unchanged.");
   return invariants.join("\n");
 }
 
@@ -939,6 +935,7 @@ export function finalizeCompanyScriptWriterPrompt(
 ): string {
   const finalHardChecklist = params.strictSourceFreeCompany
     ? [
+        sourceFreeInventoryCanonicalCopyGuidance(params.companyId, params.allowedCtas ?? []),
         sourceFreeInventoryWriterChecklist(params.companyId, params.allowedCtas ?? []),
         params.retryGuidance?.trim() ?? "",
       ].filter(Boolean).join("\n")
@@ -1043,12 +1040,6 @@ export function validateInventoryScriptShape(
   }
   if (INVENTORY_SOFT_HOOK.test(lines[0] ?? "")) {
     issues.push("inventory hook must start with a direct declarative punch instead of a soft warm-up");
-  }
-  const reactiveTurns = lines.slice(1, 6).filter((line) => INVENTORY_REACTIVE_TURN.test(
-    line.replace(/^(?:Peter|Stewie):\s*/i, "").trim(),
-  )).length;
-  if (reactiveTurns < 2) {
-    issues.push("inventory dialogue needs at least two explicit reactive turns in lines 2-6");
   }
   if (INVENTORY_STRUCTURAL_LABEL_LEAK.test(script)) {
     issues.push("inventory script must not expose structural labels inside spoken dialogue");
@@ -1226,17 +1217,32 @@ export function normalizeInventoryBrandBridge(
   return lines.join("\n");
 }
 
-const SOURCE_FREE_POST_BRAND_IT = /\bit\b/gi;
-const SOURCE_FREE_POST_BRAND_IT_ANTECEDENT = /\b(?:caption|claim|comment|headline|link|note|post|sentence|source|screenshot|thread|wording)\b/i;
+const SOURCE_FREE_PRODUCT_CAPABILITY_VERB = String.raw`(?:answer(?:s|ed|ing)?|choose|chooses|chose|chosen|choosing|compar(?:e|es|ed|ing)|compos(?:e|es|ed|ing)|decid(?:e|es|ed|ing)|draft(?:s|ed|ing)?|filter(?:s|ed|ing)?|generat(?:e|es|ed|ing)|hear(?:s|d|ing)?|help(?:s|ed|ing)?|keep(?:s|ing)?|kept|listen(?:s|ed|ing)?|organiz(?:e|es|ed|ing)|predict(?:s|ed|ing)?|read(?:s|ing)?|recommend(?:s|ed|ing)?|show(?:s|ed|ing)?|simplif(?:y|ies|ied|ying)|suggest(?:s|ed|ing)?|summariz(?:e|es|ed|ing)|surfac(?:e|es|ed|ing)|tell(?:s|ing)?|told|translat(?:e|es|ed|ing)|write|writes|wrote|written|writing)`;
+const SOURCE_FREE_POST_BRAND_IT_CAPABILITY_SUBJECT = new RegExp(
+  String.raw`(?:^|[.!?]\s+)(?:(?:[A-Za-z][A-Za-z'’-]*(?:\s+[A-Za-z][A-Za-z'’-]*){0,2})[,.!?]\s+|(?:but|well|so|then|right|now|fair|fine|good|exactly|yeah|wait|okay|honestly|actually)\s+)?It(?:['’]s|['’]ll|\s+(?:is|was|can|could|will|would|does|did|has|had))?\s+(?:able\s+to\s+)?${SOURCE_FREE_PRODUCT_CAPABILITY_VERB}\b`,
+  "i",
+);
+const SOURCE_FREE_DELEGATED_IT_CAPABILITY = new RegExp(
+  String.raw`\bI\s+(?:ask(?:ed)?|have|had|let|need(?:ed)?|use(?:d)?)\s+it\s+(?:to\s+)?${SOURCE_FREE_PRODUCT_CAPABILITY_VERB}\b`,
+  "i",
+);
+const STRICT_SOURCE_FREE_GENERIC_PRODUCT_CAPABILITY = new RegExp(
+  String.raw`\b(?:(?:the|this|that|my|your|our|their)\s+)?(?:app|platform|feed|tool|overlay|assistant|system|software|product|service|live\s+context|social[- ]first\s+trading\s+feed)\s+(?:(?:can|could|will|would|does|did|is|was|has|had)\s+)?(?:(?:automatically|directly|quietly|secretly|just)\s+)?${SOURCE_FREE_PRODUCT_CAPABILITY_VERB}\b`,
+  "i",
+);
 const SOURCE_FREE_POST_BRAND_DEMONSTRATIVE_START = /^(?:Peter|Stewie):\s*(?:(?:Right|Now|Fair|Good|Then|Exactly|So|Yeah|Wait),?\s+)?(?:This|That)\s+(.+)$/i;
 const SOURCE_FREE_POST_BRAND_CLEAR_SUBJECT = /^(?:(?:clear|cropped|difficult|earlier|final|live|missing|opening|original|personal|previous|saved|specific)\s+)?(?:admission|answer|call|caller|caption|claim|client|colleague|comment|conversation|customer|detail|difference|example|headline|interview|interviewer|link|manager|meeting|note|opening|paragraph|pause|person|phrase|point|post|question|reply|response|screenshot|sentence|silence|speaker|summary|teammate|thread|wording)\b/i;
 
 function hasAmbiguousPostBrandIt(lines: readonly string[]): boolean {
+  // A sentence-opening subject can silently inherit the product as its
+  // antecedent ("Fine. It writes my answer"). Delegating a capability through
+  // "I ask/let/use it to …" does the same even though `it` is grammatical
+  // object. Other object pronouns such as "I restated it" or "Restating it
+  // first" describe the speaker's own action and remain natural dialogue.
   return lines.some((line) => {
     const body = line.replace(/^(?:Peter|Stewie):\s*/i, "");
-    return [...body.matchAll(SOURCE_FREE_POST_BRAND_IT)].some((match) =>
-      !SOURCE_FREE_POST_BRAND_IT_ANTECEDENT.test(body.slice(0, match.index))
-    );
+    return SOURCE_FREE_POST_BRAND_IT_CAPABILITY_SUBJECT.test(body) ||
+      SOURCE_FREE_DELEGATED_IT_CAPABILITY.test(body);
   });
 }
 
@@ -1279,9 +1285,82 @@ export function normalizeSourceFreeInventoryCopy(
   return lines.join("\n");
 }
 
+/** The writer owns the story, but production owns the two approval-sensitive
+ * slots. Before replacing them, prove that the draft followed the declared
+ * twelve-turn structure: one brand mention on turn 9 and one primary CTA on
+ * turn 12, with no duplicate CTA elsewhere. */
+export function validateStrictSourceFreeWriterSlots(
+  companyId: string,
+  script: string,
+  allowedCtas: readonly string[],
+): string[] {
+  if (companyId !== "dapital" && companyId !== "cluely") return [];
+  const issues: string[] = [];
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== STRICT_INVENTORY_WRITER_LINES) {
+    issues.push(
+      `strict source-free writer draft must contain exactly ${STRICT_INVENTORY_WRITER_LINES} lines for the current authoring plan`,
+    );
+    return issues;
+  }
+  const escapedCompany = companyId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const companyPattern = new RegExp(`\\b${escapedCompany}\\b`, "i");
+  const brandLineIndexes = lines.flatMap((line, index) => companyPattern.test(line) ? [index] : []);
+  if (brandLineIndexes.length !== 1) {
+    issues.push("strict source-free writer draft must contain exactly one brand mention before canonical slot normalization");
+  } else if (brandLineIndexes[0] !== 8) {
+    issues.push("strict source-free writer draft must place its only brand mention on fixed line 9");
+  }
+
+  const tokens = [...new Set(allowedCtas.map((token) => token.trim()).filter(Boolean))];
+  const primaryToken = tokens[0] ?? "";
+  if (!primaryToken) {
+    issues.push("strict source-free writer draft has no primary allowedCtas[0] token");
+    return issues;
+  }
+  const allCtaCount = script.match(approvedCtaPhrasePattern(tokens))?.length ?? 0;
+  const primaryFinalCount = lines.at(-1)?.match(approvedCtaPhrasePattern([primaryToken]))?.length ?? 0;
+  if (allCtaCount !== 1 || primaryFinalCount !== 1) {
+    issues.push("strict source-free writer draft must place exactly one primary allowedCtas[0] action on fixed line 12");
+  }
+  return issues;
+}
+
+/** Replace only the server-owned product and CTA bodies. Every creative turn
+ * remains exactly as Sonnet wrote it, and all normal fact, lexical, dialogue,
+ * Luna, and visual-contract gates run on the resulting production copy. */
+export function normalizeStrictSourceFreeCanonicalSlots(
+  companyId: string,
+  script: string,
+  allowedCtas: readonly string[],
+): string {
+  if (validateStrictSourceFreeWriterSlots(companyId, script, allowedCtas).length > 0) {
+    return script;
+  }
+  const lines = script.split("\n").map((line) => line.trim()).filter(Boolean);
+  let hash = 0;
+  for (const character of lines.join("\n")) {
+    hash = ((hash * 31) + character.charCodeAt(0)) >>> 0;
+  }
+  const brandBodies = inventoryBrandBridgeTemplates(companyId);
+  const brandSpeaker = /^(Peter|Stewie):\s*/u.exec(lines[8] ?? "")?.[1] ?? "Stewie";
+  const writerBrandBody = lines[8]?.replace(/^(?:Peter|Stewie):\s*/u, "") ?? "";
+  if (!brandBodies.includes(writerBrandBody)) {
+    lines[8] = `${brandSpeaker}: ${brandBodies[hash % brandBodies.length]}`;
+  }
+
+  const primaryToken = allowedCtas.map((token) => token.trim()).find(Boolean) ?? "";
+  const ctaSpeaker = /^(Peter|Stewie):\s*/u.exec(lines[11] ?? "")?.[1] ?? "Peter";
+  const ctaBodies = inventoryCtaTemplates(companyId, primaryToken, ctaSpeaker as "Peter" | "Stewie");
+  if (!ctaBodies.includes(lines[11] ?? "")) {
+    lines[11] = ctaBodies[(hash >>> 8) % ctaBodies.length];
+  }
+  return lines.join("\n");
+}
+
 /** Strict paid inventory is fail-closed on the exact copy the writer
- * returned. Canonicalization remains available to legacy/non-strict callers,
- * but must never turn an unsafe Dapital/Cluely draft into an accepted one. */
+ * will ship. The two server-owned slots are normalized first; this validator
+ * then proves the final product and CTA bodies are approved verbatim. */
 export function validateStrictSourceFreeCanonicalCopy(
   companyId: string,
   script: string,
@@ -1300,7 +1379,7 @@ export function validateStrictSourceFreeCanonicalCopy(
   const canonicalBrandLineCount = canonicalBrandLineIndexes.length;
   if (canonicalBrandLineCount !== 1) {
     issues.push(
-      "strict source-free writer draft must contain exactly one complete canonical brand body before normalization",
+      "strict source-free production copy must contain exactly one complete canonical brand body",
     );
   } else if (enforceCurrentAuthoringPlan && canonicalBrandLineIndexes[0] !== 8) {
     issues.push(
@@ -1315,13 +1394,38 @@ export function validateStrictSourceFreeCanonicalCopy(
     : [];
   if (!canonicalCtaBodies.includes(dialogueBody(lines.at(-1) ?? "") ?? "")) {
     issues.push(
-      "strict source-free writer draft must end with one complete canonical CTA body for allowedCtas[0] before normalization",
+      "strict source-free production copy must end with one complete canonical CTA body for allowedCtas[0]",
     );
   }
   if (enforceCurrentAuthoringPlan && lines.length !== STRICT_INVENTORY_WRITER_LINES) {
     issues.push(
       `strict source-free writer draft must contain exactly ${STRICT_INVENTORY_WRITER_LINES} lines for the current authoring plan`,
     );
+  }
+  if (enforceCurrentAuthoringPlan) {
+    const extraCtaIndex = lines.findIndex((line, index) =>
+      index !== 11 && classifyExclusiveVisualExpectation({
+        companyId,
+        text: line,
+        approvedCtaTokens: allowedCtas,
+      }) === "cta"
+    );
+    if (extraCtaIndex >= 0) {
+      issues.push(
+        `strict source-free production copy must keep audience CTA actions on fixed line 12 only (extra CTA on line ${extraCtaIndex + 1})`,
+      );
+    }
+    const extraProductCapabilityIndex = lines.findIndex((line, index) => {
+      if (index === 8) return false;
+      const body = line.replace(/^(?:Peter|Stewie):\s*/u, "");
+      return STRICT_SOURCE_FREE_GENERIC_PRODUCT_CAPABILITY.test(body) ||
+        SOURCE_FREE_DELEGATED_IT_CAPABILITY.test(body);
+    });
+    if (extraProductCapabilityIndex >= 0) {
+      issues.push(
+        `strict source-free production copy must keep product capabilities on fixed line 9 only (extra capability on line ${extraProductCapabilityIndex + 1})`,
+      );
+    }
   }
   return issues;
 }
@@ -2764,23 +2868,26 @@ export async function generateCompanyScripts(params: {
     for (const candidate of result.scripts ?? []) {
       if (accepted.length + staged.length >= params.count) break;
       const candidateScript = inventoryScriptFromLines(candidate.lines);
-      const rawCanonicalCopyIssues = strictSourceFreeCompany
-        ? validateStrictSourceFreeCanonicalCopy(
+      const writerSlotIssues = strictSourceFreeCompany
+        ? validateStrictSourceFreeWriterSlots(
             params.companyId,
             candidateScript,
             allowedCtas,
-            true,
           )
         : [];
-      if (rawCanonicalCopyIssues.length > 0) {
+      if (writerSlotIssues.length > 0) {
         if (debugRejections) {
           console.warn(
-            `[exclusive-script:${params.companyId}] attempt=${attempts} angle=${candidate.angle} raw canonical copy rejection: ${rawCanonicalCopyIssues.join(" | ")}`,
+            `[exclusive-script:${params.companyId}] attempt=${attempts} angle=${candidate.angle} writer slot rejection: ${writerSlotIssues.join(" | ")}`,
           );
         }
       }
       const normalizedScript = strictSourceFreeCompany
-        ? candidateScript
+        ? normalizeStrictSourceFreeCanonicalSlots(
+            params.companyId,
+            candidateScript,
+            allowedCtas,
+          )
         : normalizeInventoryScriptCta(
             params.companyId,
             normalizeSourceFreeInventoryCopy(
@@ -2795,8 +2902,17 @@ export async function generateCompanyScripts(params: {
             ),
             allowedCtas,
           );
+      const canonicalCopyIssues = strictSourceFreeCompany
+        ? validateStrictSourceFreeCanonicalCopy(
+            params.companyId,
+            normalizedScript,
+            allowedCtas,
+            true,
+          )
+        : [];
       const issues = [
-        ...rawCanonicalCopyIssues,
+        ...writerSlotIssues,
+        ...canonicalCopyIssues,
         ...validateProductionInventoryScript(params.companyId, normalizedScript),
       ];
       const exclusiveQuality = validateExclusiveBatchScript(params.companyId, normalizedScript);

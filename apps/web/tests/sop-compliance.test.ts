@@ -457,6 +457,62 @@ describe("SOP compliance", () => {
     ));
   });
 
+  it("keeps a concrete pain hook authoritative even when a later line also looks tense", () => {
+    const plannedSegments = [
+      segment({ lineNumber: 1, speaker: "Stewie", text: "I can't remember which post said what.", visualType: "reaction_meme" }),
+      segment({ lineNumber: 2, speaker: "Peter", text: "You copied three summaries and kept the loudest wording.", visualType: "generated" }),
+      segment({ lineNumber: 3, speaker: "Stewie", text: "The loudest version felt easiest to repeat.", visualType: "generated" }),
+      segment({ lineNumber: 4, speaker: "Peter", text: "Easy repetition did not answer your original question.", visualType: "generated" }),
+      segment({ lineNumber: 5, speaker: "Stewie", text: "I need the versions together before I choose my wording.", visualType: "generated" }),
+      segment({ lineNumber: 6, speaker: "Peter", text: "Dapital keeps market posts together while I compare what they say.", visualType: "company_visual" }),
+      segment({ lineNumber: 7, speaker: "Stewie", text: "Still, I make the final judgment after reading them.", visualType: "reaction_meme" }),
+      segment({ lineNumber: 8, speaker: "Peter", text: "Comment ALPHA and I will send the source checklist.", visualType: "generated" }),
+    ];
+
+    const report = buildSopComplianceReport({
+      plannedSegments,
+      company: COMPANY_CONFIGS.dapital,
+      scriptMode: "soft_ad_short",
+    });
+
+    assert.ok(!report.issues.some((issue) => /before an inferred tension/i.test(issue.message)));
+  });
+
+  it("does not let generic market or live-scene words impersonate a pain hook", () => {
+    for (const fixture of [
+      {
+        company: COMPANY_CONFIGS.dapital,
+        hook: "I saved a market post in my notebook.",
+        product: "Dapital keeps market posts together while I compare what they say.",
+        cta: "Comment ALPHA and I will send the source checklist.",
+      },
+      {
+        company: COMPANY_CONFIGS.cluely,
+        hook: "I joined a live meeting with my notes open.",
+        product: "Cluely keeps relevant live context organized while I answer.",
+        cta: "Comment CALL and I will send the meeting checklist.",
+      },
+      {
+        company: COMPANY_CONFIGS.dapital,
+        hook: "I couldn't be happier with my notes.",
+        product: "Dapital keeps market posts together while I compare what they say.",
+        cta: "Comment ALPHA and I will send the source checklist.",
+      },
+    ]) {
+      const report = buildSopComplianceReport({
+        plannedSegments: [
+          segment({ lineNumber: 1, speaker: "Stewie", text: fixture.hook, visualType: "reaction_meme" }),
+          segment({ lineNumber: 2, speaker: "Peter", text: fixture.product, visualType: "company_visual" }),
+          segment({ lineNumber: 3, speaker: "Stewie", text: "That is still the problem I need to resolve.", visualType: "generated" }),
+          segment({ lineNumber: 4, speaker: "Peter", text: fixture.cta, visualType: "generated" }),
+        ],
+        company: fixture.company,
+        scriptMode: "soft_ad_short",
+      });
+      assert.ok(report.issues.some((issue) => /before an inferred tension/i.test(issue.message)), fixture.hook);
+    }
+  });
+
   it("infers SOP slot type directly from a B-roll plan", () => {
     const slotType = inferBrollSopSlotType({
       plan: {

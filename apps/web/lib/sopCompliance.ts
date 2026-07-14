@@ -109,13 +109,18 @@ function hasCompanyMention(text: string, company: CompanyConfig): boolean {
   return companyPattern(company).test(text);
 }
 
-function hasTensionSignal(text: string): boolean {
+function hasConcretePainSignal(text: string): boolean {
   const explicitCause = /\b(?:problem|issue|confusion)\s+(?:(?:is(?!\s+(?:fixed|resolved|solved|closed|gone|over)\b))|makes?|made|causes?|caused|creates?|created|leads?|led|pushes?|pushed|turns?|turned|leaves?|left|means?|meant|starts?|started|begins?|began)\b/i;
-  const explicitProblemStatement = /\b(?:that|this|it)\s+(?:is|becomes?)\s+(?:(?:the|my|your|our)\s+)?(?:problem|issue|trap)\b/i;
+  const explicitProblemStatement = /\b(?:(?:that|this|it)\s+(?:is|becomes?)|(?:that|this|it)['’]s)\s+(?:(?:the|my|your|our)\s+)?(?:problem|issue|trap)\b/i;
   const worseningHumanState = /\b(?:confusion|pressure|uncertainty)\s+(?:takes?\s+over|builds?|grows?|worsens?|sets?\s+in)\b/i;
-  const intrinsicDownside = /\b(?:cannot|can't|could\s+not|couldn't|unable|unsure|uncertain|confused|contradicts?|disagrees?|nothing\s+to\s+compare|no\s+(?:link|source|context|wording|notes?))\b/i;
+  const intrinsicDownside = /\b(?:(?:cannot|can't|could\s+not|couldn't)\s+(?:answer|choose|compare|decide|determine|explain|find|follow|identify|remember|separate|tell|trace|verify)|unable\s+to\s+(?:answer|choose|compare|decide|determine|explain|find|follow|identify|remember|separate|tell|trace|verify)|unsure|uncertain|confused|contradicts?|disagree(?:s|d|ing)?|(?:do|does|did)\s+not\s+match|don['’]t\s+match|doesn['’]t\s+match|didn['’]t\s+match|nothing\s+to\s+compare|no\s+(?:link|source|context|wording|notes?|reasoning))\b/i;
   const damagedResearchContext = /\b(?:(?:mangles?|mangled|flattens?|flattened|blurs?|blurred|drops?|dropped|skips?|skipped|loses?|lost|lacks?|missing)\s+(?:(?:the|a|an|that|this|your|my|its|our|their)\s+)?(?:original\s+post|post\s+link|meaning|tone|wording|context|link|source|qualifier|sentence|details?|claims?|notes?)|(?:original\s+post|post\s+link|meaning|tone|wording|context|link|source|qualifier|sentence|details?|claims?|notes?)\s+(?:(?:is|are|was|were|gets?|got|stays?|stayed|became|becomes?)\s+)?(?:missing|lost|mangled|flattened|blurs?|blurred))\b/i;
-  return explicitCause.test(text) || explicitProblemStatement.test(text) || worseningHumanState.test(text) || intrinsicDownside.test(text) || damagedResearchContext.test(text) ||
+  const firstPersonFailure = /\b(?:I|we)\s+(?:blanked|froze|panicked|rambled|stalled|lost|missed)\b/i;
+  return explicitCause.test(text) || explicitProblemStatement.test(text) || worseningHumanState.test(text) || intrinsicDownside.test(text) || damagedResearchContext.test(text) || firstPersonFailure.test(text);
+}
+
+function hasTensionSignal(text: string): boolean {
+  return hasConcretePainSignal(text) ||
     /\b(but|rushed (?:choice|decision)|tension|danger|trap|still|not enough|without proof|without data|without context|late|noisy|noise|live|pressure|freeze|blank|panic|watched|timer|silent|off-script|range|lowball|underpaid|negotiat)\b/i.test(text);
 }
 
@@ -563,7 +568,14 @@ export function buildSopComplianceReport(params: {
     };
   });
 
-  const firstTensionIndex = scriptLines.findIndex((line) => line.label === "tension");
+  const labelledTensionIndex = scriptLines.findIndex((line) => line.label === "tension");
+  // Line 1 remains a hook for editing/visual purposes, but a concrete pain
+  // hook can still establish the unresolved problem before a late product
+  // bridge. Requiring a second mechanically labelled tension line caused
+  // coherent twelve-turn scripts to invent redundant props and explanations.
+  const firstTensionIndex = plannedSegments[0] && hasConcretePainSignal(plannedSegments[0].text)
+    ? 0
+    : labelledTensionIndex;
   const firstHook = scriptLines[0];
   // Validate the actual closer. Earlier value lines may contain words such as
   // "download" and look CTA-like, but they must not hide an invalid final
