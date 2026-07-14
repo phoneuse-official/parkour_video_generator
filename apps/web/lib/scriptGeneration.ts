@@ -119,11 +119,15 @@ export function shouldPersistExclusiveScriptLedger(
   return acceptedCount > 0 && (!persistOnlyWhenComplete || acceptedCount === requestedCount);
 }
 
-export function historicalHookExclusionPrompt(hooks: readonly string[]): string {
+export function historicalHookExclusionPrompt(
+  hooks: readonly string[],
+  maxHooks = 90,
+): string {
+  const boundedMax = Math.max(1, Math.min(90, Math.floor(maxHooks)));
   const boundedHooks = hooks
     .map((hook) => hook.trim())
     .filter(Boolean)
-    .slice(-90);
+    .slice(-boundedMax);
   if (boundedHooks.length === 0) return "";
   return [
     "HISTORICAL HOOK EXCLUSION — do NOT reuse or closely paraphrase these shipped hooks. Build line 1 around a different concrete situation, point of tension, and sentence shape:",
@@ -243,14 +247,47 @@ export function shouldContinueSourceFreeInventoryGeneration(params: {
     acceptedCount > 0;
 }
 
-/** Sonnet 5 exhausted the old 6,300-token total-output budget before returning
- * a usable structured result for a default three-candidate batch. As defense
- * in depth after disabling adaptive thinking, give only that batch the existing
- * 8,000-token ceiling; keep lower budgets for provider-trouble overrides. */
+/** Recover only the first truncated two/three-script request used by an atomic
+ * supply chunk. Never turn a large job, a single-script request, a retry, or a
+ * partial top-up into an expanded paid loop. */
+export function sourceFreeInventoryMaxTokenFallback(params: {
+  requestedCount: number;
+  acceptedCount: number;
+  attempts: number;
+  baseMaxAttempts: number;
+  expectedCandidateCount: number;
+  allowFallback: boolean;
+  fallbackAlreadyUsed: boolean;
+}): { requestBatchSize: 1; baseMaxAttempts: number } | null {
+  const requestedCount = Math.max(0, Math.floor(params.requestedCount));
+  if (
+    !params.allowFallback ||
+    params.fallbackAlreadyUsed ||
+    requestedCount < 2 ||
+    requestedCount > 3 ||
+    Math.floor(params.acceptedCount) !== 0 ||
+    Math.floor(params.attempts) !== 1 ||
+    Math.floor(params.expectedCandidateCount) <= 1
+  ) {
+    return null;
+  }
+  return {
+    requestBatchSize: 1,
+    baseMaxAttempts: Math.max(
+      Math.max(0, Math.floor(params.baseMaxAttempts)),
+      1 + requestedCount,
+    ),
+  };
+}
+
+/** Keep enough room for the fixed-slot JSON without turning a malformed
+ * completion into an unbounded response. The outer generator degrades an
+ * exceptional truncated multi-script response to one script per request. */
 export function sourceFreeInventoryWriterMaxTokens(expectedCandidateCount: number): number {
   const candidateCount = Math.max(1, Math.floor(expectedCandidateCount));
-  if (candidateCount === 3) return 8_000;
-  return Math.min(8_000, 1_200 + candidateCount * 1_700);
+  if (candidateCount >= 3) return 8_000;
+  if (candidateCount === 2) return 6_500;
+  return 4_000;
 }
 
 /** Strict structured inventory needs its entire output budget for JSON copy;
@@ -645,6 +682,30 @@ export function sourceFreeInventoryHardChecklist(
   return shared.join("\n");
 }
 
+/** The paid writer needs a clear brief, not a second copy of every local
+ * validator. Keep only the story shape and safety decisions the writer must
+ * understand; deterministic gates still enforce the full production policy. */
+export function sourceFreeInventoryWriterChecklist(
+  companyId: string,
+  allowedCtas: readonly string[] = [],
+): string {
+  const wordTarget = companyId === "cluely" ? "165-200" : "165-190";
+  const primaryCta = allowedCtas[0]?.trim();
+  const companySafety = companyId === "dapital"
+    ? "Do not invent external metrics, named-company events, asset moves, prices, performance outcomes, market timing, or trading instructions."
+    : "Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes.";
+  return [
+    "FINAL WRITER CHECK — prioritize a coherent, funny conversation over mechanical decoration:",
+    `Write exactly ${STRICT_INVENTORY_WRITER_LINES} schema-fixed alternating turns and ${wordTarget} spoken words total. Keep each turn at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words.`,
+    "Turn 1 is a direct declarative pain hook. Turns 2-8 unpack one connected fictional personal problem; within turns 2-6 use at least two natural replies, and before turn 9 make the speaker's unresolved comparison or missing context unmistakable without inventing a prop just to satisfy the rule.",
+    "Turn 9 uses one schema-provided canonical brand bridge. Turns 10-11 stay in the same scene, keep judgment with the person, and add no product capability. Turn 12 uses one schema-provided canonical CTA" +
+      (primaryCta ? ` with ${primaryCta}` : "") + ".",
+    "Every reply must answer the previous turn, use clear nouns and pronouns, and advance the assigned thesis. Short reactions are welcome. Do not pad with repeated lessons, stage directions, random objects, forced analogies, or stock-footage vocabulary.",
+    companySafety,
+    "The server applies full fact, lexical, timing, deduplication, and visual-safety gates after writing; do not restate those systems inside the dialogue.",
+  ].join("\n");
+}
+
 export function sourceFreeInventoryDialogueBlueprint(companyId: string): string {
   if (companyId === "dapital") {
     return [
@@ -724,10 +785,10 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Rewrite each turn as a complete sentence with terminal punctuation before counting its words.");
   }
   if (reasons.some((reason) => /complete canonical brand body/i.test(reason))) {
-    corrections.push("Put exactly one canonical BRAND BODY listed above verbatim on fixed line 9 and nowhere else; represent the assigned speaker only through the active output format and delete every extra word.");
+    corrections.push("Use exactly one schema-provided canonical brand body verbatim on fixed line 9 and nowhere else; represent the assigned speaker only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /complete canonical CTA body/i.test(reason))) {
-    corrections.push("Replace the spoken body of turn 12 with exactly one canonical CTA BODY for primary allowedCtas[0] listed above verbatim; represent Peter only through the active output format and delete every extra word.");
+    corrections.push("Replace turn 12 with exactly one schema-provided canonical CTA body for primary allowedCtas[0]; represent Peter only through the output field and delete every extra word.");
   }
   if (reasons.some((reason) => /company_scripts scripts\[\d+\]\.lines\[\d+\].*1-32 spoken words|per-line spoken word budget/i.test(reason))) {
     corrections.push(`Rewrite every overlong dialogue line to at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words, excluding the speaker label, so it stays safely below the unchanged 32-word schema cap.`);
@@ -736,7 +797,7 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
     corrections.push("Within lines 2-6, rewrite at least two replies so they begin with natural conversational reactions that directly answer the preceding line. Use a fitting response such as Wait, Fair, Exactly, Right, So, or Yeah; do not force fixed line numbers or awkward starter words.");
   }
   if (reasons.some((reason) => /alternate Peter and Stewie|Peter and Stewie must alternate|consecutive lines use the same speaker/i.test(reason))) {
-    corrections.push("Restore every speaker field or label to the exact immutable sequence in the preceding hard checklist. Never repeat a speaker on adjacent turns.");
+    corrections.push("Restore every speaker field to the schema-fixed immutable sequence. Never repeat a speaker on adjacent turns.");
   }
   if (reasons.some((reason) => /before an inferred tension|product appears before|product placement/i.test(reason))) {
     corrections.push("Locate the single brand-bridge line. Line 1 is only the hook and cannot satisfy this separate gate. Between line 2 and the line immediately before the bridge, state one explicit first-person unresolved problem using nouns already established in the scene, and make clear what the speaker still cannot determine or compare. Do not add a new note, page, prop, or second summary just to pass the gate. Verify that this tension line appears before the brand line, never on or after it.");
@@ -767,7 +828,7 @@ function sourceFreeInventoryRetryInvariant(
   const invariants = [
     "GLOBAL RETRY INVARIANTS — these apply even when the previous rejection named only one issue:",
     `Return exactly ${STRICT_INVENTORY_WRITER_LINES} alternating turns and recount ${target} spoken words after all edits. The local hard acceptance gates remain unchanged.`,
-    "Keep the immutable speaker sequence from the preceding hard checklist; never swap or repeat a speaker.",
+    "Keep the schema-fixed immutable speaker sequence; never swap or repeat a speaker.",
     `Keep every line at most ${INVENTORY_WRITER_LINE_TARGET_WORDS} spoken words and finish every line with ordinary terminal punctuation and a complete grammatical thought.`,
     "Within lines 2-6, keep at least two natural replies that begin with conversational reactions and directly answer the preceding line; no fixed line number or exact starter is required.",
     "Keep the separate first-person pre-brand tension, the single canonical line-9 brand bridge, and the canonical line-12 CTA.",
@@ -783,9 +844,7 @@ function sourceFreeInventoryRetryInvariant(
   if (primaryCta) {
     invariants.push(`The primary canonical CTA token remains exactly ${primaryCta}; do not substitute another configured token.`);
   }
-  invariants.push(
-    "The preceding canonical-copy envelope and twelve-turn copy rules remain mandatory and unchanged.",
-  );
+  invariants.push("The schema-provided canonical brand and CTA bodies remain mandatory and unchanged.");
   return invariants.join("\n");
 }
 
@@ -880,7 +939,7 @@ export function finalizeCompanyScriptWriterPrompt(
 ): string {
   const finalHardChecklist = params.strictSourceFreeCompany
     ? [
-        sourceFreeInventoryHardChecklist(params.companyId, params.allowedCtas ?? []),
+        sourceFreeInventoryWriterChecklist(params.companyId, params.allowedCtas ?? []),
         params.retryGuidance?.trim() ?? "",
       ].filter(Boolean).join("\n")
     : "";
@@ -2138,6 +2197,7 @@ export function isRecoverableCompanyScriptsOutputError(error: unknown): boolean 
   return error instanceof SyntaxError || (
     error instanceof Error && (
       /^company_scripts (?:output|scripts)/.test(error.message) ||
+      /^Anthropic structured output for company_scripts reached max_tokens\.$/.test(error.message) ||
       /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message) ||
       /^Anthropic Messages API returned no text output\.$/.test(error.message)
     )
@@ -2157,6 +2217,12 @@ export function recoverableCompanyScriptsOutputReason(error: unknown): string {
     // the exact shape, line-count, or word-budget violation.
     return error.message;
   }
+  if (
+    error instanceof Error &&
+    /^Anthropic structured output for company_scripts reached max_tokens\.$/.test(error.message)
+  ) {
+    return "provider exhausted the structured multi-script output ceiling";
+  }
   if (error instanceof Error && (
     / timed out after \d+s .* for company_scripts\.$/.test(error.message) ||
     /^Anthropic Messages API timed out using .+ for company_scripts\.$/.test(error.message)
@@ -2166,7 +2232,16 @@ export function recoverableCompanyScriptsOutputReason(error: unknown): string {
   if (error instanceof Error && /^Anthropic Messages API failed \(5\d{2}\):/.test(error.message)) {
     return "provider temporarily failed while returning company_scripts";
   }
+  if (error instanceof Error && /^Anthropic Messages API returned no text output\.$/.test(error.message)) {
+    return "provider returned no company_scripts text output";
+  }
   return "provider returned a company_scripts object that failed the local schema";
+}
+
+export function isCompanyScriptsTransportRejectionReason(reason: string): boolean {
+  return /^(?:provider returned invalid company_scripts JSON|provider exhausted the structured multi-script output ceiling|provider timeout left company_scripts completion and billing ambiguous|provider temporarily failed while returning company_scripts|provider returned no company_scripts text output)/.test(
+    reason,
+  );
 }
 
 /** Universal claim guardrails; company-specific ones come from scriptGuardrails. */
@@ -2281,10 +2356,12 @@ export async function generateCompanyScripts(params: {
     Math.min(5, Number.parseInt(process.env.EXCLUSIVE_SCRIPT_PROVIDER_FAILURE_CIRCUIT ?? "3", 10) || 3),
   );
   const defaultMaxAttempts = sourceFreeInventoryMaxAttempts(params.companyId, params.count, batchSize);
-  const baseMaxAttempts = params.maxAttempts === undefined
+  let baseMaxAttempts = params.maxAttempts === undefined
     ? defaultMaxAttempts
     : Math.max(1, Math.min(defaultMaxAttempts, Math.floor(params.maxAttempts)));
   const allowPartialTopUp = params.maxAttempts === undefined;
+  let activeRequestBatchSize = batchSize;
+  let maxTokenFallbackUsed = false;
 
   const gen = playbook?.scriptGen;
   const configuredHookStyles = gen?.hookStyles?.length ? gen.hookStyles : HOOK_FAMILIES;
@@ -2347,7 +2424,11 @@ export async function generateCompanyScripts(params: {
   })) {
     attempts += 1;
     const family = sourceFreeHookStyle(hookStyles[(attempts - 1) % hookStyles.length]);
-    const attemptSize = scriptGenerationAttemptSize(params.count, accepted.length, batchSize);
+    const attemptSize = scriptGenerationAttemptSize(
+      params.count,
+      accepted.length,
+      activeRequestBatchSize,
+    );
     if (usesGoldenNumberBinding) {
       const acceptedNumbers = accepted.map((script) => script.number);
       const unresolvedActive = pendingExclusiveGoldenAssignments(
@@ -2434,7 +2515,9 @@ export async function generateCompanyScripts(params: {
     const retryGuidance = strictSourceFreeCompany
       ? sourceFreeInventoryRetryGuidanceByAngle(
           params.companyId,
-          rejected,
+          rejected.filter((item) => item.reasons.some((reason) =>
+            !isCompanyScriptsTransportRejectionReason(reason)
+          )),
           angleWindow.map((angle) => angle.id),
           allowedCtas,
         )
@@ -2450,7 +2533,11 @@ export async function generateCompanyScripts(params: {
           .map((angle) => exclusiveGoldenReference(params.companyId, angle.id))
           .filter((reference): reference is NonNullable<typeof reference> => reference !== null)
       : [];
-    const goldenGuidance = goldenReferences.length > 0
+    // The assigned Gxx brief below already carries the reference thesis,
+    // explanatory angle, product role, and optional setting. Repeating every
+    // golden reference in strict paid prompts made the request longer and more
+    // mechanical without adding authority.
+    const goldenGuidance = goldenReferences.length > 0 && !strictSourceFreeCompany
       ? [
           exclusiveGoldenStructurePrompt(params.companyId),
           ...goldenReferences.map(exclusiveGoldenReferencePrompt),
@@ -2489,8 +2576,6 @@ export async function generateCompanyScripts(params: {
       `SOURCE-FREE VOICE: Peter is ${peterPersona}. Stewie is ${stewiePersona}.`,
       sourceFreeInventoryNaturalnessGuidance(params.companyId),
       goldenGuidance,
-      strictSourceFreeCompany ? sourceFreeInventoryDialogueBlueprint(params.companyId) : "",
-      strictSourceFreeCompany ? sourceFreeInventoryFinalCheck(params.companyId) : "",
       strictAnthropicFixedSlots
         ? strictCompanyScriptsAnthropicOutputPrompt(expectedCandidateCount)
         : `OUTPUT JSON ROOT: return exactly one root object with exactly one key named "scripts". "scripts" is an array containing exactly ${expectedCandidateCount} object${expectedCandidateCount === 1 ? "" : "s"}; every object contains exactly "angle" and "lines". Never put "angle" or "lines" directly on the root, and never wrap the root in "company_scripts".`,
@@ -2498,7 +2583,9 @@ export async function generateCompanyScripts(params: {
       strictAnthropicFixedSlots
         ? `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Use each schema-fixed turn slot exactly once; its speaker const is authoritative. Put only the utterance body in text, with no speaker prefix, embedded newline, hook label, or CTA label. Dialogue must sound like two funny characters riffing, not an ad read.`
         : `Format: two speakers. Peter — ${peterPersona}. Stewie — ${stewiePersona}. Write ${dialogueTurnGuidance} dialogue turns and ${spokenWordGuidance}. Short natural reactions may be 1-5 words; substantial explanations must still stay at or below the ${INVENTORY_WRITER_LINE_TARGET_WORDS}-word writer target. Start with Stewie inside a concrete failure, then alternate Peter/Stewie with no exceptions. Each item starts exactly "Peter: " or "Stewie: ". Return turns in the JSON "lines" array with one utterance per item and no embedded newline. Do not print labels such as "hook:" or "CTA:". Dialogue must sound like two funny characters riffing, not an ad read.`,
-      `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a concrete detail or consequence already established in the scene; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`,
+      !strictSourceFreeCompany
+        ? `Required story architecture: the opening is a hard, concrete pain scene with no brand; the middle reveals one underlying mechanism through questions, reactions, and a concrete detail or consequence already established in the scene; ${company.name} appears exactly once, only after the pain is obvious and around ${placement?.min ?? 50}-${placement?.max ?? 80}% of dialogue progress; after the bridge stay in the same scene, keep judgment with the person, acknowledge a limitation when relevant, and end with one natural approved CTA. Do not use a lazy "What's that?" reveal.`
+        : "",
       placement
         ? strictSourceFreeCompany
           ? strictSourceFreeProductTimingGuidance(company.name, placement, writerTargetLines)
@@ -2506,11 +2593,11 @@ export async function generateCompanyScripts(params: {
         : "",
       sourceFreeInventoryCtaVocabularyGuidance(allowedCtas, strictSourceFreeCompany),
       strictSourceFreeCompany
-        ? `Hook style for this batch: ${family}. Make line 1 a direct declarative caption or direct second-person callout with a concrete image or scene.`
+        ? `Hook style for this batch: ${family}. Line 1 is a direct declarative caption or direct second-person pain callout, never a question, greeting, or warm-up.`
         : `Hook style for this batch (make line 1 genuinely punchy, specific, and scroll-stopping — NOT a "did you know X%" stat dump): ${family}.`,
-      strictSourceFreeCompany
-        ? "HARD hook rule: line 1 states the pain or information gap immediately as a complete sentence. It remains the hook and does not replace the separate pre-brand tension line. Its opening words are direct content, not a question, greeting, or conversational warm-up."
-        : `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`,
+      !strictSourceFreeCompany
+        ? `HARD hook rules: line 1 must be a BOLD declarative punch or direct callout that could be a standalone caption — never open with "Sometimes...", "I wish...", "You ever...", "Salary talks always...", or any soft/warm-up setup. And NEVER use the "Cluely? What's that?" (or any "what's that?" / "never heard of it") reveal turn — Stewie already half-gets it from the claim and reacts with attitude, not ignorance.`
+        : "",
       angleWindow.length
         ? `ANGLE ASSIGNMENTS — write a single script per angle below, and set that script's "angle" field to the angle's ID plus a short title (e.g. "${angleWindow[0].id} — my title"):\n${angleWindow.map((a) => formatInventoryAngleAssignment(a.id, a.brief)).join("\n")}`
         : "",
@@ -2519,7 +2606,7 @@ export async function generateCompanyScripts(params: {
       params.companyId === "dapital"
         ? "This Dapital inventory has no external source receipt. Do not state external metrics, specific asset moves, named-company events, market timing claims, prices, percentages, performance outcomes, or trading instructions. Personal scene counts such as two open tabs are allowed when they are plainly fictional behavior, not evidence. The one Dapital line may use only the approved canonical product truth; the server binds its approved official asset."
         : "This inventory has no external source receipt. Do not state external metrics, named-company policies, guaranteed outcomes, secret recording, invisibility, screen-share bypass, or a literal guide to defeating proctoring/anti-cheat systems. Personal scene counts are allowed when they are plainly fictional behavior, not evidence. The one Cluely line may use only the approved canonical live-context truth; the server binds its approved official asset.",
-      historicalHookExclusionPrompt(avoidHooks),
+      historicalHookExclusionPrompt(avoidHooks, strictSourceFreeCompany ? 12 : 90),
       `Each script must take a genuinely different angle and hook from the others in this batch — ${expectedCandidateCount} requested scripts means the same number of clearly different opening situations and sentence shapes.`,
     ], {
       companyId: params.companyId,
@@ -2547,7 +2634,7 @@ export async function generateCompanyScripts(params: {
       const rawResult = generationProvider === "anthropic"
         ? await claudeStructuredOutput<unknown>({
             prompt,
-            system: "You are a senior short-form dialogue writer. Follow every safety, structure, word-budget, and speaker rule exactly.",
+            system: "You are a senior short-form dialogue writer. Prioritize a coherent, natural conversation while following the supplied facts and output schema exactly.",
             schemaName: "company_scripts",
             schema,
             model: generationModel,
@@ -2585,6 +2672,34 @@ export async function generateCompanyScripts(params: {
       writerCompletedAt = new Date().toISOString();
       consecutiveProviderFailures = 0;
     } catch (error) {
+      const exhaustedStructuredOutput = error instanceof Error &&
+        /^Anthropic structured output for company_scripts reached max_tokens\.$/.test(error.message);
+      if (exhaustedStructuredOutput) {
+        // A normal three-script response is far below 8k output tokens. Treat
+        // truncation as a constrained-decoding failure, not as an instruction
+        // to raise the paid ceiling. Retry unresolved slots one at a time only
+        // for the default bounded workflow; an explicit attempt cap remains
+        // authoritative, and a one-script truncation fails immediately.
+        const fallback = sourceFreeInventoryMaxTokenFallback({
+          requestedCount: params.count,
+          acceptedCount: accepted.length,
+          attempts,
+          baseMaxAttempts,
+          expectedCandidateCount,
+          allowFallback: allowPartialTopUp && strictSourceFreeCompany,
+          fallbackAlreadyUsed: maxTokenFallbackUsed,
+        });
+        if (!fallback) {
+          throw error;
+        }
+        maxTokenFallbackUsed = true;
+        activeRequestBatchSize = fallback.requestBatchSize;
+        // The new base budget covers one isolated response per unresolved
+        // slot. The existing partial top-up may add at most one final request;
+        // later truncation, a large job, or a top-up truncation cannot expand
+        // the ceiling again.
+        baseMaxAttempts = fallback.baseMaxAttempts;
+      }
       if (!isRecoverableCompanyScriptsOutputError(error)) throw error;
       consecutiveProviderFailures += 1;
       if (debugRejections) {

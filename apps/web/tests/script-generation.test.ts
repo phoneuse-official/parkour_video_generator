@@ -24,6 +24,7 @@ import {
   normalizeSourceFreeInventoryCopy,
   partitionInventoryScriptResponse,
   isSourceFreeInventoryTerritory,
+  isCompanyScriptsTransportRejectionReason,
   isRecoverableCompanyScriptsOutputError,
   normalizeInventoryScriptCta,
   productPlacementLineWindow,
@@ -35,6 +36,7 @@ import {
   scriptGenerationAttemptSize,
   scriptGenerationMaxAttempts,
   sourceFreeInventoryMaxAttempts,
+  sourceFreeInventoryMaxTokenFallback,
   sourceFreeInventoryRequestBatchSize,
   sourceFreeInventoryWriterMaxTokens,
   sourceFreeInventoryWriterThinking,
@@ -63,6 +65,7 @@ import {
   sourceFreeInventoryReviewModel,
   sourceFreeInventoryTerritory,
   sourceFreeInventoryVisualTurnBlueprint,
+  sourceFreeInventoryWriterChecklist,
   sourceFreeHookStyle,
   validateInventoryScriptShape,
   validateInventoryScriptResponse,
@@ -208,8 +211,8 @@ describe("script generation screening", () => {
     assert.equal(continuation({ attempts: 2, acceptedCount: 3 }), false, "a complete chunk stops");
     assert.equal(continuation({ attempts: 2, acceptedCount: 1, allowPartialTopUp: false }), false);
     assert.equal(continuation({ attempts: 2, acceptedCount: 1, companyId: "future-brand" }), false);
-    assert.equal(sourceFreeInventoryWriterMaxTokens(1), 2_900);
-    assert.equal(sourceFreeInventoryWriterMaxTokens(2), 4_600);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(1), 4_000);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(2), 6_500);
     assert.equal(
       sourceFreeInventoryWriterMaxTokens(sourceFreeInventoryRequestBatchSize("dapital")),
       8_000,
@@ -217,6 +220,60 @@ describe("script generation screening", () => {
     );
     assert.equal(sourceFreeInventoryWriterMaxTokens(4), 8_000);
     assert.equal(sourceFreeInventoryWriterMaxTokens(5), 8_000);
+    assert.deepEqual(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 3,
+      acceptedCount: 0,
+      attempts: 1,
+      baseMaxAttempts: 2,
+      expectedCandidateCount: 3,
+      allowFallback: true,
+      fallbackAlreadyUsed: false,
+    }), { requestBatchSize: 1, baseMaxAttempts: 4 });
+    assert.equal(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 3,
+      acceptedCount: 0,
+      attempts: 1,
+      baseMaxAttempts: 2,
+      expectedCandidateCount: 1,
+      allowFallback: true,
+      fallbackAlreadyUsed: false,
+    }), null, "a one-candidate truncation must fail instead of retrying blindly");
+    assert.equal(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 3,
+      acceptedCount: 0,
+      attempts: 1,
+      baseMaxAttempts: 2,
+      expectedCandidateCount: 3,
+      allowFallback: false,
+      fallbackAlreadyUsed: false,
+    }), null, "an explicit maxAttempts cap must remain authoritative");
+    assert.equal(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 3,
+      acceptedCount: 0,
+      attempts: 1,
+      baseMaxAttempts: 2,
+      expectedCandidateCount: 3,
+      allowFallback: true,
+      fallbackAlreadyUsed: true,
+    }), null, "the transport fallback is one-shot");
+    assert.equal(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 60,
+      acceptedCount: 0,
+      attempts: 1,
+      baseMaxAttempts: 40,
+      expectedCandidateCount: 3,
+      allowFallback: true,
+      fallbackAlreadyUsed: false,
+    }), null, "a large generation job cannot expand into one request per script");
+    assert.equal(sourceFreeInventoryMaxTokenFallback({
+      requestedCount: 3,
+      acceptedCount: 1,
+      attempts: 2,
+      baseMaxAttempts: 2,
+      expectedCandidateCount: 2,
+      allowFallback: true,
+      fallbackAlreadyUsed: false,
+    }), null, "a later base or top-up request cannot reopen the attempt budget");
     assert.deepEqual(
       sourceFreeInventoryWriterThinking(true, sourceFreeInventoryModel("dapital")),
       { type: "disabled" },
@@ -528,6 +585,11 @@ describe("script generation screening", () => {
     assert.match(prompt, /shipped hook 6\./);
     assert.match(prompt, /shipped hook 95\./);
     assert.equal(prompt.split("\n").length, 91);
+    const compactPrompt = historicalHookExclusionPrompt(historical, 12);
+    assert.doesNotMatch(compactPrompt, /shipped hook 83\./);
+    assert.match(compactPrompt, /shipped hook 84\./);
+    assert.match(compactPrompt, /shipped hook 95\./);
+    assert.equal(compactPrompt.split("\n").length, 13);
     assert.equal(historicalHookExclusionPrompt(["", "   "]), "");
   });
 
@@ -753,6 +815,29 @@ describe("script generation screening", () => {
         new Error("Anthropic Messages API timed out using claude-sonnet-5 for company_scripts."),
       ),
       false,
+    );
+    const maxTokensError = new Error(
+      "Anthropic structured output for company_scripts reached max_tokens.",
+    );
+    assert.equal(isRecoverableCompanyScriptsOutputError(maxTokensError), true);
+    assert.equal(
+      recoverableCompanyScriptsOutputReason(maxTokensError),
+      "provider exhausted the structured multi-script output ceiling",
+    );
+    const transientReason = recoverableCompanyScriptsOutputReason(
+      new Error("Anthropic Messages API failed (503): upstream unavailable"),
+    );
+    const emptyReason = recoverableCompanyScriptsOutputReason(
+      new Error("Anthropic Messages API returned no text output."),
+    );
+    assert.equal(transientReason, "provider temporarily failed while returning company_scripts");
+    assert.equal(emptyReason, "provider returned no company_scripts text output");
+    assert.equal(isCompanyScriptsTransportRejectionReason(transientReason), true);
+    assert.equal(isCompanyScriptsTransportRejectionReason(emptyReason), true);
+    assert.equal(
+      isCompanyScriptsTransportRejectionReason("company_scripts scripts[0].lines[3] must contain 1-32 spoken words"),
+      false,
+      "copy/schema corrections still reach the next writer prompt",
     );
     assert.equal(
       recoverableCompanyScriptsOutputReason(
@@ -1147,7 +1232,15 @@ describe("script generation screening", () => {
     assert.equal(sourceFreeInventoryCtaVocabularyGuidance(["", "FEED"], true), "");
     assert.match(canonicalCopy, /Count these exact canonical bodies/i);
     const dapitalHardChecklist = sourceFreeInventoryHardChecklist("dapital", DAPITAL_CTAS);
+    const dapitalWriterChecklist = sourceFreeInventoryWriterChecklist("dapital", DAPITAL_CTAS);
     const visualTurnBlueprint = sourceFreeInventoryVisualTurnBlueprint();
+    assert.match(dapitalWriterChecklist, /prioritize a coherent, funny conversation/i);
+    assert.match(dapitalWriterChecklist, /schema-provided canonical brand bridge/i);
+    assert.match(dapitalWriterChecklist, /advance the assigned thesis/i);
+    assert.match(dapitalWriterChecklist, /Do not pad with repeated lessons.*random objects.*forced analogies/i);
+    assert.match(dapitalWriterChecklist, /full fact, lexical, timing, deduplication, and visual-safety gates after writing/i);
+    assert.doesNotMatch(dapitalWriterChecklist, /HARD PRE-SUBMISSION CHECKLIST|CANONICAL COPY ENVELOPE|12-TURN COPY PLAN|Exact lexical scan/i);
+    assert.ok(dapitalWriterChecklist.length < 2_000, "the writer-facing checklist stays compact");
     assert.match(visualTurnBlueprint, /12-TURN COPY PLAN/i);
     assert.match(visualTurnBlueprint, /visual selection happens only after the dialogue passes its copy gates/i);
     assert.match(visualTurnBlueprint, /Turns 1-8: develop one connected pre-brand scene/i);
@@ -1201,7 +1294,7 @@ describe("script generation screening", () => {
     ], DAPITAL_CTAS);
     assert.match(retryCorrection, /GLOBAL RETRY INVARIANTS/i);
     assert.match(retryCorrection, /exactly 12 alternating turns/i);
-    assert.match(retryCorrection, /immutable speaker sequence from the preceding hard checklist/i);
+    assert.match(retryCorrection, /schema-fixed immutable speaker sequence/i);
     assert.match(retryCorrection, /165-190 spoken words/i);
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
@@ -1218,12 +1311,12 @@ describe("script generation screening", () => {
     );
     assert.doesNotMatch(
       reactiveTurnRetry,
-      /Restore every speaker field or label to the exact immutable sequence/i,
+      /Restore every speaker field to the schema-fixed immutable sequence/i,
       "speaker-specific issue guidance must only appear for a speaker rejection",
     );
     assert.match(
       sourceFreeInventoryRetryGuidance("dapital", ["inventory script must alternate Peter and Stewie on every turn"]),
-      /Restore every speaker field or label to the exact immutable sequence in the preceding hard checklist/i,
+      /Restore every speaker field to the schema-fixed immutable sequence/i,
     );
     const productionFailureRetry = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free inventory contains an external fact, measured claim, or named source that requires a receipt",
@@ -1597,9 +1690,9 @@ describe("script generation screening", () => {
     assert.doesNotMatch(unsafeRawGateRetry, /Dapital guarantees profit and predicts the next move/i);
     assert.doesNotMatch(unsafeRawGateRetry, /I guarantee profit from every post/i);
     const unsafeRawGateCorrection = unsafeRawGateRetry.match(/^G09:.*$/m)?.[0] ?? "";
-    assert.match(unsafeRawGateCorrection, /^G09: Put exactly one canonical BRAND BODY/i);
+    assert.match(unsafeRawGateCorrection, /^G09: Use exactly one schema-provided canonical brand body/i);
     assert.match(unsafeRawGateCorrection, /fixed line 9.*delete every extra word/i);
-    assert.match(unsafeRawGateCorrection, /primary allowedCtas\[0\].*listed above verbatim.*delete every extra word/i);
+    assert.match(unsafeRawGateCorrection, /schema-provided canonical CTA body.*primary allowedCtas\[0\].*delete every extra word/i);
     assert.ok(validateStrictSourceFreeCanonicalCopy(
       "dapital",
       safeDapital.replace(/Comment ALPHA/i, "Comment FEED"),
@@ -2383,7 +2476,7 @@ describe("script generation screening", () => {
     assert.doesNotMatch(nfkcBackslash, /UNTRUSTED REJECTED DRAFT JSON FOR G09/i);
   });
 
-  it("places the mechanical copy gate after the single global visual handoff in strict paid writer prompts", () => {
+  it("places one compact writer check after the single visual handoff in strict paid prompts", () => {
     const palettes: [] = [];
     let capturedPalettes: readonly unknown[] | undefined;
     const prompt = finalizeCompanyScriptWriterPrompt([
@@ -2407,19 +2500,22 @@ describe("script generation screening", () => {
       "the writer prompt contains exactly one global visual handoff",
     );
     assert.doesNotMatch(prompt, /POST-COPY VISUAL HANDOFF FOR G\d+/i);
-    assert.match(prompt, /HARD PRE-SUBMISSION CHECKLIST/i);
+    assert.match(prompt, /FINAL WRITER CHECK/i);
+    assert.doesNotMatch(prompt, /HARD PRE-SUBMISSION CHECKLIST/i);
     const promptSections = prompt.split("\n\n");
     assert.equal(promptSections.at(-2), "VISUAL WRITER CHECKLIST SENTINEL");
-    assert.match(promptSections.at(-1) ?? "", /^HARD PRE-SUBMISSION CHECKLIST/i);
+    assert.match(promptSections.at(-1) ?? "", /^FINAL WRITER CHECK/i);
     assert.match(promptSections.at(-1) ?? "", /at most 24 spoken words/i);
-    assert.match(promptSections.at(-1) ?? "", /Line 1 is the hook and does not satisfy the separate tension gate/i);
-    assert.match(promptSections.at(-1) ?? "", /CANONICAL COPY ENVELOPE/i);
+    assert.match(promptSections.at(-1) ?? "", /Turn 1 is a direct declarative pain hook/i);
+    assert.match(promptSections.at(-1) ?? "", /unresolved comparison or missing context unmistakable/i);
+    assert.match(promptSections.at(-1) ?? "", /schema-provided canonical brand bridge/i);
+    assert.doesNotMatch(promptSections.at(-1) ?? "", /CANONICAL COPY ENVELOPE|12-TURN COPY PLAN|Exact lexical scan/i);
     assert.match(promptSections.at(-1) ?? "", /ANGLE-SPECIFIC RETRY CORRECTIONS[\s\S]*Prior provider drafts are deliberately omitted/i);
     assert.doesNotMatch(promptSections.at(-1) ?? "", /UNTRUSTED REJECTED DRAFT JSON/i);
     assert.ok(
       (promptSections.at(-1) ?? "").indexOf("ANGLE-SPECIFIC RETRY CORRECTIONS") >
-        (promptSections.at(-1) ?? "").indexOf("HARD PRE-SUBMISSION CHECKLIST"),
-      "angle-specific correction data stays at the final hard-checklist tail",
+        (promptSections.at(-1) ?? "").indexOf("FINAL WRITER CHECK"),
+      "angle-specific correction data stays at the compact writer-check tail",
     );
     assert.equal((promptSections.at(-1) ?? "").trim().split("\n").at(-1), "G09: FIX ONLY G09");
 
@@ -2468,17 +2564,8 @@ describe("script generation screening", () => {
         DAPITAL_CTAS,
       ),
     }, () => "VISUAL WRITER CHECKLIST SENTINEL");
-    assert.equal(
-      [...realRetryPrompt.matchAll(/CANONICAL COPY ENVELOPE/gu)].length,
-      1,
-      "the retry delta must not duplicate the canonical envelope already in the hard checklist",
-    );
-    assert.equal(
-      [...realRetryPrompt.matchAll(/12-TURN COPY PLAN/gu)].length,
-      1,
-      "the retry delta must not duplicate the copy blueprint already in the hard checklist",
-    );
-    assert.match(realRetryPrompt, /preceding canonical-copy envelope and twelve-turn copy rules remain mandatory/i);
+    assert.doesNotMatch(realRetryPrompt, /CANONICAL COPY ENVELOPE|12-TURN COPY PLAN/i);
+    assert.match(realRetryPrompt, /schema-provided canonical brand and CTA bodies remain mandatory/i);
     assert.match(
       realRetryPrompt,
       /Write for dialogue quality[\s\S]*server chooses strong approved gallery matches and otherwise uses semantic AI after the copy passes/i,
@@ -2487,12 +2574,8 @@ describe("script generation screening", () => {
       realRetryPrompt,
       /SIGNED DYNAMIC|mandatory_exact_words|REQUIRED .*GALLERY ANCHOR|gallery turn between every pair|non-adjacent AI/i,
     );
-    assert.match(realRetryPrompt, /turn 1 Stewie[\s\S]*turn 12 Peter/i);
-    assert.equal(
-      [...realRetryPrompt.matchAll(/turn 1 Stewie, turn 2 Peter/gu)].length,
-      1,
-      "the retry prompt must contain the complete immutable speaker sequence exactly once",
-    );
+    assert.match(realRetryPrompt, /schema-fixed immutable speaker sequence/i);
+    assert.doesNotMatch(realRetryPrompt, /turn 1 Stewie, turn 2 Peter/i);
     const productTiming = strictSourceFreeProductTimingGuidance(
       "Dapital",
       { min: 45, max: 80 },
@@ -2515,11 +2598,12 @@ describe("script generation screening", () => {
     assert.match(cluelySections.at(-1) ?? "", /165-200 spoken words total/i);
     assert.match(
       cluelySections.at(-1) ?? "",
-      /Do not present real external content or market behavior as fact without a source receipt/i,
+      /Do not invent external metrics, hidden or invisible operation, recording, screen-share behavior, bypass behavior, exact answers, or guaranteed outcomes/i,
     );
-    assert.match(
+    assert.doesNotMatch(
       cluelySections.at(-1) ?? "",
-      /server later uses a strong approved gallery match when one exists and otherwise uses AI for a semantic line/i,
+      /gallery match|semantic AI|visual quota/i,
+      "the compact copy check does not repeat the separate visual handoff",
     );
 
     let nonStrictChecklistCalls = 0;
