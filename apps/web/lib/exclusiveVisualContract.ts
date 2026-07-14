@@ -874,7 +874,12 @@ function canonicalJson(value: unknown): string {
     return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   }
   if (value && typeof value === "object") {
+    // Skip undefined-valued keys so the digest follows JSON semantics: the
+    // server digests its in-memory contract, but JSON.stringify drops
+    // undefined keys from the HTTP response, so a client recomputing over
+    // the round-tripped contract must produce the identical canonical form.
     return `{${Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
       .join(",")}}`;

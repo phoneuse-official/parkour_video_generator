@@ -218,6 +218,39 @@ function legacyQualityContractFor(script: string, number: number): ExclusiveVisu
 }
 
 describe("exclusive client auto-resume selection", () => {
+  it("keeps the contract digest stable across a JSON round-trip", () => {
+    // The server digests its in-memory contract; the render CLI recomputes
+    // over the JSON.parse(JSON.stringify(...)) copy from the HTTP response.
+    // undefined-valued keys are dropped by JSON serialization, so they must
+    // not contribute to the canonical digest either — a mismatch here fails
+    // every exclusive contract preflight.
+    const contract = {
+      version: "golden-v1",
+      companyId: "dapital",
+      referenceId: "G01",
+      scriptSha256: "a".repeat(64),
+      approved: true,
+      errors: [],
+      authoringAnchors: undefined,
+      lines: [{
+        lineNumber: 1,
+        spokenText: "line",
+        expectation: "semantic",
+        slot: "hook_graphic",
+        visualIntent: "hook_graphic: line",
+        assetIds: [],
+        allowAiConcept: true,
+        continuePreviousVisual: false,
+        sourceReceipt: undefined,
+      }],
+    } as never;
+    const roundTripped = JSON.parse(JSON.stringify(contract)) as never;
+    assert.equal(
+      exclusiveVisualContractDigest(contract),
+      exclusiveVisualContractDigest(roundTripped),
+    );
+  });
+
   it("keeps Exclusive render concurrency server-authoritative at one", () => {
     const normalized = batchModule.normalizeClientBatchParams("dapital", {
       count: 3,
