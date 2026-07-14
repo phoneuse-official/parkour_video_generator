@@ -245,15 +245,15 @@ describe("script generation screening", () => {
     assert.equal(continuation({ attempts: 2, acceptedCount: 3 }), false, "a complete chunk stops");
     assert.equal(continuation({ attempts: 2, acceptedCount: 1, allowPartialTopUp: false }), false);
     assert.equal(continuation({ attempts: 2, acceptedCount: 1, companyId: "future-brand" }), false);
-    assert.equal(sourceFreeInventoryWriterMaxTokens(1), 4_000);
-    assert.equal(sourceFreeInventoryWriterMaxTokens(2), 6_500);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(1), 8_000);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(2), 12_000);
     assert.equal(
       sourceFreeInventoryWriterMaxTokens(sourceFreeInventoryRequestBatchSize("dapital")),
-      8_000,
-      "the default strict count=3 request must not reuse the exhausted 6,300-token budget",
+      16_000,
+      "the strict ceiling must clear worst-case anchor-bearing JSON (16.7KB staged for 2 scripts)",
     );
-    assert.equal(sourceFreeInventoryWriterMaxTokens(4), 8_000);
-    assert.equal(sourceFreeInventoryWriterMaxTokens(5), 8_000);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(4), 16_000);
+    assert.equal(sourceFreeInventoryWriterMaxTokens(5), 16_000);
     assert.deepEqual(sourceFreeInventoryMaxTokenFallback({
       requestedCount: 3,
       acceptedCount: 0,

@@ -285,9 +285,13 @@ export function sourceFreeInventoryMaxTokenFallback(params: {
  * exceptional truncated multi-script response to one script per request. */
 export function sourceFreeInventoryWriterMaxTokens(expectedCandidateCount: number): number {
   const candidateCount = Math.max(1, Math.floor(expectedCandidateCount));
-  if (candidateCount >= 3) return 8_000;
-  if (candidateCount === 2) return 6_500;
-  return 4_000;
+  // Calibrated against real transactions: a 2-script strict staged response
+  // measured 16.7KB of JSON (canary 6531364, 2026-07-14) — over the old 6.5k
+  // ceiling on its own. The anchor-bearing strict schema roughly doubled
+  // output size, so the ceiling must clear worst-case JSON, not average.
+  if (candidateCount >= 3) return 16_000;
+  if (candidateCount === 2) return 12_000;
+  return 8_000;
 }
 
 /** Strict structured inventory needs its entire output budget for JSON copy;
