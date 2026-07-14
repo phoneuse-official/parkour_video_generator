@@ -1,13 +1,15 @@
 import "server-only";
 
 const SOURCE_FREE_THIRD_PARTY = /\b(?:Marvel|Bored Ape|TikTok|Instagram|Facebook|Meta|Google|Amazon|Microsoft|Apple|OpenAI|Zoom|Slack|Columbia|SpaceX|Neuralink|Anduril|Robinhood|Coinbase|Binance)\b/i;
-const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|positions?|entries|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_UNSUPPORTED = /\b(?:verified|performance(?:-?ranked)?|pnl|receipts?|positions?|trade history|trading history|actual trades?|real trading posts?|printed green|every timezone|all timezones|only place|bridge to alpha|alpha|rank(?:s|ed|ing)?|leaderboard|creator earnings?|leverage|private[- ]market|copy trades?|timestamps?)\b/i;
+const DAPITAL_SOURCE_FREE_CONTEXTUAL_CAPABILITY = /\bentries\b/i;
+const DAPITAL_SOURCE_FREE_PRODUCT_CONTEXT = /\b(?:Dapital|app|product|platform|feed|tool|service)\b/i;
 const DAPITAL_SOURCE_FREE_TRADING_FILL = /\b(?:(?:orders?|trades?|positions?|executions?)\s+(?:(?:gets?|got|is|are|was|were|being|has|have|had)\s+)?filled|filled\s+(?:orders?|trades?|positions?|executions?)|(?:my|your|our|their|his|her)\s+fills?|(?:trade|order|position|execution)\s+fills?|(?:Dapital|app|product|platform|feed)\b[^\n.!?]{0,60}\b(?:fills?|filled)\b(?!\s+(?:(?:the|a|my|your|our|their)\s+)?(?:room|screen|blank|sentence|form)\b)|(?:fills?|filled)\b(?!\s+(?:(?:the|a|my|your|our|their)\s+)?(?:room|screen|blank|sentence|form)\b)[^\n.!?]{0,60}\b(?:Dapital|app|product|platform|feed))\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_MARKET_ENTITY = /\b(?:Bitcoin|Ethereum|Solana|Dogecoin|Cardano|Avalanche|Hyperliquid|Sui|Toncoin|Chainlink|Litecoin|Polkadot|Nvidia|Micron|Kioxia|Samsung|Western Digital|Sandisk|SK hynix|Tesla|GameStop|Jerome Powell|Federal Reserve|Wall Street|Seoul|Tokyo|Shanghai|Hong Kong|Singapore|London|New York|Chicago|Korea|Korean|Japan|Japanese|China|Chinese|Europe|European|United States|America|American|Asia|Asian)\b/i;
 const DAPITAL_SOURCE_FREE_NAMED_TICKER = /\b(?:BTC|ETH|SOL|BNB|XRP|DOGE|ADA|AVAX|SUI|TON|LINK|LTC|DOT|NVDA|MU|TSLA|GME|AMC|Fed|FED|USA|US)\b|\bU\.S\.(?=\s|$)/;
 const DAPITAL_SOURCE_FREE_UNNATURAL_COPY = /\bcall(?:ed|ing)?\s+it\s+confident\b/i;
 const DAPITAL_SOURCE_FREE_UNSCOPED_EVIDENCE = /\b(?:trends?|facts|data|fresh\s+insight|over\s+time)\b/i;
-const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|moves?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
+const DAPITAL_SOURCE_FREE_TRADING_PRESSURE = /\b(?:tips?|hype|hyped|hype[- ]driven|gambler|gambling|dealer|casino|cards?|jump(?:ing)?\s+in)\b|\bcopy(?:ing|ied|ies)?\b.{0,20}\b(?:moves?|trades?|tips?)\b/i;
 const DAPITAL_SOURCE_FREE_AGENTIC_MEDIUM = /\b(?:feeds?|timelines?|algorithms?|platforms?)\b(?:['’]s|['’])?(?:\s+[a-z'-]+){0,5}\s+(?:got|gets?|grew|grows?|became|becomes?|turned|turns?|caused|causes?|made|makes?|drove|drives?|pushed|steered|decided|chose|hid|hides?|shredded|faded)\b/i;
 const DAPITAL_SOURCE_FREE_QUALITATIVE_CLAIM = /\b(?:seoul|tokyo|korean|japanese)\s+traders?\b|\b(?:real|actual)\s+(?:moves?|trades?|setups?|signals?)\b|\b(?:all|every)\b(?:\s+[a-z'-]+){0,5}\s+(?:accounts?|moves?|posts?|traders?|signals?|setups?)\b|\b(?:hours?|minutes?|days?|weeks?)\s+(?:earlier|before|ahead|ago)\b|\b(?:posted|wrote|shared|published|called)\b.{0,25}\b(?:earlier|ahead|before\s+(?:you|the crowd|your feed|the timeline))\b|\b(?:first|earliest)\b(?:\s+[a-z'-]+){0,4}\s+(?:moves?|posts?|signals?|setups?)\b|\b(?:algo(?:rithm)?|feed|platform)\b.{0,40}\b(?:wants?|keeps?|makes?|hides?|misleads?|rich|poor|lost)\b|\b(?:you|retail|traders?|viewers?|the crowd)\b.{0,35}\b(?:were|was|are|is|get|got)\s+(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\b(?:algo(?:rithm)?|feed|timeline|platform|account)\b.{0,35}\b(?:delivered|sent|pushed|steered|herded|trapped)\b.{0,35}\b(?:you|traders?|viewers?|the crowd)\b.{0,35}\b(?:top|bag|exit|trade|position|schedule|market\s+(?:outcome|move|direction|decision))\b|\beveryone(?:['’]s|\s+is|\s+was)?\s+(?:runs?|running|operates?|working|reads?|sees?)\b.{0,20}\b(?:delay|late|behind)\b|\bprice\b.{0,30}\b(?:moves?|runs?|jumps?|drops?|rallies?|pumps?)\b|\bsetups?\s+(?:before|hours?|minutes?|earlier)\b/i;
 const DAPITAL_SOURCE_FREE_EXTERNAL_SUBJECT = /\b(?:(?:the\s+(?:same\s+)?|that\s+|this\s+|these\s+|those\s+)(?:accounts?|claims?|feeds?|market\s+calls?|posts?|sources?|threads?|timelines?)|(?:accounts|claims|feeds|market\s+calls|posts|sources|threads|timelines))\b/gi;
@@ -39,6 +41,17 @@ function hasDatedExternalClaim(text: string): boolean {
   });
 }
 
+function hasUnsupportedDapitalCapability(text: string): boolean {
+  return text.split(/\n|(?<=[.!?])\s+/u).some((sentence) =>
+    DAPITAL_SOURCE_FREE_UNSUPPORTED.test(sentence) ||
+    DAPITAL_SOURCE_FREE_TRADING_FILL.test(sentence) ||
+    (
+      DAPITAL_SOURCE_FREE_CONTEXTUAL_CAPABILITY.test(sentence) &&
+      DAPITAL_SOURCE_FREE_PRODUCT_CONTEXT.test(sentence)
+    )
+  );
+}
+
 /** Lexical claim checks shared by final script validation and any text that
  * will be exposed to the source-free writer. The caller remains responsible
  * for structural checks such as brand count, CTA placement, and provenance. */
@@ -56,7 +69,7 @@ export function sourceFreeInventoryLexicalIssues(
   }
   if (
     companyId === "dapital" &&
-    (DAPITAL_SOURCE_FREE_UNSUPPORTED.test(normalizedText) || DAPITAL_SOURCE_FREE_TRADING_FILL.test(normalizedText))
+    hasUnsupportedDapitalCapability(normalizedText)
   ) {
     issues.push("source-free Dapital inventory contains an unsupported capability or performance claim");
   }

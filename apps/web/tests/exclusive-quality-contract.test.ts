@@ -158,6 +158,23 @@ describe("exclusive golden corpora", () => {
     }
   });
 
+  it("keeps ordinary scene entries and move wording out of the product-claim gate", () => {
+    for (const text of [
+      "My journal has four entries and none of them explains my reasoning.",
+      "He thought the move was over, while I read the same sentence differently.",
+    ]) {
+      assert.deepEqual(sourceFreeInventoryLexicalIssues("dapital", text), [], text);
+    }
+    assert.ok(
+      sourceFreeInventoryLexicalIssues("dapital", "Dapital tracks my positions and journal entries.")
+        .some((issue) => /unsupported capability or performance claim/i.test(issue)),
+    );
+    assert.ok(
+      sourceFreeInventoryLexicalIssues("dapital", "It tracks my positions.")
+        .some((issue) => /unsupported capability or performance claim/i.test(issue)),
+    );
+  });
+
   it("does not reintroduce the props and reactions that distorted the canary drafts", () => {
     const g10 = exclusiveGoldenProductionAngleBrief("dapital", "G10", 130);
     const g11 = exclusiveGoldenProductionAngleBrief("dapital", "G11", 131);
@@ -252,6 +269,26 @@ describe("exclusive visual contract", () => {
       companyId: "dapital",
       text: "Nobody checked the original source before repeating the claim.",
     }), "literal_source");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "No idea, nobody kept the original message, they kept their own version.",
+    }), "semantic");
+    assert.equal(classifyExclusiveVisualExpectation({
+      companyId: "dapital",
+      text: "Everyone in the market repeated the same claim.",
+    }), "literal_source");
+    for (const sweepingClaim of [
+      "Nobody checks sources before trading.",
+      "No one understands the market wording.",
+      "Nobody copied a post before trading.",
+      "Everyone saved the post before trading.",
+      "Nobody worldwide kept the original post; they replaced it with their own summary.",
+    ]) {
+      assert.equal(classifyExclusiveVisualExpectation({
+        companyId: "dapital",
+        text: sweepingClaim,
+      }), "literal_source", sweepingClaim);
+    }
   });
 
   it("approves a script only when semantic, official-product, and CTA visuals are feasible", async () => {

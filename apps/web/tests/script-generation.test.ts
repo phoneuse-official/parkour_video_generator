@@ -155,6 +155,36 @@ const G11_CANARY_SCRIPT = [
   "Peter: Comment ALPHA and I'll send you my checklist for comparing source notes.",
 ].join("\n");
 
+const PARAPHRASE_CANARY_SCRIPT = [
+  "Stewie: I texted my buddy's take on the trade to three friends and got three totally different summaries back.",
+  "Peter: Three summaries of one post means at least two of your friends are guessing.",
+  "Stewie: They read it fast and told me what it meant, that's not guessing, that's efficient.",
+  "Peter: Fast isn't the same as accurate, you just got three quick opinions wearing one quote.",
+  "Stewie: Fine, so which paraphrase was actually closest to what the original guy typed?",
+  "Peter: No idea, nobody kept the original message, they just kept their own version of it.",
+  "Stewie: So I basically built a trade on a paraphrase of a paraphrase of a paraphrase.",
+  "Peter: Right, and none of you slowed down long enough to notice the wording didn't match.",
+  "Stewie: That is why I use Dapital to keep market posts together while comparing them.",
+  "Peter: Good, now you're checking wording instead of trusting whoever texted you first.",
+  "Stewie: Turns out my friends' three summaries all missed the same one line.",
+  "Peter: Comment ALPHA and I'll send you my workflow for checking original posts.",
+].join("\n");
+
+const CONFIDENCE_JOURNAL_CANARY_SCRIPT = [
+  "Stewie: My trade journal just says 'felt right' for the last four entries in a row, no reasons at all.",
+  "Peter: Four entries and zero reasons, that's not a journal, that's just a confidence streak talking.",
+  "Stewie: I was confident because the setup looked exactly like the last winning one.",
+  "Peter: Looked like isn't a reason, what was the actual question you were even answering?",
+  "Stewie: The question was whether to buy, and my gut said obviously yes.",
+  "Peter: Your gut really isn't the question, the question needed you to check what the post actually claimed.",
+  "Stewie: I never actually reread the claim, I just remembered feeling sure about it.",
+  "Peter: That's the whole journal, Stewie, four entries of confidence and zero comparison.",
+  "Stewie: Dapital helps me keep market posts together while I compare what they say.",
+  "Peter: Better, now write down the actual question before you write down how you felt.",
+  "Stewie: Fine, new entry: question first, feelings second, comparison before confidence this time.",
+  "Peter: Comment ALPHA and I'll send you my checklist for tracing claims to original posts.",
+].join("\n");
+
 describe("script generation screening", () => {
   it("requests only the remaining scripts and maps SOP percentages without an off-by-one", () => {
     assert.equal(inventoryScriptFromLines(INVENTORY_SHAPE_SCRIPT.split("\n")), INVENTORY_SHAPE_SCRIPT);
@@ -464,6 +494,37 @@ describe("script generation screening", () => {
     const exclusiveReport = validateExclusiveBatchScript("dapital", G11_CANARY_SCRIPT);
     assert.equal(exclusiveReport.ok, true, exclusiveReport.errors.join("\n"));
     assert.ok(!exclusiveReport.errors.some((error) => /before an inferred tension/i.test(error)));
+  });
+
+  it("lets bounded paraphrase and confidence-journal canaries reach semantic review", () => {
+    for (const script of [PARAPHRASE_CANARY_SCRIPT, CONFIDENCE_JOURNAL_CANARY_SCRIPT]) {
+      assert.deepEqual(validateProductionInventoryScript("dapital", script), []);
+      const exclusiveReport = validateExclusiveBatchScript("dapital", script);
+      assert.equal(exclusiveReport.ok, true, exclusiveReport.errors.join("\n"));
+      assert.ok(!exclusiveReport.errors.some((error) => /before an inferred tension/i.test(error)));
+    }
+    assert.ok(
+      validateExclusiveBatchScript("dapital", CONFIDENCE_JOURNAL_CANARY_SCRIPT).warnings
+        .some((warning) => /before an inferred tension/i.test(warning)),
+    );
+    for (const capabilityLine of [
+      "It tracks my journal entries.",
+      "It stores my journal entries.",
+      "It logs my journal entries.",
+      "It records my journal entries.",
+      "Seriously, it stores my journal entries.",
+      `It stores ${"a very long chain of ordinary filler words ".repeat(10)}before my journal entries.`,
+    ]) {
+      const pronounCapabilityBypass = CONFIDENCE_JOURNAL_CANARY_SCRIPT.replace(
+        "Better, now write down the actual question before you write down how you felt.",
+        capabilityLine,
+      );
+      assert.ok(
+        validateProductionInventoryScript("dapital", pronounCapabilityBypass)
+          .some((issue) => /product capabilities on fixed line 9|pronoun-based product capability/i.test(issue)),
+        capabilityLine,
+      );
+    }
   });
 
   it("keeps golden references, briefs, and final numbers bound through disorder and retry", () => {
@@ -1284,10 +1345,10 @@ describe("script generation screening", () => {
     assert.match(dapitalHardChecklist, /single brand bridge only/i);
     assert.match(dapitalHardChecklist, /fictional scene, quotation, screenshot, joke, warning, or negative example/i);
     assert.match(dapitalHardChecklist, /buy, sell, long, short, position/i);
-    assert.match(dapitalHardChecklist, /nobody, no one, everyone, everybody, all, every, most, or many/i);
+    assert.match(dapitalHardChecklist, /sweeping claims about real markets, groups, or outcomes/i);
     assert.match(dapitalHardChecklist, /research, report, study, survey, data, article/i);
     assert.match(dapitalHardChecklist, /two tabs are allowed.*two days/i);
-    assert.match(dapitalHardChecklist, /bounded personal time anchor is allowed/i);
+    assert.match(dapitalHardChecklist, /bounded personal group or time anchor is allowed/i);
     assert.match(dapitalHardChecklist, /CANONICAL COPY ENVELOPE/i);
     const retryCorrection = sourceFreeInventoryRetryGuidance("dapital", [
       "source-free Dapital inventory contains an unsupported qualitative market claim",
@@ -1301,7 +1362,7 @@ describe("script generation screening", () => {
     assert.match(retryCorrection, /personal and bounded/i);
     assert.match(retryCorrection, /complete sentence with terminal punctuation/i);
     assert.match(retryCorrection, /line-opening It/i);
-    assert.match(retryCorrection, /bounded personal time anchor is allowed/i);
+    assert.match(retryCorrection, /bounded personal group or time anchor is allowed/i);
     assert.match(retryCorrection, /That question/i);
     const retiredReactiveTurnRetry = sourceFreeInventoryRetryGuidance(
       "dapital",
@@ -1324,7 +1385,7 @@ describe("script generation screening", () => {
       "Line 8: Product appears before an inferred tension line.",
       "company_scripts scripts[0].lines[3] must contain 1-32 spoken words (got 33)",
     ], DAPITAL_CTAS);
-    assert.match(productionFailureRetry, /universal claim words such as nobody/i);
+    assert.match(productionFailureRetry, /sweeping universal claims about real external groups or outcomes/i);
     assert.match(productionFailureRetry, /Remove buy, sell, long, short/i);
     assert.match(productionFailureRetry, /at most 24 spoken words/i);
     assert.match(productionFailureRetry, /two days/i);
@@ -1352,7 +1413,7 @@ describe("script generation screening", () => {
     const dapitalOnlyIssueCorrections = [
       {
         reason: "unsupported qualitative market claim",
-        correction: /Remove external timing claims, universal claims using every, all, most, or many/i,
+        correction: /Remove external timing claims, sweeping claims about real groups or outcomes/i,
       },
       {
         reason: "trading advice or action language",
@@ -1388,9 +1449,9 @@ describe("script generation screening", () => {
     ], ["G09", "G10", "G11"], DAPITAL_CTAS);
     assert.match(perAngleRetry, /GLOBAL RETRY INVARIANTS/i);
     assert.match(perAngleRetry, /G09:.*165-190 spoken words/i);
-    assert.match(perAngleRetry, /G10:.*Remove universal claim words/i);
+    assert.match(perAngleRetry, /G10:.*Remove sweeping universal claims/i);
     assert.match(perAngleRetry, /G11:.*A concrete line-1 pain hook may establish the problem/i);
-    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /universal claim words/i);
+    assert.doesNotMatch(perAngleRetry.match(/^G09:.*$/m)?.[0] ?? "", /sweeping universal claims/i);
     const compoundProviderRetry = sourceFreeInventoryRetryGuidanceByAngle("dapital", [{
       angle: "G09, G10, G11",
       reasons: ["provider returned a company_scripts object that failed the local schema"],
@@ -1952,7 +2013,7 @@ describe("script generation screening", () => {
       previouslyAcceptedNowRejectedCanary,
       /\bDapital\b/i,
       DAPITAL_CTAS,
-    ).some((issue) => /qualitative market claim/i.test(issue)));
+    ).some((issue) => /qualitative market claim|trading advice or action language/i.test(issue)));
     const paidPredictionCanary = [
       "Peter: The loudest guy in your trading chat is paid every time you react.",
       "Stewie: The momentum keeps my feed interesting even when the context stays unclear.",

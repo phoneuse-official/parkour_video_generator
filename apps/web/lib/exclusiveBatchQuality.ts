@@ -111,10 +111,18 @@ export function validateExclusiveBatchScript(
   const sop = buildSopComplianceReport({ plannedSegments: planned, company, scriptMode: "soft_ad_short" });
   for (const issue of sop.issues.filter((item) => item.area === "script")) {
     const message = `${issue.lineNumber ? `Line ${issue.lineNumber}: ` : ""}${issue.message}`;
+    if (issue.severity === "warning" && /Product appears before an inferred tension line\./i.test(issue.message)) {
+      // A late bridge can be structurally valid even when the lightweight
+      // tension vocabulary misses natural conflict such as opposite readings,
+      // a wrong call, or a journal with no reasons. Keep the signal for the
+      // semantic reviewer; only an actually early bridge remains a hard error.
+      warnings.push(message);
+      continue;
+    }
     // The general SOP report uses warnings for editor-review workflows, but an
     // unattended Exclusive batch has no human review stop between selection
-    // and rendering. Treat every script SOP issue as a hard inventory failure
-    // so early product bridges and unrecognized CTAs cannot ship silently.
+    // and rendering. Other script SOP issues remain hard inventory failures so
+    // early product bridges and unrecognized CTAs cannot ship silently.
     errors.push(message);
   }
   if (!new RegExp(`\\b(?:${[company.name, ...company.mentionAliases]

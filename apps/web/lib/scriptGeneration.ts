@@ -666,8 +666,8 @@ export function sourceFreeInventoryHardChecklist(
   ];
   if (companyId === "dapital") {
     shared.push(
-      "Even inside a fictional scene, quotation, screenshot, joke, warning, or negative example, do not write buy, sell, long, short, position, trade amount, profit or loss amount, price movement, prediction, earlier-or-later market timing, or universal claims using nobody, no one, everyone, everybody, all, every, most, or many.",
-      "Do not make a dated external market claim or a universal claim using every, all, most, or many. A bounded personal time anchor is allowed when it describes only the speaker's own notes or memory and asserts no outside event, result, or timing advantage.",
+      "Even inside a fictional scene, quotation, screenshot, joke, warning, or negative example, do not write buy, sell, long, short, position, trade amount, profit or loss amount, price movement, prediction, earlier-or-later market timing, or sweeping claims about real markets, groups, or outcomes.",
+      "Do not make a dated external market claim or a sweeping universal claim about accounts, traders, posts, signals, or markets. A clearly bounded personal group or time anchor is allowed when it describes only the speaker's own scene, notes, or memory and asserts no outside event, result, or timing advantage.",
       "Do not use evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, or trade history in spoken dialogue. Personal object counts such as two tabs are allowed; measured time spans such as two days and counts tied to users, traders, results, or performance are not.",
       "Use only personal source-comparison language. Do not turn a post, translation, feed, timeline, or algorithm into an agent that predicts, decides, pushes, hides, traps, or changes a market outcome.",
     );
@@ -758,10 +758,10 @@ function sourceFreeInventoryIssueRetryGuidance(companyId: string, reasons: reado
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /qualitative market claim/i.test(reason))) {
-    corrections.push("Remove external timing claims, universal claims using every, all, most, or many, trends, facts, data, fresh insight, over time, hype, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. A bounded personal time anchor is allowed only when it does not assert an outside event, result, or timing advantage.");
+    corrections.push("Remove external timing claims, sweeping claims about real groups or outcomes, trends, facts, data, fresh insight, over time, unsupported hype or performance claims, real moves, actual trades, and any feed, timeline, algorithm, or platform acting like a person. A clearly bounded personal group or time anchor is allowed only when it does not assert an outside event, result, or timing advantage.");
   }
   if (reasons.some((reason) => /external fact|measured claim|named source|literal.source/i.test(reason))) {
-    corrections.push("Remove universal claim words such as nobody, no one, everyone, everybody, all, every, most, and many; a fictional or quoted universal still fails the source-free gate. Remove evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
+    corrections.push("Remove sweeping universal claims about real external groups or outcomes; a clearly bounded personal or fictional group may use ordinary quantifiers when its scope is explicit. Remove evidence-triggering words such as research, report, study, survey, data, article, according to, verified, timestamp, leaderboard, PnL, receipts, and trade history. Do not use measured time spans such as two days or attribute unverified real-world content, timing, performance, or outcomes to a post, screenshot, translation, chart, pattern, or source. Describe only the speaker's uncertainty using nouns already established in the scene; do not introduce a new note, page, or prop solely to pass the tension gate.");
   }
   if (companyId === "dapital" &&
     reasons.some((reason) => /trading advice|action language/i.test(reason))) {
@@ -833,7 +833,7 @@ function sourceFreeInventoryRetryInvariant(
   ];
   if (companyId === "dapital") {
     invariants.push(
-      "Do not make dated external market claims or universal claims using every, all, most, or many. A bounded personal time anchor is allowed when it does not assert an external event, result, or timing advantage.",
+      "Do not make dated external market claims or sweeping universal claims about real groups or outcomes. A clearly bounded personal group or time anchor is allowed when it does not assert an external event, result, or timing advantage.",
     );
   }
   const primaryCta = allowedCtas[0]?.trim();
@@ -1217,9 +1217,13 @@ export function normalizeInventoryBrandBridge(
   return lines.join("\n");
 }
 
-const SOURCE_FREE_PRODUCT_CAPABILITY_VERB = String.raw`(?:answer(?:s|ed|ing)?|choose|chooses|chose|chosen|choosing|compar(?:e|es|ed|ing)|compos(?:e|es|ed|ing)|decid(?:e|es|ed|ing)|draft(?:s|ed|ing)?|filter(?:s|ed|ing)?|generat(?:e|es|ed|ing)|hear(?:s|d|ing)?|help(?:s|ed|ing)?|keep(?:s|ing)?|kept|listen(?:s|ed|ing)?|organiz(?:e|es|ed|ing)|predict(?:s|ed|ing)?|read(?:s|ing)?|recommend(?:s|ed|ing)?|show(?:s|ed|ing)?|simplif(?:y|ies|ied|ying)|suggest(?:s|ed|ing)?|summariz(?:e|es|ed|ing)|surfac(?:e|es|ed|ing)|tell(?:s|ing)?|told|translat(?:e|es|ed|ing)|write|writes|wrote|written|writing)`;
+const SOURCE_FREE_PRODUCT_CAPABILITY_VERB = String.raw`(?:answer(?:s|ed|ing)?|choose|chooses|chose|chosen|choosing|compar(?:e|es|ed|ing)|compos(?:e|es|ed|ing)|decid(?:e|es|ed|ing)|draft(?:s|ed|ing)?|filter(?:s|ed|ing)?|generat(?:e|es|ed|ing)|hear(?:s|d|ing)?|help(?:s|ed|ing)?|keep(?:s|ing)?|kept|listen(?:s|ed|ing)?|organiz(?:e|es|ed|ing)|predict(?:s|ed|ing)?|read(?:s|ing)?|recommend(?:s|ed|ing)?|show(?:s|ed|ing)?|simplif(?:y|ies|ied|ying)|suggest(?:s|ed|ing)?|summariz(?:e|es|ed|ing)|surfac(?:e|es|ed|ing)|tell(?:s|ing)?|told|track(?:s|ed|ing)?|translat(?:e|es|ed|ing)|write|writes|wrote|written|writing)`;
 const SOURCE_FREE_POST_BRAND_IT_CAPABILITY_SUBJECT = new RegExp(
   String.raw`(?:^|[.!?]\s+)(?:(?:[A-Za-z][A-Za-z'’-]*(?:\s+[A-Za-z][A-Za-z'’-]*){0,2})[,.!?]\s+|(?:but|well|so|then|right|now|fair|fine|good|exactly|yeah|wait|okay|honestly|actually)\s+)?It(?:['’]s|['’]ll|\s+(?:is|was|can|could|will|would|does|did|has|had))?\s+(?:able\s+to\s+)?${SOURCE_FREE_PRODUCT_CAPABILITY_VERB}\b`,
+  "i",
+);
+const SOURCE_FREE_POST_BRAND_IT_ENTRIES = new RegExp(
+  String.raw`(?:^|[.!?]\s+)(?:(?:[A-Za-z][A-Za-z'’-]*(?:\s+[A-Za-z][A-Za-z'’-]*){0,2})[,.!?]\s+|(?:but|well|so|then|right|now|fair|fine|good|exactly|yeah|wait|okay|honestly|actually)\s+)?It\b[^\n.!?]*\bentries\b`,
   "i",
 );
 const SOURCE_FREE_DELEGATED_IT_CAPABILITY = new RegExp(
@@ -1242,6 +1246,7 @@ function hasAmbiguousPostBrandIt(lines: readonly string[]): boolean {
   return lines.some((line) => {
     const body = line.replace(/^(?:Peter|Stewie):\s*/i, "");
     return SOURCE_FREE_POST_BRAND_IT_CAPABILITY_SUBJECT.test(body) ||
+      SOURCE_FREE_POST_BRAND_IT_ENTRIES.test(body) ||
       SOURCE_FREE_DELEGATED_IT_CAPABILITY.test(body);
   });
 }

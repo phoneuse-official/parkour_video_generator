@@ -245,8 +245,13 @@ const LITERAL_MEASURED_CLAIM = new RegExp(
 );
 const LITERAL_SOURCE_SIGNAL =
   /(?:\b(?:according to|report(?:s|ed)?|study|survey|research|data (?:shows?|showed|found)|article|announcement|policy|verified|timestamp(?:ed)?|leaderboard|pnl|p&l|trade history|receipts?)\b|\b(?:Google|Meta|Amazon|Microsoft|Apple|OpenAI|Anthropic|Nvidia|Robinhood|Coinbase|Binance|Bitcoin|Ethereum|Solana|Federal Reserve|Wall Street|Columbia|Roy Lee|SpaceX|Neuralink|Anduril|Korea|Korean|Japan|Japanese|China|Chinese|Vietnam|Vietnamese|Seoul|Tokyo)\b)/i;
-const LITERAL_UNIVERSAL_EXTERNAL =
-  /\b(?:nobody|no one|everyone|everybody)\b|\b(?:all|every|most|many)\s+(?:accounts?|companies|people|posts?|teams?|traders?|users?)\b/i;
+const LITERAL_GROUP_QUANTIFIER =
+  /\b(?:all|every|most|many)\s+(?:accounts?|companies|people|posts?|teams?|traders?|users?)\b/i;
+const LITERAL_UNIVERSAL_PRONOUN = /\b(?:nobody|no one|everyone|everybody)\b/i;
+const LITERAL_EXTERNAL_UNIVERSAL_SCOPE =
+  /\b(?:online|worldwide|in the (?:market|industry|world)|among (?:accounts?|companies|people|teams?|traders?|users?))\b/i;
+const BOUNDED_PERSONAL_UNIVERSAL_SCENE =
+  /\b(?:nobody|no one)\b[^\n.!?]{0,25}\b(?:kept|saved)\b[^\n.!?]{0,25}\boriginal\s+(?:message|post)\b[^\n.!?]{0,45}\bthey\b[^\n.!?]{0,20}\btheir\s+own\s+(?:summary|version)\b/i;
 const DAPITAL_OFFICIAL_PRODUCT_SIGNAL =
   /\b(?:dapital|trade signals?|rank(?:s|ed|ing)? traders?|performance[- ]ranked|social[- ]first trading feed|global watchlists?|copy trades?|multi[- ]?(?:language|asset|chain)|global market conversations?|creator(?:s)? earn)\b/i;
 const CLUELY_OFFICIAL_PRODUCT_SIGNAL =
@@ -259,6 +264,19 @@ function inferEvidenceCompanyId(explicitCompanyId: string | undefined, texts: re
   if (/\bdapital\b/i.test(script)) return "dapital";
   if (/\bcluely\b/i.test(script)) return "cluely";
   return undefined;
+}
+
+function hasLiteralUniversalExternal(text: string): boolean {
+  return text.split(/[\n.!?]+/u).some((sentence) =>
+    LITERAL_GROUP_QUANTIFIER.test(sentence) ||
+    (
+      LITERAL_UNIVERSAL_PRONOUN.test(sentence) &&
+      (
+        LITERAL_EXTERNAL_UNIVERSAL_SCOPE.test(sentence) ||
+        !BOUNDED_PERSONAL_UNIVERSAL_SCENE.test(sentence)
+      )
+    )
+  );
 }
 
 export function defaultCtaTokens(companyId: string | undefined): readonly string[] {
@@ -295,7 +313,7 @@ export function classifyEvidenceExpectation(
   if (
     LITERAL_MEASURED_CLAIM.test(text) ||
     LITERAL_SOURCE_SIGNAL.test(text) ||
-    LITERAL_UNIVERSAL_EXTERNAL.test(text)
+    hasLiteralUniversalExternal(text)
   ) {
     return "literal_source";
   }
