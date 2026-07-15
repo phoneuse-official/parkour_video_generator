@@ -1,0 +1,131 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Loader2, RotateCcw, X } from "lucide-react";
+import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import type { Job } from "@/types";
+
+type PreviewState = "loading" | "ready" | "error";
+
+type RemixOutputPreviewDialogProps = {
+  job: Job;
+  src: string;
+  onClose: () => void;
+  onRetry: () => Promise<void>;
+};
+
+export function RemixOutputPreviewDialog({
+  job,
+  src,
+  onClose,
+  onRetry,
+}: RemixOutputPreviewDialogProps) {
+  const t = useT();
+  const [previewState, setPreviewState] = useState<PreviewState>("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (previewState !== "loading") return;
+    const timeout = window.setTimeout(() => setPreviewState("error"), 12_000);
+    return () => window.clearTimeout(timeout);
+  }, [attempt, previewState, src]);
+
+  const retry = async () => {
+    setPreviewState("loading");
+    try {
+      await onRetry();
+      setAttempt((current) => current + 1);
+    } catch {
+      setPreviewState("error");
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="remix-preview-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm sm:p-4"
+      onClick={onClose}
+    >
+      <section
+        className="grid h-dvh max-h-dvh w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-border bg-card shadow-2xl sm:h-[92dvh] sm:max-h-[92dvh] sm:max-w-4xl sm:rounded-xl sm:border"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
+          <div className="min-w-0">
+            <h2 id="remix-preview-title" className="text-base font-semibold">
+              {t("Preview remix output")}
+            </h2>
+            <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">
+              {job.title}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("Close preview")}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="relative grid min-h-0 place-items-center overflow-hidden bg-black">
+          <video
+            key={`${job.id}:${attempt}:${src}`}
+            src={src}
+            controls
+            autoPlay
+            playsInline
+            preload="metadata"
+            onLoadStart={() => setPreviewState("loading")}
+            onLoadedMetadata={() => setPreviewState("ready")}
+            onCanPlay={() => setPreviewState("ready")}
+            onPlaying={() => setPreviewState("ready")}
+            onWaiting={() => setPreviewState("loading")}
+            onStalled={() => setPreviewState("loading")}
+            onError={() => setPreviewState("error")}
+            className={cn(
+              "h-full min-h-0 w-full bg-black object-contain transition-opacity",
+              previewState === "ready" ? "opacity-100" : "opacity-0",
+            )}
+          />
+
+          {previewState === "loading" ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="absolute inset-0 grid place-items-center bg-black/55 px-6 text-center"
+            >
+              <div className="rounded-xl border border-white/10 bg-black/70 px-5 py-4 text-sm text-white shadow-xl">
+                <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" />
+                {t("Preparing signed preview...")}
+              </div>
+            </div>
+          ) : null}
+
+          {previewState === "error" ? (
+            <div
+              role="alert"
+              className="absolute inset-0 grid place-items-center bg-black/80 px-6 text-center"
+            >
+              <div className="max-w-sm text-sm text-white">
+                <p className="font-semibold">{t("preview failed")}</p>
+                <button
+                  type="button"
+                  onClick={() => void retry()}
+                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  {t("Try preview again")}
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}

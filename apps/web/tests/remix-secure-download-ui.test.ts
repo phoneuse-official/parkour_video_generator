@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const panel = readFileSync(path.join(webRoot, "components/create/remix-video-panel.tsx"), "utf8");
+const preview = readFileSync(path.join(webRoot, "components/create/remix-output-preview-dialog.tsx"), "utf8");
 const api = readFileSync(path.join(webRoot, "lib/videoWorkerApi.ts"), "utf8");
 const fixEditor = readFileSync(path.join(webRoot, "../../services/video-worker/static/fix.js"), "utf8");
 
@@ -35,9 +36,8 @@ describe("Create Remix secure downloads", () => {
   });
 
   it("keeps the native video controls inside the preview dialog", () => {
-    assert.match(panel, /grid-rows-\[auto_minmax\(0,1fr\)\]/);
-    assert.match(panel, /grid-rows-\[minmax\(0,1fr\)\]/);
-    assert.match(panel, /playsInline/);
-    assert.doesNotMatch(panel, /max-h-\[calc\(92vh-73px\)\]/);
+    assert.match(preview, /grid-rows-\[auto_minmax\(0,1fr\)\]/);
+    assert.match(preview, /playsInline/);
+    assert.doesNotMatch(preview, /max-h-\[calc\(92vh-73px\)\]/);
   });
 });
