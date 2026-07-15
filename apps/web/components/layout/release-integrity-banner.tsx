@@ -41,12 +41,12 @@ export function ReleaseIntegrityBanner() {
   const versionLabel = (value: string | undefined) =>
     value && value !== "unknown" ? value : t("unknown");
   return (
-    <div className={`sticky top-0 z-30 flex min-h-10 items-center gap-2 border-b px-4 py-2 text-xs ${mismatch ? "border-red-500/40 bg-red-950/95 text-red-100" : "border-amber-500/30 bg-amber-950/95 text-amber-100"}`}>
+    <div className={`sticky top-0 z-30 flex min-h-8 items-center gap-2 border-b bg-[#11161D]/95 px-4 py-1.5 text-xs backdrop-blur [.light_&]:bg-white/95 ${mismatch ? "border-[#F06F73]/35 text-[#F6A0A4] [.light_&]:text-[#C83E48]" : "border-[#D7A63C]/25 text-[#D7B866] [.light_&]:border-[#D7A63C]/30 [.light_&]:text-[#8A6718]"}`}>
       {mismatch ? <GitCompareArrows className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
-      <span className="font-semibold">
+      <span className="font-medium">
         {mismatch ? t("Release mismatch: Vercel and VPS are running different code.") : t("Release identity could not be verified.")}
       </span>
-      <span className="text-current/70">
+      <span className="font-mono text-[11px] text-current/65">
         {versionLabel(payload.current?.shortSha)} / {versionLabel(payload.worker?.shortSha)}
       </span>
     </div>

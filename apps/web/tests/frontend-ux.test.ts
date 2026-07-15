@@ -32,12 +32,14 @@ describe("frontend UX boundaries", () => {
     assert.match(panel, /<RemixJobHistorySection/);
     assert.match(panel, /<RemixBatchVariantDialog/);
     assert.match(panel, /<RemixOutputPreviewDialog/);
-    assert.match(panel, /<RemixCharacterChoiceGroup/);
+    assert.match(panel, /<RemixCharacterStage/);
+    assert.match(panel, /<RemixActiveJobsSummary/);
     assert.match(panel, /<RemixSourceVideoThumbnail/);
   });
 
   it("gives output previews a finite loading state and a retry action", () => {
     const preview = component("remix-output-preview-dialog.tsx");
+    const panel = component("remix-video-panel.tsx");
 
     assert.match(
       preview,
@@ -47,6 +49,10 @@ describe("frontend UX boundaries", () => {
     assert.match(preview, /role="alert"/);
     assert.match(preview, /onRetry/);
     assert.match(preview, /Try preview again/);
+    assert.match(preview, /closeButtonRef\.current\?\.focus\(\)/);
+    assert.match(preview, /handleDialogKeyDown/);
+    assert.match(preview, /event\.key === "Tab"/);
+    assert.match(panel, /outputPreviewTriggerRef\.current\?\.focus\(\)/);
   });
 
   it("keeps failed and completed client runs behind a collapsed history disclosure", () => {
@@ -79,6 +85,7 @@ describe("frontend UX boundaries", () => {
 
   it("hides internal manifest paths behind human-readable retry UI", () => {
     const alert = component("operator-error-alert.tsx");
+    const jobRow = component("remix-job-row.tsx");
 
     assert.match(alert, /manifest.*malformed|malformed.*manifest/);
     assert.match(alert, /data\|home\|Users\|var\|srv/);
@@ -86,6 +93,11 @@ describe("frontend UX boundaries", () => {
     assert.match(alert, /<details/);
     assert.match(alert, /onRetry/);
     assert.match(alert, /t\("Retry"\)/);
+    assert.match(jobRow, /manifest\.\*malformed\|malformed\.\*manifest/);
+    assert.match(jobRow, /data\|home\|Users\|var\|srv/);
+    assert.match(jobRow, /title: "Batch failed"/);
+    assert.match(jobRow, /onClick=\{onRetry\}/);
+    assert.match(jobRow, /t\("Retry"\)/);
   });
 
   it("separates the Remix creation wizard from the jobs route", () => {
@@ -117,11 +129,26 @@ describe("frontend UX boundaries", () => {
     );
     assert.match(panel, /addEventListener\("visibilitychange"/);
     assert.match(panel, /onRefresh=\{refreshJobsFresh\}/);
+    assert.match(
+      panel,
+      /url\.searchParams\.set\("step", WIZARD_STEP_QUERY\[step\]\)/,
+    );
+    assert.match(panel, /window\.history\.pushState\(null, "", url\)/);
+    assert.match(panel, /window\.history\.replaceState\(null, "", url\)/);
+    assert.match(panel, /if \(step === wizardStep\) return/);
+    assert.match(panel, /function focusWizardStep/);
+    assert.match(panel, /data-remix-wizard-step/);
+    assert.match(panel, /addEventListener\("popstate", syncWizardStepFromUrl\)/);
+    assert.match(
+      panel,
+      /removeEventListener\("popstate", syncWizardStepFromUrl\)/,
+    );
   });
 
   it("shows one Remix wizard step at a time with compact advanced settings", () => {
     const panel = component("remix-video-panel.tsx");
     const progress = component("remix-wizard-progress.tsx");
+    const characterStage = component("remix-character-stage.tsx");
     const characters = component("remix-character-choice-group.tsx");
 
     assert.match(panel, /hidden=\{wizardStep !== 1\}/);
@@ -129,25 +156,32 @@ describe("frontend UX boundaries", () => {
     assert.match(panel, /hidden=\{wizardStep !== 3\}/);
     assert.match(panel, /t\("Previous page"\)/);
     assert.match(panel, /t\("Next page"\)/);
-    assert.match(panel, /<details className="mt-4/);
+    assert.match(panel, /<details className="mt-5/);
     assert.doesNotMatch(panel, /<details[^>]*\sopen(?:=|\s|>)/);
     assert.match(progress, /aria-current=\{active \? "step" : undefined\}/);
     assert.match(progress, /disabled=\{!available\}/);
+    assert.match(progress, /xl:flex xl:flex-col/);
     assert.match(panel, /window\.scrollTo\(\{ top: 0, behavior: "auto" \}\)/);
+    assert.match(panel, /<RemixCharacterStage/);
+    assert.match(characterStage, /<Dialog\.Root open=\{open\}/);
+    assert.match(characterStage, /<Dialog\.Trigger asChild>/);
+    assert.match(characterStage, /<Dialog\.Content/);
+    assert.match(characterStage, /<RemixCharacterChoiceGroup/);
+    assert.match(characterStage, /onOpenAutoFocus/);
+    assert.match(characterStage, /input\[type=\"radio\"\]:checked/);
+    assert.match(characterStage, /<Dialog\.Close asChild>/);
+    assert.doesNotMatch(characterStage, /onSelect=\{\(id\) =>/);
     assert.match(characters, /<fieldset/);
     assert.match(characters, /type="radio"/);
     assert.match(characters, /name=\{groupName\}/);
-    assert.match(characters, /max-w-44 grid-cols-1/);
-    assert.match(
-      panel,
-      /max-w-3xl gap-6 md:grid-cols-2/,
-    );
+    assert.match(characters, /aspect-\[3\/4\]/);
+    assert.match(characterStage, /max-w-\[22rem\] grid-cols-2/);
     assert.doesNotMatch(characters, /aria-pressed/);
-    assert.doesNotMatch(characters, /compact/);
   });
 
   it("keeps empty task centers quiet and preserves the Studio handoff", () => {
     const history = component("remix-job-history-section.tsx");
+    const inspector = component("remix-task-inspector.tsx");
     const variants = component("remix-variant-status-grid.tsx");
     const activeSummary = component("remix-active-jobs-summary.tsx");
     const panel = component("remix-video-panel.tsx");
@@ -157,17 +191,30 @@ describe("frontend UX boundaries", () => {
 
     assert.match(history, /const hasJobs =/);
     assert.match(history, /const hasSelection =/);
-    assert.match(history, /groupDisplayPriority/);
+    assert.match(history, /type TaskFilter = "active" \| "attention" \| "completed"/);
+    assert.match(history, /function groupPriority/);
+    assert.match(history, /function sortGroups/);
     assert.match(history, /\{hasJobs \? \([\s\S]*?Select all/);
     assert.match(history, /\{hasSelection \? \([\s\S]*?Pause selected/);
     assert.doesNotMatch(history, /groupShouldAutoExpand/);
-    assert.match(history, /groupIsExpanded && \(/);
-    assert.match(history, /<RemixVariantStatusGrid/);
-    assert.match(history, /attentionVariantJobs/);
-    assert.match(history, /secondaryVariantJobs/);
-    assert.match(history, /variantRowsExpanded \? secondaryVariantJobs/);
-    assert.match(history, /node\.indeterminate = groupPartiallySelected/);
-    assert.match(history, /groupPartiallySelected \? "mixed"/);
+    assert.match(history, /role="tablist"/);
+    assert.match(history, /role="tab"/);
+    assert.match(history, /aria-selected=\{active\}/);
+    assert.match(history, /role="tabpanel"/);
+    assert.match(history, /aria-controls="remix-task-filter-panel"/);
+    assert.match(history, /event\.key === "ArrowRight"/);
+    assert.match(history, /label: "Running"/);
+    assert.match(history, /label: "Needs attention"/);
+    assert.match(history, /label: "Completed"/);
+    assert.match(history, /<RemixTaskInspector/);
+    assert.match(history, /node\.indeterminate = partiallySelected/);
+    assert.match(history, /partiallySelected \? "mixed" : allSelected/);
+    assert.match(inspector, /<RemixVariantStatusGrid/);
+    assert.match(inspector, /attentionVariantJobs/);
+    assert.match(inspector, /secondaryVariantJobs/);
+    assert.match(inspector, /aria-expanded=\{secondaryExpanded\}/);
+    assert.match(inspector, /hidden=\{!secondaryExpanded\}/);
+    assert.match(inspector, /role="progressbar"/);
     assert.match(variants, /<details/);
     assert.doesNotMatch(variants, /<details[^>]*\sopen(?:=|\s|>)/);
     assert.match(activeSummary, /const activeJobCount = activeGroups\.reduce/);
@@ -175,6 +222,9 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /t\("\{n\} active"/);
     assert.match(activeSummary, /href="\/remix"/);
     assert.match(activeSummary, /t\("No active workload"\)/);
+    assert.match(activeSummary, /window\.matchMedia\("\(min-width: 1280px\)"\)/);
+    assert.match(activeSummary, /xl:!block/);
+    assert.doesNotMatch(activeSummary, /lg:absolute/);
     assert.match(panel, /<RemixActiveJobsSummary/);
     assert.match(studioVariants, /router\.push\("\/create\?mode=remix"\)/);
     assert.doesNotMatch(studioVariants, /router\.push\("\/remix"\)/);

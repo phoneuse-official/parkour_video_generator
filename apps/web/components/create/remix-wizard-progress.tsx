@@ -49,15 +49,20 @@ export function RemixWizardProgress({
   ];
 
   return (
-    <nav
-      aria-label={t("Source-video remix")}
-      className="rounded-xl border border-white/[0.08] bg-[#111419] p-1.5 [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
-    >
-      <ol className="grid grid-cols-3 gap-1">
+    <nav aria-label={t("Source-video remix")} className="min-w-0">
+      <ol className="grid grid-cols-3 xl:flex xl:flex-col">
         {steps.map(({ id, label, Icon, complete, available }) => {
           const active = currentStep === id;
           return (
-            <li key={id} className="min-w-0">
+            <li
+              key={id}
+              className={cn(
+                "relative min-w-0 after:absolute after:left-[calc(50%+18px)] after:right-[calc(-50%+18px)] after:top-3.5 after:h-px last:after:hidden xl:min-h-[76px] xl:after:bottom-[-6px] xl:after:left-3.5 xl:after:right-auto xl:after:top-10 xl:after:h-auto xl:after:w-px",
+                complete
+                  ? "after:bg-[#6375F5]/45"
+                  : "after:bg-white/[0.09] [.light_&]:after:bg-[#DDE3EA]",
+              )}
+            >
               <button
                 type="button"
                 onClick={() => onStepChange(id)}
@@ -65,33 +70,38 @@ export function RemixWizardProgress({
                 aria-current={active ? "step" : undefined}
                 aria-label={label}
                 className={cn(
-                  "flex min-h-12 w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left transition sm:px-3",
+                  "relative z-10 flex w-full min-w-0 flex-col items-center gap-2 px-1 text-center transition-colors focus-visible:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] focus-visible:ring-offset-4 focus-visible:ring-offset-[#090C10] [.light_&]:focus-visible:ring-offset-[#F4F6F8] xl:grid xl:grid-cols-[28px_minmax(0,1fr)] xl:items-start xl:gap-3 xl:px-0 xl:py-1.5 xl:text-left",
                   active
-                    ? "bg-white/[0.07] text-zinc-100 [.light_&]:bg-zinc-100 [.light_&]:text-zinc-950"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
                     : complete
-                      ? "text-zinc-200 hover:bg-white/[0.04] [.light_&]:text-zinc-700 [.light_&]:hover:bg-zinc-50"
-                      : "text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-200 [.light_&]:hover:bg-zinc-50 [.light_&]:hover:text-zinc-800",
-                  !available && "cursor-not-allowed opacity-45",
+                      ? "text-[#A4ADB8] hover:text-[#F3F5F7] [.light_&]:text-[#667085] [.light_&]:hover:text-[#18212B]"
+                      : "text-[#707A87] hover:text-[#A4ADB8] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#667085]",
+                  !available && "cursor-not-allowed opacity-50",
                 )}
               >
                 <span
                   className={cn(
-                    "grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-semibold transition",
+                    "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors",
                     active
-                      ? "border-blue-600 bg-blue-600 text-white"
+                      ? "bg-[#6375F5] text-white shadow-[0_0_0_4px_rgba(99,117,245,0.12)] [.light_&]:bg-[#4B5FDD]"
                       : complete
-                        ? "border-blue-500/30 bg-blue-500/10 text-blue-300 [.light_&]:bg-blue-50 [.light_&]:text-blue-700"
-                        : "border-white/[0.1] bg-white/[0.03] text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-white [.light_&]:text-zinc-500",
+                        ? "border border-[#6375F5]/35 bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:border-[#4B5FDD]/25 [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]"
+                        : "border border-white/[0.1] bg-[#11161D] text-[#707A87] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#7C8795]",
                   )}
                 >
                   {complete && !active ? <Check className="h-3.5 w-3.5" /> : id}
                 </span>
-                <span className="min-w-0">
-                  <span className="line-clamp-2 text-[10px] font-semibold leading-tight sm:text-sm">
-                    {label}
+                <span className="min-w-0 xl:pt-0.5">
+                  <span className="flex min-w-0 items-center justify-center gap-2 xl:justify-start">
+                    <span className="line-clamp-2 text-xs font-medium leading-[18px] xl:text-sm xl:leading-5">
+                      {label}
+                    </span>
+                    <Icon
+                      className="hidden h-4 w-4 shrink-0 text-[#707A87] xl:block [.light_&]:text-[#7C8795]"
+                      aria-hidden="true"
+                    />
                   </span>
                 </span>
-                <Icon className="ml-auto hidden h-4 w-4 shrink-0 text-zinc-500 [.light_&]:text-zinc-400 lg:block" />
               </button>
             </li>
           );

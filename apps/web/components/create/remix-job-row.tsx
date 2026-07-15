@@ -23,14 +23,14 @@ function statusToneClass(status: JobStatus): string {
   if (status === "FAILED")
     return "text-red-300 [.light_&]:text-red-700";
   if (status === "PROCESSING")
-    return "text-blue-300 [.light_&]:text-blue-700";
+    return "text-[#AAB5FF] [.light_&]:text-[#4B5FDD]";
   return "text-amber-300 [.light_&]:text-amber-700";
 }
 
 function statusDotClass(status: JobStatus): string {
   if (status === "COMPLETED") return "bg-emerald-500";
   if (status === "FAILED") return "bg-red-500";
-  if (status === "PROCESSING") return "bg-blue-500";
+  if (status === "PROCESSING") return "bg-[#6375F5]";
   return "bg-amber-500";
 }
 
@@ -68,6 +68,23 @@ function remixErrorMessageForUi(message: string, t: Translator): string {
   return t(trimmed);
 }
 
+function remixErrorSummaryForUi(errorMessage: string) {
+  if (
+    /manifest.*malformed|malformed.*manifest/i.test(errorMessage) ||
+    (/manifest/i.test(errorMessage) &&
+      /\/(?:data|home|Users|var|srv)\//.test(errorMessage))
+  ) {
+    return {
+      title: "Batch failed",
+      message:
+        "This stage failed. Open the task details or server log before retrying.",
+      tone: "danger" as const,
+      canShowDetails: true,
+    };
+  }
+  return summarizeRemixJobError(errorMessage);
+}
+
 type CompactRemixJobRowProps = {
   job: Job;
   selected: boolean;
@@ -101,7 +118,7 @@ export function CompactRemixJobRow({
 }: CompactRemixJobRowProps) {
   const t = useT();
   const errorSummary = job.errorMessage
-    ? summarizeRemixJobError(job.errorMessage)
+    ? remixErrorSummaryForUi(job.errorMessage)
     : null;
   const secondaryLabel = jobSecondaryLabel(job);
   const progress = Math.max(0, Math.min(100, job.progress));
@@ -123,7 +140,7 @@ export function CompactRemixJobRow({
             className={cn(
               "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
               selected
-                ? "border-blue-500/35 bg-blue-500/10 [.light_&]:border-blue-300 [.light_&]:bg-blue-50"
+                ? "border-[#6375F5]/40 bg-[#6375F5]/10 [.light_&]:border-[#4B5FDD]/40 [.light_&]:bg-[#EEF0FF]"
                 : "border-white/[0.1] hover:bg-white/[0.05] [.light_&]:border-zinc-200 [.light_&]:hover:bg-zinc-50",
             )}
           >
@@ -136,12 +153,12 @@ export function CompactRemixJobRow({
               className="h-3.5 w-3.5"
             />
           </label>
-          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-[11px] font-semibold text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-zinc-50 [.light_&]:text-zinc-500">
+          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-xs font-semibold text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-zinc-50 [.light_&]:text-zinc-500">
             {jobKindLabel(job, t)}
           </span>
           <span
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold",
+              "inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold",
               statusToneClass(job.status),
             )}
           >
@@ -161,7 +178,7 @@ export function CompactRemixJobRow({
           {job.status === "PROCESSING" && (
             <span className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-white/[0.08] [.light_&]:bg-zinc-200 sm:inline-flex">
               <span
-                className="block h-full bg-blue-500 transition-[width] duration-200"
+                className="block h-full bg-[#6375F5] transition-[width] duration-200 [.light_&]:bg-[#4B5FDD]"
                 style={{ width: `${progress}%` }}
               />
             </span>
@@ -195,7 +212,7 @@ export function CompactRemixJobRow({
                   onClick={onCreateVariants}
                   disabled={disabled}
                   title={disabledReason ?? undefined}
-                  className="rounded-md border border-blue-500/35 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:border-blue-200 [.light_&]:text-blue-700 [.light_&]:hover:bg-blue-50"
+                  className="rounded-md border border-[#6375F5]/40 px-2.5 py-1.5 text-xs font-semibold text-[#AAB5FF] hover:bg-[#6375F5]/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:border-[#4B5FDD]/30 [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#EEF0FF]"
                 >
                   {t("Create variants")}
                 </button>
@@ -284,15 +301,27 @@ export function CompactRemixJobRow({
           <p className="mt-1 leading-5 text-muted-foreground">
             {remixErrorMessageForUi(errorSummary.message, t)}
           </p>
-          {errorSummary.canShowDetails && (
+          <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={onToggleError}
-              className="mt-2 rounded-md border border-border px-2 py-1 text-xs font-semibold text-foreground hover:bg-muted"
+              onClick={onRetry}
+              disabled={disabled}
+              title={disabledReason ?? undefined}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#6375F5] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:bg-[#4B5FDD]"
             >
-              {errorExpanded ? t("Hide details") : t("Show details")}
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("Retry")}
             </button>
-          )}
+            {errorSummary.canShowDetails && (
+              <button
+                type="button"
+                onClick={onToggleError}
+                className="rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+              >
+                {errorExpanded ? t("Hide details") : t("Show details")}
+              </button>
+            )}
+          </div>
           {errorExpanded && (
             <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100 [.light_&]:bg-zinc-950">
               {job.errorMessage}

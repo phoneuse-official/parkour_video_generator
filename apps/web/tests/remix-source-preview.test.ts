@@ -46,7 +46,10 @@ describe("Remix source video preview", () => {
     assert.match(thumbnail, /<Play[\s\S]*?fill-current/);
     assert.match(sourceListBlock, /openSourcePreview\(video\.id/);
     assert.match(sourceListBlock, /t\("Preview source"\)/);
-    assert.match(sourceListBlock, /<label[\s\S]*?h-11 w-11[\s\S]*?<input/);
+    assert.match(
+      sourceListBlock,
+      /<label[\s\S]*?<input[\s\S]*?type="checkbox"/,
+    );
     assert.doesNotMatch(
       selectionLabelBlock,
       /RemixSourceVideoThumbnail|<button/,

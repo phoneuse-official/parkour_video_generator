@@ -39,7 +39,7 @@ function variantStatusCellClass(status: JobStatus): string {
     return "border-emerald-500/25 bg-emerald-500/10 text-emerald-200 [.light_&]:border-emerald-200 [.light_&]:bg-emerald-50 [.light_&]:text-emerald-800";
   }
   if (status === "PROCESSING") {
-    return "border-blue-500/25 bg-blue-500/10 text-blue-200 [.light_&]:border-blue-200 [.light_&]:bg-blue-50 [.light_&]:text-blue-800";
+    return "border-[#6375F5]/30 bg-[#6375F5]/10 text-[#B7C0FF] [.light_&]:border-[#4B5FDD]/25 [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#3144B8]";
   }
   if (status === "FAILED") {
     return "border-red-500/25 bg-red-500/10 text-red-200 [.light_&]:border-red-200 [.light_&]:bg-red-50 [.light_&]:text-red-800";
@@ -73,7 +73,7 @@ export function RemixVariantStatusGrid({
 
   const legendItems = [
     { label: "Done", className: "bg-emerald-500" },
-    { label: "Running", className: "bg-blue-500" },
+    { label: "Running", className: "bg-[#6375F5]" },
     { label: "Failed", className: "bg-red-500" },
     { label: "Queued", className: "bg-zinc-400" },
   ];
@@ -93,7 +93,7 @@ export function RemixVariantStatusGrid({
             total: variantJobs.length,
           })}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-400 [.light_&]:text-zinc-500">
+        <span className="min-w-0 flex-1 truncate text-xs text-zinc-400 [.light_&]:text-zinc-500">
           {[
             processingCount > 0
               ? t("{n} running", { n: processingCount })
@@ -107,7 +107,7 @@ export function RemixVariantStatusGrid({
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition group-open:rotate-180" />
       </summary>
       <div className="border-t border-white/[0.07] px-3 py-3 [.light_&]:border-zinc-200/70">
-        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-semibold text-zinc-400 [.light_&]:text-zinc-500">
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-zinc-400 [.light_&]:text-zinc-500">
           {legendItems.map((item) => (
             <span key={item.label} className="inline-flex items-center gap-1.5">
               <span
@@ -132,7 +132,7 @@ export function RemixVariantStatusGrid({
                   status: jobStatusLabel(job, t),
                 })}
                 className={cn(
-                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border text-[10px] font-semibold tabular-nums",
+                  "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border text-xs font-semibold tabular-nums",
                   variantStatusCellClass(job.status),
                 )}
               >

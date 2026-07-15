@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Loader2, RotateCcw, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -22,6 +22,8 @@ export function RemixOutputPreviewDialog({
   onRetry,
 }: RemixOutputPreviewDialogProps) {
   const t = useT();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [previewState, setPreviewState] = useState<PreviewState>("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -30,6 +32,35 @@ export function RemixOutputPreviewDialog({
     const timeout = window.setTimeout(() => setPreviewState("error"), 12_000);
     return () => window.clearTimeout(timeout);
   }, [attempt, previewState, src]);
+
+  useEffect(() => {
+    closeButtonRef.current?.focus();
+  }, []);
+
+  const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusable = Array.from(
+        dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    }
+  };
 
   const retry = async () => {
     setPreviewState("loading");
@@ -43,11 +74,13 @@ export function RemixOutputPreviewDialog({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="remix-preview-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm sm:p-4"
       onClick={onClose}
+      onKeyDown={handleDialogKeyDown}
     >
       <section
         className="grid h-dvh max-h-dvh w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-border bg-card shadow-2xl sm:h-[92dvh] sm:max-h-[92dvh] sm:max-w-4xl sm:rounded-xl sm:border"
@@ -63,10 +96,11 @@ export function RemixOutputPreviewDialog({
             </p>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label={t("Close preview")}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -116,7 +150,7 @@ export function RemixOutputPreviewDialog({
                 <button
                   type="button"
                   onClick={() => void retry()}
-                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
                 >
                   <RotateCcw className="h-4 w-4" />
                   {t("Try preview again")}

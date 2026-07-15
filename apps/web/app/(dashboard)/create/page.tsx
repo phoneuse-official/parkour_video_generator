@@ -80,19 +80,19 @@ export default function CreatePage() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-[#0b0d10] px-4 py-6 [.light_&]:bg-zinc-50 sm:px-6">
-      <div className="mx-auto flex max-w-6xl flex-col gap-5">
-        <header className="border-b border-white/[0.08] pb-5 [.light_&]:border-zinc-200/80">
+    <main className="min-h-screen bg-[#090C10] px-4 py-6 text-[#F3F5F7] [.light_&]:bg-[#F4F6F8] [.light_&]:text-[#18212B] sm:px-6 xl:px-8">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
+        <header className="border-b border-white/[0.07] pb-4 [.light_&]:border-[#DDE3EA]">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-100 text-zinc-950 shadow-sm [.light_&]:bg-zinc-950 [.light_&]:text-white">
+              <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#6375F5]/12 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
-                <h1 className="text-xl font-semibold tracking-tight text-zinc-100 [.light_&]:text-zinc-950">
+                <h1 className="text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F7] [.light_&]:text-[#18212B]">
                   {t("Create")}
                 </h1>
-                <p className="mt-1 text-xs leading-5 text-zinc-400 [.light_&]:text-zinc-500">
+                <p className="mt-1 text-sm leading-[21px] text-[#A4ADB8] [.light_&]:text-[#667085]">
                   {activeTab === "remix"
                     ? t(
                         "Turn source videos into remixed variants with new backgrounds, characters, and subtitles.",
@@ -110,17 +110,17 @@ export default function CreatePage() {
             <div
               role="tablist"
               aria-label={t("Video generation mode")}
-              className="grid w-full grid-cols-3 rounded-xl border border-white/[0.08] bg-white/[0.035] p-1 [.light_&]:border-zinc-200/80 [.light_&]:bg-zinc-100/80 sm:w-[560px]"
+              className="grid w-full grid-cols-3 border-b border-white/[0.07] [.light_&]:border-[#DDE3EA] sm:w-auto sm:min-w-[34rem]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "remix"}
                 onClick={() => setActiveTab("remix")}
-                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
+                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "remix"
-                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
-                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
+                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
+                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <Upload className="h-4 w-4" />
@@ -134,10 +134,10 @@ export default function CreatePage() {
                 role="tab"
                 aria-selected={activeTab === "script"}
                 onClick={() => setActiveTab("script")}
-                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
+                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "script"
-                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
-                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
+                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
+                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -151,10 +151,10 @@ export default function CreatePage() {
                 role="tab"
                 aria-selected={activeTab === "exclusive"}
                 onClick={() => setActiveTab("exclusive")}
-                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
+                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "exclusive"
-                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
-                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
+                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
+                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />

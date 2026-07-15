@@ -48,6 +48,40 @@ test("create page consolidates creation into script and remix tabs", async ({
   await expect(page.getByRole("button", { name: /Next page/i })).toBeDisabled();
 });
 
+test("remix deep links normalize to the first available step", async ({
+  page,
+}) => {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [],
+        characters: [],
+        subtitleTemplates: [],
+      }),
+    });
+  });
+  await page.route("**/api/worker/remix/sources**", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        refreshing: false,
+        catalogStale: false,
+        sources: [],
+        errorsByAuthor: {},
+      }),
+    });
+  });
+
+  await page.goto("/create?mode=remix&step=output");
+
+  await expect(page).toHaveURL(/step=source/);
+  await expect(
+    page.getByRole("heading", { name: /^Add source video$/ }),
+  ).toBeVisible();
+});
+
 test("create can prefill from an idea", async ({ page }) => {
   await page.goto("/create?seed=idea&text=AI%20interview%20panic");
   await expect(page.getByRole("radio", { name: /Idea/i })).toBeChecked();
@@ -474,27 +508,73 @@ test("remix URL intake can queue a worker job with default character tracks", as
 
   await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
   await page.getByRole("button", { name: /^Next page$/ }).click();
+  await expect(page).toHaveURL(/step=characters/);
   await expect(
-    page.getByRole("radio", { name: /^Stewie Clean$/ }),
+    page.getByRole("heading", { name: /^Choose characters$/ }),
+  ).toBeFocused();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: /Select Peter appearance: Peter Clean/i,
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", {
+      name: /Select Peter appearance: Peter Clean/i,
+    })
+    .click();
+  const characterDialog = page.getByRole("dialog");
+  await expect(characterDialog).toBeVisible();
+  await expect(
+    characterDialog.getByRole("radio", { name: /^Peter Clean$/ }),
   ).toBeChecked();
   await expect(
-    page.getByRole("radio", { name: /^Peter Clean$/ }),
-  ).toBeChecked();
-  await expect(
-    page.getByRole("radio", { name: /^InterviewCoder Peter$/ }),
+    characterDialog.getByRole("radio", { name: /^InterviewCoder Peter$/ }),
   ).not.toBeChecked();
-  const peterClean = page.getByRole("radio", { name: /^Peter Clean$/ });
-  const interviewCoderPeter = page.getByRole("radio", {
+  const peterClean = characterDialog.getByRole("radio", {
+    name: /^Peter Clean$/,
+  });
+  const interviewCoderPeter = characterDialog.getByRole("radio", {
     name: /^InterviewCoder Peter$/,
   });
+  await expect(peterClean).toBeFocused();
   await peterClean.focus();
   await peterClean.press("ArrowRight");
-  await expect(
-    interviewCoderPeter,
-  ).toBeChecked();
+  await expect(interviewCoderPeter).toBeChecked();
+  await expect(characterDialog).toBeVisible();
   await interviewCoderPeter.press("ArrowLeft");
   await expect(peterClean).toBeChecked();
+  await characterDialog.getByRole("button", { name: /^Done$/ }).click();
+  await expect(characterDialog).toBeHidden();
   await page.getByRole("button", { name: /^Next page$/ }).click();
+  await expect(page).toHaveURL(/step=output/);
+  await expect(
+    page.getByRole("heading", { name: /^Review and export$/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^Review and export$/ }),
+  ).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/step=characters/);
+  await expect(
+    page.getByRole("heading", { name: /^Choose characters$/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /^Choose characters$/ }),
+  ).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/create\?mode=remix$/);
+  await expect(
+    page.getByRole("heading", { name: /^Add source video$/ }),
+  ).toBeVisible();
+  await page.goForward();
+  await expect(
+    page.getByRole("heading", { name: /^Choose characters$/ }),
+  ).toBeVisible();
+  await page.goForward();
+  await expect(
+    page.getByRole("heading", { name: /^Review and export$/ }),
+  ).toBeVisible();
   await page.locator("summary").filter({ hasText: "Output settings" }).click();
   await expect(page.getByRole("button", { name: /No Ad/i })).toBeVisible();
   await expect(
@@ -670,6 +750,7 @@ test("remix upload shows readable text for non-JSON server failures", async ({
 test("remix create shows a compact active-work summary that opens the task center", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const baseJob = {
     title: "Active source batch",
     phase: "Rendering",
@@ -734,6 +815,15 @@ test("remix create shows a compact active-work summary that opens the task cente
             errorMessage: "Worker output was not created.",
             updatedAt: "2026-07-15T07:07:00Z",
           },
+          {
+            ...baseJob,
+            id: "job_completed_history",
+            title: "Completed source batch",
+            status: "COMPLETED",
+            progress: 100,
+            finalPath: "/tmp/job_completed_history.mp4",
+            updatedAt: "2026-07-14T07:07:00Z",
+          },
         ],
         characters: [
           {
@@ -768,7 +858,6 @@ test("remix create shows a compact active-work summary that opens the task cente
     .filter({ hasText: "Remix worker jobs" });
   await expect(summary).toContainText("3 active");
   await expect(summary).toContainText("1 failed");
-  await summary.click();
   await expect(page.getByText("Active workload")).toBeVisible();
   await expect(page.getByText("Active source batch")).toBeVisible();
   await expect(page.getByText("Queued source batch")).toBeVisible();
@@ -776,6 +865,31 @@ test("remix create shows a compact active-work summary that opens the task cente
   await expect(page.getByText("1/2 complete")).toBeVisible();
   await page.getByRole("link", { name: /Open Remix/i }).click();
   await expect(page).toHaveURL(/\/remix$/);
+  await expect(
+    page.getByRole("tab", { name: /Running/i }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("button", { name: /Active source batch Running/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Failed source batch Failed/i }),
+  ).toHaveCount(0);
+
+  await page.getByRole("tab", { name: /Needs attention/i }).click();
+  await expect(
+    page.getByRole("button", { name: /Failed source batch Failed/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Active source batch Running/i }),
+  ).toHaveCount(0);
+
+  await page.getByRole("tab", { name: /Completed/i }).click();
+  await expect(
+    page.getByRole("button", { name: /Completed source batch Complete/i }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Failed source batch Failed/i }),
+  ).toHaveCount(0);
 });
 
 test("remix task mutations refresh after an older poll finishes", async ({
@@ -863,6 +977,7 @@ test("remix task mutations refresh after an older poll finishes", async ({
   await page.goto("/remix");
   await page
     .getByRole("checkbox", { name: "Select Race source batch" })
+    .first()
     .check();
   await expect
     .poll(() => bootstrapCalls, { timeout: 7_000 })
@@ -949,13 +1064,18 @@ test("remix completed job preview opens in-place as a dialog", async ({
   });
 
   await page.goto("/remix");
-  await page
-    .getByRole("button", { name: /^Expand Completed source variant/ })
-    .click();
-  await page.getByRole("button", { name: /^Preview$/ }).click();
+  await expect(
+    page.getByRole("tab", { name: /Completed/i }),
+  ).toHaveAttribute("aria-selected", "true");
+  const previewButton = page.getByRole("button", { name: /^Preview$/ });
+  await previewButton.click();
 
   const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
   await expect(dialog).toBeVisible();
+  const closePreviewButton = dialog.getByRole("button", {
+    name: /Close preview/i,
+  });
+  await expect(closePreviewButton).toBeFocused();
   await expect(dialog.locator("video")).toHaveAttribute(
     "src",
     /s09-giphy-i-need-this-crying-gif\.mp4/,
@@ -967,6 +1087,9 @@ test("remix completed job preview opens in-place as a dialog", async ({
   expect((videoBox?.y ?? 0) + (videoBox?.height ?? 0)).toBeLessThanOrEqual(
     (sectionBox?.y ?? 0) + (sectionBox?.height ?? 0),
   );
+  await closePreviewButton.click();
+  await expect(dialog).toBeHidden();
+  await expect(previewButton).toBeFocused();
 });
 
 test("remix preflight failure stops queueing before worker jobs are created", async ({
@@ -1129,7 +1252,7 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({
             createdAt: "2026-05-29T00:00:00Z",
             updatedAt: "2026-05-29T00:00:00Z",
             errorMessage:
-              "Traceback FileNotFoundError: [Errno 2] No such file or directory: '/Users/me/parkourforge/services/video-worker/final_qa_v4/output.mp4'",
+              "Exclusive batch run manifest at /data/parkourforge/runs/old/manifest.json is malformed",
             sourceType: "video",
             sourceLabel: "Uploaded file",
             selectedCharacterIds: ["stewie_clean", "peter_clean"],
@@ -1168,14 +1291,19 @@ test("remix failed jobs show readable recovery instead of raw traces", async ({
   });
 
   await page.goto("/remix");
-  await page
-    .getByRole("button", { name: /^Expand Broken source variant$/ })
-    .click();
-
-  await expect(page.getByText("Missing worker artifact")).toBeVisible();
-  await expect(page.getByText(/Retry this job/i)).toBeVisible();
   await expect(
-    page.getByText(/Traceback|FileNotFoundError|\/Users\/me/),
+    page.getByRole("tab", { name: /Completed/i }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Batch failed")).toHaveCount(0);
+  await page.getByRole("tab", { name: /Needs attention/i }).click();
+
+  await expect(page.getByText("Batch failed")).toBeVisible();
+  await expect(
+    page.getByText(/Open the task details or server log before retrying/i),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Retry$/ })).toBeVisible();
+  await expect(
+    page.getByText(/Exclusive batch run manifest|\/data\/parkourforge/),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /Show details/i }),

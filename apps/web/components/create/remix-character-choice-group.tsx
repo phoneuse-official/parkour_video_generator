@@ -17,6 +17,12 @@ type RemixCharacterChoiceGroupProps = {
   onSelect: (characterId: string) => void;
 };
 
+type RemixCharacterPortraitProps = {
+  character: Character;
+  className?: string;
+  sizes?: string;
+};
+
 function characterPreviewStyle(character: Character): CSSProperties {
   const textPreservingRightCharacter =
     character.slot === "right" &&
@@ -33,8 +39,8 @@ function characterPreviewStyle(character: Character): CSSProperties {
     character.slot === "right" && !textPreservingRightCharacter
       ? "scaleX(-1)"
       : "",
-    displayTightCleanStewie ? "translateY(-10%) scale(1.34)" : "",
-    !displayTightCleanStewie && displayTallCharacter ? "scale(1.05)" : "",
+    displayTightCleanStewie ? "translateY(-7%) scale(1.26)" : "",
+    !displayTightCleanStewie && displayTallCharacter ? "scale(1.04)" : "",
   ].filter(Boolean);
 
   return {
@@ -47,37 +53,50 @@ function characterPreviewStyle(character: Character): CSSProperties {
   };
 }
 
-function CharacterPreviewImage({ character }: { character: Character }) {
-  const [settled, setSettled] = useState(false);
-  const showSkeleton = Boolean(character.previewUrl) && !settled;
+export function RemixCharacterPortrait({
+  character,
+  className,
+  sizes = "9rem",
+}: RemixCharacterPortraitProps) {
+  const [imageState, setImageState] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const hasUsablePreview =
+    Boolean(character.previewUrl) && imageState !== "error";
 
   return (
-    <div
+    <span
       className={cn(
-        "relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg bg-white/[0.045] text-zinc-600 [.light_&]:bg-zinc-100 [.light_&]:text-zinc-400",
-        showSkeleton && "animate-pulse bg-muted",
+        "relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[10px] bg-[#191e26] text-[#697180] [.light_&]:bg-[#f0f2f5] [.light_&]:text-[#9aa1ad]",
+        className,
       )}
     >
-      {character.previewUrl ? (
+      {hasUsablePreview ? (
         <Image
           src={character.previewUrl}
           alt=""
           aria-hidden="true"
           fill
-          sizes="11rem"
+          sizes={sizes}
           unoptimized
-          onLoad={() => setSettled(true)}
-          onError={() => setSettled(true)}
+          onLoad={() => setImageState("ready")}
+          onError={() => setImageState("error")}
           className={cn(
-            "object-contain transition-opacity duration-300",
-            settled ? "opacity-100" : "opacity-0",
+            "object-contain transition-opacity duration-200",
+            imageState === "ready" ? "opacity-100" : "opacity-0",
           )}
           style={characterPreviewStyle(character)}
         />
       ) : (
-        <UserRound className="h-6 w-6" aria-hidden="true" />
+        <UserRound className="h-7 w-7" aria-hidden="true" />
       )}
-    </div>
+      {hasUsablePreview && imageState === "loading" ? (
+        <span
+          className="absolute inset-0 animate-pulse bg-[#202630] [.light_&]:bg-[#e7eaef]"
+          aria-hidden="true"
+        />
+      ) : null}
+    </span>
   );
 }
 
@@ -91,26 +110,24 @@ export function RemixCharacterChoiceGroup({
   const groupName = useId();
 
   return (
-    <fieldset className="relative min-w-0">
-      <legend className="mb-3 block w-full border-b border-white/[0.08] pb-2 text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400 [.light_&]:border-zinc-200/70 [.light_&]:text-zinc-500">
-        <span>
+    <fieldset className="min-w-0">
+      <legend className="sr-only">{title}</legend>
+      <div
+        className="mb-3 flex items-end justify-between gap-4 border-b border-white/[0.07] pb-3 [.light_&]:border-[#DDE3EA]"
+        aria-hidden="true"
+      >
+        <span className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#18212B]">
           {title}
         </span>
-        {characters.length > 1 ? (
-          <span className="absolute right-0 top-0 text-[11px] font-medium normal-case tracking-normal text-zinc-500 [.light_&]:text-zinc-400">
-            {t("{n} options", { n: characters.length })}
-          </span>
-        ) : null}
-      </legend>
+        <span className="shrink-0 text-xs font-medium text-[#9AA3AF] [.light_&]:text-[#687383]">
+          {characters.length === 1
+            ? t("1 option")
+            : t("{n} options", { n: characters.length })}
+        </span>
+      </div>
+
       {characters.length > 0 ? (
-        <div
-          className={cn(
-            "grid gap-3",
-            characters.length === 1
-              ? "mx-auto max-w-44 grid-cols-1"
-              : "grid-cols-2",
-          )}
-        >
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {characters.map((character) => {
             const selected = selectedId === character.id;
             return (
@@ -121,41 +138,45 @@ export function RemixCharacterChoiceGroup({
                   value={character.id}
                   checked={selected}
                   onChange={() => onSelect(character.id)}
-                  aria-label={character.label}
                   className="peer sr-only"
                 />
                 <span
                   className={cn(
-                    "relative flex min-h-[164px] min-w-0 flex-col overflow-hidden rounded-xl border p-2.5 text-left text-sm transition duration-200 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
+                    "relative flex min-w-0 flex-col rounded-[12px] border p-2 text-left transition duration-150 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[#6375F5] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#11161D] [.light_&]:peer-focus-visible:ring-[#4B5FDD] [.light_&]:peer-focus-visible:ring-offset-white",
                     selected
-                      ? "border-blue-500/60 bg-blue-500/[0.07] ring-1 ring-blue-500/15 [.light_&]:bg-blue-50/70"
-                      : "border-white/[0.08] bg-white/[0.025] hover:border-white/[0.15] hover:bg-white/[0.045] [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:hover:border-zinc-300 [.light_&]:hover:bg-zinc-50",
+                      ? "border-[#6375F5] bg-[#6375F5]/[0.09] [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#EEF0FF]"
+                      : "border-white/[0.08] bg-[#171D26] hover:border-white/[0.16] [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:hover:border-[#B8C1CD] [.light_&]:hover:bg-white",
                   )}
                 >
-                  <span
-                    className={cn(
-                      "absolute right-4 top-4 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border text-white shadow-sm transition",
-                      selected
-                        ? "border-blue-500 bg-blue-600 opacity-100"
-                        : "border-transparent bg-transparent opacity-0",
-                    )}
-                    aria-hidden="true"
-                  >
-                    <Check className="h-3 w-3" />
-                  </span>
-                  <CharacterPreviewImage character={character} />
-                  <span className="mt-2 min-w-0 px-0.5">
-                    <span className="block truncate font-semibold leading-5 text-zinc-100 [.light_&]:text-zinc-900">
-                      {character.label}
-                    </span>
-                    {character.description ? (
-                      <span
-                        className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-zinc-400 [.light_&]:text-zinc-500"
-                        title={character.description}
-                      >
-                        {character.description}
+                  <RemixCharacterPortrait
+                    character={character}
+                    sizes="(max-width: 640px) 42vw, 9rem"
+                  />
+                  <span className="mt-2 flex min-w-0 items-start gap-2 px-0.5 pb-0.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
+                        {character.label}
                       </span>
-                    ) : null}
+                      {character.description ? (
+                        <span
+                          className="mt-0.5 block truncate text-xs leading-4 text-[#9AA3AF] [.light_&]:text-[#687383]"
+                          title={character.description}
+                        >
+                          {character.description}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={cn(
+                        "mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition",
+                        selected
+                          ? "border-[#6375F5] bg-[#6375F5] text-white [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#4B5FDD]"
+                          : "border-[#3a414c] text-transparent [.light_&]:border-[#cdd2da]",
+                      )}
+                      aria-hidden="true"
+                    >
+                      <Check className="h-3 w-3" />
+                    </span>
                   </span>
                 </span>
               </label>
@@ -163,7 +184,7 @@ export function RemixCharacterChoiceGroup({
           })}
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-white/[0.1] px-3 py-5 text-center text-xs text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:text-zinc-500">
+        <div className="rounded-[12px] border border-dashed border-[#343b46] bg-[#151920] px-4 py-7 text-center text-xs leading-5 text-[#8d95a3] [.light_&]:border-[#d4d9e1] [.light_&]:bg-[#f8f9fb] [.light_&]:text-[#727a87]">
           {t("Choose both character tracks before generating remix videos.")}
         </div>
       )}
