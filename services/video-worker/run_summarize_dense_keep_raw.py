@@ -11,6 +11,7 @@ from app.creator_contamination import (
     normalize_creator_visual_issue_type,
     text_has_creator_visual_identity_leak,
 )
+from app.hard_ad_qa_scope import scope_creator_identity_issue, scope_dense_audit_row
 from app.video_case_loop import extract_json, normalize_regions, video_duration
 
 
@@ -65,6 +66,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", required=True)
     parser.add_argument("--window-sec", type=float, default=0.08)
     parser.add_argument("--raw-dir", action="append", required=True)
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
@@ -188,7 +190,12 @@ def frame_audit_rows(raw_dirs: list[str], width: int, height: int) -> list[dict[
     return rows
 
 
-def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: float) -> dict[str, object] | None:
+def build_issue_from_audit(
+    row: dict[str, object],
+    duration: float,
+    window_sec: float,
+    hard_ad_start_sec: float | None = None,
+) -> dict[str, object] | None:
     repair = row.get("repair") or {}
     if not repair.get("needed"):
         return None
@@ -213,7 +220,7 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
         background_present,
     )
     severity = "high" if issue_type in {"background_leak", "subtitle_leak", "character_leak", "creator_identity_leak"} or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
-    return {
+    issue = {
         "start": round(start, 3),
         "end": round(end, 3),
         "severity": severity,
@@ -227,6 +234,8 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
         "suggested_action": suggested_action,
         "suggested_regions_keyframes": keyframes,
     }
+    scoped_issue, _disposition = scope_creator_identity_issue(issue, hard_ad_start_sec)
+    return scoped_issue
 
 
 def region_values(region: dict[str, object]) -> tuple[float, ...]:
@@ -302,8 +311,24 @@ def main() -> int:
         source_rows = [read_raw_audit(raw_file, width, height) for raw_file in raw_audit_files(args.raw_dir)]
     for row in source_rows:
         audits[row["time_sec"]] = row
-    ordered_rows = [audits[key] for key in sorted(audits)]
-    issues = merge_issues([issue for row in ordered_rows if (issue := build_issue_from_audit(row, duration, args.window_sec))])
+    ordered_rows = [
+        scope_dense_audit_row(audits[key], args.hard_ad_start_sec)
+        for key in sorted(audits)
+    ]
+    issues = merge_issues(
+        [
+            issue
+            for row in ordered_rows
+            if (
+                issue := build_issue_from_audit(
+                    row,
+                    duration,
+                    args.window_sec,
+                    args.hard_ad_start_sec,
+                )
+            )
+        ]
+    )
     payload = {
         "original": args.original,
         "processed": args.processed,

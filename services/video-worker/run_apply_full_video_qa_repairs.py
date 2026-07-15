@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from app.negative_profile import load_negative_profile
+from app.hard_ad_qa_scope import is_creator_identity_issue, scope_creator_identity_payload
 
 
 def parse_args() -> argparse.Namespace:
@@ -16,6 +17,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--qa", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--negative-profile")
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
@@ -282,8 +284,20 @@ def main() -> int:
     negative_profile_path = Path(args.negative_profile) if args.negative_profile else None
 
     full_plan = json.loads(full_plan_path.read_text(encoding="utf-8"))
-    qa_payload = json.loads(qa_path.read_text(encoding="utf-8"))
-    issues = qa_payload.get("issues") or []
+    qa_payload = scope_creator_identity_payload(
+        json.loads(qa_path.read_text(encoding="utf-8")),
+        args.hard_ad_start_sec,
+    )
+    issues = sorted(
+        list(qa_payload.get("issues") or []),
+        key=lambda issue: (
+            1
+            if is_creator_identity_issue(issue)
+            and str(issue.get("suggested_action") or "").strip() == "full_green"
+            else 0,
+            float(issue.get("start", 0.0)),
+        ),
+    )
     segments = list(full_plan.get("segments") or [])
     negative_profile = load_negative_profile(negative_profile_path)
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
@@ -294,7 +308,7 @@ def main() -> int:
         issue_start = float(issue.get("start", 0.0))
         issue_end = float(issue.get("end", issue_start))
         issue_type = str(issue.get("type") or "").strip().lower()
-        hard_negative_leak = issue_type in {"subtitle_leak", "character_leak", "creator_identity_leak"}
+        hard_negative_leak = issue_type in {"subtitle_leak", "character_leak"} or is_creator_identity_issue(issue)
         reviewer_authoritative = reviewer_has_final_regions(issue)
         suggested_action = str(issue.get("suggested_action") or "").strip()
         suggested_keyframes = issue.get("suggested_regions_keyframes") or []
@@ -311,11 +325,11 @@ def main() -> int:
         background_leak_score = issue_score(issue, "background_leak_score", 100.0)
         if safe_to_apply is False and not hard_negative_leak and not reviewer_authoritative:
             continue
-        if suggested_action == "full_green" and background_present is False:
+        if suggested_action == "full_green" and background_present is False and not hard_negative_leak:
             continue
         if suggested_action == "adjust_regions" and background_present is False and material_present is not True:
             continue
-        if suggested_action == "full_green" and material_present is True:
+        if suggested_action == "full_green" and material_present is True and not hard_negative_leak:
             continue
         if suggested_action == "adjust_regions" and background_present is not False and material_integrity_score < 55.0:
             continue

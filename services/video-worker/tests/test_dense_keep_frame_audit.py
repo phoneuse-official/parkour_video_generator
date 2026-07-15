@@ -144,6 +144,44 @@ class DenseKeepFrameAuditTests(unittest.TestCase):
         self.assertEqual(issue["type"], "creator_identity_leak")
         self.assertEqual(issue["severity"], "high")
 
+    def test_dense_creator_issue_inside_hard_ad_is_ignored(self) -> None:
+        row = {
+            "time_sec": 48.2,
+            "issues": ["interviewpeter Follow CTA remains"],
+            "repair": {
+                "needed": True,
+                "issue_type": "creator_identity_leak",
+                "action": "full_green",
+                "reason": "creator end card",
+                "background_present": False,
+                "material_present": True,
+            },
+        }
+
+        self.assertIsNone(dense_audit.build_issue_from_audit(row, 50.0, 0.1, 48.0))
+        self.assertIsNone(summarize_dense.build_issue_from_audit(row, 50.0, 0.1, 48.0))
+
+    def test_dense_creator_issue_crossing_boundary_is_clamped_to_source(self) -> None:
+        row = {
+            "time_sec": 47.95,
+            "issues": ["Follow icon remains"],
+            "repair": {
+                "needed": True,
+                "issue_type": "creator_identity_leak",
+                "action": "full_green",
+                "reason": "source creator CTA",
+                "background_present": False,
+                "material_present": False,
+            },
+        }
+
+        issue = dense_audit.build_issue_from_audit(row, 50.0, 0.1, 48.0)
+
+        self.assertIsNotNone(issue)
+        assert issue is not None
+        self.assertEqual(issue["start"], 47.85)
+        self.assertEqual(issue["end"], 48.0)
+
     def test_dense_keep_sampling_adds_tail_probe_for_long_keep_interval(self) -> None:
         rows = [full_green(56.0), keep_rect(60.0), full_green(64.0), full_green(69.567)]
 

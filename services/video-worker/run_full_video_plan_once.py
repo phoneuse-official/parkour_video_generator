@@ -13,6 +13,7 @@ from pathlib import Path
 from app.case_learning import build_learning_prompt_block
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
 from app.extraction_policy import must_cut_policy_block, preserve_policy_block
+from app.hard_ad_qa_scope import hard_ad_creator_exception_block
 from app.negative_profile import build_negative_profile_prompt_block, load_negative_profile
 from app.video_case_loop import (
     clamp_bbox,
@@ -58,12 +59,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-workers", type=int, default=3)
     parser.add_argument("--reviewer-max-points", type=int, default=0)
     parser.add_argument("--timeline-chunk-sec", type=float, default=0.0)
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
-def build_full_video_plan_prompt(duration: float, learning_notes: str, negative_profile_notes: str) -> list[dict[str, object]]:
+def build_full_video_plan_prompt(
+    duration: float,
+    learning_notes: str,
+    negative_profile_notes: str,
+    hard_ad_start_sec: float | None = None,
+) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     preserve_policy = preserve_policy_block()
+    hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
     prompt = (
         "You are Director 1, the planning director for a full vertical short video. "
         "Watch the FULL original mp4 before answering. "
@@ -75,6 +83,7 @@ def build_full_video_plan_prompt(duration: float, learning_notes: str, negative_
         "Important rules: "
         "Always decide whether real source material is present before deciding how aggressively to cut. "
         f"{preserve_policy} "
+        f"{hard_ad_scope} "
         "A circle region is allowed ONLY when the source material itself is truly circularly masked. "
         "Do NOT keep a circle just because it is visually salient. "
         "Reaction/facecam circles are not source material. "
@@ -677,12 +686,18 @@ def run_full_video_plan_single_pass(
     learning_notes: str,
     negative_profile_notes: str,
     planner_temperature: float,
+    hard_ad_start_sec: float | None = None,
 ) -> tuple[Path, Path]:
     review_video = work_dir / f"{original.stem}_full_review.mp4"
     if not review_video.exists():
         extract_clip(original, review_video, 0.0, duration, scale_width=360)
 
-    content = build_full_video_plan_prompt(duration, learning_notes, negative_profile_notes)
+    content = build_full_video_plan_prompt(
+        duration,
+        learning_notes,
+        negative_profile_notes,
+        hard_ad_start_sec,
+    )
     content.append({"type": "text", "text": "Reference 1: full original review video."})
     content.append(video_content(review_video, api_base=api_base))
 
@@ -723,6 +738,7 @@ def run_full_video_plan_segmented(
     max_workers: int,
     reviewer_max_points: int,
     timeline_chunk_sec: float,
+    hard_ad_start_sec: float | None = None,
 ) -> tuple[Path, Path]:
     effective_sample_every_sec = choose_effective_sample_every(duration, sample_every_sec)
     times = sample_times(duration, effective_sample_every_sec)
@@ -736,6 +752,9 @@ def run_full_video_plan_segmented(
         reviewer_raw_dir.mkdir(parents=True, exist_ok=True)
 
     extra_text_blocks = [negative_profile_notes] if negative_profile_notes else []
+    hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
+    if hard_ad_scope:
+        extra_text_blocks.append(hard_ad_scope)
     negative_profile = load_negative_profile(negative_profile_path)
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
     character_tracks = list(negative_profile.get("character_tracks") or [])
@@ -1003,6 +1022,7 @@ def main() -> int:
             learning_notes=learning_notes,
             negative_profile_notes=negative_profile_notes,
             planner_temperature=args.planner_temperature,
+            hard_ad_start_sec=args.hard_ad_start_sec,
         )
     else:
         raw_path, plan_path = run_full_video_plan_segmented(
@@ -1024,6 +1044,7 @@ def main() -> int:
             max_workers=max(1, args.max_workers),
             reviewer_max_points=max(0, args.reviewer_max_points),
             timeline_chunk_sec=max(0.0, args.timeline_chunk_sec),
+            hard_ad_start_sec=args.hard_ad_start_sec,
         )
 
     print(json.dumps({"raw": str(raw_path), "plan": str(plan_path)}, ensure_ascii=False, indent=2))

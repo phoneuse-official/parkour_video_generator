@@ -27,6 +27,10 @@ from app.creator_contamination import (  # noqa: E402
     normalize_creator_visual_issue_type,
     text_has_creator_visual_identity_leak,
 )
+from app.hard_ad_qa_scope import (  # noqa: E402
+    HARD_AD_QA_SCOPE_VERSION,
+    scope_creator_identity_payload,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,6 +54,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--director-max-workers", type=int, default=4)
     parser.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     parser.add_argument("--final-qa-timeout-sec", type=int, default=0)
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
@@ -160,6 +165,47 @@ def read_json(path: Path) -> dict[str, object]:
 def write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def ensure_hard_ad_scope_cache_version(
+    run_dir: Path,
+    stem: str,
+    hard_ad_start_sec: float | None,
+) -> None:
+    if hard_ad_start_sec is None:
+        return
+    marker = run_dir / ".hard_ad_qa_scope.json"
+    expected = {
+        "version": HARD_AD_QA_SCOPE_VERSION,
+        "hard_ad_start_sec": round(float(hard_ad_start_sec), 3),
+    }
+    try:
+        if marker.exists() and read_json(marker) == expected:
+            return
+    except Exception:
+        pass
+
+    for directory_name in (
+        "segmented_plan_planner_raw",
+        "segmented_plan_reviewer_raw",
+        "dense_keep_v4",
+        "dense_keep_v5",
+        "final_qa_v4",
+        "final_qa_v5",
+    ):
+        shutil.rmtree(run_dir / directory_name, ignore_errors=True)
+    for pattern in (
+        f"{stem}_full_video_plan*.json",
+        f"{stem}_full_video_plan_raw.txt",
+        f"{stem}_full_video_case_v4_precise.mp4",
+        f"{stem}_full_video_case_v4_precise.plan.json",
+        f"{stem}_full_video_case_v5_repaired.mp4",
+        f"{stem}_full_video_case_v5_repaired.plan.json",
+        f"{stem}_dense_keep_repair_source_v4.json",
+    ):
+        for candidate in run_dir.glob(pattern):
+            candidate.unlink(missing_ok=True)
+    write_json(marker, expected)
 
 
 def count_image_only_fallback_segments(plan_payload: dict[str, object]) -> int:
@@ -568,6 +614,7 @@ def run_dense_keep_gate(
     max_workers: int,
     model: str,
     fallback_models: str,
+    hard_ad_start_sec: float | None = None,
 ) -> dict[str, object]:
     dense_step = effective_dense_keep_step(sample_every_sec, dense_audit_mode)
     max_samples = dense_keep_sample_budget(dense_audit_mode)
@@ -607,6 +654,11 @@ def run_dense_keep_gate(
                 str(fallback_models),
                 "--reviewer-temperature",
                 str(reviewer_temperature),
+                *(
+                    ["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"]
+                    if hard_ad_start_sec is not None
+                    else []
+                ),
             ],
             [frames_path],
         )
@@ -631,16 +683,24 @@ def run_dense_keep_gate(
                 "0.08",
                 "--raw-dir",
                 str(raw_dir),
+                *(
+                    ["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"]
+                    if hard_ad_start_sec is not None
+                    else []
+                ),
             ],
             [issues_path],
         )
     )
+    dense_payload = scope_creator_identity_payload(read_json(issues_path), hard_ad_start_sec)
+    if hard_ad_start_sec is not None:
+        write_json(issues_path, dense_payload)
     return {
         "steps": steps,
         "frames": frames_path,
         "issues": issues_path,
         "raw_dir": raw_dir,
-        "payload": read_json(issues_path),
+        "payload": dense_payload,
     }
 
 
@@ -726,6 +786,7 @@ def attempt_v5_repair_fallback(
     dense_audit_mode: str,
     max_workers: int,
     timeout_sec: int | None,
+    hard_ad_start_sec: float | None = None,
 ) -> dict[str, object]:
     issues = list(final_qa_v4_payload.get("issues") or [])
     if not issues:
@@ -772,6 +833,11 @@ def attempt_v5_repair_fallback(
                 str(negative_profile_path),
                 "--output",
                 str(plan_v5),
+                *(
+                    ["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"]
+                    if hard_ad_start_sec is not None
+                    else []
+                ),
             ],
             [plan_v5],
         )
@@ -805,6 +871,7 @@ def attempt_v5_repair_fallback(
         max_workers=max_workers,
         model=model,
         fallback_models=fallback_models,
+        hard_ad_start_sec=hard_ad_start_sec,
     )
     steps.extend(list(dense_keep_v5["steps"]))
 
@@ -823,6 +890,11 @@ def attempt_v5_repair_fallback(
         str(model),
         "--fallback-models",
         str(fallback_models),
+        *(
+            ["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"]
+            if hard_ad_start_sec is not None
+            else []
+        ),
     ]
     try:
         steps.append(
@@ -833,7 +905,12 @@ def attempt_v5_repair_fallback(
                 timeout_sec=timeout_sec,
             )
         )
-        final_qa_v5_payload = read_json(final_qa_v5_path)
+        final_qa_v5_payload = scope_creator_identity_payload(
+            read_json(final_qa_v5_path),
+            hard_ad_start_sec,
+        )
+        if hard_ad_start_sec is not None:
+            write_json(final_qa_v5_path, final_qa_v5_payload)
     except TimeoutError as exc:
         timeout_payload = json.loads(str(exc))
         timeout_payload["name"] = "full_video_final_qa_v5"
@@ -911,6 +988,7 @@ def main() -> int:
     desktop_dir.mkdir(parents=True, exist_ok=True)
 
     stem = original.stem
+    ensure_hard_ad_scope_cache_version(run_dir, stem, args.hard_ad_start_sec)
     steps: list[dict[str, object]] = []
 
     negative_profile_path = run_dir / f"{stem}_negative_profile.json"
@@ -971,6 +1049,11 @@ def main() -> int:
                 str(args.max_risk_points),
                 "--timeline-chunk-sec",
                 str(args.timeline_chunk_sec),
+                *(
+                    ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+                    if args.hard_ad_start_sec is not None
+                    else []
+                ),
             ],
             [plan_v1, frame_plan_v1],
         )
@@ -1019,6 +1102,7 @@ def main() -> int:
         max_workers=args.director_max_workers,
         model=str(args.model),
         fallback_models=str(args.fallback_models),
+        hard_ad_start_sec=args.hard_ad_start_sec,
     )
     steps.extend(list(dense_keep_v4["steps"]))
     final_qa_cmd = [
@@ -1036,6 +1120,11 @@ def main() -> int:
         str(args.model),
         "--fallback-models",
         str(args.fallback_models),
+        *(
+            ["--hard-ad-start-sec", f"{args.hard_ad_start_sec:.3f}"]
+            if args.hard_ad_start_sec is not None
+            else []
+        ),
     ]
     try:
         steps.append(
@@ -1046,7 +1135,12 @@ def main() -> int:
                 timeout_sec=final_qa_timeout_sec,
             )
         )
-        final_qa_payload = read_json(final_qa_path)
+        final_qa_payload = scope_creator_identity_payload(
+            read_json(final_qa_path),
+            args.hard_ad_start_sec,
+        )
+        if args.hard_ad_start_sec is not None:
+            write_json(final_qa_path, final_qa_payload)
     except TimeoutError as exc:
         timeout_risk = assess_timeout_fallback_risk(negative_profile_path, plan_v4)
         if bool(timeout_risk.get("block_release")):
@@ -1107,6 +1201,7 @@ def main() -> int:
             dense_audit_mode=args.dense_audit_mode,
             max_workers=args.director_max_workers,
             timeout_sec=final_qa_timeout_sec,
+            hard_ad_start_sec=args.hard_ad_start_sec,
         )
     except Exception as exc:
         repair_fallback = {
@@ -1174,6 +1269,7 @@ def main() -> int:
             "max_workers": args.director_max_workers,
             "max_risk_points": args.max_risk_points,
             "director_mode": args.director_mode,
+            "hard_ad_start_sec": args.hard_ad_start_sec,
         },
         "artifacts": {
             "negative_profile": str(negative_profile_path),

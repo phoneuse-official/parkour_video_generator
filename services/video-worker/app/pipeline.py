@@ -1945,6 +1945,33 @@ def _creator_analysis_end(row: Any, original_path: Path, duration_sec: float) ->
     return max(0.0, duration_sec - hard_ad_duration)
 
 
+def _hard_ad_start_for_visual_qa(
+    job_id: str,
+    row: Any,
+    original_path: Path,
+    work_dir: Path,
+) -> float | None:
+    preappended = row_has_preappended_hard_ad_source(
+        row,
+        job_id=job_id,
+        work_dir=work_dir,
+    ) or creator_sanitization_preappended_hard_ad(
+        job_id,
+        work_dir,
+        unchanged_source=original_path,
+    )
+    if not preappended:
+        return None
+    duration_sec = _safe_video_duration(original_path)
+    hard_ad = get_hard_ad(row_hard_ad_id(row))
+    hard_ad_duration = float((hard_ad or {}).get("durationSec") or 0.0)
+    if duration_sec <= 0.0 or hard_ad_duration <= 0.0 or hard_ad_duration >= duration_sec:
+        raise CreatorContaminationError(
+            "Pre-appended hard-ad boundary is unavailable; refusing visual QA without a safe source/ad boundary."
+        )
+    return round(duration_sec - hard_ad_duration, 3)
+
+
 def _segments_before_time(segments: list[dict[str, Any]], end_sec: float) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for segment in segments:
@@ -2110,6 +2137,8 @@ def sanitize_creator_contamination(job_id: str, row: Any, original_path: Path, w
     duration_sec = _safe_video_duration(original_path)
     if duration_sec <= 0.0:
         raise CreatorContaminationError("Creator identity cleanup could not read the source duration.")
+    source_bytes = original_path.stat().st_size
+    source_sha256 = _sha256_file(original_path)
     analysis_end = _creator_analysis_end(row, original_path, duration_sec)
     analysis_segments = _segments_before_time(segments, analysis_end)
     source_preappended_hard_ad = row_has_preappended_hard_ad_source(
@@ -2175,9 +2204,9 @@ def sanitize_creator_contamination(job_id: str, row: Any, original_path: Path, w
         "jobId": job_id,
         "sourceUnchanged": not bool(cut_spans),
         "sourcePreappendedHardAd": source_preappended_hard_ad,
-        "sourceBytes": original_path.stat().st_size,
+        "sourceBytes": source_bytes,
         "sourceDurationSec": round(duration_sec, 3),
-        "sourceSha256": _sha256_file(original_path),
+        "sourceSha256": source_sha256,
         "videoFile": committed_video_file,
         "videoBytes": final_source_path.stat().st_size if committed_video_file else 0,
         "videoDurationSec": round(_safe_video_duration(final_source_path), 3) if committed_video_file else 0.0,
@@ -3026,39 +3055,48 @@ def run_proven_extract(
     job_id: str,
     original_path: Path,
     work_dir: Path,
+    row: Any | None = None,
 ) -> dict[str, str]:
     extract_root = work_dir / "proven_runtime"
     extract_root.mkdir(parents=True, exist_ok=True)
     update_job(job_id, {"phase": "Precise Extract", "progress": 8})
     run_dir = extract_root / job_id
+    command = [
+        sys.executable,
+        str(RUN_PROVEN_PIPELINE),
+        "extract",
+        "--original",
+        str(original_path),
+        "--work-dir",
+        str(extract_root),
+        "--tag",
+        job_id,
+        "--planner-temperature",
+        str(PROVEN_PLANNER_TEMPERATURE),
+        "--reviewer-temperature",
+        str(PROVEN_REVIEWER_TEMPERATURE),
+        "--director-mode",
+        str(PROVEN_DIRECTOR_MODE),
+        "--director-sample-every-sec",
+        str(PROVEN_DIRECTOR_SAMPLE_EVERY_SEC),
+        "--director-clip-radius-sec",
+        str(PROVEN_DIRECTOR_CLIP_RADIUS_SEC),
+        "--director-max-workers",
+        str(PROVEN_DIRECTOR_MAX_WORKERS),
+        "--max-risk-points",
+        str(PROVEN_MAX_RISK_POINTS),
+        "--timeline-chunk-sec",
+        str(PROVEN_TIMELINE_CHUNK_SEC),
+    ]
+    hard_ad_start_sec = (
+        _hard_ad_start_for_visual_qa(job_id, row, original_path, work_dir)
+        if row is not None
+        else None
+    )
+    if hard_ad_start_sec is not None:
+        command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
     stdout = run_process(
-        [
-            sys.executable,
-            str(RUN_PROVEN_PIPELINE),
-            "extract",
-            "--original",
-            str(original_path),
-            "--work-dir",
-            str(extract_root),
-            "--tag",
-            job_id,
-            "--planner-temperature",
-            str(PROVEN_PLANNER_TEMPERATURE),
-            "--reviewer-temperature",
-            str(PROVEN_REVIEWER_TEMPERATURE),
-            "--director-mode",
-            str(PROVEN_DIRECTOR_MODE),
-            "--director-sample-every-sec",
-            str(PROVEN_DIRECTOR_SAMPLE_EVERY_SEC),
-            "--director-clip-radius-sec",
-            str(PROVEN_DIRECTOR_CLIP_RADIUS_SEC),
-            "--director-max-workers",
-            str(PROVEN_DIRECTOR_MAX_WORKERS),
-            "--max-risk-points",
-            str(PROVEN_MAX_RISK_POINTS),
-            "--timeline-chunk-sec",
-            str(PROVEN_TIMELINE_CHUNK_SEC),
-        ],
+        command,
         on_heartbeat=lambda: heartbeat_proven_extract(job_id, run_dir, original_path.stem),
         heartbeat_sec=4.0,
     )
@@ -3551,6 +3589,7 @@ def process_queued_job(job_id: str) -> None:
             job_id,
             original_path,
             work_dir,
+            refreshed_source_row,
         )
 
         row = get_job_row(job_id)

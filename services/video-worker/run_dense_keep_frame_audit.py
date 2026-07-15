@@ -14,6 +14,11 @@ from app.creator_contamination import (
     text_has_creator_visual_identity_leak,
 )
 from app.extraction_policy import must_cut_policy_block, preserve_policy_block
+from app.hard_ad_qa_scope import (
+    hard_ad_creator_exception_block,
+    scope_creator_identity_issue,
+    scope_dense_audit_row,
+)
 from app.video_case_loop import (
     chat_completion,
     clip_window,
@@ -56,12 +61,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", default="gemini-3-pro-preview")
     parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
-def build_dense_keep_audit_prompt(target_time: float, current_row: dict[str, object], learning_notes: str) -> list[dict[str, object]]:
+def build_dense_keep_audit_prompt(
+    target_time: float,
+    current_row: dict[str, object],
+    learning_notes: str,
+    hard_ad_start_sec: float | None = None,
+) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     preserve_policy = preserve_policy_block()
+    hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
     prompt = (
         "You are Director 2, the exact boundary reviewer for an almost-correct short-video extraction result. "
         "Your job is NOT to redesign the whole plan. Audit only the exact target time. "
@@ -73,6 +85,7 @@ def build_dense_keep_audit_prompt(target_time: float, current_row: dict[str, obj
         "The current draft is already close, so prefer NO CHANGE unless you are confident. "
         f"{must_cut_policy} "
         f"{preserve_policy} "
+        f"{hard_ad_scope} "
         "You must answer two questions together: "
         "(1) did any original-template background video/gameplay layer leak into the kept material region, "
         "(2) did any original-template subtitle text/animated subtitle band leak into the kept material region, "
@@ -123,6 +136,7 @@ def request_dense_keep_audit_for_time(
     raw_path: Path,
     learning_notes: str,
     reviewer_temperature: float,
+    hard_ad_start_sec: float | None = None,
 ) -> dict[str, object]:
     cached: dict[str, object] | None = None
     if raw_path.exists():
@@ -140,7 +154,12 @@ def request_dense_keep_audit_for_time(
                 reason=f"Cached dense keep audit JSON was malformed: {str(exc)[:240]}",
             )
     if cached is None:
-        content = build_dense_keep_audit_prompt(target_time, current_row, learning_notes)
+        content = build_dense_keep_audit_prompt(
+            target_time,
+            current_row,
+            learning_notes,
+            hard_ad_start_sec,
+        )
         content.append({"type": "text", "text": "Reference 1: original context clip."})
         content.append(video_content(original_clip))
         content.append({"type": "text", "text": "Reference 2: exact original target frame."})
@@ -199,7 +218,7 @@ def request_dense_keep_audit_for_time(
         action = "none"
         repair_regions = []
     template_leak_present = issue_type in {"background_leak", "subtitle_leak", "character_leak"}
-    return {
+    normalized = {
         "time_sec": round(float(cached.get("time_sec", target_time)), 3),
         "score": float(cached.get("score", 0.0) or 0.0),
         "pass": bool(cached.get("pass")),
@@ -218,6 +237,7 @@ def request_dense_keep_audit_for_time(
             "background_leak_score": float(repair.get("background_leak_score", cached.get("score", 100.0)) or 0.0),
         },
     }
+    return scope_dense_audit_row(normalized, hard_ad_start_sec)
 
 
 def write_uncertain_audit_from_bad_json(target_time: float, raw_path: Path, raw_text: str, *, reason: str) -> dict[str, object]:
@@ -293,7 +313,12 @@ def infer_issue_type(issue_texts: list[str], repair_reason: str, background_pres
     return "background_leak" if background_present else "overtrimmed"
 
 
-def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: float) -> dict[str, object] | None:
+def build_issue_from_audit(
+    row: dict[str, object],
+    duration: float,
+    window_sec: float,
+    hard_ad_start_sec: float | None = None,
+) -> dict[str, object] | None:
     repair = row.get("repair") or {}
     if not repair.get("needed"):
         return None
@@ -314,7 +339,7 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
     material_present = bool(repair.get("material_present", suggested_action == "adjust_regions"))
     issue_type = normalize_issue_type(repair.get("issue_type")) or infer_issue_type(list(row.get("issues") or []), str(repair.get("reason") or ""), background_present)
     severity = "high" if issue_type in {"background_leak", "subtitle_leak", "character_leak", "creator_identity_leak"} or float(repair.get("material_integrity_score", 100.0)) < 75.0 else "medium"
-    return {
+    issue = {
         "start": round(start, 3),
         "end": round(end, 3),
         "severity": severity,
@@ -328,6 +353,8 @@ def build_issue_from_audit(row: dict[str, object], duration: float, window_sec: 
         "suggested_action": suggested_action,
         "suggested_regions_keyframes": keyframes,
     }
+    scoped_issue, _disposition = scope_creator_identity_issue(issue, hard_ad_start_sec)
+    return scoped_issue
 
 
 def merge_issues(issues: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -521,6 +548,7 @@ def main() -> int:
             raw_dir / f"sample_{index:03d}_{target_time:05.2f}.txt",
             learning_notes,
             args.reviewer_temperature,
+            args.hard_ad_start_sec,
         )
 
     audits: list[dict[str, object]] = []
@@ -541,7 +569,20 @@ def main() -> int:
     frames_path = work_dir / f"{processed.stem}_dense_keep_frame_audit.json"
     frames_path.write_text(json.dumps(frame_payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    issues = merge_issues([issue for row in audits if (issue := build_issue_from_audit(row, duration, args.window_sec))])
+    issues = merge_issues(
+        [
+            issue
+            for row in audits
+            if (
+                issue := build_issue_from_audit(
+                    row,
+                    duration,
+                    args.window_sec,
+                    args.hard_ad_start_sec,
+                )
+            )
+        ]
+    )
     issues_payload = {
         "original": str(original),
         "processed": str(processed),

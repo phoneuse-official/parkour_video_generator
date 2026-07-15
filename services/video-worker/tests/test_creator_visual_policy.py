@@ -11,6 +11,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 from app.extraction_policy import must_cut_policy_block  # noqa: E402
 from run_full_video_final_qa import build_full_video_qa_prompt  # noqa: E402
 from app.pipeline import final_qa_has_creator_identity_leak  # noqa: E402
+from app.hard_ad_qa_scope import scope_creator_identity_payload  # noqa: E402
 
 
 class CreatorVisualPolicyTests(unittest.TestCase):
@@ -27,6 +28,78 @@ class CreatorVisualPolicyTests(unittest.TestCase):
         self.assertIn("Zero-tolerance rule", prompt)
         self.assertIn("source-creator profile card", prompt)
         self.assertIn("creator_identity_leak", prompt)
+
+    def test_hard_ad_prompt_preserves_first_party_promotion_only_after_boundary(self) -> None:
+        prompt = str(build_full_video_qa_prompt(50.0, [], 48.0)[0]["text"])
+
+        self.assertIn("Configured first-party hard-ad boundary: 48.000s", prompt)
+        self.assertIn("preserve the ad's own brand, handle, profile", prompt)
+        self.assertIn("Before 48.000s", prompt)
+        self.assertIn("source-video creator identity rule remains strict", prompt)
+
+    def test_hard_ad_creator_issue_is_ignored_but_other_qa_issues_remain(self) -> None:
+        scoped = scope_creator_identity_payload(
+            {
+                "pass": False,
+                "flagged_count": 2,
+                "summary": "Creator end card and background leak remain.",
+                "issues": [
+                    {
+                        "start": 48.2,
+                        "end": 50.0,
+                        "type": "creator_identity_leak",
+                        "description": "interviewpeter Follow CTA",
+                    },
+                    {
+                        "start": 49.0,
+                        "end": 49.5,
+                        "type": "background_leak",
+                        "description": "template gameplay strip",
+                    },
+                ],
+            },
+            48.0,
+        )
+
+        self.assertFalse(scoped["pass"])
+        self.assertEqual(scoped["flagged_count"], 1)
+        self.assertEqual([issue["type"] for issue in scoped["issues"]], ["background_leak"])
+        self.assertFalse(final_qa_has_creator_identity_leak(scoped))
+
+    def test_creator_issue_crossing_hard_ad_boundary_remains_blocking_on_source_side(self) -> None:
+        scoped = scope_creator_identity_payload(
+            {
+                "pass": False,
+                "summary": "Follow CTA crosses the boundary.",
+                "issues": [
+                    {
+                        "start": 47.8,
+                        "end": 48.3,
+                        "type": "creator_identity_leak",
+                    }
+                ],
+            },
+            48.0,
+        )
+
+        self.assertEqual(scoped["issues"][0]["end"], 48.0)
+        self.assertTrue(final_qa_has_creator_identity_leak(scoped))
+
+    def test_only_hard_ad_creator_issue_becomes_a_clean_pass(self) -> None:
+        scoped = scope_creator_identity_payload(
+            {
+                "pass": False,
+                "summary": "Creator promotion remains.",
+                "issues": [
+                    {"start": 48.0, "end": 50.0, "type": "creator_identity_leak"}
+                ],
+            },
+            48.0,
+        )
+
+        self.assertTrue(scoped["pass"])
+        self.assertEqual(scoped["issues"], [])
+        self.assertFalse(final_qa_has_creator_identity_leak(scoped))
 
     def test_pipeline_hard_gate_recognizes_creator_identity_issue_variants(self) -> None:
         self.assertTrue(

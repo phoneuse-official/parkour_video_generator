@@ -25,6 +25,28 @@ class V1PreciseGateTests(unittest.TestCase):
         self.assertEqual(precise_v1.dense_keep_sample_budget("fast"), 64)
         self.assertEqual(precise_v1.dense_keep_sample_budget("strict"), 0)
 
+    def test_new_hard_ad_scope_invalidates_old_cached_plans_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            run_dir = Path(tmp_dir)
+            stem = "source"
+            stale_plan = run_dir / f"{stem}_full_video_plan_v5_repaired.json"
+            stale_plan.write_text("{}", encoding="utf-8")
+            stale_dense = run_dir / "dense_keep_v5"
+            stale_dense.mkdir()
+            (stale_dense / "issues.json").write_text("{}", encoding="utf-8")
+
+            precise_v1.ensure_hard_ad_scope_cache_version(run_dir, stem, 48.0)
+
+            self.assertFalse(stale_plan.exists())
+            self.assertFalse(stale_dense.exists())
+            marker = run_dir / ".hard_ad_qa_scope.json"
+            self.assertTrue(marker.exists())
+
+            current_plan = run_dir / f"{stem}_full_video_plan_v5_repaired.json"
+            current_plan.write_text("{}", encoding="utf-8")
+            precise_v1.ensure_hard_ad_scope_cache_version(run_dir, stem, 48.0)
+            self.assertTrue(current_plan.exists())
+
     def test_fallback_gate_blocks_when_dense_audit_flags_issues(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             negative_profile = Path(tmp_dir) / "negative_profile.json"

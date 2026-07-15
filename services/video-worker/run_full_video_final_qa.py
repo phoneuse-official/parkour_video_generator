@@ -12,6 +12,10 @@ import cv2
 from app.case_learning import remember_full_video_qa
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
 from app.extraction_policy import must_cut_policy_block
+from app.hard_ad_qa_scope import (
+    hard_ad_creator_exception_block,
+    scope_creator_identity_payload,
+)
 from app.video_case_loop import (
     chat_completion,
     draw_regions_on_frame,
@@ -36,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--timeout-sec", type=int, default=300)
     parser.add_argument("--model", default="gemini-3.1-pro-preview")
     parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
+    parser.add_argument("--hard-ad-start-sec", type=float)
     return parser.parse_args()
 
 
@@ -175,8 +180,18 @@ def summarize_plan(plan_payload: dict[str, object]) -> list[dict[str, object]]:
     return summary
 
 
-def build_full_video_qa_prompt(duration: float, plan_summary: list[dict[str, object]]) -> list[dict[str, object]]:
+def build_full_video_qa_prompt(
+    duration: float,
+    plan_summary: list[dict[str, object]],
+    hard_ad_start_sec: float | None = None,
+) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
+    hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
+    creator_zero_tolerance = (
+        f"Zero-tolerance rule before {hard_ad_start_sec:.3f}s: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains in the processed output, the result must FAIL. The configured first-party hard ad at and after that boundary is allowed. "
+        if hard_ad_start_sec is not None
+        else "Zero-tolerance rule: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains anywhere in the processed output, the result must FAIL. "
+    )
     prompt = (
         "You are the FINAL QA auditor for a full vertical short-video material-extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -187,12 +202,13 @@ def build_full_video_qa_prompt(duration: float, plan_summary: list[dict[str, obj
         "Your job is to review the WHOLE timeline and judge whether the processed output is correct. "
         "The processed output is correct only if it preserves the whole true source material and excludes everything else. "
         f"{must_cut_policy} "
+        f"{hard_ad_scope} "
         "Non-material content includes Minecraft/gameplay background, any subtitle text or subtitle animation, cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. "
         "A circle region is valid ONLY when the source material itself is truly circularly masked. "
         "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
-        "Zero-tolerance rule: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains anywhere in the processed output, the result must FAIL. "
+        f"{creator_zero_tolerance}"
         "Hard-negative examples of gameplay leakage include stone strips, dirt or grass blocks, leaves, ice walls, end-stone caves, sky, floating islands, cliffs, rails, lava, or any template background texture above, below, or beside a white/black/source panel. "
         "Do NOT treat these textures as a global blacklist; if they are genuinely inside the real source material window, they are allowed. Fail only when they clearly belong to the template gameplay/background layer. "
         "Do NOT assume a white or black box is automatically valid source material if surrounding gameplay scenery is still visible. "
@@ -213,8 +229,10 @@ def build_repair_plan_prompt(
     duration: float,
     plan_summary: list[dict[str, object]],
     coarse_issues: list[dict[str, object]],
+    hard_ad_start_sec: float | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
+    hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
     prompt = (
         "You are the precise repair-plan generator for a full vertical short-video extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -229,6 +247,7 @@ def build_repair_plan_prompt(
         "Only suggest repairs that can be safely applied in one pass. "
         "The true source material must be preserved completely. "
         f"{must_cut_policy} "
+        f"{hard_ad_scope} "
         "The following are NOT allowed inside the kept region unless they truly belong to the source material itself: "
         "Minecraft/gameplay background, template scenery, subtitle text, subtitle animation, cartoon characters, floating heads, reaction bubbles, or template decorations. "
         "Do NOT confuse material-internal text or UI with template subtitles. "
@@ -297,9 +316,9 @@ def main() -> int:
         coarse_payload = json.loads(Path(args.coarse_qa).read_text(encoding="utf-8"))
         coarse_issues = list(coarse_payload.get("issues") or [])
     if args.mode == "repair-plan":
-        content = build_repair_plan_prompt(duration, plan_summary, coarse_issues)
+        content = build_repair_plan_prompt(duration, plan_summary, coarse_issues, args.hard_ad_start_sec)
     else:
-        content = build_full_video_qa_prompt(duration, plan_summary)
+        content = build_full_video_qa_prompt(duration, plan_summary, args.hard_ad_start_sec)
     content.append({"type": "text", "text": "Reference 1: full original video."})
     content.append(video_content(original_review, api_base=api_base))
     content.append({"type": "text", "text": "Reference 2: full overlay review video."})
@@ -331,6 +350,8 @@ def main() -> int:
                 raise
             parsed = provider_fallback_payload(args.mode, exc)
             raw_text = f"provider_fallback\n{json.dumps(parsed, ensure_ascii=False, indent=2)}\n"
+    if args.hard_ad_start_sec is not None:
+        parsed = scope_creator_identity_payload(parsed, args.hard_ad_start_sec)
     raw_path.write_text(raw_text, encoding="utf-8")
     parsed_path = work_dir / f"{processed.stem}_{suffix}.json"
     parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")

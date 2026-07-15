@@ -137,6 +137,72 @@ class CreatorContaminationPipelineTests(unittest.TestCase):
                     "job_creator", retry_row, sanitized, work_dir
                 )
 
+    def test_sanitizer_can_commit_after_invalidating_preappended_hard_ad_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            generated = self._source_video(work_dir)
+            source = work_dir / "job_creator_source_with_hard_ad.mp4"
+            generated.replace(source)
+            track_path = pipeline.subtitle_track_path_for_job(work_dir)
+            track_path.write_text(
+                json.dumps(
+                    {
+                        "segments": [
+                            {"start": 0.0, "end": 0.8, "text": "Useful opening"},
+                            {"start": 1.0, "end": 2.0, "text": "Follow @griffins.tech for more"},
+                            {"start": 2.3, "end": 3.8, "text": "Useful ending"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            row = {
+                "id": "job_creator",
+                "work_dir": str(work_dir),
+                "original_path": str(source),
+                "hard_ad_id": "hard-ad-fixture",
+                "source_identity_json": json.dumps({"handles": ["griffins.tech"]}),
+            }
+
+            with mock.patch.object(pipeline, "update_job"), mock.patch.object(
+                pipeline, "_creator_analysis_end", return_value=4.0
+            ), mock.patch.object(
+                pipeline, "row_has_preappended_hard_ad_source", return_value=True
+            ):
+                sanitized = pipeline.sanitize_creator_contamination(
+                    "job_creator", row, source, work_dir
+                )
+
+            self.assertFalse(source.exists())
+            self.assertTrue(sanitized.exists())
+            commit = json.loads(
+                pipeline.creator_contamination_commit_path(work_dir).read_text(encoding="utf-8")
+            )
+            self.assertGreater(commit["sourceBytes"], 1024)
+            self.assertEqual(len(commit["sourceSha256"]), 64)
+
+    def test_visual_qa_boundary_uses_sanitized_duration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work_dir = Path(tmp_dir)
+            source = work_dir / "job_creator_creator_sanitized.mp4"
+            source.write_bytes(b"video" * 300)
+            row = {"hard_ad_id": "hard-ad-fixture"}
+
+            with mock.patch.object(
+                pipeline, "row_has_preappended_hard_ad_source", return_value=False
+            ), mock.patch.object(
+                pipeline, "creator_sanitization_preappended_hard_ad", return_value=True
+            ), mock.patch.object(
+                pipeline, "_safe_video_duration", return_value=49.2
+            ), mock.patch.object(
+                pipeline, "get_hard_ad", return_value={"durationSec": 2.0}
+            ):
+                boundary = pipeline._hard_ad_start_for_visual_qa(
+                    "job_creator", row, source, work_dir
+                )
+
+            self.assertEqual(boundary, 47.2)
+
     def test_no_cut_commit_binds_and_reuses_the_prepared_workdir_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             work_dir = Path(tmp_dir)
