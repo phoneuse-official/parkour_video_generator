@@ -1,7 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link2, Loader2, Play, RefreshCw, Send, Upload } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Link2,
+  Loader2,
+  Play,
+  RefreshCw,
+  Send,
+  Upload,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   RemixBatchVariantDialog,
@@ -30,6 +40,10 @@ import {
   type RemixJobGroup,
 } from "@/components/create/remix-panel-model";
 import { RemixSourceVideoThumbnail } from "@/components/create/remix-source-video-thumbnail";
+import {
+  RemixWizardProgress,
+  type RemixWizardStep,
+} from "@/components/create/remix-wizard-progress";
 import { SourceVideoPreviewDialog } from "@/components/create/source-video-preview-dialog";
 import { useT } from "@/lib/i18n";
 import {
@@ -53,7 +67,15 @@ type RemixPreflightResult = Awaited<
   ReturnType<typeof videoWorkerApi.preflightRemix>
 >;
 
-export function RemixVideoPanel() {
+type RemixVideoPanelProps = {
+  view?: "create" | "jobs";
+};
+
+function removeStepNumber(value: string): string {
+  return value.replace(/^\d+\.\s*/, "");
+}
+
+export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   const {
     sourceVideos,
     setSourceVideos,
@@ -74,7 +96,9 @@ export function RemixVideoPanel() {
     setAdBrief,
     hardAds,
   } = useAppStore();
+  const router = useRouter();
   const t = useT();
+  const [wizardStep, setWizardStep] = useState<RemixWizardStep>(1);
   const [sourceUrl, setSourceUrl] = useState("");
   const [selectedVideoIds, setSelectedVideoIds] = useState<Set<string>>(
     new Set(),
@@ -158,8 +182,16 @@ export function RemixVideoPanel() {
     selectedCharacterIds.find(
       (id) => characterById.get(id)?.slot === "right",
     ) ?? "";
+  const selectedLeftCharacter = characterById.get(selectedLeftCharacterId);
+  const selectedPeterCharacter = characterById.get(selectedPeterCharacterId);
+  const selectedSubtitleTemplate = subtitleTemplates.find(
+    (template) => template.id === subtitleTemplateId,
+  );
   const selectedSourceCount = selectedVideoIds.size;
   const queuedVariantTotal = selectedSourceCount * variantCount;
+  const charactersReady = Boolean(
+    selectedLeftCharacterId && selectedPeterCharacterId,
+  );
   const remixBusyDisabledReason =
     busy !== null ? t("Wait for the current Remix action to finish.") : null;
   const loadUrlDisabledReason = remixBusyDisabledReason
@@ -177,6 +209,7 @@ export function RemixVideoPanel() {
     () => hardAds.filter((ad) => ad.enabled),
     [hardAds],
   );
+  const selectedHardAd = enabledHardAds.find((ad) => ad.id === hardAdId);
   useEffect(() => {
     if (hardAdId && !enabledHardAds.some((ad) => ad.id === hardAdId))
       setHardAdId("");
@@ -191,6 +224,16 @@ export function RemixVideoPanel() {
         ? t("Choose both character tracks before generating remix videos.")
         : !softAdBriefReady
           ? t("Complete the ad brief before generating remix videos.")
+          : null;
+  const wizardNextDisabledReason =
+    busy !== null
+      ? remixBusyDisabledReason
+      : wizardStep === 1 && selectedSourceCount === 0
+        ? t(
+            "Load or upload at least one source video before generating remix videos.",
+          )
+        : wizardStep === 2 && !charactersReady
+          ? t("Choose both character tracks before generating remix videos.")
           : null;
   const jobGroups = useMemo(() => buildRemixJobGroups(jobs), [jobs]);
   const jobDayGroups = useMemo(
@@ -457,18 +500,25 @@ export function RemixVideoPanel() {
   }, [refreshBootstrap]);
 
   useEffect(() => {
+    if (view !== "create") {
+      return;
+    }
     void loadPopularSources(false);
     return () => {
       sourceDiscoveryRunIdRef.current += 1;
       sourceDiscoverySleepCancelRef.current?.();
     };
-  }, [loadPopularSources]);
+  }, [loadPopularSources, view]);
 
   useEffect(() => {
     const handoff = parseRemixHandoff(
       window.sessionStorage.getItem(REMIX_HANDOFF_STORAGE_KEY),
     );
     if (!handoff || handoff.sourceVideos.length === 0) {
+      return;
+    }
+    if (view !== "create") {
+      router.replace("/create?mode=remix");
       return;
     }
     window.sessionStorage.removeItem(REMIX_HANDOFF_STORAGE_KEY);
@@ -486,7 +536,7 @@ export function RemixVideoPanel() {
             }),
     });
     toast.success(t("Studio render loaded for Remix variants."));
-  }, [setSourceVideos, t]);
+  }, [router, setSourceVideos, t, view]);
 
   useEffect(() => {
     if (characters.length === 0) {
@@ -518,14 +568,14 @@ export function RemixVideoPanel() {
   ]);
 
   useEffect(() => {
-    if (activeJobs.length === 0) {
+    if (view !== "jobs" || activeJobs.length === 0) {
       return;
     }
     const interval = window.setInterval(() => {
       refreshBootstrap().catch(() => undefined);
     }, 4000);
     return () => window.clearInterval(interval);
-  }, [activeJobs.length, refreshBootstrap]);
+  }, [activeJobs.length, refreshBootstrap, view]);
 
   useEffect(() => {
     setSelectedJobIds((current) => {
@@ -747,6 +797,9 @@ export function RemixVideoPanel() {
           ? t("Queued 1 remix video.")
           : t("Queued {n} remix videos.", { n: queuedVariantTotal }),
       );
+      if (view === "create") {
+        router.push("/remix");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1306,650 +1359,777 @@ export function RemixVideoPanel() {
     });
   };
 
+  const goToWizardStep = (step: RemixWizardStep) => {
+    setWizardStep(step);
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    });
+  };
+
   return (
     <div className="flex flex-col gap-6">
-      <section className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(300px,0.78fr)_minmax(0,1.22fr)]">
-        <div className="grid min-w-0 gap-4">
-          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="text-base font-semibold">
-              {t("1. Add source video")}
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              {t(
-                "Paste a source video URL or upload an MP4. Selected sources will become remix projects.",
-              )}
-            </p>
-            <div className="mt-4 flex min-w-0 flex-col gap-2 sm:flex-row xl:flex-col 2xl:flex-row">
-              <input
-                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-                value={sourceUrl}
-                onChange={(event) => {
-                  setSourceUrl(event.target.value);
-                  if (sourceStatus?.tone !== "info") {
-                    setSourceStatus(null);
-                  }
-                }}
-                placeholder={t("Instagram reel, profile, or direct video URL")}
-                disabled={busy !== null}
-              />
-              <button
-                type="button"
-                onClick={parseUrl}
-                disabled={Boolean(loadUrlDisabledReason)}
-                title={loadUrlDisabledReason ?? undefined}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-              >
-                {busy === "parse" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Link2 className="h-4 w-4" />
-                )}
-                {busy === "parse" ? t("Loading...") : t("Load URL")}
-              </button>
-            </div>
-            {sourceStatus && (
-              <div
-                role={sourceStatus.tone === "error" ? "alert" : "status"}
-                className={`mt-2 text-xs ${
-                  sourceStatus.tone === "error"
-                    ? "text-red-300"
-                    : sourceStatus.tone === "success"
-                      ? "text-green-300"
-                      : "text-muted-foreground"
-                }`}
-              >
-                {sourceStatus.message}
-              </div>
-            )}
-            <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div
-                role={sourceDiscovery.tone === "error" ? "alert" : "status"}
-                className={cn(
-                  "min-w-0 text-xs leading-5",
-                  sourceDiscovery.tone === "error"
-                    ? "text-red-300"
-                    : sourceDiscovery.tone === "success"
-                      ? "text-green-300"
-                      : "text-muted-foreground",
-                )}
-              >
-                {sourceDiscovery.message}
-              </div>
-              <button
-                type="button"
-                onClick={() => void loadPopularSources(true)}
-                disabled={sourceDiscovery.refreshing || busy !== null}
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={cn(
-                    "h-3.5 w-3.5",
-                    sourceDiscovery.refreshing && "animate-spin",
-                  )}
-                />
-                {sourceDiscovery.refreshing
-                  ? t("Finding sources...")
-                  : t("Refresh popular sources")}
-              </button>
-            </div>
-            <div className="mt-3">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="video/*"
-                onChange={uploadVideo}
-                disabled={busy !== null}
-                aria-label={t("Upload MP4")}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={Boolean(uploadDisabledReason)}
-                title={uploadDisabledReason ?? undefined}
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {busy === "upload" ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Upload className="h-4 w-4" />
-                )}
-                {busy === "upload" ? t("Uploading...") : t("Upload MP4")}
-              </button>
-              {uploadStatus && (
-                <div
-                  role={uploadStatus.tone === "error" ? "alert" : "status"}
-                  className={`mt-2 text-xs ${
-                    uploadStatus.tone === "error"
-                      ? "text-red-300"
-                      : uploadStatus.tone === "success"
-                        ? "text-green-300"
-                        : "text-muted-foreground"
-                  }`}
-                >
-                  {uploadStatus.message}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 grid max-h-[340px] gap-2 overflow-auto pr-1">
-              {sourceVideos.map((video) => {
-                const selected = selectedVideoIds.has(video.id);
-                const sourceTitle =
-                  video.caption || video.sourceLabel || t("Source video");
-                return (
-                  <div
-                    key={video.id}
-                    className={cn(
-                      "group flex min-w-0 items-center gap-3 rounded-lg border bg-background p-2.5 transition",
-                      selected
-                        ? "border-blue-500/60 bg-blue-500/5"
-                        : "border-border hover:border-muted-foreground/40 hover:bg-muted/40",
-                    )}
-                  >
-                    <label className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted focus-within:ring-2 focus-within:ring-blue-500">
-                      <input
-                        type="checkbox"
-                        className="h-4 w-4"
-                        aria-label={t("Select {title}", { title: sourceTitle })}
-                        checked={selected}
-                        onChange={(event) => {
-                          const next = new Set(selectedVideoIds);
-                          if (event.target.checked) next.add(video.id);
-                          else next.delete(video.id);
-                          setSelectedVideoIds(next);
-                        }}
-                      />
-                    </label>
-                    <RemixSourceVideoThumbnail
-                      video={video}
-                      selected={selected}
-                      previewLabel={t("Preview {title}", {
-                        title: sourceTitle,
-                      })}
-                      onPreview={(trigger) =>
-                        openSourcePreview(video.id, trigger)
-                      }
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="line-clamp-2 text-sm font-semibold leading-5">
-                        {video.caption || video.sourceLabel}
-                      </div>
-                      <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <span>{video.sourceLabel || video.sourceType}</span>
-                        {video.durationLabel && (
-                          <span>{video.durationLabel}</span>
-                        )}
-                        {video.autoDiscovered && video.primaryMetric ? (
-                          <span>
-                            {t("{count} plays", {
-                              count: compactMetric(video.primaryMetric),
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                      {video.sourceRef && (
-                        <div className="mt-1 truncate text-[11px] text-muted-foreground/80">
-                          {video.sourceRef}
-                        </div>
-                      )}
-                      {video.previewUrl ? (
-                        <button
-                          type="button"
-                          onClick={(event) =>
-                            openSourcePreview(video.id, event.currentTarget)
-                          }
-                          className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                        >
-                          <Play className="h-3 w-3 fill-current" />
-                          {t("Preview source")}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-              {sourceVideos.length === 0 && (
-                <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-                  {t("Add a URL or upload a short MP4.")}
-                </div>
-              )}
-            </div>
+      {view === "create" ? (
+        <>
+          <div>
+            <RemixWizardProgress
+              currentStep={wizardStep}
+              selectedSourceCount={selectedSourceCount}
+              charactersReady={charactersReady}
+              onStepChange={goToWizardStep}
+            />
           </div>
-
-          <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-            <h2 className="text-base font-semibold">
-              {t("2. Output settings")}
-            </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-              <div className="grid gap-4 sm:col-span-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:col-span-1 xl:grid-cols-1 2xl:col-span-2 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                <div className="min-w-0">
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {t("Subtitle template")}
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={subtitleTemplateId}
-                    onChange={(event) =>
-                      setSubtitleTemplateId(event.target.value)
-                    }
-                  >
-                    {subtitleTemplates.map((template) => (
-                      <option key={template.id} value={template.id}>
-                        {template.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="min-w-0">
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {t("Subtitle placement")}
-                  </label>
-                  <select
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                    value={subtitlePosition}
-                    onChange={(event) =>
-                      setSubtitlePosition(
-                        event.target.value as Job["subtitlePosition"],
-                      )
-                    }
-                  >
-                    <option value="safe">
-                      {t("Character-safe middle subtitles")}
-                    </option>
-                    <option value="bottom">
-                      {t("Character-safe bottom subtitles")}
-                    </option>
-                    <option value="center">
-                      {t("Upper center subtitles")}
-                    </option>
-                    <option value="none">{t("No subtitles")}</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  {t("Output mode")}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {(["growth", "ad"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => setProjectMode(mode)}
-                      className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
-                        projectMode === mode
-                          ? "border-blue-500 bg-blue-600 text-white"
-                          : "border-border hover:bg-muted"
-                      }`}
-                    >
-                      {mode === "growth" ? t("Growth") : t("Soft Ad")}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {projectMode === "ad" && (
-                <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                    {t("Product brief")}
-                  </div>
-                  <div className="grid gap-3 rounded-lg border border-border bg-background p-3 sm:grid-cols-2">
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                        {t("Product name")}
-                      </span>
-                      <input
-                        value={adBrief.productName}
-                        onChange={(event) =>
-                          setAdBrief({ productName: event.target.value })
-                        }
-                        className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                        placeholder="InterviewCoder"
-                      />
-                    </label>
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                        {t("Product URL")}
-                      </span>
-                      <input
-                        value={adBrief.productUrl}
-                        onChange={(event) =>
-                          setAdBrief({ productUrl: event.target.value })
-                        }
-                        className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                        placeholder="https://..."
-                      />
-                    </label>
-                    <label className="block text-sm sm:col-span-2">
-                      <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                        {t("Product summary")}
-                      </span>
-                      <textarea
-                        value={adBrief.productSummary}
-                        onChange={(event) =>
-                          setAdBrief({ productSummary: event.target.value })
-                        }
-                        className="min-h-20 w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                        placeholder={t(
-                          "What the product helps with, in one practical sentence.",
-                        )}
-                      />
-                    </label>
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                        {t("Target audience")}
-                      </span>
-                      <input
-                        value={adBrief.targetAudience}
-                        onChange={(event) =>
-                          setAdBrief({ targetAudience: event.target.value })
-                        }
-                        className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                        placeholder={t(
-                          "Software engineers preparing interviews",
-                        )}
-                      />
-                    </label>
-                    <label className="block text-sm">
-                      <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-                        {t("CTA")}
-                      </span>
-                      <input
-                        value={adBrief.ctaText}
-                        onChange={(event) =>
-                          setAdBrief({ ctaText: event.target.value })
-                        }
-                        className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
-                        placeholder={t(
-                          "Comment VC and I will send you the link.",
-                        )}
-                      />
-                    </label>
-                  </div>
-                  {!softAdBriefReady && (
-                    <div className="mt-2 text-xs font-medium text-amber-300">
-                      {t("Product name plus a summary or URL are required.")}
-                    </div>
+          <section className="min-w-0">
+            <div className="grid min-w-0 gap-4">
+              <div
+                hidden={wizardStep !== 1}
+                className="min-w-0 rounded-lg border border-border bg-card p-5"
+              >
+                <h2 className="text-base font-semibold">
+                  {removeStepNumber(t("1. Add source video"))}
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                  {t(
+                    "Paste a source video URL or upload an MP4. Selected sources will become remix projects.",
                   )}
-                </div>
-              )}
-
-              <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  {t("Variant mix")}
-                </div>
-                <div className="grid grid-cols-2 items-stretch gap-2">
-                  {[
-                    ["balanced", "Balanced"],
-                    ["same-settings", "Same settings"],
-                  ].map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() =>
-                        setVariationStrategy(id as "balanced" | "same-settings")
+                </p>
+                <div className="mt-4 flex min-w-0 flex-col gap-2 sm:flex-row">
+                  <input
+                    className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                    value={sourceUrl}
+                    onChange={(event) => {
+                      setSourceUrl(event.target.value);
+                      if (sourceStatus?.tone !== "info") {
+                        setSourceStatus(null);
                       }
-                      className={`inline-flex min-h-[2.5rem] items-center justify-center rounded-lg border px-3 py-2 text-center text-sm font-semibold leading-tight ${
-                        variationStrategy === id
-                          ? "border-blue-500 bg-blue-600 text-white"
-                          : "border-border hover:bg-muted"
-                      }`}
-                    >
-                      <span className="line-clamp-2">{t(label)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
-                <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  {t("Tail Hard Ad")}
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
+                    }}
+                    placeholder={t(
+                      "Instagram reel, profile, or direct video URL",
+                    )}
+                    disabled={busy !== null}
+                  />
                   <button
                     type="button"
-                    onClick={() => setHardAdId("")}
-                    className={cn(
-                      "rounded-lg border px-3 py-3 text-left transition",
-                      !hardAdId
-                        ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                        : "border-border hover:bg-muted",
-                    )}
+                    onClick={parseUrl}
+                    disabled={Boolean(loadUrlDisabledReason)}
+                    title={loadUrlDisabledReason ?? undefined}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                   >
-                    <span className="block text-sm font-semibold">
-                      {t("No Ad")}
-                    </span>
-                    <span className="mt-1 block text-xs text-muted-foreground">
-                      {t("Keep the remix variant only")}
-                    </span>
-                  </button>
-                  {enabledHardAds.map((ad) => {
-                    const adDetail = [
-                      ad.brand,
-                      ad.variant,
-                      `${(ad.durationSec || 0).toFixed(1)}s`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                    return (
-                      <button
-                        key={ad.id}
-                        type="button"
-                        onClick={() => setHardAdId(ad.id)}
-                        className={cn(
-                          "rounded-lg border px-3 py-3 text-left transition",
-                          hardAdId === ad.id
-                            ? "border-blue-500 bg-blue-500/10 text-blue-300"
-                            : "border-border hover:bg-muted",
-                        )}
-                      >
-                        <span
-                          className="block truncate text-sm font-semibold"
-                          title={ad.label}
-                        >
-                          {ad.label}
-                        </span>
-                        <span
-                          className="mt-1 line-clamp-2 text-xs text-muted-foreground"
-                          title={adDetail}
-                        >
-                          {adDetail}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {enabledHardAds.length === 0 && (
-                  <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                    {t(
-                      "Upload hard ads in Settings to include them in the remix source.",
+                    {busy === "parse" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Link2 className="h-4 w-4" />
                     )}
+                    {busy === "parse" ? t("Loading...") : t("Load URL")}
+                  </button>
+                </div>
+                {sourceStatus && (
+                  <div
+                    role={sourceStatus.tone === "error" ? "alert" : "status"}
+                    className={`mt-2 text-xs ${
+                      sourceStatus.tone === "error"
+                        ? "text-red-300"
+                        : sourceStatus.tone === "success"
+                          ? "text-green-300"
+                          : "text-muted-foreground"
+                    }`}
+                  >
+                    {sourceStatus.message}
                   </div>
                 )}
-              </div>
-            </div>
-
-            <label
-              htmlFor="remix-variant-count"
-              className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
-            >
-              {t("Variants per source")}
-            </label>
-            <div className="grid grid-cols-[1fr_auto] gap-2">
-              <input
-                id="remix-variant-count"
-                type="number"
-                min={1}
-                max={100}
-                value={variantCount}
-                onChange={(event) => {
-                  const count = Number(event.target.value || "1");
-                  setVariantCount(Math.max(1, Math.min(100, count)));
-                }}
-                className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-              />
-              <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
-                {t("{n} total", { n: queuedVariantTotal || variantCount })}
-              </div>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {[1, 3, 5, 10].map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  onClick={() => setVariantCount(count)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                    variantCount === count
-                      ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                      : "border-border hover:bg-muted"
-                  }`}
-                >
-                  {count}
-                </button>
-              ))}
-            </div>
-
-            {preflightResult && (
-              <div
-                className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
-                  preflightResult.ok
-                    ? "border-green-500/30 bg-green-500/10 text-green-100"
-                    : "border-amber-500/30 bg-amber-500/10 text-amber-100"
-                }`}
-              >
-                <div className="font-semibold">
-                  {preflightResult.ok
-                    ? t("Remix setup ready")
-                    : t("Remix setup needs attention")}
+                <div className="mt-3 flex min-w-0 flex-col gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div
+                    role={sourceDiscovery.tone === "error" ? "alert" : "status"}
+                    className={cn(
+                      "min-w-0 text-xs leading-5",
+                      sourceDiscovery.tone === "error"
+                        ? "text-red-300"
+                        : sourceDiscovery.tone === "success"
+                          ? "text-green-300"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    {sourceDiscovery.message}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadPopularSources(true)}
+                    disabled={sourceDiscovery.refreshing || busy !== null}
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        sourceDiscovery.refreshing && "animate-spin",
+                      )}
+                    />
+                    {sourceDiscovery.refreshing
+                      ? t("Finding sources...")
+                      : t("Refresh popular sources")}
+                  </button>
                 </div>
-                <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                  {preflightResult.checks.map((check) => (
-                    <li key={check.id} className="flex gap-2">
-                      <span
-                        className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
-                          check.ok
-                            ? "border-green-500/40 text-green-300"
-                            : "border-amber-500/40 text-amber-300"
-                        }`}
+                <div className="mt-3">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="video/*"
+                    onChange={uploadVideo}
+                    disabled={busy !== null}
+                    aria-label={t("Upload MP4")}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={Boolean(uploadDisabledReason)}
+                    title={uploadDisabledReason ?? undefined}
+                    className="inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {busy === "upload" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
+                    )}
+                    {busy === "upload" ? t("Uploading...") : t("Upload MP4")}
+                  </button>
+                  {uploadStatus && (
+                    <div
+                      role={uploadStatus.tone === "error" ? "alert" : "status"}
+                      className={`mt-2 text-xs ${
+                        uploadStatus.tone === "error"
+                          ? "text-red-300"
+                          : uploadStatus.tone === "success"
+                            ? "text-green-300"
+                            : "text-muted-foreground"
+                      }`}
+                    >
+                      {uploadStatus.message}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 grid max-h-[340px] gap-2 overflow-auto pr-1">
+                  {sourceVideos.map((video) => {
+                    const selected = selectedVideoIds.has(video.id);
+                    const sourceTitle =
+                      video.caption || video.sourceLabel || t("Source video");
+                    return (
+                      <div
+                        key={video.id}
+                        className={cn(
+                          "group flex min-w-0 items-center gap-3 rounded-lg border bg-background p-2.5 transition",
+                          selected
+                            ? "border-blue-500/60 bg-blue-500/5"
+                            : "border-border hover:border-muted-foreground/40 hover:bg-muted/40",
+                        )}
                       >
-                        {check.ok ? t("OK") : t("FIX")}
-                      </span>
-                      <span>
-                        <span className="font-medium text-foreground">
-                          {check.label}:{" "}
-                        </span>
-                        {check.message}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                        <label className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted focus-within:ring-2 focus-within:ring-blue-500">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4"
+                            aria-label={t("Select {title}", {
+                              title: sourceTitle,
+                            })}
+                            checked={selected}
+                            onChange={(event) => {
+                              const next = new Set(selectedVideoIds);
+                              if (event.target.checked) next.add(video.id);
+                              else next.delete(video.id);
+                              setSelectedVideoIds(next);
+                            }}
+                          />
+                        </label>
+                        <RemixSourceVideoThumbnail
+                          video={video}
+                          selected={selected}
+                          previewLabel={t("Preview {title}", {
+                            title: sourceTitle,
+                          })}
+                          onPreview={(trigger) =>
+                            openSourcePreview(video.id, trigger)
+                          }
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="line-clamp-2 text-sm font-semibold leading-5">
+                            {video.caption || video.sourceLabel}
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
+                            <span>{video.sourceLabel || video.sourceType}</span>
+                            {video.durationLabel && (
+                              <span>{video.durationLabel}</span>
+                            )}
+                            {video.autoDiscovered && video.primaryMetric ? (
+                              <span>
+                                {t("{count} plays", {
+                                  count: compactMetric(video.primaryMetric),
+                                })}
+                              </span>
+                            ) : null}
+                          </div>
+                          {video.sourceRef && (
+                            <div className="mt-1 truncate text-[11px] text-muted-foreground/80">
+                              {video.sourceRef}
+                            </div>
+                          )}
+                          {video.previewUrl ? (
+                            <button
+                              type="button"
+                              onClick={(event) =>
+                                openSourcePreview(video.id, event.currentTarget)
+                              }
+                              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            >
+                              <Play className="h-3 w-3 fill-current" />
+                              {t("Preview source")}
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {sourceVideos.length === 0 && (
+                    <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+                      {t("Add a URL or upload a short MP4.")}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
 
-            <button
-              type="button"
-              onClick={createJobs}
-              disabled={Boolean(queueDisabledReason)}
-              title={queueDisabledReason ?? undefined}
-              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Send className="h-4 w-4" />
-              {busy === "queue"
-                ? t("Queueing...")
-                : queuedVariantTotal === 1
-                  ? t("Generate 1 remix video")
-                  : queuedVariantTotal > 0
-                    ? t("Generate {n} remix videos", { n: queuedVariantTotal })
-                    : t("Generate remix videos")}
-            </button>
-            {queueDisabledReason && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {queueDisabledReason}
-              </p>
-            )}
-          </div>
-        </div>
+              <div
+                hidden={wizardStep !== 3}
+                className="min-w-0 rounded-lg border border-border bg-card p-5"
+              >
+                <h2 className="text-base font-semibold">
+                  {t("Review and export")}
+                </h2>
+                <div className="mt-3 flex flex-wrap gap-2 text-xs">
+                  <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-semibold text-blue-200">
+                    {selectedSourceCount === 1
+                      ? t("1 source selected")
+                      : t("{n} sources selected", { n: selectedSourceCount })}
+                  </span>
+                  {selectedLeftCharacter ? (
+                    <span className="rounded-full border border-border bg-background px-3 py-1.5 text-muted-foreground">
+                      {selectedLeftCharacter.label}
+                    </span>
+                  ) : null}
+                  {selectedPeterCharacter ? (
+                    <span className="rounded-full border border-border bg-background px-3 py-1.5 text-muted-foreground">
+                      {selectedPeterCharacter.label}
+                    </span>
+                  ) : null}
+                  <span className="rounded-full border border-border bg-background px-3 py-1.5 text-muted-foreground">
+                    {projectMode === "growth" ? t("Growth") : t("Soft Ad")}
+                  </span>
+                  <span className="rounded-full border border-border bg-background px-3 py-1.5 text-muted-foreground">
+                    {selectedSubtitleTemplate?.label || t("Subtitle template")}
+                  </span>
+                  <span className="rounded-full border border-border bg-background px-3 py-1.5 text-muted-foreground">
+                    {selectedHardAd?.label || t("No Ad")}
+                  </span>
+                </div>
 
-        <div className="min-w-0 rounded-lg border border-border bg-card p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h2 className="text-base font-semibold">
-                {t("3. Choose characters")}
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                {t(
-                  "Select one left track and one Peter appearance for this remix batch.",
+                <details className="mt-4 overflow-hidden rounded-lg border border-border bg-background/50">
+                  <summary className="cursor-pointer px-4 py-3 text-sm font-semibold hover:bg-muted/60">
+                    {removeStepNumber(t("2. Output settings"))}
+                  </summary>
+                  <div className="border-t border-border p-4">
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
+                      <div className="grid gap-4 sm:col-span-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:col-span-1 xl:grid-cols-1 2xl:col-span-2 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                        <div className="min-w-0">
+                          <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                            {t("Subtitle template")}
+                          </label>
+                          <select
+                            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                            value={subtitleTemplateId}
+                            onChange={(event) =>
+                              setSubtitleTemplateId(event.target.value)
+                            }
+                          >
+                            {subtitleTemplates.map((template) => (
+                              <option key={template.id} value={template.id}>
+                                {template.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="min-w-0">
+                          <label className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                            {t("Subtitle placement")}
+                          </label>
+                          <select
+                            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
+                            value={subtitlePosition}
+                            onChange={(event) =>
+                              setSubtitlePosition(
+                                event.target.value as Job["subtitlePosition"],
+                              )
+                            }
+                          >
+                            <option value="safe">
+                              {t("Character-safe middle subtitles")}
+                            </option>
+                            <option value="bottom">
+                              {t("Character-safe bottom subtitles")}
+                            </option>
+                            <option value="center">
+                              {t("Upper center subtitles")}
+                            </option>
+                            <option value="none">{t("No subtitles")}</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                          {t("Output mode")}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(["growth", "ad"] as const).map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => setProjectMode(mode)}
+                              className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                                projectMode === mode
+                                  ? "border-blue-500 bg-blue-600 text-white"
+                                  : "border-border hover:bg-muted"
+                              }`}
+                            >
+                              {mode === "growth" ? t("Growth") : t("Soft Ad")}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {projectMode === "ad" && (
+                        <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
+                          <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                            {t("Product brief")}
+                          </div>
+                          <div className="grid gap-3 rounded-lg border border-border bg-background p-3 sm:grid-cols-2">
+                            <label className="block text-sm">
+                              <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                                {t("Product name")}
+                              </span>
+                              <input
+                                value={adBrief.productName}
+                                onChange={(event) =>
+                                  setAdBrief({
+                                    productName: event.target.value,
+                                  })
+                                }
+                                className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                                placeholder="InterviewCoder"
+                              />
+                            </label>
+                            <label className="block text-sm">
+                              <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                                {t("Product URL")}
+                              </span>
+                              <input
+                                value={adBrief.productUrl}
+                                onChange={(event) =>
+                                  setAdBrief({ productUrl: event.target.value })
+                                }
+                                className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                                placeholder="https://..."
+                              />
+                            </label>
+                            <label className="block text-sm sm:col-span-2">
+                              <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                                {t("Product summary")}
+                              </span>
+                              <textarea
+                                value={adBrief.productSummary}
+                                onChange={(event) =>
+                                  setAdBrief({
+                                    productSummary: event.target.value,
+                                  })
+                                }
+                                className="min-h-20 w-full resize-y rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                                placeholder={t(
+                                  "What the product helps with, in one practical sentence.",
+                                )}
+                              />
+                            </label>
+                            <label className="block text-sm">
+                              <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                                {t("Target audience")}
+                              </span>
+                              <input
+                                value={adBrief.targetAudience}
+                                onChange={(event) =>
+                                  setAdBrief({
+                                    targetAudience: event.target.value,
+                                  })
+                                }
+                                className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                                placeholder={t(
+                                  "Software engineers preparing interviews",
+                                )}
+                              />
+                            </label>
+                            <label className="block text-sm">
+                              <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+                                {t("CTA")}
+                              </span>
+                              <input
+                                value={adBrief.ctaText}
+                                onChange={(event) =>
+                                  setAdBrief({ ctaText: event.target.value })
+                                }
+                                className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none"
+                                placeholder={t(
+                                  "Comment VC and I will send you the link.",
+                                )}
+                              />
+                            </label>
+                          </div>
+                          {!softAdBriefReady && (
+                            <div className="mt-2 text-xs font-medium text-amber-300">
+                              {t(
+                                "Product name plus a summary or URL are required.",
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                          {t("Variant mix")}
+                        </div>
+                        <div className="grid grid-cols-2 items-stretch gap-2">
+                          {[
+                            ["balanced", "Balanced"],
+                            ["same-settings", "Same settings"],
+                          ].map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() =>
+                                setVariationStrategy(
+                                  id as "balanced" | "same-settings",
+                                )
+                              }
+                              className={`inline-flex min-h-[2.5rem] items-center justify-center rounded-lg border px-3 py-2 text-center text-sm font-semibold leading-tight ${
+                                variationStrategy === id
+                                  ? "border-blue-500 bg-blue-600 text-white"
+                                  : "border-border hover:bg-muted"
+                              }`}
+                            >
+                              <span className="line-clamp-2">{t(label)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                          {t("Tail Hard Ad")}
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={() => setHardAdId("")}
+                            className={cn(
+                              "rounded-lg border px-3 py-3 text-left transition",
+                              !hardAdId
+                                ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                                : "border-border hover:bg-muted",
+                            )}
+                          >
+                            <span className="block text-sm font-semibold">
+                              {t("No Ad")}
+                            </span>
+                            <span className="mt-1 block text-xs text-muted-foreground">
+                              {t("Keep the remix variant only")}
+                            </span>
+                          </button>
+                          {enabledHardAds.map((ad) => {
+                            const adDetail = [
+                              ad.brand,
+                              ad.variant,
+                              `${(ad.durationSec || 0).toFixed(1)}s`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ");
+                            return (
+                              <button
+                                key={ad.id}
+                                type="button"
+                                onClick={() => setHardAdId(ad.id)}
+                                className={cn(
+                                  "rounded-lg border px-3 py-3 text-left transition",
+                                  hardAdId === ad.id
+                                    ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                                    : "border-border hover:bg-muted",
+                                )}
+                              >
+                                <span
+                                  className="block truncate text-sm font-semibold"
+                                  title={ad.label}
+                                >
+                                  {ad.label}
+                                </span>
+                                <span
+                                  className="mt-1 line-clamp-2 text-xs text-muted-foreground"
+                                  title={adDetail}
+                                >
+                                  {adDetail}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {enabledHardAds.length === 0 && (
+                          <div className="mt-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
+                            {t(
+                              "Upload hard ads in Settings to include them in the remix source.",
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </details>
+
+                <label
+                  htmlFor="remix-variant-count"
+                  className="mb-2 mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
+                >
+                  {t("Variants per source")}
+                </label>
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <input
+                    id="remix-variant-count"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={variantCount}
+                    onChange={(event) => {
+                      const count = Number(event.target.value || "1");
+                      setVariantCount(Math.max(1, Math.min(100, count)));
+                    }}
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  />
+                  <div className="rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground">
+                    {t("{n} total", { n: queuedVariantTotal || variantCount })}
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[1, 3, 5, 10].map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => setVariantCount(count)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                        variantCount === count
+                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                          : "border-border hover:bg-muted"
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+
+                {preflightResult && (
+                  <div
+                    className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
+                      preflightResult.ok
+                        ? "border-green-500/30 bg-green-500/10 text-green-100"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                    }`}
+                  >
+                    <div className="font-semibold">
+                      {preflightResult.ok
+                        ? t("Remix setup ready")
+                        : t("Remix setup needs attention")}
+                    </div>
+                    <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
+                      {preflightResult.checks.map((check) => (
+                        <li key={check.id} className="flex gap-2">
+                          <span
+                            className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
+                              check.ok
+                                ? "border-green-500/40 text-green-300"
+                                : "border-amber-500/40 text-amber-300"
+                            }`}
+                          >
+                            {check.ok ? t("OK") : t("FIX")}
+                          </span>
+                          <span>
+                            <span className="font-medium text-foreground">
+                              {check.label}:{" "}
+                            </span>
+                            {check.message}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
-              </p>
-            </div>
-            <div className="shrink-0 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
-              {selectedSourceCount === 1
-                ? t("1 source selected")
-                : t("{n} sources selected", { n: selectedSourceCount })}
-            </div>
-          </div>
-          <div className="mt-5 grid gap-5">
-            <RemixCharacterChoiceGroup
-              title={t("Left track")}
-              characters={leftCharacters}
-              selectedId={selectedLeftCharacterId}
-              onSelect={toggleCharacter}
-            />
-            <RemixCharacterChoiceGroup
-              title={t("Peter appearance")}
-              characters={peterCharacters}
-              selectedId={selectedPeterCharacterId}
-              onSelect={toggleCharacter}
-            />
-          </div>
-        </div>
-      </section>
 
-      <RemixJobHistorySection
-        jobDayGroups={jobDayGroups}
-        busy={busy}
-        busyActionReason={busyActionReason}
-        allSelectableSelected={allSelectableSelected}
-        selectAllDisabledReason={selectAllDisabledReason}
-        pauseSelectedDisabledReason={pauseSelectedDisabledReason}
-        startSelectedDisabledReason={startSelectedDisabledReason}
-        deleteSelectedDisabledReason={deleteSelectedDisabledReason}
-        selectedActiveJobIds={selectedActiveJobIds}
-        selectedStartableJobIds={selectedStartableJobIds}
-        selectedDeleteCount={selectedDeleteCount}
-        selectedJobIds={selectedJobIds}
-        expandedGroupIds={expandedGroupIds}
-        collapsedGroupIds={collapsedGroupIds}
-        expandedQueuedVariantGroupIds={expandedQueuedVariantGroupIds}
-        expandedErrorJobIds={expandedErrorJobIds}
-        renamingGroupId={renamingGroupId}
-        renameDraft={renameDraft}
-        setRenameDraft={setRenameDraft}
-        toggleAllSelectedJobs={toggleAllSelectedJobs}
-        runBatchJobAction={runBatchJobAction}
-        deleteSelectedJobs={deleteSelectedJobs}
-        refreshBootstrap={refreshBootstrap}
-        toggleSelectedGroup={toggleSelectedGroup}
-        toggleGroup={toggleGroup}
-        openRenameGroup={openRenameGroup}
-        cancelRenameGroup={cancelRenameGroup}
-        renameGroup={renameGroup}
-        cleanupFolderCache={cleanupFolderCache}
-        downloadJobBundle={downloadJobBundle}
-        toggleQueuedVariants={toggleQueuedVariants}
-        toggleSelectedJob={toggleSelectedJob}
-        previewRemixJob={previewRemixJob}
-        downloadRemixJob={downloadRemixJob}
-        runJobAction={runJobAction}
-        stopJobWithConfirmation={stopJobWithConfirmation}
-        openBatchVariantDialog={openBatchVariantDialog}
-        deleteJobWithConfirmation={deleteJobWithConfirmation}
-        toggleErrorDetails={toggleErrorDetails}
-      />
-      {batchVariantDraft ? (
+                <button
+                  type="button"
+                  onClick={createJobs}
+                  disabled={Boolean(queueDisabledReason)}
+                  title={queueDisabledReason ?? undefined}
+                  className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  {busy === "queue"
+                    ? t("Queueing...")
+                    : queuedVariantTotal === 1
+                      ? t("Generate 1 remix video")
+                      : queuedVariantTotal > 0
+                        ? t("Generate {n} remix videos", {
+                            n: queuedVariantTotal,
+                          })
+                        : t("Generate remix videos")}
+                </button>
+                {queueDisabledReason && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {queueDisabledReason}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div
+              hidden={wizardStep !== 2}
+              className="min-w-0 rounded-lg border border-border bg-card p-5"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <h2 className="text-base font-semibold">
+                    {removeStepNumber(t("3. Choose characters"))}
+                  </h2>
+                  <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                    {t(
+                      "Select one left track and one Peter appearance for this remix batch.",
+                    )}
+                  </p>
+                </div>
+                <div className="shrink-0 rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
+                  {selectedSourceCount === 1
+                    ? t("1 source selected")
+                    : t("{n} sources selected", { n: selectedSourceCount })}
+                </div>
+              </div>
+              <div className="mt-5 grid gap-5">
+                <RemixCharacterChoiceGroup
+                  title={t("Left track")}
+                  characters={leftCharacters}
+                  selectedId={selectedLeftCharacterId}
+                  onSelect={toggleCharacter}
+                />
+                <RemixCharacterChoiceGroup
+                  title={t("Peter appearance")}
+                  characters={peterCharacters}
+                  selectedId={selectedPeterCharacterId}
+                  onSelect={toggleCharacter}
+                />
+              </div>
+            </div>
+          </section>
+          <div className="z-20 flex items-center justify-between gap-3 rounded-xl border border-border bg-card/95 p-3 shadow-xl shadow-black/20 backdrop-blur md:sticky md:bottom-4">
+            <div className="min-w-[7.5rem]">
+              {wizardStep > 1 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    goToWizardStep((wizardStep - 1) as RemixWizardStep)
+                  }
+                  disabled={busy !== null}
+                  className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  {t("Previous page")}
+                </button>
+              ) : null}
+            </div>
+            <div className="hidden min-w-0 text-center text-xs text-muted-foreground sm:block">
+              {wizardStep === 1
+                ? selectedSourceCount === 1
+                  ? t("1 source selected")
+                  : t("{n} sources selected", { n: selectedSourceCount })
+                : wizardStep === 2
+                  ? [
+                      selectedLeftCharacter?.label,
+                      selectedPeterCharacter?.label,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : t("{n} total", {
+                      n: queuedVariantTotal || variantCount,
+                    })}
+            </div>
+            <div className="flex min-w-[7.5rem] justify-end">
+              {wizardStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    goToWizardStep((wizardStep + 1) as RemixWizardStep)
+                  }
+                  disabled={Boolean(wizardNextDisabledReason)}
+                  title={wizardNextDisabledReason ?? undefined}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {t("Next page")}
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </>
+      ) : (
+        <RemixJobHistorySection
+          jobDayGroups={jobDayGroups}
+          busy={busy}
+          busyActionReason={busyActionReason}
+          allSelectableSelected={allSelectableSelected}
+          selectAllDisabledReason={selectAllDisabledReason}
+          pauseSelectedDisabledReason={pauseSelectedDisabledReason}
+          startSelectedDisabledReason={startSelectedDisabledReason}
+          deleteSelectedDisabledReason={deleteSelectedDisabledReason}
+          selectedActiveJobIds={selectedActiveJobIds}
+          selectedStartableJobIds={selectedStartableJobIds}
+          selectedDeleteCount={selectedDeleteCount}
+          selectedJobIds={selectedJobIds}
+          expandedGroupIds={expandedGroupIds}
+          collapsedGroupIds={collapsedGroupIds}
+          expandedQueuedVariantGroupIds={expandedQueuedVariantGroupIds}
+          expandedErrorJobIds={expandedErrorJobIds}
+          renamingGroupId={renamingGroupId}
+          renameDraft={renameDraft}
+          setRenameDraft={setRenameDraft}
+          toggleAllSelectedJobs={toggleAllSelectedJobs}
+          runBatchJobAction={runBatchJobAction}
+          deleteSelectedJobs={deleteSelectedJobs}
+          refreshBootstrap={refreshBootstrap}
+          toggleSelectedGroup={toggleSelectedGroup}
+          toggleGroup={toggleGroup}
+          openRenameGroup={openRenameGroup}
+          cancelRenameGroup={cancelRenameGroup}
+          renameGroup={renameGroup}
+          cleanupFolderCache={cleanupFolderCache}
+          downloadJobBundle={downloadJobBundle}
+          toggleQueuedVariants={toggleQueuedVariants}
+          toggleSelectedJob={toggleSelectedJob}
+          previewRemixJob={previewRemixJob}
+          downloadRemixJob={downloadRemixJob}
+          runJobAction={runJobAction}
+          stopJobWithConfirmation={stopJobWithConfirmation}
+          openBatchVariantDialog={openBatchVariantDialog}
+          deleteJobWithConfirmation={deleteJobWithConfirmation}
+          toggleErrorDetails={toggleErrorDetails}
+        />
+      )}
+      {view === "jobs" && batchVariantDraft ? (
         <RemixBatchVariantDialog
           batchVariantDraft={batchVariantDraft}
           setBatchVariantDraft={setBatchVariantDraft}
@@ -1961,7 +2141,7 @@ export function RemixVideoPanel() {
           onSubmit={createBatchVariantsFromDraft}
         />
       ) : null}
-      {previewSourceVideo ? (
+      {view === "create" && previewSourceVideo ? (
         <SourceVideoPreviewDialog
           key={previewSourceVideo.id}
           video={previewSourceVideo}
@@ -1969,7 +2149,9 @@ export function RemixVideoPanel() {
         />
       ) : null}
 
-      {previewJob && signedHrefIsFresh(remixDownloadHrefs[previewJob.id]) ? (
+      {view === "jobs" &&
+      previewJob &&
+      signedHrefIsFresh(remixDownloadHrefs[previewJob.id]) ? (
         <RemixOutputPreviewDialog
           job={previewJob}
           src={remixDownloadHrefs[previewJob.id]}

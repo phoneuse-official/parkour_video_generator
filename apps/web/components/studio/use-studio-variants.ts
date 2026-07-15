@@ -426,7 +426,7 @@ export function useStudioVariants({
             createdAt: Date.now(),
           }),
         );
-        router.push("/remix");
+        router.push("/create?mode=remix");
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setVariantCards((current) =>

@@ -16,6 +16,10 @@ function component(name: string): string {
   );
 }
 
+function repoFile(relativePath: string): string {
+  return readFileSync(path.join(repoRoot, relativePath), "utf8");
+}
+
 describe("frontend UX boundaries", () => {
   it("keeps the Remix controller focused by delegating major visual responsibilities", () => {
     const panel = component("remix-video-panel.tsx");
@@ -82,5 +86,59 @@ describe("frontend UX boundaries", () => {
     assert.match(alert, /<details/);
     assert.match(alert, /onRetry/);
     assert.match(alert, /t\("Retry"\)/);
+  });
+
+  it("separates the Remix creation wizard from the jobs route", () => {
+    const panel = component("remix-video-panel.tsx");
+    const createPage = repoFile("apps/web/app/(dashboard)/create/page.tsx");
+    const jobsPage = repoFile("apps/web/app/(dashboard)/remix/page.tsx");
+
+    assert.match(createPage, /<RemixVideoPanel view="create" \/>/);
+    assert.match(jobsPage, /<RemixVideoPanel view="jobs" \/>/);
+    assert.match(jobsPage, /href="\/create\?mode=remix"/);
+    assert.match(panel, /view === "create" \? \(/);
+    assert.match(panel, /router\.push\("\/remix"\)/);
+    assert.match(
+      panel,
+      /if \(view !== "create"\) \{[\s\S]*?loadPopularSources/,
+    );
+    assert.match(panel, /view !== "jobs" \|\| activeJobs\.length === 0/);
+  });
+
+  it("shows one Remix wizard step at a time with compact advanced settings", () => {
+    const panel = component("remix-video-panel.tsx");
+    const progress = component("remix-wizard-progress.tsx");
+    const characters = component("remix-character-choice-group.tsx");
+
+    assert.match(panel, /hidden=\{wizardStep !== 1\}/);
+    assert.match(panel, /hidden=\{wizardStep !== 2\}/);
+    assert.match(panel, /hidden=\{wizardStep !== 3\}/);
+    assert.match(panel, /t\("Previous page"\)/);
+    assert.match(panel, /t\("Next page"\)/);
+    assert.match(panel, /<details className="mt-4/);
+    assert.doesNotMatch(panel, /<details[^>]*\sopen(?:=|\s|>)/);
+    assert.match(progress, /aria-current=\{active \? "step" : undefined\}/);
+    assert.match(progress, /disabled=\{!available\}/);
+    assert.match(panel, /window\.scrollTo\(\{ top: 0, behavior: "auto" \}\)/);
+    assert.match(characters, /characters\.length === 1/);
+    assert.match(
+      characters,
+      /<CharacterPreviewImage character=\{onlyCharacter\} compact \/>/,
+    );
+  });
+
+  it("keeps empty task centers quiet and preserves the Studio handoff", () => {
+    const history = component("remix-job-history-section.tsx");
+    const studioVariants = repoFile(
+      "apps/web/components/studio/use-studio-variants.ts",
+    );
+
+    assert.match(history, /const hasJobs =/);
+    assert.match(history, /const hasSelection =/);
+    assert.match(history, /groupDisplayPriority/);
+    assert.match(history, /\{hasJobs \? \([\s\S]*?Select all/);
+    assert.match(history, /\{hasSelection \? \([\s\S]*?Pause selected/);
+    assert.match(studioVariants, /router\.push\("\/create\?mode=remix"\)/);
+    assert.doesNotMatch(studioVariants, /router\.push\("\/remix"\)/);
   });
 });

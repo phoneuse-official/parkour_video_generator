@@ -20,8 +20,12 @@ export default function CreatePage() {
   const [initialSeedType, setInitialSeedType] = useState<ScriptSeedType>("url");
   const [initialSeedValue, setInitialSeedValue] = useState("");
   const [initialSourceUrl, setInitialSourceUrl] = useState("");
-  const [initialCandidateId, setInitialCandidateId] = useState<string | undefined>();
-  const [initialSourceMedia, setInitialSourceMedia] = useState<SourceMediaItem[]>([]);
+  const [initialCandidateId, setInitialCandidateId] = useState<
+    string | undefined
+  >();
+  const [initialSourceMedia, setInitialSourceMedia] = useState<
+    SourceMediaItem[]
+  >([]);
 
   useEffect(() => {
     const params = new URL(window.location.href).searchParams;
@@ -51,12 +55,20 @@ export default function CreatePage() {
     if (candidateId) {
       setInitialCandidateId(candidateId);
       void fetch("/api/discovery/queue?limit=200")
-        .then((response) => response.ok ? response.json() : null)
+        .then((response) => (response.ok ? response.json() : null))
         .then((payload: unknown) => {
-          const entry = (payload as { entries?: Array<{ candidate?: { id?: unknown; media?: unknown; url?: unknown } }> } | null)
-            ?.entries?.find((item) => item.candidate?.id === candidateId);
+          const entry = (
+            payload as {
+              entries?: Array<{
+                candidate?: { id?: unknown; media?: unknown; url?: unknown };
+              }>;
+            } | null
+          )?.entries?.find((item) => item.candidate?.id === candidateId);
           setInitialSourceMedia(normalizeSourceMedia(entry?.candidate?.media));
-          if (typeof entry?.candidate?.url === "string" && entry.candidate.url) {
+          if (
+            typeof entry?.candidate?.url === "string" &&
+            entry.candidate.url
+          ) {
             setInitialSourceUrl(entry.candidate.url);
           }
         })
@@ -80,10 +92,16 @@ export default function CreatePage() {
                 <h1 className="text-xl font-semibold">{t("Create")}</h1>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {activeTab === "remix"
-                    ? t("Turn source videos into remixed variants with new backgrounds, characters, and subtitles.")
+                    ? t(
+                        "Turn source videos into remixed variants with new backgrounds, characters, and subtitles.",
+                      )
                     : activeTab === "exclusive"
-                      ? t("Batch production lanes for exclusive clients, driven by brand playbooks.")
-                      : t("Collect the source first. Studio handles script variants, previews, and MP4 export.")}
+                      ? t(
+                          "Batch production lanes for exclusive clients, driven by brand playbooks.",
+                        )
+                      : t(
+                          "Collect the source first. Studio handles script variants, previews, and MP4 export.",
+                        )}
                 </p>
               </div>
             </div>
@@ -104,7 +122,10 @@ export default function CreatePage() {
                 }`}
               >
                 <Upload className="h-4 w-4" />
-                {t("Remix Existing Videos")}
+                <span className="sm:hidden">{t("Remix")}</span>
+                <span className="hidden sm:inline">
+                  {t("Remix Existing Videos")}
+                </span>
               </button>
               <button
                 type="button"
@@ -118,7 +139,10 @@ export default function CreatePage() {
                 }`}
               >
                 <FileText className="h-4 w-4" />
-                {t("Create from Script")}
+                <span className="sm:hidden">{t("Script")}</span>
+                <span className="hidden sm:inline">
+                  {t("Create from Script")}
+                </span>
               </button>
               <button
                 type="button"
@@ -132,7 +156,8 @@ export default function CreatePage() {
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />
-                {t("Client Batch")}
+                <span className="sm:hidden">{t("Batch")}</span>
+                <span className="hidden sm:inline">{t("Client Batch")}</span>
               </button>
             </div>
           </div>
@@ -152,7 +177,7 @@ export default function CreatePage() {
             aria-label={t("Source-video remix")}
             className="min-w-0"
           >
-            <RemixVideoPanel />
+            <RemixVideoPanel view="create" />
           </section>
         ) : (
           <ExclusiveClientPanel />
