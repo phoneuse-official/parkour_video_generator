@@ -19,12 +19,19 @@ export function isVariantJob(job: Job): boolean {
 
 function statusToneClass(status: JobStatus): string {
   if (status === "COMPLETED")
-    return "border-green-500/30 bg-green-500/10 text-green-300";
+    return "text-emerald-300 [.light_&]:text-emerald-700";
   if (status === "FAILED")
-    return "border-red-500/30 bg-red-500/10 text-red-300";
+    return "text-red-300 [.light_&]:text-red-700";
   if (status === "PROCESSING")
-    return "border-blue-500/30 bg-blue-500/10 text-blue-300";
-  return "border-amber-500/30 bg-amber-500/10 text-amber-200";
+    return "text-blue-300 [.light_&]:text-blue-700";
+  return "text-amber-300 [.light_&]:text-amber-700";
+}
+
+function statusDotClass(status: JobStatus): string {
+  if (status === "COMPLETED") return "bg-emerald-500";
+  if (status === "FAILED") return "bg-red-500";
+  if (status === "PROCESSING") return "bg-blue-500";
+  return "bg-amber-500";
 }
 
 function jobKindLabel(job: Job, t: Translator): string {
@@ -107,7 +114,7 @@ export function CompactRemixJobRow({
         "group/job relative min-w-0 border-t border-border/60 px-3 py-2 first:border-t-0",
         variantJob &&
           "ml-5 pl-5 before:absolute before:bottom-2 before:left-2 before:top-2 before:w-px before:bg-border/80 sm:ml-8 sm:pl-7 sm:before:left-3",
-        job.status === "FAILED" && "bg-red-500/5",
+        job.status === "FAILED" && "bg-red-500/[0.04] [.light_&]:bg-red-50/70",
       )}
     >
       <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-center md:justify-between">
@@ -116,8 +123,8 @@ export function CompactRemixJobRow({
             className={cn(
               "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border",
               selected
-                ? "border-blue-500 bg-blue-500/10"
-                : "border-border hover:bg-muted",
+                ? "border-blue-500/35 bg-blue-500/10 [.light_&]:border-blue-300 [.light_&]:bg-blue-50"
+                : "border-white/[0.1] hover:bg-white/[0.05] [.light_&]:border-zinc-200 [.light_&]:hover:bg-zinc-50",
             )}
           >
             <input
@@ -129,15 +136,21 @@ export function CompactRemixJobRow({
               className="h-3.5 w-3.5"
             />
           </label>
-          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-[11px] font-semibold text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-zinc-50 [.light_&]:text-zinc-500">
             {jobKindLabel(job, t)}
           </span>
           <span
             className={cn(
-              "inline-flex shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold",
+              "inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold",
               statusToneClass(job.status),
             )}
           >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                statusDotClass(job.status),
+              )}
+            />
             {jobStatusLabel(job, t)}
           </span>
           {secondaryLabel && (
@@ -146,7 +159,7 @@ export function CompactRemixJobRow({
             </span>
           )}
           {job.status === "PROCESSING" && (
-            <span className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-muted sm:inline-flex">
+            <span className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-white/[0.08] [.light_&]:bg-zinc-200 sm:inline-flex">
               <span
                 className="block h-full bg-blue-500 transition-[width] duration-200"
                 style={{ width: `${progress}%` }}
@@ -171,7 +184,7 @@ export function CompactRemixJobRow({
                 onClick={onDownload}
                 disabled={disabled}
                 title={disabledReason ?? undefined}
-                className="inline-flex items-center gap-1.5 rounded-md border border-green-500/70 px-2.5 py-1.5 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
+                className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white [.light_&]:bg-zinc-950 [.light_&]:text-white [.light_&]:hover:bg-zinc-800"
               >
                 <Download className="h-3.5 w-3.5" />
                 {t("Download")}
@@ -182,7 +195,7 @@ export function CompactRemixJobRow({
                   onClick={onCreateVariants}
                   disabled={disabled}
                   title={disabledReason ?? undefined}
-                  className="rounded-md border border-blue-500/60 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-blue-500/35 px-2.5 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:border-blue-200 [.light_&]:text-blue-700 [.light_&]:hover:bg-blue-50"
                 >
                   {t("Create variants")}
                 </button>
@@ -204,7 +217,7 @@ export function CompactRemixJobRow({
                   onClick={onStop}
                   disabled={disabled}
                   title={disabledReason ?? undefined}
-                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:text-amber-700 [.light_&]:hover:bg-amber-50"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
                   {t("Stop")}
@@ -249,7 +262,7 @@ export function CompactRemixJobRow({
                 onClick={onDelete}
                 disabled={disabled}
                 title={disabledReason ?? undefined}
-                className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:text-red-700 [.light_&]:hover:bg-red-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {t("Delete")}
@@ -263,8 +276,8 @@ export function CompactRemixJobRow({
           className={cn(
             "mt-2 rounded-md border px-3 py-2 text-sm",
             errorSummary.tone === "warning"
-              ? "border-amber-500/30 bg-amber-500/10 text-amber-100"
-              : "border-red-500/30 bg-red-500/10 text-red-100",
+              ? "border-amber-500/30 bg-amber-500/10 text-amber-100 [.light_&]:border-amber-200 [.light_&]:bg-amber-50 [.light_&]:text-amber-950"
+              : "border-red-500/30 bg-red-500/10 text-red-100 [.light_&]:border-red-200 [.light_&]:bg-red-50 [.light_&]:text-red-950",
           )}
         >
           <div className="font-semibold">{t(errorSummary.title)}</div>
@@ -281,7 +294,7 @@ export function CompactRemixJobRow({
             </button>
           )}
           {errorExpanded && (
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100">
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100 [.light_&]:bg-zinc-950">
               {job.errorMessage}
             </pre>
           )}

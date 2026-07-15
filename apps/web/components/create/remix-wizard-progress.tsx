@@ -51,9 +51,9 @@ export function RemixWizardProgress({
   return (
     <nav
       aria-label={t("Source-video remix")}
-      className="rounded-xl border border-border bg-card p-2 shadow-sm"
+      className="rounded-xl border border-white/[0.08] bg-[#111419] p-1.5 [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
     >
-      <ol className="grid grid-cols-3 gap-1.5">
+      <ol className="grid grid-cols-3 gap-1">
         {steps.map(({ id, label, Icon, complete, available }) => {
           const active = currentStep === id;
           return (
@@ -65,23 +65,23 @@ export function RemixWizardProgress({
                 aria-current={active ? "step" : undefined}
                 aria-label={label}
                 className={cn(
-                  "flex min-h-14 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left transition sm:px-3",
+                  "flex min-h-12 w-full min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left transition sm:px-3",
                   active
-                    ? "bg-blue-600 text-white shadow-sm"
+                    ? "bg-white/[0.07] text-zinc-100 [.light_&]:bg-zinc-100 [.light_&]:text-zinc-950"
                     : complete
-                      ? "bg-green-500/10 text-green-300 hover:bg-green-500/15"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      ? "text-zinc-200 hover:bg-white/[0.04] [.light_&]:text-zinc-700 [.light_&]:hover:bg-zinc-50"
+                      : "text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-200 [.light_&]:hover:bg-zinc-50 [.light_&]:hover:text-zinc-800",
                   !available && "cursor-not-allowed opacity-45",
                 )}
               >
                 <span
                   className={cn(
-                    "grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-bold",
+                    "grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-semibold transition",
                     active
-                      ? "border-white/30 bg-white/15"
+                      ? "border-blue-600 bg-blue-600 text-white"
                       : complete
-                        ? "border-green-500/40 bg-green-500/10"
-                        : "border-border bg-background",
+                        ? "border-blue-500/30 bg-blue-500/10 text-blue-300 [.light_&]:bg-blue-50 [.light_&]:text-blue-700"
+                        : "border-white/[0.1] bg-white/[0.03] text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-white [.light_&]:text-zinc-500",
                   )}
                 >
                   {complete && !active ? <Check className="h-3.5 w-3.5" /> : id}
@@ -91,7 +91,7 @@ export function RemixWizardProgress({
                     {label}
                   </span>
                 </span>
-                <Icon className="ml-auto hidden h-4 w-4 shrink-0 opacity-70 lg:block" />
+                <Icon className="ml-auto hidden h-4 w-4 shrink-0 text-zinc-500 [.light_&]:text-zinc-400 lg:block" />
               </button>
             </li>
           );

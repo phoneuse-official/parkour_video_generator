@@ -17,6 +17,7 @@ import {
   RemixBatchVariantDialog,
   type RemixBatchVariantDraft,
 } from "@/components/create/remix-batch-variant-dialog";
+import { RemixActiveJobsSummary } from "@/components/create/remix-active-jobs-summary";
 import { RemixCharacterChoiceGroup } from "@/components/create/remix-character-choice-group";
 import { RemixJobHistorySection } from "@/components/create/remix-job-history-section";
 import { RemixOutputPreviewDialog } from "@/components/create/remix-output-preview-dialog";
@@ -66,6 +67,12 @@ import type { Character, Job, SourceVideo } from "@/types";
 type RemixPreflightResult = Awaited<
   ReturnType<typeof videoWorkerApi.preflightRemix>
 >;
+type RemixBootstrapPayload = Awaited<
+  ReturnType<typeof videoWorkerApi.bootstrap>
+>;
+type RefreshJobsOptions = {
+  freshAfterInflight?: boolean;
+};
 
 type RemixVideoPanelProps = {
   view?: "create" | "jobs";
@@ -126,7 +133,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
     new Set(),
   );
-  const [expandedQueuedVariantGroupIds, setExpandedQueuedVariantGroupIds] =
+  const [expandedVariantRowsGroupIds, setExpandedVariantRowsGroupIds] =
     useState<Set<string>>(new Set());
   const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [expandedErrorJobIds, setExpandedErrorJobIds] = useState<Set<string>>(
@@ -155,6 +162,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   const sourcePreviewTriggerRef = useRef<HTMLButtonElement>(null);
   const sourceDiscoveryRunIdRef = useRef(0);
   const sourceDiscoverySleepCancelRef = useRef<(() => void) | null>(null);
+  const refreshJobsPromiseRef = useRef<Promise<RemixBootstrapPayload> | null>(
+    null,
+  );
 
   const activeJobs = useMemo(
     () =>
@@ -439,65 +449,102 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     [setSourceVideos, t],
   );
 
-  const refreshBootstrap = useCallback(async () => {
-    const data = await videoWorkerApi.bootstrap();
-    if (Array.isArray(data.jobs)) {
-      setJobs(data.jobs.map(normalizeJob));
-    }
-    if (
-      Array.isArray(data.characters) ||
-      Array.isArray(data.subtitleTemplates) ||
-      Array.isArray(data.hardAds)
-    ) {
-      const normalizedCharacters = normalizeCharacters(
-        arrayValue(data.characters),
-      ).filter(
-        (character) =>
-          !isPausedBrandText(
-            character.id,
-            character.label,
-            character.brandName,
-            character.assetPath,
-            character.description,
-          ),
-      );
-      const hardAdHealth = await applyHardAdMediaHealth(
-        excludePausedBrandHardAds(
-          arrayValue(data.hardAds).map(normalizeHardAd),
-        ),
-        buildBrowserVideoWorkerMediaUrl,
-      );
-      setConfig({
-        characters: normalizedCharacters,
-        subtitleTemplates: arrayValue(data.subtitleTemplates).map(
-          normalizeSubtitleTemplate,
-        ),
-        hardAds: hardAdHealth.hardAds,
-      });
-      if (selectedCharacterIds.length === 0) {
-        const left = normalizedCharacters.find(
-          (character) => character.slot === "left",
-        );
-        const right = normalizedCharacters.find(
-          (character) => character.slot === "right",
-        );
-        if (left && right) {
-          setSelectedCharacterIds([left.id, right.id]);
-        }
+  const applyBootstrapJobs = useCallback(
+    (data: RemixBootstrapPayload) => {
+      if (Array.isArray(data.jobs)) {
+        setJobs(data.jobs.map(normalizeJob));
+      }
+    },
+    [setJobs],
+  );
+
+  const refreshJobs = useCallback(async (options: RefreshJobsOptions = {}) => {
+    if (options.freshAfterInflight && refreshJobsPromiseRef.current) {
+      try {
+        await refreshJobsPromiseRef.current;
+      } catch {
+        // A user-requested refresh still gets one fresh attempt below.
       }
     }
-  }, [
-    selectedCharacterIds.length,
-    setConfig,
-    setJobs,
-    setSelectedCharacterIds,
-  ]);
+    if (refreshJobsPromiseRef.current) {
+      return refreshJobsPromiseRef.current;
+    }
+    const request = videoWorkerApi.bootstrap().then((data) => {
+      applyBootstrapJobs(data);
+      return data;
+    });
+    const trackedRequest = request.finally(() => {
+      if (refreshJobsPromiseRef.current === trackedRequest) {
+        refreshJobsPromiseRef.current = null;
+      }
+    });
+    refreshJobsPromiseRef.current = trackedRequest;
+    return trackedRequest;
+  }, [applyBootstrapJobs]);
+
+  const refreshJobsFresh = useCallback(
+    () => refreshJobs({ freshAfterInflight: true }),
+    [refreshJobs],
+  );
+
+  const applyBootstrapConfig = useCallback(
+    async (data: RemixBootstrapPayload) => {
+      if (
+        Array.isArray(data.characters) ||
+        Array.isArray(data.subtitleTemplates) ||
+        Array.isArray(data.hardAds)
+      ) {
+        const normalizedCharacters = normalizeCharacters(
+          arrayValue(data.characters),
+        ).filter(
+          (character) =>
+            !isPausedBrandText(
+              character.id,
+              character.label,
+              character.brandName,
+              character.assetPath,
+              character.description,
+            ),
+        );
+        const hardAdHealth = await applyHardAdMediaHealth(
+          excludePausedBrandHardAds(
+            arrayValue(data.hardAds).map(normalizeHardAd),
+          ),
+          buildBrowserVideoWorkerMediaUrl,
+        );
+        setConfig({
+          characters: normalizedCharacters,
+          subtitleTemplates: arrayValue(data.subtitleTemplates).map(
+            normalizeSubtitleTemplate,
+          ),
+          hardAds: hardAdHealth.hardAds,
+        });
+        if (useAppStore.getState().selectedCharacterIds.length === 0) {
+          const left = normalizedCharacters.find(
+            (character) => character.slot === "left",
+          );
+          const right = normalizedCharacters.find(
+            (character) => character.slot === "right",
+          );
+          if (left && right) {
+            setSelectedCharacterIds([left.id, right.id]);
+          }
+        }
+      }
+    },
+    [setConfig, setSelectedCharacterIds],
+  );
+
+  const loadInitialBootstrap = useCallback(async () => {
+    const data = await refreshJobs();
+    await applyBootstrapConfig(data);
+  }, [applyBootstrapConfig, refreshJobs]);
 
   useEffect(() => {
-    refreshBootstrap().catch((error) => {
+    loadInitialBootstrap().catch((error) => {
       toast.error(error instanceof Error ? error.message : String(error));
     });
-  }, [refreshBootstrap]);
+  }, [loadInitialBootstrap]);
 
   useEffect(() => {
     if (view !== "create") {
@@ -568,14 +615,29 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   ]);
 
   useEffect(() => {
-    if (view !== "jobs" || activeJobs.length === 0) {
-      return;
-    }
-    const interval = window.setInterval(() => {
-      refreshBootstrap().catch(() => undefined);
-    }, 4000);
-    return () => window.clearInterval(interval);
-  }, [activeJobs.length, refreshBootstrap, view]);
+    const hasActiveJobs = activeJobs.length > 0;
+    const pollIntervalMs = hasActiveJobs
+      ? view === "jobs"
+        ? 4_000
+        : 12_000
+      : 30_000;
+    const poll = () => {
+      if (document.visibilityState === "visible" && busy === null) {
+        refreshJobs().catch(() => undefined);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        poll();
+      }
+    };
+    const interval = window.setInterval(poll, pollIntervalMs);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [activeJobs.length, busy, refreshJobs, view]);
 
   useEffect(() => {
     setSelectedJobIds((current) => {
@@ -608,7 +670,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     };
     setExpandedGroupIds(pruneGroupIds);
     setCollapsedGroupIds(pruneGroupIds);
-    setExpandedQueuedVariantGroupIds(pruneGroupIds);
+    setExpandedVariantRowsGroupIds(pruneGroupIds);
   }, [jobGroups]);
 
   useEffect(() => {
@@ -784,6 +846,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       }
       const payload = await videoWorkerApi.createJobs(requestPayload);
       setJobs(arrayValue(payload.jobs).map(normalizeJob));
+      await refreshJobsFresh();
       const queuedSourceIds = new Set(selected.map((video) => video.id));
       setSourceVideos(
         useAppStore
@@ -814,7 +877,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     setBusy(label);
     try {
       await action();
-      await refreshBootstrap();
+      await refreshJobsFresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     } finally {
@@ -916,9 +979,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       setSelectedJobIds(new Set());
       if (Array.isArray(result.jobs)) {
         setJobs(result.jobs.map(normalizeJob));
-      } else {
-        await refreshBootstrap();
       }
+      await refreshJobsFresh();
       const skippedCount = Array.isArray(result.skipped)
         ? result.skipped.length
         : 0;
@@ -974,9 +1036,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       const result = await videoWorkerApi.batchJobAction(jobIds, action);
       if (Array.isArray(result.jobs)) {
         setJobs(result.jobs.map(normalizeJob));
-      } else {
-        await refreshBootstrap();
       }
+      await refreshJobsFresh();
       const changedCount = Array.isArray(result.changed)
         ? result.changed.length
         : 0;
@@ -1045,9 +1106,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
       });
       if (Array.isArray(result.jobs)) {
         setJobs(result.jobs.map(normalizeJob));
-      } else {
-        await refreshBootstrap();
       }
+      await refreshJobsFresh();
       setRenamingGroupId(null);
       setRenameDraft("");
       const changedCount = Array.isArray(result.changed)
@@ -1113,7 +1173,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
         hardAdId: draft.hardAdId,
       });
       setBatchVariantDraft(null);
-      await refreshBootstrap();
+      await refreshJobsFresh();
       toast.success(
         count === 1
           ? t("Queued 1 variant.")
@@ -1262,7 +1322,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
           cleanedCount += 1;
         }
       }
-      await refreshBootstrap();
+      await refreshJobsFresh();
       if (cleanedCount > 0) {
         toast.success(
           cleanedCount === 1
@@ -1347,8 +1407,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     setExpandedGroupIds((current) => new Set(current).add(groupId));
   };
 
-  const toggleQueuedVariants = (groupId: string) => {
-    setExpandedQueuedVariantGroupIds((current) => {
+  const toggleVariantRows = (groupId: string) => {
+    setExpandedVariantRowsGroupIds((current) => {
       const next = new Set(current);
       if (next.has(groupId)) {
         next.delete(groupId);
@@ -1370,19 +1430,23 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
     <div className="flex flex-col gap-6">
       {view === "create" ? (
         <>
-          <div>
+          <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">
             <RemixWizardProgress
               currentStep={wizardStep}
               selectedSourceCount={selectedSourceCount}
               charactersReady={charactersReady}
               onStepChange={goToWizardStep}
             />
+            <RemixActiveJobsSummary
+              groups={jobGroups}
+              onRefresh={refreshJobsFresh}
+            />
           </div>
           <section className="min-w-0">
             <div className="grid min-w-0 gap-4">
               <div
                 hidden={wizardStep !== 1}
-                className="min-w-0 rounded-lg border border-border bg-card p-5"
+                className="min-w-0 rounded-xl border border-white/[0.08] bg-[#111419] p-5 [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
               >
                 <h2 className="text-base font-semibold">
                   {removeStepNumber(t("1. Add source video"))}
@@ -1427,9 +1491,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     role={sourceStatus.tone === "error" ? "alert" : "status"}
                     className={`mt-2 text-xs ${
                       sourceStatus.tone === "error"
-                        ? "text-red-300"
+                        ? "text-red-300 [.light_&]:text-red-700"
                         : sourceStatus.tone === "success"
-                          ? "text-green-300"
+                          ? "text-green-300 [.light_&]:text-green-700"
                           : "text-muted-foreground"
                     }`}
                   >
@@ -1442,9 +1506,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     className={cn(
                       "min-w-0 text-xs leading-5",
                       sourceDiscovery.tone === "error"
-                        ? "text-red-300"
+                        ? "text-red-300 [.light_&]:text-red-700"
                         : sourceDiscovery.tone === "success"
-                          ? "text-green-300"
+                          ? "text-green-300 [.light_&]:text-green-700"
                           : "text-muted-foreground",
                     )}
                   >
@@ -1454,7 +1518,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     type="button"
                     onClick={() => void loadPopularSources(true)}
                     disabled={sourceDiscovery.refreshing || busy !== null}
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-md border border-blue-500/30 px-3 py-1.5 text-xs font-semibold text-blue-100 hover:bg-blue-500/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:text-blue-700"
                   >
                     <RefreshCw
                       className={cn(
@@ -1496,9 +1560,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                       role={uploadStatus.tone === "error" ? "alert" : "status"}
                       className={`mt-2 text-xs ${
                         uploadStatus.tone === "error"
-                          ? "text-red-300"
+                          ? "text-red-300 [.light_&]:text-red-700"
                           : uploadStatus.tone === "success"
-                            ? "text-green-300"
+                            ? "text-green-300 [.light_&]:text-green-700"
                             : "text-muted-foreground"
                       }`}
                     >
@@ -1576,7 +1640,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                               onClick={(event) =>
                                 openSourcePreview(video.id, event.currentTarget)
                               }
-                              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                              className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 px-2 py-1 text-[11px] font-semibold text-blue-300 hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 [.light_&]:text-blue-700"
                             >
                               <Play className="h-3 w-3 fill-current" />
                               {t("Preview source")}
@@ -1596,13 +1660,13 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
 
               <div
                 hidden={wizardStep !== 3}
-                className="min-w-0 rounded-lg border border-border bg-card p-5"
+                className="min-w-0 rounded-xl border border-white/[0.08] bg-[#111419] p-5 [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
               >
                 <h2 className="text-base font-semibold">
                   {t("Review and export")}
                 </h2>
                 <div className="mt-3 flex flex-wrap gap-2 text-xs">
-                  <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-semibold text-blue-200">
+                  <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-semibold text-blue-200 [.light_&]:text-blue-700">
                     {selectedSourceCount === 1
                       ? t("1 source selected")
                       : t("{n} sources selected", { n: selectedSourceCount })}
@@ -1788,7 +1852,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                             </label>
                           </div>
                           {!softAdBriefReady && (
-                            <div className="mt-2 text-xs font-medium text-amber-300">
+                            <div className="mt-2 text-xs font-medium text-amber-300 [.light_&]:text-amber-700">
                               {t(
                                 "Product name plus a summary or URL are required.",
                               )}
@@ -1837,7 +1901,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                             className={cn(
                               "rounded-lg border px-3 py-3 text-left transition",
                               !hardAdId
-                                ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                                ? "border-blue-500 bg-blue-500/10 text-blue-300 [.light_&]:text-blue-700"
                                 : "border-border hover:bg-muted",
                             )}
                           >
@@ -1864,7 +1928,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                                 className={cn(
                                   "rounded-lg border px-3 py-3 text-left transition",
                                   hardAdId === ad.id
-                                    ? "border-blue-500 bg-blue-500/10 text-blue-300"
+                                    ? "border-blue-500 bg-blue-500/10 text-blue-300 [.light_&]:text-blue-700"
                                     : "border-border hover:bg-muted",
                                 )}
                               >
@@ -1927,7 +1991,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                       onClick={() => setVariantCount(count)}
                       className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
                         variantCount === count
-                          ? "border-blue-500 bg-blue-500/10 text-blue-400"
+                          ? "border-blue-500 bg-blue-500/10 text-blue-400 [.light_&]:text-blue-700"
                           : "border-border hover:bg-muted"
                       }`}
                     >
@@ -1940,8 +2004,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                   <div
                     className={`mt-4 rounded-lg border px-3 py-2 text-sm ${
                       preflightResult.ok
-                        ? "border-green-500/30 bg-green-500/10 text-green-100"
-                        : "border-amber-500/30 bg-amber-500/10 text-amber-100"
+                        ? "border-green-500/30 bg-green-500/10 text-green-100 [.light_&]:border-green-200 [.light_&]:bg-green-50 [.light_&]:text-green-900"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-100 [.light_&]:border-amber-200 [.light_&]:bg-amber-50 [.light_&]:text-amber-950"
                     }`}
                   >
                     <div className="font-semibold">
@@ -1955,8 +2019,8 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                           <span
                             className={`mt-0.5 inline-flex h-4 min-w-8 items-center justify-center rounded border px-1 text-[10px] font-semibold ${
                               check.ok
-                                ? "border-green-500/40 text-green-300"
-                                : "border-amber-500/40 text-amber-300"
+                                ? "border-green-500/40 text-green-300 [.light_&]:border-green-300 [.light_&]:text-green-700"
+                                : "border-amber-500/40 text-amber-300 [.light_&]:border-amber-300 [.light_&]:text-amber-700"
                             }`}
                           >
                             {check.ok ? t("OK") : t("FIX")}
@@ -2001,7 +2065,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
 
             <div
               hidden={wizardStep !== 2}
-              className="min-w-0 rounded-lg border border-border bg-card p-5"
+              className="min-w-0 rounded-xl border border-white/[0.08] bg-[#111419] p-5 [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -2020,7 +2084,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     : t("{n} sources selected", { n: selectedSourceCount })}
                 </div>
               </div>
-              <div className="mt-5 grid gap-5">
+              <div className="mx-auto mt-5 grid w-full max-w-3xl gap-6 md:grid-cols-2">
                 <RemixCharacterChoiceGroup
                   title={t("Left track")}
                   characters={leftCharacters}
@@ -2036,7 +2100,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               </div>
             </div>
           </section>
-          <div className="z-20 flex items-center justify-between gap-3 rounded-xl border border-border bg-card/95 p-3 shadow-xl shadow-black/20 backdrop-blur md:sticky md:bottom-4">
+          <div className="z-20 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111419]/95 p-3 shadow-[0_12px_30px_rgba(0,0,0,0.22)] backdrop-blur [.light_&]:border-zinc-200/80 [.light_&]:bg-white/95 [.light_&]:shadow-[0_8px_24px_rgba(15,23,42,0.07)] md:sticky md:bottom-4">
             <div className="min-w-[7.5rem]">
               {wizardStep > 1 ? (
                 <button
@@ -2102,7 +2166,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
           selectedJobIds={selectedJobIds}
           expandedGroupIds={expandedGroupIds}
           collapsedGroupIds={collapsedGroupIds}
-          expandedQueuedVariantGroupIds={expandedQueuedVariantGroupIds}
+          expandedVariantRowsGroupIds={expandedVariantRowsGroupIds}
           expandedErrorJobIds={expandedErrorJobIds}
           renamingGroupId={renamingGroupId}
           renameDraft={renameDraft}
@@ -2110,7 +2174,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
           toggleAllSelectedJobs={toggleAllSelectedJobs}
           runBatchJobAction={runBatchJobAction}
           deleteSelectedJobs={deleteSelectedJobs}
-          refreshBootstrap={refreshBootstrap}
+          refreshJobs={refreshJobsFresh}
           toggleSelectedGroup={toggleSelectedGroup}
           toggleGroup={toggleGroup}
           openRenameGroup={openRenameGroup}
@@ -2118,7 +2182,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
           renameGroup={renameGroup}
           cleanupFolderCache={cleanupFolderCache}
           downloadJobBundle={downloadJobBundle}
-          toggleQueuedVariants={toggleQueuedVariants}
+          toggleVariantRows={toggleVariantRows}
           toggleSelectedJob={toggleSelectedJob}
           previewRemixJob={previewRemixJob}
           downloadRemixJob={downloadRemixJob}

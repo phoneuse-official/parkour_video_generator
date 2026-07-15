@@ -102,7 +102,21 @@ describe("frontend UX boundaries", () => {
       panel,
       /if \(view !== "create"\) \{[\s\S]*?loadPopularSources/,
     );
-    assert.match(panel, /view !== "jobs" \|\| activeJobs\.length === 0/);
+    assert.match(panel, /const refreshJobs = useCallback/);
+    assert.match(panel, /refreshJobsPromiseRef/);
+    assert.match(panel, /options\.freshAfterInflight/);
+    assert.match(panel, /await refreshJobsPromiseRef\.current/);
+    assert.match(panel, /const refreshJobsFresh = useCallback/);
+    assert.match(panel, /applyBootstrapConfig/);
+    assert.match(panel, /view === "jobs"[\s\S]*?4_000[\s\S]*?12_000/);
+    assert.match(panel, /30_000/);
+    assert.match(panel, /document\.visibilityState === "visible"/);
+    assert.match(
+      panel,
+      /document\.visibilityState === "visible" && busy === null/,
+    );
+    assert.match(panel, /addEventListener\("visibilitychange"/);
+    assert.match(panel, /onRefresh=\{refreshJobsFresh\}/);
   });
 
   it("shows one Remix wizard step at a time with compact advanced settings", () => {
@@ -120,15 +134,23 @@ describe("frontend UX boundaries", () => {
     assert.match(progress, /aria-current=\{active \? "step" : undefined\}/);
     assert.match(progress, /disabled=\{!available\}/);
     assert.match(panel, /window\.scrollTo\(\{ top: 0, behavior: "auto" \}\)/);
-    assert.match(characters, /characters\.length === 1/);
+    assert.match(characters, /<fieldset/);
+    assert.match(characters, /type="radio"/);
+    assert.match(characters, /name=\{groupName\}/);
+    assert.match(characters, /max-w-44 grid-cols-1/);
     assert.match(
-      characters,
-      /<CharacterPreviewImage character=\{onlyCharacter\} compact \/>/,
+      panel,
+      /max-w-3xl gap-6 md:grid-cols-2/,
     );
+    assert.doesNotMatch(characters, /aria-pressed/);
+    assert.doesNotMatch(characters, /compact/);
   });
 
   it("keeps empty task centers quiet and preserves the Studio handoff", () => {
     const history = component("remix-job-history-section.tsx");
+    const variants = component("remix-variant-status-grid.tsx");
+    const activeSummary = component("remix-active-jobs-summary.tsx");
+    const panel = component("remix-video-panel.tsx");
     const studioVariants = repoFile(
       "apps/web/components/studio/use-studio-variants.ts",
     );
@@ -138,6 +160,22 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /groupDisplayPriority/);
     assert.match(history, /\{hasJobs \? \([\s\S]*?Select all/);
     assert.match(history, /\{hasSelection \? \([\s\S]*?Pause selected/);
+    assert.doesNotMatch(history, /groupShouldAutoExpand/);
+    assert.match(history, /groupIsExpanded && \(/);
+    assert.match(history, /<RemixVariantStatusGrid/);
+    assert.match(history, /attentionVariantJobs/);
+    assert.match(history, /secondaryVariantJobs/);
+    assert.match(history, /variantRowsExpanded \? secondaryVariantJobs/);
+    assert.match(history, /node\.indeterminate = groupPartiallySelected/);
+    assert.match(history, /groupPartiallySelected \? "mixed"/);
+    assert.match(variants, /<details/);
+    assert.doesNotMatch(variants, /<details[^>]*\sopen(?:=|\s|>)/);
+    assert.match(activeSummary, /const activeJobCount = activeGroups\.reduce/);
+    assert.match(activeSummary, /const latestFailedGroup = groups/);
+    assert.match(activeSummary, /t\("\{n\} active"/);
+    assert.match(activeSummary, /href="\/remix"/);
+    assert.match(activeSummary, /t\("No active workload"\)/);
+    assert.match(panel, /<RemixActiveJobsSummary/);
     assert.match(studioVariants, /router\.push\("\/create\?mode=remix"\)/);
     assert.doesNotMatch(studioVariants, /router\.push\("\/remix"\)/);
   });

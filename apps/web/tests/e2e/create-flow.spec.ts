@@ -475,11 +475,25 @@ test("remix URL intake can queue a worker job with default character tracks", as
   await expect(page.getByText("Instagram video DS-tWvXE8mn")).toBeVisible();
   await page.getByRole("button", { name: /^Next page$/ }).click();
   await expect(
-    page.getByRole("button", { name: /^Peter Clean$/ }),
-  ).toBeVisible();
+    page.getByRole("radio", { name: /^Stewie Clean$/ }),
+  ).toBeChecked();
   await expect(
-    page.getByRole("button", { name: /^InterviewCoder Peter$/ }),
-  ).toBeVisible();
+    page.getByRole("radio", { name: /^Peter Clean$/ }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("radio", { name: /^InterviewCoder Peter$/ }),
+  ).not.toBeChecked();
+  const peterClean = page.getByRole("radio", { name: /^Peter Clean$/ });
+  const interviewCoderPeter = page.getByRole("radio", {
+    name: /^InterviewCoder Peter$/,
+  });
+  await peterClean.focus();
+  await peterClean.press("ArrowRight");
+  await expect(
+    interviewCoderPeter,
+  ).toBeChecked();
+  await interviewCoderPeter.press("ArrowLeft");
+  await expect(peterClean).toBeChecked();
   await page.getByRole("button", { name: /^Next page$/ }).click();
   await page.locator("summary").filter({ hasText: "Output settings" }).click();
   await expect(page.getByRole("button", { name: /No Ad/i })).toBeVisible();
@@ -651,6 +665,217 @@ test("remix upload shows readable text for non-JSON server failures", async ({
   await expect(
     page.getByRole("alert").filter({ hasText: "Upload failed with HTTP 500" }),
   ).toBeVisible();
+});
+
+test("remix create shows a compact active-work summary that opens the task center", async ({
+  page,
+}) => {
+  const baseJob = {
+    title: "Active source batch",
+    phase: "Rendering",
+    renderEngine: "worker-ffmpeg",
+    createdAt: "2026-07-15T07:00:00Z",
+    updatedAt: "2026-07-15T07:05:00Z",
+    sourceType: "video",
+    sourceLabel: "Uploaded file",
+    sourceRef: "",
+    selectedCharacterIds: ["stewie_clean", "peter_clean"],
+    subtitleTemplateId: "signal-yellow",
+    subtitlePosition: "bottom",
+    resolution: "1080x1920",
+    projectMode: "growth",
+    scriptInputMode: "remix",
+  };
+
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [
+          {
+            ...baseJob,
+            id: "job_active_parent",
+            status: "PROCESSING",
+            progress: 42,
+          },
+          {
+            ...baseJob,
+            id: "job_active_variant_1",
+            parentJobId: "job_active_parent",
+            variantIndex: 1,
+            status: "COMPLETED",
+            progress: 100,
+          },
+          {
+            ...baseJob,
+            id: "job_queued_parent",
+            title: "Queued source batch",
+            status: "QUEUED",
+            progress: 0,
+            updatedAt: "2026-07-15T07:06:00Z",
+          },
+          {
+            ...baseJob,
+            id: "job_queued_variant_1",
+            parentJobId: "job_queued_parent",
+            variantIndex: 1,
+            title: "Queued source batch",
+            status: "QUEUED",
+            progress: 0,
+            updatedAt: "2026-07-15T07:06:00Z",
+          },
+          {
+            ...baseJob,
+            id: "job_failed_attention",
+            title: "Failed source batch",
+            status: "FAILED",
+            progress: 12,
+            errorMessage: "Worker output was not created.",
+            updatedAt: "2026-07-15T07:07:00Z",
+          },
+        ],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [
+          { id: "signal-yellow", label: "Signal Yellow", category: "static" },
+        ],
+      }),
+    });
+  });
+
+  await page.goto("/create?mode=remix");
+  const summary = page
+    .locator("summary")
+    .filter({ hasText: "Remix worker jobs" });
+  await expect(summary).toContainText("3 active");
+  await expect(summary).toContainText("1 failed");
+  await summary.click();
+  await expect(page.getByText("Active workload")).toBeVisible();
+  await expect(page.getByText("Active source batch")).toBeVisible();
+  await expect(page.getByText("Queued source batch")).toBeVisible();
+  await expect(page.getByText("Failed source batch")).toBeVisible();
+  await expect(page.getByText("1/2 complete")).toBeVisible();
+  await page.getByRole("link", { name: /Open Remix/i }).click();
+  await expect(page).toHaveURL(/\/remix$/);
+});
+
+test("remix task mutations refresh after an older poll finishes", async ({
+  page,
+}) => {
+  let bootstrapCalls = 0;
+  let paused = false;
+  let releaseStaleBootstrap!: () => void;
+  const staleBootstrapCanFinish = new Promise<void>((resolve) => {
+    releaseStaleBootstrap = resolve;
+  });
+  const job = (status: "PROCESSING" | "QUEUED") => ({
+    id: "job_poll_race",
+    title: "Race source batch",
+    status,
+    phase: status === "PROCESSING" ? "Rendering" : "Paused by operator",
+    progress: status === "PROCESSING" ? 35 : 0,
+    renderEngine: "worker-ffmpeg",
+    createdAt: "2026-07-15T07:00:00Z",
+    updatedAt: "2026-07-15T07:05:00Z",
+    sourceType: "video",
+    sourceLabel: "Uploaded file",
+    sourceRef: "",
+    selectedCharacterIds: ["stewie_clean", "peter_clean"],
+    subtitleTemplateId: "signal-yellow",
+    subtitlePosition: "bottom",
+    resolution: "1080x1920",
+    projectMode: "growth",
+    scriptInputMode: "remix",
+  });
+
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    bootstrapCalls += 1;
+    if (bootstrapCalls === 2) {
+      await staleBootstrapCanFinish;
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: [job(paused && bootstrapCalls >= 3 ? "QUEUED" : "PROCESSING")],
+        characters: [
+          {
+            id: "stewie_clean",
+            label: "Stewie Clean",
+            slot: "left",
+            assetPath: "/assets/stewie.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+          {
+            id: "peter_clean",
+            label: "Peter Clean",
+            slot: "right",
+            assetPath: "/assets/peter.png",
+            previewUrl: "",
+            voiceId: "",
+            description: "",
+          },
+        ],
+        subtitleTemplates: [
+          { id: "signal-yellow", label: "Signal Yellow", category: "static" },
+        ],
+      }),
+    });
+  });
+
+  await page.route("**/api/worker/jobs/batch-action", async (route) => {
+    paused = true;
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        action: "pause",
+        changed: ["job_poll_race"],
+        skipped: [],
+        missing: [],
+        jobs: [job("QUEUED")],
+      }),
+    });
+    releaseStaleBootstrap();
+  });
+
+  await page.goto("/remix");
+  await page
+    .getByRole("checkbox", { name: "Select Race source batch" })
+    .check();
+  await expect
+    .poll(() => bootstrapCalls, { timeout: 7_000 })
+    .toBeGreaterThanOrEqual(2);
+
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: /Pause selected/ }).click();
+
+  await expect
+    .poll(() => bootstrapCalls, { timeout: 5_000 })
+    .toBeGreaterThanOrEqual(3);
+  await expect(page.getByText("Queued").first()).toBeVisible();
+  await expect(page.getByText(/Running 35%/)).toHaveCount(0);
 });
 
 test("remix completed job preview opens in-place as a dialog", async ({

@@ -80,17 +80,19 @@ export default function CreatePage() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-background px-4 py-5 sm:px-6">
+    <main className="min-h-screen bg-[#0b0d10] px-4 py-6 [.light_&]:bg-zinc-50 sm:px-6">
       <div className="mx-auto flex max-w-6xl flex-col gap-5">
-        <header className="border-b border-border pb-5">
+        <header className="border-b border-white/[0.08] pb-5 [.light_&]:border-zinc-200/80">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-100 text-zinc-950 shadow-sm [.light_&]:bg-zinc-950 [.light_&]:text-white">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
-                <h1 className="text-xl font-semibold">{t("Create")}</h1>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <h1 className="text-xl font-semibold tracking-tight text-zinc-100 [.light_&]:text-zinc-950">
+                  {t("Create")}
+                </h1>
+                <p className="mt-1 text-xs leading-5 text-zinc-400 [.light_&]:text-zinc-500">
                   {activeTab === "remix"
                     ? t(
                         "Turn source videos into remixed variants with new backgrounds, characters, and subtitles.",
@@ -108,17 +110,17 @@ export default function CreatePage() {
             <div
               role="tablist"
               aria-label={t("Video generation mode")}
-              className="grid w-full grid-cols-3 rounded-lg border border-border bg-muted/20 p-1 sm:w-[560px]"
+              className="grid w-full grid-cols-3 rounded-xl border border-white/[0.08] bg-white/[0.035] p-1 [.light_&]:border-zinc-200/80 [.light_&]:bg-zinc-100/80 sm:w-[560px]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "remix"}
                 onClick={() => setActiveTab("remix")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
+                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
                   activeTab === "remix"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
+                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
                 }`}
               >
                 <Upload className="h-4 w-4" />
@@ -132,10 +134,10 @@ export default function CreatePage() {
                 role="tab"
                 aria-selected={activeTab === "script"}
                 onClick={() => setActiveTab("script")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
+                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
                   activeTab === "script"
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
+                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -149,10 +151,10 @@ export default function CreatePage() {
                 role="tab"
                 aria-selected={activeTab === "exclusive"}
                 onClick={() => setActiveTab("exclusive")}
-                className={`inline-flex h-10 items-center justify-center gap-2 rounded-md text-sm font-semibold transition ${
+                className={`relative inline-flex h-10 items-center justify-center gap-2 rounded-lg text-sm font-semibold transition after:absolute after:bottom-1 after:h-0.5 after:rounded-full after:bg-blue-500 after:transition-all ${
                   activeTab === "exclusive"
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    ? "bg-white/[0.08] text-zinc-100 shadow-sm after:w-7 [.light_&]:bg-white [.light_&]:text-zinc-950"
+                    : "text-zinc-400 after:w-0 hover:bg-white/[0.04] hover:text-zinc-100 [.light_&]:text-zinc-500 [.light_&]:hover:bg-white/70 [.light_&]:hover:text-zinc-900"
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />

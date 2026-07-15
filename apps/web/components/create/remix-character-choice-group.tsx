@@ -1,8 +1,8 @@
 "use client";
 
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 import Image from "next/image";
-import { Check } from "lucide-react";
+import { Check, UserRound } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Character } from "@/types";
@@ -47,21 +47,14 @@ function characterPreviewStyle(character: Character): CSSProperties {
   };
 }
 
-function CharacterPreviewImage({
-  character,
-  compact = false,
-}: {
-  character: Character;
-  compact?: boolean;
-}) {
+function CharacterPreviewImage({ character }: { character: Character }) {
   const [settled, setSettled] = useState(false);
   const showSkeleton = Boolean(character.previewUrl) && !settled;
 
   return (
     <div
       className={cn(
-        "relative flex items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/60",
-        compact ? "h-16 w-20 shrink-0" : "h-28 w-full",
+        "relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg bg-white/[0.045] text-zinc-600 [.light_&]:bg-zinc-100 [.light_&]:text-zinc-400",
         showSkeleton && "animate-pulse bg-muted",
       )}
     >
@@ -71,7 +64,7 @@ function CharacterPreviewImage({
           alt=""
           aria-hidden="true"
           fill
-          sizes="(min-width: 640px) 12rem, 50vw"
+          sizes="11rem"
           unoptimized
           onLoad={() => setSettled(true)}
           onError={() => setSettled(true)}
@@ -81,7 +74,9 @@ function CharacterPreviewImage({
           )}
           style={characterPreviewStyle(character)}
         />
-      ) : null}
+      ) : (
+        <UserRound className="h-6 w-6" aria-hidden="true" />
+      )}
     </div>
   );
 }
@@ -93,96 +88,85 @@ export function RemixCharacterChoiceGroup({
   onSelect,
 }: RemixCharacterChoiceGroupProps) {
   const t = useT();
-  const onlyCharacter = characters.length === 1 ? characters[0] : undefined;
-  const onlyCharacterSelected = onlyCharacter?.id === selectedId;
+  const groupName = useId();
 
   return (
-    <div className="min-w-0">
-      <div className="mb-3 flex items-center justify-between gap-3 border-b border-border/70 pb-2">
-        <div className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+    <fieldset className="relative min-w-0">
+      <legend className="mb-3 block w-full border-b border-white/[0.08] pb-2 text-xs font-semibold uppercase tracking-[0.16em] text-zinc-400 [.light_&]:border-zinc-200/70 [.light_&]:text-zinc-500">
+        <span>
           {title}
-        </div>
-        <div className="text-xs font-medium text-muted-foreground">
-          {characters.length === 1
-            ? t("1 option")
-            : t("{n} options", { n: characters.length })}
-        </div>
-      </div>
-      {onlyCharacter ? (
-        <button
-          type="button"
-          onClick={() => onSelect(onlyCharacter.id)}
-          aria-pressed={onlyCharacterSelected}
+        </span>
+        {characters.length > 1 ? (
+          <span className="absolute right-0 top-0 text-[11px] font-medium normal-case tracking-normal text-zinc-500 [.light_&]:text-zinc-400">
+            {t("{n} options", { n: characters.length })}
+          </span>
+        ) : null}
+      </legend>
+      {characters.length > 0 ? (
+        <div
           className={cn(
-            "flex w-full max-w-md items-center gap-3 rounded-lg border p-2.5 text-left text-sm transition",
-            onlyCharacterSelected
-              ? "border-blue-500 bg-blue-500/10 text-blue-400 shadow-[0_0_0_1px_rgba(59,130,246,0.35)]"
-              : "border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/60",
+            "grid gap-3",
+            characters.length === 1
+              ? "mx-auto max-w-44 grid-cols-1"
+              : "grid-cols-2",
           )}
         >
-          <CharacterPreviewImage character={onlyCharacter} compact />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium leading-5">
-              {onlyCharacter.label}
-            </span>
-            <span className="line-clamp-2 text-xs leading-4 text-muted-foreground">
-              {onlyCharacter.description}
-            </span>
-          </span>
-          <span
-            className={cn(
-              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-white",
-              onlyCharacterSelected
-                ? "border-blue-400 bg-blue-500"
-                : "border-border bg-muted text-transparent",
-            )}
-            aria-hidden="true"
-          >
-            <Check className="h-3.5 w-3.5" />
-          </span>
-        </button>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {characters.map((character) => {
             const selected = selectedId === character.id;
             return (
-              <button
-              key={character.id}
-              type="button"
-              onClick={() => onSelect(character.id)}
-              aria-pressed={selected}
-                className={cn(
-                  "group relative flex min-h-[178px] min-w-0 flex-col overflow-hidden rounded-lg border p-2.5 text-left text-sm transition",
-                  selected
-                    ? "border-blue-500 bg-blue-500/10 text-blue-400 shadow-[0_0_0_1px_rgba(59,130,246,0.35)]"
-                    : "border-border bg-background hover:border-muted-foreground/40 hover:bg-muted/60",
-                )}
-              >
+              <label key={character.id} className="block min-w-0 cursor-pointer">
+                <input
+                  type="radio"
+                  name={groupName}
+                  value={character.id}
+                  checked={selected}
+                  onChange={() => onSelect(character.id)}
+                  aria-label={character.label}
+                  className="peer sr-only"
+                />
                 <span
                   className={cn(
-                    "absolute right-2 top-2 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border text-white transition",
+                    "relative flex min-h-[164px] min-w-0 flex-col overflow-hidden rounded-xl border p-2.5 text-left text-sm transition duration-200 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
                     selected
-                      ? "border-blue-400 bg-blue-500 opacity-100"
-                      : "border-transparent bg-transparent opacity-0",
+                      ? "border-blue-500/60 bg-blue-500/[0.07] ring-1 ring-blue-500/15 [.light_&]:bg-blue-50/70"
+                      : "border-white/[0.08] bg-white/[0.025] hover:border-white/[0.15] hover:bg-white/[0.045] [.light_&]:border-zinc-200/80 [.light_&]:bg-white [.light_&]:hover:border-zinc-300 [.light_&]:hover:bg-zinc-50",
                   )}
-                  aria-hidden="true"
                 >
-                  <Check className="h-3 w-3" />
+                  <span
+                    className={cn(
+                      "absolute right-4 top-4 z-10 inline-flex h-5 w-5 items-center justify-center rounded-full border text-white shadow-sm transition",
+                      selected
+                        ? "border-blue-500 bg-blue-600 opacity-100"
+                        : "border-transparent bg-transparent opacity-0",
+                    )}
+                    aria-hidden="true"
+                  >
+                    <Check className="h-3 w-3" />
+                  </span>
+                  <CharacterPreviewImage character={character} />
+                  <span className="mt-2 min-w-0 px-0.5">
+                    <span className="block truncate font-semibold leading-5 text-zinc-100 [.light_&]:text-zinc-900">
+                      {character.label}
+                    </span>
+                    {character.description ? (
+                      <span
+                        className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-zinc-400 [.light_&]:text-zinc-500"
+                        title={character.description}
+                      >
+                        {character.description}
+                      </span>
+                    ) : null}
+                  </span>
                 </span>
-                <CharacterPreviewImage character={character} />
-                <div className="mt-2 min-w-0">
-                  <div className="truncate font-medium leading-5">
-                    {character.label}
-                  </div>
-                  <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">
-                    {character.description}
-                  </div>
-                </div>
-              </button>
+              </label>
             );
           })}
         </div>
+      ) : (
+        <div className="rounded-xl border border-dashed border-white/[0.1] px-3 py-5 text-center text-xs text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:text-zinc-500">
+          {t("Choose both character tracks before generating remix videos.")}
+        </div>
       )}
-    </div>
+    </fieldset>
   );
 }
