@@ -490,9 +490,57 @@ function clampScore(value: unknown): number {
 const GAMEPLAY_EVIDENCE_PATTERN =
   /\b(gameplay|video ?game|in-game|game (character|environment|footage|ball)|minecraft|parkour|obstacle course|fortnite|roblox|subway surf|snowboard\w*|skii?(er|ing)|bik(er|e|ing) (in|through|on) (the )?snow|(car|vehicle) (drift|crash|stunt|jump)\w*|(drifting|crashing) (car|vehicle)|ball rolling|rolling ball)\b/i;
 
+/** Pegasus keeps doubting the AUTHORIZED official brand assets ("generic
+ * mobile app UI mockup ... no indication it is an authorized Dapital
+ * capture"). Authorization is proven deterministically by the composition
+ * binding before the gate ever runs, so an issue that questions the
+ * authenticity of material inside an official panel window is definitionally
+ * wrong. Issues about timing or contradiction are untouched. */
+const OFFICIAL_DOUBT_PATTERN =
+  /(no indication|not (?:an? )?(?:authorized|official)|cannot (?:be )?(?:verif|confirm)|unverified|unauthori[sz]ed|generic(?:-looking)?\b[^.]{0,60}\b(?:ui|app|mockup|interface|office)|(?:ui|app) mockup)/i;
+
+export type OfficialPanelWindow = { startSec: number; endSec: number };
+
+export function officialPanelWindows(props: MainCompositionInputProps): OfficialPanelWindow[] {
+  const fps = props.fps ?? DEFAULT_FPS;
+  const result: OfficialPanelWindow[] = [];
+  let cursorFrames = 0;
+  for (const segment of props.segments) {
+    for (const broll of segment.brolls ?? (segment.broll ? [segment.broll] : [])) {
+      const attribution = String(
+        (broll as { attributionSource?: unknown }).attributionSource ?? "",
+      );
+      const rights = String((broll as { rightsStatus?: unknown }).rightsStatus ?? "");
+      if (
+        rights === "official_brand_content" ||
+        /official|^try[a-z0-9]+$|_official$/i.test(attribution)
+      ) {
+        result.push({
+          startSec: (cursorFrames + broll.startFrame) / fps,
+          endSec: (cursorFrames + broll.endFrame) / fps,
+        });
+      }
+    }
+    cursorFrames += segment.durationInFrames;
+  }
+  return result;
+}
+
+function overlapsOfficialWindow(
+  startSec: number,
+  endSec: number,
+  officialWindows: readonly OfficialPanelWindow[],
+): boolean {
+  const tolerance = 0.75;
+  return officialWindows.some((window) =>
+    startSec < window.endSec + tolerance && endSec > window.startSec - tolerance,
+  );
+}
+
 export function coerceGateReport(
   raw: Record<string, unknown>,
   windows: SegmentWindow[],
+  officialWindows: readonly OfficialPanelWindow[] = [],
 ): Pick<TwelveLabsGateReport, "publishScore" | "decision" | "summary" | "issues" | "checks"> {
   const decisionRaw = String(raw.decision ?? "");
   const decision = decisionRaw === "pass" || decisionRaw === "repair" || decisionRaw === "fail"
@@ -514,6 +562,21 @@ export function coerceGateReport(
       }
       console.warn(
         `[twelveLabsFinalGate] dropped background-misattribution issue: ${String(item.evidence ?? "").slice(0, 120)}`,
+      );
+      return false;
+    })
+    .filter((item) => {
+      const evidence = String(item.evidence ?? "");
+      const startSec = Math.max(0, Number.parseFloat(String(item.start_sec ?? 0)) || 0);
+      const endSec = Math.max(startSec, Number.parseFloat(String(item.end_sec ?? startSec)) || startSec);
+      if (
+        !OFFICIAL_DOUBT_PATTERN.test(evidence) ||
+        !overlapsOfficialWindow(startSec, endSec, officialWindows)
+      ) {
+        return true;
+      }
+      console.warn(
+        `[twelveLabsFinalGate] dropped official-asset misattribution issue: ${evidence.slice(0, 120)}`,
       );
       return false;
     })
@@ -686,9 +749,10 @@ async function runGateInner(
       responseSchema: GATE_RESPONSE_SCHEMA,
     });
     const windows = segmentWindows(props);
+    const officialWindows = officialPanelWindows(props);
     const fps = props.fps ?? DEFAULT_FPS;
     const durationSec = props.segments.reduce((sum, segment) => sum + segment.durationInFrames, 0) / fps;
-    let coerced = coerceGateReport(result.data, windows);
+    let coerced = coerceGateReport(result.data, windows, officialWindows);
     if (props.scriptMode === "technical_explainer") {
       const filteredIssues = coerced.issues.filter((issue) => issue.type !== "cta_missing" && issue.type !== "cta_unclear");
       const hadOnlyCtaIssues = coerced.issues.length > 0 && filteredIssues.length === 0;
@@ -716,7 +780,7 @@ async function runGateInner(
             model: config.model,
             responseSchema: GATE_RESPONSE_SCHEMA,
           });
-          const second = coerceGateReport(confirm.data, windows);
+          const second = coerceGateReport(confirm.data, windows, officialWindows);
           if (second.decision === "fail") {
             confirmed = true;
             coerced = { ...coerced, summary: `${coerced.summary} [fail confirmed by second run]` };

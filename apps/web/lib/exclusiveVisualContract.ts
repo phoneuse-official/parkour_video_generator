@@ -286,13 +286,38 @@ function uniqueCandidates(
   });
 }
 
+/** Operator rule for hooks: retention value beats lexical relevance. The
+ * collected hook/meme libraries (IShowSpeed-style reactions, shock clips)
+ * always outrank generic stock, which only fills when no collected hook
+ * material exists at all. */
+const HOOK_LIBRARY_MANIFEST_PATTERN = /meme|hook|family[-_ ]?guy/i;
+
+function hookCandidateRank(
+  left: DapitalLibraryCandidateSummary,
+  right: DapitalLibraryCandidateSummary,
+): number {
+  const hookTag = (candidate: DapitalLibraryCandidateSummary) =>
+    (candidate.hookUseCases?.length ?? 0) > 0 ? 1 : 0;
+  const memePool = (candidate: DapitalLibraryCandidateSummary) =>
+    HOOK_LIBRARY_MANIFEST_PATTERN.test(candidate.sourceManifest ?? "") ||
+    candidate.memeCategories.length > 0
+      ? 1
+      : 0;
+  return (
+    hookTag(right) - hookTag(left) ||
+    memePool(right) - memePool(left) ||
+    right.score - left.score ||
+    left.clipId.localeCompare(right.clipId)
+  );
+}
+
 function officialFirstAppearanceRank(candidate: DapitalLibraryCandidateSummary): number {
   const idText = [
     candidate.clipId,
     candidate.summary ?? "",
     candidate.assetIntents.join(" "),
   ].join(" ").toLowerCase();
-  const adHint = /\bad\b|advert|intro|promo|commercial|brand[ _-]?film/.test(idText);
+  const adHint = /\bad\b|official[_-]?ad|advert|intro|promo|commercial|brand[ _-]?film/.test(idText);
   if (candidate.mediaType === "video" && adHint) return 0;
   if (candidate.mediaType === "video") return 1;
   if (adHint) return 2;
@@ -597,14 +622,17 @@ export async function buildExclusiveVisualContract(params: {
           .filter((candidate) => isNonPromotionalGalleryCandidate(candidate))
           .sort((left, right) => compareSemanticGalleryCandidates(segment.text, left, right))
       : [];
-    if (expectation === "semantic" && slot === "hook_graphic" && semanticFallback.length === 0) {
-      // Hook lines are thematic, not lexical — the operator's collected hook
-      // library rarely shares literal keywords with a hook line. Fall back to
-      // approved production hook clips ranked by library score.
+    if (expectation === "semantic" && slot === "hook_graphic") {
+      // Hook lines are retention plays, not lexical matches: the collected
+      // hook/meme libraries always outrank keyword-matched generic stock
+      // (operator: a random rocket stock clip at the hook is a weak hook; an
+      // IShowSpeed-style reaction keeps people watching).
       const hookPool = uniqueCandidates(
         approvedCandidates(candidates, expectation, segment.text, slot, false, params.companyId),
-      ).filter((candidate) => isNonPromotionalGalleryCandidate(candidate));
-      semanticFallback.push(...hookPool);
+      )
+        .filter((candidate) => isNonPromotionalGalleryCandidate(candidate))
+        .sort(hookCandidateRank);
+      semanticFallback.splice(0, semanticFallback.length, ...hookPool);
     }
     semanticFallbackByLine.set(segment.lineNumber, semanticFallback);
     // Copy quality is authoritative. Any semantic beat without a usable
@@ -678,7 +706,12 @@ export async function buildExclusiveVisualContract(params: {
     if (line.expectation === "semantic") {
       const gallery = strongGalleryByLine.get(line.lineNumber) ?? [];
       const fallback = semanticFallbackByLine.get(line.lineNumber) ?? [];
-      const primary = gallery[0] ?? fallback[0];
+      // Hook lines pick from the hook-ranked pool first (collected memes and
+      // shock clips over keyword-matched generic stock); other semantic lines
+      // keep strong-relevance first.
+      const primary = line.slot === "hook_graphic"
+        ? fallback[0] ?? gallery[0]
+        : gallery[0] ?? fallback[0];
       if (primary) {
         line.assetIds = [primary.clipId];
       } else if (line.allowAiConcept) {

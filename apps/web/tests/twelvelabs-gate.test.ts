@@ -263,6 +263,29 @@ describe("gate report coercion", () => {
     assert.match(report.issues[0].evidence, /generic chart/);
   });
 
+  it("drops authorization-doubt issues inside official panel windows only", () => {
+    // The composition binding proves the official panels deterministically;
+    // Pegasus calling that material a "generic mockup ... no indication it is
+    // authorized" is a known false positive. The same wording OUTSIDE an
+    // official window must survive.
+    const doubt = "The overlay shows a generic mobile app UI mockup with 'Main Account' and 'Holdings'; " +
+      "there is no indication it is an authorized Dapital capture.";
+    const report = coerceGateReport(
+      {
+        publish_score: 75,
+        decision: "repair",
+        issues: [
+          { start_sec: 26.5, end_sec: 29.2, type: "brand_mismatch", severity: "high", evidence: doubt },
+          { start_sec: 10, end_sec: 12, type: "brand_mismatch", severity: "high", evidence: doubt },
+        ],
+      },
+      windows,
+      [{ startSec: 26.5, endSec: 29.3 }],
+    );
+    assert.equal(report.issues.length, 1);
+    assert.equal(report.issues[0].startSec, 10);
+  });
+
   it("degrades unknown enums and bad numbers conservatively", () => {
     const report = coerceGateReport(
       {

@@ -142,7 +142,10 @@ describe("semantic gallery-first visual contract", () => {
         if (slot === "product_bridge" || slot === "cta_card") {
           return [officialFor(slot, segment.lineNumber)];
         }
-        if (segment.lineNumber === 1) {
+        // Line 2 (a non-hook semantic line): hook lines rank by retention
+        // pool instead, so the strong-vs-weak precedence is asserted on a
+        // concept line.
+        if (segment.lineNumber === 2) {
           return [
             candidate({ clipId: "weak-high-score", slot, strength: "weak", score: 999 }),
             candidate({ clipId: "strong-lower-score", slot, strength: "strong", score: 60 }),
@@ -153,8 +156,8 @@ describe("semantic gallery-first visual contract", () => {
     });
 
     assert.equal(contract.approved, true, contract.errors.join("\n"));
-    assert.deepEqual(contract.lines[0]?.assetIds, ["strong-lower-score"]);
-    assert.equal(contract.lines[0]?.allowAiConcept, true);
+    assert.deepEqual(contract.lines[1]?.assetIds, ["strong-lower-score"]);
+    assert.equal(contract.lines[1]?.allowAiConcept, true);
     assert.deepEqual(validateExclusiveVisualContractBinding(contract, "dapital", SIX_LINE_SCRIPT), []);
   });
 
