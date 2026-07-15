@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, it } from "node:test";
+
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
+
+function component(name: string): string {
+  return readFileSync(
+    path.join(repoRoot, "apps/web/components/create", name),
+    "utf8",
+  );
+}
+
+describe("frontend UX boundaries", () => {
+  it("keeps the Remix controller focused by delegating major visual responsibilities", () => {
+    const panel = component("remix-video-panel.tsx");
+    const lineCount = panel.split("\n").length;
+
+    assert.ok(
+      lineCount < 2250,
+      `expected the Remix controller below 2250 lines, received ${lineCount}`,
+    );
+    assert.match(panel, /<RemixJobHistorySection/);
+    assert.match(panel, /<RemixBatchVariantDialog/);
+    assert.match(panel, /<RemixOutputPreviewDialog/);
+    assert.match(panel, /<RemixCharacterChoiceGroup/);
+    assert.match(panel, /<RemixSourceVideoThumbnail/);
+  });
+
+  it("gives output previews a finite loading state and a retry action", () => {
+    const preview = component("remix-output-preview-dialog.tsx");
+
+    assert.match(
+      preview,
+      /window\.setTimeout\(\(\) => setPreviewState\("error"\), 12_000\)/,
+    );
+    assert.match(preview, /role="status"/);
+    assert.match(preview, /role="alert"/);
+    assert.match(preview, /onRetry/);
+    assert.match(preview, /Try preview again/);
+  });
+
+  it("keeps failed and completed client runs behind a collapsed history disclosure", () => {
+    const runs = component("exclusive-run-list.tsx");
+    const panel = component("dapital-client-panel.tsx");
+
+    assert.match(runs, /ACTIVE_STATUSES/);
+    assert.match(runs, /historicalRuns/);
+    assert.match(runs, /<details/);
+    assert.match(runs, /Recent batches:/);
+    assert.doesNotMatch(runs, /<details[^>]*\sopen(?:=|\s|>)/);
+    assert.match(
+      panel,
+      /incomingRuns\.find\(\(run\) =>[\s\S]*?queued[\s\S]*?completed/,
+    );
+    assert.doesNotMatch(panel, /const latest = \(payload\.runs/);
+  });
+
+  it("uses compact QA markers while preserving accessible labels", () => {
+    const card = component("exclusive-render-card.tsx");
+
+    assert.match(card, /aria-label=\{t\(marker\.text\)\}/);
+    assert.match(card, /rounded-full/);
+    assert.match(card, /title=\{t\("Review only"\)\}/);
+    assert.match(
+      card,
+      /window\.setTimeout\(\(\) => setMediaState\("error"\), 12_000\)/,
+    );
+  });
+
+  it("hides internal manifest paths behind human-readable retry UI", () => {
+    const alert = component("operator-error-alert.tsx");
+
+    assert.match(alert, /manifest.*malformed|malformed.*manifest/);
+    assert.match(alert, /data\|home\|Users\|var\|srv/);
+    assert.match(alert, /Exclusive batch request failed/);
+    assert.match(alert, /<details/);
+    assert.match(alert, /onRetry/);
+    assert.match(alert, /t\("Retry"\)/);
+  });
+});

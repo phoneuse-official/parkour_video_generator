@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import Image from "next/image";
 import { ExternalLink, Loader2, RotateCcw, X } from "lucide-react";
@@ -15,13 +15,24 @@ type SourceVideoPreviewDialogProps = {
   onClose: () => void;
 };
 
-export function SourceVideoPreviewDialog({ video, onClose }: SourceVideoPreviewDialogProps) {
+export function SourceVideoPreviewDialog({
+  video,
+  onClose,
+}: SourceVideoPreviewDialogProps) {
   const t = useT();
   const [previewState, setPreviewState] = useState<PreviewState>("loading");
   const [attempt, setAttempt] = useState(0);
 
   const title = video.caption || video.sourceLabel || t("Source video");
-  const sourceHref = /^https?:\/\//i.test(video.sourceRef || "") ? video.sourceRef : "";
+  const sourceHref = /^https?:\/\//i.test(video.sourceRef || "")
+    ? video.sourceRef
+    : "";
+
+  useEffect(() => {
+    if (previewState !== "loading") return;
+    const timeout = window.setTimeout(() => setPreviewState("error"), 12_000);
+    return () => window.clearTimeout(timeout);
+  }, [attempt, previewState, video.previewUrl]);
 
   return (
     <Dialog.Root
@@ -35,10 +46,16 @@ export function SourceVideoPreviewDialog({ video, onClose }: SourceVideoPreviewD
         <Dialog.Content className="fixed inset-0 z-50 grid h-dvh w-screen grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-border bg-card shadow-2xl outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[94dvh] sm:w-[min(94vw,64rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border">
           <div className="flex items-start justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
             <div className="min-w-0">
-              <Dialog.Title className="text-base font-semibold">{t("Preview source video")}</Dialog.Title>
-              <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{title}</p>
+              <Dialog.Title className="text-base font-semibold">
+                {t("Preview source video")}
+              </Dialog.Title>
+              <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                {title}
+              </p>
               <Dialog.Description className="mt-1 text-[11px] text-muted-foreground/80">
-                {t("The first preview may take a few seconds while the source is cached.")}
+                {t(
+                  "The first preview may take a few seconds while the source is cached.",
+                )}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>

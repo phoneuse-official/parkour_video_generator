@@ -4,14 +4,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const panel = readFileSync(
-  path.join(repoRoot, "apps/web/components/create/remix-video-panel.tsx"),
-  "utf8",
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../..",
 );
-const thumbnailBlock = panel.slice(
-  panel.indexOf("function SourceVideoThumbnail"),
-  panel.indexOf("type CharacterPreviewImageProps"),
+const thumbnailBlock = readFileSync(
+  path.join(
+    repoRoot,
+    "apps/web/components/create/remix-source-video-thumbnail.tsx",
+  ),
+  "utf8",
 );
 
 describe("automatic Remix source thumbnails", () => {
@@ -21,6 +23,9 @@ describe("automatic Remix source thumbnails", () => {
   });
 
   it("does not fall back to downloading every discovered Reel as a video", () => {
-    assert.match(thumbnailBlock, /video\.autoDiscovered \? "" : video\.previewUrl/);
+    assert.match(
+      thumbnailBlock,
+      /imageUrl\s*\|\|\s*video\.autoDiscovered\s*\?\s*""\s*:\s*\(?video\.previewUrl/,
+    );
   });
 });
