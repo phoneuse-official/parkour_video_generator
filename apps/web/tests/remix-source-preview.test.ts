@@ -46,7 +46,10 @@ describe("Remix source video preview", () => {
     assert.match(thumbnail, /<Play[\s\S]*?fill-current/);
     assert.match(sourceListBlock, /openSourcePreview\(video\.id/);
     assert.match(sourceListBlock, /t\("Preview source"\)/);
-    assert.match(sourceListBlock, /<label[\s\S]*?h-11 w-11[\s\S]*?<input/);
+    assert.match(
+      sourceListBlock,
+      /<label[\s\S]*?<input[\s\S]*?type="checkbox"/,
+    );
     assert.doesNotMatch(
       selectionLabelBlock,
       /RemixSourceVideoThumbnail|<button/,
@@ -67,14 +70,20 @@ describe("Remix source video preview", () => {
     );
     assert.match(
       dialog,
-      /h-dvh[\s\S]*?grid-rows-\[auto_minmax\(0,1fr\)_auto\]/,
+      /inset-2[\s\S]*?h-\[calc\(100dvh-1rem\)\][\s\S]*?w-\[calc\(100vw-1rem\)\]/,
     );
-    assert.match(dialog, /relative grid min-h-0/);
+    assert.match(dialog, /absolute inset-x-0 top-0/);
+    assert.match(dialog, /relative grid h-full min-h-0/);
     assert.match(dialog, /role="status"/);
     assert.match(dialog, /role="alert"/);
     assert.match(dialog, /Loading source video preview/);
     assert.match(dialog, /Unable to load this source preview/);
     assert.match(dialog, /Try preview again/);
+    assert.match(dialog, /closeButtonRef\.current\?\.focus\(\)/);
+    assert.match(dialog, /document\.activeElement === videoRef\.current/);
+    assert.match(dialog, /document\.body\.style\.overflow = "hidden"/);
+    assert.match(dialog, /tabIndex=\{previewState === "ready" \? 0 : -1\}/);
+    assert.match(dialog, /aria-hidden=\{previewState !== "ready"\}/);
     assert.match(
       dialog,
       /window\.setTimeout\(\(\) => setPreviewState\("error"\), 12_000\)/,

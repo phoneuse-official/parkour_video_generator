@@ -36,7 +36,8 @@ describe("Create Remix secure downloads", () => {
   });
 
   it("keeps the native video controls inside the preview dialog", () => {
-    assert.match(preview, /grid-rows-\[auto_minmax\(0,1fr\)\]/);
+    assert.match(preview, /absolute inset-x-0 top-0/);
+    assert.match(preview, /relative grid h-full min-h-0/);
     assert.match(preview, /playsInline/);
     assert.doesNotMatch(preview, /max-h-\[calc\(92vh-73px\)\]/);
   });

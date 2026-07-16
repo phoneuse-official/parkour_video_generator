@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ReleaseIntegrityBanner } from "@/components/layout/release-integrity-banner";
+import { SpatialTheme } from "@/components/layout/spatial-theme";
 import { createLocalDashboardBootstrap } from "@/lib/dashboardBootstrap";
 import { LanguageProvider, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -22,10 +23,10 @@ function DashboardShell({
 
   if (isLoading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-background">
+      <div className="flex h-screen items-center justify-center bg-[#080A0E] [.light_&]:bg-[#F4F5F7]">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 rounded-xl gradient-primary flex items-center justify-center animate-pulse">
-            <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-[16px] border border-white/[0.12] bg-white/[0.06] shadow-none [.light_&]:border-[#485770]/[0.18] [.light_&]:bg-white/45">
+            <svg className="h-6 w-6 text-white [.light_&]:text-[#4057D0]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
@@ -36,17 +37,21 @@ function DashboardShell({
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div
+      data-spatial-shell
+      className="relative isolate min-h-screen overflow-x-clip bg-[#080A0E] [.light_&]:bg-[#F4F5F7]"
+    >
+      <SpatialTheme />
       <Sidebar />
-      <main
+      <div
         className={cn(
-          "min-h-screen pb-20 transition-all duration-300 md:pb-0",
-          sidebarCollapsed ? "md:ml-[64px]" : "md:ml-[220px]",
+          "relative z-10 min-h-screen pb-24 transition-all duration-300 motion-reduce:transition-none md:pb-0",
+          sidebarCollapsed ? "md:ml-[80px]" : "md:ml-[236px]",
         )}
       >
         <ReleaseIntegrityBanner />
         {children}
-      </main>
+      </div>
     </div>
   );
 }

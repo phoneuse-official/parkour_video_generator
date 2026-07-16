@@ -38,17 +38,28 @@ export function ReleaseIntegrityBanner() {
 
   if (!payload || payload.aligned === true) return null;
   const mismatch = payload.aligned === false;
-  const versionLabel = (value: string | undefined) =>
-    value && value !== "unknown" ? value : t("unknown");
+  const message = mismatch
+    ? t("Release mismatch: Vercel and VPS are running different code.")
+    : t("Release identity could not be verified.");
+  const currentVersion = payload.current?.shortSha !== "unknown" ? payload.current?.shortSha : undefined;
+  const workerVersion = payload.worker?.shortSha !== "unknown" ? payload.worker?.shortSha : undefined;
+  const hasKnownVersion = Boolean(currentVersion || workerVersion);
   return (
-    <div className={`sticky top-0 z-30 flex min-h-10 items-center gap-2 border-b px-4 py-2 text-xs ${mismatch ? "border-red-500/40 bg-red-950/95 text-red-100" : "border-amber-500/30 bg-amber-950/95 text-amber-100"}`}>
+    <div
+      role={mismatch ? "alert" : "status"}
+      data-spatial-surface="glass"
+      data-spatial-release={mismatch ? "danger" : "warning"}
+      className={`sticky top-3 z-30 mx-auto mt-3 flex min-h-9 w-[calc(100%-1.5rem)] max-w-2xl items-center gap-2 rounded-full border px-3.5 py-2 text-xs backdrop-blur-2xl ${mismatch ? "border-[#F06F73]/35 text-[#F6A0A4] [.light_&]:text-[#C83E48]" : "border-[#D7A63C]/25 text-[#D7B866] [.light_&]:border-[#D7A63C]/30 [.light_&]:text-[#8A6718]"}`}
+    >
       {mismatch ? <GitCompareArrows className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
-      <span className="font-semibold">
-        {mismatch ? t("Release mismatch: Vercel and VPS are running different code.") : t("Release identity could not be verified.")}
+      <span className="min-w-0 flex-1 truncate font-medium" title={message}>
+        {message}
       </span>
-      <span className="text-current/70">
-        {versionLabel(payload.current?.shortSha)} / {versionLabel(payload.worker?.shortSha)}
-      </span>
+      {hasKnownVersion ? (
+        <span className="hidden shrink-0 font-mono text-[11px] text-current/65 sm:inline">
+          {currentVersion ?? "—"} / {workerVersion ?? "—"}
+        </span>
+      ) : null}
     </div>
   );
 }
