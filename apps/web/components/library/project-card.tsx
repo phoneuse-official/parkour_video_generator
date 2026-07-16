@@ -27,15 +27,15 @@ export function ProjectCard({ project }: { project: Project }) {
   const { lang } = useLanguage();
   const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   return (
-    <article className="rounded-lg border border-border bg-card p-4">
+    <article data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-sm font-semibold">{project.title}</h2>
-            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               {t(statusLabels[project.status])}
             </span>
-            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
               {t(sourceLabels[project.sourceKind])}
             </span>
           </div>

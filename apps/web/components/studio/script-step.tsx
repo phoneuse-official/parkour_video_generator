@@ -119,15 +119,15 @@ export function StudioScriptStep({
   return (
     <>
       <section className="grid gap-4">
-        <div className="rounded-lg border border-border bg-card p-5">
+        <div data-spatial-surface="glass" className="rounded-[22px] border border-white/[0.1] p-5 sm:p-6">
           {handoffStatus.kind !== "idle" && (
-            <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${studioStatusClass(handoffStatus.kind)}`}>
+            <p className={`mb-4 rounded-[14px] border px-3.5 py-2.5 text-sm [.light_&]:text-[#526071] ${studioStatusClass(handoffStatus.kind)}`}>
               {handoffMessage}
             </p>
           )}
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
             <div>
-              <div className="mb-3 rounded-lg border border-border bg-background p-3">
+              <div data-spatial-surface="content" className="mb-3 rounded-[16px] border border-border p-3.5">
                 <label
                   htmlFor="studio-script-mode-script-step"
                   className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground"
@@ -136,7 +136,7 @@ export function StudioScriptStep({
                 </label>
                 <select
                   id="studio-script-mode-script-step"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none focus:border-blue-500"
+                  className="h-10 w-full rounded-[12px] border border-border bg-background px-3 text-sm outline-none focus:border-[#667CF3]"
                   value={scriptMode}
                   onChange={(event) => onScriptModeChange(event.target.value as ScriptMode)}
                 >
@@ -163,7 +163,7 @@ export function StudioScriptStep({
               </div>
               <textarea
                 id="studio-script"
-                className="h-56 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500"
+                className="h-56 w-full rounded-[14px] border border-border bg-background p-3.5 font-mono text-xs leading-5 outline-none focus:border-[#667CF3]"
                 value={script}
                 onChange={(event) => onScriptChange(event.target.value)}
                 spellCheck={false}
@@ -184,7 +184,7 @@ export function StudioScriptStep({
               </div>
               <textarea
                 id="studio-alt-script"
-                className="h-56 w-full rounded-lg border border-border bg-background p-3 font-mono text-xs leading-5 outline-none focus:border-blue-500"
+                className="h-56 w-full rounded-[14px] border border-border bg-background p-3.5 font-mono text-xs leading-5 outline-none focus:border-[#667CF3]"
                 value={alternateScript}
                 onChange={(event) => onAlternateScriptChange(event.target.value)}
                 spellCheck={false}
@@ -196,7 +196,8 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onPlanBrollSlots}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500"
+              data-spatial-primary
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white"
             >
               <Sparkles className="h-4 w-4" />
               {t("Re-plan B-roll")}
@@ -206,7 +207,8 @@ export function StudioScriptStep({
               onClick={onBuildVariantCards}
               disabled={!canBuildQualityPreviews}
               title={buildDisabledReason ?? undefined}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              data-spatial-primary
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-4 w-4" />
               {t("Build quality previews")}
@@ -216,7 +218,8 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onRewriteTextAndAutoBroll}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+              data-spatial-control data-spatial-button="glass"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               <WandSparkles className="h-3.5 w-3.5" />
               {t("Rewrite text + auto B-roll")}
@@ -224,7 +227,8 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onPlanAndAutoPickBestCandidates}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+              data-spatial-control data-spatial-button="glass"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               <WandSparkles className="h-3.5 w-3.5" />
               {t("Re-plan + auto attach")}
@@ -234,7 +238,8 @@ export function StudioScriptStep({
               onClick={onAutoPickBestCandidates}
               disabled={Boolean(autoAttachDisabledReason)}
               title={autoAttachDisabledReason ?? undefined}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              data-spatial-control data-spatial-button="glass"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
               {t("Auto attach best")}
@@ -242,12 +247,13 @@ export function StudioScriptStep({
             <button
               type="button"
               onClick={onResetSample}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
+              data-spatial-control data-spatial-button="glass"
+              className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
               {t("Reset sample")}
             </button>
           </div>
-          <p className={`mt-3 rounded-lg border px-3 py-2 text-sm ${readinessClass}`}>
+          <p className={`mt-3 rounded-[14px] border px-3.5 py-2.5 text-sm [.light_&]:text-[#526071] ${readinessClass}`}>
             {readinessMessage}
           </p>
         </div>

@@ -91,8 +91,8 @@ const outputModes: Array<{ id: ProductionSettings["renderQuality"]; label: strin
 
 function selectionClass(active: boolean) {
   return active
-    ? "border-blue-500 bg-blue-600 text-white"
-    : "border-border text-foreground hover:bg-muted";
+    ? "border-[#7F8EFF]/45 bg-[#6375F5]/16 text-[#DDE1FF] [.light_&]:border-[#4E63C6]/28 [.light_&]:bg-[#4E63C6]/10 [.light_&]:text-[#4054B9]"
+    : "border-white/[0.09] text-[#AAB2BE] hover:bg-white/[0.04] hover:text-[#F3F5F7] [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]";
 }
 
 function productionMessageForUi(message: string, t: Translator, lang: UiLanguage): string {
@@ -212,8 +212,8 @@ export function ProductionControls({
               : workerBlocked
               ? t("The Daily100 queue is running, but no worker has heartbeated.")
               : t("Daily100 needs the separate production runner before starting a batch.")}
-            {" "}{t("Run")} <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm production:worker</code>
-            {" "}{t("from the project root, or use")} <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs">pnpm dev</code>
+            {" "}{t("Run")} <code className="rounded-[6px] border border-current/10 bg-black/15 px-1.5 py-0.5 font-mono text-xs [.light_&]:bg-white/45">pnpm production:worker</code>
+            {" "}{t("from the project root, or use")} <code className="rounded-[6px] border border-current/10 bg-black/15 px-1.5 py-0.5 font-mono text-xs [.light_&]:bg-white/45">pnpm dev</code>
             {" "}{t("to start web, video worker, and production workers together. Refresh after the worker heartbeats.")}
           </>
         ),
@@ -232,17 +232,20 @@ export function ProductionControls({
       }
     : null;
   const workerAlertToneClass = {
-    error: "border-red-500/40 bg-red-500/10 text-red-100",
-    warning: "border-amber-500/40 bg-amber-500/10 text-amber-100",
-    info: "border-blue-500/30 bg-blue-500/10 text-blue-100",
+    error: "border-[#F06F73]/30 bg-[#F06F73]/8 text-[#FFD7D9] [.light_&]:border-[#B53A45]/22 [.light_&]:bg-[#B53A45]/7 [.light_&]:text-[#8E2E38]",
+    warning: "border-[#D7A63C]/30 bg-[#D7A63C]/8 text-[#F3DDAA] [.light_&]:border-[#956C12]/22 [.light_&]:bg-[#956C12]/7 [.light_&]:text-[#76540E]",
+    info: "border-[#7F8EFF]/24 bg-[#6375F5]/8 text-[#DDE1FF] [.light_&]:border-[#4E63C6]/20 [.light_&]:bg-[#4E63C6]/7 [.light_&]:text-[#4054B9]",
   } as const;
 
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section
+      data-spatial-surface="content"
+      className="min-w-0 rounded-[24px] border border-white/[0.1] p-5 sm:p-6"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">{t("Daily100 run")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Daily100 run")}</h2>
+          <p className="mt-1 max-w-2xl text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
             {t("Queue source discovery, script generation, render prep, upload, and posting review for the Daily100 runner only.")}
           </p>
         </div>
@@ -251,18 +254,18 @@ export function ProductionControls({
           onClick={onRefresh}
           disabled={loading}
           title={busyReason ?? undefined}
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-[11px] border border-white/[0.09] px-3 text-sm font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] hover:text-white disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
         >
           <RefreshCw className="h-4 w-4" />
           {t("Refresh")}
         </button>
       </div>
 
-      <div className="mt-5 grid gap-4">
+      <div className="mt-6 grid gap-5">
         <label className="grid gap-2">
-          <span className="text-xs font-semibold uppercase text-muted-foreground">{t("Company")}</span>
+          <span className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Company")}</span>
           <select
-            className="h-10 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            className="h-11 rounded-[11px] border border-white/[0.1] bg-black/10 px-3 text-sm font-medium text-[#F3F5F7] outline-none disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:bg-white/45 [.light_&]:text-[#202630]"
             value={settings.companyId}
             disabled={Boolean(settingsDisabledReason)}
             title={settingsDisabledReason ?? undefined}
@@ -279,7 +282,7 @@ export function ProductionControls({
         </label>
 
         <div>
-          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Target videos")}</div>
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Target videos")}</div>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {volumeTargets.map((target) => (
               <button
@@ -296,7 +299,7 @@ export function ProductionControls({
                   });
                   toast.success(t("Target set to {label}", { label: target.label }));
                 }}
-                className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                className={`h-10 rounded-[10px] border px-3 text-sm font-medium transition ${selectionClass(
                   settings.targetVideos === target.value,
                 )} disabled:cursor-not-allowed disabled:opacity-60`}
               >
@@ -308,7 +311,7 @@ export function ProductionControls({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Render mode")}</div>
+            <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Render mode")}</div>
             <div className="mt-2 grid grid-cols-3 gap-2">
               {renderModes.map((mode) => (
                 <button
@@ -321,7 +324,7 @@ export function ProductionControls({
                     onSettingsChange({ ...settings, productionMode: mode.id });
                     toast.success(t("Render mode: {label}", { label: t(mode.label) }));
                   }}
-                  className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                  className={`min-h-10 rounded-[10px] border px-2.5 py-2 text-sm font-medium leading-tight transition ${selectionClass(
                     settings.productionMode === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
@@ -331,7 +334,7 @@ export function ProductionControls({
             </div>
           </div>
           <div>
-            <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Output")}</div>
+            <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Output")}</div>
             <div className="mt-2 grid grid-cols-2 gap-2">
               {outputModes.map((mode) => (
                 <button
@@ -344,7 +347,7 @@ export function ProductionControls({
                     onSettingsChange({ ...settings, renderQuality: mode.id });
                     toast.success(t("Output: {label}", { label: t(mode.label) }));
                   }}
-                  className={`h-10 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+                  className={`min-h-10 rounded-[10px] border px-3 py-2 text-sm font-medium leading-tight transition ${selectionClass(
                     settings.renderQuality === mode.id,
                   )} disabled:cursor-not-allowed disabled:opacity-60`}
                 >
@@ -356,7 +359,7 @@ export function ProductionControls({
         </div>
 
         <div>
-          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Options")}</div>
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Options")}</div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
@@ -367,7 +370,7 @@ export function ProductionControls({
                 onSettingsChange({ ...settings, scanFirst: !settings.scanFirst });
                 toast.success(settings.scanFirst ? t("Idea scan disabled") : t("Idea scan enabled"));
               }}
-              className={`inline-flex h-10 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-semibold transition ${selectionClass(
+              className={`inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border px-3 text-sm font-medium transition ${selectionClass(
                 settings.scanFirst,
               )} disabled:cursor-not-allowed disabled:opacity-60`}
             >
@@ -377,62 +380,62 @@ export function ProductionControls({
           </div>
         </div>
 
-        <div className="border-t border-border pt-4">
-          <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Actions")}</div>
+        <div className="border-t border-white/[0.08] pt-5 [.light_&]:border-black/[0.08]">
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Actions")}</div>
           <div className="mt-2 flex flex-wrap gap-2">
-          {!isRunning && !productionWorkerMissing && (
-            <button
-              type="button"
-              onClick={onStart}
-              disabled={loading || workerStatusCheckFailed || productionWorkerStarting}
-              title={startDisabledReason ?? undefined}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
-            >
-              <Play className="h-4 w-4" />
-              {startLabel}
-            </button>
-          )}
-          {isRunning && !job?.renderPaused && (
-            <button
-              type="button"
-              onClick={onPauseRender}
-              disabled={Boolean(renderControlDisabledReason)}
-              title={renderControlDisabledReason ?? undefined}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Pause className="h-4 w-4" />
-              {t("Pause render")}
-            </button>
-          )}
-          {isRunning && job?.renderPaused && (
-            <button
-              type="button"
-              onClick={onResumeRender}
-              disabled={Boolean(renderControlDisabledReason)}
-              title={renderControlDisabledReason ?? undefined}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <StepForward className="h-4 w-4" />
-              {t("Resume render")}
-            </button>
-          )}
-          {isRunning && (
-            <button
-              type="button"
-              onClick={confirmStop}
-              disabled={loading}
-              title={busyReason ?? undefined}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-red-500/50 px-3 text-sm font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Square className="h-4 w-4" />
-              {t("Stop")}
-            </button>
-          )}
+            {!isRunning && !productionWorkerMissing && (
+              <button
+                type="button"
+                onClick={onStart}
+                disabled={loading || workerStatusCheckFailed || productionWorkerStarting}
+                title={startDisabledReason ?? undefined}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border border-transparent bg-[#6375F5] px-4 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:bg-[#2A303A] disabled:text-[#818A97] [.light_&]:bg-[#4E63C6] [.light_&]:disabled:bg-[#E4E8EE] [.light_&]:disabled:text-[#7A8492]"
+              >
+                <Play className="h-4 w-4" />
+                {startLabel}
+              </button>
+            )}
+            {isRunning && !job?.renderPaused && (
+              <button
+                type="button"
+                onClick={onPauseRender}
+                disabled={Boolean(renderControlDisabledReason)}
+                title={renderControlDisabledReason ?? undefined}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-sm font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55"
+              >
+                <Pause className="h-4 w-4" />
+                {t("Pause render")}
+              </button>
+            )}
+            {isRunning && job?.renderPaused && (
+              <button
+                type="button"
+                onClick={onResumeRender}
+                disabled={Boolean(renderControlDisabledReason)}
+                title={renderControlDisabledReason ?? undefined}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-sm font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55"
+              >
+                <StepForward className="h-4 w-4" />
+                {t("Resume render")}
+              </button>
+            )}
+            {isRunning && (
+              <button
+                type="button"
+                onClick={confirmStop}
+                disabled={loading}
+                title={busyReason ?? undefined}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] border border-[#F06F73]/28 px-3 text-sm font-medium text-[#F59397] transition hover:bg-[#F06F73]/8 disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:border-[#B53A45]/22 [.light_&]:text-[#B53A45] [.light_&]:hover:bg-[#B53A45]/7"
+              >
+                <Square className="h-4 w-4" />
+                {t("Stop")}
+              </button>
+            )}
           </div>
         </div>
 
         {workerAlert && (
-          <div className={`rounded-lg border p-3 text-sm ${workerAlertToneClass[workerAlert.tone]}`}>
+          <div className={`rounded-[14px] border p-4 text-sm ${workerAlertToneClass[workerAlert.tone]}`}>
             <div className="flex items-start gap-2">
               {workerAlert.tone !== "info" && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />}
               <div>
@@ -444,7 +447,7 @@ export function ProductionControls({
                     onClick={onStartProductionWorker}
                     disabled={loading || workerStarting || productionWorkerStarting}
                     title={workerStartDisabledReason ?? undefined}
-                    className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-amber-300/50 px-3 text-xs font-semibold text-amber-50 transition hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="mt-3 inline-flex h-9 items-center justify-center gap-2 rounded-[9px] border border-current/25 px-3 text-xs font-medium transition hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:hover:bg-white/45"
                   >
                     {workerStarting || productionWorkerStarting ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                     {workerStarting
@@ -460,9 +463,9 @@ export function ProductionControls({
         )}
 
         {job?.status === "failed" && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-100">
+          <div className="rounded-[14px] border border-[#F06F73]/30 bg-[#F06F73]/8 p-4 text-sm text-[#FFD7D9] [.light_&]:border-[#B53A45]/22 [.light_&]:bg-[#B53A45]/7 [.light_&]:text-[#8E2E38]">
             <div className="font-semibold">{t("Daily100 run failed")}</div>
-            <p className="mt-1 leading-5 text-red-100/80">
+            <p className="mt-1 leading-5 opacity-80">
               {job.lastMessage
                 ? productionMessageForUi(job.lastMessage, t, lang)
                 : t("Review the latest Daily100 activity, fix the blocking issue, then start a fresh run.")}
@@ -471,28 +474,28 @@ export function ProductionControls({
         )}
 
         {error && (
-          <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
+          <div className="rounded-[14px] border border-[#F06F73]/30 bg-[#F06F73]/8 p-4 text-sm text-[#FFD7D9] [.light_&]:border-[#B53A45]/22 [.light_&]:bg-[#B53A45]/7 [.light_&]:text-[#8E2E38]">
             {lang === "zh" ? t("Production request failed. Check the current status and retry.") : error}
           </div>
         )}
 
-        <div className="grid gap-3 rounded-lg bg-background p-3 text-sm sm:grid-cols-4">
+        <div data-spatial-inset className="grid gap-3 rounded-[16px] border border-white/[0.08] p-4 text-sm [.light_&]:border-black/[0.08] sm:grid-cols-4">
           <div>
-            <div className="text-xs text-muted-foreground">{t("Daily100 status")}</div>
-            <div className="mt-1 font-semibold capitalize">{t(job?.status ?? "No job")}</div>
+            <div className="text-xs text-[#929CAA] [.light_&]:text-[#687383]">{t("Daily100 status")}</div>
+            <div className="mt-1 font-semibold capitalize text-[#F3F5F7] [.light_&]:text-[#202630]">{t(job?.status ?? "No job")}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{t("Daily100 produced")}</div>
+            <div className="text-xs text-[#929CAA] [.light_&]:text-[#687383]">{t("Daily100 produced")}</div>
             <div className="mt-1 font-semibold">
               {job?.producedCount ?? 0}/{job?.targetVideos ?? settings.targetVideos}
             </div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{t("Ready to post")}</div>
+            <div className="text-xs text-[#929CAA] [.light_&]:text-[#687383]">{t("Ready to post")}</div>
             <div className="mt-1 font-semibold">{job?.readyToPostCount ?? 0}</div>
           </div>
           <div>
-            <div className="text-xs text-muted-foreground">{t("Batch")}</div>
+            <div className="text-xs text-[#929CAA] [.light_&]:text-[#687383]">{t("Batch")}</div>
             <div className="mt-1 font-semibold">
               {job?.currentBatch ?? 0}/{job?.maxBatches ?? settings.maxBatches}
             </div>
@@ -500,7 +503,7 @@ export function ProductionControls({
         </div>
 
         {job?.lastMessage && (
-          <p className="rounded-lg bg-background p-3 text-sm text-muted-foreground">
+          <p data-spatial-inset className="rounded-[14px] border border-white/[0.08] p-3 text-sm leading-6 text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:text-[#526071]">
             {productionMessageForUi(job.lastMessage, t, lang)}
           </p>
         )}

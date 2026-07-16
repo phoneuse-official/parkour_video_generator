@@ -135,19 +135,22 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
   const activeTabIndex = CREATE_TABS.indexOf(activeTab);
 
   return (
-    <main className="min-h-screen bg-transparent px-4 py-6 text-[#F3F5F7] [.light_&]:text-[#18212B] sm:px-6 xl:px-8">
+    <main
+      data-spatial-page
+      className="min-h-screen bg-transparent px-4 py-6 text-[#F3F5F7] [.light_&]:text-[#202630] sm:px-6 xl:px-8"
+    >
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
-        <header className="pb-2">
+        <header data-spatial-page-header className="pb-2">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex items-start gap-3 sm:items-center">
-              <div data-spatial-surface="glass" className="relative mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border border-white/[0.08] text-[#9EAAFF] [.light_&]:text-[#4057D0] sm:mt-0">
+              <div data-spatial-surface="glass" className="relative mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border border-white/[0.08] text-[#AAB5FF] [.light_&]:text-[#4E63C6] sm:mt-0">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
-                <h1 className="text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F7] [.light_&]:text-[#18212B]">
+                <h1 className="text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F7] [.light_&]:text-[#202630]">
                   {t("Create")}
                 </h1>
-                <p className="mt-1 text-sm leading-[21px] text-[#A4ADB8] [.light_&]:text-[#667085]">
+                <p className="mt-1 text-sm leading-[21px] text-[#A4ADB8] [.light_&]:text-[#526071]">
                   {activeTab === "remix"
                     ? t(
                         "Turn source videos into remixed variants with new backgrounds, characters, and subtitles.",
@@ -188,8 +191,8 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
                 onKeyDown={(event) => handleTabKeyDown(event, "remix")}
                 className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "remix"
-                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
-                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#202630]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#687383] [.light_&]:hover:text-[#202630]"
                 }`}
               >
                 <Upload className="h-4 w-4" />
@@ -209,8 +212,8 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
                 onKeyDown={(event) => handleTabKeyDown(event, "script")}
                 className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "script"
-                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
-                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#202630]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#687383] [.light_&]:hover:text-[#202630]"
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -230,8 +233,8 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
                 onKeyDown={(event) => handleTabKeyDown(event, "exclusive")}
                 className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "exclusive"
-                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
-                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#202630]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#687383] [.light_&]:hover:text-[#202630]"
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />

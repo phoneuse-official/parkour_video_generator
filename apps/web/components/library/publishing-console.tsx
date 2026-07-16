@@ -112,7 +112,7 @@ export function PublishingConsole() {
   const posted = data.stats.taskStatus.posted ?? 0;
 
   return (
-    <section id="publishing" className="scroll-mt-4 rounded-lg border border-border bg-card p-5">
+    <section id="publishing" data-spatial-surface="glass" className="scroll-mt-4 rounded-[22px] border border-white/[0.1] p-5 sm:p-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <h2 className="text-base font-semibold">{t("Publishing and feedback")}</h2>
@@ -125,7 +125,8 @@ export function PublishingConsole() {
           title={t("Refresh")}
           aria-label={t("Refresh")}
           onClick={() => void run("refresh", load)}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted"
+          data-spatial-control data-spatial-button="glass"
+          className="inline-flex h-9 w-9 items-center justify-center"
         >
           <RefreshCw className={cn("h-4 w-4", busy === "refresh" && "animate-spin")} />
         </button>
@@ -138,10 +139,10 @@ export function PublishingConsole() {
           { label: "Posted", value: posted, Icon: CheckCircle2 },
           { label: "Metric snapshots", value: data.stats.snapshots, Icon: Send },
         ] satisfies Array<{ label: string; value: number; Icon: typeof Users }>).map(({ label, value, Icon }) => (
-          <div key={label} className="rounded-lg border border-border bg-background p-3">
+          <div key={label} data-spatial-surface="content" className="rounded-[14px] border border-border p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>{t(label)}</span>
-              <Icon className="h-4 w-4 text-blue-400" />
+              <Icon className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />
             </div>
             <div className="mt-2 text-2xl font-semibold">{String(value)}</div>
           </div>
@@ -150,14 +151,14 @@ export function PublishingConsole() {
 
       <div className="mt-5 grid gap-4 xl:grid-cols-[0.9fr_1.4fr]">
         <div className="grid content-start gap-4">
-          <div className="rounded-lg border border-border bg-background p-4">
+          <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">{t("Accounts")}</h3>
               <div className="flex items-center gap-2">
-                <a href="/api/publishing/control?template=accounts" className="text-xs font-semibold text-blue-400 hover:text-blue-300">
+                <a href="/api/publishing/control?template=accounts" className="text-xs font-medium text-[#9FACFF] hover:text-[#C0C8FF] [.light_&]:text-[#4E63C6]">
                   {t("CSV template")}
                 </a>
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-semibold hover:bg-muted">
+                <label data-spatial-control data-spatial-button="glass" className="inline-flex cursor-pointer items-center gap-2 px-3 py-2 text-xs font-medium">
                   <Upload className="h-3.5 w-3.5" />
                   {t("Import")}
                   <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(event) => void importFile(event.target.files?.[0], "import-accounts")} />
@@ -183,14 +184,14 @@ export function PublishingConsole() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-background p-4">
+          <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">{t("Performance data")}</h3>
               <div className="flex items-center gap-2">
-                <a href="/api/publishing/control?template=metrics" className="text-xs font-semibold text-blue-400 hover:text-blue-300">
+                <a href="/api/publishing/control?template=metrics" className="text-xs font-medium text-[#9FACFF] hover:text-[#C0C8FF] [.light_&]:text-[#4E63C6]">
                   {t("CSV template")}
                 </a>
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-semibold hover:bg-muted">
+                <label data-spatial-control data-spatial-button="glass" className="inline-flex cursor-pointer items-center gap-2 px-3 py-2 text-xs font-medium">
                   <Upload className="h-3.5 w-3.5" />
                   {t("Import")}
                   <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(event) => void importFile(event.target.files?.[0], "import-metrics")} />
@@ -199,7 +200,7 @@ export function PublishingConsole() {
             </div>
             <div className="mt-3 grid gap-2">
               {Object.entries(data.feedback.companies).map(([companyId, feedback]) => (
-                <div key={companyId} className="rounded-md border border-border bg-card p-3 text-xs">
+                <div key={companyId} data-spatial-inset className="rounded-[12px] border border-border p-3 text-xs">
                   <div className="flex items-center justify-between"><span className="font-semibold">{companyId}</span><span className="text-muted-foreground">{feedback.sampleCount} {t("samples")}</span></div>
                   <div className="mt-2 line-clamp-2 text-muted-foreground">{feedback.winningTerms.join(" · ") || t("No learned terms yet")}</div>
                 </div>
@@ -209,7 +210,7 @@ export function PublishingConsole() {
           </div>
         </div>
 
-        <div className="rounded-lg border border-border bg-background p-4">
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">{t("Posting queue")}</h3>
             <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +221,8 @@ export function PublishingConsole() {
                   const result = await action({ action: "enqueue", limit: 200 });
                   toast.success(t("Assigned {count} posting tasks", { count: result.enqueued?.length ?? 0 }));
                 })}
-                className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                data-spatial-primary
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-white disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {t("Assign QA-pass videos")}
@@ -229,7 +231,8 @@ export function PublishingConsole() {
                 type="button"
                 disabled={selectedTasks.length === 0 || busy === "package"}
                 onClick={() => void packageSelected()}
-                className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                data-spatial-control data-spatial-button="glass"
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium disabled:opacity-50"
               >
                 <Archive className="h-3.5 w-3.5" />
                 {t("Package selected ({count})", { count: selectedTasks.length })}
@@ -238,7 +241,7 @@ export function PublishingConsole() {
           </div>
           <div className="mt-3 grid max-h-[640px] gap-2 overflow-auto">
             {data.tasks.length > 0 ? data.tasks.map((task) => (
-              <div key={task.id} className="rounded-lg border border-border bg-card p-3">
+              <div key={task.id} data-spatial-inset className="rounded-[14px] border border-border p-3">
                 <div className="flex items-start gap-3">
                   <input
                     type="checkbox"
@@ -253,7 +256,7 @@ export function PublishingConsole() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold">{task.artifact?.title ?? task.artifactId}</span>
-                      <span className="rounded-md border border-border px-2 py-0.5 text-[10px] font-semibold">{t(task.status)}</span>
+                      <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[10px] font-medium">{t(task.status)}</span>
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">{task.platform} · {task.account?.handle ?? task.accountId} · {task.account?.deviceLabel || t("No device")}</div>
                     {(task.status === "packaged" || task.status === "posting") && (
@@ -267,15 +270,15 @@ export function PublishingConsole() {
                   </div>
                   <div className="flex shrink-0 gap-1">
                     {task.status === "packaged" && (
-                      <button type="button" onClick={() => void updateTask(task, "posting")} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-muted">{t("Posting")}</button>
+                      <button type="button" data-spatial-control data-spatial-button="glass" onClick={() => void updateTask(task, "posting")} className="px-2 py-1 text-xs">{t("Posting")}</button>
                     )}
                     {(task.status === "packaged" || task.status === "posting") && (
-                      <button type="button" onClick={() => void updateTask(task, "posted")} className="rounded-md border border-green-500/30 px-2 py-1 text-xs text-green-300 hover:bg-green-500/10">{t("Posted")}</button>
+                      <button type="button" data-spatial-control data-spatial-button="glass" onClick={() => void updateTask(task, "posted")} className="border-green-500/30 px-2 py-1 text-xs text-green-300 [.light_&]:text-[#167A53]">{t("Posted")}</button>
                     )}
                   </div>
                 </div>
               </div>
-            )) : <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">{t("No posting tasks.")}</div>}
+            )) : <div data-spatial-inset className="rounded-[14px] border border-dashed border-border p-5 text-sm text-muted-foreground">{t("No posting tasks.")}</div>}
           </div>
         </div>
       </div>

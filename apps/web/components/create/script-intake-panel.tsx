@@ -125,25 +125,27 @@ export function ScriptIntakePanel({
     <section
       role="tabpanel"
       aria-label={t("Script short")}
-      className="rounded-lg border border-border bg-card p-5"
+      data-spatial-surface="content"
+      className="rounded-[20px] border border-white/[0.1] p-5 sm:p-6"
     >
       <div className="mb-5">
-        <h2 className="text-lg font-semibold">{t("1. Add the source")}</h2>
-        <p className="mt-1 text-sm leading-6 text-muted-foreground">
+        <h2 className="text-lg font-semibold tracking-[-0.015em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("1. Add the source")}</h2>
+        <p className="mt-1 text-sm leading-6 text-[#A4ADB8] [.light_&]:text-[#526071]">
           {t("Choose a URL, idea, or finished script. Studio will turn it into a clean cut and a directed B-roll cut.")}
         </p>
       </div>
 
       <fieldset>
-        <legend className="text-sm font-semibold">{t("Required input type")}</legend>
+        <legend className="text-sm font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("Required input type")}</legend>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           {seedOptions.map((option) => (
             <label
               key={option.id}
-              className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition ${
+              data-spatial-control
+              className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-[11px] border px-3 py-2 text-sm transition ${
                 seedType === option.id
-                  ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                  : "border-border bg-background hover:bg-muted"
+                  ? "border-[#667CF3]/45 bg-[#667CF3]/10 text-[#B7C0FF] [.light_&]:border-[#4E63C6]/35 [.light_&]:bg-[#4E63C6]/[0.07] [.light_&]:text-[#4054B9]"
+                  : "border-white/[0.1] bg-black/10 text-[#C9D0D9] hover:bg-white/[0.05] [.light_&]:border-black/[0.1] [.light_&]:bg-white/28 [.light_&]:text-[#526071] [.light_&]:hover:bg-white/58"
               }`}
             >
               <input
@@ -155,7 +157,7 @@ export function ScriptIntakePanel({
                   setSeedType(option.id);
                   setHandoffError("");
                 }}
-                className="h-4 w-4 accent-blue-500"
+                className="h-4 w-4 accent-[#667CF3]"
               />
               <option.icon className="h-4 w-4" />
               <span className="font-medium">{t(option.label)}</span>
@@ -166,7 +168,7 @@ export function ScriptIntakePanel({
 
       <label
         htmlFor="script-seed-input"
-        className="mb-2 mt-5 block text-sm font-semibold"
+        className="mb-2 mt-5 block text-sm font-medium text-[#E9EDF2] [.light_&]:text-[#344154]"
       >
         {t(activeCopy.inputLabel)} <span className="text-red-300">*</span>
       </label>
@@ -179,7 +181,7 @@ export function ScriptIntakePanel({
             setHandoffError("");
           }}
           placeholder={t(activeCopy.placeholder)}
-          className="min-h-[220px] w-full resize-y rounded-lg border border-border bg-background px-3 py-3 text-sm leading-6 outline-none focus:border-blue-500"
+          className="min-h-[220px] w-full resize-y rounded-[12px] border px-3 py-3 text-sm leading-6 outline-none"
         />
       ) : (
         <input
@@ -190,24 +192,24 @@ export function ScriptIntakePanel({
             setHandoffError("");
           }}
           placeholder={t(activeCopy.placeholder)}
-          className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
+          className="h-11 w-full rounded-[12px] border px-3 text-sm outline-none"
           type="url"
         />
       )}
 
-      <div className="mt-5 border-t border-border pt-4">
-        <h3 className="text-sm font-semibold">{t("2. Video options")}</h3>
-        <div className="mt-3 grid gap-3 text-sm text-muted-foreground sm:grid-cols-2">
+      <div className="mt-5 border-t border-white/[0.08] pt-4 [.light_&]:border-black/[0.09]">
+        <h3 className="text-sm font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("2. Video options")}</h3>
+        <div className="mt-3 grid gap-3 text-sm text-[#9AA4B2] [.light_&]:text-[#526071] sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label
               htmlFor="create-script-mode"
-              className="mb-2 block text-sm font-semibold text-foreground"
+              className="mb-2 block text-sm font-medium text-[#E9EDF2] [.light_&]:text-[#344154]"
             >
               {t("Script mode")}
             </label>
             <select
               id="create-script-mode"
-              className="h-11 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-blue-500"
+              className="h-11 w-full rounded-[12px] border px-3 text-sm text-foreground outline-none"
               value={scriptMode}
               onChange={(event) => setScriptMode(event.target.value as ScriptMode)}
             >
@@ -217,24 +219,24 @@ export function ScriptIntakePanel({
                 </option>
               ))}
             </select>
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="mt-2 text-xs text-[#8993A1] [.light_&]:text-[#687383]">
               {t(STUDIO_SCRIPT_MODE_OPTIONS.find((option) => option.value === scriptMode)?.detail ?? "")}
             </p>
           </div>
           <div>
-            <span className="font-medium text-foreground">{t("Format:")}</span>{" "}
+            <span className="font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("Format:")}</span>{" "}
             {t("9:16 Minecraft parkour short")}
           </div>
           <div>
-            <span className="font-medium text-foreground">{t("Output:")}</span>{" "}
+            <span className="font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("Output:")}</span>{" "}
             {t("clean cut + directed B-roll cut")}
           </div>
           <div>
-            <span className="font-medium text-foreground">{t("Preview:")}</span>{" "}
+            <span className="font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("Preview:")}</span>{" "}
             {t("generated before MP4 export")}
           </div>
           <div>
-            <span className="font-medium text-foreground">{t("Download:")}</span>{" "}
+            <span className="font-medium text-[#E9EDF2] [.light_&]:text-[#344154]">{t("Download:")}</span>{" "}
             {t("final MP4 after render")}
           </div>
         </div>
@@ -242,23 +244,24 @@ export function ScriptIntakePanel({
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
         <button
+          data-spatial-primary
           type="button"
           disabled={!canSendToStudio}
           title={sendDisabledReason ?? undefined}
           onClick={sendToStudio}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-transparent bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:hover:bg-muted"
+          className="inline-flex h-11 items-center justify-center gap-2 rounded-[12px] px-4 text-sm font-medium text-white disabled:cursor-not-allowed"
         >
           {t("Send to Studio")}
           <ArrowRight className="h-4 w-4" />
         </button>
-        <span className="text-sm text-muted-foreground">
+        <span className="text-sm text-[#9AA4B2] [.light_&]:text-[#526071]">
           {canSendToStudio
             ? t("Studio will build the two cuts from this source.")
             : sendDisabledReason}
         </span>
       </div>
       {handoffError && (
-        <p className="mt-3 text-sm text-red-400">{handoffError}</p>
+        <p className="mt-3 text-sm text-[#F08A91] [.light_&]:text-[#B53A45]">{handoffError}</p>
       )}
     </section>
   );

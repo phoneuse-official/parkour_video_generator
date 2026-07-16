@@ -64,25 +64,25 @@ async function checkRemoteHealth(
 
 function ServiceGrid({ services }: { services: ServiceRow[] }) {
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold"><TranslatedText value="Services" /></h2>
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
+      <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]"><TranslatedText value="Services" /></h2>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         {services.map((service) => {
           const online = service.status === "online";
           return (
-            <div key={service.name} className="rounded-lg bg-background p-4">
+            <div key={service.name} data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
               <div className="flex items-center gap-2">
                 {online ? (
-                  <CheckCircle2 className="h-4 w-4 text-green-400" />
+                  <CheckCircle2 className="h-4 w-4 text-[#55C998] [.light_&]:text-[#167A53]" />
                 ) : (
                   <CircleDashed className="h-4 w-4 text-muted-foreground" />
                 )}
-                <h3 className="text-sm font-semibold"><TranslatedText value={service.name} /></h3>
-                <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]"><TranslatedText value={service.name} /></h3>
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 text-[11px] font-medium text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]">
                   <TranslatedText value={service.status} />
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">
+              <p className="mt-2 text-xs leading-5 text-[#929CAA] [.light_&]:text-[#526071]">
                 <TranslatedText value={service.detail} vars={service.detailVars} />
               </p>
             </div>

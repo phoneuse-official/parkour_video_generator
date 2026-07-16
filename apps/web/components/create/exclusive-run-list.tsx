@@ -110,12 +110,13 @@ function RunButton({
   const t = useT();
   return (
     <button
+      data-spatial-control
       type="button"
       onClick={() => onSelect(run.runId)}
-      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
+      className={`rounded-[12px] border px-3 py-2 text-left text-sm transition ${
         activeRunId === run.runId
-          ? "border-emerald-500 bg-emerald-500/10"
-          : "border-border hover:bg-muted"
+          ? "border-[#667CF3]/40 bg-[#667CF3]/[0.075] [.light_&]:border-[#4E63C6]/30 [.light_&]:bg-[#4E63C6]/[0.055]"
+          : "border-white/[0.1] bg-white/[0.02] hover:bg-white/[0.05] [.light_&]:border-black/[0.1] [.light_&]:bg-white/24 [.light_&]:hover:bg-white/55"
       }`}
     >
       <span className="flex items-center gap-2 font-semibold">
@@ -127,7 +128,7 @@ function RunButton({
       </span>
       <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-muted">
         <span
-          className="block h-full rounded-full bg-emerald-500"
+          className="block h-full rounded-full bg-[#667CF3] [.light_&]:bg-[#4E63C6]"
           style={{ width: `${progressPercent(run)}%` }}
         />
       </span>
@@ -147,7 +148,7 @@ export function ExclusiveRunList({
   const historicalRuns = runs.filter((run) => !ACTIVE_STATUSES.has(run.status));
 
   return (
-    <aside className="rounded-lg border border-border bg-background p-4">
+    <aside data-spatial-inset className="rounded-[16px] border p-4">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">{t("Runs")}</h3>
         <span className="text-xs text-muted-foreground">

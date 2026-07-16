@@ -125,19 +125,19 @@ export function HardAdLibrary() {
   };
 
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
       <div>
-        <h2 className="text-base font-semibold">{t("Hard Ad Library")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Hard Ad Library")}</h2>
+        <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
           {t("Upload finished ad clips for Remix variant tail appends.")}
         </p>
-        {checkingAds && <p className="mt-1 text-xs text-muted-foreground">{t("Checking hard-ad video files...")}</p>}
+        {checkingAds && <p className="mt-1 text-xs text-[#929CAA] [.light_&]:text-[#687383]">{t("Checking hard-ad video files...")}</p>}
       </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_280px]">
+      <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="grid gap-4">
           <label className="block">
-            <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+            <span className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">
               {t("Ad Video")}
             </span>
             <input
@@ -146,42 +146,42 @@ export function HardAdLibrary() {
               disabled={isUploading}
               accept="video/mp4,video/quicktime,video/x-m4v,video/webm"
               onChange={(event) => setFile(event.target.files?.[0] || null)}
-              className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm file:text-foreground"
+              className="mt-2 w-full rounded-[11px] border border-white/[0.1] bg-black/10 px-3 py-2 text-sm text-[#929CAA] file:mr-3 file:rounded-[8px] file:border-0 file:bg-white/[0.06] file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-[#D9DEE5] [.light_&]:border-black/[0.1] [.light_&]:bg-white/45 [.light_&]:text-[#687383] [.light_&]:file:bg-black/[0.04] [.light_&]:file:text-[#526071]"
             />
           </label>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Name")}</span>
+              <span className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Name")}</span>
               <input
                 type="text"
                 disabled={isUploading}
                 value={label}
                 onChange={(event) => setLabel(event.target.value)}
                 placeholder={t("CTA clip 8s")}
-                className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                className="mt-2 h-11 w-full rounded-[11px] border border-white/[0.1] bg-black/10 px-3 text-sm outline-none focus:border-[#6375F5] [.light_&]:border-black/[0.1] [.light_&]:bg-white/45 [.light_&]:focus:border-[#4E63C6]"
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Brand")}</span>
+              <span className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Brand")}</span>
               <input
                 type="text"
                 disabled={isUploading}
                 value={brand}
                 onChange={(event) => setBrand(event.target.value)}
                 placeholder={t("Brand name")}
-                className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                className="mt-2 h-11 w-full rounded-[11px] border border-white/[0.1] bg-black/10 px-3 text-sm outline-none focus:border-[#6375F5] [.light_&]:border-black/[0.1] [.light_&]:bg-white/45 [.light_&]:focus:border-[#4E63C6]"
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("Version")}</span>
+              <span className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Version")}</span>
               <input
                 type="text"
                 disabled={isUploading}
                 value={variant}
                 onChange={(event) => setVariant(event.target.value)}
                 placeholder={t("Strong CTA")}
-                className="mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                className="mt-2 h-11 w-full rounded-[11px] border border-white/[0.1] bg-black/10 px-3 text-sm outline-none focus:border-[#6375F5] [.light_&]:border-black/[0.1] [.light_&]:bg-white/45 [.light_&]:focus:border-[#4E63C6]"
               />
             </label>
           </div>
@@ -190,16 +190,16 @@ export function HardAdLibrary() {
             type="button"
             onClick={upload}
             disabled={isUploading}
-            className="inline-flex w-fit items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+            className="inline-flex min-h-10 w-fit items-center gap-2 rounded-[10px] bg-[#6375F5] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:opacity-45 [.light_&]:bg-[#4E63C6]"
           >
             {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             {t("Upload Hard Ad")}
           </button>
         </div>
 
-        <div className="flex min-h-[220px] items-center justify-center rounded-lg border border-border bg-background">
+        <div data-spatial-inset className="flex min-h-[220px] items-center justify-center overflow-hidden rounded-[16px] border border-white/[0.09] [.light_&]:border-black/[0.09]">
           {previewUrl ? (
-            <video src={previewUrl} controls className="max-h-[280px] w-full rounded-lg bg-black object-contain" />
+            <video src={previewUrl} controls className="max-h-[280px] w-full bg-black object-contain" />
           ) : (
             <div className="text-center">
               <Film className="mx-auto h-8 w-8 text-muted-foreground/40" />
@@ -211,7 +211,7 @@ export function HardAdLibrary() {
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         {hardAds.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border bg-background p-8 text-center text-sm text-muted-foreground lg:col-span-2">
+          <div data-spatial-inset className="rounded-[16px] border border-dashed border-white/[0.1] p-10 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383] lg:col-span-2">
             {t("No hard ads uploaded yet.")}
           </div>
         ) : (
@@ -221,10 +221,10 @@ export function HardAdLibrary() {
             const mediaFailed = mediaHealth === "missing" || mediaHealth === "unavailable";
             return (
               <div key={ad.id} className={cn(
-                "grid grid-cols-[104px_1fr_auto] gap-4 rounded-lg border bg-background p-3",
-                mediaFailed ? "border-red-500/60" : "border-border",
+                "grid grid-cols-[104px_minmax(0,1fr)_auto] gap-4 rounded-[16px] border bg-black/[0.08] p-3 [.light_&]:bg-white/30",
+                mediaFailed ? "border-[#F06F73]/35 [.light_&]:border-[#B53A45]/28" : "border-white/[0.09] [.light_&]:border-black/[0.09]",
               )}>
-                <div className="aspect-[9/16] overflow-hidden rounded-lg border border-border bg-black">
+                <div className="aspect-[9/16] overflow-hidden rounded-[11px] border border-white/[0.09] bg-black [.light_&]:border-black/[0.09]">
                   {videoUrl && !mediaFailed ? (
                     <video src={videoUrl} controls className="h-full w-full object-contain" />
                   ) : (
@@ -234,25 +234,27 @@ export function HardAdLibrary() {
                   )}
                 </div>
                 <div className="min-w-0 py-1">
-                  <div className="truncate text-sm font-semibold">{ad.label}</div>
-                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                  <div className="truncate text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{ad.label}</div>
+                  <div className="mt-1 truncate text-xs text-[#929CAA] [.light_&]:text-[#687383]">
                     {[ad.brand, ad.variant].filter(Boolean).join(" · ") || ad.originalName}
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                    <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 text-[11px] text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]">
                       {(ad.durationSec || 0).toFixed(1)}s
                     </span>
                     {!!ad.width && !!ad.height && (
-                      <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                      <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 text-[11px] text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]">
                         {ad.width}x{ad.height}
                       </span>
                     )}
                     <span
                       className={cn(
-                        "rounded px-2 py-1 text-[11px]",
+                        "rounded-full border px-2 py-0.5 text-[11px] font-medium",
                         mediaFailed
-                          ? "bg-red-500/10 text-red-300"
-                          : ad.enabled ? "bg-emerald-500/10 text-emerald-400" : "bg-muted text-muted-foreground",
+                          ? "border-[#F06F73]/25 bg-[#F06F73]/8 text-[#F59397] [.light_&]:border-[#B53A45]/20 [.light_&]:bg-[#B53A45]/7 [.light_&]:text-[#B53A45]"
+                          : ad.enabled
+                            ? "border-[#55C998]/22 bg-[#55C998]/8 text-[#79D7B0] [.light_&]:border-[#167A53]/18 [.light_&]:bg-[#167A53]/7 [.light_&]:text-[#167A53]"
+                            : "border-white/[0.08] bg-white/[0.035] text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]",
                       )}
                     >
                       {mediaHealth === "missing"
@@ -267,7 +269,7 @@ export function HardAdLibrary() {
                   type="button"
                   onClick={() => remove(ad.id)}
                   disabled={deletingId === ad.id}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground hover:bg-muted disabled:opacity-50"
+                  className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#929CAA] transition hover:bg-[#F06F73]/8 hover:text-[#F59397] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#687383] [.light_&]:hover:bg-[#B53A45]/7 [.light_&]:hover:text-[#B53A45]"
                   aria-label={t("Delete {label}", { label: ad.label })}
                 >
                   {deletingId === ad.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}

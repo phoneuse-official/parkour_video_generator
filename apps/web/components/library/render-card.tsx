@@ -47,7 +47,7 @@ export function RenderCard({
 
   return (
     <>
-      <article className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-lg border border-border bg-card p-4 md:flex-row md:items-center md:justify-between">
+      <article data-spatial-surface="content" className="flex min-w-0 flex-col gap-3 overflow-hidden rounded-[16px] border border-border p-4 md:flex-row md:items-center md:justify-between">
         <input
           type="checkbox"
           checked={selected}
@@ -60,41 +60,41 @@ export function RenderCard({
             <h2 className="min-w-0 max-w-full break-all text-sm font-semibold md:line-clamp-1">
               {render.title}
             </h2>
-            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
               {t(render.sourceLabel)}
             </span>
-            <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
               {t(render.role)}
             </span>
             {render.gate && (
-              <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
+              <span className={`rounded-full border border-transparent px-2.5 py-1 text-[11px] font-medium ${
                 render.gate === "pass"
-                  ? "bg-green-500/10 text-green-400"
+                  ? "border-green-500/20 bg-green-500/[0.08] text-green-300 [.light_&]:text-[#167A53]"
                   : render.gate === "repair" || render.gate === "manual_review"
-                    ? "bg-amber-500/10 text-amber-300"
+                    ? "border-amber-500/20 bg-amber-500/[0.08] text-amber-300 [.light_&]:text-[#956C12]"
                     : render.gate === "fail"
-                      ? "bg-red-500/10 text-red-300"
+                      ? "border-red-500/20 bg-red-500/[0.08] text-red-300 [.light_&]:text-[#B53A45]"
                       : "bg-muted text-muted-foreground"
               }`}>
                 {t(render.gate)}{typeof render.gateScore === "number" ? ` ${render.gateScore}` : ""}
               </span>
             )}
             {render.readyToPost && (
-              <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">{t("publish-ready")}</span>
+              <span className="rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">{t("publish-ready")}</span>
             )}
             {render.downloadedAt && (
-              <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">
+              <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
                 <CheckCircle2 className="h-3 w-3" />
                 {t("Downloaded")}
               </span>
             )}
             {best && (
-              <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-400">
+              <span className="rounded-full border border-[#667CF3]/20 bg-[#667CF3]/10 px-2.5 py-1 text-[11px] font-medium text-[#9FACFF] [.light_&]:text-[#4E63C6]">
                 {t("best variant")}
               </span>
             )}
             {render.parentJobId && (
-              <span className="max-w-full break-all rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+              <span className="max-w-full break-all rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
                 {t("parent {id}", { id: render.parentJobId })}
               </span>
             )}
@@ -116,7 +116,8 @@ export function RenderCard({
           <button
             type="button"
             onClick={() => setPreviewOpen(true)}
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
+            data-spatial-control data-spatial-button="glass"
+            className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium"
           >
             <Eye className="h-3.5 w-3.5" />
             {t("Preview")}
@@ -125,10 +126,11 @@ export function RenderCard({
             type="button"
             aria-pressed={best}
             onClick={onToggleBest}
-            className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
+            data-spatial-control data-spatial-button="glass"
+            className={`inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium ${
               best
-                ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                : "border-border hover:bg-muted"
+                ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]"
+                : ""
             }`}
           >
             <Star className="h-3.5 w-3.5" />
@@ -136,7 +138,8 @@ export function RenderCard({
           </button>
           <Link
             href={returnHref}
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
+            data-spatial-control data-spatial-button="glass"
+            className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {t(returnLabel)}
@@ -146,7 +149,8 @@ export function RenderCard({
             target="_blank"
             rel="noreferrer"
             onClick={onDownloadStarted}
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-green-500 px-3 text-xs font-semibold text-green-400 hover:bg-green-500 hover:text-white"
+            data-spatial-control data-spatial-button="glass"
+            className="inline-flex h-9 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 [.light_&]:text-[#167A53]"
           >
             <Download className="h-3.5 w-3.5" />
             {t(render.downloadedAt ? "Download again" : "Download")}
@@ -163,7 +167,8 @@ export function RenderCard({
           onClick={() => setPreviewOpen(false)}
         >
           <section
-            className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-lg border border-border bg-card shadow-2xl"
+            data-spatial-surface="thick"
+            className="max-h-[92vh] w-full max-w-4xl overflow-hidden rounded-[22px] border border-border shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
@@ -177,7 +182,8 @@ export function RenderCard({
                 type="button"
                 onClick={() => setPreviewOpen(false)}
                 aria-label={t("Close preview")}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"
+                data-spatial-control data-spatial-button="glass"
+                className="inline-flex h-9 w-9 items-center justify-center"
               >
                 <X className="h-4 w-4" />
               </button>

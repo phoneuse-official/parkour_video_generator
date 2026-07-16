@@ -79,7 +79,7 @@ export function ExclusiveRenderCard({
   }, [attempt, mediaState, render.url]);
 
   return (
-    <article className="overflow-hidden rounded-lg border border-border bg-card">
+    <article data-spatial-surface="clear" className="overflow-hidden rounded-[16px] border">
       <div className="relative aspect-[9/16] max-h-[340px] w-full bg-black">
         <video
           key={`${render.file}:${attempt}:${render.url}`}
@@ -104,7 +104,7 @@ export function ExclusiveRenderCard({
             aria-live="polite"
             className="absolute inset-0 grid place-items-center bg-black/55 text-white"
           >
-            <div className="rounded-lg border border-white/10 bg-black/70 px-4 py-3 text-center text-xs">
+            <div data-spatial-casting-caption className="rounded-[12px] border px-4 py-3 text-center text-xs">
               <Loader2 className="mx-auto mb-2 h-4 w-4 animate-spin" />
               {t("Preparing signed preview...")}
             </div>
@@ -118,12 +118,13 @@ export function ExclusiveRenderCard({
             <div className="text-xs">
               <p className="font-semibold">{t("preview failed")}</p>
               <button
+                data-spatial-control
                 type="button"
                 onClick={() => {
                   setMediaState("loading");
                   setAttempt((current) => current + 1);
                 }}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-white/20 bg-white/10 px-3 py-1.5 font-semibold hover:bg-white/20"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/10 px-3 py-1.5 font-medium hover:bg-white/20"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 {t("Try preview again")}
@@ -160,9 +161,11 @@ export function ExclusiveRenderCard({
           </span>
           {render.readyToPost ? (
             <a
+              data-spatial-control
+              data-spatial-button="glass"
               href={render.url}
               download
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-1 font-semibold hover:bg-muted"
+              className="inline-flex shrink-0 items-center gap-1 rounded-[9px] border px-2 py-1 font-medium"
             >
               <Download className="h-3 w-3" />
               {t("Save")}

@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock3,
   Folder,
   HardDrive,
   Pencil,
@@ -23,7 +24,7 @@ import {
 } from "@/components/create/remix-job-row";
 import type { RemixJobGroup } from "@/components/create/remix-panel-model";
 import { RemixVariantStatusGrid } from "@/components/create/remix-variant-status-grid";
-import { useT } from "@/lib/i18n";
+import { useLanguage, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Job } from "@/types";
 
@@ -105,6 +106,18 @@ function groupProgressClass(group: RemixJobGroup): string {
   return "bg-[#929AA7] [.light_&]:bg-[#687383]";
 }
 
+function formatTaskTime(value: string, locale: string, full = false): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(locale, {
+    ...(full ? { year: "numeric" as const } : {}),
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function RemixTaskInspector({
   group,
   groupOrdinal,
@@ -135,6 +148,7 @@ export function RemixTaskInspector({
   toggleErrorDetails,
 }: RemixTaskInspectorProps) {
   const t = useT();
+  const { lang } = useLanguage();
   const titleId = useId();
   const detailsId = useId();
   const secondaryPanelId = useId();
@@ -183,6 +197,18 @@ export function RemixTaskInspector({
   );
   const visibleJobs = [...leadJobs, ...attentionVariantJobs];
   const groupIsRenaming = renamingGroupId === group.id;
+  const dateLocale = lang === "zh" ? "zh-CN" : "en-US";
+  const createdAt = group.primaryJob.createdAt || group.createdAt;
+  const updatedAt = group.primaryJob.updatedAt || group.latestUpdatedAt;
+  const createdTime = formatTaskTime(createdAt, dateLocale);
+  const createdTimeFull = formatTaskTime(createdAt, dateLocale, true);
+  const updatedTimeFull = formatTaskTime(updatedAt, dateLocale, true);
+  const createdLabel = lang === "zh" ? "创建于" : "Created";
+  const updatedLabel = lang === "zh" ? "更新于" : "Updated";
+  const timeDetails =
+    updatedAt && updatedAt !== createdAt
+      ? `${createdLabel}: ${createdTimeFull}\n${updatedLabel}: ${updatedTimeFull}`
+      : `${createdLabel}: ${createdTimeFull}`;
 
   const renderJobRow = (job: Job) => (
     <CompactRemixJobRow
@@ -281,6 +307,17 @@ export function RemixTaskInspector({
                   {t("{n} failed", { n: group.failedCount })}
                 </span>
               ) : null}
+              <time
+                data-remix-created-at
+                dateTime={createdAt}
+                title={timeDetails}
+                aria-label={`${createdLabel}: ${createdTimeFull}`}
+                suppressHydrationWarning
+                className="inline-flex max-w-full items-center gap-1.5 whitespace-nowrap tabular-nums"
+              >
+                <Clock3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span suppressHydrationWarning>{createdTime}</span>
+              </time>
             </div>
 
             {groupIsRenaming ? (

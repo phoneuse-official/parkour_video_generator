@@ -75,18 +75,21 @@ function ClientCard({
 }) {
   return (
     <button
+      data-spatial-control
       type="button"
       onClick={onSelect}
-      className={`rounded-lg border p-4 text-left transition ${
+      className={`rounded-[16px] border p-4 text-left transition ${
         selected
-          ? "border-emerald-500 bg-emerald-500/10"
-          : "border-border bg-card hover:bg-muted"
+          ? "border-[#667CF3]/40 bg-[#667CF3]/[0.075] [.light_&]:border-[#4E63C6]/30 [.light_&]:bg-[#4E63C6]/[0.055]"
+          : "border-white/[0.1] bg-black/10 hover:bg-white/[0.045] [.light_&]:border-black/[0.1] [.light_&]:bg-white/24 [.light_&]:hover:bg-white/55"
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2">
-          <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-            client.id === "dapital" ? "bg-emerald-600 text-white" : "bg-sky-600 text-white"
+          <div className={`flex h-9 w-9 items-center justify-center rounded-[10px] border ${
+            client.id === "dapital"
+              ? "border-emerald-400/20 bg-emerald-500/10 text-emerald-300 [.light_&]:text-[#167A53]"
+              : "border-[#667CF3]/25 bg-[#667CF3]/10 text-[#B7C0FF] [.light_&]:text-[#4E63C6]"
           }`}>
             {client.id === "dapital" ? <CircleDollarSign className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           </div>
@@ -102,7 +105,7 @@ function ClientCard({
       <p className="mt-3 text-sm leading-6 text-muted-foreground">{t(client.summary)}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {client.pipeline.slice(0, 2).map((item) => (
-          <span key={item} className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground">
+          <span key={item} data-spatial-inset className="rounded-[8px] border px-2 py-1 text-xs text-muted-foreground">
             {t(item)}
           </span>
         ))}
@@ -140,10 +143,10 @@ export function ExclusiveClientPanel() {
 
   return (
     <section role="tabpanel" aria-label={t("Exclusive client videos")} className="min-w-0">
-      <div className="mb-5 rounded-lg border border-border bg-card p-5">
+      <div data-spatial-surface="content" className="mb-5 rounded-[20px] border p-5 sm:p-6">
         <div className="flex items-center gap-2">
-          <MonitorPlay className="h-5 w-5 text-emerald-400" />
-          <h2 className="text-lg font-semibold">{t("Exclusive client studio")}</h2>
+          <MonitorPlay className="h-5 w-5 text-[#AAB5FF] [.light_&]:text-[#4E63C6]" />
+          <h2 className="text-lg font-semibold tracking-[-0.015em]">{t("Exclusive client studio")}</h2>
         </div>
         <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
           {t("Dedicated production lanes for clients that need custom script libraries, asset rules, B-roll planning, voice pacing, music/SFX, CTA handling, and output conventions.")}

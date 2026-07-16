@@ -23,7 +23,7 @@ function DashboardShell({
 
   if (isLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#080A0E] [.light_&]:bg-[#F4F5F7]">
+      <div className="flex h-screen items-center justify-center bg-[#090D13] [.light_&]:bg-[#F2F3F5]">
         <div className="flex flex-col items-center gap-4">
           <div className="flex h-12 w-12 animate-pulse items-center justify-center rounded-[16px] border border-white/[0.12] bg-white/[0.06] shadow-none [.light_&]:border-[#485770]/[0.18] [.light_&]:bg-white/45">
             <svg className="h-6 w-6 text-white [.light_&]:text-[#4057D0]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -39,7 +39,7 @@ function DashboardShell({
   return (
     <div
       data-spatial-shell
-      className="relative isolate min-h-screen overflow-x-clip bg-[#080A0E] [.light_&]:bg-[#F4F5F7]"
+      className="relative isolate min-h-screen overflow-x-clip bg-[#090D13] [.light_&]:bg-[#F2F3F5]"
     >
       <SpatialTheme />
       <Sidebar />

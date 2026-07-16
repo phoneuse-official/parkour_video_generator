@@ -45,6 +45,20 @@ function formatScore(score: number | undefined): string {
   return Math.round(score).toString();
 }
 
+function ideasUnavailableMessage(lang: "en" | "zh"): string {
+  return lang === "zh"
+    ? "暂时无法加载灵感数据。请检查工作服务连接后重试。"
+    : "Ideas are temporarily unavailable. Check the worker connection, then try again.";
+}
+
+function retryActionLabel(lang: "en" | "zh"): string {
+  return lang === "zh" ? "重试" : "Try again";
+}
+
+function technicalDetailsLabel(lang: "en" | "zh"): string {
+  return lang === "zh" ? "技术详情" : "Technical details";
+}
+
 export default function DiscoveryPage() {
   const t = useT();
   const { lang } = useLanguage();
@@ -80,7 +94,7 @@ export default function DiscoveryPage() {
   }, [companyId, t]);
 
   useEffect(() => {
-    loadQueue().catch((error) => toast.error(error instanceof Error ? error.message : String(error)));
+    void loadQueue().catch(() => undefined);
   }, [loadQueue]);
 
   const entries = useMemo(() => queue?.entries ?? [], [queue]);
@@ -222,23 +236,29 @@ export default function DiscoveryPage() {
   };
 
   return (
-    <main className="min-h-screen p-6">
-      <div className="mx-auto flex max-w-7xl flex-col gap-5">
-        <div className="flex flex-col gap-4 border-b border-border pb-5 md:flex-row md:items-center md:justify-between">
+    <main
+      data-spatial-page
+      className="min-h-screen bg-transparent px-4 py-6 text-[#F3F5F7] [.light_&]:text-[#202630] sm:px-6 xl:px-8"
+    >
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
+        <header data-spatial-page-header className="flex flex-col gap-4 pb-1 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <div
+              data-spatial-surface="glass"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border border-white/[0.08] text-[#AAB5FF] [.light_&]:text-[#4E63C6]"
+            >
               <Lightbulb className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold">{t("Ideas")}</h1>
-              <p className="text-xs text-muted-foreground">{t("Idea inbox")}</p>
+              <h1 className="text-2xl font-semibold tracking-[-0.025em]">{t("Ideas")}</h1>
+              <p className="mt-1 text-sm text-[#A4ADB8] [.light_&]:text-[#526071]">{t("Idea inbox")}</p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
             <select
               aria-label={t("Company")}
-              className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              className="h-10 rounded-[12px] border border-border bg-background px-3 text-sm font-medium outline-none focus:border-[#667CF3]"
               value={companyId}
               onChange={(event) => setCompanyId(event.target.value as CompanyId)}
             >
@@ -252,7 +272,8 @@ export default function DiscoveryPage() {
               type="button"
               disabled={busy === "scan"}
               onClick={() => void runScan().catch((error) => toast.error(error.message))}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
+              data-spatial-primary
+              className="inline-flex h-10 items-center justify-center gap-2 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Search className="h-4 w-4" />
               {busy === "scan" ? t("Scanning...") : t("Scan for ideas")}
@@ -260,31 +281,33 @@ export default function DiscoveryPage() {
             <button
               type="button"
               disabled={busy !== null}
-              onClick={() => void runRefresh().catch((error) => toast.error(error.message))}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => void runRefresh().catch(() => toast.error(ideasUnavailableMessage(lang)))}
+              data-spatial-control
+              data-spatial-button="glass"
+              className="inline-flex h-10 items-center justify-center gap-2 px-4 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RefreshCw className="h-4 w-4" />
               {t("Refresh")}
             </button>
           </div>
-        </div>
+        </header>
 
         <section className="grid gap-3 md:grid-cols-3">
-          <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">{t("Brand")}</div>
-            <div className="mt-1 text-sm font-semibold">{activeCompany.name}</div>
+          <div data-spatial-surface="content" className="rounded-[18px] border border-border p-4">
+            <div className="text-xs font-medium text-muted-foreground">{t("Brand")}</div>
+            <div className="mt-2 text-lg font-semibold tracking-[-0.015em]">{activeCompany.name}</div>
           </div>
-          <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">{t("Ideas")}</div>
-            <div className="mt-1 text-sm font-semibold">{queue?.total ?? 0}</div>
+          <div data-spatial-surface="content" className="rounded-[18px] border border-border p-4">
+            <div className="text-xs font-medium text-muted-foreground">{t("Ideas")}</div>
+            <div className="mt-2 text-2xl font-semibold tabular-nums">{queue?.total ?? 0}</div>
           </div>
-          <div className="rounded-lg border border-border bg-card p-4">
-            <div className="text-xs text-muted-foreground">{t("Top score")}</div>
-            <div className="mt-1 text-sm font-semibold">{formatScore(topScore)}</div>
+          <div data-spatial-surface="content" className="rounded-[18px] border border-border p-4">
+            <div className="text-xs font-medium text-muted-foreground">{t("Top score")}</div>
+            <div className="mt-2 text-2xl font-semibold tabular-nums text-[#9FACFF] [.light_&]:text-[#4E63C6]">{formatScore(topScore)}</div>
           </div>
         </section>
 
-        <section className="rounded-lg border border-border bg-card p-5">
+        <section data-spatial-surface="glass" className="rounded-[22px] border border-white/[0.1] p-4 sm:p-6">
           <div className="mb-4 flex flex-col gap-1">
             <h2 className="text-sm font-semibold">{t("Candidate list")}</h2>
             <p className="text-xs text-muted-foreground">
@@ -294,12 +317,12 @@ export default function DiscoveryPage() {
 
           <div className="grid gap-3">
             {scanMessage && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+              <div className="rounded-[14px] border border-amber-500/25 bg-amber-500/[0.08] p-4 text-sm text-amber-200 [.light_&]:text-[#956C12]">
                 {scanMessage}
               </div>
             )}
             {initialLoading ? (
-              <div className="rounded-lg border border-border bg-background p-5">
+              <div data-spatial-surface="content" className="rounded-[16px] border border-border p-5">
                 <div className="h-4 w-40 animate-shimmer rounded" />
                 <div className="mt-4 grid gap-3">
                   {[0, 1, 2].map((item) => (
@@ -308,18 +331,37 @@ export default function DiscoveryPage() {
                 </div>
               </div>
             ) : queueError ? (
-              <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
-                {t("Ideas could not load: {error}", { error: queueError })}
+              <div role="alert" className="rounded-[14px] border border-red-500/25 bg-red-500/[0.08] p-5 text-sm text-red-200 [.light_&]:text-[#B53A45]">
+                <p className="font-medium">{ideasUnavailableMessage(lang)}</p>
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void loadQueue().catch(() => toast.error(ideasUnavailableMessage(lang)))}
+                    data-spatial-control
+                    data-spatial-button="glass"
+                    className="inline-flex h-9 items-center gap-2 px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {retryActionLabel(lang)}
+                  </button>
+                  <details className="text-xs text-red-200/75 [.light_&]:text-[#8E2E38]">
+                    <summary className="cursor-pointer select-none font-medium">
+                      {technicalDetailsLabel(lang)}
+                    </summary>
+                    <p className="mt-2 break-all font-mono text-[11px] leading-5">{queueError}</p>
+                  </details>
+                </div>
               </div>
             ) : (
               <>
                 {lang === "zh" && translationBusy && (
-                  <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-100">
+                  <div className="rounded-[14px] border border-blue-500/25 bg-blue-500/[0.08] px-4 py-3 text-sm text-blue-200 [.light_&]:text-[#4E63C6]">
                     {t("Translating candidate summaries...")}
                   </div>
                 )}
                 {lang === "zh" && translationError && (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+                  <div className="rounded-[14px] border border-amber-500/25 bg-amber-500/[0.08] px-4 py-3 text-sm text-amber-200 [.light_&]:text-[#956C12]">
                     {t("Chinese summaries could not load. English originals remain available under source details.")}
                   </div>
                 )}
@@ -333,7 +375,7 @@ export default function DiscoveryPage() {
                   />
                 ))}
                 {entries.length === 0 && (
-                  <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+                  <div data-spatial-inset className="rounded-[16px] border border-dashed border-border p-10 text-center text-sm leading-6 text-muted-foreground">
                     {t("No ideas in the local queue for {brand}. Run a scan after provider keys are configured, or paste an idea in Create.", {
                       brand: activeCompany.name,
                     })}
@@ -345,7 +387,9 @@ export default function DiscoveryPage() {
                       type="button"
                       disabled={candidatePage === 0}
                       onClick={() => setCandidatePage((current) => Math.max(0, current - 1))}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                      data-spatial-control
+                      data-spatial-button="glass"
+                      className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <ChevronLeft className="h-4 w-4" />
                       {t("Previous page")}
@@ -357,7 +401,9 @@ export default function DiscoveryPage() {
                       type="button"
                       disabled={candidatePage + 1 >= candidatePageCount}
                       onClick={() => setCandidatePage((current) => Math.min(candidatePageCount - 1, current + 1))}
-                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                      data-spatial-control
+                      data-spatial-button="glass"
+                      className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {t("Next page")}
                       <ChevronRight className="h-4 w-4" />

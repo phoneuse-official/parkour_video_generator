@@ -724,6 +724,47 @@ test("each inline task card owns its own always-visible variant map", async ({
   await expect(firstMap.locator("details, summary")).toHaveCount(0);
   await expect(secondMap.locator("details, summary")).toHaveCount(0);
   await expect(page.locator("[data-remix-variant-map]")).toHaveCount(2);
+  await expect(firstCard.locator("time[data-remix-created-at]")).toHaveAttribute(
+    "datetime",
+    firstParent.createdAt,
+  );
+  await expect(secondCard.locator("time[data-remix-created-at]")).toHaveAttribute(
+    "datetime",
+    secondParent.createdAt,
+  );
+});
+
+test("task creation time stays visible without squeezing a narrow title", async ({
+  page,
+}) => {
+  const parent = mockRemixJob({
+    id: "timestamp_parent",
+    title: "A deliberately long Remix task title that still needs room on mobile",
+    status: "PROCESSING",
+    createdAt: "2026-07-15T07:00:00Z",
+    updatedAt: "2026-07-15T08:30:00Z",
+  });
+  await mockBootstrap(page, () => [parent]);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/remix");
+
+  const taskCard = page.locator('[data-remix-task-card="job:timestamp_parent"]');
+  const createdTime = taskCard.locator("time[data-remix-created-at]");
+  const title = taskCard.getByRole("heading", { name: parent.title });
+
+  await expect(taskCard).toBeVisible();
+  await expect(createdTime).toBeVisible();
+  await expect(createdTime).toHaveAttribute("datetime", parent.createdAt);
+  await expect(createdTime).toHaveAttribute(
+    "title",
+    /Created:[\s\S]*Updated:/,
+  );
+  await expect(title).toBeVisible();
+
+  const titleBox = await title.boundingBox();
+  expect(titleBox).not.toBeNull();
+  expect(titleBox?.width ?? 0).toBeGreaterThan(180);
+  await expectNoHorizontalOverflow(page);
 });
 
 test("light task titles and numeric metadata keep the shell typeface", async ({
