@@ -8,6 +8,10 @@ Type=simple
 WorkingDirectory=/opt/parkourforge-current/services/video-worker
 EnvironmentFile=/opt/parkourforge/.env.local
 EnvironmentFile=/opt/parkourforge-current/deploy/systemd/parkourforge-runtime.env
+# Optional host-local override, loaded LAST so it wins: routes hot render
+# scratch (TMPDIR) to the 12G tmpfs at /data/parkourforge/tmp-ram on hosts
+# that provision it (fstab-persistent). Hosts without the file are unaffected.
+EnvironmentFile=-/etc/parkourforge/tmpdir-ram.env
 Environment=PATH=/opt/parkourforge-current/.runtime/python/bin:/opt/parkourforge-current/.runtime/node-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=PYTHONPATH=/opt/parkourforge-current/services/video-worker
 Environment=VIDEO_WORKER_PORT=8789
