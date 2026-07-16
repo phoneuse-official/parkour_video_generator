@@ -57,6 +57,12 @@ describe("frontend UX boundaries", () => {
     assert.match(spatial, /prefers-contrast: more/);
     assert.match(spatial, /@supports not \(\(-webkit-backdrop-filter/);
     assert.match(spatial, /forced-colors: active/);
+    assert.match(spatial, /var\(--forge-ease,/);
+    assert.match(spatial, /\[data-spatial-casting-caption\]/);
+    assert.match(
+      spatial,
+      /\.peer:focus-visible \+ \[data-spatial-casting-option\]/,
+    );
     assert.match(spatial, /\[data-spatial-primary\]:disabled/);
     assert.match(spatial, /\[data-spatial-control\]:focus-visible/);
     assert.match(spatial, /outline: 2px solid/);
@@ -236,7 +242,9 @@ describe("frontend UX boundaries", () => {
     assert.match(characters, /type="radio"/);
     assert.match(characters, /name=\{groupName\}/);
     assert.match(characters, /aspect-\[3\/4\]/);
-    assert.match(characterStage, /max-w-\[22rem\] grid-cols-2/);
+    assert.match(characterStage, /max-w-\[21rem\] grid-cols-2/);
+    assert.match(characterStage, /data-spatial-casting-caption/);
+    assert.match(characters, /data-spatial-casting-option/);
     assert.doesNotMatch(characters, /aria-pressed/);
   });
 
@@ -245,6 +253,9 @@ describe("frontend UX boundaries", () => {
     const inspector = component("remix-task-inspector.tsx");
     const variants = component("remix-variant-status-grid.tsx");
     const activeSummary = component("remix-active-jobs-summary.tsx");
+    const activeSummaryModel = component(
+      "remix-active-jobs-summary-model.ts",
+    );
     const batchVariantDialog = component("remix-batch-variant-dialog.tsx");
     const panel = component("remix-video-panel.tsx");
     const studioVariants = repoFile(
@@ -295,14 +306,20 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /t\("\{n\} active"/);
     assert.match(activeSummary, /href="\/remix"/);
     assert.match(activeSummary, /t\("No active workload"\)/);
-    assert.match(
-      activeSummary,
-      /window\.matchMedia\("\(min-width: 1280px\)"\)/,
-    );
-    assert.match(activeSummary, /xl:!block/);
-    assert.match(activeSummary, /top-3 hidden h-10 w-10[\s\S]*xl:inline-flex/);
-    assert.match(activeSummary, /pb-3 pt-4 xl:hidden/);
+    assert.match(activeSummary, /data-spatial-activity/);
+    assert.match(activeSummary, /const activeProgress =/);
+    assert.match(activeSummary, /conic-gradient/);
+    assert.match(activeSummary, /role="progressbar"/);
+    assert.match(activeSummary, /aria-valuenow=\{activeProgress\}/);
+    assert.match(activeSummaryModel, /groups\.flatMap/);
+    assert.doesNotMatch(activeSummary, /window\.matchMedia/);
+    assert.doesNotMatch(activeSummary, /<details[^>]*\sopen(?:=|\s|>)/);
+    assert.doesNotMatch(activeSummary, /xl:!block/);
+    assert.match(activeSummary, /data-spatial-button="glass"/);
     assert.doesNotMatch(activeSummary, /lg:absolute/);
+    assert.match(history, /data-spatial-workbench="tasks"/);
+    assert.match(history, /overflow-clip/);
+    assert.match(panel, /data-spatial-workbench="studio"/);
     assert.match(batchVariantDialog, /<Dialog\.Root/);
     assert.match(batchVariantDialog, /<Dialog\.Portal>/);
     assert.match(batchVariantDialog, /onCloseAutoFocus/);

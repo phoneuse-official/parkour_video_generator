@@ -140,7 +140,7 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
         <header className="pb-2">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex items-start gap-3 sm:items-center">
-              <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[#6375F5]/12 text-[#AAB4FF] ring-1 ring-inset ring-[#8E9AFF]/12 [.light_&]:bg-[#5868DC]/8 [.light_&]:text-[#4B5FDD] [.light_&]:ring-[#4B5FDD]/10 sm:mt-0">
+              <div data-spatial-surface="glass" className="relative mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] border border-white/[0.08] text-[#9EAAFF] [.light_&]:text-[#4057D0] sm:mt-0">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
@@ -166,12 +166,12 @@ export default function CreatePage({ searchParams }: CreatePageProps) {
               role="tablist"
               aria-label={t("Video generation mode")}
               data-spatial-segment
-              className="relative grid h-[52px] w-full min-w-0 grid-cols-3 rounded-[17px] border border-white/[0.1] p-1 xl:w-auto xl:min-w-[34rem]"
+              className="relative grid h-[54px] w-full min-w-0 grid-cols-3 rounded-[20px] border border-white/[0.1] p-1 xl:w-auto xl:min-w-[34rem]"
             >
               <span
                 data-spatial-segment-indicator
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[13px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[16px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
                 style={{
                   width: "calc((100% - 0.5rem) / 3)",
                   transform: `translateX(${activeTabIndex * 100}%)`,

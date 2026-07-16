@@ -98,7 +98,7 @@ export function Sidebar() {
     <aside
       data-spatial-surface="glass"
       className={cn(
-        "fixed bottom-3 left-3 right-3 z-40 flex h-14 w-auto rounded-[22px] border border-white/[0.1] bg-[#0D1117]/72 backdrop-blur-2xl transition-all duration-300 motion-reduce:transition-none [.light_&]:border-white/80 [.light_&]:bg-white/70 md:bottom-3 md:right-auto md:top-3 md:h-auto md:w-[64px] md:flex-col md:rounded-[24px]",
+        "fixed bottom-3 left-3 right-3 z-40 flex h-14 w-auto rounded-[24px] border border-white/[0.1] bg-[#0D1117]/72 backdrop-blur-2xl transition-all duration-300 motion-reduce:transition-none [.light_&]:border-white/80 [.light_&]:bg-white/70 md:bottom-3 md:right-auto md:top-3 md:h-auto md:w-[64px] md:flex-col md:rounded-[28px]",
         sidebarCollapsed ? "md:w-[64px]" : "md:w-[220px]",
       )}
     >
@@ -118,8 +118,8 @@ export function Sidebar() {
 
       {/* Quick Create */}
       <div className={cn("hidden px-2 pb-1 pt-3 md:block", sidebarCollapsed && "px-2")}>
-        <Link data-spatial-primary href="/create" aria-label={t("New Project")} className={cn("flex min-h-11 items-center justify-center gap-2 rounded-[12px] bg-[#6375F5] py-2 text-xs font-semibold text-white transition-all hover:bg-[#7383F7] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD] [.light_&]:hover:bg-[#4053CC]", sidebarCollapsed ? "px-2" : "px-3")}>
-          <Plus className="w-3.5 h-3.5" />
+        <Link data-spatial-control data-spatial-button="glass" href="/create" aria-label={t("New Project")} className={cn("flex min-h-11 items-center justify-center gap-2 py-2 text-xs font-semibold text-[#E3E7EE] transition-all motion-reduce:transition-none [.light_&]:text-[#253044]", sidebarCollapsed ? "px-2" : "px-3")}>
+          <Plus className="h-3.5 w-3.5 text-[#91A0FF] [.light_&]:text-[#4057D0]" />
           {!sidebarCollapsed && <span className="hidden md:inline">{t("New Project")}</span>}
         </Link>
       </div>
@@ -153,7 +153,7 @@ export function Sidebar() {
 
       {/* Theme Toggle */}
       <div className={cn("hidden px-2 pb-2 md:block", sidebarCollapsed && "px-1.5")}>
-        <button data-spatial-control aria-label={theme === "dark" ? t("Light Mode") : t("Dark Mode")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={cn("flex min-h-11 w-full items-center justify-center gap-2 rounded-[12px] border border-white/[0.09] py-2 text-xs font-medium text-muted-foreground transition-all hover:bg-white/[0.05] hover:text-foreground [.light_&]:border-white/80 [.light_&]:hover:bg-white/70", sidebarCollapsed && "px-0")}>
+        <button data-spatial-control data-spatial-button="glass" aria-label={theme === "dark" ? t("Light Mode") : t("Dark Mode")} onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className={cn("flex min-h-11 w-full items-center justify-center gap-2 py-2 text-xs font-medium text-muted-foreground transition-all hover:text-foreground", sidebarCollapsed && "px-0")}>
           {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           {!sidebarCollapsed && <span className="hidden md:inline">{theme === "dark" ? t("Light Mode") : t("Dark Mode")}</span>}
         </button>

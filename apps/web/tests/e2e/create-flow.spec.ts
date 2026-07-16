@@ -856,8 +856,12 @@ test("remix create shows a compact active-work summary that opens the task cente
   const summary = page
     .locator("summary")
     .filter({ hasText: "Remix worker jobs" });
+  const summaryPanel = summary.locator("xpath=..");
   await expect(summary).toContainText("3 active");
   await expect(summary).toContainText("1 failed");
+  await expect(summaryPanel).not.toHaveAttribute("open", "");
+  await summary.click();
+  await expect(summaryPanel).toHaveAttribute("open", "");
   await expect(
     page.getByRole("button", { name: "Refresh", exact: true }).first(),
   ).toBeVisible();

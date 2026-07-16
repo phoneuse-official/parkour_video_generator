@@ -387,6 +387,7 @@ export function RemixJobHistorySection({
           {visibleJobs.length > 0 ? (
             <button
               data-spatial-control
+              data-spatial-button="glass"
               type="button"
               onClick={() => {
                 if (hasSelection) clearSelectedJobs();
@@ -402,6 +403,7 @@ export function RemixJobHistorySection({
           ) : null}
           <button
             data-spatial-control
+            data-spatial-button="glass"
             type="button"
             onClick={() => void refreshJobs()}
             disabled={busy !== null}
@@ -418,7 +420,11 @@ export function RemixJobHistorySection({
         </div>
       </div>
 
-      <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(20rem,0.82fr)_minmax(25rem,1.18fr)] xl:items-start">
+      <div
+        data-spatial-workbench="tasks"
+        data-spatial-surface="content"
+        className="grid min-w-0 gap-0 overflow-clip rounded-[26px] border border-white/[0.08] [.light_&]:border-white/90 xl:grid-cols-[minmax(20rem,0.82fr)_minmax(25rem,1.18fr)] xl:items-start"
+      >
         <div data-spatial-surface="content" className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white">
           <div
             data-spatial-segment
@@ -611,7 +617,7 @@ export function RemixJobHistorySection({
         <div
           ref={inspectorAnchorRef}
           tabIndex={-1}
-          className="min-w-0 scroll-mt-4 outline-none"
+          className="min-w-0 scroll-mt-4 border-t border-white/[0.07] outline-none [.light_&]:border-[#DCE2EA] xl:border-l xl:border-t-0"
         >
           <RemixTaskInspector
             group={selectedGroup}

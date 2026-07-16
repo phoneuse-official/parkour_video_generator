@@ -1439,25 +1439,21 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   return (
     <div className="flex flex-col gap-6">
       {view === "create" ? (
-        <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[13.5rem_minmax(0,1fr)_18.5rem]">
-          <div className="min-w-0 xl:col-start-1 xl:row-start-1 xl:sticky xl:top-6">
-            <RemixWizardProgress
-              currentStep={wizardStep}
-              selectedSourceCount={selectedSourceCount}
-              charactersReady={charactersReady}
-              onStepChange={goToWizardStep}
-            />
-          </div>
-          <div className="min-w-0 xl:col-start-3 xl:row-start-1 xl:sticky xl:top-6">
-            <RemixActiveJobsSummary
-              groups={jobGroups}
-              onRefresh={refreshJobsFresh}
-            />
-          </div>
+        <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_18.5rem]">
           <div
+            data-spatial-workbench="studio"
             data-spatial-surface="content"
-            className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] [.light_&]:border-white/90 xl:col-start-2 xl:row-start-1"
+            className="min-w-0 overflow-hidden rounded-[26px] border border-white/[0.08] [.light_&]:border-white/90 xl:grid xl:grid-cols-[13.5rem_minmax(0,1fr)]"
           >
+            <div className="min-w-0 border-b border-white/[0.07] [.light_&]:border-[#DCE2EA] xl:border-b-0 xl:border-r">
+              <RemixWizardProgress
+                currentStep={wizardStep}
+                selectedSourceCount={selectedSourceCount}
+                charactersReady={charactersReady}
+                onStepChange={goToWizardStep}
+              />
+            </div>
+            <div className="min-w-0">
           <section className="min-w-0">
             <div className="grid min-w-0 gap-4">
               <div
@@ -2126,6 +2122,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               {wizardStep > 1 ? (
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={() =>
                     goToWizardStep((wizardStep - 1) as RemixWizardStep)
@@ -2172,6 +2169,10 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               ) : null}
             </div>
           </div>
+            </div>
+          </div>
+          <div className="min-w-0 xl:sticky xl:top-6">
+            <RemixActiveJobsSummary groups={jobGroups} onRefresh={refreshJobsFresh} />
           </div>
         </div>
       ) : (

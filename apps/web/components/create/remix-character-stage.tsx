@@ -43,19 +43,25 @@ function CastingSlotContent({
   editable: boolean;
 }) {
   const t = useT();
+  const optionLabel =
+    optionCount === 1 ? t("1 option") : t("{n} options", { n: optionCount });
 
   return (
-    <>
+    <span className="relative block overflow-hidden rounded-[14px]">
       <span className="relative block">
         {character ? (
           <RemixCharacterPortrait
             key={character.id}
             character={character}
+            className="rounded-[14px]"
             sizes="(max-width: 640px) 40vw, 10rem"
           />
         ) : (
-          <span className="flex aspect-[3/4] w-full items-center justify-center rounded-[10px] bg-[radial-gradient(circle_at_50%_30%,#283241_0%,#171C24_72%)] text-[#697180] [.light_&]:bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#EDF1F6_74%)] [.light_&]:text-[#9aa1ad]">
-            <UserRound className="h-7 w-7" aria-hidden="true" />
+          <span className="relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[14px] bg-[radial-gradient(circle_at_50%_22%,#2A3342_0%,#171B23_66%,#101319_100%)] text-[#7C8797] [.light_&]:bg-[radial-gradient(circle_at_50%_22%,#FFFFFF_0%,#EDF0F5_67%,#E4E8EF_100%)] [.light_&]:text-[#8B95A4]">
+            <span className="absolute inset-x-[16%] bottom-[-18%] aspect-square rounded-full border border-white/[0.08] bg-white/[0.035] [.light_&]:border-white/90 [.light_&]:bg-white/45" aria-hidden="true" />
+            <span className="relative grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-white/[0.035] shadow-[0_12px_32px_rgba(0,0,0,0.18)] [.light_&]:border-white/90 [.light_&]:bg-white/55 [.light_&]:shadow-[0_12px_30px_rgba(68,78,99,0.1)]">
+              <UserRound className="h-6 w-6 stroke-[1.5]" aria-hidden="true" />
+            </span>
           </span>
         )}
         {character ? (
@@ -64,28 +70,29 @@ function CastingSlotContent({
           </span>
         ) : null}
       </span>
-      <span className="mt-3 flex min-w-0 items-start gap-2 px-0.5 pb-0.5 text-left">
+      <span
+        data-spatial-casting-caption
+        className="absolute inset-x-2 bottom-2 flex min-w-0 items-center gap-2 rounded-[11px] border border-white/[0.12] bg-[#0B0E14]/72 px-3 py-2 text-left text-white shadow-[0_8px_24px_rgba(0,0,0,0.28)] backdrop-blur-xl [.light_&]:border-white/75 [.light_&]:bg-white/72 [.light_&]:text-[#171A21]"
+      >
         <span className="min-w-0 flex-1">
-          <span className="block text-xs font-semibold leading-4 text-[#9AA3AF] [.light_&]:text-[#687383]">
+          <span className="block truncate text-[11px] font-medium leading-4 tracking-[0.01em] text-white/75 [.light_&]:text-[#536070]">
             {title}
           </span>
-          <span className="mt-0.5 block truncate text-sm font-semibold leading-5 text-[#f3f4f7] [.light_&]:text-[#171a21]">
+          <span className="block truncate text-sm font-semibold leading-5">
             {character?.label ?? title}
           </span>
-          <span className="mt-1 block text-xs leading-4 text-[#7F8997] [.light_&]:text-[#667085]">
-            {optionCount === 1
-              ? t("1 option")
-              : t("{n} options", { n: optionCount })}
+          <span className="block truncate text-[11px] leading-4 text-white/70 [.light_&]:text-[#536070]">
+            {optionLabel}
           </span>
         </span>
         {editable ? (
           <ChevronRight
-            className="mt-3 h-4 w-4 shrink-0 text-[#8E9AFF] transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none [.light_&]:text-[#4B5FDD]"
+            className="h-4 w-4 shrink-0 text-[#A9B4FF] transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none [.light_&]:text-[#4B5FDD]"
             aria-hidden="true"
           />
         ) : null}
       </span>
-    </>
+    </span>
   );
 }
 
@@ -102,15 +109,15 @@ function CastingSlot({
     characters.find((character) => character.id === selectedId) ?? null;
   const editable = characters.length > 1;
   const slotClassName = cn(
-    "group block w-full min-w-0 rounded-[14px] border p-2.5",
+    "group block w-full min-w-0 rounded-[18px] border p-2",
     selectedCharacter
-      ? "border-[#303642] bg-[#151920] [.light_&]:border-[#dce1e8] [.light_&]:bg-white"
+      ? "border-[#7889F5]/50 bg-[#151923] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_28px_rgba(0,0,0,0.16)] [.light_&]:border-[#5369DB]/28 [.light_&]:bg-white/78 [.light_&]:shadow-[inset_0_1px_0_white,0_12px_28px_rgba(64,75,98,0.09)]"
       : "border-dashed border-[#353c47] bg-[#13171d] [.light_&]:border-[#cfd5de] [.light_&]:bg-[#f8f9fb]",
   );
 
   if (!editable) {
     return (
-      <div className={slotClassName}>
+      <div data-spatial-casting-card className={slotClassName}>
         <CastingSlotContent
           title={title}
           character={selectedCharacter}
@@ -126,10 +133,11 @@ function CastingSlot({
       <Dialog.Trigger asChild>
         <button
           data-spatial-lift
+          data-spatial-casting-card
           type="button"
           className={cn(
             slotClassName,
-            "cursor-pointer text-left transition duration-150 hover:border-[#6375F5]/70 hover:bg-[#171D26] motion-reduce:transform-none motion-reduce:transition-none [.light_&]:hover:border-[#4B5FDD]/60 [.light_&]:hover:bg-[#F7F8FA]",
+            "cursor-pointer text-left transition duration-150 hover:border-[#7F91FA]/65 hover:bg-[#181D27] motion-reduce:transform-none motion-reduce:transition-none [.light_&]:hover:border-[#4B5FDD]/45 [.light_&]:hover:bg-white/90",
           )}
           aria-label={t("Select {title}", {
             title: selectedCharacter
@@ -233,7 +241,7 @@ export function RemixCharacterStage({
         </div>
       </div>
 
-      <div className="mx-auto mt-7 grid w-full max-w-[22rem] grid-cols-2 gap-3.5 sm:gap-4">
+      <div className="mx-auto mt-7 grid w-full max-w-[21rem] grid-cols-2 gap-3 sm:gap-4">
         <CastingSlot
           title={t("Left track")}
           characters={leftCharacters}

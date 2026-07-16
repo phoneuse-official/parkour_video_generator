@@ -88,7 +88,15 @@ export function RemixCharacterPortrait({
           style={characterPreviewStyle(character)}
         />
       ) : (
-        <UserRound className="h-7 w-7" aria-hidden="true" />
+        <>
+          <span
+            className="absolute inset-x-[14%] bottom-[-20%] aspect-square rounded-full border border-white/[0.08] bg-white/[0.035] [.light_&]:border-white/85 [.light_&]:bg-white/45"
+            aria-hidden="true"
+          />
+          <span className="relative grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-white/[0.035] shadow-[0_12px_30px_rgba(0,0,0,0.18)] [.light_&]:border-white/90 [.light_&]:bg-white/55 [.light_&]:shadow-[0_12px_28px_rgba(68,78,99,0.1)]">
+            <UserRound className="h-6 w-6 stroke-[1.5]" aria-hidden="true" />
+          </span>
+        </>
       )}
       {hasUsablePreview && imageState === "loading" ? (
         <span
@@ -144,15 +152,17 @@ export function RemixCharacterChoiceGroup({
                   className="peer sr-only"
                 />
                 <span
+                  data-spatial-casting-option
                   className={cn(
-                    "relative flex min-w-0 flex-col rounded-[12px] border p-2 text-left transition duration-150 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[#6375F5] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#11161D] motion-reduce:transition-none [.light_&]:peer-focus-visible:ring-[#4B5FDD] [.light_&]:peer-focus-visible:ring-offset-white",
+                    "relative flex min-w-0 flex-col rounded-[16px] border p-2 text-left transition duration-150 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[#6375F5] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#11161D] motion-reduce:transition-none [.light_&]:peer-focus-visible:ring-[#4B5FDD] [.light_&]:peer-focus-visible:ring-offset-white",
                     selected
-                      ? "border-[#6375F5] bg-[#6375F5]/[0.09] [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#EEF0FF]"
-                      : "border-white/[0.08] bg-[#171D26] hover:border-white/[0.16] [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:hover:border-[#B8C1CD] [.light_&]:hover:bg-white",
+                      ? "border-[#788AF5]/70 bg-[#6375F5]/[0.075] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_24px_rgba(0,0,0,0.14)] [.light_&]:border-[#4B5FDD]/55 [.light_&]:bg-white/75 [.light_&]:shadow-[inset_0_1px_0_white,0_10px_24px_rgba(60,72,99,0.1)]"
+                      : "border-white/[0.08] bg-[#171B23]/80 hover:border-white/[0.16] hover:bg-[#1A1F29] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white/50 [.light_&]:hover:border-[#B8C1CD] [.light_&]:hover:bg-white/82",
                   )}
                 >
                   <RemixCharacterPortrait
                     character={character}
+                    className="rounded-[12px]"
                     sizes="(max-width: 640px) 42vw, 9rem"
                   />
                   <span className="mt-2 flex min-w-0 items-start gap-2 px-0.5 pb-0.5">

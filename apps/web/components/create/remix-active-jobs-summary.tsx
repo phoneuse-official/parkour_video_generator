@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Activity, ArrowUpRight, ChevronDown, RefreshCw } from "lucide-react";
+import { activeWorkloadCompletionPercent } from "@/components/create/remix-active-jobs-summary-model";
 import type { RemixJobGroup } from "@/components/create/remix-panel-model";
 import { useT } from "@/lib/i18n";
 
@@ -45,7 +46,6 @@ export function RemixActiveJobsSummary({
   onRefresh,
 }: RemixActiveJobsSummaryProps) {
   const t = useT();
-  const [wideLayout, setWideLayout] = useState(false);
   const [refreshState, setRefreshState] = useState<
     "idle" | "refreshing" | "error"
   >("idle");
@@ -54,16 +54,11 @@ export function RemixActiveJobsSummary({
   );
 
   useEffect(() => {
-    const media = window.matchMedia("(min-width: 1280px)");
-    const syncLayout = () => setWideLayout(media.matches);
     const syncFailureCutoff = () =>
       setRecentFailureCutoff(Date.now() - RECENT_FAILURE_WINDOW_MS);
-    syncLayout();
     syncFailureCutoff();
-    media.addEventListener("change", syncLayout);
     const cutoffTimer = window.setInterval(syncFailureCutoff, 60_000);
     return () => {
-      media.removeEventListener("change", syncLayout);
       window.clearInterval(cutoffTimer);
     };
   }, []);
@@ -97,6 +92,7 @@ export function RemixActiveJobsSummary({
   const failedJobCount =
     activeGroups.reduce((total, group) => total + group.failedCount, 0) +
     recentFailedGroups.reduce((total, group) => total + group.failedCount, 0);
+  const activeProgress = activeWorkloadCompletionPercent(activeGroups);
 
   const workloadSummary = (
     <>
@@ -125,24 +121,32 @@ export function RemixActiveJobsSummary({
   return (
     <details
       data-spatial-surface="glass"
-      open={wideLayout || undefined}
-      onToggle={(event) => {
-        if (wideLayout && !event.currentTarget.open) {
-          event.currentTarget.open = true;
-        }
-      }}
-      className="group relative min-w-0 overflow-hidden rounded-[22px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
+      data-spatial-activity
+      className="group relative min-w-0 overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
     >
       <summary
-        tabIndex={wideLayout ? -1 : 0}
-        aria-disabled={wideLayout}
-        className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] motion-reduce:transition-none [.light_&]:hover:bg-white/40 [.light_&]:focus-visible:ring-[#4B5FDD] xl:cursor-default xl:px-5 xl:py-4 xl:pr-16 [&::-webkit-details-marker]:hidden"
+        className="flex min-h-[4.5rem] cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] motion-reduce:transition-none [.light_&]:hover:bg-white/45 [.light_&]:focus-visible:ring-[#4B5FDD] [&::-webkit-details-marker]:hidden"
       >
-        <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]">
-          <Activity className="h-4 w-4" aria-hidden="true" />
+        <span
+          role="progressbar"
+          aria-label={t("Total progress")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={activeProgress}
+          className="relative grid h-10 w-10 shrink-0 place-items-center text-[#9EAAFF] [.light_&]:text-[#4057D0]"
+        >
+          <span
+            className="absolute inset-0 rounded-full"
+            style={{
+              background: `conic-gradient(${failedJobCount > 0 && activeJobCount === 0 ? "#F06F73" : "#667CF3"} ${Math.max(activeProgress, activeJobCount > 0 ? 8 : 0)}%, rgba(137, 147, 163, 0.14) 0)`,
+            }}
+            aria-hidden="true"
+          />
+          <span className="absolute inset-[3px] rounded-full bg-[#11151C]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] [.light_&]:bg-white/85" />
+          <Activity className="relative h-4 w-4" aria-hidden="true" />
           {activeJobCount > 0 || failedJobCount > 0 ? (
             <span
-              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5] shadow-[0_0_0_3px_rgba(99,117,245,0.12)]" : "bg-[#F06F73]"}`}
+              className={`absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5] shadow-[0_0_0_3px_rgba(99,117,245,0.12)]" : "bg-[#F06F73]"}`}
             />
           ) : null}
         </span>
@@ -155,32 +159,13 @@ export function RemixActiveJobsSummary({
           </span>
         </span>
         <ChevronDown
-          className="h-4 w-4 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383] xl:hidden"
+          className="h-4 w-4 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383]"
           aria-hidden="true"
         />
       </summary>
 
-      <button
-        data-spatial-control
-        type="button"
-        onClick={() => void refresh()}
-        disabled={refreshState === "refreshing"}
-        aria-label={
-          refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
-        }
-        title={
-          refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
-        }
-        className="absolute right-4 top-3 hidden h-10 w-10 items-center justify-center rounded-[11px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-white/80 [.light_&]:text-[#667085] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#18212B] xl:inline-flex"
-      >
-        <RefreshCw
-          className={`h-4 w-4 ${refreshState === "refreshing" ? "motion-safe:animate-spin" : ""}`}
-          aria-hidden="true"
-        />
-      </button>
-
-      <div className="border-t border-white/[0.07] [.light_&]:border-[#E8ECF0] xl:!block">
-        <div className="flex items-center justify-between px-5 pb-3 pt-4 xl:hidden">
+      <div className="border-t border-white/[0.07] [.light_&]:border-[#E8ECF0]">
+        <div className="flex items-center justify-between px-5 pb-3 pt-4">
           <div className="min-w-0">
             <div className="text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
               {t("Active workload")}
@@ -191,6 +176,7 @@ export function RemixActiveJobsSummary({
           </div>
           <button
             data-spatial-control
+            data-spatial-button="glass"
             type="button"
             onClick={() => void refresh()}
             disabled={refreshState === "refreshing"}
