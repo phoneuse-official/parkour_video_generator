@@ -14,7 +14,11 @@ from app.case_learning import build_learning_prompt_block
 from app.config import CASE_LEARNING_MEMORY, ENV_FILE
 from app.extraction_policy import must_cut_policy_block, preserve_policy_block
 from app.hard_ad_qa_scope import hard_ad_creator_exception_block
-from app.negative_profile import build_negative_profile_prompt_block, load_negative_profile
+from app.negative_profile import (
+    build_negative_profile_prompt_block,
+    load_negative_profile,
+    normalized_negative_profile,
+)
 from app.video_case_loop import (
     clamp_bbox,
     clamp_circle,
@@ -510,6 +514,15 @@ def apply_negative_profile_clamps(
     return updated, events
 
 
+def take_negative_profile_prune_events(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for row in rows:
+        row_events = row.pop("_negative_profile_prune_events", [])
+        if isinstance(row_events, list):
+            events.extend(event for event in row_events if isinstance(event, dict))
+    return events
+
+
 def reason_is_suspiciously_generic(row: dict[str, object]) -> bool:
     text = str(row.get("reason") or row.get("notes") or "").strip().lower()
     if not text:
@@ -635,15 +648,15 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
             continue
         width = float(rect.get("w", 0.0))
         height = float(rect.get("h", 0.0))
+        area = width * height
         generic_reason = reason_is_suspiciously_generic(current)
         reviewer_fallback = row_has_reviewer_fallback(current)
         source_evidence = row_has_source_evidence(current)
         isolated = left_action == "full_green" and right_action == "full_green"
         isolated_tiny_keep = isolated and height <= 0.08
-        transition_large_keep = width >= 0.8 and height >= 0.34 and isolated and generic_reason and not source_evidence
-        weak_transition_keep = generic_reason and isolated and not source_evidence
+        weak_transition_keep = generic_reason and isolated and not source_evidence and area < 0.10
         reviewer_fallback_keep = reviewer_fallback and width >= 0.8 and height >= 0.34
-        if not (isolated_tiny_keep or transition_large_keep or weak_transition_keep or reviewer_fallback_keep):
+        if not (isolated_tiny_keep or weak_transition_keep or reviewer_fallback_keep):
             continue
         replacement = copy.deepcopy(pruned[index])
         replacement["action"] = "full_green"
@@ -662,13 +675,14 @@ def conservative_prune_rows(rows: list[dict[str, object]]) -> tuple[list[dict[st
                     "y": round(float(rect.get("y", 0.0)), 4),
                     "w": round(width, 4),
                     "h": round(height, 4),
+                    "area": round(area, 4),
                 },
                 "rule": (
                     "isolated_tiny_keep"
                     if isolated_tiny_keep
                     else "reviewer_fallback_keep"
                     if reviewer_fallback_keep
-                    else ("isolated_large_keep" if transition_large_keep else "generic_transition_keep")
+                    else "generic_transition_keep"
                 ),
             }
         )
@@ -758,6 +772,13 @@ def run_full_video_plan_segmented(
     negative_profile = load_negative_profile(negative_profile_path)
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
     character_tracks = list(negative_profile.get("character_tracks") or [])
+    trusted_negative_profile, _negative_profile_warnings = normalized_negative_profile(
+        negative_profile,
+        frame_width=width,
+        frame_height=height,
+    )
+    template_prune_subtitle_tracks = list(trusted_negative_profile.get("subtitle_tracks") or [])
+    template_prune_character_tracks = list(trusted_negative_profile.get("character_tracks") or [])
     planner_rows: dict[float, dict[str, object]] = {}
 
     def is_timeout_like(exc: Exception) -> bool:
@@ -800,6 +821,8 @@ def run_full_video_plan_segmented(
                     final_authority=not reviewer_enabled,
                     temperature=planner_temperature,
                     extra_text_blocks=extra_text_blocks,
+                    subtitle_tracks=template_prune_subtitle_tracks,
+                    character_tracks=template_prune_character_tracks,
                 )
                 return target_time, row
             except Exception as exc:
@@ -895,6 +918,8 @@ def run_full_video_plan_segmented(
                     max_attempts=REVIEWER_MAX_ATTEMPTS,
                     temperature=reviewer_temperature,
                     extra_text_blocks=extra_text_blocks,
+                    subtitle_tracks=template_prune_subtitle_tracks,
+                    character_tracks=template_prune_character_tracks,
                 )
             except Exception as exc:
                 raw_path.write_text(
@@ -932,12 +957,14 @@ def run_full_video_plan_segmented(
         reviewed_rows = {key: dict(value) for key, value in planner_rows.items()}
         reviewer_target_times = set()
     reviewed_frame_rows = deterministic_smooth_rows(sorted_rows(reviewed_rows))
+    template_prune_events = take_negative_profile_prune_events(reviewed_frame_rows)
     reviewed_frame_rows, negative_profile_clamp_events = apply_negative_profile_clamps(
         reviewed_frame_rows,
         duration=duration,
         subtitle_tracks=subtitle_tracks,
         character_tracks=character_tracks,
     )
+    negative_profile_clamp_events = [*template_prune_events, *negative_profile_clamp_events]
     reviewed_frame_rows, conservative_prune_events = conservative_prune_rows(reviewed_frame_rows)
     reviewed_frame_rows = stabilize_top_ui_rows(reviewed_frame_rows)
     frame_plan_payload = {

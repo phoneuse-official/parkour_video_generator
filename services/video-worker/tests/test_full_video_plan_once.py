@@ -11,6 +11,7 @@ sys.path.insert(0, str(WORKER_ROOT))
 sys.modules.setdefault("cv2", types.SimpleNamespace())
 
 import run_full_video_plan_once as planner  # noqa: E402
+from app.video_case_loop import normalize_plan_row  # noqa: E402
 
 
 def full_green(time_sec: float) -> dict[str, object]:
@@ -105,13 +106,154 @@ class FullVideoPlanOnceTests(unittest.TestCase):
         self.assertEqual(pruned[1]["action"], "keep_regions")
         self.assertEqual(events, [])
 
-    def test_conservative_prune_still_removes_unreviewed_isolated_large_keep(self) -> None:
+    def test_conservative_prune_keeps_unreviewed_isolated_large_keep(self) -> None:
         rows = [full_green(0.0), keep_rect(4.0, notes="short"), full_green(8.0)]
+
+        pruned, events = planner.conservative_prune_rows(rows)
+
+        self.assertEqual(pruned[1]["action"], "keep_regions")
+        self.assertEqual(events, [])
+
+    def test_conservative_prune_removes_weak_isolated_keep_below_area_threshold(self) -> None:
+        rows = [
+            full_green(0.0),
+            keep_rect(
+                4.0,
+                notes="short",
+                rect={"shape": "rect", "x": 0.3, "y": 0.2, "w": 0.4, "h": 0.2},
+            ),
+            full_green(8.0),
+        ]
 
         pruned, events = planner.conservative_prune_rows(rows)
 
         self.assertEqual(pruned[1]["action"], "full_green")
         self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["rule"], "generic_transition_keep")
+        self.assertEqual(events[0]["rect"]["area"], 0.08)
+
+    def test_conservative_prune_keeps_weak_isolated_keep_at_area_threshold(self) -> None:
+        rows = [
+            full_green(0.0),
+            keep_rect(
+                4.0,
+                notes="short",
+                rect={"shape": "rect", "x": 0.25, "y": 0.2, "w": 0.5, "h": 0.2},
+            ),
+            full_green(8.0),
+        ]
+
+        pruned, events = planner.conservative_prune_rows(rows)
+
+        self.assertEqual(pruned[1]["action"], "keep_regions")
+        self.assertEqual(events, [])
+
+    def test_profile_backed_template_pruning_preserves_bottom_region_without_overlap(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.1, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        normalized = normalize_plan_row(
+            4.0,
+            {"action": "keep_regions", "regions_norm": [region], "reason": "source panel"},
+            1080,
+            1920,
+            subtitle_tracks=subtitle_tracks,
+            character_tracks=[],
+        )
+
+        self.assertEqual(normalized["action"], "keep_regions")
+        self.assertEqual(normalized["regions_norm"], [region])
+        self.assertNotIn("_negative_profile_prune_events", normalized)
+
+    def test_profile_backed_template_pruning_logs_active_bottom_overlap(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        character_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "regions_norm": [{"shape": "rect", "x": 0.75, "y": 0.75, "w": 0.2, "h": 0.2}],
+            }
+        ]
+
+        normalized = normalize_plan_row(
+            4.0,
+            {"action": "keep_regions", "regions_norm": [region], "reason": "source panel"},
+            1080,
+            1920,
+            subtitle_tracks=[],
+            character_tracks=character_tracks,
+        )
+        events = planner.take_negative_profile_prune_events([normalized])
+
+        self.assertEqual(normalized["action"], "full_green")
+        self.assertEqual(normalized["regions_norm"], [])
+        self.assertEqual(events[0]["rule"], "negative_profile_template_region")
+        self.assertEqual(events[0]["sources"], ["character"])
+        self.assertNotIn("_negative_profile_prune_events", normalized)
+
+    def test_profile_backed_template_pruning_keeps_other_regions_in_same_frame(self) -> None:
+        top = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.6, "h": 0.3}
+        bottom = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.65, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        normalized = normalize_plan_row(
+            4.0,
+            {"action": "keep_regions", "regions_norm": [top, bottom], "reason": "source panels"},
+            1080,
+            1920,
+            subtitle_tracks=subtitle_tracks,
+            character_tracks=[],
+        )
+        events = planner.take_negative_profile_prune_events([normalized])
+
+        self.assertEqual(normalized["action"], "keep_regions")
+        self.assertEqual(normalized["regions_norm"], [top])
+        self.assertEqual(normalized["bbox_norm"], {"x": 0.1, "y": 0.1, "w": 0.6, "h": 0.3})
+        self.assertEqual(len(events), 1)
+
+    def test_profile_prune_preserves_bbox_fallback_and_discards_false_event(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.65, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        normalized = normalize_plan_row(
+            4.0,
+            {
+                "action": "keep_regions",
+                "regions_norm": [region],
+                "bbox_norm": {"x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18},
+                "reason": "source panel",
+            },
+            1080,
+            1920,
+            subtitle_tracks=subtitle_tracks,
+            character_tracks=[],
+        )
+
+        self.assertEqual(normalized["action"], "keep_regions")
+        self.assertEqual(normalized["regions_norm"], [region])
+        self.assertNotIn("_negative_profile_prune_events", normalized)
 
 
 if __name__ == "__main__":

@@ -215,7 +215,94 @@ def normalize_regions(payload: object, width: int, height: int) -> list[dict[str
     return regions
 
 
-def prune_template_regions(regions: list[dict[str, object]]) -> list[dict[str, object]]:
+def _finite_float(value: object) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def _region_bounds_norm(region: dict[str, object]) -> tuple[float, float, float, float] | None:
+    if str(region.get("shape") or "rect") == "circle":
+        cx = _finite_float(region.get("cx"))
+        cy = _finite_float(region.get("cy"))
+        radius = _finite_float(region.get("r"))
+        if cx is None or cy is None or radius is None or radius <= 0.0:
+            return None
+        return cx - radius, cy - radius, cx + radius, cy + radius
+    x = _finite_float(region.get("x"))
+    y = _finite_float(region.get("y"))
+    w = _finite_float(region.get("w"))
+    h = _finite_float(region.get("h"))
+    if x is None or y is None or w is None or h is None or w <= 0.0 or h <= 0.0:
+        return None
+    return x, y, x + w, y + h
+
+
+def _region_overlap_norm(left: dict[str, object], right: dict[str, object]) -> tuple[float, float]:
+    left_bounds = _region_bounds_norm(left)
+    right_bounds = _region_bounds_norm(right)
+    if left_bounds is None or right_bounds is None:
+        return 0.0, 0.0
+    lx0, ly0, lx1, ly1 = left_bounds
+    rx0, ry0, rx1, ry1 = right_bounds
+    return (
+        max(0.0, min(lx1, rx1) - max(lx0, rx0)),
+        max(0.0, min(ly1, ry1) - max(ly0, ry0)),
+    )
+
+
+def active_negative_overlap_sources(
+    region: dict[str, object],
+    target_time: float | None,
+    subtitle_tracks: list[dict[str, object]] | None,
+    character_tracks: list[dict[str, object]] | None,
+) -> list[str]:
+    if target_time is None:
+        return []
+    sources: set[str] = set()
+    for track in subtitle_tracks or []:
+        confidence = _finite_float(track.get("confidence"))
+        if confidence is None or confidence < 50.0:
+            continue
+        start = _finite_float(track.get("start"))
+        if start is None:
+            continue
+        end = _finite_float(track.get("end"))
+        end = start if end is None else end
+        band = track.get("band_norm")
+        if start <= target_time <= end and isinstance(band, dict):
+            overlap_x, overlap_y = _region_overlap_norm(region, band)
+            if overlap_x > 0.05 and overlap_y > 0.01:
+                sources.add("subtitle")
+    for track in character_tracks or []:
+        confidence = _finite_float(track.get("confidence"))
+        if confidence is None or confidence < 70.0:
+            continue
+        start = _finite_float(track.get("start"))
+        if start is None:
+            continue
+        end = _finite_float(track.get("end"))
+        end = start if end is None else end
+        if not (start <= target_time <= end):
+            continue
+        for character_region in track.get("regions_norm") or []:
+            if isinstance(character_region, dict):
+                overlap_x, overlap_y = _region_overlap_norm(region, character_region)
+                if overlap_x > 0.08 and overlap_y > 0.01:
+                    sources.add("character")
+    return sorted(sources)
+
+
+def prune_template_regions(
+    regions: list[dict[str, object]],
+    *,
+    target_time: float | None = None,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
+    events: list[dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
     if not regions:
         return regions
     rects = [region for region in regions if region.get("shape") == "rect"]
@@ -225,14 +312,36 @@ def prune_template_regions(regions: list[dict[str, object]]) -> list[dict[str, o
         w = float(region["w"])
         h = float(region["h"])
         x = float(region.get("x") or 0.0)
-        # Template overlays live bottom-center/right (character PNG, subtitle
-        # chips) or hug the bottom band. A blanket lower-half prune deleted
-        # legit small source panels (confirmed: a bottom-LEFT logo card the
-        # planner correctly boxed) — restrict to the template zones.
+        # A bottom-touching source panel is preserved unless the negative
+        # profile proves that an active subtitle/character track overlaps it.
+        # Non-bottom center/right template cleanup retains its existing scope.
         center_x = x + w / 2.0
         touches_bottom_band = y + h >= 0.85
-        in_template_zone = center_x >= 0.45 or touches_bottom_band
-        if y >= 0.52 and w <= 0.46 and h <= 0.32 and in_template_zone:
+        candidate = y >= 0.52 and w <= 0.46 and h <= 0.32
+        overlap_sources = active_negative_overlap_sources(
+            region,
+            target_time,
+            subtitle_tracks,
+            character_tracks,
+        ) if touches_bottom_band else []
+        should_prune = candidate and (
+            bool(overlap_sources) if touches_bottom_band else center_x >= 0.45
+        )
+        if should_prune:
+            if events is not None and touches_bottom_band:
+                events.append(
+                    {
+                        "time_sec": round(float(target_time or 0.0), 3),
+                        "rule": "negative_profile_template_region",
+                        "sources": overlap_sources,
+                        "old_rect": {
+                            "x": round(x, 4),
+                            "y": round(y, 4),
+                            "w": round(w, 4),
+                            "h": round(h, 4),
+                        },
+                    }
+                )
             continue
         kept_rects.append(region)
     circles = [region for region in regions if region.get("shape") == "circle"]
@@ -333,11 +442,27 @@ def top_edge_circle_false_cropped(
     return float(repair_regions[0]["r"]) <= float(current["r"]) + 0.01
 
 
-def regions_from_payload(payload: dict[str, object], width: int, height: int) -> list[dict[str, object]]:
+def regions_from_payload(
+    payload: dict[str, object],
+    width: int,
+    height: int,
+    *,
+    target_time: float | None = None,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
+    negative_profile_events: list[dict[str, object]] | None = None,
+) -> list[dict[str, object]]:
     regions = payload.get("regions_norm")
     if regions is None:
         regions = payload.get("corrected_regions_norm")
-    parsed = prune_template_regions(normalize_regions(regions, width, height))
+    event_count = len(negative_profile_events) if negative_profile_events is not None else 0
+    parsed = prune_template_regions(
+        normalize_regions(regions, width, height),
+        target_time=target_time,
+        subtitle_tracks=subtitle_tracks,
+        character_tracks=character_tracks,
+        events=negative_profile_events,
+    )
     if parsed:
         return parsed
     bbox = payload.get("bbox_norm")
@@ -345,6 +470,8 @@ def regions_from_payload(payload: dict[str, object], width: int, height: int) ->
         bbox = payload.get("corrected_bbox_norm")
     rect = clamp_bbox(bbox if isinstance(bbox, dict) else None, width, height)
     if rect:
+        if negative_profile_events is not None:
+            del negative_profile_events[event_count:]
         return [{"shape": "rect", **rect}]
     return []
 
@@ -984,20 +1111,39 @@ def render_overlay_clip(
     cap.release()
 
 
-def normalize_plan_row(target_time: float, payload: dict[str, object], width: int, height: int) -> dict[str, object]:
+def normalize_plan_row(
+    target_time: float,
+    payload: dict[str, object],
+    width: int,
+    height: int,
+    *,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
     action = str(payload.get("action") or payload.get("corrected_action") or "full_green").strip().lower()
     if action == "keep_bbox":
         action = "keep_regions"
     if action not in {"keep_regions", "full_green"}:
         action = "full_green"
     reason = str(payload.get("reason") or payload.get("notes") or "")
-    regions = regions_from_payload(payload, width, height)
+    negative_profile_events: list[dict[str, object]] = []
+    regions = regions_from_payload(
+        payload,
+        width,
+        height,
+        target_time=target_time,
+        subtitle_tracks=subtitle_tracks,
+        character_tracks=character_tracks,
+        negative_profile_events=negative_profile_events,
+    )
     if regions and text_mentions_nonmaterial_circle(reason):
         regions = [region for region in regions if region.get("shape") != "circle"]
-    if action == "full_green" or not regions:
-        action = "full_green"
+    if action == "full_green":
+        negative_profile_events.clear()
         regions = []
-    return {
+    elif not regions:
+        action = "full_green"
+    normalized = {
         "time_sec": round(float(target_time), 3),
         "action": action,
         "confidence": normalize_score(payload.get("confidence", payload.get("score", 0.0))),
@@ -1058,6 +1204,9 @@ def normalize_plan_row(target_time: float, payload: dict[str, object], width: in
         else None,
         "notes": reason,
     }
+    if negative_profile_events:
+        normalized["_negative_profile_prune_events"] = negative_profile_events
+    return normalized
 
 
 def frame_has_strong_ui_signal(frame_path: Path, region: dict[str, object] | None = None) -> bool:
@@ -1296,6 +1445,8 @@ def request_plan_for_time_image_fallback(
     plan_intent: str = "extract_material",
     temperature: float | None = None,
     extra_text_blocks: list[str] | None = None,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     clip_duration, _width, _height, _fps = video_duration(original_clip)
     safe_end = max(0.0, clip_duration - 0.04)
@@ -1338,7 +1489,14 @@ def request_plan_for_time_image_fallback(
         temperature=temperature,
     )
     raw_path.write_text(raw_text, encoding="utf-8")
-    normalized = normalize_plan_row(target_time, extract_json(raw_text), width, height)
+    normalized = normalize_plan_row(
+        target_time,
+        extract_json(raw_text),
+        width,
+        height,
+        subtitle_tracks=subtitle_tracks,
+        character_tracks=character_tracks,
+    )
     regions = list(normalized.get("regions_norm") or [])
     if len(regions) == 1 and regions[0].get("shape") == "rect":
         region = regions[0]
@@ -1429,10 +1587,22 @@ def request_plan_for_time(
     plan_intent: str = "extract_material",
     temperature: float | None = None,
     extra_text_blocks: list[str] | None = None,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     cached = load_cached_json(raw_path, stage="planner")
     if cached is not None:
-        return apply_near_fullframe_guardrail(normalize_plan_row(target_time, cached, width, height), target_frame)
+        return apply_near_fullframe_guardrail(
+            normalize_plan_row(
+                target_time,
+                cached,
+                width,
+                height,
+                subtitle_tracks=subtitle_tracks,
+                character_tracks=character_tracks,
+            ),
+            target_frame,
+        )
     content = build_plan_prompt(
         target_time,
         clip_start,
@@ -1459,7 +1629,17 @@ def request_plan_for_time(
             temperature=temperature,
         )
         raw_path.write_text(raw_text, encoding="utf-8")
-        return apply_near_fullframe_guardrail(normalize_plan_row(target_time, extract_json(raw_text), width, height), target_frame)
+        return apply_near_fullframe_guardrail(
+            normalize_plan_row(
+                target_time,
+                extract_json(raw_text),
+                width,
+                height,
+                subtitle_tracks=subtitle_tracks,
+                character_tracks=character_tracks,
+            ),
+            target_frame,
+        )
     except Exception as primary_exc:
         try:
             return request_plan_for_time_image_fallback(
@@ -1478,6 +1658,8 @@ def request_plan_for_time(
                 plan_intent=plan_intent,
                 temperature=temperature,
                 extra_text_blocks=extra_text_blocks,
+                subtitle_tracks=subtitle_tracks,
+                character_tracks=character_tracks,
             )
         except Exception as image_exc:
             raise RuntimeError(f"{primary_exc} | image-only fallback failed: {image_exc}") from image_exc
@@ -1501,12 +1683,21 @@ def request_audit_for_time(
     max_attempts: int = 5,
     temperature: float | None = None,
     extra_text_blocks: list[str] | None = None,
+    subtitle_tracks: list[dict[str, object]] | None = None,
+    character_tracks: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     cached = load_cached_json(raw_path, stage="audit")
     if cached is not None:
         payload = cached
         if bool(payload.get("needs_change")):
-            normalized = normalize_plan_row(target_time, payload, width, height)
+            normalized = normalize_plan_row(
+                target_time,
+                payload,
+                width,
+                height,
+                subtitle_tracks=subtitle_tracks,
+                character_tracks=character_tracks,
+            )
             normalized["notes"] = f"audit: {payload.get('reason', '')}".strip()
             return apply_near_fullframe_guardrail(normalized, target_frame)
         row = dict(current_row)
@@ -1539,7 +1730,14 @@ def request_audit_for_time(
     raw_path.write_text(raw_text, encoding="utf-8")
     payload = extract_json(raw_text)
     if bool(payload.get("needs_change")):
-        normalized = normalize_plan_row(target_time, payload, width, height)
+        normalized = normalize_plan_row(
+            target_time,
+            payload,
+            width,
+            height,
+            subtitle_tracks=subtitle_tracks,
+            character_tracks=character_tracks,
+        )
         normalized["notes"] = f"audit: {payload.get('reason', '')}".strip()
         return apply_near_fullframe_guardrail(normalized, target_frame)
     row = dict(current_row)
