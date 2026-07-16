@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import math
 from pathlib import Path
@@ -276,6 +277,149 @@ def reviewer_has_final_regions(issue: dict[str, object]) -> bool:
     return suggested_action in {"adjust_regions", "keep_regions"} and bool(suggested_keyframes)
 
 
+def frame_bbox_from_regions(regions: list[dict[str, object]]) -> dict[str, float] | None:
+    if not regions:
+        return None
+    left = min(
+        float(region["cx"]) - float(region["r"])
+        if region.get("shape") == "circle"
+        else float(region["x"])
+        for region in regions
+    )
+    top = min(
+        float(region["cy"]) - float(region["r"])
+        if region.get("shape") == "circle"
+        else float(region["y"])
+        for region in regions
+    )
+    right = max(
+        float(region["cx"]) + float(region["r"])
+        if region.get("shape") == "circle"
+        else float(region["x"]) + float(region["w"])
+        for region in regions
+    )
+    bottom = max(
+        float(region["cy"]) + float(region["r"])
+        if region.get("shape") == "circle"
+        else float(region["y"]) + float(region["h"])
+        for region in regions
+    )
+    x = max(0.0, min(1.0, left))
+    y = max(0.0, min(1.0, top))
+    return {
+        "x": round(x, 6),
+        "y": round(y, 6),
+        "w": round(max(0.0, min(1.0, right) - x), 6),
+        "h": round(max(0.0, min(1.0, bottom) - y), 6),
+    }
+
+
+def nearest_frame_row(frames: list[dict[str, object]], target_time: float) -> dict[str, object]:
+    if not frames:
+        return {
+            "time_sec": round(target_time, 3),
+            "action": "full_green",
+            "regions_norm": [],
+            "bbox_norm": None,
+        }
+    return copy.deepcopy(
+        min(
+            frames,
+            key=lambda row: (
+                abs(float(row.get("time_sec", 0.0)) - target_time),
+                float(row.get("time_sec", 0.0)),
+            ),
+        )
+    )
+
+
+def suggested_regions_at(issue: dict[str, object], target_time: float) -> list[dict[str, object]]:
+    keyframes = [
+        keyframe
+        for keyframe in list(issue.get("suggested_regions_keyframes") or [])
+        if isinstance(keyframe, dict) and isinstance(keyframe.get("regions_norm"), list)
+    ]
+    if keyframes:
+        nearest = min(
+            keyframes,
+            key=lambda keyframe: abs(float(keyframe.get("t", target_time)) - target_time),
+        )
+        return [copy.deepcopy(region) for region in nearest.get("regions_norm") or [] if isinstance(region, dict)]
+    direct = issue.get("suggested_regions_norm") or issue.get("regions_norm")
+    if isinstance(direct, list):
+        return [copy.deepcopy(region) for region in direct if isinstance(region, dict)]
+    return []
+
+
+def repaired_frame_row(
+    base: dict[str, object],
+    issue: dict[str, object],
+    target_time: float,
+) -> dict[str, object] | None:
+    action = str(issue.get("suggested_action") or "").strip().lower()
+    repaired = copy.deepcopy(base)
+    repaired["time_sec"] = round(target_time, 3)
+    if action == "full_green":
+        repaired["action"] = "full_green"
+        repaired["regions_norm"] = []
+        repaired["bbox_norm"] = None
+    elif action in {"adjust_regions", "keep_regions"}:
+        regions = suggested_regions_at(issue, target_time)
+        if not regions:
+            return None
+        repaired["action"] = "keep_regions"
+        repaired["regions_norm"] = regions
+        repaired["bbox_norm"] = frame_bbox_from_regions(regions)
+    else:
+        return None
+    note = str(repaired.get("notes") or repaired.get("reason") or "").strip()
+    description = str(issue.get("description") or "manual crop repair").strip()
+    repaired["notes"] = f"{note} | qa repair: {description}".strip(" |")
+    return repaired
+
+
+def apply_repairs_to_frames(
+    frames: list[dict[str, object]],
+    issues: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], int]:
+    rows_by_time = {
+        round(float(row.get("time_sec", 0.0)), 3): copy.deepcopy(row)
+        for row in frames
+        if isinstance(row, dict)
+    }
+    changed = 0
+    for issue in issues:
+        start = round(float(issue.get("start", 0.0)), 3)
+        end = round(float(issue.get("end", start)), 3)
+        if end < start:
+            start, end = end, start
+        issue_changed = False
+        current_rows = [rows_by_time[key] for key in sorted(rows_by_time)]
+        restore = nearest_frame_row(current_rows, end)
+        restore["time_sec"] = end
+        patch_times = {
+            time_sec
+            for time_sec in rows_by_time
+            if start - 1e-6 <= time_sec < end - 1e-6
+        }
+        patch_times.add(start)
+        if end - start > 0.001:
+            patch_times.add(round(end - min(0.001, (end - start) / 2.0), 3))
+        for time_sec in sorted(patch_times):
+            base = rows_by_time.get(time_sec) or nearest_frame_row(current_rows, time_sec)
+            repaired = repaired_frame_row(base, issue, time_sec)
+            if repaired is None:
+                continue
+            if rows_by_time.get(time_sec) != repaired:
+                rows_by_time[time_sec] = repaired
+                changed += 1
+                issue_changed = True
+        if issue_changed and end > start and rows_by_time.get(end) != restore:
+            rows_by_time[end] = restore
+            changed += 1
+    return [rows_by_time[key] for key in sorted(rows_by_time)], changed
+
+
 def main() -> int:
     args = parse_args()
     full_plan_path = Path(args.full_plan)
@@ -298,6 +442,28 @@ def main() -> int:
             float(issue.get("start", 0.0)),
         ),
     )
+    frame_rows = [row for row in list(full_plan.get("frames") or []) if isinstance(row, dict)]
+    if frame_rows:
+        repaired_frames, changed_frames = apply_repairs_to_frames(frame_rows, issues)
+        repaired = dict(full_plan)
+        repaired["frames"] = repaired_frames
+        repaired["repair_source_qa"] = str(qa_path)
+        repaired["repair_changed_frames"] = changed_frames
+        repaired["repair_changed_segments"] = changed_frames
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(repaired, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(
+            json.dumps(
+                {
+                    "output": str(output_path),
+                    "changed_segments": changed_frames,
+                    "changed_frames": changed_frames,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
     segments = list(full_plan.get("segments") or [])
     negative_profile = load_negative_profile(negative_profile_path)
     subtitle_tracks = list(negative_profile.get("subtitle_tracks") or [])
