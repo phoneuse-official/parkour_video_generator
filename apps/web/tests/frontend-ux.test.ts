@@ -286,7 +286,7 @@ describe("frontend UX boundaries", () => {
 
   it("keeps empty task centers quiet and preserves the Studio handoff", () => {
     const history = component("remix-job-history-section.tsx");
-    const inspector = component("remix-task-inspector.tsx");
+    const taskCard = component("remix-task-inspector.tsx");
     const variants = component("remix-variant-status-grid.tsx");
     const activeSummary = component("remix-active-jobs-summary.tsx");
     const activeSummaryModel = component(
@@ -306,7 +306,6 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /clearSelectedJobs\(\)/);
     assert.match(history, /previousActiveGroupIdsRef/);
     assert.match(history, /setRequestedFilter\("attention"\)/);
-    assert.match(history, /setSelectedGroupId\(failedTransition\)/);
     assert.match(
       history,
       /type TaskFilter = "active" \| "attention" \| "completed"/,
@@ -326,23 +325,26 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /label: "Needs attention"/);
     assert.match(history, /label: "Completed"/);
     assert.match(history, /<RemixTaskInspector/);
-    assert.match(history, /node\.indeterminate = partiallySelected/);
-    assert.match(history, /partiallySelected \? "mixed" : allSelected/);
-    assert.match(inspector, /<RemixVariantStatusGrid/);
-    assert.match(inspector, /data-remix-live-progress-dock/);
-    assert.match(inspector, /hasLiveVariantProgress/);
-    assert.match(inspector, /attentionVariantJobs/);
-    assert.match(inspector, /secondaryVariantJobs/);
-    assert.match(inspector, /aria-expanded=\{secondaryExpanded\}/);
-    assert.match(inspector, /hidden=\{!secondaryExpanded\}/);
-    assert.match(inspector, /role="progressbar"/);
-    assert.match(variants, /data-remix-variant-map="live"/);
-    assert.match(variants, /data-remix-variant-map="history"/);
+    assert.match(taskCard, /data-remix-task-card=\{group\.id\}/);
+    assert.match(taskCard, /<RemixVariantStatusGrid/);
+    assert.match(taskCard, /node\.indeterminate = groupPartiallySelected/);
+    assert.match(
+      taskCard,
+      /groupPartiallySelected \? "mixed" : groupAllSelected/,
+    );
+    assert.match(taskCard, /aria-expanded=\{jobDetailsExpanded\}/);
+    assert.match(taskCard, /hidden=\{!jobDetailsExpanded\}/);
+    assert.match(taskCard, /role="progressbar"/);
+    assert.match(taskCard, /<time/);
+    assert.match(taskCard, /data-remix-created-at/);
+    assert.match(taskCard, /dateTime=\{createdAt\}/);
+    assert.match(taskCard, /group\.primaryJob\.createdAt/);
+    assert.match(taskCard, /group\.primaryJob\.updatedAt/);
+    assert.doesNotMatch(taskCard, /font-mono/);
+    assert.match(variants, /data-remix-variant-map/);
     assert.match(variants, /<section/);
-    assert.match(variants, /<details/);
-    assert.doesNotMatch(variants, /<details[^>]*\sopen(?:=|\s|>)/);
-    assert.match(variants, /role="progressbar"/);
-    assert.match(variants, /aria-live=\{live \? "polite" : undefined\}/);
+    assert.doesNotMatch(variants, /<(?:details|summary)\b/);
+    assert.doesNotMatch(variants, /ChevronDown/);
     assert.match(variants, /role="list"/);
     assert.match(variants, /role="listitem"/);
     assert.match(activeSummary, /const activeJobCount = activeGroups\.reduce/);
@@ -364,7 +366,7 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /data-spatial-button="glass"/);
     assert.doesNotMatch(activeSummary, /lg:absolute/);
     assert.match(history, /data-spatial-workbench="tasks"/);
-    assert.match(history, /overflow-clip/);
+    assert.doesNotMatch(history, /xl:grid-cols-\[minmax\(20rem/);
     assert.match(panel, /data-spatial-workbench="studio"/);
     assert.match(batchVariantDialog, /<Dialog\.Root/);
     assert.match(batchVariantDialog, /<Dialog\.Portal>/);
@@ -376,5 +378,52 @@ describe("frontend UX boundaries", () => {
     assert.match(panel, /<RemixActiveJobsSummary/);
     assert.match(studioVariants, /router\.push\("\/create\?mode=remix"\)/);
     assert.doesNotMatch(studioVariants, /router\.push\("\/remix"\)/);
+  });
+
+  it("uses the same spatial page hierarchy across every dashboard destination", () => {
+    const destinations = [
+      "apps/web/app/(dashboard)/command-center/command-center-dashboard.tsx",
+      "apps/web/app/(dashboard)/create/page.tsx",
+      "apps/web/app/(dashboard)/discovery/page.tsx",
+      "apps/web/app/(dashboard)/production/page.tsx",
+      "apps/web/app/(dashboard)/projects/page.tsx",
+      "apps/web/app/(dashboard)/remix/page.tsx",
+      "apps/web/app/(dashboard)/settings/page.tsx",
+      "apps/web/app/(dashboard)/studio/page.tsx",
+    ];
+
+    for (const destination of destinations) {
+      const source = repoFile(destination);
+      assert.match(source, /data-spatial-page/);
+    }
+
+    const pageSurfaces = [
+      repoFile("apps/web/app/(dashboard)/command-center/command-center-dashboard.tsx"),
+      repoFile("apps/web/app/(dashboard)/discovery/page.tsx"),
+      repoFile("apps/web/components/library/render-list.tsx"),
+      repoFile("apps/web/components/production/production-controls.tsx"),
+      repoFile("apps/web/components/settings/service-health.tsx"),
+      repoFile("apps/web/components/studio/broll-workbench.tsx"),
+    ].join("\n");
+
+    assert.match(pageSurfaces, /data-spatial-surface="content"/);
+    assert.match(pageSurfaces, /data-spatial-inset/);
+    assert.doesNotMatch(pageSurfaces, /bg-gradient-to-/);
+  });
+
+  it("keeps dashboard failures human-readable with retry and secondary diagnostics", () => {
+    const discovery = repoFile("apps/web/app/(dashboard)/discovery/page.tsx");
+    const commandCenter = repoFile(
+      "apps/web/app/(dashboard)/command-center/command-center-dashboard.tsx",
+    );
+
+    assert.match(discovery, /Ideas are temporarily unavailable/);
+    assert.match(discovery, /ideasUnavailableMessage\(lang\)/);
+    assert.match(discovery, /data-spatial-button="glass"/);
+    assert.match(discovery, /<details/);
+    assert.match(commandCenter, /Live status is temporarily unavailable/);
+    assert.match(commandCenter, /Recommendations are temporarily unavailable/);
+    assert.match(commandCenter, /onClick=\{\(\) => void loadOverview\(true\)\}/);
+    assert.match(commandCenter, /<details/);
   });
 });

@@ -43,33 +43,33 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
   const rows = formatActivityRows(events);
 
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold">{t("Daily100 activity")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Daily100 activity")}</h2>
+          <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
             {t("Live source, script, render, upload, and skip events from the current Daily100 run.")}
           </p>
         </div>
-        <Activity className="h-4 w-4 text-blue-400" />
+        <Activity className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
       </div>
 
       {rows.length === 0 ? (
-        <div className="mt-4 rounded-lg bg-background p-4 text-sm text-muted-foreground">
+        <div data-spatial-inset className="mt-4 rounded-[16px] border border-dashed border-white/[0.1] p-6 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]">
           {t("No Daily100 events yet. Remix worker activity is shown in Command Center and Create.")}
         </div>
       ) : (
-        <div className="mt-4 max-h-96 overflow-y-auto rounded-lg bg-background">
+        <div data-spatial-inset className="mt-4 max-h-96 overflow-y-auto rounded-[16px] border border-white/[0.08] [.light_&]:border-black/[0.08]">
           {rows.map((row) => (
             <div
               key={row.key}
-              className="grid gap-3 border-b border-border/60 p-3 last:border-b-0 sm:grid-cols-[88px_96px_1fr_auto]"
+              className="grid gap-3 border-b border-white/[0.07] p-3.5 last:border-b-0 [.light_&]:border-black/[0.07] sm:grid-cols-[88px_110px_1fr_auto]"
             >
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Clock3 className="h-3.5 w-3.5" />
                 {row.timeLabel}
               </div>
-              <div className="text-xs font-semibold uppercase tracking-wide text-blue-300">
+              <div className="text-xs font-medium text-[#AAB5FF] [.light_&]:text-[#4E63C6]">
                 {activityStageLabel(row.stage, t)}
               </div>
               <div className="min-w-0">
@@ -84,7 +84,7 @@ export function RecentActivity({ events }: { events?: ProductionActivityEvent[] 
               </div>
               <div className="flex items-center justify-end gap-2">
                 {row.sopLabel && (
-                  <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-100">
+                  <span className="rounded-full border border-[#D7A63C]/25 bg-[#D7A63C]/8 px-2 py-0.5 text-xs font-medium text-[#E8CA83] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/7 [.light_&]:text-[#76540E]">
                     {t(row.sopLabel)}
                   </span>
                 )}

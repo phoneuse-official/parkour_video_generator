@@ -26,6 +26,26 @@ import { cn } from "@/lib/utils";
 
 type HealthStatus = "online" | "offline" | "review";
 
+function monitorUnavailableMessage(lang: "en" | "zh"): string {
+  return lang === "zh"
+    ? "暂时无法读取运行状态。请检查工作服务连接后重试。"
+    : "Live status is temporarily unavailable. Check the worker connection, then try again.";
+}
+
+function assistantUnavailableMessage(lang: "en" | "zh"): string {
+  return lang === "zh"
+    ? "暂时无法生成运行建议。你仍可查看其余实时状态并稍后重试。"
+    : "Recommendations are temporarily unavailable. You can still review live status and try again shortly.";
+}
+
+function retryActionLabel(lang: "en" | "zh"): string {
+  return lang === "zh" ? "重试" : "Try again";
+}
+
+function technicalDetailsLabel(lang: "en" | "zh"): string {
+  return lang === "zh" ? "技术详情" : "Technical details";
+}
+
 type Overview = {
   generatedAt: string;
   generatedRoot: string;
@@ -237,23 +257,23 @@ function percent(value: number, total: number): number {
 }
 
 function healthTone(status: HealthStatus): string {
-  if (status === "online") return "border-green-500/30 text-green-400";
-  if (status === "offline") return "border-red-500/30 text-red-400";
-  return "border-amber-500/30 text-amber-400";
+  if (status === "online") return "border-[#55C998]/25 bg-[#55C998]/7 text-[#55C998] [.light_&]:border-[#167A53]/20 [.light_&]:bg-[#167A53]/6 [.light_&]:text-[#167A53]";
+  if (status === "offline") return "border-[#F06F73]/28 bg-[#F06F73]/7 text-[#F06F73] [.light_&]:border-[#B53A45]/22 [.light_&]:bg-[#B53A45]/6 [.light_&]:text-[#B53A45]";
+  return "border-[#D7A63C]/28 bg-[#D7A63C]/7 text-[#D7A63C] [.light_&]:border-[#956C12]/22 [.light_&]:bg-[#956C12]/6 [.light_&]:text-[#956C12]";
 }
 
 function recommendationTone(tone: string): string {
-  if (tone === "success") return "border-green-500/30 bg-green-500/10 text-green-200";
-  if (tone === "danger") return "border-red-500/30 bg-red-500/10 text-red-100";
-  if (tone === "warning") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
-  return "border-blue-500/30 bg-blue-500/10 text-blue-100";
+  if (tone === "success") return "border-[#55C998]/22 bg-[#55C998]/7 text-[#C8F1DF] [.light_&]:border-[#167A53]/18 [.light_&]:bg-[#167A53]/6 [.light_&]:text-[#166A4A]";
+  if (tone === "danger") return "border-[#F06F73]/25 bg-[#F06F73]/7 text-[#FFD7D9] [.light_&]:border-[#B53A45]/20 [.light_&]:bg-[#B53A45]/6 [.light_&]:text-[#8E2E38]";
+  if (tone === "warning") return "border-[#D7A63C]/25 bg-[#D7A63C]/7 text-[#F3DDAA] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/6 [.light_&]:text-[#76540E]";
+  return "border-[#7F8EFF]/22 bg-[#6375F5]/7 text-[#DDE1FF] [.light_&]:border-[#4E63C6]/18 [.light_&]:bg-[#4E63C6]/6 [.light_&]:text-[#4054B9]";
 }
 
 function workloadStatusTone(status: "running" | "queued" | "idle" | "review"): string {
-  if (status === "running") return "border-green-500/30 bg-green-500/10 text-green-200";
-  if (status === "queued") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
-  if (status === "review") return "border-red-500/30 bg-red-500/10 text-red-100";
-  return "border-border bg-background text-muted-foreground";
+  if (status === "running") return "border-[#55C998]/22 bg-[#55C998]/7 text-[#79D7B0] [.light_&]:border-[#167A53]/18 [.light_&]:bg-[#167A53]/6 [.light_&]:text-[#167A53]";
+  if (status === "queued") return "border-[#D7A63C]/24 bg-[#D7A63C]/7 text-[#E8CA83] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/6 [.light_&]:text-[#76540E]";
+  if (status === "review") return "border-[#F06F73]/25 bg-[#F06F73]/7 text-[#F59397] [.light_&]:border-[#B53A45]/20 [.light_&]:bg-[#B53A45]/6 [.light_&]:text-[#B53A45]";
+  return "border-white/[0.08] bg-white/[0.035] text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]";
 }
 
 function workloadStatusLabel(status: "running" | "queued" | "idle" | "review"): string {
@@ -422,14 +442,14 @@ function HealthCard({
 }) {
   const t = useT();
   return (
-    <article className="rounded-lg border border-border bg-card p-4">
+    <article data-spatial-surface="content" className="rounded-[20px] border border-white/[0.1] p-4.5 sm:p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-xs text-muted-foreground">{t(label)}</div>
-          <div className="mt-1 text-sm font-semibold capitalize">{t(statusLabel ?? status)}</div>
-          <div className="mt-1 truncate text-xs text-muted-foreground">{translatedDetail(detail, t)}</div>
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t(label)}</div>
+          <div className="mt-1.5 text-sm font-semibold capitalize text-[#F3F5F7] [.light_&]:text-[#202630]">{t(statusLabel ?? status)}</div>
+          <div className="mt-1 truncate text-xs text-[#929CAA] [.light_&]:text-[#526071]">{translatedDetail(detail, t)}</div>
         </div>
-        <div className={cn("rounded-full border p-1.5", healthTone(status))}>
+        <div className={cn("rounded-full border p-2", healthTone(status))}>
           {status === "online" ? (
             <CheckCircle2 className="h-4 w-4" />
           ) : status === "offline" ? (
@@ -456,14 +476,14 @@ function MetricCard({
 }) {
   const t = useT();
   return (
-    <article className="rounded-lg border border-border bg-background p-4">
+    <article data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-xs text-muted-foreground">{t(label)}</div>
-          <div className="mt-2 text-2xl font-semibold">{value}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{t(detail)}</div>
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t(label)}</div>
+          <div className="mt-2 text-2xl font-semibold tracking-[-0.025em] tabular-nums text-[#F3F5F7] [.light_&]:text-[#202630]">{value}</div>
+          <div className="mt-1 text-xs leading-5 text-[#929CAA] [.light_&]:text-[#526071]">{t(detail)}</div>
         </div>
-        <Icon className="h-5 w-5 text-blue-400" />
+        <Icon className="h-5 w-5 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
       </div>
     </article>
   );
@@ -474,21 +494,21 @@ function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
   const { lang } = useLanguage();
   const hasActiveWork = lane.total > 0 || lane.running > 0 || lane.waiting > 0;
   return (
-    <article className="rounded-lg border border-border bg-background p-4">
+    <article data-spatial-inset className="rounded-[18px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold">{t(lane.label)}</h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{laneDetail(lane, t)}</p>
+          <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t(lane.label)}</h3>
+          <p className="mt-1 text-xs leading-5 text-[#929CAA] [.light_&]:text-[#526071]">{laneDetail(lane, t)}</p>
         </div>
-        <span className={cn("rounded-md border px-2 py-1 text-[11px] font-semibold", workloadStatusTone(lane.status))}>
+        <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", workloadStatusTone(lane.status))}>
           {t(workloadStatusLabel(lane.status))}
         </span>
       </div>
 
       <div className="mt-4">
         <div className="flex items-end justify-between gap-3">
-          <div className="text-2xl font-semibold">{hasActiveWork ? `${lane.progress}%` : t("Idle")}</div>
-          <div className="text-xs text-muted-foreground">
+          <div className="text-2xl font-semibold tracking-[-0.025em] tabular-nums text-[#F3F5F7] [.light_&]:text-[#202630]">{hasActiveWork ? `${lane.progress}%` : t("Idle")}</div>
+          <div className="text-xs tabular-nums text-[#929CAA] [.light_&]:text-[#687383]">
             {hasActiveWork
               ? t("{completed}/{total} complete", {
                   completed: lane.completed,
@@ -497,23 +517,23 @@ function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
               : t("No active run")}
           </div>
         </div>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-blue-500" style={{ width: `${lane.progress}%` }} />
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
+          <div className="h-full rounded-full bg-[#6375F5] [.light_&]:bg-[#4E63C6]" style={{ width: `${lane.progress}%` }} />
         </div>
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-xs">
-        <div className="rounded-md bg-card p-2">
-          <div className="text-muted-foreground">{t("Completed")}</div>
-          <div className="mt-1 font-semibold">{lane.completed}</div>
+        <div className="rounded-[10px] border border-white/[0.06] bg-white/[0.025] p-2.5 [.light_&]:border-black/[0.06] [.light_&]:bg-white/30">
+          <div className="text-[#929CAA] [.light_&]:text-[#687383]">{t("Completed")}</div>
+          <div className="mt-1 font-semibold tabular-nums">{lane.completed}</div>
         </div>
-        <div className="rounded-md bg-card p-2">
-          <div className="text-muted-foreground">{t("Waiting")}</div>
-          <div className="mt-1 font-semibold">{lane.waiting}</div>
+        <div className="rounded-[10px] border border-white/[0.06] bg-white/[0.025] p-2.5 [.light_&]:border-black/[0.06] [.light_&]:bg-white/30">
+          <div className="text-[#929CAA] [.light_&]:text-[#687383]">{t("Waiting")}</div>
+          <div className="mt-1 font-semibold tabular-nums">{lane.waiting}</div>
         </div>
-        <div className="rounded-md bg-card p-2">
-          <div className="text-muted-foreground">{t("Running")}</div>
-          <div className="mt-1 font-semibold">{lane.running}</div>
+        <div className="rounded-[10px] border border-white/[0.06] bg-white/[0.025] p-2.5 [.light_&]:border-black/[0.06] [.light_&]:bg-white/30">
+          <div className="text-[#929CAA] [.light_&]:text-[#687383]">{t("Running")}</div>
+          <div className="mt-1 font-semibold tabular-nums">{lane.running}</div>
         </div>
       </div>
 
@@ -523,7 +543,7 @@ function WorkloadLaneCard({ lane }: { lane: WorkloadLane }) {
             ? t("Updated {time}", { time: formatTime(lane.updatedAt, lang === "zh" ? "zh-CN" : undefined) })
             : t("No recent update")}
         </div>
-        <Link href={lane.href} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-400 hover:text-blue-300">
+        <Link href={lane.href} className="inline-flex items-center gap-1 text-xs font-medium text-[#AAB5FF] transition hover:text-white [.light_&]:text-[#4E63C6] [.light_&]:hover:text-[#3144B8]">
           {t("Open")}
           <ArrowRight className="h-3.5 w-3.5" />
         </Link>
@@ -538,18 +558,18 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
   const overall = workload.overall;
   const system = overview.health.system;
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h2 className="text-base font-semibold">{t("Active workload")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Active workload")}</h2>
+          <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
             {t("Current queue status for Remix, Exclusive client batches, and Daily100 production.")}
           </p>
         </div>
         <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
-          <div className="rounded-lg border border-border bg-background px-3 py-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Server className="h-4 w-4 text-blue-400" />
+          <div data-spatial-inset className="rounded-[14px] border border-white/[0.08] px-3.5 py-3 [.light_&]:border-black/[0.08]">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">
+              <Server className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
               {t("vCPU load")}
             </div>
             <div className="mt-1 text-sm font-semibold">
@@ -562,9 +582,9 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
                 : t("VPS resource metrics unavailable")}
             </div>
           </div>
-          <div className="rounded-lg border border-border bg-background px-3 py-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Activity className="h-4 w-4 text-blue-400" />
+          <div data-spatial-inset className="rounded-[14px] border border-white/[0.08] px-3.5 py-3 [.light_&]:border-black/[0.08]">
+            <div className="flex items-center gap-2 text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">
+              <Activity className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
               {t("RAM used")}
             </div>
             <div className="mt-1 text-sm font-semibold">
@@ -620,8 +640,8 @@ function WorkloadOverview({ overview }: { overview: Overview }) {
         />
       </div>
 
-      <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-green-500" style={{ width: `${overall.progress}%` }} />
+      <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
+        <div className="h-full rounded-full bg-[#55C998] [.light_&]:bg-[#167A53]" style={{ width: `${overall.progress}%` }} />
       </div>
 
       <div className="mt-5 grid gap-4 lg:grid-cols-3">
@@ -670,26 +690,26 @@ function SchedulerQueue({
 
   if (!scheduler) return null;
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold">{t("VPS scheduler")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("VPS scheduler")}</h2>
+          <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
             {t("Heavy work is interleaved by priority and live VPS capacity.")}
           </p>
         </div>
-        <div className="text-xs text-muted-foreground">
+        <div className="text-xs tabular-nums text-[#929CAA] [.light_&]:text-[#687383]">
           {scheduler.running} {t("running")} · {scheduler.queued} {t("queued")} · {scheduler.paused} {t("paused")}
         </div>
       </div>
       <div className="mt-4 grid gap-2">
         {scheduler.tasks.length > 0 ? scheduler.tasks.map((task) => (
-          <div key={task.id} className="flex flex-col gap-3 rounded-lg border border-border bg-background p-3 lg:flex-row lg:items-center">
+          <div key={task.id} data-spatial-inset className="flex flex-col gap-3 rounded-[15px] border border-white/[0.08] p-3.5 [.light_&]:border-black/[0.08] lg:flex-row lg:items-center">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="truncate text-sm font-semibold">{task.label}</span>
+                <span className="truncate text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{task.label}</span>
                 <span className={cn(
-                  "rounded-md border px-2 py-0.5 text-[11px] font-semibold",
+                  "rounded-full border px-2 py-0.5 text-[11px] font-medium",
                   workloadStatusTone(
                     task.status === "failed" ? "review" : task.status === "paused" ? "idle" : task.status,
                   ),
@@ -701,7 +721,7 @@ function SchedulerQueue({
                 {t("Priority {priority} · {units} resource units", { priority: task.priority, units: task.resourceUnits })}
               </div>
               {task.lastError && (
-                <div className="mt-1 truncate text-xs text-amber-300" title={task.lastError}>
+                <div className="mt-1 truncate text-xs text-[#D7A63C] [.light_&]:text-[#956C12]" title={task.lastError}>
                   {schedulerReasonLabel(task.lastError, t)}
                 </div>
               )}
@@ -713,7 +733,7 @@ function SchedulerQueue({
                 aria-label={t("Raise priority")}
                 disabled={busyTaskId === task.id}
                 onClick={() => void updateTask(task.id, "reprioritize", task.priority + 10)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#AAB2BE] transition hover:bg-white/[0.04] hover:text-white disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>
@@ -723,7 +743,7 @@ function SchedulerQueue({
                 aria-label={t("Lower priority")}
                 disabled={busyTaskId === task.id}
                 onClick={() => void updateTask(task.id, "reprioritize", task.priority - 10)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#AAB2BE] transition hover:bg-white/[0.04] hover:text-white disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
               >
                 <ArrowDown className="h-4 w-4" />
               </button>
@@ -734,7 +754,7 @@ function SchedulerQueue({
                   aria-label={t(task.status === "failed" ? "Retry" : "Resume")}
                   disabled={busyTaskId === task.id}
                   onClick={() => void updateTask(task.id, "resume")}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-green-500/30 text-green-300 hover:bg-green-500/10 disabled:opacity-50"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#55C998]/24 text-[#79D7B0] transition hover:bg-[#55C998]/8 disabled:opacity-45 [.light_&]:border-[#167A53]/20 [.light_&]:text-[#167A53] [.light_&]:hover:bg-[#167A53]/7"
                 >
                   <Play className="h-4 w-4" />
                 </button>
@@ -745,7 +765,7 @@ function SchedulerQueue({
                   aria-label={t("Pause")}
                   disabled={busyTaskId === task.id}
                   onClick={() => void updateTask(task.id, "pause")}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted disabled:opacity-50"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#AAB2BE] transition hover:bg-white/[0.04] hover:text-white disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
                 >
                   <Pause className="h-4 w-4" />
                 </button>
@@ -756,19 +776,19 @@ function SchedulerQueue({
                 aria-label={t("Cancel")}
                 disabled={busyTaskId === task.id}
                 onClick={() => void updateTask(task.id, "cancel")}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-red-500/30 text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#F06F73]/25 text-[#F59397] transition hover:bg-[#F06F73]/8 disabled:opacity-45 [.light_&]:border-[#B53A45]/20 [.light_&]:text-[#B53A45] [.light_&]:hover:bg-[#B53A45]/7"
               >
                 <XCircle className="h-4 w-4" />
               </button>
             </div>
           </div>
         )) : (
-          <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+          <div className="rounded-[15px] border border-dashed border-white/[0.1] p-6 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]">
             {t("No scheduled work.")}
           </div>
         )}
       </div>
-      {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+      {error && <p className="mt-3 text-sm text-[#F06F73] [.light_&]:text-[#B53A45]">{error}</p>}
     </section>
   );
 }
@@ -809,22 +829,22 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
   }, [lang, loadInsight]);
 
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex min-w-0 gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">
+          <div data-spatial-inset className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] border border-white/[0.08] text-[#9EAAFF] [.light_&]:border-black/[0.08] [.light_&]:text-[#4E63C6]">
             <Bot className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold">{t("Operator Assistant")}</h2>
+              <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Operator Assistant")}</h2>
               {insight && (
-                <span className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 text-[11px] font-medium text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]">
                   {insight.mode === "ai" ? insight.model ?? t("AI") : t("Rules")}
                 </span>
               )}
             </div>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
               {t("Reads VPS resources, scheduler holds, and active queues before recommending the next safe action.")}
             </p>
           </div>
@@ -833,44 +853,44 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
           type="button"
           onClick={() => void loadInsight()}
           disabled={loading}
-          className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] px-3 py-2 text-sm font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] hover:text-white disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
         >
           <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
           {t("Analyze")}
         </button>
       </div>
 
-      <div className="mt-4 rounded-lg border border-border bg-background p-4">
+      <div data-spatial-inset className="mt-4 rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
         {insight ? (
           <div className="grid gap-4 lg:grid-cols-[1fr_1.2fr]">
             <div>
-              <h3 className="text-sm font-semibold">{t(insight.headline)}</h3>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">{t(insight.summary)}</p>
-              <div className="mt-3 rounded-md bg-card px-3 py-2 text-xs text-muted-foreground">
+              <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t(insight.headline)}</h3>
+              <p className="mt-2 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">{t(insight.summary)}</p>
+              <div className="mt-3 rounded-[10px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 text-xs text-[#929CAA] [.light_&]:border-black/[0.06] [.light_&]:bg-white/30 [.light_&]:text-[#687383]">
                 {t("Scheduler")}: {insight.scheduler.queued} {t("queued")} / {insight.scheduler.running} {t("running")} ·{" "}
                 {schedulerReasonLabel(insight.scheduler.decision, t)}
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Recommended actions")}</div>
+                <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Recommended actions")}</div>
                 <div className="mt-2 grid gap-2">
                   {insight.recommendedActions.map((action) => (
-                    <div key={action} className="rounded-md border border-border bg-card px-3 py-2 text-sm">
+                    <div key={action} className="rounded-[10px] border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-sm [.light_&]:border-black/[0.07] [.light_&]:bg-white/30">
                       {t(action)}
                     </div>
                   ))}
                 </div>
               </div>
               <div>
-                <div className="text-xs font-semibold uppercase text-muted-foreground">{t("Warnings")}</div>
+                <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Warnings")}</div>
                 <div className="mt-2 grid gap-2">
                   {insight.warnings.length > 0 ? insight.warnings.map((warning) => (
-                    <div key={warning} className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+                    <div key={warning} className="rounded-[10px] border border-[#D7A63C]/24 bg-[#D7A63C]/7 px-3 py-2.5 text-sm text-[#F3DDAA] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/6 [.light_&]:text-[#76540E]">
                       {t(warning)}
                     </div>
                   )) : (
-                    <div className="rounded-md border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
+                    <div className="rounded-[10px] border border-white/[0.07] bg-white/[0.025] px-3 py-2.5 text-sm text-[#929CAA] [.light_&]:border-black/[0.07] [.light_&]:bg-white/30 [.light_&]:text-[#687383]">
                       {t("No active warnings.")}
                     </div>
                   )}
@@ -880,7 +900,21 @@ function OperatorAssistant({ overview }: { overview: Overview }) {
           </div>
         ) : (
           <div className="text-sm text-muted-foreground">
-            {loading ? t("Analyzing current workload...") : error ? t("Operator Assistant could not load: {error}", { error }) : t("No analysis yet.")}
+            {loading ? (
+              t("Analyzing current workload...")
+            ) : error ? (
+              <div role="alert">
+                <p>{assistantUnavailableMessage(lang)}</p>
+                <details className="mt-2 text-xs">
+                  <summary className="cursor-pointer select-none font-medium">
+                    {technicalDetailsLabel(lang)}
+                  </summary>
+                  <p className="mt-2 break-all font-mono text-[11px] leading-5">{error}</p>
+                </details>
+              </div>
+            ) : (
+              t("No analysis yet.")
+            )}
           </div>
         )}
       </div>
@@ -904,20 +938,20 @@ function BarRow({
   const t = useT();
   const color =
     tone === "green"
-      ? "bg-green-500"
+      ? "bg-[#55C998] [.light_&]:bg-[#167A53]"
       : tone === "amber"
-        ? "bg-amber-500"
+        ? "bg-[#D7A63C] [.light_&]:bg-[#956C12]"
         : tone === "red"
-          ? "bg-red-500"
-          : "bg-blue-500";
+          ? "bg-[#F06F73] [.light_&]:bg-[#B53A45]"
+          : "bg-[#6375F5] [.light_&]:bg-[#4E63C6]";
   return (
     <div className="grid gap-1.5">
       <div className="flex items-center justify-between gap-3 text-xs">
         <span className="min-w-0 truncate font-medium">{t(label)}</span>
         <span className="shrink-0 text-muted-foreground">{detail ?? value}</span>
       </div>
-      <div className="h-2 overflow-hidden rounded-full bg-muted">
-        <div className={cn("h-full", color)} style={{ width: `${percent(value, max)}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
+        <div className={cn("h-full rounded-full", color)} style={{ width: `${percent(value, max)}%` }} />
       </div>
     </div>
   );
@@ -927,14 +961,14 @@ function QueueStack({ overview }: { overview: Overview }) {
   const t = useT();
   const total = Math.max(1, overview.queueSummary.total);
   const parts = [
-    { label: "Processing", value: overview.queueSummary.processing, className: "bg-blue-500" },
-    { label: "Queued", value: overview.queueSummary.queued, className: "bg-amber-500" },
-    { label: "Completed", value: overview.queueSummary.completed, className: "bg-green-500" },
-    { label: "Failed", value: overview.queueSummary.failed, className: "bg-red-500" },
+    { label: "Processing", value: overview.queueSummary.processing, className: "bg-[#6375F5] [.light_&]:bg-[#4E63C6]" },
+    { label: "Queued", value: overview.queueSummary.queued, className: "bg-[#D7A63C] [.light_&]:bg-[#956C12]" },
+    { label: "Completed", value: overview.queueSummary.completed, className: "bg-[#55C998] [.light_&]:bg-[#167A53]" },
+    { label: "Failed", value: overview.queueSummary.failed, className: "bg-[#F06F73] [.light_&]:bg-[#B53A45]" },
   ];
   return (
     <div className="grid gap-3">
-      <div className="flex h-3 overflow-hidden rounded-full bg-muted">
+      <div className="flex h-2 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
         {parts.map((part) => (
           <div
             key={part.label}
@@ -946,9 +980,9 @@ function QueueStack({ overview }: { overview: Overview }) {
       </div>
       <div className="grid gap-2 sm:grid-cols-4">
         {parts.map((part) => (
-          <div key={part.label} className="rounded-lg bg-background px-3 py-2 text-xs">
-            <div className="text-muted-foreground">{t(part.label)}</div>
-            <div className="mt-1 font-semibold">{part.value}</div>
+          <div key={part.label} className="rounded-[10px] border border-white/[0.06] bg-white/[0.025] px-3 py-2.5 text-xs [.light_&]:border-black/[0.06] [.light_&]:bg-white/30">
+            <div className="text-[#929CAA] [.light_&]:text-[#687383]">{t(part.label)}</div>
+            <div className="mt-1 font-semibold tabular-nums">{part.value}</div>
           </div>
         ))}
       </div>
@@ -959,7 +993,7 @@ function QueueStack({ overview }: { overview: Overview }) {
 function LoadingState() {
   const t = useT();
   return (
-    <div className="rounded-lg border border-border bg-card p-8 text-center text-sm text-muted-foreground">
+    <div data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-10 text-center text-sm text-[#929CAA] [.light_&]:text-[#687383]">
       {t("Loading command center monitor...")}
     </div>
   );
@@ -1014,25 +1048,33 @@ export function CommandCenterDashboard() {
   );
 
   return (
-    <main className="min-h-screen p-6">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold">{t("Command Center")}</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t("Remix worker jobs, Daily100 readiness, local renders, storage pressure, and the next useful action.")}
-            </p>
+    <main data-spatial-page className="min-h-screen p-4 text-[#F3F5F7] [.light_&]:text-[#202630] sm:p-6">
+      <div className="mx-auto flex min-w-0 max-w-7xl flex-col gap-5 sm:gap-6">
+        <header data-spatial-page-header className="flex flex-col gap-3 py-1 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3.5">
+            <div
+              data-spatial-surface="clear"
+              className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] border border-white/[0.1] text-[#9EAAFF] [.light_&]:text-[#4E63C6]"
+            >
+              <Activity className="h-4 w-4" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-semibold tracking-[-0.025em] text-[#F3F5F7] [.light_&]:text-[#202630] sm:text-[1.7rem]">{t("Command Center")}</h1>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
+                {t("Remix worker jobs, Daily100 readiness, local renders, storage pressure, and the next useful action.")}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={() => void loadOverview(true)}
             disabled={refreshing}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] px-3 py-2 text-sm font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] hover:text-white disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 [.light_&]:hover:text-[#202630]"
           >
             <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />
             {t("Refresh")}
           </button>
-        </div>
+        </header>
 
         {loading && !overview ? (
           <LoadingState />
@@ -1064,17 +1106,17 @@ export function CommandCenterDashboard() {
             <SchedulerQueue overview={overview} onChanged={() => loadOverview(true)} />
             <OperatorAssistant overview={overview} />
 
-            <section className="rounded-lg border border-border bg-card p-5">
+            <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                  <h2 className="text-base font-semibold">{t("Operations Monitor")}</h2>
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Operations Monitor")}</h2>
+                  <p className="mt-1 text-sm leading-6 text-[#929CAA] [.light_&]:text-[#526071]">
                     {t("Updated {time} from Remix worker jobs, Daily100 state, and local generated files.", {
                       time: formatTime(overview.generatedAt, lang === "zh" ? "zh-CN" : undefined),
                     })}
                   </p>
                 </div>
-                <div className="text-xs text-muted-foreground">{overview.generatedRoot}</div>
+                <div className="max-w-full truncate text-xs text-[#929CAA] [.light_&]:text-[#687383] sm:max-w-sm">{overview.generatedRoot}</div>
               </div>
 
               <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -1110,18 +1152,18 @@ export function CommandCenterDashboard() {
               </div>
 
               <div className="mt-5 grid gap-4 xl:grid-cols-2">
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
                   <div className="mb-4 flex items-center gap-2">
-                    <BarChart3 className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">{t("Remix worker queue mix")}</h3>
+                    <BarChart3 className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
+                    <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Remix worker queue mix")}</h3>
                   </div>
                   <QueueStack overview={overview} />
                 </div>
 
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
                   <div className="mb-4 flex items-center gap-2">
-                    <Activity className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">{t("Remix and Daily100 brand activity")}</h3>
+                    <Activity className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
+                    <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Remix and Daily100 brand activity")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.brandActivity.length > 0 ? (
@@ -1139,17 +1181,17 @@ export function CommandCenterDashboard() {
                         />
                       ))
                     ) : (
-                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                      <div className="rounded-[14px] border border-dashed border-white/[0.1] p-5 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]">
                         {t("No brand activity detected.")}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
                   <div className="mb-4 flex items-center gap-2">
-                    <Database className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">{t("Storage by area")}</h3>
+                    <Database className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
+                    <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Storage by area")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.storage.buckets.map((bucket) => (
@@ -1169,10 +1211,10 @@ export function CommandCenterDashboard() {
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border bg-background p-4">
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
                   <div className="mb-4 flex items-center gap-2">
-                    <HardDrive className="h-4 w-4 text-blue-400" />
-                    <h3 className="text-sm font-semibold">{t("Video folders by disk")}</h3>
+                    <HardDrive className="h-4 w-4 text-[#9EAAFF] [.light_&]:text-[#4E63C6]" />
+                    <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Video folders by disk")}</h3>
                   </div>
                   <div className="grid gap-3">
                     {overview.storage.videoFolders.length > 0 ? (
@@ -1192,7 +1234,7 @@ export function CommandCenterDashboard() {
                         />
                       ))
                     ) : (
-                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                      <div className="rounded-[14px] border border-dashed border-white/[0.1] p-5 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]">
                         {t("No worker folders detected.")}
                       </div>
                     )}
@@ -1201,21 +1243,21 @@ export function CommandCenterDashboard() {
               </div>
 
               <div className="mt-5 grid gap-4 xl:grid-cols-[0.95fr_1.05fr]">
-                <div className="rounded-lg border border-border bg-background p-4">
-                  <h3 className="text-sm font-semibold">{t("Daily100 status")}</h3>
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+                  <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Daily100 status")}</h3>
                   <div className="mt-4 grid gap-3">
                     {overview.activeProductionJobs.length > 0 ? (
                       overview.activeProductionJobs.map((job) => {
                         const produced = Number(job.producedCount ?? 0);
                         const target = Math.max(1, Number(job.targetVideos ?? 1));
                         return (
-                          <div key={job.id} className="rounded-lg border border-border bg-card p-3">
+                          <div key={job.id} className="rounded-[12px] border border-white/[0.07] bg-white/[0.025] p-3 [.light_&]:border-black/[0.07] [.light_&]:bg-white/30">
                             <div className="flex items-center justify-between gap-3 text-sm">
                               <span className="font-semibold">{job.companyId}</span>
                               <span className="text-muted-foreground">{produced}/{target}</span>
                             </div>
-                            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
-                              <div className="h-full bg-green-500" style={{ width: `${percent(produced, target)}%` }} />
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-black/[0.07]">
+                              <div className="h-full rounded-full bg-[#55C998] [.light_&]:bg-[#167A53]" style={{ width: `${percent(produced, target)}%` }} />
                             </div>
                             <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
                               {job.lastMessage || job.bottleneckStage || t("Running")}
@@ -1224,22 +1266,22 @@ export function CommandCenterDashboard() {
                         );
                       })
                     ) : (
-                      <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                      <div className="rounded-[14px] border border-dashed border-white/[0.1] p-5 text-center text-sm text-[#929CAA] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]">
                         {t("No Daily100 run is active. Remix worker jobs can still be queued or processing.")}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-border bg-background p-4">
-                  <h3 className="text-sm font-semibold">{t("Recommendations")}</h3>
+                <div data-spatial-inset className="rounded-[16px] border border-white/[0.08] p-4 [.light_&]:border-black/[0.08]">
+                  <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Recommendations")}</h3>
                   <div className="mt-4 grid gap-3">
                     {overview.recommendations.map((recommendation) => (
                       <Link
                         key={`${recommendation.title}:${recommendation.href}`}
                         href={recommendation.href}
                         className={cn(
-                          "group rounded-lg border p-3 transition hover:border-blue-500/50",
+                          "group rounded-[12px] border p-3 transition hover:border-[#6375F5]/45 [.light_&]:hover:border-[#4E63C6]/35",
                           recommendationTone(recommendation.tone),
                         )}
                       >
@@ -1258,14 +1300,41 @@ export function CommandCenterDashboard() {
             </section>
           </>
         ) : (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-100">
-            {error || t("Command Center monitor could not load.")}
+          <div role="alert" className="rounded-[18px] border border-[#F06F73]/28 bg-[#F06F73]/8 p-5 text-sm text-[#FFD7D9] [.light_&]:border-[#B53A45]/22 [.light_&]:bg-[#B53A45]/7 [.light_&]:text-[#8E2E38]">
+            <p className="font-medium">{monitorUnavailableMessage(lang)}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => void loadOverview(true)}
+                data-spatial-control
+                data-spatial-button="glass"
+                className="inline-flex h-9 items-center gap-2 px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+                {retryActionLabel(lang)}
+              </button>
+              {error && (
+                <details className="text-xs text-[#FFD7D9]/75 [.light_&]:text-[#8E2E38]">
+                  <summary className="cursor-pointer select-none font-medium">
+                    {technicalDetailsLabel(lang)}
+                  </summary>
+                  <p className="mt-2 break-all font-mono text-[11px] leading-5">{error}</p>
+                </details>
+              )}
+            </div>
           </div>
         )}
 
         {error && overview && (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
-            {t("Last refresh failed: {error}", { error })}
+          <div className="rounded-[16px] border border-[#D7A63C]/25 bg-[#D7A63C]/8 p-4 text-sm text-[#F3DDAA] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/7 [.light_&]:text-[#76540E]">
+            <p>{monitorUnavailableMessage(lang)}</p>
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer select-none font-medium">
+                {technicalDetailsLabel(lang)}
+              </summary>
+              <p className="mt-2 break-all font-mono text-[11px] leading-5">{error}</p>
+            </details>
           </div>
         )}
       </div>

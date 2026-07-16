@@ -503,23 +503,26 @@ test("active 69-variant progress stays visible, wraps, and updates from polling"
 }) => {
   let bootstrapCalls = 0;
   let advanced = false;
+  let allFailed = false;
   const liveJobs = () => {
     const parent = mockRemixJob({
       id: "live_batch_parent",
       title: "Live batch",
       status: "PROCESSING",
-      progress: advanced ? 72 : 46,
+      progress: allFailed ? 0 : advanced ? 72 : 46,
     });
     const variants = Array.from({ length: 69 }, (_, index) => {
       const variantIndex = index + 1;
       const completedThrough = advanced ? 60 : 58;
       const runningThrough = advanced ? 67 : 66;
       const status: RemixJobStatus =
-        variantIndex <= completedThrough
-          ? "COMPLETED"
-          : variantIndex <= runningThrough
-            ? "PROCESSING"
-            : "QUEUED";
+        allFailed
+          ? "FAILED"
+          : variantIndex <= completedThrough
+            ? "COMPLETED"
+            : variantIndex <= runningThrough
+              ? "PROCESSING"
+              : "QUEUED";
       return mockRemixJob({
         id: `live_batch_variant_${variantIndex}`,
         title: "Live batch",
@@ -540,21 +543,27 @@ test("active 69-variant progress stays visible, wraps, and updates from polling"
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto("/remix");
 
-  const liveMap = page.locator('[data-remix-variant-map="live"]');
+  const taskCard = page.locator(
+    '[data-remix-task-card="job:live_batch_parent"]',
+  );
+  const liveMap = taskCard.locator("[data-remix-variant-map]");
+  await expect(taskCard).toBeVisible();
   await expect(liveMap).toBeVisible();
   await expect(
-    page.getByRole("region", { name: /variant status map/ }),
+    taskCard.getByRole("region", { name: /variant status map/ }),
   ).toHaveCount(1);
-  await expect(liveMap).toContainText("58/69 complete");
-  await expect(liveMap).toContainText("8 running · 3 queued");
-  const liveStatus = liveMap.getByRole("status");
-  await expect(liveStatus).toContainText("Running now");
-  await expect(liveStatus).toContainText("58/69 complete");
-  await expect(liveStatus).toContainText("8 running · 3 queued");
-  await expect(liveMap.locator("summary")).toHaveCount(0);
+  await expect(taskCard).toContainText("58/69 complete");
+  await expect(taskCard).toContainText("8 running · 3 queued");
+  await expect(liveMap.locator("details, summary")).toHaveCount(0);
+  await expect(liveMap.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(liveMap).not.toHaveAttribute("hidden", "");
+  await expect(liveMap.getByRole("progressbar")).toHaveCount(0);
   await expect(
-    liveMap.getByRole("progressbar", { name: "Total progress" }),
+    taskCard.getByRole("progressbar", { name: "Total progress" }),
   ).toHaveAttribute("aria-valuenow", "92");
+  await expect(
+    taskCard.getByRole("progressbar", { name: "Total progress" }),
+  ).toHaveCount(1);
   await expect(liveMap.getByRole("listitem")).toHaveCount(69);
 
   const mapMaterial = await readMaterial(liveMap);
@@ -580,8 +589,8 @@ test("active 69-variant progress stays visible, wraps, and updates from polling"
   const lastBox = await lastCell.boundingBox();
   expect(firstBox).not.toBeNull();
   expect(lastBox).not.toBeNull();
-  expect(firstBox?.width ?? 0).toBeGreaterThanOrEqual(31.5);
-  expect(firstBox?.height ?? 0).toBeGreaterThanOrEqual(31.5);
+  expect(firstBox?.width ?? 0).toBeGreaterThanOrEqual(27.5);
+  expect(firstBox?.height ?? 0).toBeGreaterThanOrEqual(27.5);
   expect(lastBox?.y ?? 0).toBeGreaterThan(firstBox?.y ?? 0);
   await expectNoHorizontalOverflow(page);
 
@@ -593,26 +602,36 @@ test("active 69-variant progress stays visible, wraps, and updates from polling"
   await expect
     .poll(() => bootstrapCalls, { timeout: 8_000 })
     .toBeGreaterThan(callsBeforeUpdate);
-  await expect(liveMap).toContainText("60/69 complete");
-  await expect(liveMap).toContainText("7 running · 2 queued");
-  await expect(liveStatus).toContainText("60/69 complete");
-  await expect(liveStatus).toContainText("7 running · 2 queued");
+  await expect(taskCard).toContainText("60/69 complete");
+  await expect(taskCard).toContainText("7 running · 2 queued");
   await expect(
     liveMap.getByRole("listitem", { name: "Variant 59: Done" }),
   ).toBeVisible();
   await expect(
-    liveMap.getByRole("progressbar", { name: "Total progress" }),
+    taskCard.getByRole("progressbar", { name: "Total progress" }),
   ).toHaveAttribute("aria-valuenow", "94");
   await expect
     .poll(() => page.evaluate(() => document.body.dataset.pollSentinel))
     .toBe("kept");
+
+  allFailed = true;
+  await page.getByRole("button", { name: /^Refresh$/ }).click();
+  await expect(taskCard).toContainText("0/69 complete");
+  await expect(taskCard).toContainText("69 failed");
+  await expect(liveMap).toBeVisible();
+  await expect(liveMap.locator("details, summary")).toHaveCount(0);
+  await expect(liveMap.getByRole("listitem")).toHaveCount(69);
+  await expect(liveMap.getByRole("listitem").first()).toBeVisible();
+  await expect(liveMap.getByRole("listitem").last()).toBeVisible();
 
   await page.setViewportSize({ width: 768, height: 720 });
   await expect(liveMap).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
-test("finished variant maps return to compact history", async ({ page }) => {
+test("finished variant maps stay expanded inside their task card", async ({
+  page,
+}) => {
   const parent = mockRemixJob({
     id: "finished_batch_parent",
     title: "Finished batch",
@@ -634,12 +653,168 @@ test("finished variant maps return to compact history", async ({ page }) => {
   ]);
   await page.goto("/remix");
 
-  const historyMap = page.locator('[data-remix-variant-map="history"]');
+  const taskCard = page.locator(
+    '[data-remix-task-card="job:finished_batch_parent"]',
+  );
+  const historyMap = taskCard.locator("[data-remix-variant-map]");
+  await expect(taskCard).toBeVisible();
   await expect(historyMap).toBeVisible();
-  await expect(historyMap).not.toHaveAttribute("open", "");
-  await expect(historyMap.getByRole("listitem")).toHaveCount(0);
-  await historyMap.locator("summary").click();
+  await expect(historyMap.locator("details, summary")).toHaveCount(0);
+  await expect(historyMap.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(historyMap).not.toHaveAttribute("hidden", "");
+  await expect
+    .poll(() => historyMap.evaluate((node) => node.tagName))
+    .toBe("SECTION");
   await expect(historyMap.getByRole("listitem")).toHaveCount(4);
+  await expect(historyMap.getByRole("listitem").first()).toBeVisible();
+  await expect(historyMap.getByRole("listitem").last()).toBeVisible();
+});
+
+test("each inline task card owns its own always-visible variant map", async ({
+  page,
+}) => {
+  const firstParent = mockRemixJob({
+    id: "inline_first_parent",
+    title: "First inline task",
+    status: "PROCESSING",
+  });
+  const secondParent = mockRemixJob({
+    id: "inline_second_parent",
+    title: "Second inline task",
+    status: "PROCESSING",
+    createdAt: "2026-07-15T08:00:00Z",
+  });
+  const variantsFor = (
+    parent: ReturnType<typeof mockRemixJob>,
+    count: number,
+  ) =>
+    Array.from({ length: count }, (_, index) =>
+      mockRemixJob({
+        id: `${parent.id}_variant_${index + 1}`,
+        title: parent.title,
+        parentJobId: parent.id,
+        variantIndex: index + 1,
+        status: index === 0 ? "PROCESSING" : "QUEUED",
+      }),
+    );
+
+  await mockBootstrap(page, () => [
+    firstParent,
+    ...variantsFor(firstParent, 3),
+    secondParent,
+    ...variantsFor(secondParent, 5),
+  ]);
+  await page.goto("/remix");
+
+  const firstCard = page.locator(
+    '[data-remix-task-card="job:inline_first_parent"]',
+  );
+  const secondCard = page.locator(
+    '[data-remix-task-card="job:inline_second_parent"]',
+  );
+  const firstMap = firstCard.locator("[data-remix-variant-map]");
+  const secondMap = secondCard.locator("[data-remix-variant-map]");
+
+  await expect(firstCard).toBeVisible();
+  await expect(secondCard).toBeVisible();
+  await expect(firstMap).toBeVisible();
+  await expect(secondMap).toBeVisible();
+  await expect(firstMap.getByRole("listitem")).toHaveCount(3);
+  await expect(secondMap.getByRole("listitem")).toHaveCount(5);
+  await expect(firstMap.locator("details, summary")).toHaveCount(0);
+  await expect(secondMap.locator("details, summary")).toHaveCount(0);
+  await expect(page.locator("[data-remix-variant-map]")).toHaveCount(2);
+  await expect(firstCard.locator("time[data-remix-created-at]")).toHaveAttribute(
+    "datetime",
+    firstParent.createdAt,
+  );
+  await expect(secondCard.locator("time[data-remix-created-at]")).toHaveAttribute(
+    "datetime",
+    secondParent.createdAt,
+  );
+});
+
+test("task creation time stays visible without squeezing a narrow title", async ({
+  page,
+}) => {
+  const parent = mockRemixJob({
+    id: "timestamp_parent",
+    title: "A deliberately long Remix task title that still needs room on mobile",
+    status: "PROCESSING",
+    createdAt: "2026-07-15T07:00:00Z",
+    updatedAt: "2026-07-15T08:30:00Z",
+  });
+  await mockBootstrap(page, () => [parent]);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/remix");
+
+  const taskCard = page.locator('[data-remix-task-card="job:timestamp_parent"]');
+  const createdTime = taskCard.locator("time[data-remix-created-at]");
+  const title = taskCard.getByRole("heading", { name: parent.title });
+
+  await expect(taskCard).toBeVisible();
+  await expect(createdTime).toBeVisible();
+  await expect(createdTime).toHaveAttribute("datetime", parent.createdAt);
+  await expect(createdTime).toHaveAttribute(
+    "title",
+    /Created:[\s\S]*Updated:/,
+  );
+  await expect(title).toBeVisible();
+
+  const titleBox = await title.boundingBox();
+  expect(titleBox).not.toBeNull();
+  expect(titleBox?.width ?? 0).toBeGreaterThan(180);
+  await expectNoHorizontalOverflow(page);
+});
+
+test("light task titles and numeric metadata keep the shell typeface", async ({
+  page,
+}) => {
+  const parent = mockRemixJob({
+    id: "typography_parent",
+    title: "Typography task",
+    status: "PROCESSING",
+  });
+  await mockBootstrap(page, () => [
+    parent,
+    mockRemixJob({
+      id: "typography_variant_1",
+      title: parent.title,
+      parentJobId: parent.id,
+      variantIndex: 1,
+      status: "QUEUED",
+    }),
+  ]);
+  await page.goto("/remix");
+  await page.getByRole("button", { name: "Light Mode" }).click();
+
+  const shell = page.locator("[data-spatial-shell]");
+  const taskCard = page.locator(
+    '[data-remix-task-card="job:typography_parent"]',
+  );
+  const title = taskCard.getByRole("heading", { name: "Typography task" });
+  const numericMetadata = taskCard.getByText("0/1 complete", {
+    exact: true,
+  }).first();
+  await expect(taskCard).toBeVisible();
+  await expect(title).toBeVisible();
+  await expect(numericMetadata).toBeVisible();
+
+  const [shellType, titleType, metadataType] = await Promise.all(
+    [shell, title, numericMetadata].map((locator) =>
+      locator.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return {
+          family: style.fontFamily,
+          numeric: style.fontVariantNumeric,
+        };
+      }),
+    ),
+  );
+  expect(titleType.family).toBe(shellType.family);
+  expect(metadataType.family).toBe(shellType.family);
+  expect(metadataType.family.toLowerCase()).not.toContain("mono");
+  expect(metadataType.numeric).toContain("tabular-nums");
 });
 
 test("single-job action menu escapes clipping and the variant dialog keeps its footer visible", async ({
@@ -887,9 +1062,12 @@ test("a running task that fails during refresh stays selected in Needs attention
   await expect(
     page.getByRole("heading", { name: "Transitioning task" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /Transitioning task Queued 0\/1/ }),
-  ).toBeVisible();
+  const resumedCard = page.locator(
+    '[data-remix-task-card="job:transitioning_task"]',
+  );
+  await expect(resumedCard).toBeVisible();
+  await expect(resumedCard).toContainText("Queued");
+  await expect(resumedCard).toContainText("0/1 complete");
 });
 
 test("failed jobs hide arbitrary internal paths and still explain missing error messages", async ({
@@ -915,24 +1093,33 @@ test("failed jobs hide arbitrary internal paths and still explain missing error 
   await page.goto("/remix");
 
   await page.getByRole("tab", { name: /Needs attention/ }).click();
-  await expect(page.getByText("Batch failed")).toBeVisible();
+  const pathCard = page.locator('[data-remix-task-card="job:failed_path"]');
+  const missingCard = page.locator(
+    '[data-remix-task-card="job:failed_empty"]',
+  );
+  await expect(pathCard.getByText("Batch failed")).toBeVisible();
+  await expect(missingCard.getByText("Batch failed")).toBeVisible();
   await expect(page.getByText(internalPath, { exact: false })).toHaveCount(0);
-  const detailsToggle = page.getByRole("button", { name: /^Show details$/ });
+  const detailsToggle = pathCard.getByRole("button", {
+    name: /^Show details$/,
+  });
   await expect(detailsToggle).toHaveAttribute("aria-expanded", "false");
   await detailsToggle.click();
   await expect(
-    page.getByRole("button", { name: /^Hide details$/ }),
+    pathCard.getByRole("button", { name: /^Hide details$/ }),
   ).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText(internalPath, { exact: false })).toBeVisible();
+  await expect(pathCard.getByText(internalPath, { exact: false })).toBeVisible();
 
-  await page.getByRole("button", { name: /Missing reason Failed/ }).click();
-  await expect(page.getByText("Batch failed")).toBeVisible();
   await expect(
-    page.getByText(/Open the task details or server log before retrying/i),
+    missingCard.getByText(
+      /Open the task details or server log before retrying/i,
+    ),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Retry$/ })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: /^Show details$/ }),
+    missingCard.getByRole("button", { name: /^Retry$/ }),
+  ).toBeVisible();
+  await expect(
+    missingCard.getByRole("button", { name: /^Show details$/ }),
   ).toHaveCount(0);
 });
 

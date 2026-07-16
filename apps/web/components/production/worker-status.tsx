@@ -42,8 +42,8 @@ export function WorkerStatus({
     return t(worker.detail);
   };
   return (
-    <section className="rounded-lg border border-border bg-card p-5">
-      <h2 className="text-base font-semibold">{t("Daily100 and service workers")}</h2>
+    <section data-spatial-surface="content" className="rounded-[24px] border border-white/[0.1] p-5 sm:p-6">
+      <h2 className="text-base font-semibold tracking-[-0.01em] text-[#F3F5F7] [.light_&]:text-[#202630]">{t("Daily100 and service workers")}</h2>
       <div className="mt-4 grid gap-3">
         {workers.map((worker) => {
           const online =
@@ -53,21 +53,22 @@ export function WorkerStatus({
           return (
             <div
               key={worker.name}
-              className="flex items-start gap-3 rounded-lg bg-background p-3"
+              data-spatial-inset
+              className="flex items-start gap-3 rounded-[15px] border border-white/[0.08] p-3.5 [.light_&]:border-black/[0.08]"
             >
               {online ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 text-green-400" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 text-[#55C998] [.light_&]:text-[#167A53]" />
               ) : (
                 <CircleDashed className="mt-0.5 h-4 w-4 text-muted-foreground" />
               )}
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold">{t(worker.name)}</h3>
-                  <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                  <h3 className="text-sm font-semibold text-[#F3F5F7] [.light_&]:text-[#202630]">{t(worker.name)}</h3>
+                  <span className="rounded-full border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 text-[11px] font-medium text-[#929CAA] [.light_&]:border-black/[0.08] [.light_&]:bg-white/35 [.light_&]:text-[#687383]">
                     {statusLabel(worker.status)}
                   </span>
                 </div>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">{detailLabel(worker)}</p>
+                <p className="mt-1 text-xs leading-5 text-[#929CAA] [.light_&]:text-[#526071]">{detailLabel(worker)}</p>
               </div>
             </div>
           );

@@ -105,11 +105,11 @@ export function Sidebar() {
       {/* Logo */}
       <div className="hidden h-14 items-center border-b border-border px-3 md:flex">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#6375F5] text-white shadow-none [.light_&]:bg-[#4B5FDD]">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#6375F5] text-white shadow-none [.light_&]:bg-[#5366C8]">
             <Zap className="h-4 w-4" />
           </div>
           {!sidebarCollapsed && (
-            <span className="hidden text-sm font-bold whitespace-nowrap text-foreground md:inline">
+            <span className="hidden whitespace-nowrap text-sm font-semibold text-foreground [.light_&]:text-[#202630] md:inline">
               ParkourForge
             </span>
           )}
@@ -118,8 +118,8 @@ export function Sidebar() {
 
       {/* Quick Create */}
       <div className={cn("hidden px-2 pb-1 pt-3 md:block", sidebarCollapsed && "px-2")}>
-        <Link data-spatial-control data-spatial-button="glass" href="/create" aria-label={t("New Project")} className={cn("flex min-h-11 items-center justify-center gap-2 py-2 text-xs font-semibold text-[#E3E7EE] transition-all motion-reduce:transition-none [.light_&]:text-[#253044]", sidebarCollapsed ? "px-2" : "px-3")}>
-          <Plus className="h-3.5 w-3.5 text-[#91A0FF] [.light_&]:text-[#4057D0]" />
+        <Link data-spatial-control data-spatial-button="glass" href="/create" aria-label={t("New Project")} className={cn("flex min-h-11 items-center justify-center gap-2 py-2 text-xs font-medium text-[#E3E7EE] transition-all motion-reduce:transition-none [.light_&]:text-[#344154]", sidebarCollapsed ? "px-2" : "px-3")}>
+          <Plus className="h-3.5 w-3.5 text-[#91A0FF] [.light_&]:text-[#4E63C6]" />
           {!sidebarCollapsed && <span className="hidden md:inline">{t("New Project")}</span>}
         </Link>
       </div>
@@ -133,8 +133,8 @@ export function Sidebar() {
               (pathname?.startsWith("/studio") ||
                 pathname?.startsWith("/remix")));
           return (
-            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.065] text-[#F3F5F7] shadow-none [.light_&]:bg-white/[0.38] [.light_&]:text-[#18212B]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:bg-white/60 [.light_&]:hover:text-[#344054]")}>
-              <item.icon className={cn("h-[18px] w-[18px] flex-shrink-0", isActive ? "text-[#8E9AFF] [.light_&]:text-[#4B5FDD]" : "text-[#8993A1] group-hover:text-[#A4ADB8] [.light_&]:text-[#667085] [.light_&]:group-hover:text-[#4F5967]")} />
+            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.065] text-[#F3F5F7] shadow-none [.light_&]:text-[#263142]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#263142]")}>
+              <item.icon className={cn("h-[18px] w-[18px] flex-shrink-0", isActive ? "text-[#8E9AFF] [.light_&]:text-[#4E63C6]" : "text-[#8993A1] group-hover:text-[#A4ADB8] [.light_&]:text-[#687383] [.light_&]:group-hover:text-[#526071]")} />
               <span className="hidden max-w-full truncate font-medium leading-tight min-[360px]:block md:hidden">{t(item.label)}</span>
               {!sidebarCollapsed && (
                 <div className="hidden flex-1 min-w-0 md:block">

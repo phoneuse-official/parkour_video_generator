@@ -201,7 +201,7 @@ export function ProductionDashboard() {
 
   return (
     <>
-      <div className="grid gap-4 xl:grid-cols-[1fr_0.85fr]">
+      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(19rem,0.82fr)]">
         <ProductionControls
           job={job}
           productionWorkerStatus={productionWorkerStatus}

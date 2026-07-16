@@ -242,25 +242,25 @@ export function RenderList() {
   return (
     <div className="grid min-w-0 gap-4">
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t("Final videos")}</p>
-          <p className="mt-1 text-2xl font-semibold">{summary.total}</p>
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
+          <p className="text-xs font-medium text-muted-foreground">{t("Final videos")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.total}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t("Publish-ready")}</p>
-          <p className="mt-1 text-2xl font-semibold text-green-400">{summary.readyToPost}</p>
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
+          <p className="text-xs font-medium text-muted-foreground">{t("Publish-ready")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-green-300 [.light_&]:text-[#167A53]">{summary.readyToPost}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t("Needs repair")}</p>
-          <p className="mt-1 text-2xl font-semibold text-amber-300">{summary.repair}</p>
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
+          <p className="text-xs font-medium text-muted-foreground">{t("Needs repair")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-amber-300 [.light_&]:text-[#956C12]">{summary.repair}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t("Failed QA")}</p>
-          <p className="mt-1 text-2xl font-semibold text-red-300">{summary.fail}</p>
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
+          <p className="text-xs font-medium text-muted-foreground">{t("Failed QA")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-red-300 [.light_&]:text-[#B53A45]">{summary.fail}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card p-4">
-          <p className="text-xs text-muted-foreground">{t("Unscored")}</p>
-          <p className="mt-1 text-2xl font-semibold">{summary.unscored}</p>
+        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
+          <p className="text-xs font-medium text-muted-foreground">{t("Unscored")}</p>
+          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.unscored}</p>
         </div>
       </section>
 
@@ -268,10 +268,10 @@ export function RenderList() {
         {PIPELINE_ORDER.map((id) => {
           const meta = PIPELINE_META[id];
           return (
-            <button key={id} type="button" onClick={() => setPipeline(pipeline === id ? "all" : id)} className={`rounded-lg border p-4 text-left transition ${pipeline === id ? "border-blue-500 bg-blue-500/10" : "border-border bg-card hover:bg-muted/40"}`}>
+            <button key={id} type="button" data-spatial-surface="content" data-spatial-lift onClick={() => setPipeline(pipeline === id ? "all" : id)} className={`rounded-[16px] border p-4 text-left ${pipeline === id ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-sm font-semibold">{t(meta.label)}</span>
-                <span className="rounded bg-background px-2 py-1 text-xs font-semibold text-muted-foreground">{summary.byPipeline[id]}</span>
+                <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">{summary.byPipeline[id]}</span>
               </div>
               <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(meta.body)}</p>
             </button>
@@ -279,12 +279,12 @@ export function RenderList() {
         })}
       </section>
 
-      <section className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 lg:flex-row lg:items-center">
-        <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-background px-3">
+      <section data-spatial-surface="glass" className="flex flex-col gap-3 rounded-[18px] border border-white/[0.1] p-3 lg:flex-row lg:items-center">
+        <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[12px] border border-border bg-background px-3">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
           <input value={queryInput} onChange={(event) => setQueryInput(event.target.value)} placeholder={t("Search filename, batch, brand, or parent job")} className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
         </label>
-        <select value={gate} onChange={(event) => setGate(event.target.value)} className="h-10 rounded-md border border-border bg-background px-3 text-sm">
+        <select value={gate} onChange={(event) => setGate(event.target.value)} className="h-10 rounded-[12px] border border-border bg-background px-3 text-sm outline-none focus:border-[#667CF3]">
           <option value="all">{t("All QA states")}</option>
           <option value="pass">{t("Pass")}</option>
           <option value="repair">{t("Repair")}</option>
@@ -292,25 +292,25 @@ export function RenderList() {
           <option value="fail">{t("Fail")}</option>
           <option value="unscored">{t("Unscored")}</option>
         </select>
-        <button type="button" aria-pressed={bestOnly} onClick={() => setBestOnly((value) => !value)} className={`h-10 rounded-md border px-3 text-xs font-semibold ${bestOnly ? "border-blue-500 bg-blue-500/10 text-blue-400" : "border-border"}`}>
+        <button type="button" data-spatial-control data-spatial-button="glass" aria-pressed={bestOnly} onClick={() => setBestOnly((value) => !value)} className={`h-10 px-3 text-xs font-medium ${bestOnly ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]" : ""}`}>
           {t("Best only ({n})", { n: bestIds.size })}
         </button>
-        <button type="button" onClick={() => void load(true)} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted">
+        <button type="button" data-spatial-control data-spatial-button="glass" onClick={() => void load(true)} className="inline-flex h-10 items-center justify-center gap-2 px-3 text-xs font-medium">
           <RefreshCw className="h-4 w-4" /> {t("Refresh")}
         </button>
-        <button type="button" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size)} className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400 disabled:opacity-40">
+        <button type="button" data-spatial-control data-spatial-button="glass" disabled={selectedIds.size === 0 || bundling} onClick={() => void downloadBundle({ ids: [...selectedIds] }, "parkourforge-selected", selectedIds.size)} className="inline-flex h-10 items-center justify-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 disabled:opacity-40 [.light_&]:text-[#167A53]">
           {bundling ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
           {t("Download selected ({n})", { n: selectedIds.size })}
         </button>
       </section>
 
       {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-200">
+        <div className="rounded-[14px] border border-red-500/30 bg-red-500/[0.08] p-4 text-sm text-red-200 [.light_&]:text-[#B53A45]">
           {lang === "zh" ? t("Library failed to load. Check the server connection and retry.") : error}
         </div>
       )}
       {loading ? (
-        <div className="grid min-h-56 place-items-center rounded-lg border border-border bg-card"><LoaderCircle className="h-6 w-6 animate-spin text-blue-400" /></div>
+        <div data-spatial-surface="content" className="grid min-h-56 place-items-center rounded-[18px] border border-border"><LoaderCircle className="h-6 w-6 animate-spin text-[#9FACFF] [.light_&]:text-[#4E63C6]" /></div>
       ) : (
         <div className="grid gap-4">
           {groups.map((group) => {
@@ -322,16 +322,16 @@ export function RenderList() {
               ? new Date(group.groupDownload.lastDownloadedAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)
               : "";
             return (
-              <section key={group.id} className="overflow-hidden rounded-lg border border-border bg-card">
+              <section key={group.id} data-spatial-surface="glass" className="overflow-hidden rounded-[20px] border border-white/[0.1]">
                 <header className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Layers3 className="h-4 w-4 text-blue-400" />
+                      <Layers3 className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />
                       <h2 className="truncate text-sm font-semibold">{t(group.title)}</h2>
-                      <span className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
-                      {passCount > 0 && <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
+                      <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
+                      {passCount > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
                       {group.groupDownload.downloaded > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-400">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
                           <CheckCircle2 className="h-3 w-3" />
                           {t("{downloaded}/{total} downloaded", {
                             downloaded: group.groupDownload.downloaded,
@@ -355,11 +355,12 @@ export function RenderList() {
                       aria-expanded={expanded}
                       title={t(expanded ? "Collapse group" : "Expand group")}
                       onClick={() => setGroupExpansion((current) => ({ ...current, [group.id]: !expanded }))}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-border hover:bg-muted"
+                      data-spatial-control data-spatial-button="glass"
+                      className="inline-flex h-9 w-9 items-center justify-center"
                     >
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
-                    <Link href={PIPELINE_META[group.pipeline].href} className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
+                    <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
                     <button
                       type="button"
                       disabled={bundling}
@@ -376,7 +377,8 @@ export function RenderList() {
                           groupTotal,
                         );
                       }}
-                      className="inline-flex h-9 items-center gap-2 rounded-md border border-green-500 px-3 text-xs font-semibold text-green-400"
+                      data-spatial-control data-spatial-button="glass"
+                      className="inline-flex h-9 items-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 [.light_&]:text-[#167A53]"
                     >
                       <FolderDown className="h-3.5 w-3.5" />
                       {t(groupFullyDownloaded ? "Download group again" : "Download group")}
@@ -401,12 +403,12 @@ export function RenderList() {
               </section>
             );
           })}
-          {visibleRenders.length === 0 && <div className="rounded-lg border border-dashed border-border bg-card p-10 text-center text-sm text-muted-foreground">{t("No final videos match these filters.")}</div>}
+          {visibleRenders.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{t("No final videos match these filters.")}</div>}
         </div>
       )}
 
       {cursor && !loading && (
-        <button type="button" disabled={loadingMore} onClick={() => void load(false, cursor)} className="mx-auto inline-flex h-10 items-center gap-2 rounded-md border border-border px-4 text-xs font-semibold hover:bg-muted disabled:opacity-50">
+        <button type="button" data-spatial-control data-spatial-button="glass" disabled={loadingMore} onClick={() => void load(false, cursor)} className="mx-auto inline-flex h-10 items-center gap-2 px-4 text-xs font-medium disabled:opacity-50">
           {loadingMore && <LoaderCircle className="h-4 w-4 animate-spin" />}{t("Load more")}
         </button>
       )}

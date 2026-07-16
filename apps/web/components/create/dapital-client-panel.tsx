@@ -561,7 +561,8 @@ export function DapitalClientPanel({
       <section
         role="tabpanel"
         aria-label={t("{name} client videos", { name: copy.name })}
-        className="rounded-lg border border-border bg-card p-5"
+        data-spatial-surface="content"
+        className="rounded-[20px] border p-5 sm:p-6"
       >
         {error ? (
           <OperatorErrorAlert
@@ -594,7 +595,8 @@ export function DapitalClientPanel({
     <section
       role="tabpanel"
       aria-label={t("{name} client videos", { name: copy.name })}
-      className="rounded-lg border border-border bg-card p-5"
+      data-spatial-surface="content"
+      className="rounded-[20px] border p-5 sm:p-6"
     >
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
@@ -613,6 +615,8 @@ export function DapitalClientPanel({
           </p>
         </div>
         <button
+          data-spatial-control
+          data-spatial-button="glass"
           type="button"
           disabled={refreshing}
           onClick={() => {
@@ -629,7 +633,7 @@ export function DapitalClientPanel({
               fetchRenders(),
             ]).finally(() => setRefreshing(false));
           }}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-[11px] border px-3 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RefreshCw
             className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
@@ -638,11 +642,11 @@ export function DapitalClientPanel({
         </button>
       </div>
 
-      <div className="mt-5 rounded-lg border border-border bg-background p-4">
+      <div data-spatial-inset className="mt-5 rounded-[16px] border p-4">
         <div className="grid gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] md:divide-x md:divide-border">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase text-muted-foreground">
-              <Activity className="h-4 w-4 text-blue-400" />
+              <Activity className="h-4 w-4 text-[#8E9AFF] [.light_&]:text-[#4E63C6]" />
               {t("Current stage")}
             </div>
             <p className="mt-2 line-clamp-2 text-sm font-semibold">
@@ -663,7 +667,7 @@ export function DapitalClientPanel({
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full rounded-full bg-blue-500"
+                className="h-full rounded-full bg-[#667CF3] [.light_&]:bg-[#4E63C6]"
                 style={{ width: `${progressPercent(activeRun)}%` }}
               />
             </div>
@@ -703,7 +707,7 @@ export function DapitalClientPanel({
         </div>
       </div>
       <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="rounded-lg border border-border bg-background p-4">
+        <div data-spatial-inset className="rounded-[16px] border p-4">
           <h3 className="text-sm font-semibold">{t("Batch setup")}</h3>
 
           <div className="mt-4">
@@ -767,10 +771,11 @@ export function DapitalClientPanel({
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
             <button
+              data-spatial-primary
               type="button"
               disabled={!canStart}
               onClick={startRun}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-[12px] px-4 text-sm font-medium text-white disabled:cursor-not-allowed"
             >
               {starting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -836,7 +841,7 @@ export function DapitalClientPanel({
         />
       </div>
 
-      <div className="mt-5 rounded-lg border border-border bg-background p-4">
+      <div data-spatial-inset className="mt-5 rounded-[16px] border p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2">
             <Clapperboard className="h-4 w-4 text-emerald-400" />
@@ -849,16 +854,18 @@ export function DapitalClientPanel({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
+              data-spatial-control
+              data-spatial-button="glass"
               type="button"
               disabled={!activeRun}
               onClick={() => {
                 setShowActiveOnly((value) => !value);
                 setVisibleRenderCount(9);
               }}
-              className={`inline-flex h-9 items-center justify-center rounded-lg border px-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`inline-flex h-9 items-center justify-center rounded-[10px] border px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 ${
                 showActiveOnly
-                  ? "border-blue-500 bg-blue-500/15 text-blue-300"
-                  : "border-border hover:bg-muted"
+                  ? "border-[#667CF3]/35 bg-[#667CF3]/10 text-[#B7C0FF] [.light_&]:text-[#4054B9]"
+                  : ""
               }`}
             >
               {showActiveOnly ? t("Showing active run") : t("Show active run")}
@@ -945,9 +952,11 @@ export function DapitalClientPanel({
             </div>
             {displayedRenders.length > visibleRenderCount && (
               <button
+                data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 onClick={() => setVisibleRenderCount((count) => count + 12)}
-                className="mt-4 w-full rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted"
+                className="mt-4 w-full rounded-[11px] border px-3 py-2 text-sm font-medium"
               >
                 {t("Show more ({n} hidden)", {
                   n: displayedRenders.length - visibleRenderCount,
@@ -958,7 +967,7 @@ export function DapitalClientPanel({
         )}
       </div>
 
-      <div className="mt-5 rounded-lg border border-border bg-background p-4">
+      <div data-spatial-inset className="mt-5 rounded-[16px] border p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-sm font-semibold">{t("Active run")}</h3>
@@ -988,7 +997,7 @@ export function DapitalClientPanel({
         {activeRun ? (
           <>
             <div className="mt-4 grid gap-3 md:grid-cols-4">
-              <div className="rounded-lg border border-border bg-card p-3">
+              <div data-spatial-surface="clear" className="rounded-[12px] border p-3">
                 <div className="text-xs uppercase text-muted-foreground">
                   {t("Publish ready")}
                 </div>
@@ -996,7 +1005,7 @@ export function DapitalClientPanel({
                   {renderedCount(activeRun)}/{activeRun.params.limit}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card p-3">
+              <div data-spatial-surface="clear" className="rounded-[12px] border p-3">
                 <div className="text-xs uppercase text-muted-foreground">
                   {t("Status")}
                 </div>
@@ -1005,7 +1014,7 @@ export function DapitalClientPanel({
                   {t(activeRun.status)}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card p-3">
+              <div data-spatial-surface="clear" className="rounded-[12px] border p-3">
                 <div className="text-xs uppercase text-muted-foreground">
                   {t("Started")}
                 </div>
@@ -1013,7 +1022,7 @@ export function DapitalClientPanel({
                   {formatWhen(activeRun.createdAt, dateLocale)}
                 </div>
               </div>
-              <div className="rounded-lg border border-border bg-card p-3">
+              <div data-spatial-surface="clear" className="rounded-[12px] border p-3">
                 <div className="text-xs uppercase text-muted-foreground">
                   {t("Gate")}
                 </div>

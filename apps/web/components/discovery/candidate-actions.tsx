@@ -47,7 +47,8 @@ export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
     <div className="flex flex-wrap gap-2">
       <Link
         href={`/create?${params.toString()}`}
-        className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-500"
+        data-spatial-primary
+        className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium text-white"
       >
         <ArrowRight className="h-3.5 w-3.5" />
         {t("Use in Create")}
@@ -57,7 +58,9 @@ export function CandidateActions({ entry, companyId }: CandidateActionsProps) {
           href={entry.candidate.url}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted"
+          data-spatial-control
+          data-spatial-button="glass"
+          className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium"
         >
           <ExternalLink className="h-3.5 w-3.5" />
           {t("Open source")}

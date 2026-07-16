@@ -611,30 +611,32 @@ export default function StudioPage() {
   }, [generateVariantsFromUrl, sourceUrl]);
 
   return (
-    <main className="min-h-screen p-6">
-      <div className="mx-auto flex max-w-7xl flex-col gap-6">
-        <header className="flex flex-col gap-3 border-b border-border pb-5 lg:flex-row lg:items-center lg:justify-between">
+    <main data-spatial-page className="min-h-screen bg-transparent px-4 py-6 text-[#F3F5F7] [.light_&]:text-[#202630] sm:px-6 xl:px-8">
+      <div data-spatial-workbench="studio" className="mx-auto flex max-w-[1440px] flex-col gap-6">
+        <header data-spatial-page-header className="flex flex-col gap-4 pb-1 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <div data-spatial-surface="glass" className="flex h-11 w-11 items-center justify-center rounded-[16px] border border-white/[0.08] text-[#AAB5FF] [.light_&]:text-[#4E63C6]">
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold">{t("Create Studio")}</h1>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <h1 className="text-2xl font-semibold tracking-[-0.025em]">{t("Create Studio")}</h1>
+              <p className="mt-1 text-sm leading-[21px] text-[#A4ADB8] [.light_&]:text-[#526071]">
                 {t("Build a clean cut and a directed B-roll cut, then render the best MP4.")}
               </p>
             </div>
           </div>
           <Link
             href="/create"
-            className="inline-flex h-9 w-fit items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted"
+            data-spatial-control
+            data-spatial-button="glass"
+            className="inline-flex h-10 w-fit items-center justify-center gap-2 px-4 text-sm font-medium"
           >
             <ArrowLeft className="h-4 w-4" />
             {t("Back to Create")}
           </Link>
         </header>
 
-        <nav className="grid gap-2 rounded-lg border border-border bg-card p-2 md:grid-cols-3">
+        <nav data-spatial-surface="glass" data-spatial-progress className="grid gap-2 rounded-[20px] border border-white/[0.1] p-2 md:grid-cols-3">
           {([
             { id: "source", label: "1. Source", detail: "URL, script, or idea" },
             { id: "script", label: "2. Script and B-roll", detail: t("{confirmed}/{total} B-roll confirmed", { confirmed: confirmedSlotCount, total: visualSlots.length }) },
@@ -644,14 +646,15 @@ export default function StudioPage() {
               key={step.id}
               type="button"
               onClick={() => setStudioStep(step.id)}
-              className={`rounded-lg border px-3 py-3 text-left transition ${
+              data-spatial-control
+              className={`rounded-[14px] border px-4 py-3 text-left ${
                 studioStep === step.id
-                  ? "border-blue-500 bg-blue-600 text-white"
-                  : "border-transparent bg-background hover:border-border hover:bg-muted"
+                  ? "border-[#7F90F8]/35 bg-[#667CF3]/16 text-[#F3F5F7] [.light_&]:border-[#4E63C6]/25 [.light_&]:bg-[#4E63C6]/10 [.light_&]:text-[#202630]"
+                  : "border-transparent text-[#A4ADB8] hover:border-border hover:bg-white/[0.035] [.light_&]:text-[#687383]"
               }`}
             >
               <div className="text-sm font-semibold">{t(step.label)}</div>
-              <div className={`mt-1 text-xs ${studioStep === step.id ? "text-blue-100" : "text-muted-foreground"}`}>
+              <div className={`mt-1 text-xs ${studioStep === step.id ? "text-[#BCC5FF] [.light_&]:text-[#526071]" : "text-muted-foreground"}`}>
                 {t(step.detail)}
               </div>
             </button>
@@ -714,7 +717,7 @@ export default function StudioPage() {
         {studioStep === "final" && (
         <section className="grid gap-4">
           {variantCards.length === 0 && (
-            <div className="rounded-lg border border-dashed border-border bg-card p-8 text-center">
+            <div data-spatial-surface="glass" className="rounded-[22px] border border-dashed border-border p-10 text-center">
               <h2 className="text-lg font-semibold">{t("No final cuts yet")}</h2>
               <p className="mt-2 text-sm text-muted-foreground">
                 {t("Build quality previews from the script page to create the clean and directed B-roll cuts.")}
@@ -722,7 +725,8 @@ export default function StudioPage() {
               <button
                 type="button"
                 onClick={() => setStudioStep("script")}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-500"
+                data-spatial-primary
+                className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white"
               >
                 <ArrowLeft className="h-4 w-4" />
                 {t("Back to script")}

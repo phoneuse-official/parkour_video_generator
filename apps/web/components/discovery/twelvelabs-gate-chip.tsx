@@ -7,16 +7,16 @@ import type { ArtifactQaProjection } from "@/lib/artifactQaProjection";
 
 function toneClass(projection: ArtifactQaProjection): string {
   if (projection.kind !== "authoritative") {
-    return "border-red-500/50 bg-red-500/10 text-red-300";
+    return "border-red-500/30 bg-red-500/[0.08] text-red-300 [.light_&]:text-[#B53A45]";
   }
   if (projection.qaStatus === "pass" && projection.readyToPost) {
-    return "border-emerald-500/50 bg-emerald-500/10 text-emerald-300";
+    return "border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-300 [.light_&]:text-[#167A53]";
   }
   if (projection.qaStatus === "repair" || projection.qaStatus === "manual_review") {
-    return "border-amber-500/50 bg-amber-500/10 text-amber-300";
+    return "border-amber-500/30 bg-amber-500/[0.08] text-amber-300 [.light_&]:text-[#956C12]";
   }
   if (projection.qaStatus === "fail" || projection.qaStatus === "superseded") {
-    return "border-red-500/50 bg-red-500/10 text-red-300";
+    return "border-red-500/30 bg-red-500/[0.08] text-red-300 [.light_&]:text-[#B53A45]";
   }
   return "border-border bg-muted text-muted-foreground";
 }
@@ -64,13 +64,13 @@ export function TwelveLabsGateChip({
 
   if (loadFailed) {
     return (
-      <span className="rounded border border-red-500/50 bg-red-500/10 px-2 py-0.5 text-red-300">
+      <span className="rounded-full border border-red-500/30 bg-red-500/[0.08] px-2.5 py-0.5 text-red-300 [.light_&]:text-[#B53A45]">
         {t("QA unavailable")}
       </span>
     );
   }
   if (!projection) {
-    return <span className="rounded border border-border bg-muted px-2 py-0.5 text-muted-foreground">{t("QA checking")}</span>;
+    return <span className="rounded-full border border-border bg-muted px-2.5 py-0.5 text-muted-foreground">{t("QA checking")}</span>;
   }
 
   const highCount = projection.gateIssues.filter((issue) => issue.severity === "high").length;
@@ -85,7 +85,7 @@ export function TwelveLabsGateChip({
           projection.readyToPost ? t("ready") : null,
         ].filter((value) => value !== null).join(" ");
   const hasDetails = Boolean(projection.message || projection.gateIssues.length > 0);
-  const chipClass = `rounded border px-2 py-0.5 ${toneClass(projection)}`;
+  const chipClass = `rounded-full border px-2.5 py-0.5 ${toneClass(projection)}`;
   return (
     <>
       {hasDetails ? (
@@ -103,7 +103,7 @@ export function TwelveLabsGateChip({
       )}
       {expanded && hasDetails && (
         <ul className="mt-1 w-full space-y-1 text-xs leading-5 text-muted-foreground">
-          {projection.message && <li className="text-red-200">{t(projection.message)}</li>}
+          {projection.message && <li className="text-red-200 [.light_&]:text-[#B53A45]">{t(projection.message)}</li>}
           {projection.gateIssues.slice(0, 5).map((issue, index) => (
             <li key={`${issue.startSec}-${index}`}>
               - [{t(issue.severity)}] {issue.startSec.toFixed(1)}-{issue.endSec.toFixed(1)}s

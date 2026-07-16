@@ -57,7 +57,7 @@ export function CandidatePreview({
     return (
       <div
         data-preview-size={size}
-        className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-lg border border-red-500/40 bg-red-950/40 p-3 text-center text-[11px] font-semibold uppercase tracking-[0.12em] text-red-200`}
+        className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-[14px] border border-red-500/30 bg-red-500/[0.08] p-3 text-center text-[11px] font-semibold uppercase tracking-[0.12em] text-red-200 [.light_&]:text-[#B53A45]`}
       >
         {t("preview failed")}
       </div>
@@ -67,7 +67,7 @@ export function CandidatePreview({
     return (
       <div
         data-preview-size={size}
-        className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-lg border border-border bg-muted p-3 text-center text-[11px] font-semibold uppercase text-muted-foreground`}
+        className={`flex ${previewFrameClass[size]} shrink-0 items-center justify-center rounded-[14px] border border-border bg-muted p-3 text-center text-[11px] font-semibold uppercase text-muted-foreground`}
       >
         {candidate.type.replace("_", " ")}
       </div>
@@ -77,7 +77,7 @@ export function CandidatePreview({
     return (
       <div
         data-preview-size={size}
-        className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}
+        className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-[14px] border border-border bg-black`}
       >
         <video
           src={previewUrl}
@@ -101,7 +101,7 @@ export function CandidatePreview({
     return (
       <div
         data-preview-size={size}
-        className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}
+        className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-[14px] border border-border bg-black`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -121,7 +121,7 @@ export function CandidatePreview({
   return (
     <div
       data-preview-size={size}
-      className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-lg border border-border bg-black`}
+      className={`relative ${previewFrameClass[size]} shrink-0 overflow-hidden rounded-[14px] border border-border bg-black`}
     >
       <Image
         src={previewUrl}

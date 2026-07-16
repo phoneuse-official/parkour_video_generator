@@ -7,6 +7,84 @@ export function SpatialTheme() {
         [data-spatial-shell] {
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", Inter, ui-sans-serif, system-ui, sans-serif;
           --forge-ease: cubic-bezier(0.22, 1, 0.36, 1);
+          --color-background: #090d13;
+          --color-foreground: #f3f5f7;
+          --color-card: rgb(16 22 30 / 0.52);
+          --color-card-foreground: #f3f5f7;
+          --color-popover: rgb(17 23 32 / 0.94);
+          --color-popover-foreground: #f3f5f7;
+          --color-primary: #667cf3;
+          --color-primary-foreground: #ffffff;
+          --color-secondary: rgb(255 255 255 / 0.055);
+          --color-secondary-foreground: #e8ecf2;
+          --color-muted: rgb(255 255 255 / 0.06);
+          --color-muted-foreground: #9aa4b2;
+          --color-accent: #667cf3;
+          --color-accent-foreground: #ffffff;
+          --color-destructive: #e66a73;
+          --color-destructive-foreground: #ffffff;
+          --color-border: rgb(255 255 255 / 0.11);
+          --color-input: rgb(255 255 255 / 0.13);
+          --color-ring: #8e9aff;
+          --color-success: #35b982;
+          --color-warning: #c9962d;
+          --color-info: #667cf3;
+          -webkit-font-smoothing: antialiased;
+          text-rendering: optimizeLegibility;
+        }
+
+        .light [data-spatial-shell] {
+          --forge-light-ink: #202630;
+          --forge-light-ink-secondary: #526071;
+          --forge-light-ink-muted: #687383;
+          --forge-light-accent: 78 99 198;
+          --forge-light-success: 22 122 83;
+          --forge-light-danger: 181 58 69;
+          --forge-light-warning: 149 108 18;
+          --color-background: #f2f3f5;
+          --color-foreground: #202630;
+          --color-card: rgb(255 255 255 / 0.56);
+          --color-card-foreground: #202630;
+          --color-popover: rgb(255 255 255 / 0.94);
+          --color-popover-foreground: #202630;
+          --color-primary: #4e63c6;
+          --color-primary-foreground: #ffffff;
+          --color-secondary: rgb(255 255 255 / 0.42);
+          --color-secondary-foreground: #344154;
+          --color-muted: rgb(31 41 55 / 0.055);
+          --color-muted-foreground: #687383;
+          --color-accent: #4e63c6;
+          --color-accent-foreground: #ffffff;
+          --color-destructive: #b53a45;
+          --color-destructive-foreground: #ffffff;
+          --color-border: rgb(31 41 55 / 0.11);
+          --color-input: rgb(31 41 55 / 0.12);
+          --color-ring: #4e63c6;
+          --color-success: #167a53;
+          --color-warning: #956c12;
+          --color-info: #4e63c6;
+        }
+
+        [data-spatial-shell] :is(.bg-card, .bg-background) {
+          background-image: none !important;
+        }
+
+        [data-spatial-shell] .bg-card {
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
+          -webkit-backdrop-filter: blur(18px) saturate(114%);
+          backdrop-filter: blur(18px) saturate(114%);
+        }
+
+        .light [data-spatial-shell] .bg-card {
+          box-shadow: 0 8px 24px rgba(31, 41, 55, 0.055);
+        }
+
+        [data-spatial-page] {
+          color: var(--color-foreground);
+        }
+
+        [data-spatial-page-header] h1 {
+          letter-spacing: -0.025em;
         }
 
         .spatial-backdrop {
@@ -19,7 +97,7 @@ export function SpatialTheme() {
         }
 
         .light .spatial-backdrop {
-          background: #edf1f6;
+          background: #f2f3f5;
         }
 
         [data-spatial-surface] {
@@ -35,9 +113,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface="glass"] {
-          border-color: rgba(76, 91, 116, 0.18) !important;
-          background: rgba(255, 255, 255, 0.42) !important;
-          box-shadow: 0 10px 28px rgba(48, 62, 84, 0.08) !important;
+          border-color: rgba(31, 41, 55, 0.12) !important;
+          background: rgba(255, 255, 255, 0.5) !important;
+          box-shadow: 0 10px 30px rgba(31, 41, 55, 0.07) !important;
           -webkit-backdrop-filter: blur(22px) saturate(114%);
           backdrop-filter: blur(22px) saturate(114%);
         }
@@ -67,9 +145,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface="thick"] {
-          border-color: rgba(73, 88, 113, 0.2) !important;
-          background: rgba(255, 255, 255, 0.68) !important;
-          box-shadow: 0 16px 44px rgba(47, 61, 83, 0.11) !important;
+          border-color: rgba(31, 41, 55, 0.14) !important;
+          background: rgba(255, 255, 255, 0.7) !important;
+          box-shadow: 0 14px 38px rgba(31, 41, 55, 0.09) !important;
         }
 
         .light [data-spatial-video][data-spatial-surface="thick"] {
@@ -88,9 +166,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface="clear"] {
-          border-color: rgba(76, 91, 116, 0.16) !important;
+          border-color: rgba(31, 41, 55, 0.1) !important;
           background: rgba(255, 255, 255, 0.3) !important;
-          box-shadow: 0 6px 18px rgba(47, 61, 83, 0.06) !important;
+          box-shadow: 0 6px 18px rgba(31, 41, 55, 0.05) !important;
         }
 
         [data-spatial-surface="content"] {
@@ -102,13 +180,12 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface="content"] {
-          border-color: rgba(72, 87, 112, 0.18) !important;
-          background: rgba(255, 255, 255, 0.46) !important;
-          box-shadow: 0 8px 24px rgba(48, 62, 84, 0.06) !important;
+          border-color: rgba(31, 41, 55, 0.12) !important;
+          background: rgba(255, 255, 255, 0.54) !important;
+          box-shadow: 0 8px 24px rgba(31, 41, 55, 0.055) !important;
         }
 
-        [data-spatial-workbench="studio"] [data-spatial-progress],
-        [data-spatial-workbench="tasks"] [data-spatial-surface="content"] {
+        [data-spatial-workbench="studio"] [data-spatial-progress] {
           border: 0 !important;
           border-radius: 0 !important;
           background: transparent !important;
@@ -147,13 +224,13 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
-          border-color: rgba(72, 87, 112, 0.18) !important;
-          background: rgba(255, 255, 255, 0.42) !important;
+          border-color: rgba(31, 41, 55, 0.12) !important;
+          background: rgba(255, 255, 255, 0.5) !important;
           box-shadow: none;
         }
 
         .light [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):focus {
-          outline-color: rgba(75, 95, 221, 0.72);
+          outline-color: rgba(78, 99, 198, 0.62);
           box-shadow: none;
         }
 
@@ -166,8 +243,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-inset] {
-          border-color: rgba(72, 87, 112, 0.16) !important;
-          background: rgba(255, 255, 255, 0.28) !important;
+          border-color: rgba(31, 41, 55, 0.1) !important;
+          background: rgba(255, 255, 255, 0.24) !important;
         }
 
         [data-spatial-casting-caption] {
@@ -179,8 +256,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-casting-caption] {
-          border-color: rgba(72, 87, 112, 0.16) !important;
-          background: rgba(255, 255, 255, 0.52) !important;
+          border-color: rgba(31, 41, 55, 0.11) !important;
+          background: rgba(255, 255, 255, 0.5) !important;
         }
 
         [data-spatial-segment] {
@@ -192,8 +269,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-segment] {
-          border-color: rgba(72, 87, 112, 0.17) !important;
-          background: rgba(255, 255, 255, 0.3) !important;
+          border-color: rgba(31, 41, 55, 0.11) !important;
+          background: rgba(255, 255, 255, 0.34) !important;
         }
 
         [data-spatial-segment-indicator] {
@@ -203,8 +280,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-segment-indicator] {
-          border-color: rgba(72, 87, 112, 0.16);
-          background: rgba(255, 255, 255, 0.48);
+          border-color: rgba(78, 99, 198, 0.13);
+          background: rgba(78, 99, 198, 0.07);
         }
 
         [data-spatial-progress-map] {
@@ -216,14 +293,14 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-progress-map] {
-          border-color: rgba(72, 87, 112, 0.16) !important;
-          background: rgba(255, 255, 255, 0.3) !important;
+          border-color: rgba(31, 41, 55, 0.11) !important;
+          background: rgba(255, 255, 255, 0.26) !important;
         }
 
         [data-spatial-status-cell] {
           --forge-status: 146 154 167;
-          border-color: rgb(var(--forge-status) / 0.08) !important;
-          background: rgb(var(--forge-status) / 0.015) !important;
+          border-color: rgb(var(--forge-status) / 0.16) !important;
+          background: rgb(var(--forge-status) / 0.04) !important;
           box-shadow: none !important;
           transition:
             border-color 240ms ease,
@@ -232,8 +309,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-status-cell] {
-          border-color: rgb(var(--forge-status) / 0.13) !important;
-          background: rgb(var(--forge-status) / 0.025) !important;
+          border-color: rgb(var(--forge-status) / 0.2) !important;
+          background: rgb(var(--forge-status) / 0.055) !important;
           box-shadow: none !important;
         }
 
@@ -241,37 +318,51 @@ export function SpatialTheme() {
           --forge-status: 53 185 130;
         }
 
+        .light [data-spatial-status-cell][data-status="done"] {
+          --forge-status: 22 122 83;
+          border-color: rgb(var(--forge-status) / 0.27) !important;
+          background: rgb(var(--forge-status) / 0.08) !important;
+        }
+
         [data-spatial-status-cell][data-status="running"] {
-          --forge-status: 99 135 255;
+          --forge-status: 102 124 243;
           border-color: rgb(var(--forge-status) / 0.28) !important;
           box-shadow: none !important;
         }
 
+        .light [data-spatial-status-cell][data-status="running"] {
+          --forge-status: 78 99 198;
+          border-color: rgb(var(--forge-status) / 0.28) !important;
+          background: rgb(var(--forge-status) / 0.08) !important;
+        }
+
         [data-spatial-status-cell][data-status="failed"] {
-          --forge-status: 240 111 115;
+          --forge-status: 230 106 115;
           border-color: rgb(var(--forge-status) / 0.22) !important;
           border-style: solid !important;
+        }
+
+        .light [data-spatial-status-cell][data-status="failed"] {
+          --forge-status: 181 58 69;
+          border-color: rgb(var(--forge-status) / 0.23) !important;
+          background: rgb(var(--forge-status) / 0.055) !important;
         }
 
         [data-spatial-status-cell][data-status="queued"] {
           --forge-status: 146 154 167;
           border-color: rgb(var(--forge-status) / 0.14) !important;
-          border-style: dashed !important;
+          border-style: solid !important;
+        }
+
+        .light [data-spatial-status-cell][data-status="queued"] {
+          --forge-status: 31 41 55;
+          border-color: rgb(var(--forge-status) / 0.16) !important;
+          background: rgb(var(--forge-status) / 0.018) !important;
         }
 
         [data-spatial-status-progress] {
           background: rgb(var(--forge-status) / 0.9);
           box-shadow: none;
-        }
-
-        [data-spatial-status-cell][data-status="done"] [data-spatial-status-progress] {
-          right: 0.25rem;
-        }
-
-        [data-spatial-status-cell][data-status="failed"] [data-spatial-status-progress],
-        [data-spatial-status-cell][data-status="queued"] [data-spatial-status-progress] {
-          right: auto;
-          width: 0.28rem;
         }
 
         [data-spatial-control],
@@ -297,9 +388,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-primary] {
-          border-color: rgba(40, 58, 157, 0.34) !important;
-          background: rgba(70, 91, 207, 0.82) !important;
-          box-shadow: 0 3px 10px rgba(49, 67, 171, 0.13);
+          border-color: rgba(48, 65, 150, 0.28) !important;
+          background: rgba(78, 99, 198, 0.9) !important;
+          box-shadow: 0 2px 8px rgba(44, 60, 142, 0.13);
         }
 
         [data-spatial-button="glass"] {
@@ -312,8 +403,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-button="glass"] {
-          border-color: rgba(72, 87, 112, 0.17) !important;
-          background: rgba(255, 255, 255, 0.42) !important;
+          border-color: rgba(31, 41, 55, 0.12) !important;
+          background: rgba(255, 255, 255, 0.38) !important;
           box-shadow: none !important;
         }
 
@@ -325,9 +416,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-primary]:disabled {
-          border-color: rgba(98, 111, 137, 0.08) !important;
+          border-color: rgba(31, 41, 55, 0.08) !important;
           background: rgba(228, 232, 238, 0.54) !important;
-          color: #7a8492 !important;
+          color: #687383 !important;
         }
 
         [data-spatial-surface] [aria-current="page"] {
@@ -339,8 +430,8 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-surface] [aria-current="page"] {
-          border-color: rgba(72, 87, 112, 0.16);
-          background: rgba(255, 255, 255, 0.38) !important;
+          border-color: rgba(78, 99, 198, 0.14);
+          background: rgba(78, 99, 198, 0.075) !important;
         }
 
         [data-spatial-reveal]:not([hidden]) {
@@ -402,7 +493,7 @@ export function SpatialTheme() {
         .light [data-spatial-primary]:focus-visible,
         .light [data-spatial-lift]:focus-visible,
         .light [data-spatial-segment] [role="tab"]:focus-visible {
-          outline-color: #4b5fdd;
+          outline-color: #4e63c6;
         }
 
         @keyframes spatial-reveal {

@@ -34,9 +34,9 @@ function formatScore(score: number | undefined): string {
 }
 
 function sopToneClass(action: SopGateAction | undefined): string {
-  if (action === "pass") return "border-emerald-500/30 bg-emerald-500/10 text-emerald-200";
-  if (action === "warn") return "border-amber-500/30 bg-amber-500/10 text-amber-100";
-  if (action === "would_block" || action === "block") return "border-red-500/30 bg-red-500/10 text-red-100";
+  if (action === "pass") return "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-300 [.light_&]:text-[#167A53]";
+  if (action === "warn") return "border-amber-500/25 bg-amber-500/[0.08] text-amber-200 [.light_&]:text-[#956C12]";
+  if (action === "would_block" || action === "block") return "border-red-500/25 bg-red-500/[0.08] text-red-200 [.light_&]:text-[#B53A45]";
   return "border-border bg-muted text-muted-foreground";
 }
 
@@ -97,20 +97,20 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
   const displayReason = chineseMode ? translation?.reason || "" : reason;
 
   return (
-    <article className="rounded-lg border border-border bg-background p-4">
+    <article data-spatial-surface="content" className="rounded-[18px] border border-border p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded bg-muted px-2 py-1">{platformLabel(entry.candidate.platform, t)}</span>
-        <span className="rounded bg-muted px-2 py-1">
+        <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 font-medium">{platformLabel(entry.candidate.platform, t)}</span>
+        <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 font-medium tabular-nums">
           {t("Fit score {score}", { score: formatScore(entry.scores.compositeScore[companyId]) })}
         </span>
         {entry.scores.materialGrade && (
-          <span className="rounded bg-muted px-2 py-1">
+          <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 font-medium">
             {t("Material grade {grade}", { grade: entry.scores.materialGrade })}
           </span>
         )}
       </div>
 
-      <h2 className="mt-3 text-base font-semibold leading-6">{displayHook}</h2>
+      <h2 className="mt-4 text-[15px] font-semibold leading-6 tracking-[-0.01em]">{displayHook}</h2>
       {displaySourcePain && (
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
           {displaySourcePain}
@@ -118,8 +118,8 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
       )}
 
       {displayReason && (
-        <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2">
-          <div className="text-[11px] font-semibold uppercase text-muted-foreground">
+        <div data-spatial-inset className="mt-3 rounded-[14px] border border-border px-3.5 py-3">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             {t("Why this could work")}
           </div>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">{displayReason}</p>
@@ -127,8 +127,8 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
       )}
 
       {entry.candidate.media?.length ? (
-        <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2">
-          <div className="text-[11px] font-semibold uppercase text-muted-foreground">
+        <div data-spatial-inset className="mt-3 rounded-[14px] border border-border px-3.5 py-3">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
             {t("Source media")}
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -140,7 +140,7 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
                   href={item.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="group block overflow-hidden rounded-md border border-border bg-background"
+                  className="group block overflow-hidden rounded-[12px] border border-border bg-background"
                 >
                   {previewUrl ? (
                     <Image
@@ -170,10 +170,10 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
           </div>
           <div className="mt-2 grid gap-2">
             {renderedVideos.map((video) => (
-              <div key={video.variantId} className="rounded-md border border-border/70 bg-card/60 px-3 py-2">
+              <div key={video.variantId} data-spatial-inset className="rounded-[12px] border border-border/70 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono text-muted-foreground">{video.variantId}</span>
-                  <span className={`rounded border px-2 py-0.5 ${sopToneClass(video.sopGate?.action)}`}>
+                  <span className="font-medium tabular-nums text-muted-foreground">{video.variantId}</span>
+                  <span className={`rounded-full border px-2.5 py-0.5 ${sopToneClass(video.sopGate?.action)}`}>
                     {sopLabel(video.sopGate?.action, t)}
                   </span>
                   <TwelveLabsGateChip companyId={companyId} variantId={video.variantId} />
@@ -199,11 +199,11 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
                   </ul>
                 ) : null}
                 <div className="mt-2 flex flex-wrap gap-3 text-xs">
-                  <a className="font-semibold text-blue-300 hover:text-blue-200" href={video.renderUrl}>
+                  <a className="font-medium text-[#9FACFF] hover:text-[#C0C8FF] [.light_&]:text-[#4E63C6]" href={video.renderUrl}>
                     {t("View video")}
                   </a>
                   {video.postTextUrl && (
-                    <a className="font-semibold text-blue-300 hover:text-blue-200" href={video.postTextUrl}>
+                    <a className="font-medium text-[#9FACFF] hover:text-[#C0C8FF] [.light_&]:text-[#4E63C6]" href={video.postTextUrl}>
                       {t("View post text")}
                     </a>
                   )}
@@ -214,8 +214,8 @@ export function CandidateCard({ entry, companyId, translation, translationPendin
         </div>
       )}
 
-      <details className="mt-3 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
-        <summary className="cursor-pointer font-semibold text-foreground">
+      <details data-spatial-inset className="mt-3 rounded-[14px] border border-border px-3.5 py-3 text-sm text-muted-foreground">
+        <summary className="cursor-pointer font-medium text-foreground">
           {chineseMode ? t("Original source details (English)") : t("Source details")}
         </summary>
         {title && title !== hook && (

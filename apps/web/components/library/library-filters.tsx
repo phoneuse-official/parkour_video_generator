@@ -29,9 +29,9 @@ export function LibraryFilters({
 }: LibraryFiltersProps) {
   const t = useT();
   return (
-    <section className="rounded-lg border border-border bg-card p-4">
+    <section data-spatial-surface="glass" className="rounded-[18px] border border-white/[0.1] p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <span className="inline-flex h-8 items-center justify-center gap-2 rounded-lg border border-border px-3 text-xs font-semibold text-foreground">
+        <span className="inline-flex h-8 items-center justify-center gap-2 rounded-full border border-border px-3 text-xs font-medium text-foreground">
           <Filter className="h-3.5 w-3.5" />
           {t("Render filters")}
         </span>
@@ -40,12 +40,12 @@ export function LibraryFilters({
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={t("Search filename, batch, brand, or parent job")}
-            className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
+            className="h-10 min-w-0 flex-1 rounded-[12px] border border-border bg-background px-3 text-sm outline-none focus:border-[#667CF3]"
           />
           <select
             value={pipeline}
             onChange={(event) => onPipelineChange(event.target.value as "all" | LibraryPipeline)}
-            className="h-9 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-blue-500"
+            className="h-10 rounded-[12px] border border-border bg-background px-3 text-sm outline-none focus:border-[#667CF3]"
             aria-label={t("Library section")}
           >
             <option value="all">{t("All sections")}</option>
@@ -57,10 +57,12 @@ export function LibraryFilters({
             type="button"
             aria-pressed={showBestOnly}
             onClick={() => onShowBestOnlyChange(!showBestOnly)}
-            className={`h-9 rounded-lg border px-3 text-sm font-semibold transition ${
+            data-spatial-control
+            data-spatial-button="glass"
+            className={`h-10 px-3 text-sm font-medium ${
               showBestOnly
-                ? "border-blue-500 bg-blue-500/10 text-blue-400"
-                : "border-border text-foreground hover:bg-muted"
+                ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]"
+                : "text-foreground"
             }`}
           >
             {t("Best only ({n})", { n: bestCount })}

@@ -31,9 +31,9 @@ type BrollWorkbenchProps = {
 };
 
 function statusClass(kind: BrollWorkbenchStatus["kind"]) {
-  if (kind === "error") return "border-red-500/30 bg-red-500/10 text-red-300";
-  if (kind === "loading") return "border-yellow-500/30 bg-yellow-500/10 text-yellow-200";
-  return "border-blue-500/30 bg-blue-500/10 text-blue-300";
+  if (kind === "error") return "border-red-500/25 bg-red-500/[0.08] text-red-300 [.light_&]:text-[#B53A45]";
+  if (kind === "loading") return "border-yellow-500/25 bg-yellow-500/[0.08] text-yellow-200 [.light_&]:text-[#956C12]";
+  return "border-blue-500/25 bg-blue-500/[0.08] text-blue-300 [.light_&]:text-[#4E63C6]";
 }
 
 function modeLabel(mode: StudioCandidateMode) {
@@ -90,16 +90,16 @@ export function BrollWorkbench({
 
   return (
     <section className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(320px,0.9fr)]">
-      <div className="rounded-lg border border-border bg-card p-5">
+      <div data-spatial-surface="glass" className="rounded-[22px] border border-white/[0.1] p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-semibold">{t("Visual Slots")}</h2>
+            <h2 className="text-lg font-semibold tracking-[-0.015em]">{t("Visual Slots")}</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               {t("Choose proof, meme, or generated candidates before building the B-roll cut.")}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="rounded-lg border border-border bg-background px-3 py-2 text-xs font-semibold text-muted-foreground">
+            <div data-spatial-inset className="rounded-full border border-border px-3 py-2 text-xs font-medium tabular-nums text-muted-foreground">
               {t("{confirmed}/{total} confirmed", { confirmed: confirmedSlotCount, total: visualSlots.length })}
             </div>
             <button
@@ -107,7 +107,8 @@ export function BrollWorkbench({
               onClick={onAutoPickBestCandidates}
               disabled={Boolean(autoAttachDisabledReason)}
               title={autoAttachDisabledReason ?? undefined}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+              data-spatial-primary
+              className="inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <WandSparkles className="h-3.5 w-3.5" />
               {t("Auto attach best")}
@@ -117,7 +118,8 @@ export function BrollWorkbench({
               onClick={onBuildVariantCards}
               disabled={!canBuildQualityPreviews}
               title={buildDisabledReason ?? undefined}
-              className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-500 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500 hover:text-white disabled:cursor-not-allowed disabled:border-border disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent"
+              data-spatial-control data-spatial-button="glass"
+              className="inline-flex items-center justify-center gap-2 border-[#667CF3]/40 px-3 py-2 text-xs font-medium text-[#AAB5FF] disabled:cursor-not-allowed disabled:border-border disabled:text-muted-foreground disabled:opacity-60 [.light_&]:text-[#4E63C6]"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t("Build quality previews")}
@@ -125,19 +127,19 @@ export function BrollWorkbench({
           </div>
         </div>
         {displayStatus.kind !== "idle" && (
-          <p className={`mb-4 rounded-lg border px-3 py-2 text-sm ${statusClass(displayStatus.kind)}`}>
+          <p className={`mb-4 rounded-[14px] border px-3.5 py-2.5 text-sm ${statusClass(displayStatus.kind)}`}>
             {lang === "zh"
               ? t(displayStatus.kind === "error" ? "B-roll needs attention." : displayStatus.kind === "loading" ? "B-roll is processing." : "B-roll is ready.")
               : displayStatus.message}
           </p>
         )}
         {attachedSlots.length > 0 && (
-          <div className="mb-4 rounded-lg border border-border bg-background p-3">
+          <div data-spatial-surface="content" className="mb-4 rounded-[16px] border border-border p-3.5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold">{t("Attached B-roll")}</h3>
               </div>
-              <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+              <span className="rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
                 {t("{count} attached", { count: attachedSlots.length })}
               </span>
             </div>
@@ -149,10 +151,11 @@ export function BrollWorkbench({
                     key={slot.id}
                     type="button"
                     onClick={() => onSelectSlot(slot)}
-                    className={`rounded-lg border p-2 text-left transition ${
+                    data-spatial-lift
+                    className={`rounded-[14px] border p-2.5 text-left ${
                       activeSlot?.id === slot.id
-                        ? "border-blue-500 bg-blue-500/10"
-                        : "border-border bg-card hover:bg-muted"
+                        ? "border-[#667CF3]/55 bg-[#667CF3]/10"
+                        : "border-border bg-background/30"
                     }`}
                   >
                     <CandidatePreview
@@ -167,15 +170,15 @@ export function BrollWorkbench({
                           {t("Line {line}", { line: slot.lineNumber })} · {slot.timingHint}
                         </div>
                         {slot.scriptMode && (
-                          <span className="rounded bg-muted px-2 py-1 text-[11px] font-semibold text-muted-foreground">
+                          <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
                             {slot.scriptMode}
                           </span>
                         )}
-                        <span className="rounded bg-green-500/10 px-2 py-1 text-[11px] font-semibold text-green-300">
+                        <span className="rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
                           {t("Auto {score}", { score: Math.round(decision.score) })} · {lang === "zh" ? t("automatic match") : decision.reason}
                         </span>
                         {decision.semanticHits > 0 && (
-                          <span className="rounded bg-blue-500/10 px-2 py-1 text-[11px] font-semibold text-blue-300">
+                          <span className="rounded-full border border-[#667CF3]/20 bg-[#667CF3]/10 px-2.5 py-1 text-[11px] font-medium text-[#AAB5FF] [.light_&]:text-[#4E63C6]">
                             {t("{count} line matches", { count: decision.semanticHits })}
                           </span>
                         )}
@@ -202,10 +205,11 @@ export function BrollWorkbench({
                 key={slot.id}
                 type="button"
                 onClick={() => onSelectSlot(slot)}
-                className={`rounded-lg border p-3 text-left transition ${
+                data-spatial-lift
+                className={`rounded-[16px] border p-3 text-left ${
                   activeSlot?.id === slot.id
-                    ? "border-blue-500 bg-blue-500/10"
-                    : "border-border bg-background hover:bg-muted"
+                    ? "border-[#667CF3]/55 bg-[#667CF3]/10"
+                    : "border-border bg-background/30"
                 }`}
               >
                 <div className="grid gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
@@ -216,7 +220,7 @@ export function BrollWorkbench({
                       onPreviewError={() => onCandidatePreviewError(slot.id, selected.id)}
                     />
                   ) : (
-                    <div className="flex h-44 w-full shrink-0 items-center justify-center rounded-lg border border-dashed border-border bg-card text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground sm:h-48 sm:w-64">
+                    <div data-spatial-inset className="flex h-44 w-full shrink-0 items-center justify-center rounded-[14px] border border-dashed border-border text-center text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground sm:h-48 sm:w-64">
                       {t("no pick")}
                     </div>
                   )}
@@ -233,9 +237,9 @@ export function BrollWorkbench({
                         )}
                         <p className="mt-1 text-sm font-semibold text-foreground">{slot.scriptText}</p>
                       </div>
-                      <span className={`rounded px-2 py-1 text-[11px] font-semibold ${
+                      <span className={`rounded-full border border-border/60 px-2.5 py-1 text-[11px] font-medium ${
                         renderableSelected
-                          ? "bg-green-500/10 text-green-300"
+                          ? "bg-green-500/[0.08] text-green-300 [.light_&]:text-[#167A53]"
                           : "bg-muted text-muted-foreground"
                       }`}>
                         {t(renderableSelected ? "attached" : "needs pick")}
@@ -244,7 +248,7 @@ export function BrollWorkbench({
                     <p className="mt-1 text-xs leading-5 text-muted-foreground">{slot.intent}</p>
                     {selected && (
                       <div className="mt-2 min-w-0">
-                        <div className="truncate text-xs font-semibold text-blue-300">
+                        <div className="truncate text-xs font-medium text-[#AAB5FF] [.light_&]:text-[#4E63C6]">
                           {selected.title}
                         </div>
                         <div className="mt-1 text-[11px] text-muted-foreground">
@@ -261,23 +265,23 @@ export function BrollWorkbench({
             );
           })}
           {visualSlots.length === 0 && (
-            <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+            <div data-spatial-inset className="rounded-[16px] border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
               {t("Plan B-roll slots after the script is ready.")}
             </div>
           )}
         </div>
       </div>
 
-      <div className="rounded-lg border border-border bg-card p-5">
+      <div data-spatial-surface="glass" className="rounded-[22px] border border-white/[0.1] p-5 sm:p-6">
         <div className="mb-4">
-          <h2 className="text-xl font-semibold">{t("Candidate Search")}</h2>
+          <h2 className="text-lg font-semibold tracking-[-0.015em]">{t("Candidate Search")}</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             {t("Proof reduces AI feel, memes carry reaction beats, AI assets fill gaps.")}
           </p>
         </div>
         {activeSlot ? (
           <>
-            <div className="mb-3 rounded-lg bg-background p-3 text-sm">
+            <div data-spatial-inset className="mb-3 rounded-[14px] border border-border p-3.5 text-sm">
               <div className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                 {t("Active line")}
               </div>
@@ -289,9 +293,10 @@ export function BrollWorkbench({
                   key={mode}
                   type="button"
                   onClick={() => onCandidateModeChange(mode)}
-                  className={`rounded-lg border px-3 py-2 text-sm font-semibold ${
+                  data-spatial-control
+                  className={`rounded-[12px] border px-3 py-2 text-sm font-medium ${
                     candidateMode === mode
-                      ? "border-blue-500 bg-blue-600 text-white"
+                      ? "border-[#667CF3]/45 bg-[#667CF3]/16 text-[#F3F5F7] [.light_&]:text-[#4E63C6]"
                       : "border-border hover:bg-muted"
                   }`}
                 >
@@ -307,7 +312,7 @@ export function BrollWorkbench({
                 id="studio-candidate-query"
                 value={candidateQuery}
                 onChange={(event) => onCandidateQueryChange(event.target.value)}
-                className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
+                className="min-w-0 rounded-[12px] border border-border bg-background px-3 py-2 text-sm outline-none focus:border-[#667CF3]"
                 placeholder={t("Search candidates")}
               />
               <button
@@ -315,7 +320,8 @@ export function BrollWorkbench({
                 onClick={onSearchCandidatesForSlot}
                 disabled={Boolean(candidateSearchDisabledReason)}
                 title={candidateSearchDisabledReason ?? undefined}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                data-spatial-primary
+                className="inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {brollStatus.kind === "loading" ? (
                   <RefreshCw className="h-4 w-4 animate-spin" />
@@ -329,12 +335,12 @@ export function BrollWorkbench({
               <div className="text-xs font-semibold text-muted-foreground">
                 {t("{count} candidates", { count: activeSlot.candidates.length })}
               </div>
-              <div className="inline-flex rounded-lg border border-border bg-background p-1">
+              <div data-spatial-segment className="inline-flex rounded-[10px] border p-1">
                 <button
                   type="button"
                   onClick={() => setPreviewFit("contain")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
-                    previewFit === "contain" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                  className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-xs font-medium ${
+                    previewFit === "contain" ? "bg-[#667CF3] text-white [.light_&]:bg-[#4E63C6]" : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
                   <Minimize2 className="h-3.5 w-3.5" />
@@ -343,8 +349,8 @@ export function BrollWorkbench({
                 <button
                   type="button"
                   onClick={() => setPreviewFit("cover")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
-                    previewFit === "cover" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                  className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-xs font-medium ${
+                    previewFit === "cover" ? "bg-[#667CF3] text-white [.light_&]:bg-[#4E63C6]" : "text-muted-foreground hover:bg-muted"
                   }`}
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
@@ -363,10 +369,11 @@ export function BrollWorkbench({
                 const isAttached = activeSlot.selectedCandidateId === candidate.id && activeSlot.confirmed && canAttach;
                 return (
                   <div
+                    data-spatial-inset
                     key={candidate.id}
-                    className={`rounded-lg border bg-background p-3 ${
+                    className={`rounded-[16px] border p-3 ${
                       activeSlot.selectedCandidateId === candidate.id
-                        ? "border-blue-500 bg-blue-500/5"
+                        ? "border-[#667CF3]/40 bg-[#667CF3]/[0.055] [.light_&]:border-[#4E63C6]/30 [.light_&]:bg-[#4E63C6]/[0.045]"
                         : isAutoBest
                           ? "border-green-500/70 bg-green-500/5"
                           : "border-border"
@@ -465,7 +472,7 @@ export function BrollWorkbench({
                           className={`rounded-lg px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                             isAttached
                               ? "border border-border text-foreground hover:bg-muted"
-                              : "bg-blue-600 text-white hover:bg-blue-500"
+                              : "bg-[#667CF3] text-white hover:bg-[#7383F7] [.light_&]:bg-[#4E63C6]"
                           }`}
                         >
                           {isAttached
@@ -497,9 +504,11 @@ export function BrollWorkbench({
           role="dialog"
           aria-modal="true"
           aria-labelledby="studio-broll-inspector-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          data-spatial-overlay
+          data-state="open"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 p-4 backdrop-blur-sm"
         >
-          <div className="max-h-[94vh] w-full max-w-6xl overflow-auto rounded-lg border border-border bg-card p-4 shadow-2xl">
+          <div data-spatial-surface="thick" className="max-h-[94vh] w-full max-w-6xl overflow-auto rounded-[24px] border p-4 sm:p-5">
             <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
@@ -511,12 +520,12 @@ export function BrollWorkbench({
                 </h3>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-lg border border-border bg-background p-1">
+                <div data-spatial-segment className="inline-flex rounded-[10px] border p-1">
                   <button
                     type="button"
                     onClick={() => setPreviewFit("contain")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
-                      previewFit === "contain" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                    className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-xs font-medium ${
+                      previewFit === "contain" ? "bg-[#667CF3] text-white [.light_&]:bg-[#4E63C6]" : "text-muted-foreground hover:bg-muted"
                     }`}
                   >
                     <Minimize2 className="h-3.5 w-3.5" />
@@ -525,8 +534,8 @@ export function BrollWorkbench({
                   <button
                     type="button"
                     onClick={() => setPreviewFit("cover")}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold ${
-                      previewFit === "cover" ? "bg-blue-600 text-white" : "text-muted-foreground hover:bg-muted"
+                    className={`inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-xs font-medium ${
+                      previewFit === "cover" ? "bg-[#667CF3] text-white [.light_&]:bg-[#4E63C6]" : "text-muted-foreground hover:bg-muted"
                     }`}
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
@@ -534,10 +543,12 @@ export function BrollWorkbench({
                   </button>
                 </div>
                 <button
+                  data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={() => setInspectedCandidateId(null)}
                   aria-label={t("Close B-roll inspector")}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-foreground hover:bg-muted"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-[9px] border text-foreground"
                 >
                   <X className="h-4 w-4" />
                 </button>
