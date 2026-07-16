@@ -57,15 +57,15 @@ function CastingSlotContent({
             sizes="(max-width: 640px) 40vw, 10rem"
           />
         ) : (
-          <span className="relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[14px] bg-[radial-gradient(circle_at_50%_22%,#2A3342_0%,#171B23_66%,#101319_100%)] text-[#7C8797] [.light_&]:bg-[radial-gradient(circle_at_50%_22%,#FFFFFF_0%,#EDF0F5_67%,#E4E8EF_100%)] [.light_&]:text-[#8B95A4]">
+          <span className="relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[14px] bg-[#171B23] text-[#7C8797] [.light_&]:bg-[#EDF0F5] [.light_&]:text-[#8B95A4]">
             <span className="absolute inset-x-[16%] bottom-[-18%] aspect-square rounded-full border border-white/[0.08] bg-white/[0.035] [.light_&]:border-white/90 [.light_&]:bg-white/45" aria-hidden="true" />
-            <span className="relative grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-white/[0.035] shadow-[0_12px_32px_rgba(0,0,0,0.18)] [.light_&]:border-white/90 [.light_&]:bg-white/55 [.light_&]:shadow-[0_12px_30px_rgba(68,78,99,0.1)]">
+            <span className="relative grid h-12 w-12 place-items-center rounded-full border border-white/[0.08] bg-white/[0.035] shadow-none [.light_&]:border-[#485770]/[0.14] [.light_&]:bg-white/45">
               <UserRound className="h-6 w-6 stroke-[1.5]" aria-hidden="true" />
             </span>
           </span>
         )}
         {character ? (
-          <span className="absolute right-2.5 top-2.5 grid h-6 w-6 place-items-center rounded-full border border-[#8E9AFF] bg-[#6375F5] text-white shadow-[0_4px_14px_rgba(75,68,170,0.28)] [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#4B5FDD]">
+          <span className="absolute right-2.5 top-2.5 grid h-6 w-6 place-items-center rounded-full border border-[#8E9AFF] bg-[#6375F5] text-white shadow-none [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#4B5FDD]">
             <Check className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         ) : null}
@@ -111,7 +111,7 @@ function CastingSlot({
   const slotClassName = cn(
     "group block w-full min-w-0 rounded-[18px] border p-2",
     selectedCharacter
-      ? "border-[#7889F5]/50 bg-[#151923] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_28px_rgba(0,0,0,0.16)] [.light_&]:border-[#5369DB]/28 [.light_&]:bg-white/78 [.light_&]:shadow-[inset_0_1px_0_white,0_12px_28px_rgba(64,75,98,0.09)]"
+      ? "border-[#7889F5]/50 bg-[#151923]/80 shadow-none [.light_&]:border-[#5369DB]/28 [.light_&]:bg-white/[0.58]"
       : "border-dashed border-[#353c47] bg-[#13171d] [.light_&]:border-[#cfd5de] [.light_&]:bg-[#f8f9fb]",
   );
 

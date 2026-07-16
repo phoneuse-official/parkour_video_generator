@@ -105,7 +105,7 @@ export function Sidebar() {
       {/* Logo */}
       <div className="hidden h-14 items-center border-b border-border px-3 md:flex">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#6375F5] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] [.light_&]:bg-[#4B5FDD]">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[10px] bg-[#6375F5] text-white shadow-none [.light_&]:bg-[#4B5FDD]">
             <Zap className="h-4 w-4" />
           </div>
           {!sidebarCollapsed && (
@@ -133,7 +133,7 @@ export function Sidebar() {
               (pathname?.startsWith("/studio") ||
                 pathname?.startsWith("/remix")));
           return (
-            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.09] text-[#F3F5F7] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_6px_18px_rgba(0,0,0,0.12)] [.light_&]:bg-white/75 [.light_&]:text-[#18212B] [.light_&]:shadow-[inset_0_1px_0_white,0_6px_18px_rgba(74,88,118,0.1)]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:bg-white/60 [.light_&]:hover:text-[#344054]")}>
+            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.065] text-[#F3F5F7] shadow-none [.light_&]:bg-white/[0.38] [.light_&]:text-[#18212B]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:bg-white/60 [.light_&]:hover:text-[#344054]")}>
               <item.icon className={cn("h-[18px] w-[18px] flex-shrink-0", isActive ? "text-[#8E9AFF] [.light_&]:text-[#4B5FDD]" : "text-[#8993A1] group-hover:text-[#A4ADB8] [.light_&]:text-[#667085] [.light_&]:group-hover:text-[#4F5967]")} />
               <span className="hidden max-w-full truncate font-medium leading-tight min-[360px]:block md:hidden">{t(item.label)}</span>
               {!sidebarCollapsed && (
@@ -169,7 +169,7 @@ export function Sidebar() {
             )}
             title={sidebarCollapsed ? `${user.name === "Creator" ? t("Creator") : user.name} · ${t(user.tier)}` : undefined}
           >
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7D8CFA] to-[#5366DC] text-[10px] font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#6375F5] text-[10px] font-bold text-white shadow-none">
               {user.name?.[0] || "U"}
             </div>
             {!sidebarCollapsed && (

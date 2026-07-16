@@ -137,7 +137,7 @@ export function RemixActiveJobsSummary({
             }}
             aria-hidden="true"
           />
-          <span className="absolute inset-[3px] rounded-full bg-[#11151C]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] [.light_&]:bg-white/85" />
+          <span className="absolute inset-[3px] rounded-full bg-[#11151C]/90 shadow-none [.light_&]:bg-white/85" />
           {activeJobCount > 0 ? (
             <span className="relative text-[9px] font-bold tabular-nums tracking-[-0.04em]">
               {activeProgress}%
@@ -147,7 +147,7 @@ export function RemixActiveJobsSummary({
           )}
           {activeJobCount > 0 || failedJobCount > 0 ? (
             <span
-              className={`absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5] shadow-[0_0_0_3px_rgba(99,117,245,0.12)]" : "bg-[#F06F73]"}`}
+              className={`absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] shadow-none [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5]" : "bg-[#F06F73]"}`}
             />
           ) : null}
         </span>
@@ -160,7 +160,7 @@ export function RemixActiveJobsSummary({
             {!collapsible ? (
               <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-semibold text-[#AAB5FF] [.light_&]:text-[#4057D0]">
                 <span
-                  className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-[0_0_0_4px_rgba(99,117,245,0.11)] motion-safe:animate-pulse"
+                  className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-none motion-safe:animate-pulse"
                   aria-hidden="true"
                 />
                 {t("Running now")}

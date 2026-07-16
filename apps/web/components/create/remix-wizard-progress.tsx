@@ -88,7 +88,7 @@ export function RemixWizardProgress({
                   className={cn(
                     "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors motion-reduce:transition-none",
                     active
-                      ? "bg-[#6375F5] text-white shadow-[0_0_0_4px_rgba(99,117,245,0.12)] [.light_&]:bg-[#4B5FDD]"
+                      ? "bg-[#6375F5] text-white shadow-none [.light_&]:bg-[#4B5FDD]"
                       : complete
                         ? "border border-[#6375F5]/35 bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:border-[#4B5FDD]/25 [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]"
                         : "border border-white/[0.1] bg-[#11161D] text-[#8993A1] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#687383]",

@@ -155,6 +155,33 @@ async function waitForMaterialToSettle(locator: Locator) {
     .toBe(1);
 }
 
+async function readMaterial(locator: Locator) {
+  return locator.evaluate((node) => {
+    const alphaFrom = (value: string) => {
+      if (!value.startsWith("rgba")) return 1;
+      const values = value.match(/[\d.]+/g);
+      return values ? Number(values[values.length - 1]) : 1;
+    };
+    const readLayer = (style: CSSStyleDeclaration) => ({
+      backgroundAlpha: alphaFrom(style.backgroundColor),
+      backgroundColor: style.backgroundColor,
+      backgroundImage: style.backgroundImage,
+      boxShadow: style.boxShadow,
+    });
+    const style = getComputedStyle(node);
+    return {
+      backdrop:
+        style.backdropFilter ||
+        (style as CSSStyleDeclaration & { webkitBackdropFilter?: string })
+          .webkitBackdropFilter ||
+        "none",
+      ...readLayer(style),
+      before: readLayer(getComputedStyle(node, "::before")),
+      after: readLayer(getComputedStyle(node, "::after")),
+    };
+  });
+}
+
 test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 768 pixels", async ({
   page,
 }) => {
@@ -257,10 +284,28 @@ test("spatial controls preserve state with reduced motion and opaque contrast fa
   const reveal = page.locator("[data-spatial-reveal]:visible").first();
   const control = page.locator("[data-spatial-control]:visible").first();
   const glass = page.locator('[data-spatial-surface="glass"]:visible').first();
+  const content = page.locator('[data-spatial-surface="content"]:visible').first();
+  const nestedGlass = page
+    .locator('[data-spatial-surface] [data-spatial-surface="glass"]:visible')
+    .first();
+  const inset = page.locator("[data-spatial-inset]:visible").first();
+  const glassButton = page.locator('[data-spatial-button="glass"]:visible').first();
   const primary = page.locator("[data-spatial-primary]:visible").first();
+  const activePage = page.locator('[aria-current="page"]:visible').first();
+  const contentInput = page
+    .locator(
+      '[data-spatial-surface="content"] input:not([type="checkbox"]):not([type="radio"]):visible',
+    )
+    .first();
   await expect(reveal).toBeVisible();
   await expect(glass).toBeVisible();
+  await expect(content).toBeVisible();
+  await expect(nestedGlass).toBeVisible();
+  await expect(inset).toBeVisible();
+  await expect(glassButton).toBeVisible();
   await expect(primary).toBeVisible();
+  await expect(activePage).toBeVisible();
+  await expect(contentInput).toBeVisible();
   await expect
     .poll(() => reveal.evaluate((node) => getComputedStyle(node).animationName))
     .toBe("none");
@@ -274,32 +319,21 @@ test("spatial controls preserve state with reduced motion and opaque contrast fa
     )
     .toBe(true);
 
-  const material = await glass.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return {
-      backdrop:
-        style.backdropFilter ||
-        (style as CSSStyleDeclaration & { webkitBackdropFilter?: string })
-          .webkitBackdropFilter ||
-        "none",
-      backgroundImage: style.backgroundImage,
-    };
-  });
-  expect(material.backdrop).toBe("none");
-  expect(material.backgroundImage).toBe("none");
-  const primaryMaterial = await primary.evaluate((node) => {
-    const style = getComputedStyle(node);
-    return {
-      backdrop:
-        style.backdropFilter ||
-        (style as CSSStyleDeclaration & { webkitBackdropFilter?: string })
-          .webkitBackdropFilter ||
-        "none",
-      backgroundImage: style.backgroundImage,
-    };
-  });
-  expect(primaryMaterial.backdrop).toBe("none");
-  expect(primaryMaterial.backgroundImage).toBe("none");
+  for (const locator of [
+    glass,
+    content,
+    nestedGlass,
+    inset,
+    glassButton,
+    primary,
+    activePage,
+    contentInput,
+  ]) {
+    const material = await readMaterial(locator);
+    expect(material.backdrop).toBe("none");
+    expect(material.backgroundImage).toBe("none");
+    expect(material.backgroundAlpha).toBe(1);
+  }
 
   const remixTab = page.getByRole("tab", { name: /Remix/ });
   const scriptTab = page.getByRole("tab", { name: /Script/ });
@@ -329,6 +363,75 @@ test("spatial controls preserve state with reduced motion and opaque contrast fa
   await expect
     .poll(() => glass.evaluate((node) => getComputedStyle(node).backgroundColor))
     .toBe("rgb(255, 255, 255)");
+
+  await remixTab.click();
+  await expect(contentInput).toBeVisible();
+  await page.emulateMedia({ forcedColors: "active" });
+  for (const locator of [nestedGlass, activePage, contentInput]) {
+    const material = await readMaterial(locator);
+    expect(material.backdrop).toBe("none");
+    await expect
+      .poll(() => locator.evaluate((node) => getComputedStyle(node).boxShadow))
+      .toBe("none");
+  }
+});
+
+test("quiet glass stays uniformly translucent without light spots in dark and light modes", async ({
+  page,
+}) => {
+  await mockBootstrap(page, () => []);
+  await mockPopularSource(page);
+  await page.goto("/create?mode=remix");
+
+  const ambient = page.locator(".spatial-backdrop");
+  const blurredMaterials = [
+    page.locator('[data-spatial-surface="glass"]:visible').first(),
+    page.locator('[data-spatial-surface="content"]:visible').first(),
+    page.locator("[data-spatial-inset]:visible").first(),
+    page.locator("[data-spatial-primary]:visible").first(),
+  ];
+  const nestedMaterials = [
+    page.locator('[data-spatial-button="glass"]:visible').first(),
+    page.locator("[data-spatial-segment-indicator]:visible").first(),
+    page.locator('[aria-current="page"]:visible').first(),
+  ];
+  const materials = [...blurredMaterials, ...nestedMaterials];
+
+  const expectQuietMaterial = async (material: Locator) => {
+    await expect(material).toBeVisible();
+    const computed = await readMaterial(material);
+    expect(computed.backgroundImage).toBe("none");
+    expect(computed.backgroundAlpha).toBeGreaterThan(0);
+    expect(computed.backgroundAlpha).toBeLessThan(1);
+    expect(computed.boxShadow).not.toContain("inset");
+    for (const reflection of [computed.before, computed.after]) {
+      expect(reflection.backgroundImage).toBe("none");
+      expect(reflection.backgroundAlpha).toBe(0);
+      expect(reflection.boxShadow).toBe("none");
+    }
+  };
+
+  await expect(ambient).toBeVisible();
+  for (const material of blurredMaterials) {
+    const computed = await readMaterial(material);
+    expect(computed.backdrop).toContain("blur(");
+  }
+  for (const material of materials) await expectQuietMaterial(material);
+
+  const darkAmbient = await readMaterial(ambient);
+  expect(darkAmbient.backgroundImage).toBe("none");
+  expect(darkAmbient.backgroundAlpha).toBe(1);
+
+  await page.getByRole("button", { name: "Light Mode" }).click();
+  for (const material of blurredMaterials) {
+    const computed = await readMaterial(material);
+    expect(computed.backdrop).toContain("blur(");
+  }
+  for (const material of materials) await expectQuietMaterial(material);
+  const lightAmbient = await readMaterial(ambient);
+  expect(lightAmbient.backgroundImage).toBe("none");
+  expect(lightAmbient.backgroundAlpha).toBe(1);
+  expect(lightAmbient.backgroundColor).not.toBe(darkAmbient.backgroundColor);
 });
 
 test("character picker keeps its choices scrollable and Done action pinned on a short phone", async ({
@@ -453,6 +556,23 @@ test("active 69-variant progress stays visible, wraps, and updates from polling"
     liveMap.getByRole("progressbar", { name: "Total progress" }),
   ).toHaveAttribute("aria-valuenow", "92");
   await expect(liveMap.getByRole("listitem")).toHaveCount(69);
+
+  const mapMaterial = await readMaterial(liveMap);
+  expect(mapMaterial.backgroundImage).toBe("none");
+  expect(mapMaterial.boxShadow).not.toContain("inset");
+  const firstCellMaterial = await readMaterial(
+    liveMap.locator("[data-spatial-status-cell]").first(),
+  );
+  expect(firstCellMaterial.backgroundImage).toBe("none");
+  expect(firstCellMaterial.boxShadow).toBe("none");
+  await expect
+    .poll(() =>
+      liveMap
+        .locator("[data-spatial-status-progress]")
+        .first()
+        .evaluate((node) => getComputedStyle(node).boxShadow),
+    )
+    .toBe("none");
 
   const firstCell = liveMap.getByRole("listitem").first();
   const lastCell = liveMap.getByRole("listitem").last();

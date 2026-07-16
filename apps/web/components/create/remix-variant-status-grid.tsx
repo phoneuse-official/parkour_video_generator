@@ -104,7 +104,7 @@ export function RemixVariantStatusGrid({
       {live ? (
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AAB5FF] [.light_&]:text-[#4057D0]">
           <span
-            className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-[0_0_0_4px_rgba(99,117,245,0.11)] motion-safe:animate-pulse"
+            className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-none motion-safe:animate-pulse"
             aria-hidden="true"
           />
           {t("Running now")}
@@ -137,11 +137,11 @@ export function RemixVariantStatusGrid({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress}
-          className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/20 shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)] [.light_&]:bg-[#CCD4E2]/55 [.light_&]:shadow-[inset_0_1px_2px_rgba(67,79,105,0.12)]"
+          className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/20 shadow-none [.light_&]:bg-[#CCD4E2]/55"
         >
           <span
             data-spatial-progress-fill
-            className="block h-full rounded-full bg-[linear-gradient(90deg,#6078F4,#7E9AFF)] shadow-[0_0_12px_rgba(104,130,255,0.55)] transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            className="block h-full rounded-full bg-[#6375F5] shadow-none transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD]"
             style={{ width: `${progress}%` }}
           />
         </div>

@@ -1539,7 +1539,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                   >
                     {sourceDiscovery.message}
                   </div>
-                  <button
+                  <button data-spatial-control data-spatial-button="glass"
                     type="button"
                     onClick={() => void loadPopularSources(true)}
                     disabled={sourceDiscovery.refreshing || busy !== null}
@@ -1567,7 +1567,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     aria-label={t("Upload MP4")}
                     className="hidden"
                   />
-                  <button
+                  <button data-spatial-control data-spatial-button="glass"
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={Boolean(uploadDisabledReason)}
@@ -1597,7 +1597,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                   )}
                 </div>
 
-                <div className="mt-5 max-h-[360px] overflow-auto rounded-[14px] border border-white/[0.07] bg-[#0D1117] [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB]">
+                <div data-spatial-inset className="mt-5 max-h-[360px] overflow-auto rounded-[14px] border border-white/[0.07] bg-[#0D1117] [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB]">
                   {sourceVideos.map((video) => {
                     const selected = selectedVideoIds.has(video.id);
                     const sourceTitle =

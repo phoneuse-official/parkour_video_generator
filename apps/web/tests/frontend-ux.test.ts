@@ -35,6 +35,7 @@ describe("frontend UX boundaries", () => {
     assert.match(panel, /<RemixCharacterStage/);
     assert.match(panel, /<RemixActiveJobsSummary/);
     assert.match(panel, /<RemixSourceVideoThumbnail/);
+    assert.match(panel, /data-spatial-inset/);
   });
 
   it("keeps spatial materials decorative, resilient, and accessible", () => {
@@ -45,6 +46,23 @@ describe("frontend UX boundaries", () => {
     const sidebar = repoFile("apps/web/components/layout/sidebar.tsx");
     const releaseBanner = repoFile(
       "apps/web/components/layout/release-integrity-banner.tsx",
+    );
+    const quietGlassSources = [
+      layout,
+      sidebar,
+      component("remix-active-jobs-summary.tsx"),
+      component("remix-character-choice-group.tsx"),
+      component("remix-character-stage.tsx"),
+      component("remix-variant-status-grid.tsx"),
+      component("remix-wizard-progress.tsx"),
+    ].join("\n");
+    const normalMaterialCss = spatial.slice(
+      0,
+      spatial.indexOf("@media (prefers-reduced-transparency"),
+    );
+    const noBackdropFallback = spatial.slice(
+      spatial.indexOf("@supports not"),
+      spatial.indexOf("@media (prefers-reduced-motion"),
     );
 
     assert.match(layout, /<SpatialTheme \/>/);
@@ -61,7 +79,22 @@ describe("frontend UX boundaries", () => {
     assert.match(spatial, /\[data-spatial-casting-caption\]/);
     assert.match(spatial, /\[data-spatial-progress-map\]/);
     assert.match(spatial, /\[data-spatial-status-cell\]/);
+    assert.match(spatial, /\[data-spatial-inset\]/);
     assert.match(spatial, /\[data-spatial-progress-fill\]/);
+    assert.match(noBackdropFallback, /\[data-spatial-primary\]/);
+    assert.match(noBackdropFallback, /\[data-spatial-inset\]/);
+    assert.doesNotMatch(normalMaterialCss, /(?:radial|linear)-gradient\(/);
+    assert.doesNotMatch(normalMaterialCss, /brightness\(/);
+    assert.doesNotMatch(normalMaterialCss, /box-shadow\s*:[^;}]*\binset\b/);
+    assert.doesNotMatch(normalMaterialCss, /\.spatial-backdrop::(?:before|after)/);
+    assert.doesNotMatch(
+      normalMaterialCss,
+      /\[data-spatial-surface[^\]]*\]::(?:before|after)/,
+    );
+    assert.doesNotMatch(quietGlassSources, /radial-gradient\(/);
+    assert.doesNotMatch(quietGlassSources, /shadow-\[inset_/);
+    assert.doesNotMatch(quietGlassSources, /shadow-\[0_0_/);
+    assert.doesNotMatch(quietGlassSources, /bg-gradient-to-/);
     assert.match(
       spatial,
       /\.peer:focus-visible \+ \[data-spatial-casting-option\]/,

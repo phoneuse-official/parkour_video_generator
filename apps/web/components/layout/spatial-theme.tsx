@@ -15,128 +15,31 @@ export function SpatialTheme() {
           z-index: 0;
           overflow: hidden;
           pointer-events: none;
-          background:
-            radial-gradient(ellipse 42rem 32rem at 58% -10%, rgba(92, 111, 242, 0.19), transparent 72%),
-            radial-gradient(ellipse 34rem 42rem at 101% 38%, rgba(38, 153, 200, 0.075), transparent 74%),
-            radial-gradient(ellipse 28rem 24rem at 28% 98%, rgba(105, 68, 184, 0.045), transparent 76%),
-            linear-gradient(145deg, #0b0d12 0%, #07090d 58%, #090c11 100%);
-        }
-
-        .spatial-backdrop::before {
-          position: absolute;
-          left: 25%;
-          top: -28%;
-          width: 62%;
-          height: 145%;
-          border-radius: 50%;
-          background: linear-gradient(
-            104deg,
-            transparent 23%,
-            rgba(116, 136, 255, 0.035) 43%,
-            rgba(129, 218, 255, 0.075) 50%,
-            rgba(104, 116, 235, 0.028) 57%,
-            transparent 76%
-          );
-          filter: blur(54px);
-          transform: rotate(12deg);
-          content: "";
-        }
-
-        .spatial-backdrop::after {
-          position: absolute;
-          inset: 0;
-          background:
-            linear-gradient(115deg, transparent 0 48.5%, rgba(167, 186, 255, 0.018) 50%, transparent 51.5%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.012), transparent 24%);
-          background-size: 22rem 22rem, auto;
-          content: "";
-          opacity: 0.7;
+          background: #090d13;
         }
 
         .light .spatial-backdrop {
-          background:
-            radial-gradient(ellipse 42rem 30rem at 59% -8%, rgba(91, 111, 224, 0.13), transparent 72%),
-            radial-gradient(ellipse 36rem 40rem at 102% 34%, rgba(63, 166, 198, 0.075), transparent 75%),
-            radial-gradient(ellipse 26rem 24rem at 25% 100%, rgba(117, 89, 188, 0.045), transparent 76%),
-            linear-gradient(145deg, #f7f7f9 0%, #f2f3f6 58%, #f5f6f8 100%);
-        }
-
-        .light .spatial-backdrop::before {
-          background: linear-gradient(
-            104deg,
-            transparent 23%,
-            rgba(111, 129, 227, 0.035) 43%,
-            rgba(105, 200, 226, 0.07) 50%,
-            rgba(126, 111, 210, 0.025) 57%,
-            transparent 76%
-          );
-          opacity: 0.8;
-        }
-
-        .light .spatial-backdrop::after {
-          background:
-            linear-gradient(115deg, transparent 0 48.5%, rgba(83, 102, 181, 0.018) 50%, transparent 51.5%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 25%);
+          background: #edf1f6;
         }
 
         [data-spatial-surface] {
           isolation: isolate;
         }
 
-        [data-spatial-surface="glass"]::before,
-        [data-spatial-surface="thick"]::before,
-        [data-spatial-surface="clear"]::before {
-          position: absolute;
-          inset: 0;
-          z-index: -1;
-          border-radius: inherit;
-          pointer-events: none;
-          content: "";
-          background:
-            radial-gradient(80% 42% at 12% 0%, rgba(255, 255, 255, 0.13), transparent 63%),
-            linear-gradient(128deg, rgba(255, 255, 255, 0.05), transparent 24% 78%, rgba(108, 132, 255, 0.045));
-        }
-
-        [data-spatial-surface="glass"]::after,
-        [data-spatial-surface="thick"]::after,
-        [data-spatial-surface="clear"]::after {
-          position: absolute;
-          inset: 0;
-          z-index: -1;
-          border-radius: inherit;
-          box-shadow:
-            inset -1px -1px 0 rgba(0, 0, 0, 0.2),
-            inset 1px 0 0 rgba(255, 255, 255, 0.025);
-          pointer-events: none;
-          content: "";
-        }
-
         [data-spatial-surface="glass"] {
-          border-color: transparent !important;
-          background:
-            radial-gradient(120% 95% at 7% -18%, rgba(92, 113, 231, 0.13), transparent 48%) padding-box,
-            linear-gradient(150deg, rgba(28, 31, 39, 0.74), rgba(11, 14, 20, 0.64)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.06) 42%, rgba(111, 135, 255, 0.15) 100%) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.12),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.13),
-            0 2px 3px rgba(0, 0, 0, 0.24),
-            0 22px 54px rgba(0, 0, 0, 0.2) !important;
-          -webkit-backdrop-filter: blur(32px) saturate(165%);
-          backdrop-filter: blur(32px) saturate(165%);
+          border-color: rgba(255, 255, 255, 0.12) !important;
+          background: rgba(20, 26, 35, 0.46) !important;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(118%);
+          backdrop-filter: blur(22px) saturate(118%);
         }
 
         .light [data-spatial-surface="glass"] {
-          border-color: transparent !important;
-          background:
-            radial-gradient(120% 95% at 8% -18%, rgba(255, 255, 255, 0.88), transparent 47%) padding-box,
-            linear-gradient(150deg, rgba(251, 252, 255, 0.7), rgba(239, 242, 248, 0.56)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(130, 143, 168, 0.18) 50%, rgba(91, 114, 215, 0.22) 100%) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.92),
-            inset 0 -1px 0 rgba(91, 105, 130, 0.08),
-            0 2px 3px rgba(56, 67, 88, 0.06),
-            0 22px 54px rgba(58, 70, 96, 0.11) !important;
+          border-color: rgba(76, 91, 116, 0.18) !important;
+          background: rgba(255, 255, 255, 0.42) !important;
+          box-shadow: 0 10px 28px rgba(48, 62, 84, 0.08) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(114%);
+          backdrop-filter: blur(22px) saturate(114%);
         }
 
         [data-spatial-release="danger"] {
@@ -156,72 +59,52 @@ export function SpatialTheme() {
         }
 
         [data-spatial-surface="thick"] {
-          border-color: transparent !important;
-          background:
-            radial-gradient(110% 85% at 8% -16%, rgba(94, 114, 232, 0.12), transparent 45%) padding-box,
-            linear-gradient(150deg, rgba(27, 30, 38, 0.91), rgba(10, 13, 18, 0.86)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.065) 48%, rgba(102, 128, 250, 0.16)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.13),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.16),
-            0 28px 76px rgba(0, 0, 0, 0.34) !important;
-          -webkit-backdrop-filter: blur(38px) saturate(160%);
-          backdrop-filter: blur(38px) saturate(160%);
+          border-color: rgba(255, 255, 255, 0.14) !important;
+          background: rgba(14, 19, 27, 0.7) !important;
+          box-shadow: 0 16px 44px rgba(0, 0, 0, 0.24) !important;
+          -webkit-backdrop-filter: blur(28px) saturate(116%);
+          backdrop-filter: blur(28px) saturate(116%);
         }
 
         .light [data-spatial-surface="thick"] {
-          border-color: transparent !important;
-          background:
-            radial-gradient(110% 85% at 8% -16%, rgba(255, 255, 255, 0.94), transparent 46%) padding-box,
-            linear-gradient(150deg, rgba(253, 253, 255, 0.88), rgba(241, 244, 249, 0.78)) padding-box,
-            linear-gradient(135deg, white, rgba(128, 142, 169, 0.2) 52%, rgba(91, 113, 213, 0.2)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.98),
-            inset 0 -1px 0 rgba(87, 102, 128, 0.08),
-            0 28px 76px rgba(54, 65, 88, 0.16) !important;
+          border-color: rgba(73, 88, 113, 0.2) !important;
+          background: rgba(255, 255, 255, 0.68) !important;
+          box-shadow: 0 16px 44px rgba(47, 61, 83, 0.11) !important;
         }
 
         .light [data-spatial-video][data-spatial-surface="thick"] {
           border-color: rgba(255, 255, 255, 0.14) !important;
-          background: linear-gradient(150deg, rgba(24, 30, 40, 0.94), rgba(9, 12, 18, 0.9)) !important;
+          background: rgba(9, 12, 18, 0.94) !important;
           color: #ffffff !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.1),
-            0 24px 70px rgba(0, 0, 0, 0.38) !important;
+          box-shadow: 0 20px 52px rgba(0, 0, 0, 0.34) !important;
         }
 
         [data-spatial-surface="clear"] {
-          border-color: transparent !important;
-          background:
-            linear-gradient(150deg, rgba(24, 27, 35, 0.5), rgba(7, 9, 13, 0.4)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.07) 58%, rgba(116, 139, 255, 0.16)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.14),
-            0 12px 32px rgba(0, 0, 0, 0.22) !important;
-          -webkit-backdrop-filter: blur(24px) saturate(160%);
-          backdrop-filter: blur(24px) saturate(160%);
+          border-color: rgba(255, 255, 255, 0.1) !important;
+          background: rgba(16, 22, 30, 0.26) !important;
+          box-shadow: 0 6px 18px rgba(0, 0, 0, 0.11) !important;
+          -webkit-backdrop-filter: blur(18px) saturate(116%);
+          backdrop-filter: blur(18px) saturate(116%);
+        }
+
+        .light [data-spatial-surface="clear"] {
+          border-color: rgba(76, 91, 116, 0.16) !important;
+          background: rgba(255, 255, 255, 0.3) !important;
+          box-shadow: 0 6px 18px rgba(47, 61, 83, 0.06) !important;
         }
 
         [data-spatial-surface="content"] {
-          border-color: transparent !important;
-          background:
-            linear-gradient(154deg, rgba(20, 23, 30, 0.94), rgba(13, 16, 22, 0.92)) padding-box,
-            linear-gradient(138deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.045) 54%, rgba(87, 105, 160, 0.09)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.055),
-            0 1px 2px rgba(0, 0, 0, 0.26),
-            0 10px 28px rgba(0, 0, 0, 0.12) !important;
+          border-color: rgba(255, 255, 255, 0.11) !important;
+          background: rgba(16, 22, 30, 0.38) !important;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09) !important;
+          -webkit-backdrop-filter: blur(22px) saturate(116%);
+          backdrop-filter: blur(22px) saturate(116%);
         }
 
         .light [data-spatial-surface="content"] {
-          border-color: transparent !important;
-          background:
-            linear-gradient(154deg, rgba(255, 255, 255, 0.94), rgba(247, 248, 251, 0.9)) padding-box,
-            linear-gradient(138deg, rgba(255, 255, 255, 0.99), rgba(129, 141, 162, 0.17) 56%, rgba(91, 109, 171, 0.11)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.98),
-            0 1px 2px rgba(45, 54, 72, 0.06),
-            0 10px 28px rgba(54, 65, 88, 0.055) !important;
+          border-color: rgba(72, 87, 112, 0.18) !important;
+          background: rgba(255, 255, 255, 0.46) !important;
+          box-shadow: 0 8px 24px rgba(48, 62, 84, 0.06) !important;
         }
 
         [data-spatial-workbench="studio"] [data-spatial-progress],
@@ -239,10 +122,18 @@ export function SpatialTheme() {
           display: none;
         }
 
+        [data-spatial-surface] [data-spatial-surface="glass"] {
+          box-shadow: none !important;
+          -webkit-backdrop-filter: blur(12px) saturate(112%);
+          backdrop-filter: blur(12px) saturate(112%);
+        }
+
         [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
-          box-shadow:
-            inset 0 1px 1px rgba(0, 0, 0, 0.22),
-            0 1px 0 rgba(255, 255, 255, 0.025);
+          border-color: rgba(255, 255, 255, 0.13) !important;
+          background: rgba(4, 9, 15, 0.3) !important;
+          box-shadow: none;
+          -webkit-backdrop-filter: blur(8px) saturate(110%);
+          backdrop-filter: blur(8px) saturate(110%);
           transition:
             border-color 200ms ease,
             box-shadow 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -250,105 +141,90 @@ export function SpatialTheme() {
         }
 
         [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):focus {
-          box-shadow:
-            0 0 0 3px rgba(99, 117, 245, 0.15),
-            inset 0 1px 1px rgba(0, 0, 0, 0.18);
+          outline: 2px solid rgba(99, 117, 245, 0.72);
+          outline-offset: 2px;
+          box-shadow: none;
         }
 
         .light [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
-          box-shadow:
-            inset 0 1px 2px rgba(62, 75, 102, 0.08),
-            0 1px 0 white;
+          border-color: rgba(72, 87, 112, 0.18) !important;
+          background: rgba(255, 255, 255, 0.42) !important;
+          box-shadow: none;
         }
 
         .light [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]):focus {
-          box-shadow:
-            0 0 0 3px rgba(75, 95, 221, 0.13),
-            inset 0 1px 2px rgba(62, 75, 102, 0.06);
+          outline-color: rgba(75, 95, 221, 0.72);
+          box-shadow: none;
+        }
+
+        [data-spatial-inset] {
+          border-color: rgba(255, 255, 255, 0.1) !important;
+          background: rgba(4, 9, 15, 0.18) !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: blur(8px) saturate(110%);
+          backdrop-filter: blur(8px) saturate(110%);
+        }
+
+        .light [data-spatial-inset] {
+          border-color: rgba(72, 87, 112, 0.16) !important;
+          background: rgba(255, 255, 255, 0.28) !important;
+        }
+
+        [data-spatial-casting-caption] {
+          border-color: rgba(255, 255, 255, 0.11) !important;
+          background: rgba(8, 13, 20, 0.56) !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: blur(8px) saturate(108%);
+          backdrop-filter: blur(8px) saturate(108%);
+        }
+
+        .light [data-spatial-casting-caption] {
+          border-color: rgba(72, 87, 112, 0.16) !important;
+          background: rgba(255, 255, 255, 0.52) !important;
         }
 
         [data-spatial-segment] {
-          border-color: transparent !important;
-          background:
-            linear-gradient(150deg, rgba(19, 22, 29, 0.62), rgba(7, 9, 13, 0.48)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.055) 55%, rgba(109, 132, 242, 0.13)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.09),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.14),
-            0 10px 26px rgba(0, 0, 0, 0.12);
-          -webkit-backdrop-filter: blur(26px) saturate(160%);
-          backdrop-filter: blur(26px) saturate(160%);
+          border-color: rgba(255, 255, 255, 0.11) !important;
+          background: rgba(4, 9, 15, 0.16) !important;
+          box-shadow: none;
+          -webkit-backdrop-filter: blur(8px) saturate(110%);
+          backdrop-filter: blur(8px) saturate(110%);
         }
 
         .light [data-spatial-segment] {
-          border-color: transparent !important;
-          background:
-            linear-gradient(150deg, rgba(255, 255, 255, 0.68), rgba(239, 242, 247, 0.52)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(126, 139, 163, 0.18) 56%, rgba(83, 104, 197, 0.16)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.94),
-            inset 0 -1px 0 rgba(84, 99, 125, 0.065),
-            0 10px 26px rgba(58, 70, 94, 0.08);
+          border-color: rgba(72, 87, 112, 0.17) !important;
+          background: rgba(255, 255, 255, 0.3) !important;
         }
 
         [data-spatial-segment-indicator] {
-          background:
-            radial-gradient(120% 100% at 15% 0%, rgba(145, 161, 255, 0.13), transparent 54%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.07));
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.19),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.12),
-            0 6px 16px rgba(0, 0, 0, 0.16),
-            0 0 0 1px rgba(255, 255, 255, 0.075);
+          border: 1px solid rgba(255, 255, 255, 0.11);
+          background: rgba(255, 255, 255, 0.055);
+          box-shadow: none;
         }
 
         .light [data-spatial-segment-indicator] {
-          background:
-            radial-gradient(120% 100% at 15% 0%, white, transparent 58%),
-            linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(245, 247, 251, 0.78));
-          box-shadow:
-            inset 0 1px 0 white,
-            inset 0 -1px 0 rgba(94, 108, 135, 0.075),
-            0 6px 16px rgba(57, 69, 93, 0.11),
-            0 0 0 1px rgba(102, 116, 144, 0.1);
+          border-color: rgba(72, 87, 112, 0.16);
+          background: rgba(255, 255, 255, 0.48);
         }
 
         [data-spatial-progress-map] {
-          border-color: transparent !important;
-          background:
-            radial-gradient(90% 130% at 2% -18%, rgba(101, 124, 247, 0.2), transparent 51%) padding-box,
-            radial-gradient(72% 120% at 104% 118%, rgba(44, 185, 132, 0.1), transparent 54%) padding-box,
-            linear-gradient(150deg, rgba(17, 21, 29, 0.58), rgba(7, 10, 15, 0.46)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.06) 52%, rgba(112, 137, 255, 0.2)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.12),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-            0 8px 22px rgba(0, 0, 0, 0.13) !important;
-          -webkit-backdrop-filter: blur(20px) saturate(150%);
-          backdrop-filter: blur(20px) saturate(150%);
+          border-color: rgba(255, 255, 255, 0.11) !important;
+          background: rgba(7, 12, 19, 0.16) !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: blur(8px) saturate(110%);
+          backdrop-filter: blur(8px) saturate(110%);
         }
 
         .light [data-spatial-progress-map] {
-          background:
-            radial-gradient(90% 130% at 2% -18%, rgba(255, 255, 255, 0.92), transparent 52%) padding-box,
-            radial-gradient(72% 120% at 104% 118%, rgba(85, 173, 144, 0.08), transparent 55%) padding-box,
-            linear-gradient(150deg, rgba(255, 255, 255, 0.5), rgba(230, 235, 244, 0.38)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(118, 132, 157, 0.22) 54%, rgba(79, 104, 215, 0.2)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.96),
-            inset 0 -1px 0 rgba(77, 91, 117, 0.08),
-            0 8px 22px rgba(56, 68, 93, 0.085) !important;
+          border-color: rgba(72, 87, 112, 0.16) !important;
+          background: rgba(255, 255, 255, 0.3) !important;
         }
 
         [data-spatial-status-cell] {
           --forge-status: 146 154 167;
-          border-color: rgb(var(--forge-status) / 0.25) !important;
-          background:
-            radial-gradient(95% 80% at 16% 0%, rgba(255, 255, 255, 0.075), transparent 54%),
-            linear-gradient(155deg, rgb(var(--forge-status) / 0.045), rgba(255, 255, 255, 0.008)) !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.075),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.11) !important;
+          border-color: rgb(var(--forge-status) / 0.08) !important;
+          background: rgb(var(--forge-status) / 0.015) !important;
+          box-shadow: none !important;
           transition:
             border-color 240ms ease,
             background-color 240ms ease,
@@ -356,12 +232,9 @@ export function SpatialTheme() {
         }
 
         .light [data-spatial-status-cell] {
-          background:
-            radial-gradient(95% 80% at 16% 0%, rgba(255, 255, 255, 0.8), transparent 56%),
-            linear-gradient(155deg, rgb(var(--forge-status) / 0.055), rgba(255, 255, 255, 0.18)) !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.82),
-            inset 0 -1px 0 rgba(67, 80, 104, 0.055) !important;
+          border-color: rgb(var(--forge-status) / 0.13) !important;
+          background: rgb(var(--forge-status) / 0.025) !important;
+          box-shadow: none !important;
         }
 
         [data-spatial-status-cell][data-status="done"] {
@@ -370,25 +243,25 @@ export function SpatialTheme() {
 
         [data-spatial-status-cell][data-status="running"] {
           --forge-status: 99 135 255;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.095),
-            inset 0 -1px 0 rgba(29, 45, 112, 0.14),
-            0 0 0 1px rgba(99, 135, 255, 0.045) !important;
+          border-color: rgb(var(--forge-status) / 0.28) !important;
+          box-shadow: none !important;
         }
 
         [data-spatial-status-cell][data-status="failed"] {
           --forge-status: 240 111 115;
+          border-color: rgb(var(--forge-status) / 0.22) !important;
           border-style: solid !important;
         }
 
         [data-spatial-status-cell][data-status="queued"] {
           --forge-status: 146 154 167;
+          border-color: rgb(var(--forge-status) / 0.14) !important;
           border-style: dashed !important;
         }
 
         [data-spatial-status-progress] {
           background: rgb(var(--forge-status) / 0.9);
-          box-shadow: 0 0 8px rgb(var(--forge-status) / 0.45);
+          box-shadow: none;
         }
 
         [data-spatial-status-cell][data-status="done"] [data-spatial-status-progress] {
@@ -415,70 +288,59 @@ export function SpatialTheme() {
         }
 
         [data-spatial-primary] {
-          border: 1px solid transparent !important;
+          border: 1px solid rgba(178, 190, 255, 0.32) !important;
           border-radius: 12px !important;
-          background:
-            radial-gradient(110% 130% at 16% -25%, rgba(255, 255, 255, 0.36), transparent 43%) padding-box,
-            linear-gradient(180deg, rgba(99, 124, 245, 0.74), rgba(63, 84, 210, 0.56)) padding-box,
-            linear-gradient(135deg, rgba(214, 225, 255, 0.68), rgba(91, 115, 231, 0.48) 55%, rgba(24, 37, 120, 0.56)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.35),
-            inset 0 -1px 0 rgba(23, 34, 112, 0.22),
-            0 3px 9px rgba(48, 67, 177, 0.19),
-            0 1px 2px rgba(0, 0, 0, 0.2);
-          -webkit-backdrop-filter: blur(16px) saturate(150%);
-          backdrop-filter: blur(16px) saturate(150%);
+          background: rgba(76, 96, 218, 0.68) !important;
+          box-shadow: 0 3px 10px rgba(43, 61, 170, 0.16);
+          -webkit-backdrop-filter: blur(8px) saturate(112%);
+          backdrop-filter: blur(8px) saturate(112%);
         }
 
         .light [data-spatial-primary] {
-          background:
-            radial-gradient(110% 130% at 16% -25%, rgba(255, 255, 255, 0.38), transparent 43%) padding-box,
-            linear-gradient(180deg, rgba(91, 116, 237, 0.8), rgba(58, 78, 197, 0.65)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.86), rgba(67, 91, 207, 0.36) 56%, rgba(32, 48, 132, 0.42)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.34),
-            inset 0 -1px 0 rgba(30, 42, 125, 0.18),
-            0 3px 9px rgba(55, 74, 183, 0.16),
-            0 1px 2px rgba(43, 50, 83, 0.12);
+          border-color: rgba(40, 58, 157, 0.34) !important;
+          background: rgba(70, 91, 207, 0.82) !important;
+          box-shadow: 0 3px 10px rgba(49, 67, 171, 0.13);
         }
 
         [data-spatial-button="glass"] {
-          border: 1px solid transparent !important;
+          border: 1px solid rgba(255, 255, 255, 0.12) !important;
           border-radius: 11px !important;
-          background:
-            radial-gradient(100% 100% at 16% -20%, rgba(255, 255, 255, 0.07), transparent 50%) padding-box,
-            linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.008)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 58%, rgba(111, 133, 238, 0.14)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.12),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.1),
-            0 2px 6px rgba(0, 0, 0, 0.07) !important;
-          -webkit-backdrop-filter: blur(20px) saturate(155%);
-          backdrop-filter: blur(20px) saturate(155%);
+          background: rgba(255, 255, 255, 0.045) !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none;
+          backdrop-filter: none;
         }
 
         .light [data-spatial-button="glass"] {
-          background:
-            radial-gradient(100% 100% at 16% -20%, rgba(255, 255, 255, 0.96), transparent 54%) padding-box,
-            linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(231, 235, 243, 0.18)) padding-box,
-            linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(115, 130, 157, 0.21) 58%, rgba(85, 106, 199, 0.16)) border-box !important;
-          box-shadow:
-            inset 0 1px 0 rgba(255, 255, 255, 0.96),
-            inset 0 -1px 0 rgba(81, 96, 123, 0.06),
-            0 2px 6px rgba(55, 67, 91, 0.055) !important;
+          border-color: rgba(72, 87, 112, 0.17) !important;
+          background: rgba(255, 255, 255, 0.42) !important;
+          box-shadow: none !important;
         }
 
         [data-spatial-primary]:disabled {
           border-color: rgba(255, 255, 255, 0.07) !important;
-          background: #2a303a !important;
+          background: rgba(42, 48, 58, 0.48) !important;
           color: #818a97 !important;
           box-shadow: none !important;
         }
 
         .light [data-spatial-primary]:disabled {
           border-color: rgba(98, 111, 137, 0.08) !important;
-          background: #e4e8ee !important;
+          background: rgba(228, 232, 238, 0.54) !important;
           color: #7a8492 !important;
+        }
+
+        [data-spatial-surface] [aria-current="page"] {
+          border: 1px solid rgba(255, 255, 255, 0.11);
+          background: rgba(255, 255, 255, 0.065) !important;
+          box-shadow: none !important;
+          -webkit-backdrop-filter: none;
+          backdrop-filter: none;
+        }
+
+        .light [data-spatial-surface] [aria-current="page"] {
+          border-color: rgba(72, 87, 112, 0.16);
+          background: rgba(255, 255, 255, 0.38) !important;
         }
 
         [data-spatial-reveal]:not([hidden]) {
@@ -505,15 +367,10 @@ export function SpatialTheme() {
         @media (hover: hover) and (pointer: fine) {
           [data-spatial-primary]:not(:disabled):hover {
             transform: translateY(-1px);
-            box-shadow:
-              inset 0 1px 0 rgba(255, 255, 255, 0.39),
-              inset 0 -1px 0 rgba(25, 36, 120, 0.22),
-              0 7px 17px rgba(54, 77, 211, 0.25),
-              0 1px 3px rgba(0, 0, 0, 0.18) !important;
+            box-shadow: 0 4px 12px rgba(54, 77, 211, 0.18) !important;
           }
 
-          [data-spatial-lift]:not(:disabled):hover,
-          [data-spatial-button="glass"]:not(:disabled):hover {
+          [data-spatial-lift]:not(:disabled):hover {
             transform: translateY(-1px);
           }
         }
@@ -522,9 +379,7 @@ export function SpatialTheme() {
         [data-spatial-primary]:not(:disabled):active,
         [data-spatial-lift]:not(:disabled):active {
           transform: translateY(0.5px) scale(0.995);
-          box-shadow:
-            inset 0 1px 1px rgba(0, 0, 0, 0.13),
-            0 1px 3px rgba(0, 0, 0, 0.08) !important;
+          box-shadow: none !important;
           transition-duration: 80ms !important;
         }
 
@@ -601,12 +456,14 @@ export function SpatialTheme() {
           [data-spatial-segment],
           [data-spatial-progress-map],
           [data-spatial-status-cell],
+          [data-spatial-inset],
           [data-spatial-button="glass"],
-          [data-spatial-casting-caption] {
-            -webkit-backdrop-filter: none;
-            backdrop-filter: none;
+          [data-spatial-casting-caption],
+          [data-spatial-surface] [aria-current="page"] {
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
             background: #11161d !important;
-            border-color: rgba(255, 255, 255, 0.2) !important;
+            border-color: rgba(255, 255, 255, 0.38) !important;
           }
 
           .light [data-spatial-surface="glass"],
@@ -615,10 +472,12 @@ export function SpatialTheme() {
           .light [data-spatial-segment],
           .light [data-spatial-progress-map],
           .light [data-spatial-status-cell],
+          .light [data-spatial-inset],
           .light [data-spatial-button="glass"],
-          .light [data-spatial-casting-caption] {
+          .light [data-spatial-casting-caption],
+          .light [data-spatial-surface] [aria-current="page"] {
             background: #ffffff !important;
-            border-color: #cfd6e1 !important;
+            border-color: #667085 !important;
           }
 
           .light [data-spatial-surface="clear"],
@@ -627,7 +486,8 @@ export function SpatialTheme() {
             border-color: rgba(255, 255, 255, 0.2) !important;
           }
 
-          [data-spatial-primary] {
+          [data-spatial-primary],
+          [data-spatial-primary]:disabled {
             -webkit-backdrop-filter: none !important;
             backdrop-filter: none !important;
             background: #4052bd !important;
@@ -635,9 +495,20 @@ export function SpatialTheme() {
             box-shadow: none !important;
           }
 
-          .light [data-spatial-primary] {
+          .light [data-spatial-primary],
+          .light [data-spatial-primary]:disabled {
             background: #4b5fd2 !important;
             border-color: #3145ac !important;
+          }
+
+          [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
+            background: #0b1017 !important;
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
+          }
+
+          .light [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
+            background: #ffffff !important;
           }
         }
 
@@ -649,10 +520,14 @@ export function SpatialTheme() {
           [data-spatial-segment],
           [data-spatial-progress-map],
           [data-spatial-status-cell],
+          [data-spatial-inset],
           [data-spatial-button="glass"],
-          [data-spatial-casting-caption] {
+          [data-spatial-casting-caption],
+          [data-spatial-surface] [aria-current="page"] {
             background: #11161d !important;
             border-color: rgba(255, 255, 255, 0.2) !important;
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
           }
 
           .light [data-spatial-surface="glass"],
@@ -661,8 +536,10 @@ export function SpatialTheme() {
           .light [data-spatial-segment],
           .light [data-spatial-progress-map],
           .light [data-spatial-status-cell],
+          .light [data-spatial-inset],
           .light [data-spatial-button="glass"],
-          .light [data-spatial-casting-caption] {
+          .light [data-spatial-casting-caption],
+          .light [data-spatial-surface] [aria-current="page"] {
             background: #ffffff !important;
             border-color: #cfd6e1 !important;
           }
@@ -670,6 +547,20 @@ export function SpatialTheme() {
           .light [data-spatial-surface="clear"],
           .light [data-spatial-video][data-spatial-surface="thick"] {
             background: #11161d !important;
+          }
+
+          [data-spatial-primary],
+          [data-spatial-primary]:disabled {
+            background: #4052bd !important;
+            border-color: rgba(180, 194, 255, 0.62) !important;
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
+          }
+
+          .light [data-spatial-primary],
+          .light [data-spatial-primary]:disabled {
+            background: #4b5fd2 !important;
+            border-color: #3145ac !important;
           }
         }
 
@@ -698,6 +589,7 @@ export function SpatialTheme() {
           [data-spatial-segment],
           [data-spatial-progress-map],
           [data-spatial-status-cell],
+          [data-spatial-inset],
           [data-spatial-button],
           [data-spatial-casting-caption],
           [data-spatial-primary],
@@ -706,10 +598,13 @@ export function SpatialTheme() {
           .light [data-spatial-segment],
           .light [data-spatial-progress-map],
           .light [data-spatial-status-cell],
+          .light [data-spatial-inset],
           .light [data-spatial-button],
           .light [data-spatial-casting-caption],
           .light [data-spatial-primary],
-          .light [data-spatial-primary]:disabled {
+          .light [data-spatial-primary]:disabled,
+          [data-spatial-surface] [aria-current="page"],
+          [data-spatial-surface="content"] :is(input, textarea, select):not([type="checkbox"]):not([type="radio"]) {
             border: 1px solid CanvasText !important;
             background: Canvas !important;
             color: CanvasText !important;
