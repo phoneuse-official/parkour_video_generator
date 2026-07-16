@@ -5392,6 +5392,13 @@ def run_fix_segments_job(job_id: str, segments: list[dict], force_recompose: boo
             "--qa", str(combined_audit_path),
             "--output", str(repaired_plan_path),
         ]
+        # Manual fixes must respect the same first-party hard-ad boundary as
+        # the main extract path: without it a creator-identity repair inside
+        # the appended interviewpeter ad window would green out the paid
+        # promo/end card. Mirror run_proven_extract's --hard-ad-start-sec.
+        fix_hard_ad_start_sec = _hard_ad_start_for_visual_qa(job_id, row, original_path, work_dir)
+        if fix_hard_ad_start_sec is not None:
+            repair_args.extend(["--hard-ad-start-sec", f"{fix_hard_ad_start_sec:.3f}"])
         if negative_profile and negative_profile.exists():
             repair_args.extend(["--negative-profile", str(negative_profile)])
 

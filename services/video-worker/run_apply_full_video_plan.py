@@ -40,55 +40,72 @@ def main() -> int:
     segments = payload.get("segments", [])
 
     rows_by_time: dict[float, dict[str, object]] = {}
-    for segment in segments:
-        start = round(float(segment["start"]), 3)
-        end = round(float(segment["end"]), 3)
-        action = str(segment.get("action") or "full_green")
-        confidence = float(segment.get("confidence") or 0.0)
-        reason = str(segment.get("reason") or "")
-        if action == "full_green":
-            rows_by_time[start] = {
-                "time_sec": start,
-                "action": "full_green",
-                "confidence": confidence,
-                "regions_norm": [],
-                "bbox_norm": None,
-                "notes": reason,
-            }
-            rows_by_time[end] = {
-                "time_sec": end,
-                "action": "full_green",
-                "confidence": confidence,
-                "regions_norm": [],
-                "bbox_norm": None,
-                "notes": reason,
-            }
-            continue
-
-        keyframes = segment.get("regions_keyframes") or []
-        for keyframe in keyframes:
-            t = round(float(keyframe["t"]), 3)
-            regions = normalize_regions(keyframe.get("regions_norm"), 720, 1280)
-            bbox = bbox_from_regions(regions)
+    frame_rows = [row for row in list(payload.get("frames") or []) if isinstance(row, dict)]
+    if frame_rows:
+        for row in frame_rows:
+            t = round(float(row.get("time_sec", 0.0)), 3)
+            action = str(row.get("action") or "full_green")
+            regions = normalize_regions(row.get("regions_norm"), 720, 1280) if action != "full_green" else []
+            if not regions and action != "full_green" and isinstance(row.get("bbox_norm"), dict):
+                regions = normalize_regions([row["bbox_norm"]], 720, 1280)
             rows_by_time[t] = {
                 "time_sec": t,
                 "action": "keep_regions" if regions else "full_green",
-                "confidence": confidence,
+                "confidence": float(row.get("confidence") or 0.0),
                 "regions_norm": regions,
-                "bbox_norm": bbox,
-                "notes": reason,
+                "bbox_norm": bbox_from_regions(regions),
+                "notes": str(row.get("notes") or row.get("reason") or ""),
             }
-        rows_by_time.setdefault(
-            end,
-            {
-                "time_sec": end,
-                "action": "full_green",
-                "confidence": confidence,
-                "regions_norm": [],
-                "bbox_norm": None,
-                "notes": f"segment boundary after {reason}",
-            },
-        )
+    else:
+        for segment in segments:
+            start = round(float(segment["start"]), 3)
+            end = round(float(segment["end"]), 3)
+            action = str(segment.get("action") or "full_green")
+            confidence = float(segment.get("confidence") or 0.0)
+            reason = str(segment.get("reason") or "")
+            if action == "full_green":
+                rows_by_time[start] = {
+                    "time_sec": start,
+                    "action": "full_green",
+                    "confidence": confidence,
+                    "regions_norm": [],
+                    "bbox_norm": None,
+                    "notes": reason,
+                }
+                rows_by_time[end] = {
+                    "time_sec": end,
+                    "action": "full_green",
+                    "confidence": confidence,
+                    "regions_norm": [],
+                    "bbox_norm": None,
+                    "notes": reason,
+                }
+                continue
+
+            keyframes = segment.get("regions_keyframes") or []
+            for keyframe in keyframes:
+                t = round(float(keyframe["t"]), 3)
+                regions = normalize_regions(keyframe.get("regions_norm"), 720, 1280)
+                bbox = bbox_from_regions(regions)
+                rows_by_time[t] = {
+                    "time_sec": t,
+                    "action": "keep_regions" if regions else "full_green",
+                    "confidence": confidence,
+                    "regions_norm": regions,
+                    "bbox_norm": bbox,
+                    "notes": reason,
+                }
+            rows_by_time.setdefault(
+                end,
+                {
+                    "time_sec": end,
+                    "action": "full_green",
+                    "confidence": confidence,
+                    "regions_norm": [],
+                    "bbox_norm": None,
+                    "notes": f"segment boundary after {reason}",
+                },
+            )
 
     rows = [rows_by_time[key] for key in sorted(rows_by_time)]
     plan_path = Path(args.output).with_suffix(".plan.json")

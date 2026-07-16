@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 COMPOSE_SCRIPT = REPO_ROOT / "vendor" / "Minecraft" / "compose_case_only_with_minecraft.py"
@@ -19,6 +21,193 @@ spec.loader.exec_module(compose)
 
 
 class ComposeCharacterLayoutTests(unittest.TestCase):
+    def test_circle_region_uses_same_pixel_radius_as_case_only_renderer(self) -> None:
+        rect = compose._region_rect_px(
+            {"shape": "circle", "cx": 0.5, "cy": 0.5, "r": 0.1},
+            1080,
+            1920,
+        )
+
+        self.assertEqual(rect, (432, 852, 217, 217))
+
+    def test_circle_source_paste_leaves_square_corners_as_background(self) -> None:
+        background = np.full((120, 200, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((120, 200, 3), (0, 0, 255), dtype=np.uint8)
+        out = background.copy()
+        source_circle = (100, 60, 30)
+
+        rendered = compose.paste_source_region(
+            out,
+            original,
+            background,
+            70,
+            30,
+            61,
+            61,
+            None,
+            source_circle,
+        )
+
+        self.assertTrue(np.array_equal(rendered[60, 100], np.array([0, 0, 255], dtype=np.uint8)))
+        self.assertTrue(np.array_equal(rendered[30, 70], np.array([255, 0, 0], dtype=np.uint8)))
+        self.assertTrue(np.array_equal(rendered[90, 130], np.array([255, 0, 0], dtype=np.uint8)))
+
+    def test_explicit_small_circle_plan_renders_without_bbox_suppression(self) -> None:
+        background = np.full((120, 200, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((120, 200, 3), (0, 0, 255), dtype=np.uint8)
+        circle = {"shape": "circle", "cx": 0.5, "cy": 0.5, "r": 0.05}
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [circle],
+                "bbox_norm": compose.normalize_bbox(circle),
+            }
+        ]
+
+        rendered, accepted = compose.composite_from_plan(background, original, rows, 0.0)
+
+        self.assertTrue(accepted)
+        self.assertTrue(np.array_equal(rendered[60, 100], np.array([0, 0, 255], dtype=np.uint8)))
+        self.assertTrue(np.array_equal(rendered[54, 94], np.array([255, 0, 0], dtype=np.uint8)))
+
+    def test_circle_mask_follows_variant_scale_and_offset(self) -> None:
+        background = np.full((180, 240, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((180, 240, 3), (0, 0, 255), dtype=np.uint8)
+        variation = compose.VisualVariation(
+            source_scale=1.1,
+            source_x_offset_px=18,
+            source_y_offset_px=-8,
+        )
+        source_rect = (70, 40, 61, 61)
+        destination = compose.source_destination_rect(*source_rect, 240, 180, variation)
+        center_x, center_y, _radius_x, _radius_y = compose.circle_destination_geometry(
+            (100, 70, 30),
+            source_rect,
+            destination,
+        )
+
+        rendered = compose.paste_source_region(
+            background.copy(),
+            original,
+            background,
+            *source_rect,
+            variation,
+            (100, 70, 30),
+        )
+
+        self.assertTrue(np.array_equal(rendered[center_y, center_x], np.array([0, 0, 255], dtype=np.uint8)))
+        self.assertTrue(
+            np.array_equal(
+                rendered[destination[1], destination[0]],
+                np.array([255, 0, 0], dtype=np.uint8),
+            )
+        )
+
+    def test_multi_region_timing_uses_only_nearest_keyframe(self) -> None:
+        persistent = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}
+        transient = {"shape": "rect", "x": 0.7, "y": 0.1, "w": 0.2, "h": 0.2}
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "keep_regions",
+                "regions_norm": [persistent, transient],
+            },
+            {
+                "time_sec": 2.0,
+                "action": "keep_regions",
+                "regions_norm": [persistent],
+            },
+        ]
+
+        early = compose.plan_source_regions(rows, 0.4, 200, 120)
+        late = compose.plan_source_regions(rows, 1.6, 200, 120)
+        early_multi = compose.plan_multi_region_rects(rows, 0.4, 200, 120)
+        late_multi = compose.plan_multi_region_rects(rows, 1.6, 200, 120)
+
+        self.assertIsNotNone(early)
+        self.assertIsNotNone(late)
+        assert early is not None and late is not None
+        self.assertEqual(len(early), 2)
+        self.assertEqual(len(late), 1)
+        self.assertEqual(len(early_multi or []), 2)
+        self.assertIsNone(late_multi)
+
+        background = np.full((120, 200, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((120, 200, 3), (0, 0, 255), dtype=np.uint8)
+        variation = compose.VisualVariation()
+        early_frame, _accepted = compose.composite_from_plan(background, original, rows, 0.4, variation=variation)
+        late_frame, _accepted = compose.composite_from_plan(background, original, rows, 1.6, variation=variation)
+        self.assertTrue(np.array_equal(early_frame[18, 150], np.array([0, 0, 255], dtype=np.uint8)))
+        self.assertTrue(np.array_equal(late_frame[18, 150], np.array([255, 0, 0], dtype=np.uint8)))
+
+    def test_explicit_full_green_row_does_not_count_as_pasted_source(self) -> None:
+        background = np.full((120, 200, 3), (255, 0, 0), dtype=np.uint8)
+        original = np.full((120, 200, 3), (0, 0, 255), dtype=np.uint8)
+        rows = [
+            {
+                "time_sec": 0.0,
+                "action": "full_green",
+                "regions_norm": [],
+                "bbox_norm": None,
+            }
+        ]
+
+        rendered, accepted = compose.composite_from_plan(background, original, rows, 0.0)
+
+        self.assertFalse(accepted)
+        self.assertTrue(np.array_equal(rendered, background))
+
+    def test_shape_regions_change_keep_state_only_at_explicit_keyframe(self) -> None:
+        region = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.5}
+        keep_then_green = [
+            {"time_sec": 0.0, "action": "keep_regions", "regions_norm": [region]},
+            {"time_sec": 2.0, "action": "full_green", "regions_norm": []},
+        ]
+        green_then_keep = list(reversed(keep_then_green))
+        green_then_keep[0] = {"time_sec": 0.0, "action": "full_green", "regions_norm": []}
+        green_then_keep[1] = {"time_sec": 2.0, "action": "keep_regions", "regions_norm": [region]}
+
+        self.assertEqual(len(compose.plan_source_regions(keep_then_green, 1.9, 200, 120) or []), 1)
+        self.assertEqual(compose.plan_source_regions(keep_then_green, 2.0, 200, 120), [])
+        self.assertEqual(compose.plan_source_regions(green_then_keep, 1.9, 200, 120), [])
+        self.assertEqual(len(compose.plan_source_regions(green_then_keep, 2.0, 200, 120) or []), 1)
+
+    def test_segment_plan_keeps_circle_shape_for_direct_compose(self) -> None:
+        circle_a = {"shape": "circle", "cx": 0.4, "cy": 0.3, "r": 0.12}
+        circle_b = {"shape": "circle", "cx": 0.41, "cy": 0.3, "r": 0.12}
+        rows = compose.plan_rows_from_payload(
+            {
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 1.0,
+                        "action": "keep_regions",
+                        "regions_keyframes": [
+                            {"t": 0.0, "regions_norm": [circle_a]},
+                            {"t": 1.0, "regions_norm": [circle_b]},
+                        ],
+                    }
+                ]
+            }
+        )
+
+        self.assertEqual(rows[0]["regions_norm"][0]["shape"], "circle")
+        self.assertEqual(rows[1]["regions_norm"][0]["shape"], "circle")
+
+    def test_confirmed_right_edge_band_is_trimmed_but_normal_content_is_untouched(self) -> None:
+        frame = np.full((120, 200, 3), (0, 255, 0), dtype=np.uint8)
+        frame[20:80, 40:196] = (0, 0, 255)
+
+        trimmed = compose.trim_confirmed_frame_edge_overhang(frame, 40, 20, 160, 60)
+
+        self.assertEqual(trimmed, (40, 20, 156, 60))
+
+        full_content = frame.copy()
+        full_content[20:80, 40:200] = (0, 0, 255)
+        untouched = compose.trim_confirmed_frame_edge_overhang(full_content, 40, 20, 160, 60)
+        self.assertEqual(untouched, (40, 20, 160, 60))
+
     def test_peter_layout_bottom_aligns_to_tiktok_safe_band(self) -> None:
         for layout in ("normal", "swapped"):
             _x, y, _w, h = compose.peter_billboard_layout(

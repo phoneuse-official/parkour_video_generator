@@ -83,6 +83,16 @@ class VisualVariation:
     character_drift_phase: float = 0.0
 
 
+@dataclass(frozen=True)
+class PlannedSourceRegion:
+    shape: str
+    x: int
+    y: int
+    w: int
+    h: int
+    circle: tuple[int, int, int] | None = None
+
+
 @dataclass
 class IdentityTemplate:
     name: str
@@ -415,6 +425,111 @@ def _replace_background_edges(
     return out
 
 
+def _edge_reference_samples(
+    frame: np.ndarray,
+    side: str,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    sample_depth: int,
+) -> list[np.ndarray]:
+    fh, fw = frame.shape[:2]
+    samples: list[np.ndarray] = []
+    if side in {"left", "right"}:
+        if y0 >= sample_depth:
+            samples.append(frame[y0 - sample_depth : y0, x0:x1])
+        if y1 + sample_depth <= fh:
+            samples.append(frame[y1 : y1 + sample_depth, x0:x1])
+    else:
+        if x0 >= sample_depth:
+            samples.append(frame[y0:y1, x0 - sample_depth : x0])
+        if x1 + sample_depth <= fw:
+            samples.append(frame[y0:y1, x1 : x1 + sample_depth])
+    return [sample for sample in samples if sample.size]
+
+
+def _confirmed_frame_edge_trim(
+    frame: np.ndarray,
+    side: str,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    max_trim_px: int,
+) -> int:
+    step = 4
+    for trim in range(step, max_trim_px + 1, step):
+        sample_depth = max(12, trim * 2)
+        if side == "left":
+            edge = frame[y : y + h, x : x + trim]
+            interior = frame[y : y + h, x + trim : x + 2 * trim]
+            refs = _edge_reference_samples(frame, side, x, y, x + trim, y + h, sample_depth)
+        elif side == "right":
+            edge = frame[y : y + h, x + w - trim : x + w]
+            interior = frame[y : y + h, x + w - 2 * trim : x + w - trim]
+            refs = _edge_reference_samples(
+                frame,
+                side,
+                x + w - trim,
+                y,
+                x + w,
+                y + h,
+                sample_depth,
+            )
+        elif side == "top":
+            edge = frame[y : y + trim, x : x + w]
+            interior = frame[y + trim : y + 2 * trim, x : x + w]
+            refs = _edge_reference_samples(frame, side, x, y, x + w, y + trim, sample_depth)
+        else:
+            edge = frame[y + h - trim : y + h, x : x + w]
+            interior = frame[y + h - 2 * trim : y + h - trim, x : x + w]
+            refs = _edge_reference_samples(
+                frame,
+                side,
+                x,
+                y + h - trim,
+                x + w,
+                y + h,
+                sample_depth,
+            )
+        if edge.size == 0 or interior.size == 0 or not refs:
+            continue
+        outside_match = max(_similarity_to_outside(edge, reference) for reference in refs)
+        interior_match = _similarity_to_outside(edge, interior)
+        if outside_match >= 1.0 and interior_match < 0.8:
+            return trim
+    return 0
+
+
+def trim_confirmed_frame_edge_overhang(
+    frame: np.ndarray,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+) -> tuple[int, int, int, int]:
+    """Remove only a thin, visually confirmed template band at a frame edge."""
+    fh, fw = frame.shape[:2]
+    max_trim = max(4, min(28, int(round(min(fw, fh) * 0.03))))
+    if w <= max_trim * 3 or h <= max_trim * 3:
+        return x, y, w, h
+
+    if x <= 1:
+        amount = _confirmed_frame_edge_trim(frame, "left", x, y, w, h, max_trim)
+        x += amount
+        w -= amount
+    if x + w >= fw - 1:
+        w -= _confirmed_frame_edge_trim(frame, "right", x, y, w, h, max_trim)
+    if y <= 1:
+        amount = _confirmed_frame_edge_trim(frame, "top", x, y, w, h, max_trim)
+        y += amount
+        h -= amount
+    if y + h >= fh - 1:
+        h -= _confirmed_frame_edge_trim(frame, "bottom", x, y, w, h, max_trim)
+    return x, y, max(2, w), max(2, h)
+
+
 def should_interpolate_bbox(a: dict[str, float], b: dict[str, float]) -> bool:
     a = normalize_bbox(a) or a
     b = normalize_bbox(b) or b
@@ -477,11 +592,18 @@ def _region_bbox(region: dict[str, object] | None) -> dict[str, float] | None:
 def _regions_bbox(regions: object) -> dict[str, float] | None:
     if not isinstance(regions, list):
         return None
+    boxes: list[dict[str, float]] = []
     for region in regions:
         bbox = _region_bbox(region if isinstance(region, dict) else None)
         if bbox is not None:
-            return bbox
-    return None
+            boxes.append(bbox)
+    if not boxes:
+        return None
+    left = min(float(box["x"]) for box in boxes)
+    top = min(float(box["y"]) for box in boxes)
+    right = max(float(box["x"]) + float(box["w"]) for box in boxes)
+    bottom = max(float(box["y"]) + float(box["h"]) for box in boxes)
+    return normalize_bbox({"x": left, "y": top, "w": right - left, "h": bottom - top})
 
 
 def _row_bbox(row: dict[str, object]) -> dict[str, float] | None:
@@ -671,7 +793,8 @@ def lock_keep_run_rects(
             row["bbox_norm"] = dict(median)
             regions = row.get("regions_norm")
             if isinstance(regions, list) and len(regions) == 1 and isinstance(regions[0], dict):
-                row["regions_norm"] = [_rect_region_from_bbox(median)]
+                if str(regions[0].get("shape") or "rect").lower() != "circle":
+                    row["regions_norm"] = [_rect_region_from_bbox(median)]
         if changed_rows:
             _debug_increment(debug_stats, "rect_locked_runs")
             _debug_increment(debug_stats, "rect_locked_rows", changed_rows)
@@ -737,7 +860,18 @@ def _region_rect_px(region: dict[str, object], fw: int, fh: int) -> tuple[int, i
         shape = str(region.get("shape") or "rect").lower()
         if shape == "circle" and all(key in region for key in ("cx", "cy", "r")):
             cx, cy, r = float(region["cx"]), float(region["cy"]), max(0.0, float(region["r"]))
-            x, y, w, h = cx - r, cy - r, 2.0 * r, 2.0 * r
+            radius_px = max(1, int(round(r * min(fw, fh))))
+            center_x = int(round(cx * fw))
+            center_y = int(round(cy * fh))
+            px = max(0, center_x - radius_px)
+            py = max(0, center_y - radius_px)
+            right = min(fw, center_x + radius_px + 1)
+            bottom = min(fh, center_y + radius_px + 1)
+            pw = right - px
+            ph = bottom - py
+            if pw < 2 or ph < 2:
+                return None
+            return px, py, pw, ph
         else:
             x, y = float(region.get("x", 0.0)), float(region.get("y", 0.0))
             w, h = float(region.get("w", 0.0)), float(region.get("h", 0.0))
@@ -754,6 +888,35 @@ def _region_rect_px(region: dict[str, object], fw: int, fh: int) -> tuple[int, i
     return px, py, pw, ph
 
 
+def nearest_plan_row(rows: list[dict[str, object]], t: float) -> dict[str, object] | None:
+    if not rows:
+        return None
+    ordered = sorted(rows, key=lambda row: float(row.get("time_sec") or 0.0))
+    if len(ordered) == 1 or t <= float(ordered[0].get("time_sec") or 0.0):
+        return ordered[0]
+    if t >= float(ordered[-1].get("time_sec") or 0.0):
+        return ordered[-1]
+    for index in range(len(ordered) - 1):
+        left, right = ordered[index], ordered[index + 1]
+        right_time = float(right.get("time_sec") or 0.0)
+        if float(left.get("time_sec") or 0.0) <= t <= right_time:
+            left_keep = is_keep_action(str(left.get("action") or ""))
+            right_keep = is_keep_action(str(right.get("action") or ""))
+            if left_keep != right_keep and t < right_time:
+                # Preserve the established boundary rule: a keep/full-green
+                # transition happens at the explicit right keyframe, never at
+                # the midpoint where it could remove valid source content.
+                return left
+            return min(
+                (left, right),
+                key=lambda row: (
+                    abs(float(row.get("time_sec") or 0.0) - float(t)),
+                    float(row.get("time_sec") or 0.0),
+                ),
+            )
+    return ordered[-1]
+
+
 def plan_multi_region_rects(
     rows: list[dict[str, object]],
     t: float,
@@ -766,37 +929,55 @@ def plan_multi_region_rects(
     regions — so two distant keeps (panel top + icon bottom-left) dragged in
     everything between them: the source's own captions, characters, and
     background (operator-reported leak class, recurrence #5, 2026-07-06).
-    Returns None for single-region rows (union == region there; keep the
-    battle-tested bbox path). For times between two keyframes, the union of
-    both rows' region lists over-approximates resolve_action's lerp without
-    lerping region pairs."""
-    if not rows:
+    Returns None for single-region rows. Between keyframes, use only the
+    nearest keyframe's regions so a panel that exists in one sample is not
+    painted across the entire interval."""
+    governing = nearest_plan_row(rows, t)
+    if governing is None or not is_keep_action(str(governing.get("action") or "")):
         return None
-    governing: list[dict[str, object]]
-    if len(rows) == 1 or t <= float(rows[0]["time_sec"]):
-        governing = [rows[0]]
-    elif t >= float(rows[-1]["time_sec"]):
-        governing = [rows[-1]]
-    else:
-        governing = []
-        for idx in range(len(rows) - 1):
-            left, right = rows[idx], rows[idx + 1]
-            if float(left["time_sec"]) <= t <= float(right["time_sec"]):
-                governing = [left, right]
-                break
-    keep_rows = [row for row in governing if is_keep_action(str(row.get("action") or ""))]
-    if not keep_rows:
-        return None
-    if all(len(row.get("regions_norm") or []) <= 1 for row in keep_rows):
+    regions = [region for region in list(governing.get("regions_norm") or []) if isinstance(region, dict)]
+    if len(regions) <= 1:
         return None
     rects: list[tuple[int, int, int, int]] = []
-    for row in keep_rows:
-        for region in row.get("regions_norm") or []:
-            if isinstance(region, dict):
-                rect = _region_rect_px(region, fw, fh)
-                if rect is not None:
-                    rects.append(rect)
+    for region in regions:
+        rect = _region_rect_px(region, fw, fh)
+        if rect is not None:
+            rects.append(rect)
     return rects or None
+
+
+def plan_source_regions(
+    rows: list[dict[str, object]],
+    t: float,
+    fw: int,
+    fh: int,
+) -> list[PlannedSourceRegion] | None:
+    governing = nearest_plan_row(rows, t)
+    if governing is None:
+        return None
+    if not is_keep_action(str(governing.get("action") or "")):
+        return []
+    raw_regions = governing.get("regions_norm")
+    if not isinstance(raw_regions, list) or not raw_regions:
+        return None
+    planned: list[PlannedSourceRegion] = []
+    for region in raw_regions:
+        if not isinstance(region, dict):
+            continue
+        rect = _region_rect_px(region, fw, fh)
+        if rect is None:
+            continue
+        shape = str(region.get("shape") or "rect").lower()
+        circle: tuple[int, int, int] | None = None
+        if shape == "circle" and all(key in region for key in ("cx", "cy", "r")):
+            circle = (
+                int(round(float(region["cx"]) * fw)),
+                int(round(float(region["cy"]) * fh)),
+                max(1, int(round(float(region["r"]) * min(fw, fh)))),
+            )
+        x, y, w, h = rect
+        planned.append(PlannedSourceRegion(shape, x, y, w, h, circle))
+    return planned or None
 
 
 def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[str, float] | None]:
@@ -894,6 +1075,7 @@ def plan_rows_from_payload(
                         "time_sec": float(keyframe.get("t", segment.get("start") or 0)),
                         "action": action,
                         "bbox_norm": bbox,
+                        "regions_norm": regions,
                     }
                 )
             continue
@@ -1960,6 +2142,103 @@ def draw_source_border(frame: np.ndarray, x: int, y: int, w: int, h: int, style:
     return frame
 
 
+def circle_destination_geometry(
+    source_circle: tuple[int, int, int],
+    source_rect: tuple[int, int, int, int],
+    destination_rect: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    source_cx, source_cy, source_radius = source_circle
+    source_x, source_y, source_w, source_h = source_rect
+    dst_x, dst_y, dst_w, dst_h = destination_rect
+    scale_x = float(dst_w) / float(max(1, source_w))
+    scale_y = float(dst_h) / float(max(1, source_h))
+    center_x = int(round(dst_x + (source_cx - source_x) * scale_x))
+    center_y = int(round(dst_y + (source_cy - source_y) * scale_y))
+    radius_x = max(1, int(round(source_radius * scale_x)))
+    radius_y = max(1, int(round(source_radius * scale_y)))
+    return center_x, center_y, radius_x, radius_y
+
+
+def draw_circle_source_border(
+    frame: np.ndarray,
+    center_x: int,
+    center_y: int,
+    radius_x: int,
+    radius_y: int,
+    style: str,
+) -> np.ndarray:
+    style = str(style or "none")
+    if style == "none":
+        return frame
+    axes = (max(1, radius_x), max(1, radius_y))
+    if style == "soft_shadow":
+        overlay = frame.copy()
+        cv2.ellipse(
+            overlay,
+            (center_x + 4, center_y + 4),
+            (axes[0] + 7, axes[1] + 7),
+            0,
+            0,
+            360,
+            (0, 0, 0),
+            12,
+            cv2.LINE_AA,
+        )
+        frame = cv2.addWeighted(overlay, 0.16, frame, 0.84, 0.0)
+        cv2.ellipse(frame, (center_x, center_y), axes, 0, 0, 360, (248, 248, 248), 1, cv2.LINE_AA)
+        return frame
+    if style == "thin_outline":
+        cv2.ellipse(frame, (center_x, center_y), axes, 0, 0, 360, (20, 20, 20), 3, cv2.LINE_AA)
+        cv2.ellipse(frame, (center_x, center_y), axes, 0, 0, 360, (246, 246, 246), 1, cv2.LINE_AA)
+    return frame
+
+
+def paste_circle_source_region(
+    out: np.ndarray,
+    source_region: np.ndarray,
+    source_rect: tuple[int, int, int, int],
+    destination_rect: tuple[int, int, int, int],
+    source_circle: tuple[int, int, int],
+    border_style: str,
+) -> np.ndarray:
+    dst_x, dst_y, dst_w, dst_h = destination_rect
+    resized = (
+        source_region
+        if source_region.shape[1] == dst_w and source_region.shape[0] == dst_h
+        else cv2.resize(source_region, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
+    )
+    center_x, center_y, radius_x, radius_y = circle_destination_geometry(
+        source_circle,
+        source_rect,
+        destination_rect,
+    )
+    out = draw_circle_source_border(
+        out,
+        center_x,
+        center_y,
+        radius_x,
+        radius_y,
+        border_style,
+    )
+    mask = np.zeros((dst_h, dst_w), dtype=np.uint8)
+    cv2.ellipse(
+        mask,
+        (center_x - dst_x, center_y - dst_y),
+        (radius_x, radius_y),
+        0,
+        0,
+        360,
+        255,
+        -1,
+        cv2.LINE_AA,
+    )
+    alpha = mask[:, :, None].astype(np.float32) / 255.0
+    destination = out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w].astype(np.float32)
+    blended = resized.astype(np.float32) * alpha + destination * (1.0 - alpha)
+    out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = blended.astype(np.uint8)
+    return out
+
+
 def paste_source_region(
     out: np.ndarray,
     original_frame: np.ndarray,
@@ -1969,13 +2248,24 @@ def paste_source_region(
     w: int,
     h: int,
     variation: VisualVariation | None,
+    source_circle: tuple[int, int, int] | None = None,
 ) -> np.ndarray:
-    if variation is None:
-        out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
-        return _replace_background_edges(out, original_frame, background, x, y, w, h)
+    source_rect = (x, y, w, h)
     region = original_frame[y : y + h, x : x + w]
     if region.size == 0:
         return out
+    if variation is None:
+        if source_circle is not None:
+            return paste_circle_source_region(
+                out,
+                region,
+                source_rect,
+                source_rect,
+                source_circle,
+                "none",
+            )
+        out[y : y + h, x : x + w] = original_frame[y : y + h, x : x + w]
+        return _replace_background_edges(out, original_frame, background, x, y, w, h)
     region = grade_bgr(
         region,
         brightness=variation.source_brightness,
@@ -1983,6 +2273,15 @@ def paste_source_region(
         saturation=variation.source_saturation,
     )
     dst_x, dst_y, dst_w, dst_h = source_destination_rect(x, y, w, h, out.shape[1], out.shape[0], variation)
+    if source_circle is not None:
+        return paste_circle_source_region(
+            out,
+            region,
+            source_rect,
+            (dst_x, dst_y, dst_w, dst_h),
+            source_circle,
+            variation.source_border_style,
+        )
     out = draw_source_border(out, dst_x, dst_y, dst_w, dst_h, variation.source_border_style)
     resized = cv2.resize(region, (dst_w, dst_h), interpolation=cv2.INTER_AREA)
     out[dst_y : dst_y + dst_h, dst_x : dst_x + dst_w] = resized
@@ -2281,6 +2580,35 @@ def composite_from_plan(
     keep_requested = is_keep_action(action)
     rejection_reason = ""
     frame_height, frame_width = original_frame.shape[:2]
+    planned_regions = None if override is not None else plan_source_regions(rows, t, frame_width, frame_height)
+    if planned_regions is not None:
+        for planned in planned_regions:
+            px, py, pw, ph = planned.x, planned.y, planned.w, planned.h
+            if planned.shape != "circle":
+                px, py, pw, ph = trim_confirmed_frame_edge_overhang(
+                    original_frame,
+                    px,
+                    py,
+                    pw,
+                    ph,
+                )
+            out = paste_source_region(
+                out,
+                original_frame,
+                background,
+                px,
+                py,
+                pw,
+                ph,
+                variation,
+                planned.circle,
+            )
+        if len(planned_regions) > 1:
+            _debug_increment(debug_stats, "multi_region_paste_frames")
+        _debug_increment(debug_stats, "shape_accurate_plan_paste_frames")
+        out = apply_negative_character_regions(out, background, active_negative_character_regions(negative_profile, t))
+        return out, bool(planned_regions)
+
     if keep_requested:
         if bbox is None:
             rejection_reason = "missing_bbox"
@@ -2328,23 +2656,7 @@ def composite_from_plan(
 
     if accepted_rect is not None:
         x, y, w, h = accepted_rect
-        # Multi-region rows paste each planned region individually (clipped to
-        # the accepted union rect) — the union-box paste carried the source's
-        # captions/characters/background between distant keeps.
-        multi_rects = None if override is not None else plan_multi_region_rects(rows, t, frame_width, frame_height)
-        if multi_rects:
-            pasted_any = False
-            for rx, ry, rw, rh in multi_rects:
-                ix, iy = max(x, rx), max(y, ry)
-                ix1, iy1 = min(x + w, rx + rw), min(y + h, ry + rh)
-                if ix1 - ix >= 4 and iy1 - iy >= 4:
-                    out = paste_source_region(out, original_frame, background, ix, iy, ix1 - ix, iy1 - iy, variation)
-                    pasted_any = True
-            if not pasted_any:
-                out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
-            _debug_increment(debug_stats, "multi_region_paste_frames")
-        else:
-            out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
+        out = paste_source_region(out, original_frame, background, x, y, w, h, variation)
         accepted = True
         if hold_state is not None:
             hold_state["rect"] = accepted_rect
