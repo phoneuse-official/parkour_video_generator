@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ReleaseIntegrityBanner } from "@/components/layout/release-integrity-banner";
+import { SpatialTheme } from "@/components/layout/spatial-theme";
 import { createLocalDashboardBootstrap } from "@/lib/dashboardBootstrap";
 import { LanguageProvider, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -36,12 +37,16 @@ function DashboardShell({
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div
+      data-spatial-shell
+      className="relative isolate min-h-screen overflow-x-clip bg-[#080B10] [.light_&]:bg-[#EEF2F8]"
+    >
+      <SpatialTheme />
       <Sidebar />
       <div
         className={cn(
-          "min-h-screen pb-20 transition-all duration-300 motion-reduce:transition-none md:pb-0",
-          sidebarCollapsed ? "md:ml-[64px]" : "md:ml-[220px]",
+          "relative z-10 min-h-screen pb-24 transition-all duration-300 motion-reduce:transition-none md:pb-0",
+          sidebarCollapsed ? "md:ml-[80px]" : "md:ml-[236px]",
         )}
       >
         <ReleaseIntegrityBanner />

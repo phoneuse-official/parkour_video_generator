@@ -37,6 +37,38 @@ describe("frontend UX boundaries", () => {
     assert.match(panel, /<RemixSourceVideoThumbnail/);
   });
 
+  it("keeps spatial materials decorative, resilient, and accessible", () => {
+    const layout = repoFile("apps/web/app/(dashboard)/layout.tsx");
+    const spatial = repoFile(
+      "apps/web/components/layout/spatial-theme.tsx",
+    );
+    const sidebar = repoFile("apps/web/components/layout/sidebar.tsx");
+    const releaseBanner = repoFile(
+      "apps/web/components/layout/release-integrity-banner.tsx",
+    );
+
+    assert.match(layout, /<SpatialTheme \/>/);
+    assert.match(layout, /data-spatial-shell/);
+    assert.match(spatial, /className="spatial-backdrop" aria-hidden="true" \/>/);
+    assert.match(spatial, /prefers-reduced-motion: reduce/);
+    assert.match(spatial, /animation: none !important/);
+    assert.match(spatial, /transition: none !important/);
+    assert.match(spatial, /prefers-reduced-transparency: reduce/);
+    assert.match(spatial, /prefers-contrast: more/);
+    assert.match(spatial, /@supports not \(\(-webkit-backdrop-filter/);
+    assert.match(spatial, /forced-colors: active/);
+    assert.match(spatial, /\[data-spatial-primary\]:disabled/);
+    assert.match(spatial, /\[data-spatial-control\]:focus-visible/);
+    assert.match(spatial, /outline: 2px solid/);
+    assert.doesNotMatch(
+      spatial,
+      /\[data-spatial-surface\]\s*\{[^}]*position:\s*relative/,
+    );
+    assert.doesNotMatch(spatial, /\n\s*translate:\s/);
+    assert.match(sidebar, /md:min-h-0[\s\S]*md:overflow-y-auto/);
+    assert.match(releaseBanner, /role=\{mismatch \? "alert" : "status"\}/);
+  });
+
   it("gives output previews a finite loading state and a retry action", () => {
     const preview = component("remix-output-preview-dialog.tsx");
     const panel = component("remix-video-panel.tsx");
@@ -104,6 +136,9 @@ describe("frontend UX boundaries", () => {
     assert.match(jobRow, /title: "Batch failed"/);
     assert.match(jobRow, /onClick=\{onRetry\}/);
     assert.match(jobRow, /t\("Retry"\)/);
+    assert.match(jobRow, /aria-controls=\{errorDetailsId\}/);
+    assert.match(jobRow, /aria-expanded=\{errorExpanded\}/);
+    assert.match(jobRow, /id=\{errorDetailsId\}/);
     assert.match(jobRow, /<DropdownMenu\.Portal>/);
   });
 
@@ -136,6 +171,8 @@ describe("frontend UX boundaries", () => {
     );
     assert.match(panel, /addEventListener\("visibilitychange"/);
     assert.match(panel, /onRefresh=\{refreshJobsFresh\}/);
+    assert.match(createPage, /resolveInitialCreateTab\(initialSearchParams\)/);
+    assert.match(createPage, /const initialSearchParams = use\(searchParams\)/);
     assert.match(
       panel,
       /url\.searchParams\.set\("step", WIZARD_STEP_QUERY\[step\]\)/,
@@ -177,10 +214,21 @@ describe("frontend UX boundaries", () => {
     assert.match(characterStage, /<Dialog\.Trigger asChild>/);
     assert.match(characterStage, /<Dialog\.Content/);
     assert.match(characterStage, /<RemixCharacterChoiceGroup/);
+    assert.match(
+      characterStage,
+      /<Dialog\.Title[\s\S]*t\("Select \{title\}", \{ title \}\)[\s\S]*<\/Dialog\.Title>/,
+    );
+    assert.match(
+      characterStage,
+      /characters\.length === 1[\s\S]*t\("\{n\} options", \{ n: characters\.length \}\)/,
+    );
     assert.match(characterStage, /onOpenAutoFocus/);
     assert.match(characterStage, /input\[type=\"radio\"\]:checked/);
     assert.match(characterStage, /<Dialog\.Close asChild>/);
-    assert.match(characterStage, /max-h-\[calc\(100dvh-0\.75rem\)\]/);
+    assert.match(
+      characterStage,
+      /inset-x-2 bottom-2[\s\S]*max-h-\[calc\(100dvh-1rem\)\]/,
+    );
     assert.match(characterStage, /grid-rows-\[auto_minmax\(0,1fr\)_auto\]/);
     assert.match(characterStage, /overflow-y-auto overscroll-contain/);
     assert.doesNotMatch(characterStage, /onSelect=\{\(id\) =>/);
@@ -205,8 +253,9 @@ describe("frontend UX boundaries", () => {
 
     assert.match(history, /const hasSelection =/);
     assert.match(history, /const visibleJobs = visibleGroups\.flatMap/);
-    assert.match(history, /const allVisibleSelected =/);
     assert.match(history, /toggleAllSelectedJobs\(visibleJobs\)/);
+    assert.match(history, /\{selected\}\/\{total\} selected/);
+    assert.match(history, /if \(hasSelection\) clearSelectedJobs\(\)/);
     assert.match(history, /clearSelectedJobs\(\)/);
     assert.match(history, /previousActiveGroupIdsRef/);
     assert.match(history, /setRequestedFilter\("attention"\)/);
@@ -251,6 +300,8 @@ describe("frontend UX boundaries", () => {
       /window\.matchMedia\("\(min-width: 1280px\)"\)/,
     );
     assert.match(activeSummary, /xl:!block/);
+    assert.match(activeSummary, /top-3 hidden h-10 w-10[\s\S]*xl:inline-flex/);
+    assert.match(activeSummary, /pb-3 pt-4 xl:hidden/);
     assert.doesNotMatch(activeSummary, /lg:absolute/);
     assert.match(batchVariantDialog, /<Dialog\.Root/);
     assert.match(batchVariantDialog, /<Dialog\.Portal>/);

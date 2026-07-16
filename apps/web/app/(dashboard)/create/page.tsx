@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { use, useEffect, useState, type KeyboardEvent } from "react";
 import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
 import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
@@ -16,9 +16,35 @@ type CreateTab = "script" | "remix" | "exclusive";
 
 const CREATE_TABS: CreateTab[] = ["remix", "script", "exclusive"];
 
-export default function CreatePage() {
+type CreatePageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+function firstSearchParam(value: string | string[] | undefined): string {
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+function resolveInitialCreateTab(
+  searchParams: Record<string, string | string[] | undefined>,
+): CreateTab {
+  const mode = firstSearchParam(searchParams.mode);
+  const hasScriptSeed =
+    isScriptSeedType(firstSearchParam(searchParams.seed)) ||
+    Boolean(firstSearchParam(searchParams.text));
+  if (hasScriptSeed && mode !== "remix") return "script";
+  if (mode === "dapital") return "exclusive";
+  if (mode === "script" || mode === "remix" || mode === "exclusive") {
+    return mode;
+  }
+  return "script";
+}
+
+export default function CreatePage({ searchParams }: CreatePageProps) {
+  const initialSearchParams = use(searchParams);
   const t = useT();
-  const [activeTab, setActiveTab] = useState<CreateTab>("script");
+  const [activeTab, setActiveTab] = useState<CreateTab>(() =>
+    resolveInitialCreateTab(initialSearchParams),
+  );
   const [initialSeedType, setInitialSeedType] = useState<ScriptSeedType>("url");
   const [initialSeedValue, setInitialSeedValue] = useState("");
   const [initialSourceUrl, setInitialSourceUrl] = useState("");
@@ -106,14 +132,15 @@ export default function CreatePage() {
       document.getElementById(`create-mode-tab-${nextTab}`)?.focus(),
     );
   };
+  const activeTabIndex = CREATE_TABS.indexOf(activeTab);
 
   return (
-    <main className="min-h-screen bg-[#090C10] px-4 py-6 text-[#F3F5F7] [.light_&]:bg-[#F4F6F8] [.light_&]:text-[#18212B] sm:px-6 xl:px-8">
+    <main className="min-h-screen bg-transparent px-4 py-6 text-[#F3F5F7] [.light_&]:text-[#18212B] sm:px-6 xl:px-8">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
-        <header className="border-b border-white/[0.07] pb-4 [.light_&]:border-[#DDE3EA]">
+        <header className="pb-2">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
             <div className="flex items-start gap-3 sm:items-center">
-              <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#6375F5]/12 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD] sm:mt-0">
+              <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] bg-[#6375F5]/12 text-[#AAB4FF] ring-1 ring-inset ring-[#8E9AFF]/12 [.light_&]:bg-[#5868DC]/8 [.light_&]:text-[#4B5FDD] [.light_&]:ring-[#4B5FDD]/10 sm:mt-0">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
@@ -138,8 +165,18 @@ export default function CreatePage() {
             <div
               role="tablist"
               aria-label={t("Video generation mode")}
-              className="grid w-full min-w-0 grid-cols-3 border-b border-white/[0.07] [.light_&]:border-[#DDE3EA] xl:w-auto xl:min-w-[34rem]"
+              data-spatial-segment
+              className="relative grid h-[52px] w-full min-w-0 grid-cols-3 rounded-[17px] border border-white/[0.1] p-1 xl:w-auto xl:min-w-[34rem]"
             >
+              <span
+                data-spatial-segment-indicator
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[13px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                style={{
+                  width: "calc((100% - 0.5rem) / 3)",
+                  transform: `translateX(${activeTabIndex * 100}%)`,
+                }}
+              />
               <button
                 id="create-mode-tab-remix"
                 type="button"
@@ -149,10 +186,10 @@ export default function CreatePage() {
                 tabIndex={activeTab === "remix" ? 0 : -1}
                 onClick={() => setActiveTab("remix")}
                 onKeyDown={(event) => handleTabKeyDown(event, "remix")}
-                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
+                className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "remix"
-                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <Upload className="h-4 w-4" />
@@ -170,10 +207,10 @@ export default function CreatePage() {
                 tabIndex={activeTab === "script" ? 0 : -1}
                 onClick={() => setActiveTab("script")}
                 onKeyDown={(event) => handleTabKeyDown(event, "script")}
-                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
+                className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "script"
-                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -191,10 +228,10 @@ export default function CreatePage() {
                 tabIndex={activeTab === "exclusive" ? 0 : -1}
                 onClick={() => setActiveTab("exclusive")}
                 onKeyDown={(event) => handleTabKeyDown(event, "exclusive")}
-                className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
+                className={`relative z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[13px] px-3 text-sm font-medium transition-colors ${
                   activeTab === "exclusive"
-                    ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
+                    ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />
@@ -211,19 +248,21 @@ export default function CreatePage() {
           aria-labelledby={`create-mode-tab-${activeTab}`}
           className="min-w-0"
         >
-          {activeTab === "script" ? (
-            <ScriptIntakePanel
-              initialSeedType={initialSeedType}
-              initialSeedValue={initialSeedValue}
-              initialSourceUrl={initialSourceUrl}
-              initialCandidateId={initialCandidateId}
-              initialSourceMedia={initialSourceMedia}
-            />
-          ) : activeTab === "remix" ? (
-            <RemixVideoPanel view="create" />
-          ) : (
-            <ExclusiveClientPanel />
-          )}
+          <div key={activeTab} data-spatial-reveal>
+            {activeTab === "script" ? (
+              <ScriptIntakePanel
+                initialSeedType={initialSeedType}
+                initialSeedValue={initialSeedValue}
+                initialSourceUrl={initialSourceUrl}
+                initialCandidateId={initialCandidateId}
+                initialSourceMedia={initialSourceMedia}
+              />
+            ) : activeTab === "remix" ? (
+              <RemixVideoPanel view="create" />
+            ) : (
+              <ExclusiveClientPanel />
+            )}
+          </div>
         </section>
       </div>
     </main>

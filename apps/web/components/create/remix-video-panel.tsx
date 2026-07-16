@@ -1454,11 +1454,15 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               onRefresh={refreshJobsFresh}
             />
           </div>
-          <div className="min-w-0 xl:col-start-2 xl:row-start-1">
-          <section className="min-w-0 overflow-hidden rounded-t-[18px] border border-white/[0.07] bg-[#11161D] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_30px_rgba(16,24,40,0.05)]">
+          <div
+            data-spatial-surface="content"
+            className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] [.light_&]:border-white/90 xl:col-start-2 xl:row-start-1"
+          >
+          <section className="min-w-0">
             <div className="grid min-w-0 gap-4">
               <div
                 data-remix-wizard-step="1"
+                data-spatial-reveal
                 hidden={wizardStep !== 1}
                 className="min-w-0 p-5 sm:p-6"
               >
@@ -1496,6 +1500,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                     disabled={busy !== null}
                   />
                   <button
+                    data-spatial-primary
                     type="button"
                     onClick={parseUrl}
                     disabled={Boolean(loadUrlDisabledReason)}
@@ -1656,11 +1661,12 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                           </div>
                           {video.previewUrl ? (
                             <button
+                              data-spatial-control
                               type="button"
                               onClick={(event) =>
                                 openSourcePreview(video.id, event.currentTarget)
                               }
-                              className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[#9CA8FF] transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] [.light_&]:text-[#4B5FDD] [.light_&]:hover:text-[#3144B8]"
+                              className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-[9px] px-1 text-xs font-semibold text-[#9CA8FF] transition hover:text-white [.light_&]:text-[#4B5FDD] [.light_&]:hover:text-[#3144B8] lg:min-h-0"
                             >
                               <Play className="h-3 w-3 fill-current" />
                               {t("Preview source")}
@@ -1679,8 +1685,9 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               </div>
 
               <div
-                data-remix-wizard-step="3"
-                hidden={wizardStep !== 3}
+              data-remix-wizard-step="3"
+              data-spatial-reveal
+              hidden={wizardStep !== 3}
                 className="min-w-0 p-5 sm:p-6"
               >
                 <h2
@@ -2072,6 +2079,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
                 )}
 
                 <button
+                  data-spatial-primary
                   type="button"
                   onClick={createJobs}
                   disabled={Boolean(queueDisabledReason)}
@@ -2099,6 +2107,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
 
             <div
               data-remix-wizard-step="2"
+              data-spatial-reveal
               hidden={wizardStep !== 2}
               className="min-w-0"
             >
@@ -2112,16 +2121,17 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
               />
             </div>
           </section>
-          <div className="flex items-center justify-between gap-3 rounded-b-[18px] border-x border-b border-white/[0.07] bg-[#11161D] px-4 py-3 [.light_&]:border-[#DDE3EA] [.light_&]:bg-white sm:px-5">
+          <div className="flex items-center justify-between gap-3 border-t border-white/[0.07] bg-white/[0.015] px-4 py-3 [.light_&]:border-[#E2E7EF] [.light_&]:bg-white/35 sm:px-5">
             <div className="min-w-[7.5rem]">
               {wizardStep > 1 ? (
                 <button
+                  data-spatial-control
                   type="button"
                   onClick={() =>
                     goToWizardStep((wizardStep - 1) as RemixWizardStep)
                   }
                   disabled={busy !== null}
-                  className="inline-flex items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 py-2 text-sm font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-50 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9]"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 py-2 text-sm font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-50 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9]"
                 >
                   <ChevronLeft className="h-4 w-4" />
                   {t("Previous page")}
@@ -2147,13 +2157,14 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
             <div className="flex min-w-[7.5rem] justify-end">
               {wizardStep < 3 ? (
                 <button
+                  data-spatial-primary
                   type="button"
                   onClick={() =>
                     goToWizardStep((wizardStep + 1) as RemixWizardStep)
                   }
                   disabled={Boolean(wizardNextDisabledReason)}
                   title={wizardNextDisabledReason ?? undefined}
-                  className="inline-flex items-center gap-2 rounded-[10px] bg-[#6375F5] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:bg-[#4B5FDD]"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-[#6375F5] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-45 [.light_&]:bg-[#4B5FDD]"
                 >
                   {t("Next page")}
                   <ChevronRight className="h-4 w-4" />

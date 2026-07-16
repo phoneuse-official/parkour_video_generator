@@ -124,24 +124,25 @@ export function RemixActiveJobsSummary({
 
   return (
     <details
+      data-spatial-surface="glass"
       open={wideLayout || undefined}
       onToggle={(event) => {
         if (wideLayout && !event.currentTarget.open) {
           event.currentTarget.open = true;
         }
       }}
-      className="group min-w-0 overflow-hidden rounded-[18px] bg-[#11161D] ring-1 ring-white/[0.07] [.light_&]:bg-white [.light_&]:ring-[#DDE3EA] [.light_&]:shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_30px_rgba(16,24,40,0.05)]"
+      className="group relative min-w-0 overflow-hidden rounded-[22px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
     >
       <summary
         tabIndex={wideLayout ? -1 : 0}
         aria-disabled={wideLayout}
-        className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.025] motion-reduce:transition-none [.light_&]:hover:bg-[#F6F7F9] xl:cursor-default xl:px-5 xl:py-4 [&::-webkit-details-marker]:hidden"
+        className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] motion-reduce:transition-none [.light_&]:hover:bg-white/40 [.light_&]:focus-visible:ring-[#4B5FDD] xl:cursor-default xl:px-5 xl:py-4 xl:pr-16 [&::-webkit-details-marker]:hidden"
       >
         <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]">
           <Activity className="h-4 w-4" aria-hidden="true" />
           {activeJobCount > 0 || failedJobCount > 0 ? (
             <span
-              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5]" : "bg-[#F06F73]"}`}
+              className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5] shadow-[0_0_0_3px_rgba(99,117,245,0.12)]" : "bg-[#F06F73]"}`}
             />
           ) : null}
         </span>
@@ -159,17 +160,37 @@ export function RemixActiveJobsSummary({
         />
       </summary>
 
+      <button
+        data-spatial-control
+        type="button"
+        onClick={() => void refresh()}
+        disabled={refreshState === "refreshing"}
+        aria-label={
+          refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
+        }
+        title={
+          refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
+        }
+        className="absolute right-4 top-3 hidden h-10 w-10 items-center justify-center rounded-[11px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-white/80 [.light_&]:text-[#667085] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#18212B] xl:inline-flex"
+      >
+        <RefreshCw
+          className={`h-4 w-4 ${refreshState === "refreshing" ? "motion-safe:animate-spin" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
+
       <div className="border-t border-white/[0.07] [.light_&]:border-[#E8ECF0] xl:!block">
-        <div className="flex items-center justify-between px-5 pb-3 pt-4 xl:px-3 xl:py-2">
-          <div className="min-w-0 xl:pl-2">
+        <div className="flex items-center justify-between px-5 pb-3 pt-4 xl:hidden">
+          <div className="min-w-0">
             <div className="text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
               {t("Active workload")}
             </div>
-            <div className="mt-0.5 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085] xl:hidden">
+            <div className="mt-0.5 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
               {workloadSummary}
             </div>
           </div>
           <button
+            data-spatial-control
             type="button"
             onClick={() => void refresh()}
             disabled={refreshState === "refreshing"}
@@ -179,7 +200,7 @@ export function RemixActiveJobsSummary({
             title={
               refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
             }
-            className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-[11px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-white/80 [.light_&]:text-[#667085] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#18212B] lg:h-10 lg:w-10"
           >
             <RefreshCw
               className={`h-4 w-4 ${refreshState === "refreshing" ? "motion-safe:animate-spin" : ""}`}
@@ -189,13 +210,13 @@ export function RemixActiveJobsSummary({
         </div>
 
         {visibleGroups.length > 0 ? (
-          <div className="grid divide-y divide-white/[0.06] border-t border-white/[0.06] [.light_&]:divide-[#E8ECF0] [.light_&]:border-[#E8ECF0]">
+          <div className="grid divide-y divide-white/[0.06] border-t border-white/[0.06] [.light_&]:divide-[#E8ECF0] [.light_&]:border-[#E8ECF0] xl:border-t-0">
             {visibleGroups.map((group) => {
               const progress = completionPercent(group);
               return (
                 <div
                   key={group.id}
-                  className="px-5 py-4 transition-colors hover:bg-white/[0.025] [.light_&]:hover:bg-[#F8F9FB]"
+                  className="px-5 py-4 transition-colors hover:bg-white/[0.025] [.light_&]:hover:bg-white/35"
                 >
                   <div className="flex min-w-0 items-start gap-3">
                     <span
@@ -233,7 +254,7 @@ export function RemixActiveJobsSummary({
                       <div className="mt-2.5 flex items-center gap-3">
                         <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08] [.light_&]:bg-[#E3E7EC]">
                           <span
-                            className={`block h-full rounded-full transition-[width] motion-reduce:transition-none ${groupProgressClass(group)}`}
+                            className={`block h-full rounded-full transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${groupProgressClass(group)}`}
                             style={{ width: `${progress}%` }}
                           />
                         </span>
@@ -263,8 +284,9 @@ export function RemixActiveJobsSummary({
         ) : null}
 
         <Link
+          data-spatial-control
           href="/remix"
-          className="flex items-center justify-between border-t border-white/[0.07] px-5 py-4 text-sm font-semibold text-[#C9D0D9] transition-colors hover:bg-white/[0.04] hover:text-white motion-reduce:transition-none [.light_&]:border-[#E8ECF0] [.light_&]:text-[#4F5967] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
+          className="flex items-center justify-between border-t border-white/[0.07] px-5 py-4 text-sm font-semibold text-[#C9D0D9] transition-colors hover:bg-white/[0.04] hover:text-white motion-reduce:transition-none [.light_&]:border-[#E8ECF0] [.light_&]:text-[#4F5967] [.light_&]:hover:bg-white/40 [.light_&]:hover:text-[#18212B]"
         >
           {t("Open Remix")}
           <ArrowUpRight className="h-4 w-4" aria-hidden="true" />

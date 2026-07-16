@@ -24,6 +24,7 @@ export function RemixOutputPreviewDialog({
   const t = useT();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [previewState, setPreviewState] = useState<PreviewState>("loading");
   const [attempt, setAttempt] = useState(0);
 
@@ -74,6 +75,7 @@ export function RemixOutputPreviewDialog({
   };
 
   const retry = async () => {
+    closeButtonRef.current?.focus();
     setPreviewState("loading");
     try {
       await onRetry();
@@ -83,42 +85,55 @@ export function RemixOutputPreviewDialog({
     }
   };
 
+  const handleBuffering = () => {
+    if (document.activeElement === videoRef.current) {
+      closeButtonRef.current?.focus();
+    }
+    setPreviewState("loading");
+  };
+
   return (
     <div
+      data-spatial-overlay
+      data-state="open"
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="remix-preview-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm motion-reduce:backdrop-blur-none sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/78 p-2 backdrop-blur-sm motion-reduce:backdrop-blur-none sm:p-4"
       onClick={onClose}
       onKeyDown={handleDialogKeyDown}
     >
       <section
-        className="grid h-dvh max-h-dvh w-full grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-border bg-card shadow-2xl sm:h-[92dvh] sm:max-h-[92dvh] sm:max-w-4xl sm:rounded-xl sm:border"
+        data-spatial-popover
+        data-state="open"
+        className="relative h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] w-full overflow-hidden rounded-[24px] border border-white/[0.12] bg-black shadow-2xl sm:h-[92dvh] sm:max-h-[92dvh] sm:max-w-4xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
+        <div data-spatial-surface="clear" className="absolute inset-x-0 top-0 z-30 m-2 flex items-center justify-between gap-4 rounded-[16px] border border-white/[0.16] px-4 py-3 text-white sm:mx-3 sm:mt-3 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <h2 id="remix-preview-title" className="text-base font-semibold">
               {t("Preview remix output")}
             </h2>
-            <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">
+            <p className="mt-1 line-clamp-2 break-words text-xs text-white/65">
               {job.title}
             </p>
           </div>
           <button
+            data-spatial-control
             ref={closeButtonRef}
             type="button"
             onClick={onClose}
             aria-label={t("Close preview")}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] sm:h-9 sm:w-9"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-white/[0.14] text-white hover:bg-white/[0.1] lg:h-9 lg:w-9"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="relative grid min-h-0 place-items-center overflow-hidden bg-black">
+        <div className="relative grid h-full min-h-0 place-items-center overflow-hidden bg-black">
           <video
+            ref={videoRef}
             key={`${job.id}:${attempt}:${src}`}
             src={src}
             controls
@@ -132,11 +147,11 @@ export function RemixOutputPreviewDialog({
             onLoadedMetadata={() => setPreviewState("ready")}
             onCanPlay={() => setPreviewState("ready")}
             onPlaying={() => setPreviewState("ready")}
-            onWaiting={() => setPreviewState("loading")}
-            onStalled={() => setPreviewState("loading")}
+            onWaiting={handleBuffering}
+            onStalled={handleBuffering}
             onError={() => setPreviewState("error")}
             className={cn(
-              "h-full min-h-0 w-full bg-black object-contain transition-opacity motion-reduce:transition-none",
+              "h-full min-h-0 w-full bg-black object-contain transition-opacity duration-[240ms] motion-reduce:transition-none",
               previewState === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
@@ -147,7 +162,7 @@ export function RemixOutputPreviewDialog({
               aria-live="polite"
               className="absolute inset-0 grid place-items-center bg-black/55 px-6 text-center"
             >
-              <div className="rounded-xl border border-white/10 bg-black/70 px-5 py-4 text-sm text-white shadow-xl">
+              <div data-spatial-surface="thick" data-spatial-video data-spatial-reveal className="relative rounded-[18px] border border-white/10 bg-black/75 px-5 py-4 text-sm text-white shadow-xl">
                 <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin motion-reduce:animate-none" />
                 {t("Preparing signed preview...")}
               </div>
@@ -159,12 +174,13 @@ export function RemixOutputPreviewDialog({
               role="alert"
               className="absolute inset-0 grid place-items-center bg-black/80 px-6 text-center"
             >
-              <div className="max-w-sm text-sm text-white">
+              <div data-spatial-surface="thick" data-spatial-video data-spatial-reveal className="relative max-w-sm rounded-[18px] border border-white/[0.12] bg-black/75 px-6 py-5 text-sm text-white">
                 <p className="font-semibold">{t("preview failed")}</p>
                 <button
+                  data-spatial-control
                   type="button"
                   onClick={() => void retry()}
-                  className="mx-auto mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
+                  className="mx-auto mt-4 inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20"
                 >
                   <RotateCcw className="h-4 w-4" />
                   {t("Try preview again")}

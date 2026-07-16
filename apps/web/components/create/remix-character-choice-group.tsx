@@ -67,7 +67,7 @@ export function RemixCharacterPortrait({
   return (
     <span
       className={cn(
-        "relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[10px] bg-[#191e26] text-[#697180] [.light_&]:bg-[#f0f2f5] [.light_&]:text-[#9aa1ad]",
+        "relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden rounded-[10px] bg-[radial-gradient(circle_at_50%_30%,#283241_0%,#171C24_72%)] text-[#697180] [.light_&]:bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#EDF1F6_74%)] [.light_&]:text-[#9aa1ad]",
         className,
       )}
     >
@@ -178,7 +178,14 @@ export function RemixCharacterChoiceGroup({
                       )}
                       aria-hidden="true"
                     >
-                      <Check className="h-3 w-3" />
+                      <Check
+                        className={cn(
+                          "h-3 w-3 transition duration-150 motion-reduce:transition-none",
+                          selected
+                            ? "scale-100 opacity-100"
+                            : "scale-75 opacity-0",
+                        )}
+                      />
                     </span>
                   </span>
                 </span>

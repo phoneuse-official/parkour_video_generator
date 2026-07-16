@@ -51,8 +51,10 @@ export function RemixBatchVariantDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#05070A]/76 backdrop-blur-sm motion-reduce:backdrop-blur-none" />
+        <Dialog.Overlay data-spatial-overlay className="fixed inset-0 z-50 bg-[#05070A]/72 backdrop-blur-sm motion-reduce:backdrop-blur-none" />
         <Dialog.Content
+          data-spatial-surface="thick"
+          data-spatial-popover
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             const trigger = Array.from(
@@ -73,10 +75,10 @@ export function RemixBatchVariantDialog({
           onPointerDownOutside={(event) => {
             if (busy === "batch") event.preventDefault();
           }}
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[calc(100dvh-0.75rem)] overflow-hidden rounded-t-[22px] border border-white/[0.08] bg-[#11161D] text-[#F3F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.45)] outline-none [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#18212B] [.light_&]:shadow-[0_-18px_50px_rgba(28,39,52,0.14)] sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,42rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[18px]"
+          className="fixed inset-x-2 bottom-2 z-50 max-h-[calc(100dvh-1rem)] overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/90 text-[#F3F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.45)] outline-none [.light_&]:border-white/90 [.light_&]:bg-white/85 [.light_&]:text-[#18212B] sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[min(92vw,42rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[24px]"
         >
           <form
-            className="grid max-h-[calc(100dvh-0.75rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-h-[88dvh]"
+            className="grid max-h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-h-[88dvh]"
             onSubmit={(event) => {
               event.preventDefault();
               void onSubmit();
@@ -93,10 +95,11 @@ export function RemixBatchVariantDialog({
               </div>
               <Dialog.Close asChild>
                 <button
+                  data-spatial-control
                   type="button"
                   disabled={busy === "batch"}
                   aria-label={t("Close create variants")}
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B] sm:h-9 sm:w-9"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B] lg:h-9 lg:w-9"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -252,9 +255,10 @@ export function RemixBatchVariantDialog({
                 </select>
               </label>
             </div>
-            <div className="flex justify-end gap-2 border-t border-white/[0.07] bg-[#11161D] px-4 py-4 [.light_&]:border-[#DDE3EA] [.light_&]:bg-white sm:px-5">
+            <div className="flex justify-end gap-2 border-t border-white/[0.07] bg-transparent px-4 py-4 [.light_&]:border-[#DDE3EA] sm:px-5">
               <Dialog.Close asChild>
                 <button
+                  data-spatial-control
                   type="button"
                   disabled={busy === "batch"}
                   className="h-11 rounded-[10px] border border-white/[0.09] px-4 text-sm font-semibold text-[#C9D0D9] transition hover:bg-white/[0.05] disabled:opacity-50 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-10"
@@ -263,6 +267,7 @@ export function RemixBatchVariantDialog({
                 </button>
               </Dialog.Close>
               <button
+                data-spatial-primary
                 type="submit"
                 disabled={
                   busy !== null ||

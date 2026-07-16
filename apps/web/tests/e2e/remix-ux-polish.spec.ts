@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 type RemixJobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
 
@@ -130,11 +130,29 @@ async function expectNoHorizontalOverflow(page: Page) {
     .poll(() =>
       page.evaluate(
         () =>
-          document.documentElement.scrollWidth <=
-          document.documentElement.clientWidth,
+          Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) <=
+          window.innerWidth + 1,
       ),
     )
     .toBe(true);
+}
+
+async function expectAtLeast44Px(locator: Locator) {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(43.5);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+}
+
+async function waitForMaterialToSettle(locator: Locator) {
+  await expect
+    .poll(() =>
+      locator.evaluate((node) => {
+        const scale = getComputedStyle(node).scale;
+        return scale === "none" ? 1 : Number.parseFloat(scale);
+      }),
+    )
+    .toBe(1);
 }
 
 test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 768 pixels", async ({
@@ -163,6 +181,8 @@ test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 7
     const remixTab = page.getByRole("tab", { name: /Remix/ });
     const scriptTab = page.getByRole("tab", { name: /Script/ });
     await expect(remixTab).toHaveAttribute("aria-selected", "true");
+    await expectAtLeast44Px(remixTab);
+    await expectAtLeast44Px(scriptTab);
     await remixTab.focus();
     await remixTab.press("ArrowRight");
     await expect(scriptTab).toHaveAttribute("aria-selected", "true");
@@ -183,6 +203,19 @@ test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 7
         await expect(
           page.locator(`aside nav a[href="${href}"]`),
         ).toHaveAccessibleName(/\S/);
+        await expectAtLeast44Px(page.locator(`aside nav a[href="${href}"]`));
+      }
+    } else {
+      await expectAtLeast44Px(page.locator("aside > button[aria-expanded]"));
+      await expectAtLeast44Px(
+        page.locator('aside a[href="/create"][aria-label]').first(),
+      );
+      await expectAtLeast44Px(page.getByRole("button", { name: /Mode$/ }));
+      for (const option of await page
+        .getByRole("group", { name: /UI language/ })
+        .getByRole("button")
+        .all()) {
+        await expectAtLeast44Px(option);
       }
     }
 
@@ -196,6 +229,91 @@ test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 7
     await expect(attentionTab).toBeFocused();
     await expectNoHorizontalOverflow(page);
   }
+
+  await page.setViewportSize({ width: 768, height: 480 });
+  await page.goto("/create?mode=remix");
+  const sidebar = page.locator("aside");
+  const sidebarNav = sidebar.locator("nav");
+  const themeToggle = page.getByRole("button", {
+    name: /Light Mode|Dark Mode/,
+  });
+  await expect(sidebarNav).toHaveCSS("overflow-y", "auto");
+  const themeToggleBox = await themeToggle.boundingBox();
+  expect(themeToggleBox).not.toBeNull();
+  expect((themeToggleBox?.y ?? 0) + (themeToggleBox?.height ?? 0)).toBeLessThanOrEqual(
+    480,
+  );
+  await expectNoHorizontalOverflow(page);
+});
+
+test("spatial controls preserve state with reduced motion and opaque contrast fallbacks", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce", contrast: "more" });
+  await mockBootstrap(page, () => []);
+  await mockPopularSource(page);
+  await page.goto("/create?mode=remix");
+
+  const reveal = page.locator("[data-spatial-reveal]:visible").first();
+  const control = page.locator("[data-spatial-control]:visible").first();
+  const glass = page.locator('[data-spatial-surface="glass"]:visible').first();
+  await expect(reveal).toBeVisible();
+  await expect(glass).toBeVisible();
+  await expect
+    .poll(() => reveal.evaluate((node) => getComputedStyle(node).animationName))
+    .toBe("none");
+  await expect
+    .poll(() =>
+      control.evaluate((node) =>
+        getComputedStyle(node)
+          .transitionDuration.split(",")
+          .every((duration) => Number.parseFloat(duration) === 0),
+      ),
+    )
+    .toBe(true);
+
+  const material = await glass.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      backdrop:
+        style.backdropFilter ||
+        (style as CSSStyleDeclaration & { webkitBackdropFilter?: string })
+          .webkitBackdropFilter ||
+        "none",
+      backgroundImage: style.backgroundImage,
+    };
+  });
+  expect(material.backdrop).toBe("none");
+  expect(material.backgroundImage).toBe("none");
+
+  const remixTab = page.getByRole("tab", { name: /Remix/ });
+  const scriptTab = page.getByRole("tab", { name: /Script/ });
+  await scriptTab.click();
+  await expect(scriptTab).toHaveAttribute("aria-selected", "true");
+  await expect
+    .poll(() =>
+      page
+        .locator("[data-spatial-segment-indicator]")
+        .first()
+        .evaluate((node) => getComputedStyle(node).transform),
+    )
+    .not.toBe("none");
+  await remixTab.focus();
+  await expect
+    .poll(() =>
+      remixTab.evaluate((node) =>
+        Number.parseFloat(getComputedStyle(node).outlineWidth),
+      ),
+    )
+    .toBeGreaterThanOrEqual(2);
+
+  await page.evaluate(() => {
+    document.documentElement.classList.remove("dark");
+    document.documentElement.classList.add("light");
+  });
+  await expect
+    .poll(() => glass.evaluate((node) => getComputedStyle(node).backgroundColor))
+    .toBe("rgb(255, 255, 255)");
 });
 
 test("character picker keeps its choices scrollable and Done action pinned on a short phone", async ({
@@ -225,19 +343,30 @@ test("character picker keeps its choices scrollable and Done action pinned on a 
   });
   await trigger.click();
 
-  const dialog = page.getByRole("dialog", { name: /Choose characters/i });
+  const dialog = page.getByRole("dialog", {
+    name: /Select Peter appearance/i,
+  });
   const done = dialog.getByRole("button", { name: /^Done$/ });
   await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByText("8 options", { exact: true }).first(),
+  ).toBeVisible();
   await expect(done).toBeVisible();
+  await waitForMaterialToSettle(dialog);
   const dialogBox = await dialog.boundingBox();
   const doneBox = await done.boundingBox();
   expect(dialogBox).not.toBeNull();
   expect(doneBox).not.toBeNull();
-  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect(dialogBox?.x ?? -1).toBeGreaterThanOrEqual(7);
+  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(7);
+  expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0)).toBeLessThanOrEqual(
+    313,
+  );
   expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(
-    480,
+    473,
   );
   expect((doneBox?.y ?? 0) + (doneBox?.height ?? 0)).toBeLessThanOrEqual(480);
+  await expectAtLeast44Px(done);
 
   const lastChoice = dialog.getByText("Peter 8", { exact: true });
   await lastChoice.scrollIntoViewIfNeeded();
@@ -291,11 +420,16 @@ test("single-job action menu escapes clipping and the variant dialog keeps its f
   await expect(dialog).toBeVisible();
   await expect(submit).toBeVisible();
   await expect(cancel).toBeVisible();
+  await waitForMaterialToSettle(dialog);
   const dialogBox = await dialog.boundingBox();
   expect(dialogBox).not.toBeNull();
-  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect(dialogBox?.x ?? -1).toBeGreaterThanOrEqual(7);
+  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(7);
+  expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0)).toBeLessThanOrEqual(
+    313,
+  );
   expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(
-    480,
+    473,
   );
   await dialog.getByText("Subtitle placement").scrollIntoViewIfNeeded();
   await expect(dialog.getByText("Subtitle placement")).toBeVisible();
@@ -345,10 +479,10 @@ test("Select all only selects jobs visible in the current task filter", async ({
   ).toBeEnabled();
   await expect(
     page.getByRole("button", { name: /^Start selected \(0\)$/ }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^Delete selected \(0\)$/ }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
 
   await page.getByRole("tab", { name: /Completed/ }).click();
   for (const checkbox of await page
@@ -521,7 +655,12 @@ test("failed jobs hide arbitrary internal paths and still explain missing error 
   await page.getByRole("tab", { name: /Needs attention/ }).click();
   await expect(page.getByText("Batch failed")).toBeVisible();
   await expect(page.getByText(internalPath, { exact: false })).toHaveCount(0);
-  await page.getByRole("button", { name: /^Show details$/ }).click();
+  const detailsToggle = page.getByRole("button", { name: /^Show details$/ });
+  await expect(detailsToggle).toHaveAttribute("aria-expanded", "false");
+  await detailsToggle.click();
+  await expect(
+    page.getByRole("button", { name: /^Hide details$/ }),
+  ).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByText(internalPath, { exact: false })).toBeVisible();
 
   await page.getByRole("button", { name: /Missing reason Failed/ }).click();
@@ -562,6 +701,7 @@ test("output preview locks background scrolling and skips invisible video contro
       body: "preview unavailable",
     });
   });
+  await page.setViewportSize({ width: 320, height: 480 });
   await page.goto("/remix");
 
   const preview = page.getByRole("button", { name: /^Preview$/ });
@@ -570,8 +710,17 @@ test("output preview locks background scrolling and skips invisible video contro
   const close = dialog.getByRole("button", { name: /Close preview/i });
   const retry = dialog.getByRole("button", { name: /Try preview again/i });
   await expect(dialog).toBeVisible();
-  await expect(close).toBeFocused();
+  await waitForMaterialToSettle(dialog.locator("section"));
+  const frameBox = await dialog.locator("section").boundingBox();
+  expect(frameBox).not.toBeNull();
+  expect(frameBox?.x ?? -1).toBeGreaterThanOrEqual(7);
+  expect(frameBox?.y ?? -1).toBeGreaterThanOrEqual(7);
+  expect((frameBox?.x ?? 0) + (frameBox?.width ?? 0)).toBeLessThanOrEqual(313);
+  expect((frameBox?.y ?? 0) + (frameBox?.height ?? 0)).toBeLessThanOrEqual(473);
   await expect(retry).toBeVisible();
+  await expectAtLeast44Px(close);
+  await expectAtLeast44Px(retry);
+  await expect(close).toBeFocused();
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
     .toBe("hidden");
@@ -581,6 +730,8 @@ test("output preview locks background scrolling and skips invisible video contro
   await retry.press("Shift+Tab");
   await expect(close).toBeFocused();
   await expect(dialog.locator("video")).toHaveAttribute("tabindex", "-1");
+  await retry.click();
+  await expect(close).toBeFocused();
 
   await close.click();
   await expect(dialog).toBeHidden();
@@ -602,6 +753,7 @@ test("source preview returns focus, locks scrolling, and hides failed video cont
       body: "source preview unavailable",
     });
   });
+  await page.setViewportSize({ width: 320, height: 480 });
   await page.goto("/create?mode=remix");
 
   const preview = page.getByRole("button", { name: /Preview source/i });
@@ -609,14 +761,25 @@ test("source preview returns focus, locks scrolling, and hides failed video cont
   const dialog = page.getByRole("dialog", { name: /Preview source video/i });
   const close = dialog.getByRole("button", { name: /Close source preview/i });
   await expect(dialog).toBeVisible();
+  await waitForMaterialToSettle(dialog);
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox?.x ?? -1).toBeGreaterThanOrEqual(7);
+  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(7);
+  expect((dialogBox?.x ?? 0) + (dialogBox?.width ?? 0)).toBeLessThanOrEqual(313);
+  expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(473);
   await expect(close).toBeFocused();
-  await expect(
-    dialog.getByRole("button", { name: /Try preview again/i }),
-  ).toBeVisible();
+  const retry = dialog.getByRole("button", { name: /Try preview again/i });
+  await expect(retry).toBeVisible();
+  await expectAtLeast44Px(close);
+  await expectAtLeast44Px(retry);
   await expect(dialog.locator("video")).toHaveAttribute("tabindex", "-1");
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
     .toBe("hidden");
+
+  await retry.click();
+  await expect(close).toBeFocused();
 
   await close.click();
   await expect(dialog).toBeHidden();

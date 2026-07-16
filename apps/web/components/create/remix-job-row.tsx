@@ -1,12 +1,15 @@
 "use client";
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useId } from "react";
 import {
   Download,
   MoreHorizontal,
   RotateCcw,
+  Sparkles,
   StopCircle,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import { useT, type Translator } from "@/lib/i18n";
 import { summarizeRemixJobError } from "@/lib/remixJobErrors";
@@ -20,18 +23,18 @@ export function isVariantJob(job: Job): boolean {
 
 function statusToneClass(status: JobStatus): string {
   if (status === "COMPLETED")
-    return "text-emerald-300 [.light_&]:text-emerald-700";
-  if (status === "FAILED") return "text-red-300 [.light_&]:text-red-700";
+    return "text-[#61D5A1] [.light_&]:text-[#1F8F61]";
+  if (status === "FAILED") return "text-[#FF9297] [.light_&]:text-[#C83E48]";
   if (status === "PROCESSING")
     return "text-[#AAB5FF] [.light_&]:text-[#4B5FDD]";
-  return "text-amber-300 [.light_&]:text-amber-700";
+  return "text-[#E3BD67] [.light_&]:text-[#956C12]";
 }
 
 function statusDotClass(status: JobStatus): string {
-  if (status === "COMPLETED") return "bg-emerald-500";
-  if (status === "FAILED") return "bg-red-500";
+  if (status === "COMPLETED") return "bg-[#35B982]";
+  if (status === "FAILED") return "bg-[#F06F73]";
   if (status === "PROCESSING") return "bg-[#6375F5]";
-  return "bg-amber-500";
+  return "bg-[#D7A63C]";
 }
 
 function jobKindLabel(job: Job, t: Translator): string {
@@ -126,6 +129,7 @@ export function CompactRemixJobRow({
   onToggleError,
 }: CompactRemixJobRowProps) {
   const t = useT();
+  const errorDetailsId = useId();
   const errorSummary =
     job.status === "FAILED" || job.errorMessage
       ? remixErrorSummaryForUi(job.errorMessage)
@@ -148,7 +152,7 @@ export function CompactRemixJobRow({
         <div className="flex min-w-0 items-center gap-2">
           <label
             className={cn(
-              "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border sm:h-7 sm:w-7",
+              "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border lg:h-8 lg:w-8",
               selected
                 ? "border-[#6375F5]/40 bg-[#6375F5]/10 [.light_&]:border-[#4B5FDD]/40 [.light_&]:bg-[#EEF0FF]"
                 : "border-white/[0.1] hover:bg-white/[0.05] [.light_&]:border-zinc-200 [.light_&]:hover:bg-zinc-50",
@@ -163,7 +167,7 @@ export function CompactRemixJobRow({
               className="h-4 w-4 accent-[#6375F5] [.light_&]:accent-[#4B5FDD] sm:h-3.5 sm:w-3.5"
             />
           </label>
-          <span className="inline-flex min-w-[5.25rem] shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.035] px-2 py-1 text-xs font-semibold text-zinc-400 [.light_&]:border-zinc-200 [.light_&]:bg-zinc-50 [.light_&]:text-zinc-500">
+          <span className="inline-flex min-w-[4.75rem] shrink-0 items-center text-[11px] font-medium text-[#737E8D] [.light_&]:text-[#7A8492]">
             {jobKindLabel(job, t)}
           </span>
           <span
@@ -188,7 +192,7 @@ export function CompactRemixJobRow({
           {job.status === "PROCESSING" && (
             <span className="hidden h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-white/[0.08] [.light_&]:bg-zinc-200 sm:inline-flex">
               <span
-                className="block h-full bg-[#6375F5] transition-[width] duration-200 [.light_&]:bg-[#4B5FDD]"
+                className="block h-full bg-[#6375F5] transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD]"
                 style={{ width: `${progress}%` }}
               />
             </span>
@@ -198,33 +202,37 @@ export function CompactRemixJobRow({
           {job.status === "COMPLETED" && (
             <>
               <button
+                data-spatial-control
                 type="button"
                 onClick={onPreview}
                 disabled={disabled}
                 title={disabledReason ?? undefined}
-                className="h-11 rounded-md border border-border px-2.5 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 sm:h-8"
+                className="h-11 rounded-[10px] border border-border px-2.5 text-xs font-semibold hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 lg:h-9"
               >
                 {t("Preview")}
               </button>
               <button
+                data-spatial-control
                 type="button"
                 onClick={onDownload}
                 disabled={disabled}
                 title={disabledReason ?? undefined}
-                className="inline-flex h-11 items-center gap-1.5 rounded-md bg-zinc-100 px-2.5 text-xs font-semibold text-zinc-950 hover:bg-white [.light_&]:bg-zinc-950 [.light_&]:text-white [.light_&]:hover:bg-zinc-800 sm:h-8"
+                className="inline-flex h-11 items-center gap-1.5 rounded-[10px] border border-[#6375F5]/25 bg-[#6375F5]/10 px-2.5 text-xs font-semibold text-[#C8CEFF] hover:bg-[#6375F5]/16 [.light_&]:border-[#4B5FDD]/20 [.light_&]:bg-[#4B5FDD]/8 [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#4B5FDD]/12 lg:h-9"
               >
                 <Download className="h-3.5 w-3.5" />
                 {t("Download")}
               </button>
               {showPrimaryCreateVariants && (
                 <button
+                  data-spatial-control
                   type="button"
                   data-remix-variant-trigger={job.id}
                   onClick={onCreateVariants}
                   disabled={disabled}
                   title={disabledReason ?? undefined}
-                  className="h-11 rounded-md border border-[#6375F5]/40 px-2.5 text-xs font-semibold text-[#AAB5FF] hover:bg-[#6375F5]/10 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:border-[#4B5FDD]/30 [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#EEF0FF] sm:h-8"
+                  className="inline-flex h-11 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold text-[#AAB5FF] hover:bg-[#6375F5]/8 disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#4B5FDD]/8 lg:h-9"
                 >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   {t("Create variants")}
                 </button>
               )}
@@ -233,9 +241,10 @@ export function CompactRemixJobRow({
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button
+                data-spatial-control
                 type="button"
                 data-remix-job-menu-trigger={job.id}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] sm:h-8 sm:w-8"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-border text-muted-foreground hover:bg-muted hover:text-foreground lg:h-9 lg:w-9"
                 aria-label={t("More actions for {title}", { title: job.title })}
                 title={t("More actions")}
               >
@@ -244,17 +253,19 @@ export function CompactRemixJobRow({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
+                data-spatial-surface="thick"
+                data-spatial-popover
                 align="end"
-                sideOffset={6}
+                sideOffset={8}
                 collisionPadding={8}
-                className="z-[70] grid min-w-44 gap-1 rounded-[10px] border border-white/[0.09] bg-[#171D26] p-1.5 text-[#F3F5F7] shadow-[0_18px_48px_rgba(0,0,0,0.42)] outline-none data-[state=open]:animate-in motion-reduce:animate-none [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#18212B] [.light_&]:shadow-[0_16px_40px_rgba(28,39,52,0.16)]"
+                className="relative z-[70] grid min-w-44 gap-1 rounded-[16px] border border-white/[0.11] bg-[#171D26] p-1.5 text-[#F3F5F7] shadow-[0_18px_48px_rgba(0,0,0,0.42)] outline-none [.light_&]:border-white/90 [.light_&]:bg-white [.light_&]:text-[#18212B]"
               >
                 {job.status === "PROCESSING" ? (
                   <DropdownMenu.Item
                     onSelect={onStop}
                     disabled={disabled}
                     title={disabledReason ?? undefined}
-                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-semibold text-amber-300 outline-none hover:bg-amber-500/10 focus:bg-amber-500/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:text-amber-700 [.light_&]:hover:bg-amber-50 [.light_&]:focus:bg-amber-50 sm:h-10"
+                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold text-amber-300 outline-none hover:bg-amber-500/10 focus:bg-amber-500/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:text-amber-700 [.light_&]:hover:bg-amber-50 [.light_&]:focus:bg-amber-50 lg:h-10"
                   >
                     <StopCircle className="h-3.5 w-3.5" />
                     {t("Stop")}
@@ -264,7 +275,7 @@ export function CompactRemixJobRow({
                     onSelect={onRetry}
                     disabled={disabled}
                     title={disabledReason ?? undefined}
-                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] sm:h-10"
+                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     {t("Retry")}
@@ -275,8 +286,9 @@ export function CompactRemixJobRow({
                     onSelect={onCreateVariants}
                     disabled={disabled}
                     title={disabledReason ?? undefined}
-                    className="inline-flex h-11 cursor-pointer items-center rounded-md px-2 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] sm:h-10"
+                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                   >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     {t("Create variants")}
                   </DropdownMenu.Item>
                 )}
@@ -288,8 +300,9 @@ export function CompactRemixJobRow({
                         href={videoWorkerApi.fixUi(job.id)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex h-11 cursor-pointer items-center rounded-md px-2 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] sm:h-10"
+                        className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                       >
+                        <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
                         {t("Fix segments")}
                       </a>
                     </DropdownMenu.Item>
@@ -298,7 +311,7 @@ export function CompactRemixJobRow({
                   onSelect={onDelete}
                   disabled={disabled}
                   title={disabledReason ?? undefined}
-                  className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-md px-2 text-xs font-semibold text-red-300 outline-none hover:bg-red-500/10 focus:bg-red-500/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:text-red-700 [.light_&]:hover:bg-red-50 [.light_&]:focus:bg-red-50 sm:h-10"
+                  className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold text-red-300 outline-none hover:bg-red-500/10 focus:bg-red-500/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:text-red-700 [.light_&]:hover:bg-red-50 [.light_&]:focus:bg-red-50 lg:h-10"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("Delete")}
@@ -323,27 +336,34 @@ export function CompactRemixJobRow({
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
+              data-spatial-primary
               type="button"
               onClick={onRetry}
               disabled={disabled}
               title={disabledReason ?? undefined}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-md bg-[#6375F5] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:bg-[#4B5FDD] sm:min-h-9"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] bg-[#6375F5] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:opacity-50 [.light_&]:bg-[#4B5FDD] lg:min-h-9"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               {t("Retry")}
             </button>
             {errorSummary.canShowDetails && (
               <button
+                data-spatial-control
                 type="button"
                 onClick={onToggleError}
-                className="min-h-11 rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted sm:min-h-9"
+                aria-controls={errorDetailsId}
+                aria-expanded={errorExpanded}
+                className="min-h-11 rounded-[10px] border border-border px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted lg:min-h-9"
               >
                 {errorExpanded ? t("Hide details") : t("Show details")}
               </button>
             )}
           </div>
           {errorExpanded && (
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100 [.light_&]:bg-zinc-950">
+            <pre
+              id={errorDetailsId}
+              className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/40 p-2 text-[11px] leading-5 text-red-100 [.light_&]:bg-zinc-950"
+            >
               {job.errorMessage}
             </pre>
           )}

@@ -858,7 +858,9 @@ test("remix create shows a compact active-work summary that opens the task cente
     .filter({ hasText: "Remix worker jobs" });
   await expect(summary).toContainText("3 active");
   await expect(summary).toContainText("1 failed");
-  await expect(page.getByText("Active workload")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Refresh", exact: true }).first(),
+  ).toBeVisible();
   await expect(page.getByText("Active source batch")).toBeVisible();
   await expect(page.getByText("Queued source batch")).toBeVisible();
   await expect(page.getByText("Failed source batch")).toBeVisible();

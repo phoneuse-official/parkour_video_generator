@@ -45,7 +45,12 @@ export function ReleaseIntegrityBanner() {
   const workerVersion = payload.worker?.shortSha !== "unknown" ? payload.worker?.shortSha : undefined;
   const hasKnownVersion = Boolean(currentVersion || workerVersion);
   return (
-    <div className={`sticky top-0 z-30 flex min-h-8 items-center gap-2 border-b bg-[#11161D]/95 px-4 py-1.5 text-xs backdrop-blur [.light_&]:bg-white/95 ${mismatch ? "border-[#F06F73]/35 text-[#F6A0A4] [.light_&]:text-[#C83E48]" : "border-[#D7A63C]/25 text-[#D7B866] [.light_&]:border-[#D7A63C]/30 [.light_&]:text-[#8A6718]"}`}>
+    <div
+      role={mismatch ? "alert" : "status"}
+      data-spatial-surface="glass"
+      data-spatial-release={mismatch ? "danger" : "warning"}
+      className={`sticky top-3 z-30 mx-auto mt-3 flex min-h-9 w-[calc(100%-1.5rem)] max-w-2xl items-center gap-2 rounded-full border px-3.5 py-2 text-xs backdrop-blur-2xl ${mismatch ? "border-[#F06F73]/35 text-[#F6A0A4] [.light_&]:text-[#C83E48]" : "border-[#D7A63C]/25 text-[#D7B866] [.light_&]:border-[#D7A63C]/30 [.light_&]:text-[#8A6718]"}`}
+    >
       {mismatch ? <GitCompareArrows className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
       <span className="min-w-0 flex-1 truncate font-medium" title={message}>
         {message}

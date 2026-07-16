@@ -137,8 +137,9 @@ export function RemixTaskInspector({
   if (!group) {
     return (
       <aside
+        data-spatial-surface="content"
         aria-labelledby="remix-task-inspector-title"
-        className="min-w-0 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[#11161D] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_30px_rgba(16,24,40,0.05)] xl:sticky xl:top-6"
+        className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white xl:sticky xl:top-6"
       >
         <div className="grid min-h-72 place-items-center px-8 py-12 text-center">
           <div className="max-w-xs">
@@ -212,8 +213,9 @@ export function RemixTaskInspector({
 
   return (
     <aside
+      data-spatial-surface="content"
       aria-labelledby="remix-task-inspector-title"
-      className="min-w-0 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[#11161D] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_30px_rgba(16,24,40,0.05)] xl:sticky xl:top-6 xl:grid xl:max-h-[calc(100dvh-3rem)] xl:grid-rows-[auto_minmax(0,1fr)]"
+      className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white xl:sticky xl:top-6 xl:grid xl:max-h-[calc(100dvh-3rem)] xl:grid-rows-[auto_minmax(0,1fr)]"
     >
       <header className="border-b border-white/[0.07] px-5 py-4 [.light_&]:border-[#E4E8EE]">
         <div className="flex min-w-0 items-start justify-between gap-3">
@@ -271,6 +273,7 @@ export function RemixTaskInspector({
                     className="h-11 min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-[#0D1117] px-3 text-base font-semibold text-[#F3F5F7] outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:text-[#18212B] sm:h-10 sm:text-sm"
                   />
                   <button
+                    data-spatial-primary
                     type="submit"
                     disabled={busy !== null}
                     aria-label={t("Save parent name")}
@@ -279,6 +282,7 @@ export function RemixTaskInspector({
                     <Check className="h-4 w-4" aria-hidden="true" />
                   </button>
                   <button
+                    data-spatial-control
                     type="button"
                     onClick={cancelRenameGroup}
                     disabled={busy !== null}
@@ -300,6 +304,7 @@ export function RemixTaskInspector({
                   {group.title}
                 </h2>
                 <button
+                  data-spatial-control
                   type="button"
                   onClick={() => openRenameGroup(group)}
                   disabled={busy !== null}
@@ -347,13 +352,13 @@ export function RemixTaskInspector({
             >
               <span
                 className={cn(
-                  "block h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none",
+                  "block h-full rounded-full transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                   groupProgressClass(group),
                 )}
                 style={{ width: `${progress}%` }}
               />
             </div>
-            <span className="w-10 text-right text-xs font-semibold tabular-nums text-zinc-300 [.light_&]:text-[#57534e]">
+            <span className="w-10 text-right text-xs font-semibold tabular-nums text-zinc-300 [.light_&]:text-[#667085]">
               {progress}%
             </span>
           </div>
@@ -363,6 +368,7 @@ export function RemixTaskInspector({
           <div className="mt-4 flex flex-wrap gap-2">
             {cleanableJobIds.length > 0 ? (
               <button
+                data-spatial-control
                 type="button"
                 onClick={() =>
                   void cleanupFolderCache(
@@ -383,6 +389,7 @@ export function RemixTaskInspector({
             ) : null}
             {downloadableJobIds.length > 0 ? (
               <button
+                data-spatial-primary
                 type="button"
                 onClick={() =>
                   void downloadJobBundle(

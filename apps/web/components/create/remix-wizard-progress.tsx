@@ -49,7 +49,11 @@ export function RemixWizardProgress({
   ];
 
   return (
-    <nav aria-label={t("Source-video remix")} className="min-w-0">
+    <nav
+      data-spatial-surface="glass"
+      aria-label={t("Source-video remix")}
+      className="relative min-w-0 rounded-[22px] border border-white/[0.1] px-3 py-3 [.light_&]:border-white/85 xl:px-4 xl:py-4"
+    >
       <ol className="grid grid-cols-3 xl:flex xl:flex-col">
         {steps.map(({ id, label, Icon, complete, available }) => {
           const active = currentStep === id;

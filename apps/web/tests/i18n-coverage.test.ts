@@ -44,7 +44,7 @@ function isCodeLiteral(node: ts.Node): boolean {
   return Boolean(
     parent &&
       ts.isJsxElement(parent) &&
-      ["code", "kbd"].includes(jsxTagName(parent)),
+      ["code", "kbd", "style"].includes(jsxTagName(parent)),
   );
 }
 

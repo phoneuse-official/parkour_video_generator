@@ -259,9 +259,6 @@ export function RemixJobHistorySection({
     null;
   const hasSelection = selectedJobIds.size > 0;
   const visibleJobs = visibleGroups.flatMap((group) => group.jobs);
-  const allVisibleSelected =
-    visibleJobs.length > 0 &&
-    visibleJobs.every((job) => selectedJobIds.has(job.id));
   const totals = jobGroups.reduce(
     (summary, group) => ({
       completed: summary.completed + group.completedJobs.length,
@@ -283,6 +280,10 @@ export function RemixJobHistorySection({
     },
     { id: "completed", label: "Completed", count: completedGroups.length },
   ];
+  const activeFilterIndex = Math.max(
+    0,
+    filters.findIndex((item) => item.id === filter),
+  );
 
   const chooseFilter = (nextFilter: TaskFilter) => {
     if (nextFilter === filter) return;
@@ -332,74 +333,108 @@ export function RemixJobHistorySection({
         <div className="flex flex-wrap gap-2">
           {hasSelection ? (
             <>
-              <button
-                type="button"
-                onClick={() => void runBatchJobAction("pause")}
-                disabled={Boolean(pauseSelectedDisabledReason)}
-                title={pauseSelectedDisabledReason ?? undefined}
-                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
-              >
-                <StopCircle className="h-3.5 w-3.5" />
-                {busy === "pause-batch"
-                  ? t("Pausing...")
-                  : `${t("Pause selected")} (${selectedActiveJobIds.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => void runBatchJobAction("start")}
-                disabled={Boolean(startSelectedDisabledReason)}
-                title={startSelectedDisabledReason ?? undefined}
-                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
-              >
-                <Play className="h-3.5 w-3.5" />
-                {busy === "start-batch"
-                  ? t("Starting...")
-                  : `${t("Start selected")} (${selectedStartableJobIds.length})`}
-              </button>
-              <button
-                type="button"
-                onClick={deleteSelectedJobs}
-                disabled={Boolean(deleteSelectedDisabledReason)}
-                title={deleteSelectedDisabledReason ?? undefined}
-                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("Delete selected")} ({selectedDeleteCount})
-              </button>
+              <span className="inline-flex h-11 items-center px-1 text-xs font-semibold tabular-nums text-[#A4ADB8] [.light_&]:text-[#667085] lg:h-9">
+                {t("{selected}/{total} selected", {
+                  selected: selectedJobIds.size,
+                  total: visibleJobs.length,
+                })}
+              </span>
+              {selectedActiveJobIds.length > 0 ? (
+                <button
+                  data-spatial-control
+                  type="button"
+                  onClick={() => void runBatchJobAction("pause")}
+                  disabled={Boolean(pauseSelectedDisabledReason)}
+                  title={pauseSelectedDisabledReason ?? undefined}
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-white/55 lg:h-9"
+                >
+                  <StopCircle className="h-3.5 w-3.5" />
+                  {busy === "pause-batch"
+                    ? t("Pausing...")
+                    : `${t("Pause selected")} (${selectedActiveJobIds.length})`}
+                </button>
+              ) : null}
+              {selectedStartableJobIds.length > 0 ? (
+                <button
+                  data-spatial-control
+                  type="button"
+                  onClick={() => void runBatchJobAction("start")}
+                  disabled={Boolean(startSelectedDisabledReason)}
+                  title={startSelectedDisabledReason ?? undefined}
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-white/55 lg:h-9"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {busy === "start-batch"
+                    ? t("Starting...")
+                    : `${t("Start selected")} (${selectedStartableJobIds.length})`}
+                </button>
+              ) : null}
+              {selectedDeleteCount > 0 ? (
+                <button
+                  data-spatial-control
+                  type="button"
+                  onClick={deleteSelectedJobs}
+                  disabled={Boolean(deleteSelectedDisabledReason)}
+                  title={deleteSelectedDisabledReason ?? undefined}
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-white/55 lg:h-9"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t("Delete selected")} ({selectedDeleteCount})
+                </button>
+              ) : null}
             </>
           ) : null}
           {visibleJobs.length > 0 ? (
             <button
+              data-spatial-control
               type="button"
-              onClick={() => toggleAllSelectedJobs(visibleJobs)}
+              onClick={() => {
+                if (hasSelection) clearSelectedJobs();
+                else toggleAllSelectedJobs(visibleJobs);
+              }}
               disabled={busy !== null}
               title={busyActionReason ?? undefined}
-              className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
+              className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] lg:h-9"
             >
               <Check className="h-3.5 w-3.5" />
-              {allVisibleSelected ? t("Clear selection") : t("Select all")}
+              {hasSelection ? t("Clear selection") : t("Select all")}
             </button>
           ) : null}
           <button
+            data-spatial-control
             type="button"
             onClick={() => void refreshJobs()}
             disabled={busy !== null}
-            title={busyActionReason ?? undefined}
-            className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
+            title={busyActionReason ?? t("Refresh")}
+            aria-label={hasSelection ? t("Refresh") : undefined}
+            className={cn(
+              "inline-flex h-11 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-white/55 lg:h-9",
+              hasSelection ? "w-11 lg:w-9" : "px-3",
+            )}
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            {t("Refresh")}
+            {!hasSelection ? t("Refresh") : null}
           </button>
         </div>
       </div>
 
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(20rem,0.82fr)_minmax(25rem,1.18fr)] xl:items-start">
-        <div className="min-w-0 overflow-hidden rounded-[18px] border border-white/[0.07] bg-[#11161D] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:shadow-[0_1px_2px_rgba(16,24,40,0.04),0_10px_30px_rgba(16,24,40,0.05)]">
+        <div data-spatial-surface="content" className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white">
           <div
+            data-spatial-segment
             role="tablist"
             aria-label={t("Review and export")}
-            className="grid grid-cols-3 border-b border-white/[0.07] px-2 pt-2 [.light_&]:border-[#E8ECF0]"
+            className="relative m-2 grid grid-cols-3 rounded-[15px] border border-white/[0.1] p-1"
           >
+            <span
+              data-spatial-segment-indicator
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[11px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              style={{
+                width: "calc((100% - 0.5rem) / 3)",
+                transform: `translateX(${activeFilterIndex * 100}%)`,
+              }}
+            />
             {filters.map((item, index) => {
               const active = filter === item.id;
               return (
@@ -437,10 +472,10 @@ export function RemixJobHistorySection({
                     );
                   }}
                   className={cn(
-                    "relative flex min-h-11 min-w-0 items-center justify-center gap-1 px-1 pb-3 pt-2 text-[11px] font-medium transition after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:transition sm:px-2 sm:text-xs",
+                    "relative z-10 flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-[11px] px-1 py-2 text-[11px] font-medium transition-colors sm:px-2 sm:text-xs",
                     active
-                      ? "text-[#F3F5F7] after:bg-[#6375F5] [.light_&]:text-[#18212B] [.light_&]:after:bg-[#4B5FDD]"
-                      : "text-[#8993A1] after:bg-transparent hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]",
+                      ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
+                      : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]",
                   )}
                 >
                   <span className="block min-w-0 text-center leading-4">
@@ -478,8 +513,8 @@ export function RemixJobHistorySection({
                   <div
                     key={group.id}
                     className={cn(
-                      "grid grid-cols-[auto_minmax(0,1fr)] border-t border-white/[0.06] first:border-t-0 [.light_&]:border-[#E8ECF0]",
-                      selected && "bg-[#171D26] [.light_&]:bg-[#F6F7F9]",
+                      "relative grid grid-cols-[auto_minmax(0,1fr)] border-t border-white/[0.06] transition-colors before:absolute before:bottom-3 before:left-0 before:top-3 before:w-0.5 before:origin-center before:scale-y-75 before:rounded-full before:bg-[#7482F7] before:opacity-0 before:transition motion-reduce:before:transition-none [.light_&]:border-[#E8ECF0] first:border-t-0",
+                      selected && "bg-[#171D26] before:scale-y-100 before:opacity-100 [.light_&]:bg-[#F5F7FC]",
                     )}
                   >
                     <label className="flex w-12 items-start justify-center pt-5">
@@ -516,7 +551,7 @@ export function RemixJobHistorySection({
                             </span>
                             <ChevronRight
                               className={cn(
-                                "h-4 w-4 shrink-0 text-[#707A87] transition group-hover:translate-x-0.5",
+                                "h-4 w-4 shrink-0 text-[#707A87] transition group-hover:translate-x-0.5 motion-reduce:transform-none motion-reduce:transition-none",
                                 selected &&
                                   "text-[#8EA5FF] [.light_&]:text-[#4B5FDD]",
                               )}
@@ -543,7 +578,7 @@ export function RemixJobHistorySection({
                             >
                               <span
                                 className={cn(
-                                  "block h-full rounded-full",
+                                  "block h-full rounded-full transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                                   progressTone(group),
                                 )}
                                 style={{ width: `${progress}%` }}

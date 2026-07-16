@@ -54,7 +54,7 @@ function CastingSlotContent({
             sizes="(max-width: 640px) 40vw, 10rem"
           />
         ) : (
-          <span className="flex aspect-[3/4] w-full items-center justify-center rounded-[10px] bg-[#191e26] text-[#697180] [.light_&]:bg-[#f0f2f5] [.light_&]:text-[#9aa1ad]">
+          <span className="flex aspect-[3/4] w-full items-center justify-center rounded-[10px] bg-[radial-gradient(circle_at_50%_30%,#283241_0%,#171C24_72%)] text-[#697180] [.light_&]:bg-[radial-gradient(circle_at_50%_28%,#FFFFFF_0%,#EDF1F6_74%)] [.light_&]:text-[#9aa1ad]">
             <UserRound className="h-7 w-7" aria-hidden="true" />
           </span>
         )}
@@ -125,10 +125,11 @@ function CastingSlot({
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
         <button
+          data-spatial-lift
           type="button"
           className={cn(
             slotClassName,
-            "cursor-pointer text-left transition duration-150 hover:-translate-y-0.5 hover:border-[#6375F5]/70 hover:bg-[#171D26] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11161D] motion-reduce:transform-none motion-reduce:transition-none [.light_&]:hover:border-[#4B5FDD]/60 [.light_&]:hover:bg-[#F7F8FA] [.light_&]:focus-visible:ring-[#4B5FDD] [.light_&]:focus-visible:ring-offset-white",
+            "cursor-pointer text-left transition duration-150 hover:border-[#6375F5]/70 hover:bg-[#171D26] motion-reduce:transform-none motion-reduce:transition-none [.light_&]:hover:border-[#4B5FDD]/60 [.light_&]:hover:bg-[#F7F8FA]",
           )}
           aria-label={t("Select {title}", {
             title: selectedCharacter
@@ -145,8 +146,10 @@ function CastingSlot({
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#05070A]/76 backdrop-blur-sm data-[state=closed]:animate-out data-[state=open]:animate-in motion-reduce:animate-none motion-reduce:backdrop-blur-none" />
+        <Dialog.Overlay data-spatial-overlay className="fixed inset-0 z-50 bg-[#05070A]/72 backdrop-blur-sm motion-reduce:backdrop-blur-none" />
         <Dialog.Content
+          data-spatial-surface="thick"
+          data-spatial-popover
           ref={dialogContentRef}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -158,17 +161,17 @@ function CastingSlot({
                 ?.focus();
             });
           }}
-          className="fixed inset-x-0 bottom-0 z-50 grid max-h-[calc(100dvh-0.75rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-t-[22px] border border-white/[0.08] bg-[#11161D] px-4 pt-4 text-[#F3F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.45)] outline-none [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#18212B] [.light_&]:shadow-[0_-18px_50px_rgba(28,39,52,0.14)] sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,42rem)] sm:max-h-[88dvh] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[18px] sm:p-5"
+          className="fixed inset-x-2 bottom-2 z-50 grid max-h-[calc(100dvh-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/90 px-4 pt-4 text-[#F3F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.45)] outline-none [.light_&]:border-white/90 [.light_&]:bg-white/85 [.light_&]:text-[#18212B] sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[min(92vw,42rem)] sm:max-h-[88dvh] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[24px] sm:p-5"
         >
           <div className="mb-5">
             <div className="min-w-0">
               <Dialog.Title className="text-base font-semibold tracking-[-0.01em]">
-                {removeStepNumber(t("3. Choose characters"))}
+                {t("Select {title}", { title })}
               </Dialog.Title>
               <Dialog.Description className="mt-1 max-w-lg text-sm leading-5 text-[#8993A1] [.light_&]:text-[#687383]">
-                {t(
-                  "Select one left track and one Peter appearance for this remix batch.",
-                )}
+                {characters.length === 1
+                  ? t("1 option")
+                  : t("{n} options", { n: characters.length })}
               </Dialog.Description>
             </div>
           </div>
@@ -180,11 +183,12 @@ function CastingSlot({
               onSelect={onSelect}
             />
           </div>
-          <div className="flex justify-end border-t border-white/[0.07] bg-[#11161D] py-4 [.light_&]:border-[#DDE3EA] [.light_&]:bg-white sm:mt-5 sm:pb-0">
+          <div className="flex justify-end border-t border-white/[0.07] bg-transparent py-4 [.light_&]:border-[#DDE3EA] sm:mt-5 sm:pb-0">
             <Dialog.Close asChild>
               <button
+                data-spatial-primary
                 type="button"
-                className="inline-flex h-11 items-center justify-center rounded-[10px] bg-[#6375F5] px-5 text-sm font-semibold text-white transition hover:bg-[#7383F7] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] focus-visible:ring-offset-2 focus-visible:ring-offset-[#11161D] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD] [.light_&]:focus-visible:ring-[#4B5FDD] [.light_&]:focus-visible:ring-offset-white sm:h-9 sm:px-4"
+                className="inline-flex h-11 items-center justify-center rounded-[11px] bg-[#6375F5] px-5 text-sm font-semibold text-white transition hover:bg-[#7383F7] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD] lg:h-9 lg:px-4"
               >
                 {t("Done")}
               </button>
