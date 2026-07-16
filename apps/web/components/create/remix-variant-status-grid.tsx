@@ -1,6 +1,5 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
 import { useT, type Translator } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { Job, JobStatus } from "@/types";
@@ -45,15 +44,15 @@ function variantStatusKey(
 
 function variantStatusTextClass(status: JobStatus): string {
   if (status === "COMPLETED") {
-    return "text-[#8DE5BE] [.light_&]:text-[#167A53]";
+    return "text-[#8BDDB8] [.light_&]:text-[#167A53]";
   }
   if (status === "PROCESSING") {
-    return "text-[#C6CEFF] [.light_&]:text-[#3045B8]";
+    return "text-[#C8D0FF] [.light_&]:text-[#4E63C6]";
   }
   if (status === "FAILED") {
-    return "text-[#FFA3A7] [.light_&]:text-[#B42E3A]";
+    return "text-[#F5A0A6] [.light_&]:text-[#B53A45]";
   }
-  return "text-[#AAB2BF] [.light_&]:text-[#5F6977]";
+  return "text-[#A6AFBC] [.light_&]:text-[#687383]";
 }
 
 export function RemixVariantStatusGrid({
@@ -79,85 +78,52 @@ export function RemixVariantStatusGrid({
   const failedCount = variantJobs.filter(
     (job) => job.status === "FAILED",
   ).length;
-  const progress = Math.round(
-    variantJobs.reduce(
-      (total, job) => total + Math.max(0, Math.min(100, job.progress)),
-      0,
-    ) / variantJobs.length,
-  );
   const live = processingCount > 0 || queuedCount > 0;
-
+  const summary = [
+    t("{completed}/{total} complete", {
+      completed: completedCount,
+      total: variantJobs.length,
+    }),
+    processingCount > 0 ? t("{n} running", { n: processingCount }) : "",
+    queuedCount > 0 ? t("{n} queued", { n: queuedCount }) : "",
+    failedCount > 0 ? t("{n} failed", { n: failedCount }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const legendItems = [
     { label: "Done", className: "bg-[#35B982]" },
-    { label: "Running", className: "bg-[#6387FF]" },
-    { label: "Failed", className: "bg-[#F06F73]" },
+    { label: "Running", className: "bg-[#667CF3]" },
+    { label: "Failed", className: "bg-[#E66A73]" },
     { label: "Queued", className: "bg-[#929AA7]" },
   ];
+  const accessibleLabel = t("{title} variant status map", {
+    title: group.title,
+  });
 
-  const statusSummary = (
-    <div
-      role={live ? "status" : undefined}
-      aria-live={live ? "polite" : undefined}
-      aria-atomic={live ? "true" : undefined}
-      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1"
+  return (
+    <section
+      data-remix-variant-map={live ? "live" : "history"}
+      data-spatial-progress-map
+      aria-label={accessibleLabel}
+      className={cn(
+        "min-w-0 rounded-[14px] border px-3 py-3 sm:px-3.5",
+        className,
+      )}
     >
-      {live ? (
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#AAB5FF] [.light_&]:text-[#4057D0]">
-          <span
-            className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-none motion-safe:animate-pulse"
-            aria-hidden="true"
-          />
-          {t("Running now")}
-        </span>
-      ) : null}
-      <span className="font-semibold tabular-nums text-[#EDF1F6] [.light_&]:text-[#18212B]">
-        {t("{completed}/{total} complete", {
-          completed: completedCount,
-          total: variantJobs.length,
-        })}
+      <span
+        role={live ? "status" : undefined}
+        aria-live={live ? "polite" : undefined}
+        aria-atomic={live ? "true" : undefined}
+        className="sr-only"
+      >
+        {summary}
       </span>
-      <span className="min-w-0 text-[#9AA4B2] [.light_&]:text-[#667085]">
-        {[
-          processingCount > 0 ? t("{n} running", { n: processingCount }) : "",
-          queuedCount > 0 ? t("{n} queued", { n: queuedCount }) : "",
-          failedCount > 0 ? t("{n} failed", { n: failedCount }) : "",
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </span>
-    </div>
-  );
 
-  const progressContent = (
-    <>
-      <div className="flex items-center gap-3">
-        <div
-          role="progressbar"
-          aria-label={t("Total progress")}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={progress}
-          className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-black/20 shadow-none [.light_&]:bg-[#CCD4E2]/55"
-        >
-          <span
-            data-spatial-progress-fill
-            className="block h-full rounded-full bg-[#6375F5] shadow-none transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none [.light_&]:bg-[#4B5FDD]"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-        <span className="w-10 text-right text-xs font-semibold tabular-nums text-[#C9D1DD] [.light_&]:text-[#526071]">
-          {progress}%
-        </span>
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium text-[#9AA4B2] [.light_&]:text-[#667085]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-medium leading-4 text-[#9AA4B2] [.light_&]:text-[#687383]">
         {legendItems.map((item) => (
           <span key={item.label} className="inline-flex items-center gap-1.5">
             <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                item.className,
-              )}
+              className={cn("h-1.5 w-1.5 rounded-full", item.className)}
               aria-hidden="true"
             />
             {t(item.label)}
@@ -167,7 +133,7 @@ export function RemixVariantStatusGrid({
 
       <div
         role="list"
-        className="mt-3 flex max-w-full flex-wrap gap-1.5 sm:gap-2"
+        className="mt-2.5 flex max-w-full flex-wrap gap-1.5"
       >
         {variantJobs.map((job, index) => {
           const variantNumber = job.variantIndex ?? index + 1;
@@ -188,72 +154,25 @@ export function RemixVariantStatusGrid({
                 status: jobStatusLabel(job, t),
               })}
               className={cn(
-                "relative inline-flex h-8 min-w-8 shrink-0 items-center justify-center overflow-hidden rounded-[7px] border px-1 text-xs font-semibold tabular-nums sm:h-9 sm:min-w-9",
+                "relative inline-flex h-7 min-w-7 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border px-1 text-[11px] font-semibold leading-4 tabular-nums sm:h-8 sm:min-w-8 sm:text-xs",
                 variantStatusTextClass(job.status),
               )}
             >
               <span className="relative z-10">{variantNumber}</span>
-              <span
-                data-spatial-status-progress
-                className="absolute inset-x-1 bottom-0.5 h-0.5 origin-left rounded-full"
-                style={{
-                  width:
-                    job.status === "PROCESSING"
-                      ? `calc((100% - 0.5rem) * ${cellProgress / 100})`
-                      : undefined,
-                }}
-                aria-hidden="true"
-              />
+              {job.status === "PROCESSING" ? (
+                <span
+                  data-spatial-status-progress
+                  className="absolute inset-x-1 bottom-0.5 h-0.5 origin-left rounded-full"
+                  style={{
+                    width: `calc((100% - 0.5rem) * ${cellProgress / 100})`,
+                  }}
+                  aria-hidden="true"
+                />
+              ) : null}
             </span>
           );
         })}
       </div>
-    </>
-  );
-
-  const accessibleLabel = t("{title} variant status map", {
-    title: group.title,
-  });
-
-  if (live) {
-    return (
-      <section
-        data-remix-variant-map="live"
-        data-spatial-progress-map
-        aria-label={accessibleLabel}
-        className={cn(
-          "min-w-0 overflow-hidden rounded-[18px] border",
-          className,
-        )}
-      >
-        <header className="flex min-h-12 items-center gap-3 border-b border-white/[0.08] px-3.5 py-3 text-xs [.light_&]:border-[#BFC9D8]/45">
-          {statusSummary}
-        </header>
-        <div className="px-3.5 py-3.5">{progressContent}</div>
-      </section>
-    );
-  }
-
-  return (
-    <details
-      data-remix-variant-map="history"
-      data-spatial-progress-map
-      aria-label={accessibleLabel}
-      className={cn(
-        "group min-w-0 overflow-hidden rounded-[18px] border",
-        className,
-      )}
-    >
-      <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-3.5 py-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] [.light_&]:focus-visible:ring-[#4B5FDD] [&::-webkit-details-marker]:hidden">
-        {statusSummary}
-        <ChevronDown
-          className="h-3.5 w-3.5 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383]"
-          aria-hidden="true"
-        />
-      </summary>
-      <div className="border-t border-white/[0.08] px-3.5 py-3.5 [.light_&]:border-[#BFC9D8]/45">
-        {progressContent}
-      </div>
-    </details>
+    </section>
   );
 }

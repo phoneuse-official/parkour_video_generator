@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   Check,
-  ChevronRight,
   Play,
   RefreshCw,
   StopCircle,
@@ -70,39 +69,6 @@ type RemixJobHistorySectionProps = {
   deleteJobWithConfirmation: (job: Job) => void;
   toggleErrorDetails: (jobId: string) => void;
 };
-
-function groupProgress(group: RemixJobGroup): number {
-  if (group.jobs.length === 0) return 0;
-  return Math.round(
-    group.jobs.reduce(
-      (total, job) => total + Math.max(0, Math.min(100, job.progress)),
-      0,
-    ) / group.jobs.length,
-  );
-}
-
-function groupStatus(
-  group: RemixJobGroup,
-): "Running" | "Queued" | "Failed" | "Complete" {
-  if (group.processingCount > 0) return "Running";
-  if (group.queuedCount > 0) return "Queued";
-  if (group.failedCount > 0) return "Failed";
-  return "Complete";
-}
-
-function statusDot(group: RemixJobGroup): string {
-  if (group.processingCount > 0) return "bg-[#6F9CFF]";
-  if (group.queuedCount > 0) return "bg-[#D7A63C]";
-  if (group.failedCount > 0) return "bg-[#F06F73]";
-  return "bg-[#35B982]";
-}
-
-function progressTone(group: RemixJobGroup): string {
-  if (group.failedCount > 0) return "bg-[#F06F73]";
-  if (group.processingCount > 0) return "bg-[#6375F5] [.light_&]:bg-[#4B5FDD]";
-  if (group.queuedCount > 0) return "bg-[#D7A63C]";
-  return "bg-[#35B982]";
-}
 
 function groupPriority(group: RemixJobGroup): number {
   if (group.failedCount > 0 && group.activeCount > 0) return 0;
@@ -172,7 +138,6 @@ export function RemixJobHistorySection({
     null,
   );
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const inspectorAnchorRef = useRef<HTMLDivElement>(null);
   const previousActiveGroupIdsRef = useRef<Set<string> | null>(null);
   const filter =
     requestedFilter ?? (activeGroups.length > 0 ? "active" : "completed");
@@ -253,10 +218,6 @@ export function RemixJobHistorySection({
     selectedGroupId,
     terminalFailedGroupKey,
   ]);
-  const selectedGroup =
-    visibleGroups.find((group) => group.id === selectedGroupId) ??
-    visibleGroups[0] ??
-    null;
   const hasSelection = selectedJobIds.size > 0;
   const visibleJobs = visibleGroups.flatMap((group) => group.jobs);
   const totals = jobGroups.reduce(
@@ -291,30 +252,14 @@ export function RemixJobHistorySection({
     setRequestedFilter(nextFilter);
   };
 
-  const chooseGroup = (groupId: string) => {
-    setSelectedGroupId(groupId);
-    if (window.matchMedia("(min-width: 1280px)").matches) return;
-    window.requestAnimationFrame(() => {
-      const inspector = inspectorAnchorRef.current;
-      if (!inspector) return;
-      inspector.focus({ preventScroll: true });
-      inspector.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-        block: "start",
-      });
-    });
-  };
-
   return (
     <section className="min-w-0">
       <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h2 className="text-xl font-semibold tracking-[-0.02em] text-[#F3F5F7] [.light_&]:text-[#18212B]">
+          <h2 className="text-xl font-semibold leading-7 tracking-[-0.02em] text-[#F3F5F7] [.light_&]:text-[#202630]">
             {t("Review and export")}
           </h2>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-xs font-normal leading-[18px] text-[#A4ADB8] [.light_&]:text-[#526071]">
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-[#6375F5]" />
               {t("{n} active", { n: totals.active })}
@@ -333,7 +278,7 @@ export function RemixJobHistorySection({
         <div className="flex flex-wrap gap-2">
           {hasSelection ? (
             <>
-              <span className="inline-flex h-11 items-center px-1 text-xs font-semibold tabular-nums text-[#A4ADB8] [.light_&]:text-[#667085] lg:h-9">
+              <span className="inline-flex h-11 items-center px-1 text-xs font-medium tabular-nums text-[#A4ADB8] [.light_&]:text-[#526071] lg:h-9">
                 {t("{selected}/{total} selected", {
                   selected: selectedJobIds.size,
                   total: visibleJobs.length,
@@ -347,7 +292,7 @@ export function RemixJobHistorySection({
                   onClick={() => void runBatchJobAction("pause")}
                   disabled={Boolean(pauseSelectedDisabledReason)}
                   title={pauseSelectedDisabledReason ?? undefined}
-                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-white/55 lg:h-9"
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-medium text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#956C12] [.light_&]:hover:bg-white/55 lg:h-9"
                 >
                   <StopCircle className="h-3.5 w-3.5" />
                   {busy === "pause-batch"
@@ -363,7 +308,7 @@ export function RemixJobHistorySection({
                   onClick={() => void runBatchJobAction("start")}
                   disabled={Boolean(startSelectedDisabledReason)}
                   title={startSelectedDisabledReason ?? undefined}
-                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-white/55 lg:h-9"
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-medium text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#4E63C6] [.light_&]:hover:bg-white/55 lg:h-9"
                 >
                   <Play className="h-3.5 w-3.5" />
                   {busy === "start-batch"
@@ -379,7 +324,7 @@ export function RemixJobHistorySection({
                   onClick={deleteSelectedJobs}
                   disabled={Boolean(deleteSelectedDisabledReason)}
                   title={deleteSelectedDisabledReason ?? undefined}
-                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-white/55 lg:h-9"
+                  className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-medium text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#B53A45] [.light_&]:hover:bg-white/55 lg:h-9"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {t("Delete selected")} ({selectedDeleteCount})
@@ -398,7 +343,7 @@ export function RemixJobHistorySection({
               }}
               disabled={busy !== null}
               title={busyActionReason ?? undefined}
-              className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] lg:h-9"
+              className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 lg:h-9"
             >
               <Check className="h-3.5 w-3.5" />
               {hasSelection ? t("Clear selection") : t("Select all")}
@@ -413,7 +358,7 @@ export function RemixJobHistorySection({
             title={busyActionReason ?? t("Refresh")}
             aria-label={hasSelection ? t("Refresh") : undefined}
             className={cn(
-              "inline-flex h-11 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-white/55 lg:h-9",
+              "inline-flex h-11 items-center justify-center gap-2 rounded-[10px] border border-white/[0.09] text-xs font-medium text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-black/[0.1] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/55 lg:h-9",
               hasSelection ? "w-11 lg:w-9" : "px-3",
             )}
           >
@@ -423,229 +368,140 @@ export function RemixJobHistorySection({
         </div>
       </div>
 
-      <div
-        data-spatial-workbench="tasks"
-        data-spatial-surface="content"
-        className="grid min-w-0 gap-0 overflow-clip rounded-[26px] border border-white/[0.08] [.light_&]:border-white/90 xl:grid-cols-[minmax(20rem,0.82fr)_minmax(25rem,1.18fr)] xl:items-start"
-      >
-        <div data-spatial-surface="content" className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white">
-          <div
-            data-spatial-segment
-            role="tablist"
-            aria-label={t("Review and export")}
-            className="relative m-2 grid grid-cols-3 rounded-[15px] border border-white/[0.1] p-1"
-          >
-            <span
-              data-spatial-segment-indicator
-              aria-hidden="true"
-              className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[11px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              style={{
-                width: "calc((100% - 0.5rem) / 3)",
-                transform: `translateX(${activeFilterIndex * 100}%)`,
-              }}
-            />
-            {filters.map((item, index) => {
-              const active = filter === item.id;
-              return (
-                <button
-                  key={item.id}
-                  id={`remix-task-filter-${item.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls="remix-task-filter-panel"
-                  tabIndex={active ? 0 : -1}
-                  aria-label={`${t(item.label)} ${item.count}`}
-                  onClick={() => chooseFilter(item.id)}
-                  onKeyDown={(event) => {
-                    const lastIndex = filters.length - 1;
-                    const nextIndex =
-                      event.key === "ArrowRight"
-                        ? (index + 1) % filters.length
-                        : event.key === "ArrowLeft"
-                          ? (index - 1 + filters.length) % filters.length
-                          : event.key === "Home"
-                            ? 0
-                            : event.key === "End"
-                              ? lastIndex
-                              : null;
-                    if (nextIndex === null) return;
-                    event.preventDefault();
-                    const nextFilter = filters[nextIndex];
-                    if (!nextFilter) return;
-                    chooseFilter(nextFilter.id);
-                    window.requestAnimationFrame(() =>
-                      document
-                        .getElementById(`remix-task-filter-${nextFilter.id}`)
-                        ?.focus(),
-                    );
-                  }}
-                  className={cn(
-                    "relative z-10 flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-[11px] px-1 py-2 text-[11px] font-medium transition-colors sm:px-2 sm:text-xs",
-                    active
-                      ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
-                      : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]",
-                  )}
-                >
-                  <span className="block min-w-0 text-center leading-4">
-                    {t(item.label)}
-                  </span>
-                  <span className="hidden shrink-0 font-mono text-xs opacity-75 sm:inline">
-                    {item.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            id="remix-task-filter-panel"
-            role="tabpanel"
-            aria-labelledby={`remix-task-filter-${filter}`}
-            className="max-h-[45dvh] overflow-y-auto sm:max-h-[30rem] xl:max-h-[calc(100vh-17rem)]"
-          >
-            {visibleGroups.length > 0 ? (
-              visibleGroups.map((group) => {
-                const selected = selectedGroup?.id === group.id;
-                const groupJobIds = group.jobs.map((job) => job.id);
-                const selectedCount = groupJobIds.filter((jobId) =>
-                  selectedJobIds.has(jobId),
-                ).length;
-                const allSelected =
-                  groupJobIds.length > 0 &&
-                  selectedCount === groupJobIds.length;
-                const partiallySelected =
-                  selectedCount > 0 && selectedCount < groupJobIds.length;
-                const progress = groupProgress(group);
-                const status = groupStatus(group);
-                return (
-                  <div
-                    key={group.id}
-                    className={cn(
-                      "relative grid grid-cols-[auto_minmax(0,1fr)] border-t border-white/[0.06] transition-colors before:absolute before:bottom-3 before:left-0 before:top-3 before:w-0.5 before:origin-center before:scale-y-75 before:rounded-full before:bg-[#7482F7] before:opacity-0 before:transition motion-reduce:before:transition-none [.light_&]:border-[#E8ECF0] first:border-t-0",
-                      selected && "bg-[#171D26] before:scale-y-100 before:opacity-100 [.light_&]:bg-[#F5F7FC]",
-                    )}
-                  >
-                    <label className="flex w-12 items-start justify-center pt-5">
-                      <input
-                        ref={(node) => {
-                          if (node) node.indeterminate = partiallySelected;
-                        }}
-                        type="checkbox"
-                        checked={allSelected}
-                        aria-checked={partiallySelected ? "mixed" : allSelected}
-                        disabled={busy !== null || groupJobIds.length === 0}
-                        onChange={() => toggleSelectedGroup(group.jobs)}
-                        aria-label={t("Select {title}", { title: group.title })}
-                        className="h-4 w-4 rounded border-white/20 accent-[#6375F5]"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => chooseGroup(group.id)}
-                      aria-pressed={selected}
-                      className="group min-w-0 px-1 py-4 pr-4 text-left transition hover:bg-white/[0.025] [.light_&]:hover:bg-[#F8F9FB]"
-                    >
-                      <div className="flex min-w-0 items-start gap-3">
-                        <span
-                          className={cn(
-                            "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                            statusDot(group),
-                          )}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="flex min-w-0 items-center justify-between gap-3">
-                            <span className="truncate text-sm font-medium leading-5 text-[#E9EDF2] [.light_&]:text-[#18212B]">
-                              {group.title}
-                            </span>
-                            <ChevronRight
-                              className={cn(
-                                "h-4 w-4 shrink-0 text-[#707A87] transition group-hover:translate-x-0.5 motion-reduce:transform-none motion-reduce:transition-none",
-                                selected &&
-                                  "text-[#8EA5FF] [.light_&]:text-[#4B5FDD]",
-                              )}
-                            />
-                          </span>
-                          <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-[18px] text-[#7F8996] [.light_&]:text-[#667085]">
-                            <span>{t(status)}</span>
-                            <span className="font-mono tabular-nums">
-                              {t("{completed}/{total} complete", {
-                                completed: group.completedJobs.length,
-                                total: group.jobs.length,
-                              })}
-                            </span>
-                            {group.failedCount > 0 ? (
-                              <span className="text-[#F06F73]">
-                                {t("{n} failed", { n: group.failedCount })}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="mt-3 flex items-center gap-3">
-                            <span
-                              aria-hidden="true"
-                              className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-[#E8ECF0]"
-                            >
-                              <span
-                                className={cn(
-                                  "block h-full rounded-full transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-                                  progressTone(group),
-                                )}
-                                style={{ width: `${progress}%` }}
-                              />
-                            </span>
-                            <span className="w-8 text-right font-mono text-xs tabular-nums text-[#8993A1] [.light_&]:text-[#667085]">
-                              {progress}%
-                            </span>
-                          </span>
-                        </span>
-                      </div>
-                    </button>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="px-6 py-16 text-center text-sm leading-6 text-[#8993A1] [.light_&]:text-[#667085]">
-                {filter === "active"
-                  ? t("No active workload")
-                  : filter === "attention"
-                    ? t("No blocked active work")
-                    : t(
-                        "Generate a remix to see progress, preview, and download controls here.",
-                      )}
-              </div>
-            )}
-          </div>
+      <div data-spatial-workbench="tasks" className="min-w-0">
+        <div
+          data-spatial-segment
+          role="tablist"
+          aria-label={t("Review and export")}
+          className="relative grid max-w-[34rem] grid-cols-3 rounded-[15px] border border-white/[0.1] p-1"
+        >
+          <span
+            data-spatial-segment-indicator
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1 left-1 top-1 rounded-[11px] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            style={{
+              width: "calc((100% - 0.5rem) / 3)",
+              transform: `translateX(${activeFilterIndex * 100}%)`,
+            }}
+          />
+          {filters.map((item, index) => {
+            const active = filter === item.id;
+            return (
+              <button
+                key={item.id}
+                id={`remix-task-filter-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-controls="remix-task-filter-panel"
+                tabIndex={active ? 0 : -1}
+                aria-label={`${t(item.label)} ${item.count}`}
+                onClick={() => chooseFilter(item.id)}
+                onKeyDown={(event) => {
+                  const lastIndex = filters.length - 1;
+                  const nextIndex =
+                    event.key === "ArrowRight"
+                      ? (index + 1) % filters.length
+                      : event.key === "ArrowLeft"
+                        ? (index - 1 + filters.length) % filters.length
+                        : event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? lastIndex
+                            : null;
+                  if (nextIndex === null) return;
+                  event.preventDefault();
+                  const nextFilter = filters[nextIndex];
+                  if (!nextFilter) return;
+                  chooseFilter(nextFilter.id);
+                  window.requestAnimationFrame(() =>
+                    document
+                      .getElementById(`remix-task-filter-${nextFilter.id}`)
+                      ?.focus(),
+                  );
+                }}
+                className={cn(
+                  "relative z-10 flex min-h-11 min-w-0 items-center justify-center gap-1 rounded-[11px] px-1 py-2 text-[11px] font-medium transition-colors sm:px-2 sm:text-xs",
+                  active
+                    ? "text-[#F3F5F7] [.light_&]:text-[#202630]"
+                    : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#687383] [.light_&]:hover:text-[#202630]",
+                )}
+              >
+                <span className="block min-w-0 text-center leading-4">
+                  {t(item.label)}
+                </span>
+                <span className="hidden shrink-0 text-xs tabular-nums opacity-75 sm:inline">
+                  {item.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <div
-          ref={inspectorAnchorRef}
-          tabIndex={-1}
-          className="min-w-0 scroll-mt-4 border-t border-white/[0.07] outline-none [.light_&]:border-[#DCE2EA] xl:border-l xl:border-t-0"
+          id="remix-task-filter-panel"
+          role="tabpanel"
+          aria-labelledby={`remix-task-filter-${filter}`}
+          className="mt-3 grid min-w-0 gap-3"
         >
-          <RemixTaskInspector
-            group={selectedGroup}
-            busy={busy}
-            busyActionReason={busyActionReason}
-            selectedJobIds={selectedJobIds}
-            expandedErrorJobIds={expandedErrorJobIds}
-            renamingGroupId={renamingGroupId}
-            renameDraft={renameDraft}
-            setRenameDraft={setRenameDraft}
-            openRenameGroup={openRenameGroup}
-            cancelRenameGroup={cancelRenameGroup}
-            renameGroup={renameGroup}
-            cleanupFolderCache={cleanupFolderCache}
-            downloadJobBundle={downloadJobBundle}
-            toggleSelectedJob={toggleSelectedJob}
-            previewRemixJob={previewRemixJob}
-            downloadRemixJob={downloadRemixJob}
-            runJobAction={runJobAction}
-            retryJob={retryJob}
-            stopJobWithConfirmation={stopJobWithConfirmation}
-            openBatchVariantDialog={openBatchVariantDialog}
-            deleteJobWithConfirmation={deleteJobWithConfirmation}
-            toggleErrorDetails={toggleErrorDetails}
-          />
+          {visibleGroups.length > 0 ? (
+            visibleGroups.map((group, index) => {
+              const groupJobIds = group.jobs.map((job) => job.id);
+              const selectedCount = groupJobIds.filter((jobId) =>
+                selectedJobIds.has(jobId),
+              ).length;
+              const allSelected =
+                groupJobIds.length > 0 &&
+                selectedCount === groupJobIds.length;
+              const partiallySelected =
+                selectedCount > 0 && selectedCount < groupJobIds.length;
+              return (
+                <RemixTaskInspector
+                  key={group.id}
+                  group={group}
+                  groupOrdinal={index + 1}
+                  groupAllSelected={allSelected}
+                  groupPartiallySelected={partiallySelected}
+                  busy={busy}
+                  busyActionReason={busyActionReason}
+                  selectedJobIds={selectedJobIds}
+                  expandedErrorJobIds={expandedErrorJobIds}
+                  renamingGroupId={renamingGroupId}
+                  renameDraft={renameDraft}
+                  setRenameDraft={setRenameDraft}
+                  onActivate={() => setSelectedGroupId(group.id)}
+                  toggleSelectedGroup={toggleSelectedGroup}
+                  openRenameGroup={openRenameGroup}
+                  cancelRenameGroup={cancelRenameGroup}
+                  renameGroup={renameGroup}
+                  cleanupFolderCache={cleanupFolderCache}
+                  downloadJobBundle={downloadJobBundle}
+                  toggleSelectedJob={toggleSelectedJob}
+                  previewRemixJob={previewRemixJob}
+                  downloadRemixJob={downloadRemixJob}
+                  runJobAction={runJobAction}
+                  retryJob={retryJob}
+                  stopJobWithConfirmation={stopJobWithConfirmation}
+                  openBatchVariantDialog={openBatchVariantDialog}
+                  deleteJobWithConfirmation={deleteJobWithConfirmation}
+                  toggleErrorDetails={toggleErrorDetails}
+                />
+              );
+            })
+          ) : (
+            <div
+              data-spatial-inset
+              className="rounded-[18px] border border-dashed border-white/[0.1] px-6 py-14 text-center text-sm leading-6 text-[#8993A1] [.light_&]:border-black/[0.1] [.light_&]:text-[#687383]"
+            >
+              {filter === "active"
+                ? t("No active workload")
+                : filter === "attention"
+                  ? t("No blocked active work")
+                  : t(
+                      "Generate a remix to see progress, preview, and download controls here.",
+                    )}
+            </div>
+          )}
         </div>
       </div>
     </section>

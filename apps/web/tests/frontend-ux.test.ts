@@ -286,7 +286,7 @@ describe("frontend UX boundaries", () => {
 
   it("keeps empty task centers quiet and preserves the Studio handoff", () => {
     const history = component("remix-job-history-section.tsx");
-    const inspector = component("remix-task-inspector.tsx");
+    const taskCard = component("remix-task-inspector.tsx");
     const variants = component("remix-variant-status-grid.tsx");
     const activeSummary = component("remix-active-jobs-summary.tsx");
     const activeSummaryModel = component(
@@ -306,7 +306,6 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /clearSelectedJobs\(\)/);
     assert.match(history, /previousActiveGroupIdsRef/);
     assert.match(history, /setRequestedFilter\("attention"\)/);
-    assert.match(history, /setSelectedGroupId\(failedTransition\)/);
     assert.match(
       history,
       /type TaskFilter = "active" \| "attention" \| "completed"/,
@@ -326,23 +325,21 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /label: "Needs attention"/);
     assert.match(history, /label: "Completed"/);
     assert.match(history, /<RemixTaskInspector/);
-    assert.match(history, /node\.indeterminate = partiallySelected/);
-    assert.match(history, /partiallySelected \? "mixed" : allSelected/);
-    assert.match(inspector, /<RemixVariantStatusGrid/);
-    assert.match(inspector, /data-remix-live-progress-dock/);
-    assert.match(inspector, /hasLiveVariantProgress/);
-    assert.match(inspector, /attentionVariantJobs/);
-    assert.match(inspector, /secondaryVariantJobs/);
-    assert.match(inspector, /aria-expanded=\{secondaryExpanded\}/);
-    assert.match(inspector, /hidden=\{!secondaryExpanded\}/);
-    assert.match(inspector, /role="progressbar"/);
-    assert.match(variants, /data-remix-variant-map="live"/);
-    assert.match(variants, /data-remix-variant-map="history"/);
+    assert.match(taskCard, /data-remix-task-card=\{group\.id\}/);
+    assert.match(taskCard, /<RemixVariantStatusGrid/);
+    assert.match(taskCard, /node\.indeterminate = groupPartiallySelected/);
+    assert.match(
+      taskCard,
+      /groupPartiallySelected \? "mixed" : groupAllSelected/,
+    );
+    assert.match(taskCard, /aria-expanded=\{jobDetailsExpanded\}/);
+    assert.match(taskCard, /hidden=\{!jobDetailsExpanded\}/);
+    assert.match(taskCard, /role="progressbar"/);
+    assert.doesNotMatch(taskCard, /font-mono/);
+    assert.match(variants, /data-remix-variant-map/);
     assert.match(variants, /<section/);
-    assert.match(variants, /<details/);
-    assert.doesNotMatch(variants, /<details[^>]*\sopen(?:=|\s|>)/);
-    assert.match(variants, /role="progressbar"/);
-    assert.match(variants, /aria-live=\{live \? "polite" : undefined\}/);
+    assert.doesNotMatch(variants, /<(?:details|summary)\b/);
+    assert.doesNotMatch(variants, /ChevronDown/);
     assert.match(variants, /role="list"/);
     assert.match(variants, /role="listitem"/);
     assert.match(activeSummary, /const activeJobCount = activeGroups\.reduce/);
@@ -364,7 +361,7 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /data-spatial-button="glass"/);
     assert.doesNotMatch(activeSummary, /lg:absolute/);
     assert.match(history, /data-spatial-workbench="tasks"/);
-    assert.match(history, /overflow-clip/);
+    assert.doesNotMatch(history, /xl:grid-cols-\[minmax\(20rem/);
     assert.match(panel, /data-spatial-workbench="studio"/);
     assert.match(batchVariantDialog, /<Dialog\.Root/);
     assert.match(batchVariantDialog, /<Dialog\.Portal>/);
