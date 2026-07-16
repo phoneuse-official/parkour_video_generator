@@ -1,0 +1,627 @@
+import { expect, test, type Page } from "@playwright/test";
+
+type RemixJobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+
+type MockRemixJobOptions = {
+  id: string;
+  title: string;
+  status: RemixJobStatus;
+  progress?: number;
+  phase?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  errorMessage?: string;
+  finalPath?: string;
+  parentJobId?: string;
+  variantIndex?: number;
+};
+
+const DEFAULT_CHARACTERS = [
+  {
+    id: "stewie_clean",
+    label: "Stewie Clean",
+    slot: "left",
+    assetPath: "/assets/stewie.png",
+    previewUrl: "",
+    voiceId: "",
+    description: "Default left track",
+  },
+  {
+    id: "peter_clean",
+    label: "Peter Clean",
+    slot: "right",
+    assetPath: "/assets/peter.png",
+    previewUrl: "",
+    voiceId: "",
+    description: "Default Peter appearance",
+  },
+];
+
+const DEFAULT_SUBTITLE_TEMPLATES = [
+  { id: "signal-yellow", label: "Signal Yellow", category: "static" },
+];
+
+function mockRemixJob({
+  progress,
+  phase,
+  createdAt = "2026-07-15T07:00:00Z",
+  updatedAt = createdAt,
+  ...options
+}: MockRemixJobOptions) {
+  return {
+    ...options,
+    phase:
+      phase ??
+      (options.status === "PROCESSING"
+        ? "Rendering"
+        : options.status === "FAILED"
+          ? "Failed"
+          : options.status === "COMPLETED"
+            ? "Ready to review"
+            : "Waiting for worker"),
+    progress:
+      progress ??
+      (options.status === "COMPLETED"
+        ? 100
+        : options.status === "PROCESSING"
+          ? 45
+          : 0),
+    renderEngine: "worker-ffmpeg",
+    createdAt,
+    updatedAt,
+    sourceType: "video",
+    sourceLabel: "Uploaded file",
+    sourceRef: "",
+    selectedCharacterIds: ["stewie_clean", "peter_clean"],
+    subtitleTemplateId: "signal-yellow",
+    subtitlePosition: "bottom",
+    resolution: "1080x1920",
+    projectMode: "growth",
+    scriptInputMode: "remix",
+  };
+}
+
+async function mockBootstrap(
+  page: Page,
+  jobs: () => Array<ReturnType<typeof mockRemixJob>>,
+  characters = DEFAULT_CHARACTERS,
+) {
+  await page.route("**/api/worker/bootstrap", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        user: {},
+        jobs: jobs(),
+        characters,
+        subtitleTemplates: DEFAULT_SUBTITLE_TEMPLATES,
+        hardAds: [],
+      }),
+    });
+  });
+}
+
+async function mockPopularSource(page: Page, previewUrl = "") {
+  await page.route("**/api/worker/remix/sources**", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        refreshing: false,
+        catalogStale: false,
+        errorsByAuthor: {},
+        sources: [
+          {
+            id: "source_responsive",
+            caption: "Responsive source",
+            sourceType: "video",
+            sourceLabel: "Popular Reel",
+            sourceRef: "https://example.com/reel/responsive",
+            autoDiscovered: true,
+            previewUrl,
+            posterUrl: "",
+          },
+        ],
+      }),
+    });
+  });
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    )
+    .toBe(true);
+}
+
+test("remix tabs stay keyboard-operable without horizontal overflow at 320 and 768 pixels", async ({
+  page,
+}) => {
+  const jobs = [
+    mockRemixJob({
+      id: "responsive_running",
+      title: "Responsive running task",
+      status: "PROCESSING",
+    }),
+    mockRemixJob({
+      id: "responsive_failed",
+      title: "Responsive failed task",
+      status: "FAILED",
+      errorMessage: "Worker stopped",
+    }),
+  ];
+  await mockBootstrap(page, () => jobs);
+  await mockPopularSource(page);
+
+  for (const width of [320, 768]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/create?mode=remix");
+
+    const remixTab = page.getByRole("tab", { name: /Remix/ });
+    const scriptTab = page.getByRole("tab", { name: /Script/ });
+    await expect(remixTab).toHaveAttribute("aria-selected", "true");
+    await remixTab.focus();
+    await remixTab.press("ArrowRight");
+    await expect(scriptTab).toHaveAttribute("aria-selected", "true");
+    await expect(scriptTab).toBeFocused();
+    await scriptTab.press("ArrowLeft");
+    await expect(remixTab).toHaveAttribute("aria-selected", "true");
+    await expect(remixTab).toBeFocused();
+    await expectNoHorizontalOverflow(page);
+    if (width === 320) {
+      for (const href of [
+        "/command-center",
+        "/create",
+        "/discovery",
+        "/production",
+        "/projects",
+        "/settings",
+      ]) {
+        await expect(
+          page.locator(`aside nav a[href="${href}"]`),
+        ).toHaveAccessibleName(/\S/);
+      }
+    }
+
+    await page.goto("/remix");
+    const runningTab = page.getByRole("tab", { name: /Running/ });
+    const attentionTab = page.getByRole("tab", { name: /Needs attention/ });
+    await expect(runningTab).toHaveAttribute("aria-selected", "true");
+    await runningTab.focus();
+    await runningTab.press("ArrowRight");
+    await expect(attentionTab).toHaveAttribute("aria-selected", "true");
+    await expect(attentionTab).toBeFocused();
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
+test("character picker keeps its choices scrollable and Done action pinned on a short phone", async ({
+  page,
+}) => {
+  const characters = [
+    DEFAULT_CHARACTERS[0],
+    ...Array.from({ length: 8 }, (_, index) => ({
+      id: index === 0 ? "peter_clean" : `peter_${index + 1}`,
+      label: index === 0 ? "Peter Clean" : `Peter ${index + 1}`,
+      slot: "right",
+      assetPath: `/assets/peter-${index + 1}.png`,
+      previewUrl: "",
+      voiceId: "",
+      description: `Peter option ${index + 1}`,
+    })),
+  ];
+  await mockBootstrap(page, () => [], characters);
+  await mockPopularSource(page);
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto("/create?mode=remix");
+
+  await expect(page.getByRole("button", { name: /^Next page$/ })).toBeEnabled();
+  await page.getByRole("button", { name: /^Next page$/ }).click();
+  const trigger = page.getByRole("button", {
+    name: /Select Peter appearance/,
+  });
+  await trigger.click();
+
+  const dialog = page.getByRole("dialog", { name: /Choose characters/i });
+  const done = dialog.getByRole("button", { name: /^Done$/ });
+  await expect(dialog).toBeVisible();
+  await expect(done).toBeVisible();
+  const dialogBox = await dialog.boundingBox();
+  const doneBox = await done.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(doneBox).not.toBeNull();
+  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(
+    480,
+  );
+  expect((doneBox?.y ?? 0) + (doneBox?.height ?? 0)).toBeLessThanOrEqual(480);
+
+  const lastChoice = dialog.getByText("Peter 8", { exact: true });
+  await lastChoice.scrollIntoViewIfNeeded();
+  await expect(lastChoice).toBeVisible();
+  await expect(done).toBeVisible();
+  await lastChoice.click();
+  await expect(dialog.getByRole("radio", { name: /Peter 8/ })).toBeChecked();
+  await done.click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("single-job action menu escapes clipping and the variant dialog keeps its footer visible", async ({
+  page,
+}) => {
+  const completed = mockRemixJob({
+    id: "portal_completed",
+    title: "Portal completed task",
+    status: "COMPLETED",
+    finalPath: "/tmp/portal-completed.mp4",
+  });
+  await mockBootstrap(page, () => [completed]);
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto("/remix");
+
+  const moreActions = page.getByRole("button", {
+    name: /More actions for Portal completed task/,
+  });
+  await moreActions.click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /^Retry$/ })).toBeVisible();
+  const menuBox = await menu.boundingBox();
+  expect(menuBox).not.toBeNull();
+  expect(menuBox?.x ?? -1).toBeGreaterThanOrEqual(0);
+  expect((menuBox?.x ?? 0) + (menuBox?.width ?? 0)).toBeLessThanOrEqual(320);
+  expect(menuBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect((menuBox?.y ?? 0) + (menuBox?.height ?? 0)).toBeLessThanOrEqual(480);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(moreActions).toBeFocused();
+
+  const createVariants = page.getByRole("button", {
+    name: /^Create variants$/,
+  });
+  await createVariants.click();
+  const dialog = page.getByRole("dialog", { name: /^Create variants$/ });
+  const submit = dialog.getByRole("button", { name: /^Create variants$/ });
+  const cancel = dialog.getByRole("button", { name: /^Cancel$/ });
+  await expect(dialog).toBeVisible();
+  await expect(submit).toBeVisible();
+  await expect(cancel).toBeVisible();
+  const dialogBox = await dialog.boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect((dialogBox?.y ?? 0) + (dialogBox?.height ?? 0)).toBeLessThanOrEqual(
+    480,
+  );
+  await dialog.getByText("Subtitle placement").scrollIntoViewIfNeeded();
+  await expect(dialog.getByText("Subtitle placement")).toBeVisible();
+  await expect(submit).toBeVisible();
+  await expect(cancel).toBeVisible();
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  await expect(createVariants).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("Select all only selects jobs visible in the current task filter", async ({
+  page,
+}) => {
+  const jobs = [
+    mockRemixJob({
+      id: "visible_running",
+      title: "Visible running task",
+      status: "PROCESSING",
+    }),
+    mockRemixJob({
+      id: "hidden_completed",
+      title: "Hidden completed task",
+      status: "COMPLETED",
+      finalPath: "/tmp/hidden-completed.mp4",
+      createdAt: "2026-07-14T07:00:00Z",
+    }),
+    mockRemixJob({
+      id: "hidden_failed",
+      title: "Hidden failed task",
+      status: "FAILED",
+      errorMessage: "Worker stopped",
+      createdAt: "2026-07-13T07:00:00Z",
+    }),
+  ];
+  await mockBootstrap(page, () => jobs);
+  await page.goto("/remix");
+
+  await page.getByRole("button", { name: /^Select all$/ }).click();
+  for (const checkbox of await page
+    .getByRole("checkbox", { name: "Select Visible running task" })
+    .all()) {
+    await expect(checkbox).toBeChecked();
+  }
+  await expect(
+    page.getByRole("button", { name: /^Pause selected \(1\)$/ }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: /^Start selected \(0\)$/ }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: /^Delete selected \(0\)$/ }),
+  ).toBeDisabled();
+
+  await page.getByRole("tab", { name: /Completed/ }).click();
+  for (const checkbox of await page
+    .getByRole("checkbox", { name: "Select Hidden completed task" })
+    .all()) {
+    await expect(checkbox).not.toBeChecked();
+  }
+  await expect(
+    page.getByRole("button", { name: /Pause selected/ }),
+  ).toHaveCount(0);
+});
+
+test("an unselected background failure does not take over Completed review or clear its selection", async ({
+  page,
+}) => {
+  let backgroundStatus: RemixJobStatus = "PROCESSING";
+  await mockBootstrap(page, () => [
+    mockRemixJob({
+      id: "background_task",
+      title: "Background task",
+      status: backgroundStatus,
+    }),
+    mockRemixJob({
+      id: "completed_review",
+      title: "Completed review task",
+      status: "COMPLETED",
+      finalPath: "/tmp/completed-review.mp4",
+      createdAt: "2026-07-14T07:00:00Z",
+    }),
+  ]);
+  await page.goto("/remix");
+
+  const completedTab = page.getByRole("tab", { name: /Completed/ });
+  await completedTab.click();
+  const completedCheckboxes = page.getByRole("checkbox", {
+    name: "Select Completed review task",
+  });
+  await completedCheckboxes.first().check();
+  const deleteSelected = page.getByRole("button", {
+    name: /^Delete selected \(1\)$/,
+  });
+  await expect(deleteSelected).toBeEnabled();
+
+  backgroundStatus = "FAILED";
+  await page.getByRole("button", { name: /^Refresh$/ }).click();
+  await expect(completedTab).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("heading", { name: "Completed review task" }),
+  ).toBeVisible();
+  for (const checkbox of await completedCheckboxes.all()) {
+    await expect(checkbox).toBeChecked();
+  }
+  await expect(deleteSelected).toBeEnabled();
+});
+
+test("activity rail counts every recent terminal failure while keeping its list compact", async ({
+  page,
+}) => {
+  const now = Date.now();
+  await mockBootstrap(page, () => [
+    mockRemixJob({
+      id: "recent_failure_one",
+      title: "Recent failure one",
+      status: "FAILED",
+      updatedAt: new Date(now - 1_000).toISOString(),
+    }),
+    mockRemixJob({
+      id: "recent_failure_two",
+      title: "Recent failure two",
+      status: "FAILED",
+      updatedAt: new Date(now - 2_000).toISOString(),
+    }),
+  ]);
+  await mockPopularSource(page);
+  await page.goto("/create?mode=remix");
+
+  const activitySummary = page
+    .locator("details")
+    .filter({ hasText: "Remix worker jobs" })
+    .locator("summary");
+  await expect(activitySummary).toContainText("2 failed");
+});
+
+test("a running task that fails during refresh stays selected in Needs attention", async ({
+  page,
+}) => {
+  let status: RemixJobStatus = "PROCESSING";
+  await mockBootstrap(page, () => [
+    mockRemixJob({
+      id: "transitioning_task",
+      title: "Transitioning task",
+      status,
+    }),
+  ]);
+  await page.route(
+    "**/api/worker/jobs/transitioning_task/retry",
+    async (route) => {
+      status = "QUEUED";
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify(
+          mockRemixJob({
+            id: "transitioning_task",
+            title: "Transitioning task",
+            status,
+          }),
+        ),
+      });
+    },
+  );
+  await page.goto("/remix");
+
+  await expect(page.getByRole("tab", { name: /Running/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Transitioning task" }),
+  ).toBeVisible();
+
+  status = "FAILED";
+  await page.getByRole("button", { name: /^Refresh$/ }).click();
+  await expect(
+    page.getByRole("tab", { name: /Needs attention/ }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("heading", { name: "Transitioning task" }),
+  ).toBeVisible();
+  await expect(page.getByText("Batch failed")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Retry$/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Show details/ })).toHaveCount(
+    0,
+  );
+
+  await page.getByRole("button", { name: /^Retry$/ }).click();
+  await expect(page.getByRole("tab", { name: /Running/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page.getByRole("heading", { name: "Transitioning task" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Transitioning task Queued 0\/1/ }),
+  ).toBeVisible();
+});
+
+test("failed jobs hide arbitrary internal paths and still explain missing error messages", async ({
+  page,
+}) => {
+  const internalPath = "/data/parkourforge/jobs/42/private-result.json";
+  const jobs = [
+    mockRemixJob({
+      id: "failed_path",
+      title: "Path failure",
+      status: "FAILED",
+      errorMessage: `Renderer crashed while reading ${internalPath}`,
+      updatedAt: "2026-07-15T09:00:00Z",
+    }),
+    mockRemixJob({
+      id: "failed_empty",
+      title: "Missing reason",
+      status: "FAILED",
+      updatedAt: "2026-07-15T08:00:00Z",
+    }),
+  ];
+  await mockBootstrap(page, () => jobs);
+  await page.goto("/remix");
+
+  await page.getByRole("tab", { name: /Needs attention/ }).click();
+  await expect(page.getByText("Batch failed")).toBeVisible();
+  await expect(page.getByText(internalPath, { exact: false })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Show details$/ }).click();
+  await expect(page.getByText(internalPath, { exact: false })).toBeVisible();
+
+  await page.getByRole("button", { name: /Missing reason Failed/ }).click();
+  await expect(page.getByText("Batch failed")).toBeVisible();
+  await expect(
+    page.getByText(/Open the task details or server log before retrying/i),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Retry$/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Show details$/ }),
+  ).toHaveCount(0);
+});
+
+test("output preview locks background scrolling and skips invisible video controls on error", async ({
+  page,
+}) => {
+  const completed = mockRemixJob({
+    id: "preview_accessibility",
+    title: "Preview accessibility task",
+    status: "COMPLETED",
+    finalPath: "/tmp/preview-accessibility.mp4",
+  });
+  const previewHref = `/ux-preview-error.mp4?expires=${Math.floor(Date.now() / 1000) + 600}&sig=test`;
+  await mockBootstrap(page, () => [completed]);
+  await page.route("**/api/library/remix-links", async (route) => {
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        ok: true,
+        links: { preview_accessibility: previewHref },
+      }),
+    });
+  });
+  await page.route("**/ux-preview-error.mp4*", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/plain",
+      body: "preview unavailable",
+    });
+  });
+  await page.goto("/remix");
+
+  const preview = page.getByRole("button", { name: /^Preview$/ });
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: /Preview remix output/i });
+  const close = dialog.getByRole("button", { name: /Close preview/i });
+  const retry = dialog.getByRole("button", { name: /Try preview again/i });
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await expect(retry).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
+    .toBe("hidden");
+
+  await close.press("Tab");
+  await expect(retry).toBeFocused();
+  await retry.press("Shift+Tab");
+  await expect(close).toBeFocused();
+  await expect(dialog.locator("video")).toHaveAttribute("tabindex", "-1");
+
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(preview).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
+    .not.toBe("hidden");
+});
+
+test("source preview returns focus, locks scrolling, and hides failed video controls", async ({
+  page,
+}) => {
+  await mockBootstrap(page, () => []);
+  await mockPopularSource(page, "/ux-source-preview-error.mp4");
+  await page.route("**/ux-source-preview-error.mp4*", async (route) => {
+    await route.fulfill({
+      status: 500,
+      contentType: "text/plain",
+      body: "source preview unavailable",
+    });
+  });
+  await page.goto("/create?mode=remix");
+
+  const preview = page.getByRole("button", { name: /Preview source/i });
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: /Preview source video/i });
+  const close = dialog.getByRole("button", { name: /Close source preview/i });
+  await expect(dialog).toBeVisible();
+  await expect(close).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: /Try preview again/i }),
+  ).toBeVisible();
+  await expect(dialog.locator("video")).toHaveAttribute("tabindex", "-1");
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
+    .toBe("hidden");
+
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(preview).toBeFocused();
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).overflow))
+    .not.toBe("hidden");
+});

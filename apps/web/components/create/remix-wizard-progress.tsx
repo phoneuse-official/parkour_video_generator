@@ -70,23 +70,23 @@ export function RemixWizardProgress({
                 aria-current={active ? "step" : undefined}
                 aria-label={label}
                 className={cn(
-                  "relative z-10 flex w-full min-w-0 flex-col items-center gap-2 px-1 text-center transition-colors focus-visible:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] focus-visible:ring-offset-4 focus-visible:ring-offset-[#090C10] [.light_&]:focus-visible:ring-offset-[#F4F6F8] xl:grid xl:grid-cols-[28px_minmax(0,1fr)] xl:items-start xl:gap-3 xl:px-0 xl:py-1.5 xl:text-left",
+                  "relative z-10 flex min-h-14 w-full min-w-0 flex-col items-center gap-2 px-1 text-center transition-colors focus-visible:rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] focus-visible:ring-offset-4 focus-visible:ring-offset-[#090C10] motion-reduce:transition-none [.light_&]:focus-visible:ring-offset-[#F4F6F8] xl:grid xl:min-h-11 xl:grid-cols-[28px_minmax(0,1fr)] xl:items-start xl:gap-3 xl:px-0 xl:py-1.5 xl:text-left",
                   active
                     ? "text-[#F3F5F7] [.light_&]:text-[#18212B]"
                     : complete
                       ? "text-[#A4ADB8] hover:text-[#F3F5F7] [.light_&]:text-[#667085] [.light_&]:hover:text-[#18212B]"
-                      : "text-[#707A87] hover:text-[#A4ADB8] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#667085]",
+                      : "text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#687383] [.light_&]:hover:text-[#344054]",
                   !available && "cursor-not-allowed opacity-50",
                 )}
               >
                 <span
                   className={cn(
-                    "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors",
+                    "grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums transition-colors motion-reduce:transition-none",
                     active
                       ? "bg-[#6375F5] text-white shadow-[0_0_0_4px_rgba(99,117,245,0.12)] [.light_&]:bg-[#4B5FDD]"
                       : complete
                         ? "border border-[#6375F5]/35 bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:border-[#4B5FDD]/25 [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]"
-                        : "border border-white/[0.1] bg-[#11161D] text-[#707A87] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#7C8795]",
+                        : "border border-white/[0.1] bg-[#11161D] text-[#8993A1] [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#687383]",
                   )}
                 >
                   {complete && !active ? <Check className="h-3.5 w-3.5" /> : id}
@@ -97,7 +97,7 @@ export function RemixWizardProgress({
                       {label}
                     </span>
                     <Icon
-                      className="hidden h-4 w-4 shrink-0 text-[#707A87] xl:block [.light_&]:text-[#7C8795]"
+                      className="hidden h-4 w-4 shrink-0 text-[#8993A1] xl:block [.light_&]:text-[#687383]"
                       aria-hidden="true"
                     />
                   </span>

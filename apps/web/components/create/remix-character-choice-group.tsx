@@ -58,9 +58,9 @@ export function RemixCharacterPortrait({
   className,
   sizes = "9rem",
 }: RemixCharacterPortraitProps) {
-  const [imageState, setImageState] = useState<
-    "loading" | "ready" | "error"
-  >("loading");
+  const [imageState, setImageState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const hasUsablePreview =
     Boolean(character.previewUrl) && imageState !== "error";
 
@@ -82,7 +82,7 @@ export function RemixCharacterPortrait({
           onLoad={() => setImageState("ready")}
           onError={() => setImageState("error")}
           className={cn(
-            "object-contain transition-opacity duration-200",
+            "object-contain transition-opacity duration-200 motion-reduce:transition-none",
             imageState === "ready" ? "opacity-100" : "opacity-0",
           )}
           style={characterPreviewStyle(character)}
@@ -92,7 +92,7 @@ export function RemixCharacterPortrait({
       )}
       {hasUsablePreview && imageState === "loading" ? (
         <span
-          className="absolute inset-0 animate-pulse bg-[#202630] [.light_&]:bg-[#e7eaef]"
+          className="absolute inset-0 animate-pulse bg-[#202630] motion-reduce:animate-none [.light_&]:bg-[#e7eaef]"
           aria-hidden="true"
         />
       ) : null}
@@ -131,7 +131,10 @@ export function RemixCharacterChoiceGroup({
           {characters.map((character) => {
             const selected = selectedId === character.id;
             return (
-              <label key={character.id} className="block min-w-0 cursor-pointer">
+              <label
+                key={character.id}
+                className="block min-w-0 cursor-pointer"
+              >
                 <input
                   type="radio"
                   name={groupName}
@@ -142,7 +145,7 @@ export function RemixCharacterChoiceGroup({
                 />
                 <span
                   className={cn(
-                    "relative flex min-w-0 flex-col rounded-[12px] border p-2 text-left transition duration-150 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[#6375F5] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#11161D] [.light_&]:peer-focus-visible:ring-[#4B5FDD] [.light_&]:peer-focus-visible:ring-offset-white",
+                    "relative flex min-w-0 flex-col rounded-[12px] border p-2 text-left transition duration-150 peer-focus-visible:outline-none peer-focus-visible:ring-2 peer-focus-visible:ring-[#6375F5] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#11161D] motion-reduce:transition-none [.light_&]:peer-focus-visible:ring-[#4B5FDD] [.light_&]:peer-focus-visible:ring-offset-white",
                     selected
                       ? "border-[#6375F5] bg-[#6375F5]/[0.09] [.light_&]:border-[#4B5FDD] [.light_&]:bg-[#EEF0FF]"
                       : "border-white/[0.08] bg-[#171D26] hover:border-white/[0.16] [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:hover:border-[#B8C1CD] [.light_&]:hover:bg-white",
@@ -154,7 +157,7 @@ export function RemixCharacterChoiceGroup({
                   />
                   <span className="mt-2 flex min-w-0 items-start gap-2 px-0.5 pb-0.5">
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
+                      <span className="line-clamp-2 min-h-10 break-words text-[13px] font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B] sm:min-h-0 sm:truncate">
                         {character.label}
                       </span>
                       {character.description ? (

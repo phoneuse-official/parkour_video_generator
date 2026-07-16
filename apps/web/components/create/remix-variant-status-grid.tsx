@@ -86,8 +86,14 @@ export function RemixVariantStatusGrid({
         className,
       )}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2.5 text-xs [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 px-3 py-2.5 text-xs [&::-webkit-details-marker]:hidden">
         <span className="font-semibold text-zinc-200 [.light_&]:text-zinc-800">
+          {variantJobs.length === 1
+            ? t("1 variant")
+            : t("{n} variants", { n: variantJobs.length })}
+          <span className="px-1.5 text-zinc-500" aria-hidden="true">
+            ·
+          </span>
           {t("{completed}/{total} complete", {
             completed: completedCount,
             total: variantJobs.length,
@@ -95,16 +101,17 @@ export function RemixVariantStatusGrid({
         </span>
         <span className="min-w-0 flex-1 truncate text-xs text-zinc-400 [.light_&]:text-zinc-500">
           {[
-            processingCount > 0
-              ? t("{n} running", { n: processingCount })
-              : "",
+            processingCount > 0 ? t("{n} running", { n: processingCount }) : "",
             queuedCount > 0 ? t("{n} queued", { n: queuedCount }) : "",
             failedCount > 0 ? t("{n} failed", { n: failedCount }) : "",
           ]
             .filter(Boolean)
             .join(" · ")}
         </span>
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 transition group-open:rotate-180" />
+        <ChevronDown
+          className="h-3.5 w-3.5 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383]"
+          aria-hidden="true"
+        />
       </summary>
       <div className="border-t border-white/[0.07] px-3 py-3 [.light_&]:border-zinc-200/70">
         <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-zinc-400 [.light_&]:text-zinc-500">

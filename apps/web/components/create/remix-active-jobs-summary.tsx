@@ -11,6 +11,8 @@ type RemixActiveJobsSummaryProps = {
   onRefresh: () => Promise<unknown>;
 };
 
+const RECENT_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 function completionPercent(group: RemixJobGroup): number {
   if (group.jobs.length === 0) return 0;
   const total = group.jobs.reduce(
@@ -18,6 +20,24 @@ function completionPercent(group: RemixJobGroup): number {
     0,
   );
   return Math.round(total / group.jobs.length);
+}
+
+function groupStatusDotClass(group: RemixJobGroup): string {
+  if (group.processingCount > 0) return "bg-[#6375F5]";
+  if (group.queuedCount > 0) return "bg-[#D7A63C]";
+  if (group.failedCount > 0) return "bg-[#F06F73]";
+  if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0)
+    return "bg-[#35B982]";
+  return "bg-[#707A87]";
+}
+
+function groupProgressClass(group: RemixJobGroup): string {
+  if (group.failedCount > 0) return "bg-[#F06F73]";
+  if (group.processingCount > 0) return "bg-[#6375F5] [.light_&]:bg-[#4B5FDD]";
+  if (group.queuedCount > 0) return "bg-[#D7A63C]";
+  if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0)
+    return "bg-[#35B982]";
+  return "bg-[#707A87]";
 }
 
 export function RemixActiveJobsSummary({
@@ -29,13 +49,23 @@ export function RemixActiveJobsSummary({
   const [refreshState, setRefreshState] = useState<
     "idle" | "refreshing" | "error"
   >("idle");
+  const [recentFailureCutoff, setRecentFailureCutoff] = useState<number | null>(
+    null,
+  );
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1280px)");
     const syncLayout = () => setWideLayout(media.matches);
+    const syncFailureCutoff = () =>
+      setRecentFailureCutoff(Date.now() - RECENT_FAILURE_WINDOW_MS);
     syncLayout();
+    syncFailureCutoff();
     media.addEventListener("change", syncLayout);
-    return () => media.removeEventListener("change", syncLayout);
+    const cutoffTimer = window.setInterval(syncFailureCutoff, 60_000);
+    return () => {
+      media.removeEventListener("change", syncLayout);
+      window.clearInterval(cutoffTimer);
+    };
   }, []);
 
   const activeGroups = groups
@@ -43,11 +73,19 @@ export function RemixActiveJobsSummary({
     .sort((left, right) =>
       right.latestUpdatedAt.localeCompare(left.latestUpdatedAt),
     );
-  const latestFailedGroup = groups
-    .filter((group) => group.activeCount === 0 && group.failedCount > 0)
-    .sort((left, right) =>
-      right.latestUpdatedAt.localeCompare(left.latestUpdatedAt),
-    )[0];
+  const recentFailedGroups = groups.filter((group) => {
+    const updatedAt = Date.parse(group.latestUpdatedAt);
+    return (
+      group.activeCount === 0 &&
+      group.failedCount > 0 &&
+      recentFailureCutoff !== null &&
+      Number.isFinite(updatedAt) &&
+      updatedAt >= recentFailureCutoff
+    );
+  });
+  const latestFailedGroup = [...recentFailedGroups].sort((left, right) =>
+    right.latestUpdatedAt.localeCompare(left.latestUpdatedAt),
+  )[0];
   const visibleGroups = [
     ...activeGroups.slice(0, latestFailedGroup ? 2 : 3),
     ...(latestFailedGroup ? [latestFailedGroup] : []),
@@ -58,7 +96,7 @@ export function RemixActiveJobsSummary({
   );
   const failedJobCount =
     activeGroups.reduce((total, group) => total + group.failedCount, 0) +
-    (latestFailedGroup?.failedCount ?? 0);
+    recentFailedGroups.reduce((total, group) => total + group.failedCount, 0);
 
   const workloadSummary = (
     <>
@@ -97,7 +135,7 @@ export function RemixActiveJobsSummary({
       <summary
         tabIndex={wideLayout ? -1 : 0}
         aria-disabled={wideLayout}
-        className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.025] [.light_&]:hover:bg-[#F6F7F9] xl:cursor-default xl:px-5 xl:py-4 [&::-webkit-details-marker]:hidden"
+        className="flex min-h-16 cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.025] motion-reduce:transition-none [.light_&]:hover:bg-[#F6F7F9] xl:cursor-default xl:px-5 xl:py-4 [&::-webkit-details-marker]:hidden"
       >
         <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-[#6375F5]/10 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]">
           <Activity className="h-4 w-4" aria-hidden="true" />
@@ -116,18 +154,18 @@ export function RemixActiveJobsSummary({
           </span>
         </span>
         <ChevronDown
-          className="h-4 w-4 shrink-0 text-[#707A87] transition group-open:rotate-180 [.light_&]:text-[#7C8795] xl:hidden"
+          className="h-4 w-4 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383] xl:hidden"
           aria-hidden="true"
         />
       </summary>
 
       <div className="border-t border-white/[0.07] [.light_&]:border-[#E8ECF0] xl:!block">
-        <div className="flex items-center justify-between px-5 pb-3 pt-4">
-          <div>
+        <div className="flex items-center justify-between px-5 pb-3 pt-4 xl:px-3 xl:py-2">
+          <div className="min-w-0 xl:pl-2">
             <div className="text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
               {t("Active workload")}
             </div>
-            <div className="mt-0.5 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
+            <div className="mt-0.5 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085] xl:hidden">
               {workloadSummary}
             </div>
           </div>
@@ -141,10 +179,10 @@ export function RemixActiveJobsSummary({
             title={
               refreshState === "refreshing" ? t("Refreshing...") : t("Refresh")
             }
-            className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition-colors hover:bg-white/[0.05] hover:text-[#F3F5F7] disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
           >
             <RefreshCw
-              className={`h-4 w-4 ${refreshState === "refreshing" ? "animate-spin" : ""}`}
+              className={`h-4 w-4 ${refreshState === "refreshing" ? "motion-safe:animate-spin" : ""}`}
               aria-hidden="true"
             />
           </button>
@@ -161,10 +199,13 @@ export function RemixActiveJobsSummary({
                 >
                   <div className="flex min-w-0 items-start gap-3">
                     <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${group.activeCount > 0 ? "bg-[#6375F5]" : "bg-[#F06F73]"}`}
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${groupStatusDotClass(group)}`}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
+                      <div
+                        title={group.title}
+                        className="truncate text-sm font-medium leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]"
+                      >
                         {group.title}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
@@ -192,7 +233,7 @@ export function RemixActiveJobsSummary({
                       <div className="mt-2.5 flex items-center gap-3">
                         <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08] [.light_&]:bg-[#E3E7EC]">
                           <span
-                            className="block h-full rounded-full bg-[#6375F5] transition-[width] [.light_&]:bg-[#4B5FDD]"
+                            className={`block h-full rounded-full transition-[width] motion-reduce:transition-none ${groupProgressClass(group)}`}
                             style={{ width: `${progress}%` }}
                           />
                         </span>
@@ -223,7 +264,7 @@ export function RemixActiveJobsSummary({
 
         <Link
           href="/remix"
-          className="flex items-center justify-between border-t border-white/[0.07] px-5 py-4 text-sm font-semibold text-[#C9D0D9] transition-colors hover:bg-white/[0.04] hover:text-white [.light_&]:border-[#E8ECF0] [.light_&]:text-[#4F5967] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
+          className="flex items-center justify-between border-t border-white/[0.07] px-5 py-4 text-sm font-semibold text-[#C9D0D9] transition-colors hover:bg-white/[0.04] hover:text-white motion-reduce:transition-none [.light_&]:border-[#E8ECF0] [.light_&]:text-[#4F5967] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B]"
         >
           {t("Open Remix")}
           <ArrowUpRight className="h-4 w-4" aria-hidden="true" />

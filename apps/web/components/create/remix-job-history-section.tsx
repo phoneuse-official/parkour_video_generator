@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import {
   Check,
   ChevronRight,
@@ -21,8 +27,6 @@ type RemixJobHistorySectionProps = {
   jobGroups: RemixJobGroup[];
   busy: string | null;
   busyActionReason: string | null;
-  allSelectableSelected: boolean;
-  selectAllDisabledReason: string | null;
   pauseSelectedDisabledReason: string | null;
   startSelectedDisabledReason: string | null;
   deleteSelectedDisabledReason: string | null;
@@ -34,7 +38,8 @@ type RemixJobHistorySectionProps = {
   renamingGroupId: string | null;
   renameDraft: string;
   setRenameDraft: Dispatch<SetStateAction<string>>;
-  toggleAllSelectedJobs: () => void;
+  toggleAllSelectedJobs: (jobs: Job[]) => void;
+  clearSelectedJobs: () => void;
   runBatchJobAction: (action: "pause" | "start") => Promise<void>;
   deleteSelectedJobs: () => Promise<void>;
   refreshJobs: () => Promise<unknown>;
@@ -76,7 +81,9 @@ function groupProgress(group: RemixJobGroup): number {
   );
 }
 
-function groupStatus(group: RemixJobGroup): "Running" | "Queued" | "Failed" | "Complete" {
+function groupStatus(
+  group: RemixJobGroup,
+): "Running" | "Queued" | "Failed" | "Complete" {
   if (group.processingCount > 0) return "Running";
   if (group.queuedCount > 0) return "Queued";
   if (group.failedCount > 0) return "Failed";
@@ -87,6 +94,13 @@ function statusDot(group: RemixJobGroup): string {
   if (group.processingCount > 0) return "bg-[#6F9CFF]";
   if (group.queuedCount > 0) return "bg-[#D7A63C]";
   if (group.failedCount > 0) return "bg-[#F06F73]";
+  return "bg-[#35B982]";
+}
+
+function progressTone(group: RemixJobGroup): string {
+  if (group.failedCount > 0) return "bg-[#F06F73]";
+  if (group.processingCount > 0) return "bg-[#6375F5] [.light_&]:bg-[#4B5FDD]";
+  if (group.queuedCount > 0) return "bg-[#D7A63C]";
   return "bg-[#35B982]";
 }
 
@@ -110,8 +124,6 @@ export function RemixJobHistorySection({
   jobGroups,
   busy,
   busyActionReason,
-  allSelectableSelected,
-  selectAllDisabledReason,
   pauseSelectedDisabledReason,
   startSelectedDisabledReason,
   deleteSelectedDisabledReason,
@@ -124,6 +136,7 @@ export function RemixJobHistorySection({
   renameDraft,
   setRenameDraft,
   toggleAllSelectedJobs,
+  clearSelectedJobs,
   runBatchJobAction,
   deleteSelectedJobs,
   refreshJobs,
@@ -159,15 +172,24 @@ export function RemixJobHistorySection({
     null,
   );
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const inspectorAnchorRef = useRef<HTMLDivElement>(null);
+  const previousActiveGroupIdsRef = useRef<Set<string> | null>(null);
   const filter =
-    requestedFilter ??
-    (activeGroups.length > 0 ? "active" : "completed");
+    requestedFilter ?? (activeGroups.length > 0 ? "active" : "completed");
   const visibleGroups =
     filter === "active"
       ? activeGroups
       : filter === "attention"
         ? attentionGroups
         : completedGroups;
+  const activeGroupKey = activeGroups.map((group) => group.id).join("\u0000");
+  const terminalFailedGroupKey = attentionGroups
+    .filter((group) => group.activeCount === 0)
+    .map((group) => group.id)
+    .join("\u0000");
+  const completedGroupKey = completedGroups
+    .map((group) => group.id)
+    .join("\u0000");
   const visibleGroupKey = visibleGroups.map((group) => group.id).join("\u0000");
   useEffect(() => {
     const visibleGroupIds = visibleGroupKey
@@ -179,12 +201,67 @@ export function RemixJobHistorySection({
         : (visibleGroupIds[0] ?? null),
     );
   }, [visibleGroupKey]);
+  useEffect(() => {
+    const currentActiveIds = new Set(
+      activeGroupKey ? activeGroupKey.split("\u0000") : [],
+    );
+    const previousActiveIds = previousActiveGroupIdsRef.current;
+    if (previousActiveIds) {
+      const resumedSelectedGroup =
+        selectedGroupId &&
+        currentActiveIds.has(selectedGroupId) &&
+        !previousActiveIds.has(selectedGroupId)
+          ? selectedGroupId
+          : null;
+      const failedIds = terminalFailedGroupKey
+        ? terminalFailedGroupKey.split("\u0000")
+        : [];
+      const completedIds = completedGroupKey
+        ? completedGroupKey.split("\u0000")
+        : [];
+      const failedTransition =
+        selectedGroupId &&
+        previousActiveIds.has(selectedGroupId) &&
+        failedIds.includes(selectedGroupId)
+          ? selectedGroupId
+          : null;
+      const completedTransition =
+        selectedGroupId &&
+        previousActiveIds.has(selectedGroupId) &&
+        completedIds.includes(selectedGroupId)
+          ? selectedGroupId
+          : null;
+      if (resumedSelectedGroup) {
+        clearSelectedJobs();
+        setRequestedFilter("active");
+        setSelectedGroupId(resumedSelectedGroup);
+      } else if (failedTransition) {
+        clearSelectedJobs();
+        setRequestedFilter("attention");
+        setSelectedGroupId(failedTransition);
+      } else if (completedTransition && currentActiveIds.size === 0) {
+        clearSelectedJobs();
+        setRequestedFilter("completed");
+        setSelectedGroupId(completedTransition);
+      }
+    }
+    previousActiveGroupIdsRef.current = currentActiveIds;
+  }, [
+    activeGroupKey,
+    clearSelectedJobs,
+    completedGroupKey,
+    selectedGroupId,
+    terminalFailedGroupKey,
+  ]);
   const selectedGroup =
     visibleGroups.find((group) => group.id === selectedGroupId) ??
     visibleGroups[0] ??
     null;
-  const hasJobs = jobGroups.length > 0;
   const hasSelection = selectedJobIds.size > 0;
+  const visibleJobs = visibleGroups.flatMap((group) => group.jobs);
+  const allVisibleSelected =
+    visibleJobs.length > 0 &&
+    visibleJobs.every((job) => selectedJobIds.has(job.id));
   const totals = jobGroups.reduce(
     (summary, group) => ({
       completed: summary.completed + group.completedJobs.length,
@@ -206,6 +283,28 @@ export function RemixJobHistorySection({
     },
     { id: "completed", label: "Completed", count: completedGroups.length },
   ];
+
+  const chooseFilter = (nextFilter: TaskFilter) => {
+    if (nextFilter === filter) return;
+    clearSelectedJobs();
+    setRequestedFilter(nextFilter);
+  };
+
+  const chooseGroup = (groupId: string) => {
+    setSelectedGroupId(groupId);
+    if (window.matchMedia("(min-width: 1280px)").matches) return;
+    window.requestAnimationFrame(() => {
+      const inspector = inspectorAnchorRef.current;
+      if (!inspector) return;
+      inspector.focus({ preventScroll: true });
+      inspector.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
+        block: "start",
+      });
+    });
+  };
 
   return (
     <section className="min-w-0">
@@ -238,7 +337,7 @@ export function RemixJobHistorySection({
                 onClick={() => void runBatchJobAction("pause")}
                 disabled={Boolean(pauseSelectedDisabledReason)}
                 title={pauseSelectedDisabledReason ?? undefined}
-                className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9]"
+                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#D7A63C] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
               >
                 <StopCircle className="h-3.5 w-3.5" />
                 {busy === "pause-batch"
@@ -250,7 +349,7 @@ export function RemixJobHistorySection({
                 onClick={() => void runBatchJobAction("start")}
                 disabled={Boolean(startSelectedDisabledReason)}
                 title={startSelectedDisabledReason ?? undefined}
-                className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#F6F7F9]"
+                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#8EA5FF] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#4B5FDD] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
               >
                 <Play className="h-3.5 w-3.5" />
                 {busy === "start-batch"
@@ -262,23 +361,23 @@ export function RemixJobHistorySection({
                 onClick={deleteSelectedJobs}
                 disabled={Boolean(deleteSelectedDisabledReason)}
                 title={deleteSelectedDisabledReason ?? undefined}
-                className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9]"
+                className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#F06F73] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 {t("Delete selected")} ({selectedDeleteCount})
               </button>
             </>
           ) : null}
-          {hasJobs ? (
+          {visibleJobs.length > 0 ? (
             <button
               type="button"
-              onClick={toggleAllSelectedJobs}
-              disabled={Boolean(selectAllDisabledReason)}
-              title={selectAllDisabledReason ?? undefined}
-              className="inline-flex h-9 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9]"
+              onClick={() => toggleAllSelectedJobs(visibleJobs)}
+              disabled={busy !== null}
+              title={busyActionReason ?? undefined}
+              className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
             >
               <Check className="h-3.5 w-3.5" />
-              {allSelectableSelected ? t("Clear selection") : t("Select all")}
+              {allVisibleSelected ? t("Clear selection") : t("Select all")}
             </button>
           ) : null}
           <button
@@ -286,7 +385,7 @@ export function RemixJobHistorySection({
             onClick={() => void refreshJobs()}
             disabled={busy !== null}
             title={busyActionReason ?? undefined}
-            className="inline-flex h-9 items-center gap-2 rounded-[10px] bg-[#6375F5] px-3 text-xs font-semibold text-white transition hover:bg-[#7383F7] disabled:opacity-45 [.light_&]:bg-[#4B5FDD]"
+            className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-white/[0.09] px-3 text-xs font-semibold text-[#C9D0D9] transition hover:bg-white/[0.04] disabled:opacity-45 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-9"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {t("Refresh")}
@@ -312,7 +411,8 @@ export function RemixJobHistorySection({
                   aria-selected={active}
                   aria-controls="remix-task-filter-panel"
                   tabIndex={active ? 0 : -1}
-                  onClick={() => setRequestedFilter(item.id)}
+                  aria-label={`${t(item.label)} ${item.count}`}
+                  onClick={() => chooseFilter(item.id)}
                   onKeyDown={(event) => {
                     const lastIndex = filters.length - 1;
                     const nextIndex =
@@ -329,7 +429,7 @@ export function RemixJobHistorySection({
                     event.preventDefault();
                     const nextFilter = filters[nextIndex];
                     if (!nextFilter) return;
-                    setRequestedFilter(nextFilter.id);
+                    chooseFilter(nextFilter.id);
                     window.requestAnimationFrame(() =>
                       document
                         .getElementById(`remix-task-filter-${nextFilter.id}`)
@@ -337,14 +437,16 @@ export function RemixJobHistorySection({
                     );
                   }}
                   className={cn(
-                    "relative min-w-0 px-2 pb-3 pt-2 text-xs font-medium transition after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:transition",
+                    "relative flex min-h-11 min-w-0 items-center justify-center gap-1 px-1 pb-3 pt-2 text-[11px] font-medium transition after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:transition sm:px-2 sm:text-xs",
                     active
                       ? "text-[#F3F5F7] after:bg-[#6375F5] [.light_&]:text-[#18212B] [.light_&]:after:bg-[#4B5FDD]"
-                      : "text-[#707A87] after:bg-transparent hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]",
+                      : "text-[#8993A1] after:bg-transparent hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]",
                   )}
                 >
-                  <span className="truncate">{t(item.label)}</span>
-                  <span className="ml-1.5 font-mono text-xs opacity-75">
+                  <span className="block min-w-0 text-center leading-4">
+                    {t(item.label)}
+                  </span>
+                  <span className="hidden shrink-0 font-mono text-xs opacity-75 sm:inline">
                     {item.count}
                   </span>
                 </button>
@@ -356,7 +458,7 @@ export function RemixJobHistorySection({
             id="remix-task-filter-panel"
             role="tabpanel"
             aria-labelledby={`remix-task-filter-${filter}`}
-            className="max-h-[30rem] overflow-y-auto xl:max-h-[calc(100vh-17rem)]"
+            className="max-h-[45dvh] overflow-y-auto sm:max-h-[30rem] xl:max-h-[calc(100vh-17rem)]"
           >
             {visibleGroups.length > 0 ? (
               visibleGroups.map((group) => {
@@ -366,7 +468,8 @@ export function RemixJobHistorySection({
                   selectedJobIds.has(jobId),
                 ).length;
                 const allSelected =
-                  groupJobIds.length > 0 && selectedCount === groupJobIds.length;
+                  groupJobIds.length > 0 &&
+                  selectedCount === groupJobIds.length;
                 const partiallySelected =
                   selectedCount > 0 && selectedCount < groupJobIds.length;
                 const progress = groupProgress(group);
@@ -395,7 +498,7 @@ export function RemixJobHistorySection({
                     </label>
                     <button
                       type="button"
-                      onClick={() => setSelectedGroupId(group.id)}
+                      onClick={() => chooseGroup(group.id)}
                       aria-pressed={selected}
                       className="group min-w-0 px-1 py-4 pr-4 text-left transition hover:bg-white/[0.025] [.light_&]:hover:bg-[#F8F9FB]"
                     >
@@ -414,7 +517,8 @@ export function RemixJobHistorySection({
                             <ChevronRight
                               className={cn(
                                 "h-4 w-4 shrink-0 text-[#707A87] transition group-hover:translate-x-0.5",
-                                selected && "text-[#8EA5FF] [.light_&]:text-[#4B5FDD]",
+                                selected &&
+                                  "text-[#8EA5FF] [.light_&]:text-[#4B5FDD]",
                               )}
                             />
                           </span>
@@ -434,19 +538,18 @@ export function RemixJobHistorySection({
                           </span>
                           <span className="mt-3 flex items-center gap-3">
                             <span
-                              role="progressbar"
-                              aria-label={group.title}
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                              aria-valuenow={progress}
+                              aria-hidden="true"
                               className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.07] [.light_&]:bg-[#E8ECF0]"
                             >
                               <span
-                                className="block h-full rounded-full bg-[#6375F5] [.light_&]:bg-[#4B5FDD]"
+                                className={cn(
+                                  "block h-full rounded-full",
+                                  progressTone(group),
+                                )}
                                 style={{ width: `${progress}%` }}
                               />
                             </span>
-                            <span className="w-8 text-right font-mono text-xs tabular-nums text-[#707A87] [.light_&]:text-[#7C8795]">
+                            <span className="w-8 text-right font-mono text-xs tabular-nums text-[#8993A1] [.light_&]:text-[#667085]">
                               {progress}%
                             </span>
                           </span>
@@ -457,7 +560,7 @@ export function RemixJobHistorySection({
                 );
               })
             ) : (
-              <div className="px-6 py-16 text-center text-sm leading-6 text-[#707A87] [.light_&]:text-[#667085]">
+              <div className="px-6 py-16 text-center text-sm leading-6 text-[#8993A1] [.light_&]:text-[#667085]">
                 {filter === "active"
                   ? t("No active workload")
                   : filter === "attention"
@@ -470,30 +573,36 @@ export function RemixJobHistorySection({
           </div>
         </div>
 
-        <RemixTaskInspector
-          group={selectedGroup}
-          busy={busy}
-          busyActionReason={busyActionReason}
-          selectedJobIds={selectedJobIds}
-          expandedErrorJobIds={expandedErrorJobIds}
-          renamingGroupId={renamingGroupId}
-          renameDraft={renameDraft}
-          setRenameDraft={setRenameDraft}
-          openRenameGroup={openRenameGroup}
-          cancelRenameGroup={cancelRenameGroup}
-          renameGroup={renameGroup}
-          cleanupFolderCache={cleanupFolderCache}
-          downloadJobBundle={downloadJobBundle}
-          toggleSelectedJob={toggleSelectedJob}
-          previewRemixJob={previewRemixJob}
-          downloadRemixJob={downloadRemixJob}
-          runJobAction={runJobAction}
-          retryJob={retryJob}
-          stopJobWithConfirmation={stopJobWithConfirmation}
-          openBatchVariantDialog={openBatchVariantDialog}
-          deleteJobWithConfirmation={deleteJobWithConfirmation}
-          toggleErrorDetails={toggleErrorDetails}
-        />
+        <div
+          ref={inspectorAnchorRef}
+          tabIndex={-1}
+          className="min-w-0 scroll-mt-4 outline-none"
+        >
+          <RemixTaskInspector
+            group={selectedGroup}
+            busy={busy}
+            busyActionReason={busyActionReason}
+            selectedJobIds={selectedJobIds}
+            expandedErrorJobIds={expandedErrorJobIds}
+            renamingGroupId={renamingGroupId}
+            renameDraft={renameDraft}
+            setRenameDraft={setRenameDraft}
+            openRenameGroup={openRenameGroup}
+            cancelRenameGroup={cancelRenameGroup}
+            renameGroup={renameGroup}
+            cleanupFolderCache={cleanupFolderCache}
+            downloadJobBundle={downloadJobBundle}
+            toggleSelectedJob={toggleSelectedJob}
+            previewRemixJob={previewRemixJob}
+            downloadRemixJob={downloadRemixJob}
+            runJobAction={runJobAction}
+            retryJob={retryJob}
+            stopJobWithConfirmation={stopJobWithConfirmation}
+            openBatchVariantDialog={openBatchVariantDialog}
+            deleteJobWithConfirmation={deleteJobWithConfirmation}
+            toggleErrorDetails={toggleErrorDetails}
+          />
+        </div>
       </div>
     </section>
   );

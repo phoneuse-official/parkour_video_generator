@@ -34,6 +34,14 @@ export function SourceVideoPreviewDialog({
     return () => window.clearTimeout(timeout);
   }, [attempt, previewState, video.previewUrl]);
 
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
   return (
     <Dialog.Root
       open
@@ -42,7 +50,7 @@ export function SourceVideoPreviewDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm motion-reduce:backdrop-blur-none" />
         <Dialog.Content className="fixed inset-0 z-50 grid h-dvh w-screen grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border-border bg-card shadow-2xl outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[94dvh] sm:w-[min(94vw,64rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border">
           <div className="flex items-start justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
             <div className="min-w-0">
@@ -62,7 +70,7 @@ export function SourceVideoPreviewDialog({
               <button
                 type="button"
                 aria-label={t("Close source preview")}
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] sm:h-9 sm:w-9"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -87,6 +95,8 @@ export function SourceVideoPreviewDialog({
               autoPlay
               playsInline
               preload="metadata"
+              tabIndex={previewState === "ready" ? 0 : -1}
+              aria-hidden={previewState !== "ready"}
               aria-label={t("Source video preview: {title}", { title })}
               onLoadStart={() => setPreviewState("loading")}
               onLoadedMetadata={() => setPreviewState("ready")}
@@ -96,7 +106,7 @@ export function SourceVideoPreviewDialog({
               onStalled={() => setPreviewState("loading")}
               onError={() => setPreviewState("error")}
               className={cn(
-                "relative z-10 h-full w-full bg-black object-contain transition-opacity",
+                "relative z-10 h-full w-full bg-black object-contain transition-opacity motion-reduce:transition-none",
                 previewState === "ready" ? "opacity-100" : "opacity-0",
               )}
             />
@@ -108,7 +118,7 @@ export function SourceVideoPreviewDialog({
                 className="absolute inset-0 z-20 grid place-items-center bg-black/45 px-6 text-center"
               >
                 <div className="rounded-xl border border-white/10 bg-black/65 px-5 py-4 text-sm text-white shadow-xl">
-                  <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" />
+                  <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin motion-reduce:animate-none" />
                   {t("Loading source video preview...")}
                 </div>
               </div>
@@ -127,7 +137,7 @@ export function SourceVideoPreviewDialog({
                       setPreviewState("loading");
                       setAttempt((current) => current + 1);
                     }}
-                    className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                    className="mx-auto mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
                   >
                     <RotateCcw className="h-4 w-4" />
                     {t("Try preview again")}
@@ -147,7 +157,7 @@ export function SourceVideoPreviewDialog({
                 href={sourceHref}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 font-semibold text-blue-300 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-[#AAB5FF] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] [.light_&]:text-[#4B5FDD] [.light_&]:hover:text-[#3144B8] sm:min-h-0"
               >
                 {t("Open original source")}
                 <ExternalLink className="h-3.5 w-3.5" />

@@ -38,17 +38,23 @@ export function ReleaseIntegrityBanner() {
 
   if (!payload || payload.aligned === true) return null;
   const mismatch = payload.aligned === false;
-  const versionLabel = (value: string | undefined) =>
-    value && value !== "unknown" ? value : t("unknown");
+  const message = mismatch
+    ? t("Release mismatch: Vercel and VPS are running different code.")
+    : t("Release identity could not be verified.");
+  const currentVersion = payload.current?.shortSha !== "unknown" ? payload.current?.shortSha : undefined;
+  const workerVersion = payload.worker?.shortSha !== "unknown" ? payload.worker?.shortSha : undefined;
+  const hasKnownVersion = Boolean(currentVersion || workerVersion);
   return (
     <div className={`sticky top-0 z-30 flex min-h-8 items-center gap-2 border-b bg-[#11161D]/95 px-4 py-1.5 text-xs backdrop-blur [.light_&]:bg-white/95 ${mismatch ? "border-[#F06F73]/35 text-[#F6A0A4] [.light_&]:text-[#C83E48]" : "border-[#D7A63C]/25 text-[#D7B866] [.light_&]:border-[#D7A63C]/30 [.light_&]:text-[#8A6718]"}`}>
       {mismatch ? <GitCompareArrows className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
-      <span className="font-medium">
-        {mismatch ? t("Release mismatch: Vercel and VPS are running different code.") : t("Release identity could not be verified.")}
+      <span className="min-w-0 flex-1 truncate font-medium" title={message}>
+        {message}
       </span>
-      <span className="font-mono text-[11px] text-current/65">
-        {versionLabel(payload.current?.shortSha)} / {versionLabel(payload.worker?.shortSha)}
-      </span>
+      {hasKnownVersion ? (
+        <span className="hidden shrink-0 font-mono text-[11px] text-current/65 sm:inline">
+          {currentVersion ?? "—"} / {workerVersion ?? "—"}
+        </span>
+      ) : null}
     </div>
   );
 }

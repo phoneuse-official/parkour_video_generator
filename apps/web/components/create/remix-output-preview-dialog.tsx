@@ -37,6 +37,14 @@ export function RemixOutputPreviewDialog({
     closeButtonRef.current?.focus();
   }, []);
 
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
+
   const handleDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -46,8 +54,11 @@ export function RemixOutputPreviewDialog({
     if (event.key === "Tab") {
       const focusable = Array.from(
         dialogRef.current?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])',
+          'button:not([disabled]):not([hidden]), a[href]:not([aria-hidden="true"]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), video[controls]:not([aria-hidden="true"]):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"]):not([aria-hidden="true"])',
         ) ?? [],
+      ).filter(
+        (element) =>
+          !element.closest("[hidden]") && element.getClientRects().length > 0,
       );
       if (focusable.length === 0) return;
       const first = focusable[0];
@@ -78,7 +89,7 @@ export function RemixOutputPreviewDialog({
       role="dialog"
       aria-modal="true"
       aria-labelledby="remix-preview-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-0 backdrop-blur-sm motion-reduce:backdrop-blur-none sm:p-4"
       onClick={onClose}
       onKeyDown={handleDialogKeyDown}
     >
@@ -100,7 +111,7 @@ export function RemixOutputPreviewDialog({
             type="button"
             onClick={onClose}
             aria-label={t("Close preview")}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5] sm:h-9 sm:w-9"
           >
             <X className="h-4 w-4" />
           </button>
@@ -114,6 +125,9 @@ export function RemixOutputPreviewDialog({
             autoPlay
             playsInline
             preload="metadata"
+            tabIndex={previewState === "ready" ? 0 : -1}
+            aria-hidden={previewState !== "ready"}
+            aria-label={`${t("Preview remix output")}: ${job.title}`}
             onLoadStart={() => setPreviewState("loading")}
             onLoadedMetadata={() => setPreviewState("ready")}
             onCanPlay={() => setPreviewState("ready")}
@@ -122,7 +136,7 @@ export function RemixOutputPreviewDialog({
             onStalled={() => setPreviewState("loading")}
             onError={() => setPreviewState("error")}
             className={cn(
-              "h-full min-h-0 w-full bg-black object-contain transition-opacity",
+              "h-full min-h-0 w-full bg-black object-contain transition-opacity motion-reduce:transition-none",
               previewState === "ready" ? "opacity-100" : "opacity-0",
             )}
           />
@@ -134,7 +148,7 @@ export function RemixOutputPreviewDialog({
               className="absolute inset-0 grid place-items-center bg-black/55 px-6 text-center"
             >
               <div className="rounded-xl border border-white/10 bg-black/70 px-5 py-4 text-sm text-white shadow-xl">
-                <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" />
+                <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin motion-reduce:animate-none" />
                 {t("Preparing signed preview...")}
               </div>
             </div>
@@ -150,7 +164,7 @@ export function RemixOutputPreviewDialog({
                 <button
                   type="button"
                   onClick={() => void retry()}
-                  className="mx-auto mt-4 inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
+                  className="mx-auto mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 font-semibold hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6375F5]"
                 >
                   <RotateCcw className="h-4 w-4" />
                   {t("Try preview again")}

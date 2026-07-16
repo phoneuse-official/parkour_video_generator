@@ -78,6 +78,9 @@ describe("Remix source video preview", () => {
     assert.match(dialog, /Loading source video preview/);
     assert.match(dialog, /Unable to load this source preview/);
     assert.match(dialog, /Try preview again/);
+    assert.match(dialog, /document\.body\.style\.overflow = "hidden"/);
+    assert.match(dialog, /tabIndex=\{previewState === "ready" \? 0 : -1\}/);
+    assert.match(dialog, /aria-hidden=\{previewState !== "ready"\}/);
     assert.match(
       dialog,
       /window\.setTimeout\(\(\) => setPreviewState\("error"\), 12_000\)/,

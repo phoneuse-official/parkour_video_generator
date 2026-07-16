@@ -1,6 +1,7 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { Send, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import type { Character, HardAd, Job, SubtitleTemplate } from "@/types";
@@ -38,211 +39,245 @@ export function RemixBatchVariantDialog({
   onSubmit,
 }: RemixBatchVariantDialogProps) {
   const t = useT();
+  const closeDialog = () => {
+    if (busy !== "batch") setBatchVariantDraft(null);
+  };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="batch-variants-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-      onClick={() => {
-        if (busy !== "batch") {
-          setBatchVariantDraft(null);
-        }
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) closeDialog();
       }}
     >
-      <section
-        className="w-full max-w-2xl rounded-lg border border-border bg-card shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-border px-5 py-4">
-          <div className="min-w-0">
-            <h2 id="batch-variants-title" className="text-base font-semibold">
-              {t("Create variants")}
-            </h2>
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {batchVariantDraft.title}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBatchVariantDraft(null)}
-            disabled={busy === "batch"}
-            aria-label={t("Close create variants")}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted disabled:opacity-50"
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#05070A]/76 backdrop-blur-sm motion-reduce:backdrop-blur-none" />
+        <Dialog.Content
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const trigger = Array.from(
+              document.querySelectorAll<HTMLElement>(
+                "[data-remix-variant-trigger], [data-remix-job-menu-trigger]",
+              ),
+            ).find(
+              (element) =>
+                element.dataset.remixVariantTrigger ===
+                  batchVariantDraft.jobId ||
+                element.dataset.remixJobMenuTrigger === batchVariantDraft.jobId,
+            );
+            window.requestAnimationFrame(() => trigger?.focus());
+          }}
+          onEscapeKeyDown={(event) => {
+            if (busy === "batch") event.preventDefault();
+          }}
+          onPointerDownOutside={(event) => {
+            if (busy === "batch") event.preventDefault();
+          }}
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[calc(100dvh-0.75rem)] overflow-hidden rounded-t-[22px] border border-white/[0.08] bg-[#11161D] text-[#F3F5F7] shadow-[0_-20px_60px_rgba(0,0,0,0.45)] outline-none [.light_&]:border-[#DDE3EA] [.light_&]:bg-white [.light_&]:text-[#18212B] [.light_&]:shadow-[0_-18px_50px_rgba(28,39,52,0.14)] sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,42rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-[18px]"
+        >
+          <form
+            className="grid max-h-[calc(100dvh-0.75rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-h-[88dvh]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void onSubmit();
+            }}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="grid gap-4 px-5 py-5 sm:grid-cols-2">
-          <label className="block text-sm">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Variant count")}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={batchVariantDraft.count}
-              onChange={(event) => {
-                const count = Number(event.target.value || "1");
-                setBatchVariantDraft((current) =>
-                  current
-                    ? { ...current, count: Math.max(1, Math.min(100, count)) }
-                    : current,
-                );
-              }}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            />
-          </label>
+            <div className="flex items-start justify-between gap-4 border-b border-white/[0.07] px-4 py-4 [.light_&]:border-[#DDE3EA] sm:px-5">
+              <div className="min-w-0">
+                <Dialog.Title className="text-base font-semibold tracking-[-0.01em]">
+                  {t("Create variants")}
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 line-clamp-2 break-words text-xs leading-5 text-[#8993A1] [.light_&]:text-[#687383]">
+                  {batchVariantDraft.title}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  disabled={busy === "batch"}
+                  aria-label={t("Close create variants")}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-white/[0.09] text-[#A4ADB8] transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50 motion-reduce:transition-none [.light_&]:border-[#DDE3EA] [.light_&]:text-[#667085] [.light_&]:hover:bg-[#F6F7F9] [.light_&]:hover:text-[#18212B] sm:h-9 sm:w-9"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="grid min-h-0 gap-4 overflow-y-auto overscroll-contain px-4 py-5 sm:grid-cols-2 sm:px-5">
+              <label className="block text-sm">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Variant count")}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={batchVariantDraft.count}
+                  onChange={(event) => {
+                    const count = Number(event.target.value || "1");
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            count: Math.max(1, Math.min(100, count)),
+                          }
+                        : current,
+                    );
+                  }}
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                />
+              </label>
 
-          <label className="block text-sm">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Left track")}
-            </span>
-            <select
-              value={batchVariantDraft.leftCharacterId}
-              onChange={(event) =>
-                setBatchVariantDraft((current) =>
-                  current
-                    ? { ...current, leftCharacterId: event.target.value }
-                    : current,
-                )
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            >
-              {leftCharacters.map((character) => (
-                <option key={character.id} value={character.id}>
-                  {character.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="block text-sm">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Left track")}
+                </span>
+                <select
+                  value={batchVariantDraft.leftCharacterId}
+                  onChange={(event) =>
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? { ...current, leftCharacterId: event.target.value }
+                        : current,
+                    )
+                  }
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                >
+                  {leftCharacters.map((character) => (
+                    <option key={character.id} value={character.id}>
+                      {character.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="block text-sm">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Peter appearance")}
-            </span>
-            <select
-              value={batchVariantDraft.peterCharacterId}
-              onChange={(event) =>
-                setBatchVariantDraft((current) =>
-                  current
-                    ? { ...current, peterCharacterId: event.target.value }
-                    : current,
-                )
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            >
-              {peterCharacters.map((character) => (
-                <option key={character.id} value={character.id}>
-                  {character.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="block text-sm">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Peter appearance")}
+                </span>
+                <select
+                  value={batchVariantDraft.peterCharacterId}
+                  onChange={(event) =>
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? { ...current, peterCharacterId: event.target.value }
+                        : current,
+                    )
+                  }
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                >
+                  {peterCharacters.map((character) => (
+                    <option key={character.id} value={character.id}>
+                      {character.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="block text-sm">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Tail Hard Ad")}
-            </span>
-            <select
-              value={batchVariantDraft.hardAdId}
-              onChange={(event) =>
-                setBatchVariantDraft((current) =>
-                  current
-                    ? { ...current, hardAdId: event.target.value }
-                    : current,
-                )
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            >
-              <option value="">{t("No Ad")}</option>
-              {enabledHardAds.map((ad) => (
-                <option key={ad.id} value={ad.id}>
-                  {[ad.label, ad.brand, ad.variant].filter(Boolean).join(" - ")}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="block text-sm">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Tail Hard Ad")}
+                </span>
+                <select
+                  value={batchVariantDraft.hardAdId}
+                  onChange={(event) =>
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? { ...current, hardAdId: event.target.value }
+                        : current,
+                    )
+                  }
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                >
+                  <option value="">{t("No Ad")}</option>
+                  {enabledHardAds.map((ad) => (
+                    <option key={ad.id} value={ad.id}>
+                      {[ad.label, ad.brand, ad.variant]
+                        .filter(Boolean)
+                        .join(" - ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="block text-sm">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Subtitle template")}
-            </span>
-            <select
-              value={batchVariantDraft.subtitleTemplateId}
-              onChange={(event) =>
-                setBatchVariantDraft((current) =>
-                  current
-                    ? { ...current, subtitleTemplateId: event.target.value }
-                    : current,
-                )
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            >
-              {subtitleTemplates.map((template) => (
-                <option key={template.id} value={template.id}>
-                  {template.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="block text-sm">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Subtitle template")}
+                </span>
+                <select
+                  value={batchVariantDraft.subtitleTemplateId}
+                  onChange={(event) =>
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? { ...current, subtitleTemplateId: event.target.value }
+                        : current,
+                    )
+                  }
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                >
+                  {subtitleTemplates.map((template) => (
+                    <option key={template.id} value={template.id}>
+                      {template.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="block text-sm sm:col-span-2">
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-              {t("Subtitle placement")}
-            </span>
-            <select
-              value={batchVariantDraft.subtitlePosition}
-              onChange={(event) =>
-                setBatchVariantDraft((current) =>
-                  current
-                    ? {
-                        ...current,
-                        subtitlePosition: event.target
-                          .value as Job["subtitlePosition"],
-                      }
-                    : current,
-                )
-              }
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-blue-500"
-            >
-              <option value="safe">
-                {t("Character-safe middle subtitles")}
-              </option>
-              <option value="bottom">
-                {t("Character-safe bottom subtitles")}
-              </option>
-              <option value="center">{t("Upper center subtitles")}</option>
-              <option value="none">{t("No subtitles")}</option>
-            </select>
-          </label>
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
-          <button
-            type="button"
-            onClick={() => setBatchVariantDraft(null)}
-            disabled={busy === "batch"}
-            className="rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50"
-          >
-            {t("Cancel")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void onSubmit()}
-            disabled={
-              busy !== null ||
-              !batchVariantDraft.leftCharacterId ||
-              !batchVariantDraft.peterCharacterId
-            }
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-          >
-            <Send className="h-4 w-4" />
-            {busy === "batch" ? t("Queueing...") : t("Create variants")}
-          </button>
-        </div>
-      </section>
-    </div>
+              <label className="block text-sm sm:col-span-2">
+                <span className="mb-2 block text-xs font-medium text-[#A4ADB8] [.light_&]:text-[#667085]">
+                  {t("Subtitle placement")}
+                </span>
+                <select
+                  value={batchVariantDraft.subtitlePosition}
+                  onChange={(event) =>
+                    setBatchVariantDraft((current) =>
+                      current
+                        ? {
+                            ...current,
+                            subtitlePosition: event.target
+                              .value as Job["subtitlePosition"],
+                          }
+                        : current,
+                    )
+                  }
+                  className="h-11 w-full rounded-[10px] border border-white/[0.09] bg-[#0D1117] px-3 text-base outline-none transition focus:border-[#6375F5] focus:ring-2 focus:ring-[#6375F5]/20 [.light_&]:border-[#DDE3EA] [.light_&]:bg-[#F8F9FB] [.light_&]:focus:border-[#4B5FDD] sm:h-10 sm:text-sm"
+                >
+                  <option value="safe">
+                    {t("Character-safe middle subtitles")}
+                  </option>
+                  <option value="bottom">
+                    {t("Character-safe bottom subtitles")}
+                  </option>
+                  <option value="center">{t("Upper center subtitles")}</option>
+                  <option value="none">{t("No subtitles")}</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-white/[0.07] bg-[#11161D] px-4 py-4 [.light_&]:border-[#DDE3EA] [.light_&]:bg-white sm:px-5">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  disabled={busy === "batch"}
+                  className="h-11 rounded-[10px] border border-white/[0.09] px-4 text-sm font-semibold text-[#C9D0D9] transition hover:bg-white/[0.05] disabled:opacity-50 [.light_&]:border-[#DDE3EA] [.light_&]:text-[#344054] [.light_&]:hover:bg-[#F6F7F9] sm:h-10"
+                >
+                  {t("Cancel")}
+                </button>
+              </Dialog.Close>
+              <button
+                type="submit"
+                disabled={
+                  busy !== null ||
+                  !batchVariantDraft.leftCharacterId ||
+                  !batchVariantDraft.peterCharacterId
+                }
+                className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[#6375F5] px-4 text-sm font-semibold text-white transition hover:bg-[#7383F7] disabled:cursor-not-allowed disabled:bg-[#252B35] disabled:text-[#707A87] [.light_&]:bg-[#4B5FDD] [.light_&]:disabled:bg-[#E8ECF0] [.light_&]:disabled:text-[#7C8795] sm:h-10"
+              >
+                <Send className="h-4 w-4" />
+                {busy === "batch" ? t("Queueing...") : t("Create variants")}
+              </button>
+            </div>
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

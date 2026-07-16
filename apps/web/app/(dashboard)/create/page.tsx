@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { Clapperboard, FileText, MonitorPlay, Upload } from "lucide-react";
 import { ExclusiveClientPanel } from "@/components/create/exclusive-client-panel";
 import { RemixVideoPanel } from "@/components/create/remix-video-panel";
@@ -13,6 +13,8 @@ import {
 } from "@/components/create/script-intake-panel";
 
 type CreateTab = "script" | "remix" | "exclusive";
+
+const CREATE_TABS: CreateTab[] = ["remix", "script", "exclusive"];
 
 export default function CreatePage() {
   const t = useT();
@@ -79,13 +81,39 @@ export default function CreatePage() {
     }
   }, []);
 
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentTab: CreateTab,
+  ) => {
+    const currentIndex = CREATE_TABS.indexOf(currentTab);
+    const lastIndex = CREATE_TABS.length - 1;
+    const nextIndex =
+      event.key === "ArrowRight"
+        ? (currentIndex + 1) % CREATE_TABS.length
+        : event.key === "ArrowLeft"
+          ? (currentIndex - 1 + CREATE_TABS.length) % CREATE_TABS.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? lastIndex
+              : null;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = CREATE_TABS[nextIndex];
+    if (!nextTab) return;
+    setActiveTab(nextTab);
+    window.requestAnimationFrame(() =>
+      document.getElementById(`create-mode-tab-${nextTab}`)?.focus(),
+    );
+  };
+
   return (
     <main className="min-h-screen bg-[#090C10] px-4 py-6 text-[#F3F5F7] [.light_&]:bg-[#F4F6F8] [.light_&]:text-[#18212B] sm:px-6 xl:px-8">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-6">
         <header className="border-b border-white/[0.07] pb-4 [.light_&]:border-[#DDE3EA]">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#6375F5]/12 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD]">
+          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex items-start gap-3 sm:items-center">
+              <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#6375F5]/12 text-[#8E9AFF] [.light_&]:bg-[#EEF0FF] [.light_&]:text-[#4B5FDD] sm:mt-0">
                 <Clapperboard className="h-4 w-4" />
               </div>
               <div className="max-w-3xl">
@@ -110,17 +138,21 @@ export default function CreatePage() {
             <div
               role="tablist"
               aria-label={t("Video generation mode")}
-              className="grid w-full grid-cols-3 border-b border-white/[0.07] [.light_&]:border-[#DDE3EA] sm:w-auto sm:min-w-[34rem]"
+              className="grid w-full min-w-0 grid-cols-3 border-b border-white/[0.07] [.light_&]:border-[#DDE3EA] xl:w-auto xl:min-w-[34rem]"
             >
               <button
+                id="create-mode-tab-remix"
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "remix"}
+                aria-controls="create-mode-panel"
+                tabIndex={activeTab === "remix" ? 0 : -1}
                 onClick={() => setActiveTab("remix")}
+                onKeyDown={(event) => handleTabKeyDown(event, "remix")}
                 className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "remix"
                     ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
+                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <Upload className="h-4 w-4" />
@@ -130,14 +162,18 @@ export default function CreatePage() {
                 </span>
               </button>
               <button
+                id="create-mode-tab-script"
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "script"}
+                aria-controls="create-mode-panel"
+                tabIndex={activeTab === "script" ? 0 : -1}
                 onClick={() => setActiveTab("script")}
+                onKeyDown={(event) => handleTabKeyDown(event, "script")}
                 className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "script"
                     ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
+                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <FileText className="h-4 w-4" />
@@ -147,14 +183,18 @@ export default function CreatePage() {
                 </span>
               </button>
               <button
+                id="create-mode-tab-exclusive"
                 type="button"
                 role="tab"
                 aria-selected={activeTab === "exclusive"}
+                aria-controls="create-mode-panel"
+                tabIndex={activeTab === "exclusive" ? 0 : -1}
                 onClick={() => setActiveTab("exclusive")}
+                onKeyDown={(event) => handleTabKeyDown(event, "exclusive")}
                 className={`relative inline-flex h-11 items-center justify-center gap-2 border-b-2 px-3 text-sm font-medium transition ${
                   activeTab === "exclusive"
                     ? "border-[#6375F5] text-[#F3F5F7] [.light_&]:border-[#4B5FDD] [.light_&]:text-[#18212B]"
-                    : "border-transparent text-[#707A87] hover:text-[#C9D0D9] [.light_&]:text-[#7C8795] [.light_&]:hover:text-[#344054]"
+                    : "border-transparent text-[#8993A1] hover:text-[#C9D0D9] [.light_&]:text-[#667085] [.light_&]:hover:text-[#344054]"
                 }`}
               >
                 <MonitorPlay className="h-4 w-4" />
@@ -165,25 +205,26 @@ export default function CreatePage() {
           </div>
         </header>
 
-        {activeTab === "script" ? (
-          <ScriptIntakePanel
-            initialSeedType={initialSeedType}
-            initialSeedValue={initialSeedValue}
-            initialSourceUrl={initialSourceUrl}
-            initialCandidateId={initialCandidateId}
-            initialSourceMedia={initialSourceMedia}
-          />
-        ) : activeTab === "remix" ? (
-          <section
-            role="tabpanel"
-            aria-label={t("Source-video remix")}
-            className="min-w-0"
-          >
+        <section
+          id="create-mode-panel"
+          role="tabpanel"
+          aria-labelledby={`create-mode-tab-${activeTab}`}
+          className="min-w-0"
+        >
+          {activeTab === "script" ? (
+            <ScriptIntakePanel
+              initialSeedType={initialSeedType}
+              initialSeedValue={initialSeedValue}
+              initialSourceUrl={initialSourceUrl}
+              initialCandidateId={initialCandidateId}
+              initialSourceMedia={initialSourceMedia}
+            />
+          ) : activeTab === "remix" ? (
             <RemixVideoPanel view="create" />
-          </section>
-        ) : (
-          <ExclusiveClientPanel />
-        )}
+          ) : (
+            <ExclusiveClientPanel />
+          )}
+        </section>
       </div>
     </main>
   );
