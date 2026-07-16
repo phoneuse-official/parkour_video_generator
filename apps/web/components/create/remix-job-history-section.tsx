@@ -342,6 +342,7 @@ export function RemixJobHistorySection({
               {selectedActiveJobIds.length > 0 ? (
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={() => void runBatchJobAction("pause")}
                   disabled={Boolean(pauseSelectedDisabledReason)}
@@ -357,6 +358,7 @@ export function RemixJobHistorySection({
               {selectedStartableJobIds.length > 0 ? (
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={() => void runBatchJobAction("start")}
                   disabled={Boolean(startSelectedDisabledReason)}
@@ -372,6 +374,7 @@ export function RemixJobHistorySection({
               {selectedDeleteCount > 0 ? (
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={deleteSelectedJobs}
                   disabled={Boolean(deleteSelectedDisabledReason)}

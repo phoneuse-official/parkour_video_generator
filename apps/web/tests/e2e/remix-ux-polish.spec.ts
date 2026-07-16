@@ -257,8 +257,10 @@ test("spatial controls preserve state with reduced motion and opaque contrast fa
   const reveal = page.locator("[data-spatial-reveal]:visible").first();
   const control = page.locator("[data-spatial-control]:visible").first();
   const glass = page.locator('[data-spatial-surface="glass"]:visible').first();
+  const primary = page.locator("[data-spatial-primary]:visible").first();
   await expect(reveal).toBeVisible();
   await expect(glass).toBeVisible();
+  await expect(primary).toBeVisible();
   await expect
     .poll(() => reveal.evaluate((node) => getComputedStyle(node).animationName))
     .toBe("none");
@@ -285,6 +287,19 @@ test("spatial controls preserve state with reduced motion and opaque contrast fa
   });
   expect(material.backdrop).toBe("none");
   expect(material.backgroundImage).toBe("none");
+  const primaryMaterial = await primary.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      backdrop:
+        style.backdropFilter ||
+        (style as CSSStyleDeclaration & { webkitBackdropFilter?: string })
+          .webkitBackdropFilter ||
+        "none",
+      backgroundImage: style.backgroundImage,
+    };
+  });
+  expect(primaryMaterial.backdrop).toBe("none");
+  expect(primaryMaterial.backgroundImage).toBe("none");
 
   const remixTab = page.getByRole("tab", { name: /Remix/ });
   const scriptTab = page.getByRole("tab", { name: /Script/ });
@@ -378,6 +393,133 @@ test("character picker keeps its choices scrollable and Done action pinned on a 
   await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
   await expectNoHorizontalOverflow(page);
+});
+
+test("active 69-variant progress stays visible, wraps, and updates from polling", async ({
+  page,
+}) => {
+  let bootstrapCalls = 0;
+  let advanced = false;
+  const liveJobs = () => {
+    const parent = mockRemixJob({
+      id: "live_batch_parent",
+      title: "Live batch",
+      status: "PROCESSING",
+      progress: advanced ? 72 : 46,
+    });
+    const variants = Array.from({ length: 69 }, (_, index) => {
+      const variantIndex = index + 1;
+      const completedThrough = advanced ? 60 : 58;
+      const runningThrough = advanced ? 67 : 66;
+      const status: RemixJobStatus =
+        variantIndex <= completedThrough
+          ? "COMPLETED"
+          : variantIndex <= runningThrough
+            ? "PROCESSING"
+            : "QUEUED";
+      return mockRemixJob({
+        id: `live_batch_variant_${variantIndex}`,
+        title: "Live batch",
+        parentJobId: parent.id,
+        variantIndex,
+        status,
+        progress:
+          status === "COMPLETED" ? 100 : status === "PROCESSING" ? 65 : 0,
+      });
+    });
+    return [parent, ...variants];
+  };
+
+  await mockBootstrap(page, () => {
+    bootstrapCalls += 1;
+    return liveJobs();
+  });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/remix");
+
+  const liveMap = page.locator('[data-remix-variant-map="live"]');
+  await expect(liveMap).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: /variant status map/ }),
+  ).toHaveCount(1);
+  await expect(liveMap).toContainText("58/69 complete");
+  await expect(liveMap).toContainText("8 running · 3 queued");
+  const liveStatus = liveMap.getByRole("status");
+  await expect(liveStatus).toContainText("Running now");
+  await expect(liveStatus).toContainText("58/69 complete");
+  await expect(liveStatus).toContainText("8 running · 3 queued");
+  await expect(liveMap.locator("summary")).toHaveCount(0);
+  await expect(
+    liveMap.getByRole("progressbar", { name: "Total progress" }),
+  ).toHaveAttribute("aria-valuenow", "92");
+  await expect(liveMap.getByRole("listitem")).toHaveCount(69);
+
+  const firstCell = liveMap.getByRole("listitem").first();
+  const lastCell = liveMap.getByRole("listitem").last();
+  const firstBox = await firstCell.boundingBox();
+  const lastBox = await lastCell.boundingBox();
+  expect(firstBox).not.toBeNull();
+  expect(lastBox).not.toBeNull();
+  expect(firstBox?.width ?? 0).toBeGreaterThanOrEqual(31.5);
+  expect(firstBox?.height ?? 0).toBeGreaterThanOrEqual(31.5);
+  expect(lastBox?.y ?? 0).toBeGreaterThan(firstBox?.y ?? 0);
+  await expectNoHorizontalOverflow(page);
+
+  await page.evaluate(() => {
+    document.body.dataset.pollSentinel = "kept";
+  });
+  const callsBeforeUpdate = bootstrapCalls;
+  advanced = true;
+  await expect
+    .poll(() => bootstrapCalls, { timeout: 8_000 })
+    .toBeGreaterThan(callsBeforeUpdate);
+  await expect(liveMap).toContainText("60/69 complete");
+  await expect(liveMap).toContainText("7 running · 2 queued");
+  await expect(liveStatus).toContainText("60/69 complete");
+  await expect(liveStatus).toContainText("7 running · 2 queued");
+  await expect(
+    liveMap.getByRole("listitem", { name: "Variant 59: Done" }),
+  ).toBeVisible();
+  await expect(
+    liveMap.getByRole("progressbar", { name: "Total progress" }),
+  ).toHaveAttribute("aria-valuenow", "94");
+  await expect
+    .poll(() => page.evaluate(() => document.body.dataset.pollSentinel))
+    .toBe("kept");
+
+  await page.setViewportSize({ width: 768, height: 720 });
+  await expect(liveMap).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+});
+
+test("finished variant maps return to compact history", async ({ page }) => {
+  const parent = mockRemixJob({
+    id: "finished_batch_parent",
+    title: "Finished batch",
+    status: "COMPLETED",
+    finalPath: "/tmp/finished-batch.mp4",
+  });
+  await mockBootstrap(page, () => [
+    parent,
+    ...Array.from({ length: 4 }, (_, index) =>
+      mockRemixJob({
+        id: `finished_batch_variant_${index + 1}`,
+        title: "Finished batch",
+        parentJobId: parent.id,
+        variantIndex: index + 1,
+        status: "COMPLETED",
+        finalPath: `/tmp/finished-batch-${index + 1}.mp4`,
+      }),
+    ),
+  ]);
+  await page.goto("/remix");
+
+  const historyMap = page.locator('[data-remix-variant-map="history"]');
+  await expect(historyMap).toBeVisible();
+  await expect(historyMap).not.toHaveAttribute("open", "");
+  await expect(historyMap.getByRole("listitem")).toHaveCount(0);
+  await historyMap.locator("summary").click();
+  await expect(historyMap.getByRole("listitem")).toHaveCount(4);
 });
 
 test("single-job action menu escapes clipping and the variant dialog keeps its footer visible", async ({

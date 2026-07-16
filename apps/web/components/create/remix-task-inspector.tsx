@@ -173,6 +173,9 @@ export function RemixTaskInspector({
   const leadJobs = primaryJobs.length > 0 ? primaryJobs : [group.primaryJob];
   const leadJobIds = new Set(leadJobs.map((job) => job.id));
   const variantJobs = group.jobs.filter((job) => !leadJobIds.has(job.id));
+  const hasLiveVariantProgress = variantJobs.some(
+    (job) => job.status === "PROCESSING" || job.status === "QUEUED",
+  );
   const attentionVariantJobs = variantJobs.filter(
     (job) => job.status === "PROCESSING" || job.status === "FAILED",
   );
@@ -215,7 +218,12 @@ export function RemixTaskInspector({
     <aside
       data-spatial-surface="content"
       aria-labelledby="remix-task-inspector-title"
-      className="min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white xl:sticky xl:top-6 xl:grid xl:max-h-[calc(100dvh-3rem)] xl:grid-rows-[auto_minmax(0,1fr)]"
+      className={cn(
+        "min-w-0 overflow-hidden rounded-[20px] border border-white/[0.08] bg-[#11161D] [.light_&]:border-white/90 [.light_&]:bg-white xl:sticky xl:top-6 xl:grid xl:max-h-[calc(100dvh-3rem)]",
+        hasLiveVariantProgress
+          ? "xl:grid-rows-[auto_auto_minmax(0,1fr)]"
+          : "xl:grid-rows-[auto_minmax(0,1fr)]",
+      )}
     >
       <header className="border-b border-white/[0.07] px-5 py-4 [.light_&]:border-[#E4E8EE]">
         <div className="flex min-w-0 items-start justify-between gap-3">
@@ -283,6 +291,7 @@ export function RemixTaskInspector({
                   </button>
                   <button
                     data-spatial-control
+                    data-spatial-button="glass"
                     type="button"
                     onClick={cancelRenameGroup}
                     disabled={busy !== null}
@@ -305,6 +314,7 @@ export function RemixTaskInspector({
                 </h2>
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   onClick={() => openRenameGroup(group)}
                   disabled={busy !== null}
@@ -369,6 +379,7 @@ export function RemixTaskInspector({
             {cleanableJobIds.length > 0 ? (
               <button
                 data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 onClick={() =>
                   void cleanupFolderCache(
@@ -412,18 +423,24 @@ export function RemixTaskInspector({
         )}
       </header>
 
+      {hasLiveVariantProgress ? (
+        <div
+          data-remix-live-progress-dock
+          className="border-b border-white/[0.07] px-4 py-4 [.light_&]:border-[#DCE2EA]"
+        >
+          <RemixVariantStatusGrid group={group} />
+        </div>
+      ) : null}
+
       <div
         ref={inspectorBodyRef}
         className="min-h-0 space-y-4 overflow-y-auto px-4 py-4"
       >
-        {group.variantCount > 0 ? (
+        {group.variantCount > 0 && !hasLiveVariantProgress ? (
           <RemixVariantStatusGrid group={group} />
         ) : null}
 
-        <section
-          aria-label={t("{title} variant status map", { title: group.title })}
-          className="overflow-hidden border-y border-white/[0.07] [.light_&]:border-[#E4E8EE]"
-        >
+        <section className="overflow-hidden border-y border-white/[0.07] [.light_&]:border-[#E4E8EE]">
           <div className="divide-y divide-white/[0.07] [.light_&]:divide-[#ece9e6]">
             {visibleJobs.map(renderJobRow)}
           </div>

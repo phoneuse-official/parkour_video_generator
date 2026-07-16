@@ -203,6 +203,7 @@ export function CompactRemixJobRow({
             <>
               <button
                 data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 onClick={onPreview}
                 disabled={disabled}
@@ -213,6 +214,7 @@ export function CompactRemixJobRow({
               </button>
               <button
                 data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 onClick={onDownload}
                 disabled={disabled}
@@ -225,6 +227,7 @@ export function CompactRemixJobRow({
               {showPrimaryCreateVariants && (
                 <button
                   data-spatial-control
+                  data-spatial-button="glass"
                   type="button"
                   data-remix-variant-trigger={job.id}
                   onClick={onCreateVariants}
@@ -242,6 +245,7 @@ export function CompactRemixJobRow({
             <DropdownMenu.Trigger asChild>
               <button
                 data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 data-remix-job-menu-trigger={job.id}
                 className="inline-flex h-11 w-11 items-center justify-center rounded-[10px] border border-border text-muted-foreground hover:bg-muted hover:text-foreground lg:h-9 lg:w-9"
@@ -349,6 +353,7 @@ export function CompactRemixJobRow({
             {errorSummary.canShowDetails && (
               <button
                 data-spatial-control
+                data-spatial-button="glass"
                 type="button"
                 onClick={onToggleError}
                 aria-controls={errorDetailsId}

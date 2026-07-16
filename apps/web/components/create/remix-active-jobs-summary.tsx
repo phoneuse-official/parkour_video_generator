@@ -118,15 +118,10 @@ export function RemixActiveJobsSummary({
     }
   };
 
-  return (
-    <details
-      data-spatial-surface="glass"
-      data-spatial-activity
-      className="group relative min-w-0 overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
+  const activityHeader = (collapsible: boolean) => (
+    <span
+      className={`flex min-h-[4.5rem] items-center gap-3 px-4 py-3.5 ${collapsible ? "" : "border-b border-white/[0.07] [.light_&]:border-[#DCE2EA]"}`}
     >
-      <summary
-        className="flex min-h-[4.5rem] cursor-pointer list-none items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] motion-reduce:transition-none [.light_&]:hover:bg-white/45 [.light_&]:focus-visible:ring-[#4B5FDD] [&::-webkit-details-marker]:hidden"
-      >
         <span
           role="progressbar"
           aria-label={t("Total progress")}
@@ -143,7 +138,13 @@ export function RemixActiveJobsSummary({
             aria-hidden="true"
           />
           <span className="absolute inset-[3px] rounded-full bg-[#11151C]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] [.light_&]:bg-white/85" />
-          <Activity className="relative h-4 w-4" aria-hidden="true" />
+          {activeJobCount > 0 ? (
+            <span className="relative text-[9px] font-bold tabular-nums tracking-[-0.04em]">
+              {activeProgress}%
+            </span>
+          ) : (
+            <Activity className="relative h-4 w-4" aria-hidden="true" />
+          )}
           {activeJobCount > 0 || failedJobCount > 0 ? (
             <span
               className={`absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[#11161D] [.light_&]:border-white ${activeJobCount > 0 ? "bg-[#6375F5] shadow-[0_0_0_3px_rgba(99,117,245,0.12)]" : "bg-[#F06F73]"}`}
@@ -151,20 +152,33 @@ export function RemixActiveJobsSummary({
           ) : null}
         </span>
         <span className="min-w-0 flex-1 text-left">
-          <span className="block truncate text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
+          <span className="block text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
             {t("Remix worker jobs")}
           </span>
-          <span className="mt-0.5 block truncate text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
-            {workloadSummary}
+          <span className="mt-0.5 flex min-w-0 items-center justify-between gap-2 text-xs leading-[18px] text-[#A4ADB8] [.light_&]:text-[#667085]">
+            <span className="truncate">{workloadSummary}</span>
+            {!collapsible ? (
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-semibold text-[#AAB5FF] [.light_&]:text-[#4057D0]">
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-[#6F8CFF] shadow-[0_0_0_4px_rgba(99,117,245,0.11)] motion-safe:animate-pulse"
+                  aria-hidden="true"
+                />
+                {t("Running now")}
+              </span>
+            ) : null}
           </span>
         </span>
-        <ChevronDown
-          className="h-4 w-4 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383]"
-          aria-hidden="true"
-        />
-      </summary>
+        {collapsible ? (
+          <ChevronDown
+            className="h-4 w-4 shrink-0 text-[#8993A1] transition group-open:rotate-180 motion-reduce:transition-none [.light_&]:text-[#687383]"
+            aria-hidden="true"
+          />
+        ) : null}
+      </span>
+  );
 
-      <div className="border-t border-white/[0.07] [.light_&]:border-[#E8ECF0]">
+  const activityBody = (
+      <div className={activeJobCount > 0 ? "" : "border-t border-white/[0.07] [.light_&]:border-[#E8ECF0]"}>
         <div className="flex items-center justify-between px-5 pb-3 pt-4">
           <div className="min-w-0">
             <div className="text-sm font-semibold leading-5 text-[#F3F5F7] [.light_&]:text-[#18212B]">
@@ -278,6 +292,33 @@ export function RemixActiveJobsSummary({
           <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
         </Link>
       </div>
+  );
+
+  if (activeJobCount > 0) {
+    return (
+      <section
+        data-spatial-surface="glass"
+        data-spatial-activity
+        data-spatial-live-window
+        aria-label={t("Remix worker jobs")}
+        className="relative min-w-0 overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
+      >
+        {activityHeader(false)}
+        {activityBody}
+      </section>
+    );
+  }
+
+  return (
+    <details
+      data-spatial-surface="glass"
+      data-spatial-activity
+      className="group relative min-w-0 overflow-hidden rounded-[24px] border border-white/[0.1] bg-[#11161D]/70 [.light_&]:border-white/85 [.light_&]:bg-white/65"
+    >
+      <summary className="cursor-pointer list-none transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8E9AFF] motion-reduce:transition-none [.light_&]:hover:bg-white/45 [.light_&]:focus-visible:ring-[#4B5FDD] [&::-webkit-details-marker]:hidden">
+        {activityHeader(true)}
+      </summary>
+      {activityBody}
     </details>
   );
 }

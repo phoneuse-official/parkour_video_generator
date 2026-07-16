@@ -59,6 +59,9 @@ describe("frontend UX boundaries", () => {
     assert.match(spatial, /forced-colors: active/);
     assert.match(spatial, /var\(--forge-ease,/);
     assert.match(spatial, /\[data-spatial-casting-caption\]/);
+    assert.match(spatial, /\[data-spatial-progress-map\]/);
+    assert.match(spatial, /\[data-spatial-status-cell\]/);
+    assert.match(spatial, /\[data-spatial-progress-fill\]/);
     assert.match(
       spatial,
       /\.peer:focus-visible \+ \[data-spatial-casting-option\]/,
@@ -293,13 +296,22 @@ describe("frontend UX boundaries", () => {
     assert.match(history, /node\.indeterminate = partiallySelected/);
     assert.match(history, /partiallySelected \? "mixed" : allSelected/);
     assert.match(inspector, /<RemixVariantStatusGrid/);
+    assert.match(inspector, /data-remix-live-progress-dock/);
+    assert.match(inspector, /hasLiveVariantProgress/);
     assert.match(inspector, /attentionVariantJobs/);
     assert.match(inspector, /secondaryVariantJobs/);
     assert.match(inspector, /aria-expanded=\{secondaryExpanded\}/);
     assert.match(inspector, /hidden=\{!secondaryExpanded\}/);
     assert.match(inspector, /role="progressbar"/);
+    assert.match(variants, /data-remix-variant-map="live"/);
+    assert.match(variants, /data-remix-variant-map="history"/);
+    assert.match(variants, /<section/);
     assert.match(variants, /<details/);
     assert.doesNotMatch(variants, /<details[^>]*\sopen(?:=|\s|>)/);
+    assert.match(variants, /role="progressbar"/);
+    assert.match(variants, /aria-live=\{live \? "polite" : undefined\}/);
+    assert.match(variants, /role="list"/);
+    assert.match(variants, /role="listitem"/);
     assert.match(activeSummary, /const activeJobCount = activeGroups\.reduce/);
     assert.match(activeSummary, /const recentFailedGroups = groups\.filter/);
     assert.match(activeSummary, /const latestFailedGroup = \[\.\.\.recentFailedGroups\]/);
@@ -307,6 +319,7 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /href="\/remix"/);
     assert.match(activeSummary, /t\("No active workload"\)/);
     assert.match(activeSummary, /data-spatial-activity/);
+    assert.match(activeSummary, /data-spatial-live-window/);
     assert.match(activeSummary, /const activeProgress =/);
     assert.match(activeSummary, /conic-gradient/);
     assert.match(activeSummary, /role="progressbar"/);

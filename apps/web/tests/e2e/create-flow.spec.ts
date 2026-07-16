@@ -747,7 +747,7 @@ test("remix upload shows readable text for non-JSON server failures", async ({
   ).toBeVisible();
 });
 
-test("remix create shows a compact active-work summary that opens the task center", async ({
+test("remix create keeps active work visible and opens the task center", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -853,15 +853,11 @@ test("remix create shows a compact active-work summary that opens the task cente
   });
 
   await page.goto("/create?mode=remix");
-  const summary = page
-    .locator("summary")
-    .filter({ hasText: "Remix worker jobs" });
-  const summaryPanel = summary.locator("xpath=..");
-  await expect(summary).toContainText("3 active");
-  await expect(summary).toContainText("1 failed");
-  await expect(summaryPanel).not.toHaveAttribute("open", "");
-  await summary.click();
-  await expect(summaryPanel).toHaveAttribute("open", "");
+  const liveWindow = page.locator("[data-spatial-live-window]");
+  await expect(liveWindow).toBeVisible();
+  await expect(liveWindow).toContainText("3 active");
+  await expect(liveWindow).toContainText("1 failed");
+  await expect(liveWindow.locator("summary")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Refresh", exact: true }).first(),
   ).toBeVisible();
