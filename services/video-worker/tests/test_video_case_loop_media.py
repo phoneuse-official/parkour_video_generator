@@ -91,6 +91,138 @@ class VideoCaseLoopMediaTests(unittest.TestCase):
         self.assertEqual(calls[0][calls[0].index("-ss") + 1], "36.000")
         self.assertEqual(calls[1][calls[1].index("-ss") + 1], "35.201")
 
+    def test_bottom_template_candidate_is_preserved_without_active_negative_track(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+
+        kept = video_case_loop.prune_template_regions([region], target_time=4.0)
+
+        self.assertEqual(kept, [region])
+
+    def test_bottom_template_candidate_is_preserved_when_negative_track_does_not_overlap(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.1, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            subtitle_tracks=subtitle_tracks,
+        )
+
+        self.assertEqual(kept, [region])
+
+    def test_bottom_template_candidate_is_preserved_when_overlapping_track_is_inactive(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 5.0,
+                "end": 6.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.65, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            subtitle_tracks=subtitle_tracks,
+        )
+
+        self.assertEqual(kept, [region])
+
+    def test_bottom_template_candidate_is_preserved_for_low_confidence_overlap(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 0,
+                "band_norm": {"x": 0.65, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            subtitle_tracks=subtitle_tracks,
+        )
+
+        self.assertEqual(kept, [region])
+
+    def test_bottom_template_candidate_is_preserved_for_malformed_profile_geometry(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": "invalid", "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            subtitle_tracks=subtitle_tracks,
+        )
+
+        self.assertEqual(kept, [region])
+
+    def test_bottom_template_candidate_is_pruned_for_active_overlapping_subtitle_track(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        events: list[dict[str, object]] = []
+        subtitle_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "band_norm": {"x": 0.65, "y": 0.8, "w": 0.3, "h": 0.1},
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            subtitle_tracks=subtitle_tracks,
+            events=events,
+        )
+
+        self.assertEqual(kept, [])
+        self.assertEqual(events[0]["rule"], "negative_profile_template_region")
+        self.assertEqual(events[0]["sources"], ["subtitle"])
+
+    def test_bottom_template_candidate_is_pruned_for_active_overlapping_character_track(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.72, "w": 0.22, "h": 0.18}
+        character_tracks = [
+            {
+                "start": 3.0,
+                "end": 5.0,
+                "confidence": 100,
+                "regions_norm": [{"shape": "rect", "x": 0.75, "y": 0.75, "w": 0.2, "h": 0.2}],
+            }
+        ]
+
+        kept = video_case_loop.prune_template_regions(
+            [region],
+            target_time=4.0,
+            character_tracks=character_tracks,
+        )
+
+        self.assertEqual(kept, [])
+
+    def test_non_bottom_center_template_candidate_keeps_existing_prune_behavior(self) -> None:
+        region = {"shape": "rect", "x": 0.7, "y": 0.55, "w": 0.22, "h": 0.18}
+
+        kept = video_case_loop.prune_template_regions([region], target_time=4.0)
+
+        self.assertEqual(kept, [])
+
 
 if __name__ == "__main__":
     unittest.main()
