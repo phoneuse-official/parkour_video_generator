@@ -4071,12 +4071,16 @@ def create_batch_variants(job_id: str, request: BatchVariantsRequest) -> dict[st
     parent_work_dir = Path(str(row["work_dir"] or ""))
     if not full_remix_for_hard_ad_change and not parent_work_dir.exists():
         raise HTTPException(status_code=400, detail="Parent job work dir is missing; this video cannot be used as a batch master.")
-    if project_mode == "growth" and not full_remix_for_hard_ad_change:
-        case_video, case_plan, _ = resolve_batch_case_artifacts(parent_work_dir)
-        if case_video is None:
-            raise HTTPException(status_code=400, detail="Parent job is missing the case video needed for batch variants.")
-        if case_plan is None:
-            raise HTTPException(status_code=400, detail="Parent job is missing scene plan data needed for batch variants.")
+    if project_mode == "growth":
+        # A hard-ad change re-runs the whole remix from the source (the ad is
+        # concatenated into the source before planning), so the parent's case
+        # artifacts are irrelevant and must not be required here.
+        if not full_remix_for_hard_ad_change:
+            case_video, case_plan, _ = resolve_batch_case_artifacts(parent_work_dir)
+            if case_video is None:
+                raise HTTPException(status_code=400, detail="Parent job is missing the case video needed for batch variants.")
+            if case_plan is None:
+                raise HTTPException(status_code=400, detail="Parent job is missing scene plan data needed for batch variants.")
     elif project_mode == "ad":
         editor_state = row_to_job(row).get("editorState") or {}
         final_path = Path(str(row["final_path"] or ""))
