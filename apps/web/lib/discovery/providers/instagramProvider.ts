@@ -181,6 +181,26 @@ export function extractInstagramMediaFromApifyItem(item: Record<string, unknown>
   });
 }
 
+/** Short human title for list UIs: the caption's descriptive sentence without
+ * the #hashtag/@mention spam. The FULL caption still goes into `text` for
+ * search/analysis, so nothing is lost by keeping `title` concise. */
+function conciseInstagramTitle(caption: string, nativeId: string): string {
+  let base = caption
+    .replace(/[#＃][\p{L}\p{N}_]+/gu, " ")
+    .replace(/[@＠][\p{L}\p{N}_.]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!base) {
+    // Caption was nothing but tags — surface the tag words themselves.
+    base = caption.replace(/[#＃@＠]/gu, " ").replace(/\s+/g, " ").trim();
+  }
+  if (!base) return `Instagram reel ${nativeId}`;
+  if (base.length <= 80) return base;
+  const cut = base.slice(0, 80);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${cut.slice(0, lastSpace > 40 ? lastSpace : 80).trimEnd()}…`;
+}
+
 function captionText(item: Record<string, unknown>, raw: Record<string, unknown>): string {
   const caption = nestedRecord(item, ["caption"]);
   return (
@@ -270,7 +290,7 @@ function candidateFromItem(
     authorDisplayName: authorHandle || null,
     postedAt: stringField(item, ["postedAt", "publishedAt", "timestamp", "upload_date", "taken_at_date", "taken_at_iso"]) || null,
     fetchedAt: new Date().toISOString(),
-    title: caption ? caption.slice(0, 120) : `Instagram reel ${nativeId}`,
+    title: conciseInstagramTitle(caption, nativeId),
     text,
     metrics: {
       likes,
