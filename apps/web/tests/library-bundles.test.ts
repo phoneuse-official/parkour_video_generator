@@ -100,6 +100,36 @@ describe("Library bundle manifests", () => {
     );
   });
 
+  it("packages a whole-group download around a member whose file was reclaimed, but keeps hand-picked ids strict", async () => {
+    await addArtifact("production:grp-a", "group:reclaimed", "Group A");
+    await addArtifact("production:grp-b", "group:reclaimed", "Group B");
+    await addArtifact("production:grp-gone", "group:reclaimed", "Group gone");
+    // Simulate the disk autocleaner reclaiming a completed render while its
+    // artifact row lingers — the exact state that made the 291-video Dapital
+    // batch download fail with an all-or-nothing "打包失败".
+    await rm(store.getRenderArtifact("production:grp-gone")!.filePath);
+
+    const route = await import("../app/api/library/bundles/route");
+    const groupResponse = await route.POST(new NextRequest("http://localhost/api/library/bundles", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-parkourforge-worker-proxy-token": workerToken },
+      body: JSON.stringify({ pipeline: "production", groupId: "group:reclaimed", label: "reclaimed-group" }),
+    }));
+    const groupBody = await groupResponse.json() as { bundle?: { count?: number }; error?: string };
+    assert.equal(groupResponse.status, 200, groupBody.error);
+    assert.equal(groupBody.bundle?.count, 2);
+
+    // Hand-picked ids must still fail loudly so the operator learns a chosen
+    // video is gone (unchanged strict contract).
+    await assert.rejects(
+      bundles.createLibraryBundle(
+        ["production:grp-a", "production:grp-b", "production:grp-gone"],
+        "explicit-must-be-complete",
+      ),
+      /Bundle is incomplete.*production:grp-gone/,
+    );
+  });
+
   it("removes expired and invalid manifests without touching active manifests", async () => {
     const bundleDir = path.join(root, "history", "library-bundles");
     await mkdir(bundleDir, { recursive: true });

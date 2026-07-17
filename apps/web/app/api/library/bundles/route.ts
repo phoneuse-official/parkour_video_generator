@@ -51,6 +51,11 @@ async function post(request: NextRequest) {
     const manifest = await createLibraryBundle(
       ids,
       typeof body?.label === "string" ? body.label : undefined,
+      // A whole-group download resolves its IDs from the artifact store, so a
+      // few members may point at files already reclaimed off disk. Package the
+      // rest rather than failing the entire archive. Hand-picked `ids`
+      // selections stay strict so a missing chosen video still surfaces.
+      hasGroup ? { tolerateMissing: true } : undefined,
     );
     const pathname = `/api/library/file/bundle/${manifest.id}`;
     return NextResponse.json({

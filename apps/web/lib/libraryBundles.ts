@@ -118,6 +118,14 @@ export async function createLibraryBundle(
   options: {
     postingAssignments?: Record<string, LibraryBundleFile["posting"]>;
     postingEntries?: Array<{ artifactId: string; posting: NonNullable<LibraryBundleFile["posting"]> }>;
+    // Whole-group downloads resolve their IDs server-side from the artifact
+    // store, so the set can legitimately contain stale rows whose file was
+    // already reclaimed (e.g. the disk autocleaner removed a completed render
+    // but its DB row lingers). For those, package everything that still exists
+    // instead of failing the entire archive on the first missing member. Kept
+    // OFF for hand-picked `ids` selections and posting packages, where a
+    // missing selected file should surface (see the strict test contract).
+    tolerateMissing?: boolean;
   } = {},
 ): Promise<LibraryBundleManifest> {
   const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
@@ -171,7 +179,7 @@ export async function createLibraryBundle(
       posting,
     });
   }
-  if (files.length !== requests.length) {
+  if (!options.tolerateMissing && files.length !== requests.length) {
     const packagedIds = new Set(files.map((file) => file.id));
     const missingIds = requests
       .filter((request) => !packagedIds.has(request.manifestId))
