@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -31,6 +32,7 @@ export type PublicationTask = {
   platform: PublishingPlatform;
   status: PublicationStatus;
   caption: string;
+  copyAssetId?: string;
   scheduledAt?: string;
   packagedAt?: string;
   publishedAt?: string;
@@ -60,6 +62,67 @@ export type PerformanceSnapshot = {
   profileVisits: number;
   linkClicks: number;
   conversions: number;
+  createdAt: string;
+};
+
+export type AccountAvatarAsset = {
+  id: string;
+  accountId: string;
+  companyId: string;
+  status: "ready" | "rejected" | "superseded";
+  filePath: string;
+  href: string;
+  prompt: string;
+  promptVersion: string;
+  promptHash: string;
+  contentHash: string;
+  provider: string;
+  model: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type PublishingCopyAsset = {
+  id: string;
+  taskId: string;
+  artifactId: string;
+  accountId: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  language: string;
+  captionBody: string;
+  hashtags: string[];
+  fullText: string;
+  captionHash: string;
+  hashtagSignature: string;
+  generator: string;
+  promptVersion: string;
+  status: "reserved" | "used" | "rejected";
+  metadata: Record<string, unknown>;
+  generatedAt: string;
+  usedAt?: string;
+};
+
+export type LearningEventType =
+  | "account.avatar_generated"
+  | "content.copy_generated"
+  | "content.published";
+
+export type LearningEvent = {
+  id: string;
+  schemaVersion: 1;
+  sourceSystem: string;
+  eventType: LearningEventType;
+  occurredAt: string;
+  companyId?: string;
+  accountId?: string;
+  projectId?: string;
+  artifactId?: string;
+  publicationTaskId?: string;
+  decision: Record<string, unknown>;
+  outcome: Record<string, unknown>;
+  metadata: Record<string, unknown>;
   createdAt: string;
 };
 
@@ -145,7 +208,80 @@ function db(): Database {
       UNIQUE(task_id, snapshot_at)
     );
     CREATE INDEX IF NOT EXISTS idx_performance_artifact ON performance_snapshots(artifact_id, snapshot_at DESC);
+    CREATE TABLE IF NOT EXISTS account_avatar_assets (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ready',
+      file_path TEXT NOT NULL,
+      href TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      prompt_hash TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      UNIQUE(account_id, content_hash)
+    );
+    CREATE INDEX IF NOT EXISTS idx_account_avatar_assets_account
+      ON account_avatar_assets(account_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS publishing_copy_assets (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      artifact_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      vertical TEXT NOT NULL DEFAULT '',
+      language TEXT NOT NULL DEFAULT 'en',
+      caption_body TEXT NOT NULL,
+      hashtags_json TEXT NOT NULL,
+      full_text TEXT NOT NULL,
+      caption_hash TEXT NOT NULL,
+      hashtag_signature TEXT NOT NULL,
+      generator TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'reserved',
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      generated_at TEXT NOT NULL,
+      used_at TEXT,
+      UNIQUE(task_id),
+      UNIQUE(caption_hash),
+      UNIQUE(account_id, hashtag_signature)
+    );
+    CREATE INDEX IF NOT EXISTS idx_publishing_copy_assets_account
+      ON publishing_copy_assets(account_id, generated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_publishing_copy_assets_artifact
+      ON publishing_copy_assets(artifact_id, generated_at DESC);
+    CREATE TABLE IF NOT EXISTS learning_events (
+      id TEXT PRIMARY KEY,
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      source_system TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      occurred_at TEXT NOT NULL,
+      company_id TEXT,
+      account_id TEXT,
+      project_id TEXT,
+      artifact_id TEXT,
+      publication_task_id TEXT,
+      decision_json TEXT NOT NULL DEFAULT '{}',
+      outcome_json TEXT NOT NULL DEFAULT '{}',
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_learning_events_type_time
+      ON learning_events(event_type, occurred_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_learning_events_content
+      ON learning_events(company_id, account_id, artifact_id, occurred_at DESC);
   `);
+  const taskColumns = new Set(
+    singleton.prepare("PRAGMA table_info(publication_tasks)").all().map((row) => String(row.name)),
+  );
+  if (!taskColumns.has("copy_asset_id")) {
+    singleton.exec("ALTER TABLE publication_tasks ADD COLUMN copy_asset_id TEXT;");
+  }
   return singleton;
 }
 
@@ -178,6 +314,7 @@ function taskFromRow(row: Record<string, unknown>, hydrate = true): PublicationT
     platform: String(row.platform) as PublishingPlatform,
     status: String(row.status) as PublicationStatus,
     caption: String(row.caption ?? ""),
+    copyAssetId: typeof row.copy_asset_id === "string" ? row.copy_asset_id : undefined,
     scheduledAt: typeof row.scheduled_at === "string" ? row.scheduled_at : undefined,
     packagedAt: typeof row.packaged_at === "string" ? row.packaged_at : undefined,
     publishedAt: typeof row.published_at === "string" ? row.published_at : undefined,
@@ -200,6 +337,78 @@ function safePlatform(value: unknown): PublishingPlatform | null {
 
 function safeStatus(value: unknown): PublishingAccountStatus {
   return value === "paused" || value === "retired" ? value : "active";
+}
+
+function stringArray(value: unknown): string[] {
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) as unknown : value;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function avatarFromRow(row: Record<string, unknown>): AccountAvatarAsset {
+  return {
+    id: String(row.id),
+    accountId: String(row.account_id),
+    companyId: String(row.company_id),
+    status: String(row.status) as AccountAvatarAsset["status"],
+    filePath: String(row.file_path),
+    href: String(row.href),
+    prompt: String(row.prompt),
+    promptVersion: String(row.prompt_version),
+    promptHash: String(row.prompt_hash),
+    contentHash: String(row.content_hash),
+    provider: String(row.provider),
+    model: String(row.model),
+    metadata: json(row.metadata_json),
+    createdAt: String(row.created_at),
+  };
+}
+
+function copyFromRow(row: Record<string, unknown>): PublishingCopyAsset {
+  return {
+    id: String(row.id),
+    taskId: String(row.task_id),
+    artifactId: String(row.artifact_id),
+    accountId: String(row.account_id),
+    companyId: String(row.company_id),
+    platform: String(row.platform) as PublishingPlatform,
+    vertical: String(row.vertical ?? ""),
+    language: String(row.language ?? "en"),
+    captionBody: String(row.caption_body),
+    hashtags: stringArray(row.hashtags_json),
+    fullText: String(row.full_text),
+    captionHash: String(row.caption_hash),
+    hashtagSignature: String(row.hashtag_signature),
+    generator: String(row.generator),
+    promptVersion: String(row.prompt_version),
+    status: String(row.status) as PublishingCopyAsset["status"],
+    metadata: json(row.metadata_json),
+    generatedAt: String(row.generated_at),
+    usedAt: typeof row.used_at === "string" ? row.used_at : undefined,
+  };
+}
+
+function learningEventFromRow(row: Record<string, unknown>): LearningEvent {
+  const optional = (key: string) => typeof row[key] === "string" && row[key] ? String(row[key]) : undefined;
+  return {
+    id: String(row.id),
+    schemaVersion: 1,
+    sourceSystem: String(row.source_system),
+    eventType: String(row.event_type) as LearningEventType,
+    occurredAt: String(row.occurred_at),
+    companyId: optional("company_id"),
+    accountId: optional("account_id"),
+    projectId: optional("project_id"),
+    artifactId: optional("artifact_id"),
+    publicationTaskId: optional("publication_task_id"),
+    decision: json(row.decision_json),
+    outcome: json(row.outcome_json),
+    metadata: json(row.metadata_json),
+    createdAt: String(row.created_at),
+  };
 }
 
 export function upsertPublishingAccounts(rows: Array<{
@@ -248,6 +457,11 @@ export function listPublishingAccounts(): PublishingAccount[] {
   return db().prepare("SELECT * FROM publishing_accounts ORDER BY company_id, platform, handle").all().map(accountFromRow);
 }
 
+export function getPublishingAccount(accountId: string): PublishingAccount | null {
+  const row = db().prepare("SELECT * FROM publishing_accounts WHERE id=?").get(accountId);
+  return row ? accountFromRow(row) : null;
+}
+
 export function listPublicationTasks(options: { status?: PublicationStatus; limit?: number } = {}): PublicationTask[] {
   const rows = options.status
     ? db().prepare("SELECT * FROM publication_tasks WHERE status=? ORDER BY created_at DESC LIMIT ?")
@@ -255,6 +469,232 @@ export function listPublicationTasks(options: { status?: PublicationStatus; limi
     : db().prepare("SELECT * FROM publication_tasks ORDER BY created_at DESC LIMIT ?")
       .all(Math.max(1, Math.min(500, options.limit ?? 200)));
   return rows.map((row) => taskFromRow(row));
+}
+
+export function getPublicationTask(taskId: string): PublicationTask | null {
+  const row = db().prepare("SELECT * FROM publication_tasks WHERE id=?").get(taskId);
+  return row ? taskFromRow(row) : null;
+}
+
+function sha256(value: string | Buffer): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+export function normalizePublishingCaption(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+export function normalizePublishingHashtags(values: string[]): string[] {
+  return Array.from(new Set(values.flatMap((value) => {
+    const normalized = value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}_#]/gu, "");
+    const body = normalized.replace(/^#+/, "");
+    return body ? [`#${body}`] : [];
+  })));
+}
+
+export function publishingHashtagOverlap(left: string[], right: string[]): number {
+  const leftSet = new Set(normalizePublishingHashtags(left));
+  const rightSet = new Set(normalizePublishingHashtags(right));
+  const union = new Set([...leftSet, ...rightSet]);
+  if (union.size === 0) return 0;
+  let intersection = 0;
+  for (const tag of leftSet) if (rightSet.has(tag)) intersection += 1;
+  return intersection / union.size;
+}
+
+export function listAccountAvatars(options: { accountId?: string; limit?: number } = {}): AccountAvatarAsset[] {
+  const limit = Math.max(1, Math.min(1000, options.limit ?? 300));
+  const rows = options.accountId
+    ? db().prepare("SELECT * FROM account_avatar_assets WHERE account_id=? ORDER BY created_at DESC LIMIT ?")
+      .all(options.accountId, limit)
+    : db().prepare("SELECT * FROM account_avatar_assets ORDER BY created_at DESC LIMIT ?").all(limit);
+  return rows.map(avatarFromRow);
+}
+
+export function registerAccountAvatar(input: {
+  accountId: string;
+  filePath: string;
+  href: string;
+  prompt: string;
+  promptVersion: string;
+  content: Buffer;
+  provider: string;
+  model: string;
+  metadata?: Record<string, unknown>;
+}): AccountAvatarAsset {
+  const account = getPublishingAccount(input.accountId);
+  if (!account) throw new Error(`Publishing account not found: ${input.accountId}`);
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const promptHash = sha256(input.prompt);
+  const contentHash = sha256(input.content);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    database.prepare("UPDATE account_avatar_assets SET status='superseded' WHERE account_id=? AND status='ready'")
+      .run(account.id);
+    database.prepare(`
+      INSERT INTO account_avatar_assets (
+        id, account_id, company_id, status, file_path, href, prompt, prompt_version,
+        prompt_hash, content_hash, provider, model, metadata_json, created_at
+      ) VALUES (?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, account.id, account.companyId, input.filePath, input.href, input.prompt,
+      input.promptVersion, promptHash, contentHash, input.provider, input.model,
+      JSON.stringify(input.metadata ?? {}), createdAt,
+    );
+    database.exec("COMMIT;");
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+  createLearningEvent({
+    sourceSystem: "parkourforge",
+    eventType: "account.avatar_generated",
+    occurredAt: createdAt,
+    companyId: account.companyId,
+    accountId: account.id,
+    decision: {
+      avatarAssetId: id,
+      promptVersion: input.promptVersion,
+      characterReferenceId: input.metadata?.characterReferenceId,
+      characterKind: input.metadata?.characterKind,
+      brandLockMode: input.metadata?.brandLockMode,
+    },
+    metadata: {
+      provider: input.provider,
+      model: input.model,
+      promptHash,
+      contentHash,
+      characterReferenceHash: input.metadata?.characterReferenceHash,
+    },
+  });
+  return avatarFromRow(database.prepare("SELECT * FROM account_avatar_assets WHERE id=?").get(id)!);
+}
+
+export function listPublishingCopyAssets(options: {
+  accountId?: string;
+  taskId?: string;
+  limit?: number;
+} = {}): PublishingCopyAsset[] {
+  const limit = Math.max(1, Math.min(5000, options.limit ?? 500));
+  const rows = options.taskId
+    ? db().prepare("SELECT * FROM publishing_copy_assets WHERE task_id=? ORDER BY generated_at DESC LIMIT ?")
+      .all(options.taskId, limit)
+    : options.accountId
+      ? db().prepare("SELECT * FROM publishing_copy_assets WHERE account_id=? ORDER BY generated_at DESC LIMIT ?")
+        .all(options.accountId, limit)
+      : db().prepare("SELECT * FROM publishing_copy_assets ORDER BY generated_at DESC LIMIT ?").all(limit);
+  return rows.map(copyFromRow);
+}
+
+export function publishingCopyConflicts(input: {
+  accountId: string;
+  captionBody: string;
+  hashtags: string[];
+  recentLimit?: number;
+}): {
+  duplicateCaption: boolean;
+  duplicateHashtagSet: boolean;
+  maxRecentAccountOverlap: number;
+} {
+  const captionHash = sha256(normalizePublishingCaption(input.captionBody));
+  const hashtags = normalizePublishingHashtags(input.hashtags);
+  const hashtagSignature = sha256([...hashtags].sort().join(" "));
+  const duplicateCaption = Boolean(
+    db().prepare("SELECT 1 AS found FROM publishing_copy_assets WHERE caption_hash=? LIMIT 1").get(captionHash),
+  );
+  const duplicateHashtagSet = Boolean(
+    db().prepare("SELECT 1 AS found FROM publishing_copy_assets WHERE account_id=? AND hashtag_signature=? LIMIT 1")
+      .get(input.accountId, hashtagSignature),
+  );
+  const recent = listPublishingCopyAssets({ accountId: input.accountId, limit: input.recentLimit ?? 30 });
+  const maxRecentAccountOverlap = recent.reduce(
+    (maximum, asset) => Math.max(maximum, publishingHashtagOverlap(hashtags, asset.hashtags)),
+    0,
+  );
+  return { duplicateCaption, duplicateHashtagSet, maxRecentAccountOverlap };
+}
+
+export function reservePublishingCopyAsset(input: {
+  taskId: string;
+  vertical: string;
+  language?: string;
+  captionBody: string;
+  hashtags: string[];
+  generator: string;
+  promptVersion: string;
+  metadata?: Record<string, unknown>;
+}): PublishingCopyAsset {
+  const task = getPublicationTask(input.taskId);
+  if (!task) throw new Error(`Publication task not found: ${input.taskId}`);
+  const existing = listPublishingCopyAssets({ taskId: task.id, limit: 1 })[0];
+  if (existing) return existing;
+  const captionBody = input.captionBody.trim().replace(/#[\p{L}\p{N}_]+/gu, "").trim();
+  const normalizedCaption = normalizePublishingCaption(captionBody);
+  if (normalizedCaption.length < 12) throw new Error("Generated caption is too short to reserve.");
+  const hashtags = normalizePublishingHashtags(input.hashtags);
+  if (hashtags.length < 3 || hashtags.length > 15) {
+    throw new Error("Generated publishing copy must contain 3 to 15 unique hashtags.");
+  }
+  const conflicts = publishingCopyConflicts({ accountId: task.accountId, captionBody, hashtags });
+  if (conflicts.duplicateCaption) throw new Error("Generated caption duplicates existing network history.");
+  if (conflicts.duplicateHashtagSet) throw new Error("Generated hashtag set duplicates this account's history.");
+  if (conflicts.maxRecentAccountOverlap > 0.7) {
+    throw new Error("Generated hashtag set overlaps more than 70% with this account's recent history.");
+  }
+  const id = crypto.randomUUID();
+  const generatedAt = new Date().toISOString();
+  const captionHash = sha256(normalizedCaption);
+  const hashtagSignature = sha256([...hashtags].sort().join(" "));
+  const fullText = `${captionBody}\n\n${hashtags.join(" ")}`;
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    database.prepare(`
+      INSERT INTO publishing_copy_assets (
+        id, task_id, artifact_id, account_id, company_id, platform, vertical, language,
+        caption_body, hashtags_json, full_text, caption_hash, hashtag_signature,
+        generator, prompt_version, status, metadata_json, generated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)
+    `).run(
+      id, task.id, task.artifactId, task.accountId, task.companyId, task.platform,
+      input.vertical.trim(), input.language?.trim() || "en", captionBody, JSON.stringify(hashtags),
+      fullText, captionHash, hashtagSignature, input.generator, input.promptVersion,
+      JSON.stringify(input.metadata ?? {}), generatedAt,
+    );
+    database.prepare("UPDATE publication_tasks SET caption=?, copy_asset_id=?, updated_at=? WHERE id=?")
+      .run(fullText, id, generatedAt, task.id);
+    database.exec("COMMIT;");
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+  createLearningEvent({
+    sourceSystem: "parkourforge",
+    eventType: "content.copy_generated",
+    occurredAt: generatedAt,
+    companyId: task.companyId,
+    accountId: task.accountId,
+    artifactId: task.artifactId,
+    publicationTaskId: task.id,
+    decision: {
+      copyAssetId: id,
+      promptVersion: input.promptVersion,
+      vertical: input.vertical,
+      language: input.language?.trim() || "en",
+      hashtags,
+    },
+    metadata: { generator: input.generator, captionHash, hashtagSignature },
+  });
+  return copyFromRow(database.prepare("SELECT * FROM publishing_copy_assets WHERE id=?").get(id)!);
 }
 
 function accountLoads(): Map<string, number> {
@@ -345,7 +785,26 @@ export function updatePublicationTask(options: {
     options.status === "posted" ? options.publishedAt ?? existing.published_at ?? now : existing.published_at ?? null,
     options.error ?? null, options.status, now, now, options.taskId,
   );
-  return taskFromRow(db().prepare("SELECT * FROM publication_tasks WHERE id=?").get(options.taskId)!);
+  const task = taskFromRow(db().prepare("SELECT * FROM publication_tasks WHERE id=?").get(options.taskId)!);
+  if (options.status === "posted") {
+    if (task.copyAssetId) {
+      db().prepare("UPDATE publishing_copy_assets SET status='used', used_at=COALESCE(used_at, ?) WHERE id=?")
+        .run(task.publishedAt ?? now, task.copyAssetId);
+    }
+    createLearningEvent({
+      id: `published:${task.id}`,
+      sourceSystem: "parkourforge",
+      eventType: "content.published",
+      occurredAt: task.publishedAt ?? now,
+      companyId: task.companyId,
+      accountId: task.accountId,
+      artifactId: task.artifactId,
+      publicationTaskId: task.id,
+      decision: { platform: task.platform, copyAssetId: task.copyAssetId },
+      outcome: { postedUrl: task.postedUrl },
+    });
+  }
+  return task;
 }
 
 function nonNegative(value: unknown): number {
@@ -447,13 +906,79 @@ export function listPerformanceSnapshots(limit = 500): PerformanceSnapshot[] {
     .all(Math.max(1, Math.min(5000, limit))).map(snapshotFromRow);
 }
 
+const LEARNING_EVENT_TYPES = new Set<LearningEventType>([
+  "account.avatar_generated",
+  "content.copy_generated",
+  "content.published",
+]);
+
+export function createLearningEvent(input: {
+  id?: string;
+  sourceSystem: string;
+  eventType: LearningEventType;
+  occurredAt?: string;
+  companyId?: string;
+  accountId?: string;
+  projectId?: string;
+  artifactId?: string;
+  publicationTaskId?: string;
+  decision?: Record<string, unknown>;
+  outcome?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
+}): LearningEvent {
+  const sourceSystem = input.sourceSystem.trim();
+  if (!sourceSystem || sourceSystem.length > 80) throw new Error("sourceSystem is required and must be at most 80 characters.");
+  if (!LEARNING_EVENT_TYPES.has(input.eventType)) throw new Error(`Unsupported learning event type: ${input.eventType}`);
+  const occurredAt = input.occurredAt?.trim() || new Date().toISOString();
+  if (!Number.isFinite(Date.parse(occurredAt))) throw new Error("occurredAt must be an ISO date-time.");
+  const id = input.id?.trim() || crypto.randomUUID();
+  if (!/^[a-zA-Z0-9:_-]{8,200}$/.test(id)) throw new Error("Learning event id contains unsupported characters.");
+  const createdAt = new Date().toISOString();
+  db().prepare(`
+    INSERT INTO learning_events (
+      id, schema_version, source_system, event_type, occurred_at, company_id, account_id,
+      project_id, artifact_id, publication_task_id, decision_json, outcome_json,
+      metadata_json, created_at
+    ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO NOTHING
+  `).run(
+    id, sourceSystem, input.eventType, occurredAt, input.companyId?.trim() || null,
+    input.accountId?.trim() || null, input.projectId?.trim() || null,
+    input.artifactId?.trim() || null, input.publicationTaskId?.trim() || null,
+    JSON.stringify(input.decision ?? {}), JSON.stringify(input.outcome ?? {}),
+    JSON.stringify(input.metadata ?? {}), createdAt,
+  );
+  const row = db().prepare("SELECT * FROM learning_events WHERE id=?").get(id);
+  if (!row) throw new Error("Learning event could not be stored.");
+  return learningEventFromRow(row);
+}
+
+export function listLearningEvents(options: {
+  eventType?: LearningEventType;
+  sourceSystem?: string;
+  limit?: number;
+} = {}): LearningEvent[] {
+  const limit = Math.max(1, Math.min(5000, options.limit ?? 500));
+  const rows = options.eventType
+    ? db().prepare("SELECT * FROM learning_events WHERE event_type=? ORDER BY occurred_at DESC LIMIT ?")
+      .all(options.eventType, limit)
+    : options.sourceSystem
+      ? db().prepare("SELECT * FROM learning_events WHERE source_system=? ORDER BY occurred_at DESC LIMIT ?")
+        .all(options.sourceSystem, limit)
+      : db().prepare("SELECT * FROM learning_events ORDER BY occurred_at DESC LIMIT ?").all(limit);
+  return rows.map(learningEventFromRow);
+}
+
 export function publishingStats() {
   const taskRows = db().prepare("SELECT status, COUNT(*) AS count FROM publication_tasks GROUP BY status").all();
   const accountRows = db().prepare("SELECT status, COUNT(*) AS count FROM publishing_accounts GROUP BY status").all();
   const taskStatus = Object.fromEntries(taskRows.map((row) => [String(row.status), Number(row.count ?? 0)]));
   const accountStatus = Object.fromEntries(accountRows.map((row) => [String(row.status), Number(row.count ?? 0)]));
   const snapshots = Number(db().prepare("SELECT COUNT(*) AS count FROM performance_snapshots").get()?.count ?? 0);
-  return { taskStatus, accountStatus, snapshots };
+  const avatars = Number(db().prepare("SELECT COUNT(*) AS count FROM account_avatar_assets WHERE status='ready'").get()?.count ?? 0);
+  const copyAssets = Number(db().prepare("SELECT COUNT(*) AS count FROM publishing_copy_assets").get()?.count ?? 0);
+  const learningEvents = Number(db().prepare("SELECT COUNT(*) AS count FROM learning_events").get()?.count ?? 0);
+  return { taskStatus, accountStatus, snapshots, avatars, copyAssets, learningEvents };
 }
 
 export function closePublishingStoreForTests(): void {
