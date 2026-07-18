@@ -52,9 +52,9 @@ def build_negative_profile_prompt(duration: float) -> list[dict[str, object]]:
         "If Peter and Stewie alternate as speakers, return separate time ranges for each visible speaker; do not merge them into one generic character track. "
         "Use label \"character\" only when the character identity is genuinely unknown. "
         "Return normalized coordinates relative to the full frame. "
-        f"All start/end values MUST be timestamps in SECONDS between 0 and {duration:.2f} — never fractions of the duration. "
+        f"band_norm MUST be the actual bounding band of the recurring subtitle layer with non-zero w and h — never zeros. All start/end values MUST be timestamps in SECONDS between 0 and {duration:.2f} — never fractions of the duration. "
         "Return strict JSON only with this schema: "
-        '{"subtitle_tracks":[{"start":0.0,"end":12.5,"confidence":100,"style":"short","band_norm":{"x":0.0,"y":0.0,"w":1.0,"h":0.0}}],"character_tracks":[{"start":3.0,"end":27.5,"confidence":100,"label":"peter|stewie|character","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}. '
+        '{"subtitle_tracks":[{"start":0.0,"end":12.5,"confidence":100,"style":"short","band_norm":{"x":0.14,"y":0.42,"w":0.72,"h":0.16}}],"character_tracks":[{"start":3.0,"end":27.5,"confidence":100,"label":"peter|stewie|character","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}. '
         "If a layer is absent, return an empty array for it."
     )
     return [{"type": "text", "text": prompt}]
@@ -92,6 +92,34 @@ def _correct_fraction_times(parsed: dict[str, object], duration: float) -> dict[
         except (TypeError, ValueError):
             continue
     parsed["time_unit_corrected"] = True
+    return parsed
+
+
+# The fixed caption crop the subtitle extractor samples (y 0.41-0.60,
+# x 0.14-0.86) — the genre-standard band for this template family.
+GENRE_STANDARD_SUBTITLE_BAND = {"x": 0.14, "y": 0.41, "w": 0.72, "h": 0.19}
+
+
+def _repair_degenerate_bands(parsed: dict[str, object]) -> dict[str, object]:
+    """A subtitle track with a zero-area band silently disables the whole
+    passthrough/suppression chain (every consumer filters w/h > 0). The
+    model occasionally echoes degenerate example geometry — substitute the
+    genre-standard caption band and mark the repair."""
+    if not isinstance(parsed, dict):
+        return parsed
+    for track in parsed.get("subtitle_tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else {}
+        try:
+            w = float(band.get("w") or 0.0)
+            h = float(band.get("h") or 0.0)
+        except (TypeError, ValueError):
+            w = h = 0.0
+        if w <= 0.01 or h <= 0.01:
+            track["band_norm"] = dict(GENRE_STANDARD_SUBTITLE_BAND)
+            track["band_defaulted"] = True
+            parsed["band_defaulted"] = True
     return parsed
 
 
@@ -223,6 +251,7 @@ def main() -> int:
         parsed["fallback_reason"] = f"negative_profile_failed_open: {exc}"
         parsed["template_match_fallback"] = bool(parsed.get("character_tracks"))
     parsed = _correct_fraction_times(parsed, duration)
+    parsed = _repair_degenerate_bands(parsed)
     parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"raw": str(raw_path), "profile": str(parsed_path)}, ensure_ascii=False, indent=2))
     return 0
