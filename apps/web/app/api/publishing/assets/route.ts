@@ -9,7 +9,9 @@ import { GENERATED_ACCOUNT_AVATARS_DIR } from "@/lib/generatedPaths";
 import { auditedOperatorRoute } from "@/lib/operatorAuditRemote";
 import {
   generatePublishingProfileAvatar,
+  generatePublishingProfileBundles,
   generatePublishingProfileCopy,
+  generatePublishingProfileCopyBatch,
   publishingAssetProfileKey,
 } from "@/lib/publishingAssetGeneration";
 import {
@@ -18,9 +20,11 @@ import {
   listPublishingAssetProfiles,
   listPublishingProfileAvatars,
   listPublishingProfileCopyAssets,
+  listPublishingProfileIdentityBundles,
   type PublishingPlatform,
   type PublishingProfileAvatarAsset,
   type PublishingProfileCopyAsset,
+  type PublishingProfileIdentityBundle,
 } from "@/lib/publishingStore";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { requireWorkerProxyAuthForLocalFallback } from "@/lib/workerProxyAccess";
@@ -53,6 +57,22 @@ function language(value: unknown): string {
     throw new Error("language must be a short language code such as en or zh.");
   }
   return result;
+}
+
+function boundedCount(value: unknown, maximum: number): number {
+  const count = typeof value === "number" ? value : Number.NaN;
+  if (!Number.isInteger(count) || count < 1 || count > maximum) {
+    throw new Error(`count must be an integer from 1 to ${maximum}.`);
+  }
+  return count;
+}
+
+function requestKey(value: unknown): string {
+  const key = typeof value === "string" ? value.normalize("NFKC").trim() : "";
+  if (!/^[a-zA-Z0-9:_-]{8,160}$/.test(key)) {
+    throw new Error("requestKey must contain 8 to 160 letters, numbers, colons, underscores, or hyphens.");
+  }
+  return key;
 }
 
 function avatarDownloadHref(id: string): string {
@@ -94,6 +114,14 @@ function publicAvatar(asset: PublishingProfileAvatarAsset) {
       "brandKitId",
       "brandLockMode",
       "brandLockCompliance",
+      "visualQaModel",
+      "displayName",
+      "bio",
+      "companyThemeKey",
+      "themeLabel",
+      "contentLane",
+      "compositionKey",
+      "visualSignature",
     ]),
     createdAt: asset.createdAt,
     downloadHref: avatarDownloadHref(asset.id),
@@ -112,8 +140,43 @@ function publicCopy(asset: PublishingProfileCopyAsset) {
     hashtags: asset.hashtags,
     fullText: asset.fullText,
     generator: asset.generator,
-    metadata: selectedMetadata(asset.metadata, ["profileLabel", "model"]),
+    metadata: selectedMetadata(asset.metadata, ["profileLabel", "model", "copyMode"]),
     generatedAt: asset.generatedAt,
+  };
+}
+
+function publicIdentityBundle(bundle: PublishingProfileIdentityBundle) {
+  return {
+    id: bundle.id,
+    batchKey: bundle.batchKey,
+    batchOrdinal: bundle.batchOrdinal,
+    status: bundle.status,
+    profileKey: bundle.profileKey,
+    avatarAssetId: bundle.avatarAssetId,
+    companyId: bundle.companyId,
+    platform: bundle.platform,
+    language: bundle.language,
+    displayName: bundle.displayName,
+    bio: bundle.bio,
+    themeKey: bundle.themeKey,
+    themeLabel: bundle.themeLabel,
+    visualSignature: bundle.visualSignature,
+    characterReferenceId: bundle.characterReferenceId,
+    attemptCount: bundle.attemptCount,
+    metadata: selectedMetadata(bundle.metadata, [
+      "identityGenerator",
+      "identityModel",
+      "identityPromptVersion",
+      "imagePromptVersion",
+      "characterKind",
+      "compositionKey",
+      "avatarProvider",
+      "avatarModel",
+      "visualQaModel",
+    ]),
+    createdAt: bundle.createdAt,
+    updatedAt: bundle.updatedAt,
+    readyAt: bundle.readyAt,
   };
 }
 
@@ -209,8 +272,12 @@ export async function GET(request: NextRequest) {
       previewHref: characterPreviewHref(reference.companyId, reference.id),
     }))),
     profiles: listPublishingAssetProfiles({ limit: 500 }),
-    recentAvatars: listPublishingProfileAvatars({ limit: 50 }).map(publicAvatar),
-    recentCopy: listPublishingProfileCopyAssets({ limit: 100 }).map(publicCopy),
+    // The workspace filters by company/platform client-side. Keep a broad but
+    // bounded window so activity from another brand cannot hide this brand's
+    // most recent assets before that filter runs.
+    recentAvatars: listPublishingProfileAvatars({ limit: 1_000 }).map(publicAvatar),
+    recentCopy: listPublishingProfileCopyAssets({ limit: 1_000 }).map(publicCopy),
+    recentBundles: listPublishingProfileIdentityBundles({ limit: 100 }).map(publicIdentityBundle),
   });
 }
 
@@ -221,12 +288,103 @@ async function post(request: NextRequest) {
   if (!body) return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
   let generationStarted = false;
   try {
+    const action = typeof body.action === "string" ? body.action : "";
     const company = getCompanyConfig(body.companyId);
     if (!company || !VISIBLE_COMPANY_CONFIGS.some((candidate) => candidate.id === company.id)) {
       throw new Error("A visible companyId is required.");
     }
     const resolvedPlatform = platform(body.platform);
     if (!resolvedPlatform) throw new Error("platform must be tiktok, instagram, or youtube.");
+
+    if (action === "generate-profile-bundles") {
+      const characterReferenceId = requiredText(body.characterReferenceId, "characterReferenceId", 1, 120);
+      const referenceExists = (await listCompanyCharacterReferences(company.id))
+        .some((reference) => reference.id === characterReferenceId);
+      if (!referenceExists) throw new Error("The selected company character reference is unavailable.");
+      const count = boundedCount(body.count, 4);
+      const resolvedLanguage = language(body.language);
+      const resolvedRequestKey = requestKey(body.requestKey);
+      generationStarted = true;
+      const result = await generatePublishingProfileBundles({
+        companyId: company.id as CompanyId,
+        platform: resolvedPlatform,
+        language: resolvedLanguage,
+        characterReferenceId,
+        count,
+        requestKey: resolvedRequestKey,
+        brief: typeof body.brief === "string" ? body.brief.normalize("NFKC").trim().slice(0, 1000) : undefined,
+      });
+      const bundles = result.bundles.map((bundle) => ({
+        bundleId: bundle.bundleId,
+        batchKey: bundle.batchKey,
+        index: bundle.index,
+        profile: bundle.profile,
+        identity: bundle.identity,
+        avatar: publicAvatar(bundle.avatar),
+      }));
+      const pending = result.errors.filter((error) => error.code === "bundle_in_progress").length;
+      const failed = result.errors.length - pending;
+      return NextResponse.json({
+        batch: {
+          id: result.batchKey,
+          status: pending > 0 ? "running" : failed === 0 ? "completed" : bundles.length > 0 ? "partial" : "failed",
+          requested: result.requested,
+          completed: bundles.length,
+          pending,
+          failed,
+        },
+        bundles,
+        errors: result.errors,
+      });
+    }
+
+    if (action === "generate-copy-batch") {
+      const mode = body.mode === "brand-auto" || body.mode === "guided" ? body.mode : null;
+      if (!mode) throw new Error("mode must be brand-auto or guided.");
+      const count = boundedCount(body.count, 5);
+      const resolvedLanguage = language(body.language);
+      const resolvedRequestKey = requestKey(body.requestKey);
+      const topic = typeof body.topic === "string" ? body.topic.normalize("NFKC").trim().slice(0, 5000) : "";
+      if (mode === "guided" && !topic) throw new Error("topic must contain at least 1 character in guided mode.");
+      generationStarted = true;
+      const result = await generatePublishingProfileCopyBatch({
+        companyId: company.id as CompanyId,
+        platform: resolvedPlatform,
+        language: resolvedLanguage,
+        mode,
+        topic,
+        count,
+        requestKey: resolvedRequestKey,
+      });
+      const copies = result.copies.map(publicCopy);
+      const errors = result.errors.map((error) => ({
+        index: error.index,
+        code: error.code,
+        message: error.code === "copy_batch_in_progress"
+          ? "This caption batch is still running. Retry with the same request."
+          : "One caption and hashtag bundle could not be generated uniquely. Retry with the same request.",
+      }));
+      const pending = errors.filter((error) => error.code === "copy_batch_in_progress").length;
+      const failed = errors.length - pending;
+      return NextResponse.json({
+        batch: {
+          id: resolvedRequestKey,
+          status: pending > 0 ? "running" : failed === 0 ? "completed" : copies.length > 0 ? "partial" : "failed",
+          requested: count,
+          completed: copies.length,
+          pending,
+          failed,
+        },
+        copies,
+        errors,
+        profile: result.profile,
+      });
+    }
+
+    if (action !== "generate-avatar" && action !== "generate-copy") {
+      throw new Error("Unknown action.");
+    }
+
     const profileLabel = requiredText(body.profileLabel, "profileLabel", 1, 80);
     const vertical = requiredText(body.vertical, "vertical", 3, 160);
     const resolvedLanguage = language(body.language);
@@ -253,7 +411,7 @@ async function post(request: NextRequest) {
       language: resolvedLanguage,
     };
 
-    if (body.action === "generate-avatar") {
+    if (action === "generate-avatar") {
       const characterReferenceId = requiredText(body.characterReferenceId, "characterReferenceId", 1, 120);
       const referenceExists = (await listCompanyCharacterReferences(company.id))
         .some((reference) => reference.id === characterReferenceId);
@@ -270,8 +428,8 @@ async function post(request: NextRequest) {
         profile: getPublishingAssetProfile(profileKey),
       });
     }
-    if (body.action === "generate-copy") {
-      const topic = requiredText(body.topic, "topic", 12, 5000);
+    if (action === "generate-copy") {
+      const topic = requiredText(body.topic, "topic", 1, 5000);
       generationStarted = true;
       const copy = await generatePublishingProfileCopy({
         ...profile,
@@ -282,12 +440,16 @@ async function post(request: NextRequest) {
     }
     throw new Error("Unknown action.");
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/requestKey is already bound to a different/i.test(message)) {
+      return NextResponse.json({ error: "requestKey is already bound to a different batch payload." }, { status: 409 });
+    }
     if (!generationStarted) {
-      return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 });
+      return NextResponse.json({ error: message }, { status: 400 });
     }
     console.error("[publishing-assets] generation failed", error);
     return NextResponse.json({
-      error: body.action === "generate-avatar"
+      error: body.action === "generate-avatar" || body.action === "generate-profile-bundles"
         ? "Avatar generation failed. Check the worker/provider status, then retry."
         : "Caption and hashtag generation failed. Check the worker/provider status, then retry.",
     }, { status: 500 });

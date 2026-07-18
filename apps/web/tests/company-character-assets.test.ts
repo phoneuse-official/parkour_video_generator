@@ -16,7 +16,10 @@ describe("company character references", () => {
     assert.ok(references.some((reference) => reference.id === "peter_dapital"));
     assert.ok(references.every((reference) => reference.companyId === "dapital"));
     assert.ok(references.every((reference) => !reference.id.includes("clean")));
-    assert.match(references[0]?.clothingContract ?? "", /Dapital.*locked foreground.*no generative alteration/i);
+    assert.match(
+      references[0]?.clothingContract ?? "",
+      /approved Dapital identity and outfit reference.*re-posing.*coherent full scene.*never change the brand treatment/i,
+    );
   });
 
   it("fails closed when a branded Stewie has not been created for the company", async () => {
