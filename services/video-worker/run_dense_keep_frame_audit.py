@@ -19,6 +19,11 @@ from app.hard_ad_qa_scope import (
     scope_creator_identity_issue,
     scope_dense_audit_row,
 )
+from app.subtitle_passthrough_scope import (
+    load_subtitle_passthrough_windows,
+    scope_dense_row,
+    subtitle_passthrough_exception_block,
+)
 from app.video_case_loop import (
     chat_completion,
     clip_window,
@@ -62,6 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fallback-models", default="gemini-3-flash-preview")
     parser.add_argument("--reviewer-temperature", type=float, default=0.0)
     parser.add_argument("--hard-ad-start-sec", type=float)
+    parser.add_argument("--subtitle-passthrough-windows")
     return parser.parse_args()
 
 
@@ -70,10 +76,13 @@ def build_dense_keep_audit_prompt(
     current_row: dict[str, object],
     learning_notes: str,
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     preserve_policy = preserve_policy_block()
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
+    subtitle_scope = subtitle_passthrough_exception_block(subtitle_passthrough_windows or [])
+    subtitle_scope_part = f"{subtitle_scope} " if subtitle_scope else ""
     prompt = (
         "You are Director 2, the exact boundary reviewer for an almost-correct short-video extraction result. "
         "Your job is NOT to redesign the whole plan. Audit only the exact target time. "
@@ -86,6 +95,7 @@ def build_dense_keep_audit_prompt(
         f"{must_cut_policy} "
         f"{preserve_policy} "
         f"{hard_ad_scope} "
+        f"{subtitle_scope_part}"
         "You must answer two questions together: "
         "(1) did any original-template background video/gameplay layer leak into the kept material region, "
         "(2) did any original-template subtitle text/animated subtitle band leak into the kept material region, "
@@ -137,6 +147,7 @@ def request_dense_keep_audit_for_time(
     learning_notes: str,
     reviewer_temperature: float,
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     cached: dict[str, object] | None = None
     if raw_path.exists():
@@ -159,6 +170,7 @@ def request_dense_keep_audit_for_time(
             current_row,
             learning_notes,
             hard_ad_start_sec,
+            subtitle_passthrough_windows,
         )
         content.append({"type": "text", "text": "Reference 1: original context clip."})
         content.append(video_content(original_clip))
@@ -237,7 +249,10 @@ def request_dense_keep_audit_for_time(
             "background_leak_score": float(repair.get("background_leak_score", cached.get("score", 100.0)) or 0.0),
         },
     }
-    return scope_dense_audit_row(normalized, hard_ad_start_sec)
+    return scope_dense_row(
+        scope_dense_audit_row(normalized, hard_ad_start_sec),
+        subtitle_passthrough_windows or [],
+    )
 
 
 def write_uncertain_audit_from_bad_json(target_time: float, raw_path: Path, raw_text: str, *, reason: str) -> dict[str, object]:
@@ -494,6 +509,7 @@ def main() -> int:
     rows = sorted(frame_plan.get("frames", []), key=lambda item: float(item["time_sec"]))
     models = model_sequence(args.model, args.fallback_models)
     learning_notes = build_learning_prompt_block(CASE_LEARNING_MEMORY)
+    subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
 
     explicit_times = [round(float(part.strip()), 3) for part in args.times.split(",") if part.strip()]
     times = sample_dense_keep_times(rows, duration, args.sample_every_sec, explicit_times or None)
@@ -549,6 +565,7 @@ def main() -> int:
             learning_notes,
             args.reviewer_temperature,
             args.hard_ad_start_sec,
+            subtitle_passthrough_windows,
         )
 
     audits: list[dict[str, object]] = []

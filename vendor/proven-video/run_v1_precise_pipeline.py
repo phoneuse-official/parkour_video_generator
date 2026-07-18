@@ -31,6 +31,11 @@ from app.hard_ad_qa_scope import (  # noqa: E402
     HARD_AD_QA_SCOPE_VERSION,
     scope_creator_identity_payload,
 )
+from app.subtitle_passthrough_scope import (  # noqa: E402
+    SUBTITLE_PASSTHROUGH_SCOPE_VERSION,
+    load_subtitle_passthrough_windows,
+    scope_subtitle_payload,
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -55,6 +60,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--timeline-chunk-sec", type=float, default=0.0)
     parser.add_argument("--final-qa-timeout-sec", type=int, default=0)
     parser.add_argument("--hard-ad-start-sec", type=float)
+    parser.add_argument("--subtitle-passthrough-windows")
     return parser.parse_args()
 
 
@@ -171,14 +177,19 @@ def ensure_hard_ad_scope_cache_version(
     run_dir: Path,
     stem: str,
     hard_ad_start_sec: float | None,
+    subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> None:
-    if hard_ad_start_sec is None:
+    windows = list(subtitle_passthrough_windows or [])
+    if hard_ad_start_sec is None and not windows:
         return
     marker = run_dir / ".hard_ad_qa_scope.json"
-    expected = {
+    expected: dict[str, object] = {
         "version": HARD_AD_QA_SCOPE_VERSION,
-        "hard_ad_start_sec": round(float(hard_ad_start_sec), 3),
+        "hard_ad_start_sec": round(float(hard_ad_start_sec), 3) if hard_ad_start_sec is not None else None,
     }
+    if windows:
+        expected["subtitle_passthrough_scope_version"] = SUBTITLE_PASSTHROUGH_SCOPE_VERSION
+        expected["subtitle_passthrough_windows"] = windows
     try:
         if marker.exists() and read_json(marker) == expected:
             return
@@ -615,6 +626,7 @@ def run_dense_keep_gate(
     model: str,
     fallback_models: str,
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows_path: str | None = None,
 ) -> dict[str, object]:
     dense_step = effective_dense_keep_step(sample_every_sec, dense_audit_mode)
     max_samples = dense_keep_sample_budget(dense_audit_mode)
@@ -659,6 +671,11 @@ def run_dense_keep_gate(
                     if hard_ad_start_sec is not None
                     else []
                 ),
+                *(
+                    ["--subtitle-passthrough-windows", str(subtitle_passthrough_windows_path)]
+                    if subtitle_passthrough_windows_path
+                    else []
+                ),
             ],
             [frames_path],
         )
@@ -688,12 +705,20 @@ def run_dense_keep_gate(
                     if hard_ad_start_sec is not None
                     else []
                 ),
+                *(
+                    ["--subtitle-passthrough-windows", str(subtitle_passthrough_windows_path)]
+                    if subtitle_passthrough_windows_path
+                    else []
+                ),
             ],
             [issues_path],
         )
     )
+    subtitle_windows = load_subtitle_passthrough_windows(subtitle_passthrough_windows_path)
     dense_payload = scope_creator_identity_payload(read_json(issues_path), hard_ad_start_sec)
-    if hard_ad_start_sec is not None:
+    if subtitle_windows:
+        dense_payload = scope_subtitle_payload(dense_payload, subtitle_windows)
+    if hard_ad_start_sec is not None or subtitle_windows:
         write_json(issues_path, dense_payload)
     return {
         "steps": steps,
@@ -787,7 +812,9 @@ def attempt_v5_repair_fallback(
     max_workers: int,
     timeout_sec: int | None,
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows_path: str | None = None,
 ) -> dict[str, object]:
+    subtitle_windows = load_subtitle_passthrough_windows(subtitle_passthrough_windows_path)
     issues = list(final_qa_v4_payload.get("issues") or [])
     if not issues:
         return {
@@ -838,6 +865,11 @@ def attempt_v5_repair_fallback(
                     if hard_ad_start_sec is not None
                     else []
                 ),
+                *(
+                    ["--subtitle-passthrough-windows", str(subtitle_passthrough_windows_path)]
+                    if subtitle_passthrough_windows_path
+                    else []
+                ),
             ],
             [plan_v5],
         )
@@ -872,6 +904,7 @@ def attempt_v5_repair_fallback(
         model=model,
         fallback_models=fallback_models,
         hard_ad_start_sec=hard_ad_start_sec,
+        subtitle_passthrough_windows_path=subtitle_passthrough_windows_path,
     )
     steps.extend(list(dense_keep_v5["steps"]))
 
@@ -895,6 +928,11 @@ def attempt_v5_repair_fallback(
             if hard_ad_start_sec is not None
             else []
         ),
+        *(
+            ["--subtitle-passthrough-windows", str(subtitle_passthrough_windows_path)]
+            if subtitle_passthrough_windows_path
+            else []
+        ),
     ]
     try:
         steps.append(
@@ -909,7 +947,9 @@ def attempt_v5_repair_fallback(
             read_json(final_qa_v5_path),
             hard_ad_start_sec,
         )
-        if hard_ad_start_sec is not None:
+        if subtitle_windows:
+            final_qa_v5_payload = scope_subtitle_payload(final_qa_v5_payload, subtitle_windows)
+        if hard_ad_start_sec is not None or subtitle_windows:
             write_json(final_qa_v5_path, final_qa_v5_payload)
     except TimeoutError as exc:
         timeout_payload = json.loads(str(exc))
@@ -988,7 +1028,8 @@ def main() -> int:
     desktop_dir.mkdir(parents=True, exist_ok=True)
 
     stem = original.stem
-    ensure_hard_ad_scope_cache_version(run_dir, stem, args.hard_ad_start_sec)
+    subtitle_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
+    ensure_hard_ad_scope_cache_version(run_dir, stem, args.hard_ad_start_sec, subtitle_windows)
     steps: list[dict[str, object]] = []
 
     negative_profile_path = run_dir / f"{stem}_negative_profile.json"
@@ -1103,6 +1144,7 @@ def main() -> int:
         model=str(args.model),
         fallback_models=str(args.fallback_models),
         hard_ad_start_sec=args.hard_ad_start_sec,
+        subtitle_passthrough_windows_path=args.subtitle_passthrough_windows,
     )
     steps.extend(list(dense_keep_v4["steps"]))
     final_qa_cmd = [
@@ -1125,6 +1167,11 @@ def main() -> int:
             if args.hard_ad_start_sec is not None
             else []
         ),
+        *(
+            ["--subtitle-passthrough-windows", str(args.subtitle_passthrough_windows)]
+            if args.subtitle_passthrough_windows
+            else []
+        ),
     ]
     try:
         steps.append(
@@ -1139,7 +1186,9 @@ def main() -> int:
             read_json(final_qa_path),
             args.hard_ad_start_sec,
         )
-        if args.hard_ad_start_sec is not None:
+        if subtitle_windows:
+            final_qa_payload = scope_subtitle_payload(final_qa_payload, subtitle_windows)
+        if args.hard_ad_start_sec is not None or subtitle_windows:
             write_json(final_qa_path, final_qa_payload)
     except TimeoutError as exc:
         timeout_risk = assess_timeout_fallback_risk(negative_profile_path, plan_v4)
@@ -1202,6 +1251,7 @@ def main() -> int:
             max_workers=args.director_max_workers,
             timeout_sec=final_qa_timeout_sec,
             hard_ad_start_sec=args.hard_ad_start_sec,
+            subtitle_passthrough_windows_path=args.subtitle_passthrough_windows,
         )
     except Exception as exc:
         repair_fallback = {
@@ -1270,6 +1320,7 @@ def main() -> int:
             "max_risk_points": args.max_risk_points,
             "director_mode": args.director_mode,
             "hard_ad_start_sec": args.hard_ad_start_sec,
+            "subtitle_passthrough_windows": args.subtitle_passthrough_windows,
         },
         "artifacts": {
             "negative_profile": str(negative_profile_path),

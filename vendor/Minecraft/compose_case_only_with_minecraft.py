@@ -10,6 +10,7 @@ import random
 import re
 import statistics
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,14 @@ CHARACTER_SAFE_BOTTOM_RATIO = 0.68
 SHORT_FULL_GREEN_GAP_MAX_SEC = 0.6
 SHORT_FULL_GREEN_GAP_BBOX_TOLERANCE = 0.04
 KEEP_RUN_RECT_LOCK_MIN_IOU = 0.55
+SINGLE_ROW_BRIDGE_NEIGHBOR_MIN_IOU = 0.5
+TRANSITION_SNAP_SHARP_MAX_IOU = 0.45
+TRANSITION_SNAP_SHARP_MAX_SIZE_RATIO = 1.35
+TRANSITION_SNAP_MIN_DIFF_SAMPLES = 3
+TRANSITION_SNAP_SPIKE_MEDIAN_FACTOR = 2.0
+TRANSITION_SNAP_MIN_SPIKE_DIFF = 4.0
+SUBTITLE_BLUR_SIGMA_FRAME_HEIGHT_RATIO = 0.02
+SUBTITLE_BLUR_FEATHER_SIGMA_PX = 3.0
 DEBUG_SAMPLE_LIMIT = 12
 RAW_KEEP_BACKGROUND_CHECK_INTERVAL_SEC = 0.5
 RAW_KEEP_BACKGROUND_CHECK_QUANT_PX = 32
@@ -758,6 +767,70 @@ def smooth_short_full_green_rows(
     return smoothed
 
 
+def _row_is_bridgeable_gap(row: dict[str, object]) -> bool:
+    action = str(row.get("action") or "full_green")
+    if is_keep_action(action):
+        return _row_bbox(row) is None
+    return action == "full_green"
+
+
+def bridge_single_row_dropouts(
+    rows: list[dict[str, object]],
+    debug_stats: dict[str, object] | None = None,
+) -> tuple[list[dict[str, object]], int]:
+    """Restore an isolated single-row dropout between two matching keep rows.
+
+    The plan sampler occasionally emits one spurious full_green row (or a keep
+    row with no region) in the middle of a stable keep run, which flickers the
+    pasted b-roll off for ~1 row. When BOTH neighbor rows are keep rows whose
+    rects agree (IoU >= SINGLE_ROW_BRIDGE_NEIGHBOR_MIN_IOU), the missing row is
+    restored with the time-linear interpolation of the neighbor rects. Runs of
+    2+ consecutive missing rows are intentional removals and are never bridged.
+    Pure: returns a new rows list plus the number of bridged rows.
+    """
+    if len(rows) < 3:
+        return rows, 0
+    bridged = [dict(row) for row in sorted(rows, key=lambda item: float(item.get("time_sec") or 0.0))]
+    gap_flags = [_row_is_bridgeable_gap(row) for row in bridged]
+    count = 0
+    for index in range(1, len(bridged) - 1):
+        if not gap_flags[index]:
+            continue
+        # Only isolated single-row gaps: a missing neighbor means a 2+ row run.
+        if gap_flags[index - 1] or gap_flags[index + 1]:
+            continue
+        row = bridged[index]
+        # Deliberate repairs must survive bridging (same guard as smoothing):
+        # re-filling them would resurrect the leaked background they removed.
+        row_note = f"{row.get('notes') or ''} {row.get('reason') or ''}".lower()
+        if "repair" in row_note or "dense audit" in row_note:
+            continue
+        prev_row = bridged[index - 1]
+        next_row = bridged[index + 1]
+        prev_action = str(prev_row.get("action") or "")
+        next_action = str(next_row.get("action") or "")
+        if not (is_keep_action(prev_action) and is_keep_action(next_action)):
+            continue
+        prev_bbox = _row_bbox(prev_row)
+        next_bbox = _row_bbox(next_row)
+        if prev_bbox is None or next_bbox is None:
+            continue
+        if bbox_iou(prev_bbox, next_bbox) < SINGLE_ROW_BRIDGE_NEIGHBOR_MIN_IOU:
+            continue
+        t_prev = float(prev_row.get("time_sec") or 0.0)
+        t_next = float(next_row.get("time_sec") or 0.0)
+        t_row = float(row.get("time_sec") or 0.0)
+        ratio = 0.5 if t_next <= t_prev else max(0.0, min(1.0, (t_row - t_prev) / (t_next - t_prev)))
+        restored = interpolate_bbox(prev_bbox, next_bbox, ratio)
+        row["action"] = merged_keep_action(prev_action, next_action)
+        row["bbox_norm"] = dict(restored)
+        row["regions_norm"] = [_rect_region_from_bbox(restored)]
+        row["notes"] = _append_reason_tag(row.get("notes") or row.get("reason"), "single-row-dropout-bridged")
+        count += 1
+        _debug_increment(debug_stats, "bridged_single_row_dropouts")
+    return bridged, count
+
+
 def lock_keep_run_rects(
     rows: list[dict[str, object]],
     debug_stats: dict[str, object] | None = None,
@@ -980,7 +1053,91 @@ def plan_source_regions(
     return planned or None
 
 
-def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[str, float] | None]:
+def bbox_union(a: dict[str, float], b: dict[str, float]) -> dict[str, float]:
+    a = normalize_bbox(a) or a
+    b = normalize_bbox(b) or b
+    left = min(float(a["x"]), float(b["x"]))
+    top = min(float(a["y"]), float(b["y"]))
+    right = max(float(a["x"]) + float(a["w"]), float(b["x"]) + float(b["w"]))
+    bottom = max(float(a["y"]) + float(a["h"]), float(b["y"]) + float(b["h"]))
+    return normalize_bbox({"x": left, "y": top, "w": right - left, "h": bottom - top}) or a
+
+
+def sharp_rect_transition(a: dict[str, float], b: dict[str, float]) -> bool:
+    """True when consecutive keyframe rects differ so much that lerping smears
+    the paste window across a source cut (different-sized panel)."""
+    a = normalize_bbox(a) or a
+    b = normalize_bbox(b) or b
+    if bbox_iou(a, b) < TRANSITION_SNAP_SHARP_MAX_IOU:
+        return True
+    w_ratio = max(float(a["w"]), float(b["w"])) / max(1e-6, min(float(a["w"]), float(b["w"])))
+    h_ratio = max(float(a["h"]), float(b["h"])) / max(1e-6, min(float(a["h"]), float(b["h"])))
+    return max(w_ratio, h_ratio) > TRANSITION_SNAP_SHARP_MAX_SIZE_RATIO
+
+
+def _sharp_transition_snap_time(
+    transition_state: dict[str, object] | None,
+    source_frame: np.ndarray | None,
+    left_bbox: dict[str, float],
+    right_bbox: dict[str, float],
+    t0: float,
+    t1: float,
+    t: float,
+) -> float:
+    """Snap time for a sharp inter-keyframe rect change.
+
+    Samples the decoded source frames (at the compositor's existing frame
+    cadence) inside the UNION rect of the two keyframe rects and snaps the
+    rect change at the first absdiff spike — the actual source cut. With no
+    clear spike (diff below TRANSITION_SNAP_MIN_SPIKE_DIFF or below 2x the
+    running median), the OLD rect holds until the LATER keyframe's time.
+    """
+    if transition_state is None or source_frame is None:
+        return t1
+    key = (round(t0, 3), round(t1, 3))
+    if transition_state.get("key") != key:
+        transition_state.clear()
+        transition_state["key"] = key
+        transition_state["diffs"] = []
+        transition_state["prev_crop"] = None
+        transition_state["snap_time"] = None
+    snap_time = transition_state.get("snap_time")
+    if isinstance(snap_time, float):
+        return snap_time
+    fh, fw = source_frame.shape[:2]
+    rect = _region_rect_px(_rect_region_from_bbox(bbox_union(left_bbox, right_bbox)), fw, fh)
+    if rect is None:
+        return t1
+    x, y, w, h = rect
+    crop = cv2.cvtColor(source_frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
+    crop = cv2.resize(crop, (64, 64), interpolation=cv2.INTER_AREA).astype(np.float32)
+    prev_crop = transition_state.get("prev_crop")
+    diffs = transition_state.get("diffs")
+    if not isinstance(diffs, list):
+        diffs = []
+        transition_state["diffs"] = diffs
+    if isinstance(prev_crop, np.ndarray) and prev_crop.shape == crop.shape:
+        diff = float(np.mean(np.abs(crop - prev_crop)))
+        is_spike = (
+            len(diffs) >= TRANSITION_SNAP_MIN_DIFF_SAMPLES
+            and diff >= TRANSITION_SNAP_MIN_SPIKE_DIFF
+            and diff >= TRANSITION_SNAP_SPIKE_MEDIAN_FACTOR * float(statistics.median(diffs))
+        )
+        diffs.append(diff)
+        if is_spike:
+            transition_state["snap_time"] = float(t)
+            transition_state["prev_crop"] = crop
+            return float(t)
+    transition_state["prev_crop"] = crop
+    return t1
+
+
+def resolve_action(
+    rows: list[dict[str, object]],
+    t: float,
+    source_frame: np.ndarray | None = None,
+    transition_state: dict[str, object] | None = None,
+) -> tuple[str, dict[str, float] | None]:
     if not rows:
         return "full_green", None
     if len(rows) == 1:
@@ -1008,6 +1165,18 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
         right_bbox = normalize_bbox(right.get("bbox_norm"))
 
         if is_keep_action(left_action) and is_keep_action(right_action) and left_bbox and right_bbox:
+            # Cut detection needs the decoded source frame plus persistent
+            # state; stateless callers (QA/audit paths) keep legacy behavior.
+            if transition_state is not None and source_frame is not None and sharp_rect_transition(left_bbox, right_bbox):
+                # Different-sized panel: never lerp. Snap at the detected
+                # source cut, holding the OLD rect until then (or until the
+                # later keyframe when no clear cut shows up).
+                snap_time = _sharp_transition_snap_time(
+                    transition_state, source_frame, left_bbox, right_bbox, t0, t1, t
+                )
+                if t < snap_time:
+                    return merged_keep_action(left_action), left_bbox
+                return merged_keep_action(right_action), right_bbox
             if not should_interpolate_bbox(left_bbox, right_bbox):
                 if t <= mid:
                     return merged_keep_action(left_action), left_bbox
@@ -1037,6 +1206,16 @@ def resolve_action(rows: list[dict[str, object]], t: float) -> tuple[str, dict[s
     return str(row["action"]), normalize_bbox(row.get("bbox_norm"))
 
 
+def _finalize_plan_rows(
+    rows: list[dict[str, object]],
+    debug_stats: dict[str, object] | None = None,
+) -> list[dict[str, object]]:
+    rows = smooth_short_full_green_rows(rows, debug_stats)
+    rows, bridged_count = bridge_single_row_dropouts(rows, debug_stats)
+    print(f"[compose] bridged single-row dropout rows: {bridged_count}", file=sys.stderr)
+    return lock_keep_run_rects(rows, debug_stats)
+
+
 def plan_rows_from_payload(
     plan_payload: dict[str, object],
     debug_stats: dict[str, object] | None = None,
@@ -1051,10 +1230,7 @@ def plan_rows_from_payload(
             if isinstance(normalized.get("bbox_norm"), dict):
                 normalized["bbox_norm"] = normalize_bbox(normalized.get("bbox_norm"))
             normalized_rows.append(normalized)
-        return lock_keep_run_rects(
-            smooth_short_full_green_rows(normalized_rows, debug_stats),
-            debug_stats,
-        )
+        return _finalize_plan_rows(normalized_rows, debug_stats)
 
     rows: list[dict[str, object]] = []
     segments = [segment for segment in list(plan_payload.get("segments") or []) if isinstance(segment, dict)]
@@ -1086,7 +1262,7 @@ def plan_rows_from_payload(
         for t in (start, end):
             rows.append({"time_sec": t, "action": action, "bbox_norm": bbox})
 
-    return lock_keep_run_rects(smooth_short_full_green_rows(rows, debug_stats), debug_stats)
+    return _finalize_plan_rows(rows, debug_stats)
 
 
 def plan_has_keep_rows(rows: list[dict[str, object]]) -> bool:
@@ -2555,6 +2731,94 @@ def _sub_threshold_hold_rect(
     return (x, y, w, h)
 
 
+def _intersect_bbox(a: dict[str, float] | None, b: dict[str, float] | None) -> dict[str, float] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x0 = max(float(a["x"]), float(b["x"]))
+    y0 = max(float(a["y"]), float(b["y"]))
+    x1 = min(float(a["x"]) + float(a["w"]), float(b["x"]) + float(b["w"]))
+    y1 = min(float(a["y"]) + float(a["h"]), float(b["y"]) + float(b["h"]))
+    if x1 - x0 <= 0.0 or y1 - y0 <= 0.0:
+        return None
+    return {"x": x0, "y": y0, "w": x1 - x0, "h": y1 - y0}
+
+
+def parse_subtitle_blur_windows(plan_payload: dict[str, object]) -> list[dict[str, float]]:
+    """Plan key "subtitle_blur_windows": blur the sub-rect (layerBox
+    intersected with region) of the pasted source content during [start,end].
+    Entries: {type, start, end, regionIndex, region:{x,y,w,h}, layerBox:{x,y,w,h}}
+    with all coords normalized 0-1. Absent/empty key -> [] (zero cost)."""
+    windows: list[dict[str, float]] = []
+    for entry in list(plan_payload.get("subtitle_blur_windows") or []):
+        if not isinstance(entry, dict):
+            continue
+        try:
+            start = float(entry.get("start"))
+            end = float(entry.get("end"))
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            continue
+        target = _intersect_bbox(normalize_bbox(entry.get("layerBox")), normalize_bbox(entry.get("region")))
+        if target is None or target["w"] <= 0.0 or target["h"] <= 0.0:
+            continue
+        windows.append(
+            {
+                "start": start,
+                "end": end,
+                "x": float(target["x"]),
+                "y": float(target["y"]),
+                "w": float(target["w"]),
+                "h": float(target["h"]),
+            }
+        )
+    return windows
+
+
+def apply_subtitle_blur_windows(
+    out: np.ndarray,
+    windows: list[dict[str, float]],
+    t: float,
+) -> np.ndarray:
+    if not windows:
+        return out
+    fh, fw = out.shape[:2]
+    for window in windows:
+        if not (float(window["start"]) <= t <= float(window["end"])):
+            continue
+        rect = _region_rect_px(
+            {"shape": "rect", "x": window["x"], "y": window["y"], "w": window["w"], "h": window["h"]},
+            fw,
+            fh,
+        )
+        if rect is None:
+            continue
+        x, y, w, h = rect
+        # Blur a padded ROI so the feathered edge has room, then blend back
+        # through a 3px-blurred mask so the boundary is not a hard line.
+        pad = 8
+        rx0 = max(0, x - pad)
+        ry0 = max(0, y - pad)
+        rx1 = min(fw, x + w + pad)
+        ry1 = min(fh, y + h + pad)
+        roi = out[ry0:ry1, rx0:rx1]
+        if roi.size == 0:
+            continue
+        sigma = max(1.0, SUBTITLE_BLUR_SIGMA_FRAME_HEIGHT_RATIO * float(fh))
+        ksize = int(2 * round(3.0 * sigma) + 1)
+        blurred = cv2.GaussianBlur(roi, (ksize, ksize), sigma)
+        mask = np.zeros(roi.shape[:2], dtype=np.float32)
+        mask[y - ry0 : y - ry0 + h, x - rx0 : x - rx0 + w] = 1.0
+        mask = cv2.GaussianBlur(mask, (0, 0), SUBTITLE_BLUR_FEATHER_SIGMA_PX)
+        mask_3 = mask[:, :, None]
+        out[ry0:ry1, rx0:rx1] = (
+            blurred.astype(np.float32) * mask_3 + roi.astype(np.float32) * (1.0 - mask_3)
+        ).astype(np.uint8)
+    return out
+
+
 def composite_from_plan(
     background: np.ndarray,
     original_frame: np.ndarray,
@@ -2566,6 +2830,7 @@ def composite_from_plan(
     hold_state: dict[str, object] | None = None,
     max_hold_frames: int = 0,
     raw_keep_check_state: dict[str, object] | None = None,
+    transition_state: dict[str, object] | None = None,
     debug_stats: dict[str, object] | None = None,
 ) -> tuple[np.ndarray, bool]:
     out = background.copy()
@@ -2573,7 +2838,7 @@ def composite_from_plan(
     if override is not None:
         action, bbox, use_refiner = override
     else:
-        action, bbox = resolve_action(rows, t)
+        action, bbox = resolve_action(rows, t, source_frame=original_frame, transition_state=transition_state)
         use_refiner = action_uses_refiner(action)
     accepted = False
     accepted_rect: tuple[int, int, int, int] | None = None
@@ -2749,10 +3014,12 @@ def main() -> int:
         )
 
     plan_rows: list[dict[str, object]] | None = None
+    subtitle_blur_windows: list[dict[str, float]] = []
     compose_debug_stats: dict[str, object] = {}
     if args.plan:
         plan_payload = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         plan_rows = plan_rows_from_payload(plan_payload, compose_debug_stats)
+        subtitle_blur_windows = parse_subtitle_blur_windows(plan_payload)
     negative_profile: dict[str, object] | None = None
     if args.negative_profile:
         negative_profile = json.loads(Path(args.negative_profile).read_text(encoding="utf-8"))
@@ -2846,6 +3113,7 @@ def main() -> int:
     accepted_plan_frames = 0
     hold_state: dict[str, object] = {"rect": None, "frames_left": 0}
     raw_keep_check_state: dict[str, object] = {}
+    transition_snap_state: dict[str, object] = {}
     max_hold_frames = min(3, max(1, int(round(fps * 0.1))))
     last_time_sec = -1.0
     last_bg_frame: np.ndarray | None = None
@@ -2885,10 +3153,13 @@ def main() -> int:
                 hold_state=hold_state,
                 max_hold_frames=max_hold_frames,
                 raw_keep_check_state=raw_keep_check_state,
+                transition_state=transition_snap_state,
                 debug_stats=compose_debug_stats,
             )
             if accepted:
                 accepted_plan_frames += 1
+                if subtitle_blur_windows:
+                    frame = apply_subtitle_blur_windows(frame, subtitle_blur_windows, t)
         else:
             frame = composite_case_only(bg_frame, source_frame)
         for track in active_tracks(tracks, t):
@@ -2944,6 +3215,7 @@ def main() -> int:
             "smoothed_short_full_green_gap_count": int(compose_debug_stats.get("smoothed_short_full_green_gap_count", 0) or 0),
             "smoothed_short_full_green_gaps": compose_debug_stats.get("smoothed_short_full_green_gaps", []),
             "remaining_short_full_green_gaps": short_full_green_row_gaps(plan_rows or []),
+            "bridged_single_row_dropouts": int(compose_debug_stats.get("bridged_single_row_dropouts", 0) or 0),
             "rect_locked_runs": int(compose_debug_stats.get("rect_locked_runs", 0) or 0),
             "rect_locked_rows": int(compose_debug_stats.get("rect_locked_rows", 0) or 0),
             "small_rect_hold_frames": int(compose_debug_stats.get("small_rect_hold_frames", 0) or 0),

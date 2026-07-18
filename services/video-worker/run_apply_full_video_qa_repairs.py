@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.negative_profile import load_negative_profile
 from app.hard_ad_qa_scope import is_creator_identity_issue, scope_creator_identity_payload
+from app.subtitle_passthrough_scope import load_subtitle_passthrough_windows, scope_subtitle_payload
 
 
 def parse_args() -> argparse.Namespace:
@@ -19,6 +20,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", required=True)
     parser.add_argument("--negative-profile")
     parser.add_argument("--hard-ad-start-sec", type=float)
+    parser.add_argument("--subtitle-passthrough-windows")
     return parser.parse_args()
 
 
@@ -432,6 +434,13 @@ def main() -> int:
         json.loads(qa_path.read_text(encoding="utf-8")),
         args.hard_ad_start_sec,
     )
+    subtitle_passthrough_windows = load_subtitle_passthrough_windows(
+        getattr(args, "subtitle_passthrough_windows", None)
+    )
+    if subtitle_passthrough_windows:
+        # Repairs must never green out a declared passthrough window: drop
+        # subtitle issues inside the windows before any repair is applied.
+        qa_payload = scope_subtitle_payload(qa_payload, subtitle_passthrough_windows)
     issues = sorted(
         list(qa_payload.get("issues") or []),
         key=lambda issue: (

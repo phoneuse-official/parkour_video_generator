@@ -12,6 +12,7 @@ from app.creator_contamination import (
     text_has_creator_visual_identity_leak,
 )
 from app.hard_ad_qa_scope import scope_creator_identity_issue, scope_dense_audit_row
+from app.subtitle_passthrough_scope import load_subtitle_passthrough_windows, scope_dense_row
 from app.video_case_loop import extract_json, normalize_regions, video_duration
 
 
@@ -67,6 +68,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--window-sec", type=float, default=0.08)
     parser.add_argument("--raw-dir", action="append", required=True)
     parser.add_argument("--hard-ad-start-sec", type=float)
+    parser.add_argument("--subtitle-passthrough-windows")
     return parser.parse_args()
 
 
@@ -311,8 +313,12 @@ def main() -> int:
         source_rows = [read_raw_audit(raw_file, width, height) for raw_file in raw_audit_files(args.raw_dir)]
     for row in source_rows:
         audits[row["time_sec"]] = row
+    subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     ordered_rows = [
-        scope_dense_audit_row(audits[key], args.hard_ad_start_sec)
+        scope_dense_row(
+            scope_dense_audit_row(audits[key], args.hard_ad_start_sec),
+            subtitle_passthrough_windows,
+        )
         for key in sorted(audits)
     ]
     issues = merge_issues(

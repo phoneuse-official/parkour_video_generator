@@ -5,6 +5,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+# Max fraction of a keep rect's height a SUBTITLE band may shave off. Deeper
+# overlaps keep the rect whole and become passthrough windows instead.
+SUBTITLE_TRIM_SLIVER_MAX = 0.18
+
 
 def load_negative_profile(path: Path | None) -> dict[str, Any]:
     if path is None or not path.exists():
@@ -217,6 +221,7 @@ def clamp_regions_with_negative_profile(
             continue
         rx0, ry0, rx1, ry1 = bounds
         max_bottom = ry1
+        sub_bottom = ry1
         sources: list[str] = []
 
         for track in subtitle_tracks:
@@ -229,8 +234,7 @@ def clamp_regions_with_negative_profile(
             bx0, by0, bx1, _by1 = b
             if interval_overlap(rx0, rx1, bx0, bx1) <= 0.05 or ry1 <= by0:
                 continue
-            max_bottom = min(max_bottom, by0 - pad)
-            sources.append("subtitle")
+            sub_bottom = min(sub_bottom, by0 - pad)
 
         for track in character_tracks:
             if interval_overlap(start, end, _float(track.get("start")), _float(track.get("end"), start)) <= 0.0:
@@ -244,6 +248,19 @@ def clamp_regions_with_negative_profile(
                     continue
                 max_bottom = min(max_bottom, cy0 - pad)
                 sources.append("character")
+
+        # Subtitle-band trims are only allowed to shave an edge sliver. A trim
+        # that would cut deep into the panel destroys content (tables lose
+        # rows, cards lose their lower half) — in that case keep the rect
+        # whole; the overlap surfaces as a residual and becomes a declared
+        # subtitle passthrough window (operator policy: 面板整取 + 局部放行).
+        # Character layers (the source's mascot stickers) always trim: they
+        # must never ship, whatever the cost.
+        if sub_bottom < ry1:
+            subtitle_trim = ry1 - sub_bottom
+            if subtitle_trim <= SUBTITLE_TRIM_SLIVER_MAX * max(0.001, ry1 - ry0):
+                max_bottom = min(max_bottom, sub_bottom)
+                sources.append("subtitle")
 
         if max_bottom >= ry1 - 0.005:
             clamped.append(copy.deepcopy(region))

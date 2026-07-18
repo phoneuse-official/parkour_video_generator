@@ -20,7 +20,10 @@ def frame_plan(rect):
 
 
 class NegativeProfileClampTests(unittest.TestCase):
-    def test_final_clamp_trims_keep_box_above_subtitle_band(self):
+    def test_final_clamp_deep_subtitle_overlap_keeps_panel_whole(self):
+        # The band cuts ~51% into the panel: trimming would destroy content
+        # (操作者: 面板整取). The rect must stay whole and surface as a
+        # residual → passthrough window, NOT get clamped.
         rect = {"shape": "rect", "x": 0.1, "y": 0.05, "w": 0.8, "h": 0.8}
         profile = {
             "subtitle_tracks": [
@@ -36,14 +39,69 @@ class NegativeProfileClampTests(unittest.TestCase):
 
         updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(frame_plan(rect), profile)
 
+        self.assertEqual(events, [])
+        self.assertEqual(len(residuals), 1)
+        self.assertEqual(residuals[0]["type"], "subtitle")
+        kept = updated["frames"][0]["regions_norm"][0]
+        self.assertAlmostEqual(kept["h"], 0.8, places=4)
+
+    def test_final_clamp_still_trims_subtitle_sliver(self):
+        # Band only brushes the bottom 10% of the panel — a sliver trim is a
+        # clean win and must still happen.
+        rect = {"shape": "rect", "x": 0.1, "y": 0.05, "w": 0.8, "h": 0.8}
+        profile = {
+            "subtitle_tracks": [
+                {
+                    "start": 0.0,
+                    "end": 1.0,
+                    "confidence": 100,
+                    "band_norm": {"x": 0.05, "y": 0.78, "w": 0.9, "h": 0.12},
+                }
+            ],
+            "character_tracks": [],
+        }
+
+        updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(frame_plan(rect), profile)
+
         self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["action"], "clamp_bottom")
         self.assertEqual(residuals, [])
         self.assertEqual(warnings, [])
         trimmed = updated["frames"][0]["regions_norm"][0]
-        self.assertAlmostEqual(trimmed["h"], 0.392, places=3)
+        self.assertAlmostEqual(trimmed["h"], 0.722, places=3)
         self.assertIn("negative-profile-final-clamp", updated["frames"][0]["notes"])
 
-    def test_final_clamp_turns_tiny_tail_into_full_green(self):
+    def test_final_clamp_deep_character_overlap_still_drops(self):
+        # Character layers (source mascots) never pass through: a deep
+        # character overlap still trims, and a sub-minimum tail still drops
+        # the region to full_green.
+        rect = {"shape": "rect", "x": 0.1, "y": 0.4, "w": 0.8, "h": 0.4}
+        profile = {
+            "subtitle_tracks": [],
+            "character_tracks": [
+                {
+                    "start": 0.0,
+                    "end": 1.0,
+                    "confidence": 100,
+                    "regions_norm": [{"shape": "rect", "x": 0.05, "y": 0.43, "w": 0.9, "h": 0.12}],
+                }
+            ],
+        }
+
+        updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(frame_plan(rect), profile)
+
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["action"], "drop_region")
+        self.assertEqual(residuals, [])
+        self.assertEqual(warnings, [])
+        self.assertEqual(updated["frames"][0]["action"], "full_green")
+        self.assertEqual(updated["frames"][0]["regions_norm"], [])
+        self.assertIsNone(updated["frames"][0]["bbox_norm"])
+
+    def test_final_clamp_deep_subtitle_tail_becomes_residual_not_drop(self):
+        # Same geometry as the character case but as a SUBTITLE band: the old
+        # behavior dropped the region; the new policy keeps the panel whole
+        # and reports a residual (passthrough window).
         rect = {"shape": "rect", "x": 0.1, "y": 0.4, "w": 0.8, "h": 0.4}
         profile = {
             "subtitle_tracks": [
@@ -59,12 +117,10 @@ class NegativeProfileClampTests(unittest.TestCase):
 
         updated, events, residuals, warnings = clamp_case_plan_with_negative_profile(frame_plan(rect), profile)
 
-        self.assertEqual(len(events), 1)
-        self.assertEqual(residuals, [])
-        self.assertEqual(warnings, [])
-        self.assertEqual(updated["frames"][0]["action"], "full_green")
-        self.assertEqual(updated["frames"][0]["regions_norm"], [])
-        self.assertIsNone(updated["frames"][0]["bbox_norm"])
+        self.assertEqual(events, [])
+        self.assertEqual(len(residuals), 1)
+        self.assertEqual(residuals[0]["type"], "subtitle")
+        self.assertEqual(updated["frames"][0]["action"], "keep_regions")
 
     def test_mixed_unit_character_geometry_is_discarded(self):
         profile = {

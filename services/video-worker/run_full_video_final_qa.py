@@ -16,6 +16,11 @@ from app.hard_ad_qa_scope import (
     hard_ad_creator_exception_block,
     scope_creator_identity_payload,
 )
+from app.subtitle_passthrough_scope import (
+    load_subtitle_passthrough_windows,
+    scope_subtitle_payload,
+    subtitle_passthrough_exception_block,
+)
 from app.video_case_loop import (
     chat_completion,
     draw_regions_on_frame,
@@ -41,6 +46,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", default="gemini-3.1-pro-preview")
     parser.add_argument("--fallback-models", default="gemini-3.1-flash-lite-preview,gemini-3-flash-preview")
     parser.add_argument("--hard-ad-start-sec", type=float)
+    parser.add_argument("--subtitle-passthrough-windows")
     return parser.parse_args()
 
 
@@ -184,9 +190,17 @@ def build_full_video_qa_prompt(
     duration: float,
     plan_summary: list[dict[str, object]],
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
+    subtitle_scope = subtitle_passthrough_exception_block(subtitle_passthrough_windows or [])
+    subtitle_scope_part = f"{subtitle_scope} " if subtitle_scope else ""
+    subtitle_zero_tolerance = (
+        "Zero-tolerance rule: outside the declared subtitle passthrough windows, if any subtitle text or subtitle animation remains visible in the processed output, the result must FAIL. "
+        if subtitle_passthrough_windows
+        else "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
+    )
     creator_zero_tolerance = (
         f"Zero-tolerance rule before {hard_ad_start_sec:.3f}s: if a source-creator profile card, profile B-roll, avatar/handle plus Follow button, follow/subscribe badge, social-handle watermark, link-in-bio prompt, or creator end card remains in the processed output, the result must FAIL. The configured first-party hard ad at and after that boundary is allowed. "
         if hard_ad_start_sec is not None
@@ -203,9 +217,10 @@ def build_full_video_qa_prompt(
         "The processed output is correct only if it preserves the whole true source material and excludes everything else. "
         f"{must_cut_policy} "
         f"{hard_ad_scope} "
+        f"{subtitle_scope_part}"
         "Non-material content includes Minecraft/gameplay background, any subtitle text or subtitle animation, cartoon characters, floating heads, reaction bubbles, facecam circles, and template decorations. "
         "A circle region is valid ONLY when the source material itself is truly circularly masked. "
-        "Zero-tolerance rule: if any subtitle text or subtitle animation remains visible anywhere in the processed output, the result must FAIL. "
+        f"{subtitle_zero_tolerance}"
         "Zero-tolerance rule: if any cartoon/character cutout remains visible anywhere in the processed output, the result must FAIL. "
         "Zero-tolerance rule: if any Minecraft/gameplay scenery remains anywhere inside the kept region, even as a thin strip or corner patch, the result must FAIL. "
         f"{creator_zero_tolerance}"
@@ -230,9 +245,12 @@ def build_repair_plan_prompt(
     plan_summary: list[dict[str, object]],
     coarse_issues: list[dict[str, object]],
     hard_ad_start_sec: float | None = None,
+    subtitle_passthrough_windows: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     must_cut_policy = must_cut_policy_block()
     hard_ad_scope = hard_ad_creator_exception_block(hard_ad_start_sec)
+    subtitle_scope = subtitle_passthrough_exception_block(subtitle_passthrough_windows or [])
+    subtitle_scope_part = f"{subtitle_scope} " if subtitle_scope else ""
     prompt = (
         "You are the precise repair-plan generator for a full vertical short-video extraction pipeline. "
         f"The video duration is about {duration:.2f} seconds. "
@@ -248,6 +266,7 @@ def build_repair_plan_prompt(
         "The true source material must be preserved completely. "
         f"{must_cut_policy} "
         f"{hard_ad_scope} "
+        f"{subtitle_scope_part}"
         "The following are NOT allowed inside the kept region unless they truly belong to the source material itself: "
         "Minecraft/gameplay background, template scenery, subtitle text, subtitle animation, cartoon characters, floating heads, reaction bubbles, or template decorations. "
         "Do NOT confuse material-internal text or UI with template subtitles. "
@@ -311,14 +330,26 @@ def main() -> int:
 
     plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
     plan_summary = summarize_plan(plan_payload)
+    subtitle_passthrough_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     coarse_issues: list[dict[str, object]] = []
     if args.coarse_qa:
         coarse_payload = json.loads(Path(args.coarse_qa).read_text(encoding="utf-8"))
         coarse_issues = list(coarse_payload.get("issues") or [])
     if args.mode == "repair-plan":
-        content = build_repair_plan_prompt(duration, plan_summary, coarse_issues, args.hard_ad_start_sec)
+        content = build_repair_plan_prompt(
+            duration,
+            plan_summary,
+            coarse_issues,
+            args.hard_ad_start_sec,
+            subtitle_passthrough_windows,
+        )
     else:
-        content = build_full_video_qa_prompt(duration, plan_summary, args.hard_ad_start_sec)
+        content = build_full_video_qa_prompt(
+            duration,
+            plan_summary,
+            args.hard_ad_start_sec,
+            subtitle_passthrough_windows,
+        )
     content.append({"type": "text", "text": "Reference 1: full original video."})
     content.append(video_content(original_review, api_base=api_base))
     content.append({"type": "text", "text": "Reference 2: full overlay review video."})
@@ -352,6 +383,8 @@ def main() -> int:
             raw_text = f"provider_fallback\n{json.dumps(parsed, ensure_ascii=False, indent=2)}\n"
     if args.hard_ad_start_sec is not None:
         parsed = scope_creator_identity_payload(parsed, args.hard_ad_start_sec)
+    if subtitle_passthrough_windows:
+        parsed = scope_subtitle_payload(parsed, subtitle_passthrough_windows)
     raw_path.write_text(raw_text, encoding="utf-8")
     parsed_path = work_dir / f"{processed.stem}_{suffix}.json"
     parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")

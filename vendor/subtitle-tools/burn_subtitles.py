@@ -254,7 +254,40 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--template", default="signal-yellow")
     parser.add_argument("--position", default="bottom", choices=["bottom", "center", "safe", "none"])
     parser.add_argument("--temp-video")
+    parser.add_argument("--suppress-windows", help="Path to JSON file of [{'start': s, 'end': e}, ...] windows during which subtitles are suppressed")
     return parser.parse_args()
+
+
+def _load_suppress_windows(path_value: str | None) -> list[dict[str, float]]:
+    """Load suppression windows [{"start": s, "end": e}, ...] from a JSON file.
+
+    Tolerates a missing/unreadable file, malformed JSON, or malformed entries
+    by treating them as no suppression.
+    """
+    if not path_value:
+        return []
+    try:
+        payload = json.loads(Path(path_value).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, list):
+        return []
+    windows: list[dict[str, float]] = []
+    for raw in payload:
+        try:
+            start = float(raw["start"])
+            end = float(raw["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end >= start:
+            windows.append({"start": start, "end": end})
+    return windows
+
+
+def _midpoint_suppressed(start: float, end: float, windows: list[dict[str, float]]) -> bool:
+    """True when the midpoint of [start, end] falls inside any suppression window."""
+    mid = (start + end) / 2.0
+    return any(w["start"] <= mid <= w["end"] for w in windows)
 
 
 # ---------------------------------------------------------------------------
@@ -408,6 +441,7 @@ def render_karaoke_video(
     temp_video_path: Path,
     template_id: str,
     position: str,
+    suppress_windows: list[dict[str, float]] | None = None,
 ) -> None:
     style = KARAOKE_TEMPLATES[template_id]
     words = _load_word_segments(track_path)
@@ -418,6 +452,16 @@ def render_karaoke_video(
 
     max_per_line = style["max_words_per_line"]
     lines = _group_words_into_lines(words, max_per_line)
+    if suppress_windows:
+        lines = [
+            line for line in lines
+            if not _midpoint_suppressed(line[0]["start"], line[-1]["end"], suppress_windows)
+        ]
+        words = [word for line in lines for word in line]
+        if not words:
+            import shutil
+            shutil.copy2(str(input_path), str(temp_video_path))
+            return
     word_to_line: dict[int, tuple[int, int]] = {}
     for li, line in enumerate(lines):
         for wi, word in enumerate(line):
@@ -763,9 +807,21 @@ def active_segment_index(segments: list[dict[str, float | str]], time_sec: float
     return index
 
 
-def render_video(input_path: Path, track_path: Path, temp_video_path: Path, template_id: str, position: str) -> None:
+def render_video(
+    input_path: Path,
+    track_path: Path,
+    temp_video_path: Path,
+    template_id: str,
+    position: str,
+    suppress_windows: list[dict[str, float]] | None = None,
+) -> None:
     style = TEMPLATES.get(template_id, TEMPLATES["signal-yellow"])
     segments = load_segments(track_path)
+    if suppress_windows:
+        segments = [
+            seg for seg in segments
+            if not _midpoint_suppressed(float(seg["start"]), float(seg["end"]), suppress_windows)
+        ]
 
     cap = cv2.VideoCapture(str(input_path))
     if not cap.isOpened():
@@ -866,11 +922,13 @@ def main() -> int:
         except OSError:
             pass
 
+    suppress_windows = _load_suppress_windows(args.suppress_windows)
+
     try:
         if args.template in KARAOKE_TEMPLATES:
-            render_karaoke_video(input_path, track_path, temp_video_path, args.template, args.position)
+            render_karaoke_video(input_path, track_path, temp_video_path, args.template, args.position, suppress_windows)
         else:
-            render_video(input_path, track_path, temp_video_path, args.template, args.position)
+            render_video(input_path, track_path, temp_video_path, args.template, args.position, suppress_windows)
         mux_audio(temp_video_path, input_path, output_path)
     finally:
         if temp_video_path.exists():
