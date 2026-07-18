@@ -3363,10 +3363,35 @@ def run_proven_extract(
         report_path.write_text(json.dumps(report_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception:
         pass
-    green_spans = green_repair_spans(green_report)
+    # Passthrough scope: the source's own subtitle-layer zones must not be
+    # greened by green-qa — those keeps survive to the final clamp, which
+    # declares them as passthrough windows (面板整取 + 局部放行). Background
+    # leaks and giant-motion rows stay enforced everywhere.
+    passthrough_scope = (
+        _subtitle_scope_windows_from_profile(negative_profile) if negative_profile.exists() else []
+    )
+
+    def _in_passthrough_scope(span_start: Any, span_end: Any) -> bool:
+        try:
+            mid = (float(span_start) + float(span_end)) / 2.0
+        except (TypeError, ValueError):
+            return False
+        return any(
+            float(win.get("start") or 0.0) - 0.05 <= mid <= float(win.get("end") or 0.0) + 0.05
+            for win in passthrough_scope
+        )
+
+    green_spans = [
+        span for span in green_repair_spans(green_report) if not _in_passthrough_scope(span[0], span[1])
+    ]
     # Rect-level surgery first (caption keeps / moving giant keeps) — the
     # span pipe below would green legitimate panels sharing those windows.
-    rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_rect_removals(green_report))
+    green_removals = [
+        removal
+        for removal in green_rect_removals(green_report)
+        if removal.get("rect") is None or not _in_passthrough_scope(removal.get("start"), removal.get("end"))
+    ]
+    rect_removed = apply_green_qa_rect_removals_to_plan(case_plan, green_removals)
     if rect_removed:
         print(f"[proven-extract] removed {rect_removed} caption/giant-motion keep row(s) from plan (green-qa)", flush=True)
     audit_repaired = apply_dense_audit_repairs_to_plan(

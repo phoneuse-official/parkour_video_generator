@@ -173,6 +173,50 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def derive_subtitle_passthrough_scope(
+    negative_profile_path: Path,
+    run_dir: Path,
+    stem: str,
+) -> Path | None:
+    """Derive default passthrough-scope windows from the negative profile.
+
+    Emits the SOURCE's subtitle-layer zones (time window + band rect) as
+    scope windows for the QA layers. Character tracks are deliberately
+    excluded — source mascots are never passthrough."""
+    try:
+        payload = read_json(negative_profile_path)
+    except Exception:
+        return None
+    windows: list[dict[str, object]] = []
+    for track in payload.get("subtitle_tracks") or []:
+        if not isinstance(track, dict):
+            continue
+        try:
+            confidence = float(track.get("confidence") or 0.0)
+            start = float(track.get("start") or 0.0)
+            end = float(track.get("end") or start)
+        except (TypeError, ValueError):
+            continue
+        if confidence < 50 or end <= start:
+            continue
+        region = None
+        band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else None
+        if band:
+            try:
+                x, y = float(band.get("x") or 0.0), float(band.get("y") or 0.0)
+                w, h = float(band.get("w") or 0.0), float(band.get("h") or 0.0)
+                if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0:
+                    region = {"x": x, "y": y, "w": w, "h": h}
+            except (TypeError, ValueError):
+                region = None
+        windows.append({"start": round(start, 3), "end": round(end, 3), "region": region})
+    if not windows:
+        return None
+    scope_path = run_dir / f"{stem}_subtitle_passthrough_scope.json"
+    scope_path.write_text(json.dumps(windows, ensure_ascii=False, indent=2), encoding="utf-8")
+    return scope_path
+
+
 def ensure_hard_ad_scope_cache_version(
     run_dir: Path,
     stem: str,
@@ -1058,6 +1102,18 @@ def main() -> int:
             [negative_profile_path],
         )
     )
+    # Self-scope: the negative profile is produced HERE, inside this
+    # orchestrator, so a caller cannot pass --subtitle-passthrough-windows for
+    # a fresh run. When the arg is absent, derive the scope from our own
+    # profile's subtitle tracks so the dense/final QA below treats the
+    # source's caption layer as declared passthrough instead of greening it.
+    # The derived scope shares the profile's run_step_cached lifecycle (same
+    # run_dir), so it is stable across resumes and needs no cache-marker entry.
+    if not args.subtitle_passthrough_windows and negative_profile_path.exists():
+        derived_scope = derive_subtitle_passthrough_scope(negative_profile_path, run_dir, stem)
+        if derived_scope is not None:
+            args.subtitle_passthrough_windows = str(derived_scope)
+            subtitle_windows = load_subtitle_passthrough_windows(args.subtitle_passthrough_windows)
     steps.append(
         run_step_cached(
             "single_director_plan_v1",

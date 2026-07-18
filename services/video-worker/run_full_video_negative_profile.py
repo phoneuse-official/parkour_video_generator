@@ -52,11 +52,47 @@ def build_negative_profile_prompt(duration: float) -> list[dict[str, object]]:
         "If Peter and Stewie alternate as speakers, return separate time ranges for each visible speaker; do not merge them into one generic character track. "
         "Use label \"character\" only when the character identity is genuinely unknown. "
         "Return normalized coordinates relative to the full frame. "
+        f"All start/end values MUST be timestamps in SECONDS between 0 and {duration:.2f} — never fractions of the duration. "
         "Return strict JSON only with this schema: "
-        '{"subtitle_tracks":[{"start":0.0,"end":1.0,"confidence":100,"style":"short","band_norm":{"x":0.0,"y":0.0,"w":1.0,"h":0.0}}],"character_tracks":[{"start":0.0,"end":1.0,"confidence":100,"label":"peter|stewie|character","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}. '
+        '{"subtitle_tracks":[{"start":0.0,"end":12.5,"confidence":100,"style":"short","band_norm":{"x":0.0,"y":0.0,"w":1.0,"h":0.0}}],"character_tracks":[{"start":3.0,"end":27.5,"confidence":100,"label":"peter|stewie|character","regions_norm":[{"shape":"rect","x":0.0,"y":0.0,"w":0.0,"h":0.0},{"shape":"circle","cx":0.0,"cy":0.0,"r":0.0}]}]}. '
         "If a layer is absent, return an empty array for it."
     )
     return [{"type": "text", "text": prompt}]
+
+
+def _correct_fraction_times(parsed: dict[str, object], duration: float) -> dict[str, object]:
+    """Disambiguate model time units defensively.
+
+    The reviewer sometimes returns start/end as FRACTIONS of the duration
+    (following the schema example) instead of seconds, which silently breaks
+    every downstream time-overlap consumer. If every track of a video longer
+    than 5s ends within the first ~1s, the profile is fraction-scaled —
+    rescale to seconds and mark it.
+    """
+    if not isinstance(parsed, dict) or duration <= 5.0:
+        return parsed
+    tracks = [
+        t
+        for key in ("subtitle_tracks", "character_tracks")
+        for t in (parsed.get(key) or [])
+        if isinstance(t, dict)
+    ]
+    if not tracks:
+        return parsed
+    try:
+        ends = [float(t.get("end") or 0.0) for t in tracks]
+    except (TypeError, ValueError):
+        return parsed
+    if max(ends) > 1.01:
+        return parsed
+    for t in tracks:
+        try:
+            t["start"] = round(float(t.get("start") or 0.0) * duration, 3)
+            t["end"] = round(float(t.get("end") or 0.0) * duration, 3)
+        except (TypeError, ValueError):
+            continue
+    parsed["time_unit_corrected"] = True
+    return parsed
 
 
 def build_template_match_negative_profile(original: Path, width: int, height: int) -> dict[str, object]:
@@ -186,6 +222,7 @@ def main() -> int:
         parsed = build_template_match_negative_profile(original, _width, _height)
         parsed["fallback_reason"] = f"negative_profile_failed_open: {exc}"
         parsed["template_match_fallback"] = bool(parsed.get("character_tracks"))
+    parsed = _correct_fraction_times(parsed, duration)
     parsed_path.write_text(json.dumps(parsed, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"raw": str(raw_path), "profile": str(parsed_path)}, ensure_ascii=False, indent=2))
     return 0
