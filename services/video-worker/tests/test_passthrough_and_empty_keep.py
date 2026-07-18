@@ -130,3 +130,72 @@ class EmptyKeepDowngradeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanStabilizationTests(unittest.TestCase):
+    def _profile(self, tmp: Path) -> Path:
+        p = tmp / "neg.json"
+        p.write_text(json.dumps({
+            "subtitle_tracks": [
+                {"start": 0.0, "end": 10.0, "confidence": 100,
+                 "band_norm": {"x": 0.2, "y": 0.45, "w": 0.6, "h": 0.1}},
+            ],
+            "character_tracks": [],
+        }), encoding="utf-8")
+        return p
+
+    def test_vertical_merge_across_caption_band(self):
+        from app.pipeline import _stabilize_plan_regions
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plan_path = tmp_path / "case.plan.json"
+            top = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.34}
+            bottom = {"shape": "rect", "x": 0.1, "y": 0.56, "w": 0.8, "h": 0.3}
+            plan_path.write_text(json.dumps({"frames": [
+                {"time_sec": 1.0, "action": "keep_regions",
+                 "regions_norm": [dict(top), dict(bottom)], "bbox_norm": None},
+            ]}), encoding="utf-8")
+            stats = _stabilize_plan_regions(plan_path, self._profile(tmp_path))
+            self.assertEqual(stats["merged"], 1)
+            on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
+            regions = on_disk["frames"][0]["regions_norm"]
+            self.assertEqual(len(regions), 1)
+            self.assertAlmostEqual(regions[0]["y"], 0.1, places=4)
+            self.assertAlmostEqual(regions[0]["h"], 0.76, places=4)
+
+    def test_gap_fill_and_isolated_drop(self):
+        from app.pipeline import _stabilize_plan_regions
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            plan_path = tmp_path / "case.plan.json"
+            panel = {"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.6, "h": 0.3}
+            stray = {"shape": "rect", "x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2}
+            plan_path.write_text(json.dumps({"frames": [
+                {"time_sec": 0.0, "action": "keep_regions", "regions_norm": [dict(panel)], "bbox_norm": None},
+                {"time_sec": 1.0, "action": "keep_regions", "regions_norm": [dict(stray)], "bbox_norm": None},
+                {"time_sec": 2.0, "action": "keep_regions", "regions_norm": [dict(panel)], "bbox_norm": None},
+            ]}), encoding="utf-8")
+            stats = _stabilize_plan_regions(plan_path, None)
+            self.assertEqual(stats["filled"], 1)
+            self.assertEqual(stats["dropped"], 1)
+            on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
+            mid = on_disk["frames"][1]["regions_norm"]
+            self.assertEqual(len(mid), 1)
+            self.assertAlmostEqual(mid[0]["x"], 0.1, places=4)
+
+    def test_geometric_suppression_spans(self):
+        from app.pipeline import _geometric_suppression_spans
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            profile = self._profile(tmp_path)
+            plan = {"frames": [
+                {"time_sec": 0.0, "action": "keep_regions",
+                 "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.6}]},
+                {"time_sec": 1.0, "action": "keep_regions",
+                 "regions_norm": [{"shape": "rect", "x": 0.1, "y": 0.05, "w": 0.8, "h": 0.2}]},
+                {"time_sec": 2.0, "action": "full_green", "regions_norm": []},
+            ]}
+            spans = _geometric_suppression_spans(plan, profile)
+            self.assertEqual(len(spans), 1)
+            self.assertAlmostEqual(spans[0]["start"], 0.0, places=3)
+            self.assertAlmostEqual(spans[0]["end"], 1.0, places=3)

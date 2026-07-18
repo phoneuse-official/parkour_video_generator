@@ -3054,10 +3054,237 @@ def _subtitle_scope_windows_from_profile(profile_path: Path) -> list[dict[str, A
     return windows
 
 
+def _rect_of(region: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    if not isinstance(region, dict):
+        return None
+    shape = str(region.get("shape") or "rect").lower()
+    try:
+        if shape == "circle" and all(k in region for k in ("cx", "cy", "r")):
+            cx, cy, r = float(region["cx"]), float(region["cy"]), float(region["r"])
+            return (cx - r, cy - r, cx + r, cy + r)
+        x, y = float(region.get("x") or 0.0), float(region.get("y") or 0.0)
+        w, h = float(region.get("w") or 0.0), float(region.get("h") or 0.0)
+        if w <= 0 or h <= 0:
+            return None
+        return (x, y, x + w, y + h)
+    except (TypeError, ValueError):
+        return None
+
+
+def _rect_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _stabilize_plan_regions(case_plan: Path, negative_profile_path: Path | None) -> dict[str, int]:
+    """Plan post-pass killing region-level flicker on multi-piece panels.
+
+    1. Vertical merge: keep rects that are x-aligned and vertically bracket a
+       small gap intersecting the source caption band are one panel the
+       planner split around the caption — union them (面板整取).
+    2. Gap fill: a region present at rows t-1 and t+1 (IoU>=0.5) but missing
+       at t blinks off for a second — restore the interpolated rect.
+    3. Isolated presence: a region present at exactly one row with no match
+       in either neighbor blinks ON — drop it.
+    """
+    stats = {"merged": 0, "filled": 0, "dropped": 0}
+    try:
+        plan = json.loads(case_plan.read_text(encoding="utf-8"))
+    except Exception:
+        return stats
+    frames = [f for f in (plan.get("frames") or []) if isinstance(f, dict)]
+    if not frames:
+        return stats
+    bands: list[tuple[float, float, tuple[float, float, float, float]]] = []
+    if negative_profile_path is not None and negative_profile_path.exists():
+        profile = load_negative_profile(negative_profile_path)
+        for track in profile.get("subtitle_tracks") or []:
+            if not isinstance(track, dict) or float(track.get("confidence") or 0.0) < 50:
+                continue
+            band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else None
+            rect = _rect_of({**(band or {}), "shape": "rect"}) if band else None
+            if rect is None:
+                continue
+            try:
+                bands.append((float(track.get("start") or 0.0), float(track.get("end") or 0.0), rect))
+            except (TypeError, ValueError):
+                continue
+
+    def caption_band_at(t: float) -> list[tuple[float, float, float, float]]:
+        return [rect for (b_start, b_end, rect) in bands if b_start <= t <= b_end]
+
+    # 1. vertical merge within each keep row
+    for frame in frames:
+        if not str(frame.get("action") or "").startswith("keep"):
+            continue
+        t = float(frame.get("time_sec") or 0.0)
+        active_bands = caption_band_at(t)
+        if not active_bands:
+            continue
+        regions = list(frame.get("regions_norm") or [])
+        rects = [(idx, _rect_of(r)) for idx, r in enumerate(regions)]
+        rects = [(idx, r) for idx, r in rects if r is not None and str(regions[idx].get("shape") or "rect") == "rect"]
+        merged_into: dict[int, int] = {}
+        for i_pos in range(len(rects)):
+            for j_pos in range(i_pos + 1, len(rects)):
+                i_idx, a = rects[i_pos]
+                j_idx, b = rects[j_pos]
+                if i_idx in merged_into or j_idx in merged_into:
+                    continue
+                top, bottom = (a, b) if a[1] <= b[1] else (b, a)
+                gap_y0, gap_y1 = top[3], bottom[1]
+                if gap_y1 - gap_y0 <= 0 or gap_y1 - gap_y0 > 0.16:
+                    continue
+                x_overlap = min(a[2], b[2]) - max(a[0], b[0])
+                min_w = min(a[2] - a[0], b[2] - b[0])
+                if min_w <= 0 or x_overlap / min_w < 0.6:
+                    continue
+                gap_rect = (max(a[0], b[0]), gap_y0, min(a[2], b[2]), gap_y1)
+                if not any(_rect_iou(gap_rect, band) > 0.0 for band in active_bands):
+                    continue
+                union = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                regions[i_idx] = {
+                    **regions[i_idx],
+                    "shape": "rect",
+                    "x": round(union[0], 6),
+                    "y": round(union[1], 6),
+                    "w": round(union[2] - union[0], 6),
+                    "h": round(union[3] - union[1], 6),
+                }
+                merged_into[j_idx] = i_idx
+                rects[i_pos] = (i_idx, union)
+                stats["merged"] += 1
+        if merged_into:
+            frame["regions_norm"] = [r for idx, r in enumerate(regions) if idx not in merged_into]
+            frame["bbox_norm"] = row_bbox(frame["regions_norm"])
+            frame["notes"] = (str(frame.get("notes") or "").strip() + " panel-merge").strip()
+
+    # 2 & 3. region-track temporal smoothing across rows
+    keep_rows = [f for f in frames if str(f.get("action") or "").startswith("keep") or str(f.get("action") or "") == "full_green"]
+    for pos in range(1, len(keep_rows) - 1):
+        prev_f, cur_f, next_f = keep_rows[pos - 1], keep_rows[pos], keep_rows[pos + 1]
+        prev_rects = [r for r in (_rect_of(x) for x in (prev_f.get("regions_norm") or [])) if r]
+        next_rects = [r for r in (_rect_of(x) for x in (next_f.get("regions_norm") or [])) if r]
+        cur_regions = list(cur_f.get("regions_norm") or [])
+        cur_rects = [r for r in (_rect_of(x) for x in cur_regions) if r]
+        # gap fill: neighbor pair matches each other but nothing matches at cur
+        row_filled = 0
+        for a in prev_rects:
+            match_next = next((b for b in next_rects if _rect_iou(a, b) >= 0.5), None)
+            if match_next is None:
+                continue
+            if any(_rect_iou(a, c) >= 0.3 for c in cur_rects):
+                continue
+            mid = tuple((a[k] + match_next[k]) / 2.0 for k in range(4))
+            cur_regions.append({
+                "shape": "rect",
+                "x": round(mid[0], 6),
+                "y": round(mid[1], 6),
+                "w": round(mid[2] - mid[0], 6),
+                "h": round(mid[3] - mid[1], 6),
+            })
+            cur_rects.append(mid)  # type: ignore[arg-type]
+            row_filled += 1
+            stats["filled"] += 1
+        if row_filled and cur_regions and not str(cur_f.get("action") or "").startswith("keep"):
+            cur_f["action"] = "keep_regions"
+        # isolated presence: at cur but unmatched in BOTH neighbors
+        surviving = []
+        for region, rect in zip(cur_regions, (_rect_of(x) for x in cur_regions)):
+            if rect is None:
+                surviving.append(region)
+                continue
+            in_prev = any(_rect_iou(rect, a) >= 0.3 for a in prev_rects)
+            in_next = any(_rect_iou(rect, b) >= 0.3 for b in next_rects)
+            if not in_prev and not in_next and "panel-merge" not in str(cur_f.get("notes") or ""):
+                stats["dropped"] += 1
+                continue
+            surviving.append(region)
+        cur_regions = surviving
+        if cur_regions:
+            cur_f["regions_norm"] = cur_regions
+            cur_f["bbox_norm"] = row_bbox(cur_regions)
+        elif str(cur_f.get("action") or "").startswith("keep"):
+            cur_f["action"] = "full_green"
+            cur_f["regions_norm"] = []
+            cur_f["bbox_norm"] = None
+
+    if any(stats.values()):
+        backup = case_plan.with_suffix(".pre_stabilize.json")
+        if not backup.exists():
+            backup.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+        case_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    return stats
+
+
+def _geometric_suppression_spans(
+    plan: dict[str, Any],
+    negative_profile_path: Path | None,
+) -> list[dict[str, float]]:
+    """Rows where a kept region intersects the source caption band.
+
+    The source caption rides INSIDE kept panels far more often than the
+    clamp's residual rows alone — our karaoke must stay silent for every
+    such moment or the two caption layers double up."""
+    if negative_profile_path is None or not negative_profile_path.exists():
+        return []
+    profile = load_negative_profile(negative_profile_path)
+    bands: list[tuple[float, float, tuple[float, float, float, float]]] = []
+    for track in profile.get("subtitle_tracks") or []:
+        if not isinstance(track, dict) or float(track.get("confidence") or 0.0) < 50:
+            continue
+        band = track.get("band_norm") if isinstance(track.get("band_norm"), dict) else None
+        rect = _rect_of({**(band or {}), "shape": "rect"}) if band else None
+        if rect is None:
+            continue
+        try:
+            bands.append((float(track.get("start") or 0.0), float(track.get("end") or 0.0), rect))
+        except (TypeError, ValueError):
+            continue
+    if not bands:
+        return []
+    frames = [f for f in (plan.get("frames") or []) if isinstance(f, dict)]
+    spans: list[dict[str, float]] = []
+    for index, frame in enumerate(frames):
+        if not str(frame.get("action") or "").startswith("keep"):
+            continue
+        t = float(frame.get("time_sec") or 0.0)
+        t_end = (
+            float(frames[index + 1].get("time_sec") or t + 1.0)
+            if index + 1 < len(frames)
+            else t + 1.0
+        )
+        hit = False
+        for region in frame.get("regions_norm") or []:
+            rect = _rect_of(region)
+            if rect is None:
+                continue
+            for b_start, b_end, band_rect in bands:
+                if b_end < t or b_start > t_end:
+                    continue
+                x_overlap = min(rect[2], band_rect[2]) - max(rect[0], band_rect[0])
+                y_overlap = min(rect[3], band_rect[3]) - max(rect[1], band_rect[1])
+                if x_overlap > 0.05 and y_overlap > 0.01:
+                    hit = True
+                    break
+            if hit:
+                break
+        if hit:
+            if spans and t - spans[-1]["end"] <= 0.05:
+                spans[-1]["end"] = round(t_end, 3)
+            else:
+                spans.append({"start": round(t, 3), "end": round(t_end, 3)})
+    return spans
+
+
 def _apply_subtitle_passthrough_identity_policy(
     case_plan: Path,
     row,
     work_dir: Path,
+    negative_profile_path: Path | None = None,
 ) -> tuple[int, int]:
     """Split declared passthrough windows by creator-identity content.
 
@@ -3119,14 +3346,31 @@ def _apply_subtitle_passthrough_identity_policy(
     if blur:
         plan["subtitle_blur_windows"] = list(plan.get("subtitle_blur_windows") or []) + blur
     case_plan.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
-    if passthrough:
-        sidecar.write_text(
-            json.dumps(
-                [{"start": win.get("start"), "end": win.get("end")} for win in passthrough],
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
+
+    # Karaoke suppression = every moment the source caption rides a kept
+    # panel (geometric spans from the final plan), plus the declared
+    # passthrough windows, minus blurred windows (blurred captions are
+    # unreadable, so OUR karaoke must speak there).
+    def _mid_in_blur(span_start: Any, span_end: Any) -> bool:
+        try:
+            mid = (float(span_start) + float(span_end)) / 2.0
+        except (TypeError, ValueError):
+            return False
+        return any(
+            float(b.get("start") or 0.0) - 0.01 <= mid <= float(b.get("end") or 0.0) + 0.01
+            for b in blur
         )
+
+    suppression: list[dict[str, Any]] = [
+        {"start": win.get("start"), "end": win.get("end")}
+        for win in passthrough
+        if not _mid_in_blur(win.get("start"), win.get("end"))
+    ]
+    for span in _geometric_suppression_spans(plan, negative_profile_path):
+        if not _mid_in_blur(span["start"], span["end"]):
+            suppression.append(span)
+    if suppression:
+        sidecar.write_text(json.dumps(suppression, ensure_ascii=False), encoding="utf-8")
     else:
         sidecar.unlink(missing_ok=True)
     return (len(passthrough), len(blur))
@@ -3403,13 +3647,23 @@ def run_proven_extract(
         print(f"[proven-extract] applied {audit_repaired} background_leak repair(s) to plan (audit + residue + green-qa)", flush=True)
     if "warning" in residue_note:
         print(f"[proven-extract] {residue_note}", flush=True)
+    stabilize_stats = _stabilize_plan_regions(case_plan, negative_profile if negative_profile.exists() else None)
+    if any(stabilize_stats.values()):
+        print(
+            "[proven-extract] plan stabilization: "
+            f"{stabilize_stats['merged']} panel merge(s), {stabilize_stats['filled']} gap fill(s), "
+            f"{stabilize_stats['dropped']} isolated region(s) dropped",
+            flush=True,
+        )
     final_clamp_count, final_clamp_note, final_clamp_payload = apply_final_negative_profile_clamp_to_plan(
         case_plan,
         negative_profile if negative_profile.exists() else None,
     )
     if final_clamp_count or "warning" in final_clamp_note:
         print(f"[proven-extract] {final_clamp_note}", flush=True)
-    passthrough_count, blur_count = _apply_subtitle_passthrough_identity_policy(case_plan, row, work_dir)
+    passthrough_count, blur_count = _apply_subtitle_passthrough_identity_policy(
+        case_plan, row, work_dir, negative_profile if negative_profile.exists() else None
+    )
     if passthrough_count or blur_count:
         print(
             f"[proven-extract] subtitle passthrough: {passthrough_count} window(s) shown as-is, "
