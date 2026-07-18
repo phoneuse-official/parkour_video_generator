@@ -1,20 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { isCompanyId } from "@/config/brand";
-import { csvObjects } from "@/lib/csv";
+import { listCompanyCharacterReferences } from "@/lib/companyCharacterAssets";
 import { markDecision } from "@/lib/discovery/store";
-import { readPerformanceFeedback, rebuildPerformanceFeedback } from "@/lib/discovery/performanceFeedback";
 import { createLibraryBundle } from "@/lib/libraryBundles";
+import { generateAccountAvatar, generatePublishingCopy } from "@/lib/publishingAssetGeneration";
 import {
   enqueueReadyArtifacts,
-  importPerformanceSnapshots,
+  listAccountAvatars,
   listPublicationTasks,
+  listPublishingCopyAssets,
   listPublishingAccounts,
   publishingStats,
   updatePublicationTask,
-  upsertPublishingAccounts,
   type PublicationStatus,
-  type PublishingAccountStatus,
   type PublishingPlatform,
 } from "@/lib/publishingStore";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
@@ -50,21 +49,31 @@ async function guard(request: Request): Promise<Response | null> {
 export async function GET(request: NextRequest) {
   const denied = await guard(request);
   if (denied) return denied;
-  if (request.nextUrl.searchParams.get("template") === "accounts") {
-    return new Response("companyId,platform,handle,deviceLabel,vertical,dailyLimit,status\n", {
-      headers: { "content-type": "text/csv", "content-disposition": "attachment; filename=publishing-accounts-template.csv" },
-    });
-  }
-  if (request.nextUrl.searchParams.get("template") === "metrics") {
-    return new Response("taskId,artifactId,platform,accountHandle,snapshotAt,views,avgWatchSec,avgWatchPct,completionRate,likes,comments,shares,saves,profileVisits,linkClicks,conversions\n", {
-      headers: { "content-type": "text/csv", "content-disposition": "attachment; filename=performance-import-template.csv" },
-    });
-  }
+  const accounts = listPublishingAccounts();
+  const companyIds = Array.from(new Set(accounts.map((account) => account.companyId))).filter(isCompanyId);
+  const avatarCharacters = (await Promise.all(companyIds.map(async (companyId) =>
+    (await listCompanyCharacterReferences(companyId)).map((reference) => ({
+      id: reference.id,
+      companyId: reference.companyId,
+      kind: reference.kind,
+      label: reference.label,
+      description: reference.description,
+      source: reference.source,
+    })),
+  ))).flat();
+  const stats = publishingStats();
   return NextResponse.json({
-    accounts: listPublishingAccounts(),
+    accounts,
+    avatarCharacters,
+    avatars: listAccountAvatars({ limit: 500 }),
+    copyAssets: listPublishingCopyAssets({ limit: 500 }),
     tasks: listPublicationTasks({ limit: 300 }),
-    stats: publishingStats(),
-    feedback: await readPerformanceFeedback(),
+    stats: {
+      taskStatus: stats.taskStatus,
+      accountStatus: stats.accountStatus,
+      avatars: stats.avatars,
+      copyAssets: stats.copyAssets,
+    },
   });
 }
 
@@ -75,25 +84,40 @@ async function post(request: NextRequest) {
   if (!body) return NextResponse.json({ error: "Body must be JSON." }, { status: 400 });
   const action = String(body.action ?? "");
   try {
-    if (action === "import-accounts") {
-      const rawRows = Array.isArray(body.accounts)
-        ? body.accounts as Array<Record<string, unknown>>
-        : typeof body.csv === "string" ? csvObjects(body.csv) : [];
-      const result = upsertPublishingAccounts(rawRows.flatMap((row) => {
-        const resolvedPlatform = platform(row.platform);
-        if (!resolvedPlatform) return [];
-        return [{
-          id: typeof row.id === "string" ? row.id : undefined,
-          companyId: String(row.companyId ?? row.company_id ?? ""),
-          platform: resolvedPlatform,
-          handle: String(row.handle ?? ""),
-          deviceLabel: String(row.deviceLabel ?? row.device_label ?? ""),
-          vertical: String(row.vertical ?? ""),
-          dailyLimit: Number(row.dailyLimit ?? row.daily_limit ?? 3),
-          status: (["active", "paused", "retired"].includes(String(row.status)) ? row.status : "active") as PublishingAccountStatus,
-        }];
-      }));
-      return NextResponse.json(result);
+    if (action === "generate-avatar") {
+      if (typeof body.accountId !== "string" || !body.accountId.trim()) {
+        throw new Error("accountId is required.");
+      }
+      const avatar = await generateAccountAvatar({
+        accountId: body.accountId,
+        brief: typeof body.brief === "string" ? body.brief : undefined,
+        characterKind: body.characterKind === "peter" || body.characterKind === "stewie" || body.characterKind === "auto"
+          ? body.characterKind
+          : undefined,
+        characterReferenceId: typeof body.characterReferenceId === "string"
+          ? body.characterReferenceId
+          : undefined,
+      });
+      return NextResponse.json({ avatar });
+    }
+    if (action === "generate-copy") {
+      const taskIds = Array.from(new Set(
+        (Array.isArray(body.taskIds) ? body.taskIds : [body.taskId])
+          .filter((id): id is string => typeof id === "string" && Boolean(id.trim())),
+      ));
+      if (taskIds.length === 0) throw new Error("taskId or taskIds is required.");
+      if (taskIds.length > 20) throw new Error("Generate publishing copy in batches of at most 20 tasks.");
+      const generated = [];
+      const errors: Array<{ taskId: string; error: string }> = [];
+      for (const taskId of taskIds) {
+        try {
+          generated.push(await generatePublishingCopy(taskId));
+        } catch (error) {
+          errors.push({ taskId, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      if (generated.length === 0 && errors.length > 0) throw new Error(errors[0]!.error);
+      return NextResponse.json({ generated, errors });
     }
     if (action === "enqueue") {
       const platforms = Array.isArray(body.platforms)
@@ -128,6 +152,10 @@ async function post(request: NextRequest) {
       const ids = Array.isArray(body.taskIds) ? body.taskIds.filter((id): id is string => typeof id === "string") : [];
       const selected = listPublicationTasks({ limit: 500 }).filter((task) => ids.includes(task.id));
       if (selected.length === 0) throw new Error("No publication tasks were selected.");
+      const missingCopy = selected.filter((task) => !task.copyAssetId);
+      if (missingCopy.length > 0) {
+        throw new Error(`${missingCopy.length} selected task(s) need generated caption and hashtags before packaging.`);
+      }
       const manifest = await createLibraryBundle([], "posting-package", {
         postingEntries: selected.flatMap((task) => task.account ? [{
           artifactId: task.artifactId,
@@ -150,26 +178,6 @@ async function post(request: NextRequest) {
           href: await signedDownloadUrl(pathname, publicOrigin()),
         },
       });
-    }
-    if (action === "import-metrics") {
-      const rawRows = Array.isArray(body.entries)
-        ? body.entries as Array<Record<string, unknown>>
-        : typeof body.csv === "string" ? csvObjects(body.csv) : [];
-      const result = importPerformanceSnapshots(rawRows.map((row) => ({
-        taskId: typeof row.taskId === "string" && row.taskId ? row.taskId : undefined,
-        artifactId: typeof row.artifactId === "string" && row.artifactId ? row.artifactId : undefined,
-        platform: platform(row.platform) ?? undefined,
-        accountHandle: typeof row.accountHandle === "string" ? row.accountHandle : undefined,
-        snapshotAt: typeof row.snapshotAt === "string" ? row.snapshotAt : undefined,
-        views: Number(row.views ?? 0), avgWatchSec: row.avgWatchSec === "" ? undefined : Number(row.avgWatchSec),
-        avgWatchPct: row.avgWatchPct === "" ? undefined : Number(row.avgWatchPct),
-        completionRate: row.completionRate === "" ? undefined : Number(row.completionRate),
-        likes: Number(row.likes ?? 0), comments: Number(row.comments ?? 0), shares: Number(row.shares ?? 0),
-        saves: Number(row.saves ?? 0), profileVisits: Number(row.profileVisits ?? 0),
-        linkClicks: Number(row.linkClicks ?? 0), conversions: Number(row.conversions ?? 0),
-      })));
-      const feedback = await rebuildPerformanceFeedback();
-      return NextResponse.json({ ...result, feedback });
     }
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
   } catch (error) {

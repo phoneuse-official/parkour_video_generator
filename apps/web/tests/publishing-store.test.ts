@@ -40,7 +40,7 @@ describe("publishing ledger", () => {
     artifact("production:ready");
     artifact("production:repair", false);
     publishing.upsertPublishingAccounts([
-      { companyId: "dapital", platform: "tiktok", handle: "@dapital-one", deviceLabel: "Phone 1", dailyLimit: 2 },
+      { companyId: "dapital", platform: "tiktok", handle: "@dapital-one", deviceLabel: "Phone 1", vertical: "global trading signals", dailyLimit: 2 },
     ]);
     const result = publishing.enqueueReadyArtifacts({
       artifactIds: ["production:ready", "production:repair"],
@@ -56,6 +56,45 @@ describe("publishing ledger", () => {
     const result = publishing.enqueueReadyArtifacts({ artifactIds: ["production:ready"], platforms: ["tiktok"] });
     assert.equal(result.enqueued.length, 0);
     assert.match(result.skipped[0]?.reason ?? "", /Already assigned/);
+  });
+
+  it("reserves globally unique publishing copy and records account assets", () => {
+    const task = publishing.listPublicationTasks()[0]!;
+    const copy = publishing.reservePublishingCopyAsset({
+      taskId: task.id,
+      vertical: "global trading signals",
+      captionBody: "The timeline is usually late because signal moves faster than commentary. Save the information-chain map.",
+      hashtags: [
+        "#dapital", "#globalmarkets", "#marketinsights", "#trading", "#fintech",
+        "#socialtrading", "#informationedge", "#learnontiktok", "#explained", "#savethis",
+      ],
+      generator: "test",
+      promptVersion: "test-v1",
+    });
+    assert.equal(copy.hashtags.length, 10);
+    assert.match(copy.fullText, /#globalmarkets/);
+    assert.equal(publishing.getPublicationTask(task.id)?.copyAssetId, copy.id);
+    assert.equal(publishing.publishingCopyConflicts({
+      accountId: task.accountId,
+      captionBody: copy.captionBody,
+      hashtags: copy.hashtags,
+    }).duplicateCaption, true);
+
+    const avatar = publishing.registerAccountAvatar({
+      accountId: task.accountId,
+      filePath: path.join(root, "avatar.png"),
+      href: "/generated/account-avatars/avatar.png",
+      prompt: "test avatar prompt",
+      promptVersion: "test-v1",
+      content: Buffer.from("fake-png"),
+      provider: "test",
+      model: "test-image-model",
+    });
+    assert.equal(avatar.status, "ready");
+    assert.equal(publishing.listAccountAvatars({ accountId: task.accountId })[0]?.id, avatar.id);
+    assert.ok(publishing.listLearningEvents().some((event) => event.eventType === "content.copy_generated"));
+    assert.equal(publishing.publishingStats().copyAssets, 1);
+    assert.equal(publishing.publishingStats().avatars, 1);
   });
 
   it("imports metrics against the publication task with a stable artifact join", () => {
@@ -74,6 +113,7 @@ describe("publishing ledger", () => {
     assert.equal(result.imported[0]?.artifactId, "production:ready");
     assert.equal(result.imported[0]?.views, 1200);
     assert.equal(publishing.publishingStats().snapshots, 1);
+    assert.equal(publishing.listPublishingCopyAssets({ taskId: task.id })[0]?.status, "used");
   });
 });
 

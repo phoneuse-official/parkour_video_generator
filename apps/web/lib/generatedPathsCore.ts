@@ -38,6 +38,10 @@ export const GENERATED_PROPS_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
   "props",
 );
+export const GENERATED_ACCOUNT_AVATARS_DIR = path.join(
+  /*turbopackIgnore: true*/ GENERATED_DIR,
+  "account-avatars",
+);
 export const GENERATED_HISTORY_DIR = path.join(
   /*turbopackIgnore: true*/ GENERATED_DIR,
   "history",
@@ -118,6 +122,7 @@ export async function ensureGeneratedDirs(): Promise<void> {
     GENERATED_RENDERS_DIR,
     GENERATED_SMOKE_RENDERS_DIR,
     GENERATED_PROPS_DIR,
+    GENERATED_ACCOUNT_AVATARS_DIR,
     GENERATED_HISTORY_DIR,
   ].map((dir) => mkdir(dir, { recursive: true })));
 }
