@@ -2,7 +2,7 @@ import { ChevronDown, Library } from "lucide-react";
 import { TranslatedText } from "@/components/i18n/translated-text";
 import { ProjectCard } from "@/components/library/project-card";
 import { RenderList } from "@/components/library/render-list";
-import { PublishingConsole } from "@/components/library/publishing-console";
+import { PublishingHashRedirect } from "@/components/publishing/publishing-hash-redirect";
 import { readProjects } from "@/lib/projects/store";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +26,7 @@ export default async function ProjectsPage() {
         </header>
 
         <RenderList />
-        <PublishingConsole />
+        <PublishingHashRedirect />
 
         <details data-spatial-surface="glass" className="group min-w-0 rounded-[22px] border border-white/[0.1]">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 marker:content-none sm:px-6">

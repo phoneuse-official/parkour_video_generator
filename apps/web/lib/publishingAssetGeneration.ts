@@ -1,10 +1,11 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { getCompanyConfig } from "@/config/brand";
+import { getCompanyConfig, type CompanyId } from "@/config/brand";
 import { assertTransparentCharacterAsset, composeBrandLockedAvatar } from "@/lib/brandLockedAvatar";
 import {
   listCompanyCharacterReferences,
@@ -18,16 +19,24 @@ import {
   openaiStructuredOutput,
 } from "@/lib/openai";
 import {
+  assertPublishingAssetProfileBinding,
   getPublicationTask,
   getPublishingAccount,
   listAccountAvatars,
   listPublishingCopyAssets,
+  listPublishingProfileCopyAssets,
   normalizePublishingHashtags,
   publishingCopyConflicts,
+  publishingProfileCopyConflicts,
   registerAccountAvatar,
+  registerPublishingProfileAvatar,
   reservePublishingCopyAsset,
+  reservePublishingProfileCopyAsset,
   type AccountAvatarAsset,
   type PublishingCopyAsset,
+  type PublishingPlatform,
+  type PublishingProfileAvatarAsset,
+  type PublishingProfileCopyAsset,
 } from "@/lib/publishingStore";
 
 const COPY_PROMPT_VERSION = "publishing-copy-v1";
@@ -42,6 +51,55 @@ type CopyCandidate = {
 type CopyGenerationResponse = {
   candidates: CopyCandidate[];
 };
+
+export type PublishingAssetProfile = {
+  companyId: CompanyId;
+  profileKey: string;
+  profileLabel: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  language: string;
+};
+
+type CopyContext = PublishingAssetProfile & {
+  sourceText: string;
+  audience: string;
+  voice: string;
+  seedKey: string;
+  scope: "account" | "profile";
+  recentCopy: Array<{ captionBody: string; hashtags: string[] }>;
+};
+
+export function publishingAssetProfileKey(input: {
+  companyId: CompanyId;
+  platform: PublishingPlatform;
+  profileLabel: string;
+  vertical: string;
+  language: string;
+}): string {
+  const label = input.profileLabel
+    .normalize("NFKC")
+    .trim()
+    .toLowerCase()
+    .replace(/^@+/, "")
+    .replace(/\s+/g, " ");
+  if (label.length < 1 || label.length > 80) {
+    throw new Error("profileLabel must contain 1 to 80 characters.");
+  }
+  const vertical = input.vertical.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  if (vertical.length < 1 || vertical.length > 160) {
+    throw new Error("vertical must contain 1 to 160 characters.");
+  }
+  const language = input.language.normalize("NFKC").trim().toLowerCase();
+  if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/.test(language)) {
+    throw new Error("language must be a short BCP 47-style language tag.");
+  }
+  const digest = createHash("sha256")
+    .update(`${input.companyId}\n${input.platform}\n${label}\n${vertical}\n${language}`)
+    .digest("hex")
+    .slice(0, 20);
+  return `asset-profile:${input.companyId}:${input.platform}:${digest}`;
+}
 
 function compact(value: unknown, max = 1600): string {
   if (typeof value === "string") return value.trim().slice(0, max);
@@ -73,29 +131,43 @@ function copySourceText(task: NonNullable<ReturnType<typeof getPublicationTask>>
   ].map((value) => compact(value)).filter(Boolean).join("\n\n").slice(0, 5000);
 }
 
-function copyPrompt(task: NonNullable<ReturnType<typeof getPublicationTask>>): string {
+function taskCopyContext(task: NonNullable<ReturnType<typeof getPublicationTask>>): CopyContext {
   const account = task.account ?? getPublishingAccount(task.accountId);
   if (!account) throw new Error(`Publishing account not found: ${task.accountId}`);
   const company = getCompanyConfig(task.companyId);
   if (!company) throw new Error(`Company configuration not found: ${task.companyId}`);
-  const vertical = accountVertical(account);
-  const language = accountLanguage(account);
-  const audience = accountString(account, "audience") || "social-first viewers interested in this vertical";
-  const voice = accountString(account, "voice") || company.voiceDescription;
-  const recent = listPublishingCopyAssets({ accountId: account.id, limit: 20 });
-  const history = recent.map((asset, index) =>
+  return {
+    companyId: company.id,
+    profileKey: account.id,
+    profileLabel: account.handle,
+    platform: task.platform,
+    vertical: accountVertical(account),
+    language: accountLanguage(account),
+    audience: accountString(account, "audience") || "social-first viewers interested in this vertical",
+    voice: accountString(account, "voice") || company.voiceDescription,
+    sourceText: copySourceText(task) || task.artifact?.title || task.artifactId,
+    seedKey: task.id,
+    scope: "account",
+    recentCopy: listPublishingCopyAssets({ accountId: account.id, limit: 20 }),
+  };
+}
+
+function copyPrompt(context: CopyContext): string {
+  const company = getCompanyConfig(context.companyId);
+  if (!company) throw new Error(`Company configuration not found: ${context.companyId}`);
+  const history = context.recentCopy.map((asset, index) =>
     `${index + 1}. ${asset.captionBody}\n   ${asset.hashtags.join(" ")}`,
   ).join("\n");
 
   return [
     "Create six distinct ready-to-post social caption candidates for one vertical short video.",
     `Company: ${company.name}`,
-    `Platform: ${task.platform}`,
-    `Account: ${account.handle}`,
-    `Account vertical: ${vertical}`,
-    `Audience: ${audience}`,
-    `Voice: ${voice}`,
-    `Output language: ${language}`,
+    `Platform: ${context.platform}`,
+    `Publishing profile: ${context.profileLabel}`,
+    `Profile vertical: ${context.vertical}`,
+    `Audience: ${context.audience}`,
+    `Voice: ${context.voice}`,
+    `Output language: ${context.language}`,
     "Rules:",
     "- Each captionBody must be specific to the supplied video, natural, useful, and 1-3 short sentences.",
     "- Do not invent product capabilities, numbers, news, profits, guarantees, or facts absent from the source.",
@@ -104,8 +176,8 @@ function copyPrompt(task: NonNullable<ReturnType<typeof getPublicationTask>>): s
     "- Hashtag combinations must differ materially from the account history; stable niche tags may repeat, but the complete set may not.",
     "- Do not put a CTA comment keyword in the caption unless the source itself explicitly requires it.",
     "Video source:",
-    copySourceText(task) || task.artifact?.title || task.artifactId,
-    history ? `Recent account history to avoid:\n${history}` : "Recent account history: none.",
+    context.sourceText,
+    history ? `Recent profile history to avoid:\n${history}` : "Recent profile history: none.",
   ].join("\n");
 }
 
@@ -164,13 +236,11 @@ const COMPANY_TAGS: Record<string, string[]> = {
 };
 
 function fallbackCandidate(
-  task: NonNullable<ReturnType<typeof getPublicationTask>>,
+  context: CopyContext,
   attempt: number,
 ): CopyCandidate {
-  const account = task.account ?? getPublishingAccount(task.accountId)!;
-  const title = task.artifact?.title?.trim() || "the part everyone misses";
-  const vertical = accountVertical(account);
-  const language = accountLanguage(account).toLowerCase();
+  const title = context.sourceText.split(/\r?\n/)[0]?.trim().slice(0, 240) || "the part everyone misses";
+  const language = context.language.toLowerCase();
   const bridges = [
     "the useful part is the context most clips leave out.",
     "the obvious takeaway is not always the accurate one.",
@@ -211,7 +281,7 @@ function fallbackCandidate(
     "可以发给那个一直在问这件事的人。",
     "在快速下结论之前，再回来对照一次。",
   ];
-  const captionSeed = hashNumber(`${task.id}:caption`);
+  const captionSeed = hashNumber(`${context.seedKey}:caption`);
   const bridgeIndex = (captionSeed + attempt) % bridges.length;
   const endingIndex = (Math.floor(captionSeed / bridges.length) + Math.floor(attempt / bridges.length)) % endings.length;
   const captionBody = language.startsWith("zh")
@@ -219,14 +289,14 @@ function fallbackCandidate(
     : `${title}. ${bridges[bridgeIndex]} ${endings[endingIndex]}`;
   const pool = normalizePublishingHashtags([
     ...tagFromText(title),
-    ...tagFromText(vertical),
-    ...(COMPANY_TAGS[task.companyId] ?? []),
+    ...tagFromText(context.vertical),
+    ...(COMPANY_TAGS[context.companyId] ?? []),
     ...GENERAL_TAGS,
   ]);
-  const primaryBrandTag = normalizePublishingHashtags(COMPANY_TAGS[task.companyId] ?? [])[0];
+  const primaryBrandTag = normalizePublishingHashtags(COMPANY_TAGS[context.companyId] ?? [])[0];
   const ranked = pool
     .filter((tag) => tag !== primaryBrandTag)
-    .sort((left, right) => hashNumber(`${task.id}:${attempt}:${left}`) - hashNumber(`${task.id}:${attempt}:${right}`));
+    .sort((left, right) => hashNumber(`${context.seedKey}:${attempt}:${left}`) - hashNumber(`${context.seedKey}:${attempt}:${right}`));
   const hashtags = normalizePublishingHashtags([
     ...(primaryBrandTag ? [primaryBrandTag] : []),
     ...ranked,
@@ -234,29 +304,42 @@ function fallbackCandidate(
   return { captionBody, hashtags };
 }
 
-function acceptableCandidate(taskId: string, candidate: CopyCandidate): CopyCandidate | null {
-  const task = getPublicationTask(taskId);
-  if (!task) return null;
+function acceptableCandidate(context: CopyContext, candidate: CopyCandidate): CopyCandidate | null {
   const hashtags = normalizePublishingHashtags(candidate.hashtags);
   if (hashtags.length !== HASHTAG_TARGET) return null;
   const captionBody = candidate.captionBody.replace(/#[\p{L}\p{N}_]+/gu, "").trim();
-  const conflicts = publishingCopyConflicts({ accountId: task.accountId, captionBody, hashtags });
-  if (conflicts.duplicateCaption || conflicts.duplicateHashtagSet || conflicts.maxRecentAccountOverlap > 0.7) return null;
+  if (context.scope === "profile") {
+    const conflicts = publishingProfileCopyConflicts({
+      profileKey: context.profileKey,
+      captionBody,
+      hashtags,
+    });
+    if (
+      conflicts.duplicateCaption ||
+      conflicts.duplicateHashtagSet ||
+      conflicts.maxRecentProfileOverlap > 0.7
+    ) return null;
+  } else {
+    const conflicts = publishingCopyConflicts({ accountId: context.profileKey, captionBody, hashtags });
+    if (
+      conflicts.duplicateCaption ||
+      conflicts.duplicateHashtagSet ||
+      conflicts.maxRecentAccountOverlap > 0.7
+    ) return null;
+  }
   return { captionBody, hashtags };
 }
 
-export async function generatePublishingCopy(taskId: string): Promise<PublishingCopyAsset> {
-  const task = getPublicationTask(taskId);
-  if (!task) throw new Error(`Publication task not found: ${taskId}`);
-  const existing = listPublishingCopyAssets({ taskId, limit: 1 })[0];
-  if (existing) return existing;
-  const account = task.account ?? getPublishingAccount(task.accountId);
-  if (!account) throw new Error(`Publishing account not found: ${task.accountId}`);
+async function createPublishingCopyCandidate(context: CopyContext): Promise<{
+  candidate: CopyCandidate;
+  generator: "openai" | "deterministic-fallback";
+  providerError: string;
+}> {
   let candidates: CopyCandidate[] = [];
   let providerError = "";
   try {
     const response = await openaiStructuredOutput<CopyGenerationResponse>({
-      prompt: copyPrompt(task),
+      prompt: copyPrompt(context),
       schemaName: "publishing_copy_candidates",
       schema: COPY_SCHEMA,
       maxOutputTokens: 2200,
@@ -268,21 +351,74 @@ export async function generatePublishingCopy(taskId: string): Promise<Publishing
     providerError = error instanceof Error ? error.message : String(error);
   }
   for (let attempt = 0; attempt < candidates.length + 24; attempt += 1) {
-    const raw = attempt < candidates.length ? candidates[attempt]! : fallbackCandidate(task, attempt);
-    const candidate = acceptableCandidate(taskId, raw);
+    const raw = attempt < candidates.length ? candidates[attempt]! : fallbackCandidate(context, attempt);
+    const candidate = acceptableCandidate(context, raw);
     if (!candidate) continue;
-    return reservePublishingCopyAsset({
-      taskId,
-      vertical: accountVertical(account),
-      language: accountLanguage(account),
-      captionBody: candidate.captionBody,
-      hashtags: candidate.hashtags,
+    return {
+      candidate,
       generator: attempt < candidates.length ? "openai" : "deterministic-fallback",
-      promptVersion: COPY_PROMPT_VERSION,
-      metadata: providerError ? { providerError: providerError.slice(0, 500) } : {},
-    });
+      providerError,
+    };
   }
   throw new Error("Could not create a unique caption and hashtag set after bounded retries.");
+}
+
+export async function generatePublishingCopy(taskId: string): Promise<PublishingCopyAsset> {
+  const task = getPublicationTask(taskId);
+  if (!task) throw new Error(`Publication task not found: ${taskId}`);
+  const existing = listPublishingCopyAssets({ taskId, limit: 1 })[0];
+  if (existing) return existing;
+  const context = taskCopyContext(task);
+  const generated = await createPublishingCopyCandidate(context);
+  return reservePublishingCopyAsset({
+    taskId,
+    vertical: context.vertical,
+    language: context.language,
+    captionBody: generated.candidate.captionBody,
+    hashtags: generated.candidate.hashtags,
+    generator: generated.generator,
+    promptVersion: COPY_PROMPT_VERSION,
+    metadata: generated.providerError ? { providerError: generated.providerError.slice(0, 500) } : {},
+  });
+}
+
+export async function generatePublishingProfileCopy(input: PublishingAssetProfile & {
+  topic: string;
+  audience?: string;
+}): Promise<PublishingProfileCopyAsset> {
+  const company = getCompanyConfig(input.companyId);
+  if (!company) throw new Error(`Company configuration not found: ${input.companyId}`);
+  const topic = input.topic.normalize("NFKC").trim().slice(0, 5000);
+  if (topic.length < 12) throw new Error("topic must contain at least 12 characters.");
+  assertPublishingAssetProfileBinding(input);
+  const recentCopy = listPublishingProfileCopyAssets({ profileKey: input.profileKey, limit: 20 });
+  const generationKey = crypto.randomUUID();
+  const sourceHash = createHash("sha256").update(topic).digest("hex");
+  const context: CopyContext = {
+    ...input,
+    sourceText: topic,
+    audience: input.audience?.trim() || "social-first viewers interested in this vertical",
+    voice: company.voiceDescription,
+    seedKey: `${input.profileKey}:${sourceHash}:${generationKey}`,
+    scope: "profile",
+    recentCopy,
+  };
+  const generated = await createPublishingCopyCandidate(context);
+  return reservePublishingProfileCopyAsset({
+    ...input,
+    generationKey,
+    sourceText: topic,
+    captionBody: generated.candidate.captionBody,
+    hashtags: generated.candidate.hashtags,
+    generator: generated.generator,
+    promptVersion: COPY_PROMPT_VERSION,
+    metadata: {
+      profileLabel: input.profileLabel,
+      topic,
+      model: process.env.OPENAI_STRUCTURED_MODEL || "gpt-4.1-mini",
+      ...(generated.providerError ? { providerError: generated.providerError.slice(0, 500) } : {}),
+    },
+  });
 }
 
 function avatarPalette(companyId: string): string {
@@ -311,25 +447,24 @@ function characterKind(value: unknown): AvatarCharacterKind | undefined {
 }
 
 function avatarBackgroundPrompt(
-  account: NonNullable<ReturnType<typeof getPublishingAccount>>,
+  profile: PublishingAssetProfile,
   reference: CompanyCharacterReference,
   brief?: string,
 ): string {
-  const company = getCompanyConfig(account.companyId);
-  if (!company) throw new Error(`Company configuration not found: ${account.companyId}`);
-  const vertical = accountVertical(account);
-  const custom = brief?.trim() || accountString(account, "avatarBrief");
-  const visualSignature = AVATAR_VISUAL_SIGNATURES[hashNumber(`${account.id}:avatar-signature`) % AVATAR_VISUAL_SIGNATURES.length]!;
+  const company = getCompanyConfig(profile.companyId);
+  if (!company) throw new Error(`Company configuration not found: ${profile.companyId}`);
+  const custom = brief?.trim();
+  const visualSignature = AVATAR_VISUAL_SIGNATURES[hashNumber(`${profile.profileKey}:avatar-signature`) % AVATAR_VISUAL_SIGNATURES.length]!;
   return [
     "Use case: stylized-concept",
     "Asset type: background-only layer for a 1024x1024 social-media account avatar.",
-    `Primary request: create one distinctive background for an account in the ${vertical} vertical.`,
+    `Primary request: create one distinctive background for the ${profile.profileLabel} publishing profile in the ${profile.vertical} vertical.`,
     `Brand context: ${company.name}. Approved foreground will be ${reference.label}; do not draw or imitate that character.`,
     custom ? `Account art direction: ${custom}` : "Account art direction: confident, curious, smart, and slightly playful.",
     `Account-specific visual signature: ${visualSignature}. Keep this signature distinct from sibling accounts, but do not render the account handle or seed as text.`,
-    `Scene/backdrop: clean premium backdrop with 3-5 small abstract or symbolic elements related to ${vertical}; keep the central and lower safe area calm for a foreground cutout.`,
+    `Scene/backdrop: clean premium backdrop with 3-5 small abstract or symbolic elements related to ${profile.vertical}; keep the central and lower safe area calm for a foreground cutout.`,
     "Composition/framing: square canvas, edge-weighted details, circular-crop safe, strong separation behind the future foreground.",
-    `Color palette: ${avatarPalette(account.companyId)}.`,
+    `Color palette: ${avatarPalette(profile.companyId)}.`,
     "Lighting/mood: premium editorial illustration, optimistic, high-contrast, and uncluttered.",
     "Constraints: background only. No people, characters, faces, bodies, silhouettes, hands, clothing, products, fake UI, numeric claims, or profit claims.",
     "Avoid: words, letters, logos, wordmarks, watermarks, signatures, tiny unreadable details, money rain, and guaranteed-profit imagery.",
@@ -355,6 +490,76 @@ function avatarPipelinePrompt(input: {
 
 function safeFileStem(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 72) || "account";
+}
+
+type GeneratedAvatarFile = {
+  bytes: Buffer;
+  filePath: string;
+  href: string;
+  prompt: string;
+  metadata: Record<string, unknown>;
+};
+
+async function createBrandLockedAvatarFile(input: {
+  profile: PublishingAssetProfile;
+  reference: CompanyCharacterReference;
+  brief?: string;
+}): Promise<GeneratedAvatarFile> {
+  const referenceBytes = await readFile(input.reference.assetPath);
+  await assertTransparentCharacterAsset(referenceBytes, input.reference.label);
+  await mkdir(GENERATED_ACCOUNT_AVATARS_DIR, { recursive: true });
+  await access(GENERATED_ACCOUNT_AVATARS_DIR, constants.W_OK);
+  const referenceHash = createHash("sha256").update(referenceBytes).digest("hex");
+  const backgroundPrompt = avatarBackgroundPrompt(input.profile, input.reference, input.brief);
+  const background = await generateImageWithOpenAI(backgroundPrompt, {
+    size: "1024x1024",
+    requestAttempts: 2,
+  });
+  const composed = await composeBrandLockedAvatar({
+    background,
+    foreground: referenceBytes,
+    characterKind: input.reference.kind,
+    characterLabel: input.reference.label,
+  });
+  const bytes = composed.bytes;
+  const prompt = avatarPipelinePrompt({ backgroundPrompt, reference: input.reference, referenceHash });
+  const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+  const filename = `${safeFileStem(input.profile.profileKey)}-${digest}-${crypto.randomUUID().slice(0, 8)}.png`;
+  const filePath = path.join(GENERATED_ACCOUNT_AVATARS_DIR, filename);
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tempPath, bytes, { mode: 0o600 });
+  await rename(tempPath, filePath);
+  return {
+    bytes,
+    filePath,
+    href: generatedAssetUrl("account-avatars", filename),
+    prompt,
+    metadata: {
+      profileKey: input.profile.profileKey,
+      profileLabel: input.profile.profileLabel,
+      platform: input.profile.platform,
+      vertical: input.profile.vertical,
+      language: input.profile.language,
+      usedReference: true,
+      characterKind: input.reference.kind,
+      characterReferenceId: input.reference.id,
+      characterReferenceLabel: input.reference.label,
+      characterReferenceSource: input.reference.source,
+      characterReferencePath: input.reference.assetPath,
+      characterReferenceHash: referenceHash,
+      clothingContract: input.reference.clothingContract,
+      brandName: input.reference.brandName,
+      brandKitId: input.reference.kitId,
+      brandLockMode: "exact-foreground-composite",
+      brandLockCompliance: {
+        approvedCompanyAsset: true,
+        transparentCutout: true,
+        generativeForegroundEdits: false,
+      },
+      foregroundTransform: composed.placement,
+      backgroundPrompt,
+    },
+  };
 }
 
 export async function generateAccountAvatar(input: {
@@ -395,63 +600,69 @@ export async function generateAccountAvatar(input: {
     preferredKind,
     selectionKey: `${account.companyId}:${account.id}`,
   });
-  const referenceBytes = await readFile(reference.assetPath);
-  await assertTransparentCharacterAsset(referenceBytes, reference.label);
-  const referenceHash = createHash("sha256").update(referenceBytes).digest("hex");
-  const backgroundPrompt = avatarBackgroundPrompt(account, reference, input.brief);
-  const background = await generateImageWithOpenAI(backgroundPrompt, {
-    size: "1024x1024",
-    requestAttempts: 2,
+  const generated = await createBrandLockedAvatarFile({
+    profile: {
+      companyId: company.id,
+      profileKey: account.id,
+      profileLabel: account.handle,
+      platform: account.platform,
+      vertical: accountVertical(account),
+      language: accountLanguage(account),
+    },
+    reference,
+    brief: input.brief?.trim() || accountString(account, "avatarBrief") || undefined,
   });
-  const composed = await composeBrandLockedAvatar({
-    background,
-    foreground: referenceBytes,
-    characterKind: reference.kind,
-    characterLabel: reference.label,
-  });
-  const bytes = composed.bytes;
-  const prompt = avatarPipelinePrompt({ backgroundPrompt, reference, referenceHash });
-  const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-  const filename = `${safeFileStem(account.id)}-${digest}-${crypto.randomUUID().slice(0, 8)}.png`;
-  const filePath = path.join(GENERATED_ACCOUNT_AVATARS_DIR, filename);
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await mkdir(GENERATED_ACCOUNT_AVATARS_DIR, { recursive: true });
-  await writeFile(tempPath, bytes, { mode: 0o600 });
-  await rename(tempPath, filePath);
   try {
     return registerAccountAvatar({
       accountId: account.id,
-      filePath,
-      href: generatedAssetUrl("account-avatars", filename),
-      prompt,
+      filePath: generated.filePath,
+      href: generated.href,
+      prompt: generated.prompt,
       promptVersion: AVATAR_PROMPT_VERSION,
-      content: bytes,
+      content: generated.bytes,
       provider: "openai-background+sharp-brand-lock",
       model: process.env.OPENAI_IMAGE_GENERATION_MODEL || "gpt-image-2",
-      metadata: {
-        vertical: accountVertical(account),
-        usedReference: true,
-        characterKind: reference.kind,
-        characterReferenceId: reference.id,
-        characterReferenceLabel: reference.label,
-        characterReferenceSource: reference.source,
-        characterReferencePath: reference.assetPath,
-        characterReferenceHash: referenceHash,
-        clothingContract: reference.clothingContract,
-        brandName: reference.brandName,
-        brandKitId: reference.kitId,
-        brandLockMode: "exact-foreground-composite",
-        brandLockCompliance: {
-          approvedCompanyAsset: true,
-          transparentCutout: true,
-          generativeForegroundEdits: false,
-        },
-        foregroundTransform: composed.placement,
-        backgroundPrompt,
-      },
+      metadata: generated.metadata,
     });
   } catch (error) {
-    await rm(filePath, { force: true }).catch(() => undefined);
+    await rm(generated.filePath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function generatePublishingProfileAvatar(input: PublishingAssetProfile & {
+  characterReferenceId: string;
+  brief?: string;
+}): Promise<PublishingProfileAvatarAsset> {
+  const company = getCompanyConfig(input.companyId);
+  if (!company) throw new Error(`Company configuration not found: ${input.companyId}`);
+  assertPublishingAssetProfileBinding(input);
+  const references = await listCompanyCharacterReferences(company.id);
+  const reference = selectCompanyCharacterReference(references, {
+    preferredId: input.characterReferenceId,
+    preferredKind: "auto",
+    selectionKey: input.profileKey,
+  });
+  const generated = await createBrandLockedAvatarFile({ profile: input, reference, brief: input.brief });
+  try {
+    return registerPublishingProfileAvatar({
+      profileKey: input.profileKey,
+      companyId: input.companyId,
+      profileLabel: input.profileLabel,
+      platform: input.platform,
+      vertical: input.vertical,
+      language: input.language,
+      filePath: generated.filePath,
+      href: generated.href,
+      prompt: generated.prompt,
+      promptVersion: AVATAR_PROMPT_VERSION,
+      content: generated.bytes,
+      provider: "openai-background+sharp-brand-lock",
+      model: process.env.OPENAI_IMAGE_GENERATION_MODEL || "gpt-image-2",
+      metadata: generated.metadata,
+    });
+  } catch (error) {
+    await rm(generated.filePath, { force: true }).catch(() => undefined);
     throw error;
   }
 }

@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
 
 export default function PerformancePage() {
-  redirect("/projects#publishing");
+  redirect("/publishing-assets");
 }

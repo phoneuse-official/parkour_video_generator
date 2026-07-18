@@ -28,6 +28,7 @@ interface AppState {
     | "discovery"
     | "production"
     | "projects"
+    | "publishing-assets"
     | "settings";
   setActiveTab: (tab: AppState["activeTab"]) => void;
 
