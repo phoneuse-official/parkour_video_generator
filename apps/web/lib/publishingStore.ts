@@ -104,6 +104,66 @@ export type PublishingCopyAsset = {
   usedAt?: string;
 };
 
+export type PublishingAssetProfile = {
+  profileKey: string;
+  profileLabel: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  language: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PublishingAssetProfileInput = {
+  profileKey: string;
+  profileLabel: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  language?: string;
+};
+
+export type PublishingProfileAvatarAsset = {
+  id: string;
+  profileKey: string;
+  companyId: string;
+  status: "ready" | "rejected" | "superseded";
+  filePath: string;
+  href: string;
+  prompt: string;
+  promptVersion: string;
+  promptHash: string;
+  contentHash: string;
+  provider: string;
+  model: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type PublishingProfileCopyAsset = {
+  id: string;
+  profileKey: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  language: string;
+  generationKey: string;
+  sourceKey: string;
+  sourceTextHash: string;
+  captionBody: string;
+  hashtags: string[];
+  fullText: string;
+  captionHash: string;
+  hashtagSignature: string;
+  generator: string;
+  promptVersion: string;
+  status: "ready" | "used" | "rejected";
+  metadata: Record<string, unknown>;
+  generatedAt: string;
+  usedAt?: string;
+};
+
 export type LearningEventType =
   | "account.avatar_generated"
   | "content.copy_generated"
@@ -151,7 +211,7 @@ function db(): Database {
   if (singleton) return singleton;
   mkdirSync(path.dirname(PUBLISHING_DB_PATH), { recursive: true });
   singleton = new DatabaseSync(PUBLISHING_DB_PATH);
-  singleton.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;");
+  singleton.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;");
   singleton.exec(`
     CREATE TABLE IF NOT EXISTS publishing_accounts (
       id TEXT PRIMARY KEY,
@@ -255,6 +315,66 @@ function db(): Database {
       ON publishing_copy_assets(account_id, generated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_publishing_copy_assets_artifact
       ON publishing_copy_assets(artifact_id, generated_at DESC);
+    CREATE TABLE IF NOT EXISTS publishing_asset_profiles (
+      profile_key TEXT PRIMARY KEY,
+      profile_label TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK(platform IN ('tiktok', 'instagram', 'youtube')),
+      vertical TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'en',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS publishing_profile_avatar_assets (
+      id TEXT PRIMARY KEY,
+      profile_key TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ready',
+      file_path TEXT NOT NULL,
+      href TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      prompt_hash TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      UNIQUE(profile_key, content_hash),
+      FOREIGN KEY(profile_key) REFERENCES publishing_asset_profiles(profile_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_publishing_profile_avatar_assets_profile
+      ON publishing_profile_avatar_assets(profile_key, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_avatar_one_ready
+      ON publishing_profile_avatar_assets(profile_key) WHERE status='ready';
+    CREATE TABLE IF NOT EXISTS publishing_profile_copy_assets (
+      id TEXT PRIMARY KEY,
+      profile_key TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK(platform IN ('tiktok', 'instagram', 'youtube')),
+      vertical TEXT NOT NULL,
+      language TEXT NOT NULL DEFAULT 'en',
+      generation_key TEXT NOT NULL,
+      source_key TEXT NOT NULL DEFAULT '',
+      source_text_hash TEXT NOT NULL,
+      caption_body TEXT NOT NULL,
+      hashtags_json TEXT NOT NULL,
+      full_text TEXT NOT NULL,
+      caption_hash TEXT NOT NULL,
+      hashtag_signature TEXT NOT NULL,
+      generator TEXT NOT NULL,
+      prompt_version TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ready',
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      generated_at TEXT NOT NULL,
+      used_at TEXT,
+      UNIQUE(caption_hash),
+      UNIQUE(profile_key, hashtag_signature),
+      UNIQUE(profile_key, generation_key),
+      FOREIGN KEY(profile_key) REFERENCES publishing_asset_profiles(profile_key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_publishing_profile_copy_assets_profile
+      ON publishing_profile_copy_assets(profile_key, generated_at DESC);
     CREATE TABLE IF NOT EXISTS learning_events (
       id TEXT PRIMARY KEY,
       schema_version INTEGER NOT NULL DEFAULT 1,
@@ -282,6 +402,17 @@ function db(): Database {
   if (!taskColumns.has("copy_asset_id")) {
     singleton.exec("ALTER TABLE publication_tasks ADD COLUMN copy_asset_id TEXT;");
   }
+  const profileColumns = new Set(
+    singleton.prepare("PRAGMA table_info(publishing_asset_profiles)").all().map((row) => String(row.name)),
+  );
+  if (!profileColumns.has("profile_label")) {
+    singleton.exec("ALTER TABLE publishing_asset_profiles ADD COLUMN profile_label TEXT NOT NULL DEFAULT '';");
+  }
+  singleton.prepare(`
+    UPDATE publishing_asset_profiles
+    SET profile_label=profile_key
+    WHERE TRIM(profile_label)=''
+  `).run();
   return singleton;
 }
 
@@ -339,6 +470,84 @@ function safeStatus(value: unknown): PublishingAccountStatus {
   return value === "paused" || value === "retired" ? value : "active";
 }
 
+function canonicalPublishingProfileKey(value: unknown): string {
+  const profileKey = String(value ?? "").normalize("NFKC").trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9:_-]{2,199}$/.test(profileKey)) {
+    throw new Error("profileKey must contain 3 to 200 lowercase letters, numbers, colons, underscores, or hyphens.");
+  }
+  return profileKey;
+}
+
+function normalizedPublishingProfileLabel(value: unknown): string {
+  const profileLabel = typeof value === "string"
+    ? value.normalize("NFKC").trim().replace(/\s+/g, " ")
+    : "";
+  if (profileLabel.length < 1 || profileLabel.length > 80) {
+    throw new Error("profileLabel must contain 1 to 80 characters.");
+  }
+  return profileLabel;
+}
+
+function canonicalPublishingProfileLabel(value: unknown): string {
+  return normalizedPublishingProfileLabel(value).toLowerCase().replace(/^@+/, "");
+}
+
+function normalizedPublishingCompanyId(value: unknown): string {
+  const companyId = typeof value === "string" ? value.normalize("NFKC").trim().toLowerCase() : "";
+  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(companyId)) {
+    throw new Error("companyId is required and must contain only letters, numbers, underscores, or hyphens.");
+  }
+  return companyId;
+}
+
+function normalizedPublishingVertical(value: unknown): string {
+  const vertical = typeof value === "string"
+    ? value.normalize("NFKC").trim().replace(/\s+/g, " ")
+    : "";
+  if (!vertical || vertical.length > 160) {
+    throw new Error("vertical is required and must be at most 160 characters.");
+  }
+  return vertical;
+}
+
+function canonicalPublishingVertical(value: unknown): string {
+  return normalizedPublishingVertical(value).toLowerCase();
+}
+
+function normalizedPublishingProfileInput(input: PublishingAssetProfileInput): {
+  profileKey: string;
+  profileLabel: string;
+  canonicalProfileLabel: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  vertical: string;
+  canonicalVertical: string;
+  language: string;
+} {
+  const profileKey = canonicalPublishingProfileKey(input.profileKey);
+  const profileLabel = normalizedPublishingProfileLabel(input.profileLabel);
+  const canonicalProfileLabel = canonicalPublishingProfileLabel(profileLabel);
+  const companyId = normalizedPublishingCompanyId(input.companyId);
+  const platform = safePlatform(input.platform);
+  if (!platform) throw new Error("A valid publishing platform is required.");
+  const vertical = normalizedPublishingVertical(input.vertical);
+  const canonicalVertical = canonicalPublishingVertical(vertical);
+  const language = (input.language?.normalize("NFKC").trim().toLowerCase() || "en");
+  if (!/^[a-z]{2,8}(?:-[a-z0-9]{1,8})*$/.test(language)) {
+    throw new Error("language must be a short BCP 47-style language tag.");
+  }
+  return {
+    profileKey,
+    profileLabel,
+    canonicalProfileLabel,
+    companyId,
+    platform,
+    vertical,
+    canonicalVertical,
+    language,
+  };
+}
+
 function stringArray(value: unknown): string[] {
   try {
     const parsed = typeof value === "string" ? JSON.parse(value) as unknown : value;
@@ -385,6 +594,63 @@ function copyFromRow(row: Record<string, unknown>): PublishingCopyAsset {
     generator: String(row.generator),
     promptVersion: String(row.prompt_version),
     status: String(row.status) as PublishingCopyAsset["status"],
+    metadata: json(row.metadata_json),
+    generatedAt: String(row.generated_at),
+    usedAt: typeof row.used_at === "string" ? row.used_at : undefined,
+  };
+}
+
+function publishingAssetProfileFromRow(row: Record<string, unknown>): PublishingAssetProfile {
+  return {
+    profileKey: String(row.profile_key),
+    profileLabel: String(row.profile_label || row.profile_key),
+    companyId: String(row.company_id),
+    platform: String(row.platform) as PublishingPlatform,
+    vertical: String(row.vertical),
+    language: String(row.language || "en"),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function publishingProfileAvatarFromRow(row: Record<string, unknown>): PublishingProfileAvatarAsset {
+  return {
+    id: String(row.id),
+    profileKey: String(row.profile_key),
+    companyId: String(row.company_id),
+    status: String(row.status) as PublishingProfileAvatarAsset["status"],
+    filePath: String(row.file_path),
+    href: String(row.href),
+    prompt: String(row.prompt),
+    promptVersion: String(row.prompt_version),
+    promptHash: String(row.prompt_hash),
+    contentHash: String(row.content_hash),
+    provider: String(row.provider),
+    model: String(row.model),
+    metadata: json(row.metadata_json),
+    createdAt: String(row.created_at),
+  };
+}
+
+function publishingProfileCopyFromRow(row: Record<string, unknown>): PublishingProfileCopyAsset {
+  return {
+    id: String(row.id),
+    profileKey: String(row.profile_key),
+    companyId: String(row.company_id),
+    platform: String(row.platform) as PublishingPlatform,
+    vertical: String(row.vertical),
+    language: String(row.language || "en"),
+    generationKey: String(row.generation_key),
+    sourceKey: String(row.source_key || ""),
+    sourceTextHash: String(row.source_text_hash),
+    captionBody: String(row.caption_body),
+    hashtags: stringArray(row.hashtags_json),
+    fullText: String(row.full_text),
+    captionHash: String(row.caption_hash),
+    hashtagSignature: String(row.hashtag_signature),
+    generator: String(row.generator),
+    promptVersion: String(row.prompt_version),
+    status: String(row.status) as PublishingProfileCopyAsset["status"],
     metadata: json(row.metadata_json),
     generatedAt: String(row.generated_at),
     usedAt: typeof row.used_at === "string" ? row.used_at : undefined,
@@ -460,6 +726,125 @@ export function listPublishingAccounts(): PublishingAccount[] {
 export function getPublishingAccount(accountId: string): PublishingAccount | null {
   const row = db().prepare("SELECT * FROM publishing_accounts WHERE id=?").get(accountId);
   return row ? accountFromRow(row) : null;
+}
+
+function validateExistingPublishingAssetProfile(
+  existing: PublishingAssetProfile,
+  normalized: ReturnType<typeof normalizedPublishingProfileInput>,
+): PublishingAssetProfile {
+  if (canonicalPublishingProfileLabel(existing.profileLabel) !== normalized.canonicalProfileLabel) {
+    throw new Error(
+      `Publishing asset profile ${normalized.profileKey} is already bound to a different profileLabel. ` +
+      "Use its original profileLabel or create a new profileKey.",
+    );
+  }
+  const conflictingField = (["companyId", "platform", "language"] as const)
+    .find((field) => existing[field] !== normalized[field]);
+  const verticalConflicts = canonicalPublishingVertical(existing.vertical) !== normalized.canonicalVertical;
+  if (conflictingField || verticalConflicts) {
+    const field = conflictingField || "vertical";
+    throw new Error(
+      `Publishing asset profile ${normalized.profileKey} is already bound to a different ${field}. ` +
+      "Use a new profileKey for a different company, platform, vertical, or language.",
+    );
+  }
+  return existing;
+}
+
+export function assertPublishingAssetProfileBinding(
+  input: PublishingAssetProfileInput,
+): PublishingAssetProfile | null {
+  const normalized = normalizedPublishingProfileInput(input);
+  const existingRow = db().prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
+    .get(normalized.profileKey);
+  return existingRow
+    ? validateExistingPublishingAssetProfile(publishingAssetProfileFromRow(existingRow), normalized)
+    : null;
+}
+
+export function ensurePublishingAssetProfile(input: PublishingAssetProfileInput): PublishingAssetProfile {
+  const normalized = normalizedPublishingProfileInput(input);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const existingRow = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
+      .get(normalized.profileKey);
+    if (existingRow) {
+      const existing = validateExistingPublishingAssetProfile(
+        publishingAssetProfileFromRow(existingRow),
+        normalized,
+      );
+      database.exec("COMMIT;");
+      return existing;
+    }
+    const timestamp = new Date().toISOString();
+    database.prepare(`
+      INSERT INTO publishing_asset_profiles (
+        profile_key, profile_label, company_id, platform, vertical, language, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      normalized.profileKey,
+      normalized.profileLabel,
+      normalized.companyId,
+      normalized.platform,
+      normalized.vertical,
+      normalized.language,
+      timestamp,
+      timestamp,
+    );
+    const created = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
+      .get(normalized.profileKey);
+    if (!created) throw new Error("Publishing asset profile could not be stored.");
+    database.exec("COMMIT;");
+    return publishingAssetProfileFromRow(created);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function getPublishingAssetProfile(profileKey: string): PublishingAssetProfile | null {
+  const canonical = canonicalPublishingProfileKey(profileKey);
+  const row = db().prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?").get(canonical);
+  return row ? publishingAssetProfileFromRow(row) : null;
+}
+
+export function listPublishingAssetProfiles(options: {
+  companyId?: string;
+  platform?: PublishingPlatform;
+  limit?: number;
+} = {}): PublishingAssetProfile[] {
+  const limit = Math.max(1, Math.min(1000, options.limit ?? 300));
+  const companyId = options.companyId === undefined
+    ? null
+    : normalizedPublishingCompanyId(options.companyId);
+  const resolvedPlatform = options.platform === undefined ? null : safePlatform(options.platform);
+  if (options.platform !== undefined && !resolvedPlatform) {
+    throw new Error("A valid publishing platform is required.");
+  }
+  const rows = companyId && resolvedPlatform
+    ? db().prepare(`
+        SELECT * FROM publishing_asset_profiles
+        WHERE company_id=? AND platform=?
+        ORDER BY created_at DESC, profile_label COLLATE NOCASE, profile_key LIMIT ?
+      `).all(companyId, resolvedPlatform, limit)
+    : companyId
+      ? db().prepare(`
+          SELECT * FROM publishing_asset_profiles
+          WHERE company_id=?
+          ORDER BY created_at DESC, profile_label COLLATE NOCASE, profile_key LIMIT ?
+        `).all(companyId, limit)
+      : resolvedPlatform
+        ? db().prepare(`
+            SELECT * FROM publishing_asset_profiles
+            WHERE platform=?
+            ORDER BY created_at DESC, profile_label COLLATE NOCASE, profile_key LIMIT ?
+          `).all(resolvedPlatform, limit)
+        : db().prepare(`
+            SELECT * FROM publishing_asset_profiles
+            ORDER BY created_at DESC, profile_label COLLATE NOCASE, profile_key LIMIT ?
+          `).all(limit);
+  return rows.map(publishingAssetProfileFromRow);
 }
 
 export function listPublicationTasks(options: { status?: PublicationStatus; limit?: number } = {}): PublicationTask[] {
@@ -695,6 +1080,303 @@ export function reservePublishingCopyAsset(input: {
     metadata: { generator: input.generator, captionHash, hashtagSignature },
   });
   return copyFromRow(database.prepare("SELECT * FROM publishing_copy_assets WHERE id=?").get(id)!);
+}
+
+export function listPublishingProfileAvatars(options: {
+  profileKey?: string;
+  limit?: number;
+} = {}): PublishingProfileAvatarAsset[] {
+  const limit = Math.max(1, Math.min(1000, options.limit ?? 300));
+  const rows = options.profileKey
+    ? db().prepare(`
+        SELECT * FROM publishing_profile_avatar_assets
+        WHERE profile_key=? ORDER BY created_at DESC LIMIT ?
+      `).all(canonicalPublishingProfileKey(options.profileKey), limit)
+    : db().prepare("SELECT * FROM publishing_profile_avatar_assets ORDER BY created_at DESC LIMIT ?")
+      .all(limit);
+  return rows.map(publishingProfileAvatarFromRow);
+}
+
+export function getPublishingProfileAvatar(avatarId: string): PublishingProfileAvatarAsset | null {
+  const row = db().prepare("SELECT * FROM publishing_profile_avatar_assets WHERE id=?").get(avatarId);
+  return row ? publishingProfileAvatarFromRow(row) : null;
+}
+
+export const getPublishingProfileAvatarAsset = getPublishingProfileAvatar;
+
+export function registerPublishingProfileAvatar(input: PublishingAssetProfileInput & {
+  filePath: string;
+  href: string;
+  prompt: string;
+  promptVersion: string;
+  content: Buffer;
+  provider: string;
+  model: string;
+  metadata?: Record<string, unknown>;
+}): PublishingProfileAvatarAsset {
+  const profile = ensurePublishingAssetProfile(input);
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const promptHash = sha256(input.prompt);
+  const contentHash = sha256(input.content);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    database.prepare(`
+      UPDATE publishing_profile_avatar_assets
+      SET status='superseded' WHERE profile_key=? AND status='ready'
+    `).run(profile.profileKey);
+    database.prepare(`
+      INSERT INTO publishing_profile_avatar_assets (
+        id, profile_key, company_id, status, file_path, href, prompt, prompt_version,
+        prompt_hash, content_hash, provider, model, metadata_json, created_at
+      ) VALUES (?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      profile.profileKey,
+      profile.companyId,
+      input.filePath,
+      input.href,
+      input.prompt,
+      input.promptVersion,
+      promptHash,
+      contentHash,
+      input.provider,
+      input.model,
+      JSON.stringify(input.metadata ?? {}),
+      createdAt,
+    );
+    createLearningEvent({
+      sourceSystem: "parkourforge",
+      eventType: "account.avatar_generated",
+      occurredAt: createdAt,
+      companyId: profile.companyId,
+      decision: {
+        avatarAssetId: id,
+        profileKey: profile.profileKey,
+        promptVersion: input.promptVersion,
+        characterReferenceId: input.metadata?.characterReferenceId,
+        characterKind: input.metadata?.characterKind,
+        brandLockMode: input.metadata?.brandLockMode,
+      },
+      metadata: {
+        provider: input.provider,
+        model: input.model,
+        promptHash,
+        contentHash,
+        characterReferenceHash: input.metadata?.characterReferenceHash,
+      },
+    });
+    database.exec("COMMIT;");
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+  const row = database.prepare("SELECT * FROM publishing_profile_avatar_assets WHERE id=?").get(id);
+  if (!row) throw new Error("Publishing profile avatar could not be stored.");
+  return publishingProfileAvatarFromRow(row);
+}
+
+export function listPublishingProfileCopyAssets(options: {
+  profileKey?: string;
+  limit?: number;
+} = {}): PublishingProfileCopyAsset[] {
+  const limit = Math.max(1, Math.min(5000, options.limit ?? 500));
+  const rows = options.profileKey
+    ? db().prepare(`
+        SELECT * FROM publishing_profile_copy_assets
+        WHERE profile_key=? ORDER BY generated_at DESC LIMIT ?
+      `).all(canonicalPublishingProfileKey(options.profileKey), limit)
+    : db().prepare("SELECT * FROM publishing_profile_copy_assets ORDER BY generated_at DESC LIMIT ?")
+      .all(limit);
+  return rows.map(publishingProfileCopyFromRow);
+}
+
+type PublishingProfileCopyConflictResult = {
+  duplicateCaption: boolean;
+  duplicateHashtagSet: boolean;
+  maxRecentProfileOverlap: number;
+  maxRecentAccountOverlap: number;
+};
+
+function publishingProfileCopyConflictsInDatabase(
+  database: Database,
+  input: {
+    profileKey: string;
+    captionBody: string;
+    hashtags: string[];
+    recentLimit?: number;
+  },
+): PublishingProfileCopyConflictResult {
+  const profileKey = canonicalPublishingProfileKey(input.profileKey);
+  const captionHash = sha256(normalizePublishingCaption(input.captionBody));
+  const hashtags = normalizePublishingHashtags(input.hashtags);
+  const hashtagSignature = sha256([...hashtags].sort().join(" "));
+  const duplicateCaption = Boolean(
+    database.prepare("SELECT 1 AS found FROM publishing_profile_copy_assets WHERE caption_hash=? LIMIT 1")
+      .get(captionHash) ??
+    database.prepare("SELECT 1 AS found FROM publishing_copy_assets WHERE caption_hash=? LIMIT 1")
+      .get(captionHash),
+  );
+  const duplicateHashtagSet = Boolean(
+    database.prepare(`
+      SELECT 1 AS found FROM publishing_profile_copy_assets
+      WHERE profile_key=? AND hashtag_signature=? LIMIT 1
+    `).get(profileKey, hashtagSignature),
+  );
+  const recentLimit = Math.max(1, Math.min(500, input.recentLimit ?? 30));
+  const recent = database.prepare(`
+    SELECT * FROM publishing_profile_copy_assets
+    WHERE profile_key=? ORDER BY generated_at DESC LIMIT ?
+  `).all(profileKey, recentLimit).map(publishingProfileCopyFromRow);
+  const maxRecentProfileOverlap = recent.reduce(
+    (maximum, asset) => Math.max(maximum, publishingHashtagOverlap(hashtags, asset.hashtags)),
+    0,
+  );
+  return {
+    duplicateCaption,
+    duplicateHashtagSet,
+    maxRecentProfileOverlap,
+    maxRecentAccountOverlap: maxRecentProfileOverlap,
+  };
+}
+
+export function publishingProfileCopyConflicts(input: {
+  profileKey: string;
+  captionBody: string;
+  hashtags: string[];
+  recentLimit?: number;
+}): PublishingProfileCopyConflictResult {
+  return publishingProfileCopyConflictsInDatabase(db(), input);
+}
+
+function normalizedGenerationKey(value: string | undefined): string {
+  const generationKey = value?.normalize("NFKC").trim() || crypto.randomUUID();
+  if (!/^[a-zA-Z0-9:_-]{8,200}$/.test(generationKey)) {
+    throw new Error("generationKey must contain 8 to 200 letters, numbers, colons, underscores, or hyphens.");
+  }
+  return generationKey;
+}
+
+export function reservePublishingProfileCopyAsset(input: PublishingAssetProfileInput & {
+  generationKey?: string;
+  sourceKey?: string;
+  sourceText: string;
+  captionBody: string;
+  hashtags: string[];
+  generator: string;
+  promptVersion: string;
+  metadata?: Record<string, unknown>;
+}): PublishingProfileCopyAsset {
+  const profile = ensurePublishingAssetProfile(input);
+  const sourceText = input.sourceText.normalize("NFKC").trim();
+  if (!sourceText || sourceText.length > 10_000) {
+    throw new Error("sourceText is required and must be at most 10,000 characters.");
+  }
+  const sourceTextHash = sha256(sourceText);
+  const sourceKey = input.sourceKey?.normalize("NFKC").trim() || `source:${sourceTextHash.slice(0, 24)}`;
+  if (sourceKey.length > 200) throw new Error("sourceKey must be at most 200 characters.");
+  const generationKey = normalizedGenerationKey(input.generationKey);
+  const captionBody = input.captionBody.trim().replace(/#[\p{L}\p{N}_]+/gu, "").trim();
+  const normalizedCaption = normalizePublishingCaption(captionBody);
+  if (normalizedCaption.length < 12) throw new Error("Generated caption is too short to reserve.");
+  const hashtags = normalizePublishingHashtags(input.hashtags);
+  if (hashtags.length < 3 || hashtags.length > 15) {
+    throw new Error("Generated publishing copy must contain 3 to 15 unique hashtags.");
+  }
+
+  const id = crypto.randomUUID();
+  const generatedAt = new Date().toISOString();
+  const captionHash = sha256(normalizedCaption);
+  const hashtagSignature = sha256([...hashtags].sort().join(" "));
+  const fullText = `${captionBody}\n\n${hashtags.join(" ")}`;
+  const database = db();
+  let stored: PublishingProfileCopyAsset | null = null;
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const existingRow = database.prepare(`
+      SELECT * FROM publishing_profile_copy_assets
+      WHERE profile_key=? AND generation_key=? LIMIT 1
+    `).get(profile.profileKey, generationKey);
+    if (existingRow) {
+      const existing = publishingProfileCopyFromRow(existingRow);
+      if (existing.sourceTextHash !== sourceTextHash) {
+        throw new Error("generationKey is already bound to a different sourceText payload.");
+      }
+      database.exec("COMMIT;");
+      return existing;
+    }
+
+    const conflicts = publishingProfileCopyConflictsInDatabase(database, {
+      profileKey: profile.profileKey,
+      captionBody,
+      hashtags,
+    });
+    if (conflicts.duplicateCaption) throw new Error("Generated caption duplicates existing network history.");
+    if (conflicts.duplicateHashtagSet) throw new Error("Generated hashtag set duplicates this profile's history.");
+    if (conflicts.maxRecentProfileOverlap > 0.7) {
+      throw new Error("Generated hashtag set overlaps more than 70% with this profile's recent history.");
+    }
+
+    database.prepare(`
+      INSERT INTO publishing_profile_copy_assets (
+        id, profile_key, company_id, platform, vertical, language, generation_key,
+        source_key, source_text_hash, caption_body, hashtags_json, full_text,
+        caption_hash, hashtag_signature, generator, prompt_version, status,
+        metadata_json, generated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)
+    `).run(
+      id,
+      profile.profileKey,
+      profile.companyId,
+      profile.platform,
+      profile.vertical,
+      profile.language,
+      generationKey,
+      sourceKey,
+      sourceTextHash,
+      captionBody,
+      JSON.stringify(hashtags),
+      fullText,
+      captionHash,
+      hashtagSignature,
+      input.generator,
+      input.promptVersion,
+      JSON.stringify(input.metadata ?? {}),
+      generatedAt,
+    );
+    const row = database.prepare("SELECT * FROM publishing_profile_copy_assets WHERE id=?").get(id);
+    if (!row) throw new Error("Publishing profile copy could not be stored.");
+    stored = publishingProfileCopyFromRow(row);
+    createLearningEvent({
+      sourceSystem: "parkourforge",
+      eventType: "content.copy_generated",
+      occurredAt: generatedAt,
+      companyId: profile.companyId,
+      decision: {
+        copyAssetId: id,
+        profileKey: profile.profileKey,
+        promptVersion: input.promptVersion,
+        vertical: profile.vertical,
+        language: profile.language,
+        hashtags,
+      },
+      metadata: {
+        generator: input.generator,
+        captionHash,
+        hashtagSignature,
+        sourceKey,
+        sourceTextHash,
+      },
+    });
+    database.exec("COMMIT;");
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+
+  if (!stored) throw new Error("Publishing profile copy could not be stored.");
+  return stored;
 }
 
 function accountLoads(): Map<string, number> {

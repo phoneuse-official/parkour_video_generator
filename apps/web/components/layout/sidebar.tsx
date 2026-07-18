@@ -15,6 +15,7 @@ import {
   CircleGauge,
   FolderOpen,
   Gauge,
+  Images,
   LogOut,
   Moon,
   PenTool,
@@ -59,6 +60,13 @@ const navItems = [
     icon: FolderOpen,
     href: "/projects",
     description: "Review and export",
+  },
+  {
+    id: "publishing-assets" as const,
+    label: "Publishing Assets",
+    icon: Images,
+    href: "/publishing-assets",
+    description: "Avatar and copy",
   },
   {
     id: "settings" as const,
@@ -125,7 +133,7 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="grid flex-1 grid-cols-6 gap-0.5 px-1 py-1 md:block md:min-h-0 md:space-y-0.5 md:overflow-y-auto md:overscroll-contain md:px-2 md:py-2">
+      <nav className="grid flex-1 grid-cols-7 gap-0.5 px-1 py-1 md:block md:min-h-0 md:space-y-0.5 md:overflow-y-auto md:overscroll-contain md:px-2 md:py-2">
         {navItems.map((item) => {
           const isActive =
             pathname?.startsWith(item.href) ||
