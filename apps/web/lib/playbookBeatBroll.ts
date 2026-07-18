@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { rename, stat, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { capSfxEventDensity } from "@/lib/beatTimeline";
 import { loadBrandPlaybook, type BrandPlaybook, type PlaybookSlot } from "@/lib/brandPlaybook";
 import {
@@ -20,7 +20,7 @@ import {
   rotateNearTopCandidates,
 } from "@/lib/dapitalBrollLibrary";
 import { hookGraphicPrompt } from "@/lib/studioBroll";
-import { deliveredDurationSec, generateBrollVideo } from "@/lib/_node/videoGenClient";
+import { deliveredDurationSec, generateBrollVideo, generateBrollVideoFromImage } from "@/lib/_node/videoGenClient";
 import type {
   BeatTimelineBeat,
   FrameBroll,
@@ -252,6 +252,93 @@ async function generateAiVideoBroll(params: {
   }
 }
 
+function positiveEnvNumber(name: string, fallback: number, min: number): number {
+  const parsed = Number(process.env[name] ?? fallback);
+  return Number.isFinite(parsed) ? Math.max(min, parsed) : fallback;
+}
+
+const PLAYBOOK_AI_BROLL_TIMEOUT_MS = positiveEnvNumber(
+  "PLAYBOOK_AI_BROLL_TIMEOUT_MS",
+  165_000,
+  5_000,
+);
+const PLAYBOOK_AI_BROLL_TIMEOUT_THRESHOLD = positiveEnvNumber(
+  "PLAYBOOK_AI_BROLL_TIMEOUT_THRESHOLD",
+  2,
+  1,
+);
+const PLAYBOOK_AI_BROLL_COOLDOWN_MS = positiveEnvNumber(
+  "PLAYBOOK_AI_BROLL_COOLDOWN_MS",
+  3 * 60_000,
+  15_000,
+);
+
+let consecutiveAiBrollTimeouts = 0;
+let aiBrollCooldownUntil = 0;
+
+function aiBrollCircuitOpen(): boolean {
+  return Date.now() < aiBrollCooldownUntil;
+}
+
+function noteAiBrollSuccess(): void {
+  consecutiveAiBrollTimeouts = 0;
+}
+
+function noteAiBrollTimeout(label: string): void {
+  consecutiveAiBrollTimeouts += 1;
+  if (consecutiveAiBrollTimeouts >= PLAYBOOK_AI_BROLL_TIMEOUT_THRESHOLD) {
+    aiBrollCooldownUntil = Date.now() + PLAYBOOK_AI_BROLL_COOLDOWN_MS;
+    console.warn(
+      `[playbookBeatBroll] AI b-roll relay degraded after ${consecutiveAiBrollTimeouts} timeouts (${label}); ` +
+        `skipping AI b-roll for ${Math.round(PLAYBOOK_AI_BROLL_COOLDOWN_MS / 1000)}s and using library b-roll`,
+    );
+  }
+}
+
+function isAiBrollTimeout(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /\b(timeout|timed out|abort|aborted|operation was aborted|saturat|overload|429|socket|terminated)\b/i.test(error.message)
+  );
+}
+
+async function withAiBrollTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeout = setTimeout(() => {
+      reject(
+        new Error(
+          `${label} timed out after ${Math.round(PLAYBOOK_AI_BROLL_TIMEOUT_MS / 1000)}s`,
+        ),
+      );
+    }, PLAYBOOK_AI_BROLL_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+/** Motion brief for animating a contract still — the still already carries
+ * the composition, so the video prompt only directs movement (dapital's
+ * storyboardMotionPrompt pattern). */
+function contractStillMotionPrompt(spokenText: string): string {
+  return [
+    "Animate this scene with subtle, realistic cinematic motion: gentle camera push-in or drift,",
+    "ambient life (people shifting, soft light movement, natural secondary motion).",
+    "Keep every element stable and legible. No scene change, no new text.",
+    `Scene context: ${spokenText.replace(/\s+/g, " ").trim().slice(0, 200)}`,
+  ].join(" ");
+}
+
+type AiBrollResult = {
+  url: string;
+  mediaType: "image" | "video";
+  sourceDurationSec?: number;
+};
+
 async function generateAiBroll(params: {
   playbook: BrandPlaybook;
   slot: PlaybookSlot;
@@ -260,7 +347,7 @@ async function generateAiBroll(params: {
   seed: string;
   singlePaidAttempt?: boolean;
   contractBound?: boolean;
-}): Promise<string | null> {
+}): Promise<AiBrollResult | null> {
   if (isTestRuntime()) {
     return null;
   }
@@ -271,25 +358,98 @@ async function generateAiBroll(params: {
     params.context,
     params.contractBound,
   );
-  const filename = `${params.playbook.companyId}-ai-${hashValue(`${params.seed}:${params.slot.name}:${params.spokenText}:${prompt}`).slice(0, 16)}.png`;
+  const baseName = `${params.playbook.companyId}-ai-${hashValue(`${params.seed}:${params.slot.name}:${params.spokenText}:${prompt}`).slice(0, 16)}`;
+  const filename = `${baseName}.png`;
   const outputPath = path.join(GENERATED_BROLL_DIR, filename);
-  if (await cachedGeneratedFileUsable(outputPath, 1_000)) {
-    return generatedAssetUrl("broll", filename);
-  }
-  try {
-    const bytes = await generateImageWithOpenAI(prompt, {
-      size: "1536x1024",
-      ...(params.singlePaidAttempt
-        ? { requestAttempts: 1, allowModelFallback: false }
-        : {}),
-    });
-    await writeFile(outputPath, bytes);
-    if ((await validateLocalImageFile(outputPath)) === false) {
+  const videoFilename = `${baseName}-motion.mp4`;
+  const videoPath = path.join(GENERATED_BROLL_DIR, videoFilename);
+  const animatedSec = deliveredDurationSec(undefined, 5);
+
+  // Contract stills get dapital's image-to-video animation pass (operator
+  // request: stop shipping static AI stills when the video model is connected),
+  // gated by the playbook's aiVideo config so cost posture stays configurable.
+  // Animation failure keeps the still.
+  const animateContractStill = async (): Promise<AiBrollResult | null> => {
+    if (!params.contractBound) return null;
+    if (!params.playbook.beatBroll?.aiVideo?.enabled) return null;
+    try {
+      if (await cachedGeneratedFileUsable(videoPath, 50_000)) {
+        return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };
+      }
+      const stillBytes = await readFile(outputPath);
+      const clip = await generateBrollVideoFromImage({
+        imageBytes: stillBytes,
+        prompt: contractStillMotionPrompt(params.spokenText),
+        durationSec: 5,
+      });
+      await writeFile(videoPath, clip);
+      if (await cachedGeneratedFileUsable(videoPath, 50_000)) {
+        return { url: generatedAssetUrl("broll", videoFilename), mediaType: "video", sourceDurationSec: animatedSec };
+      }
+      return null;
+    } catch (error) {
+      console.warn(
+        `[playbookBeatBroll:${params.playbook.companyId}] image-to-video animation failed; keeping the still:`,
+        error instanceof Error ? error.message : String(error),
+      );
       return null;
     }
-    return generatedAssetUrl("broll", filename);
+  };
+
+  const generate = async (): Promise<AiBrollResult | null> => {
+    if (await cachedGeneratedFileUsable(outputPath, 1_000)) {
+      const animated = await animateContractStill();
+      if (animated) return animated;
+      return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
+    }
+    try {
+      const bytes = await generateImageWithOpenAI(prompt, {
+        size: "1536x1024",
+        ...(params.singlePaidAttempt
+          ? { requestAttempts: 1, allowModelFallback: false }
+          : {}),
+      });
+      await writeFile(outputPath, bytes);
+      if ((await validateLocalImageFile(outputPath)) === false) {
+        return null;
+      }
+      const animated = await animateContractStill();
+      if (animated) return animated;
+      return { url: generatedAssetUrl("broll", filename), mediaType: "image" };
+    } catch (error) {
+      console.warn(`[playbookBeatBroll:${params.playbook.companyId}] AI B-roll generation failed:`, error);
+      if (isAiBrollTimeout(error)) {
+        throw error;
+      }
+      return null;
+    }
+  };
+
+  // Contract-bound lines (source-free contract) BYPASS an open breaker: their
+  // assetIds:[] slot can only be satisfied by a generated visual, so a library
+  // fallback is contractually invalid and skipping would fail the render's
+  // binding audit (dapital's rule, ported).
+  const label = `${params.playbook.companyId} AI b-roll (${params.slot.name} line)`;
+  if (!params.contractBound && aiBrollCircuitOpen()) {
+    console.warn(
+      `[playbookBeatBroll:${params.playbook.companyId}] AI b-roll circuit open; using library fallback for ${label}`,
+    );
+    return null;
+  }
+  try {
+    const result = await withAiBrollTimeout(generate(), label);
+    if (result) {
+      noteAiBrollSuccess();
+    }
+    return result;
   } catch (error) {
-    console.warn(`[playbookBeatBroll:${params.playbook.companyId}] AI B-roll generation failed:`, error);
+    if (isAiBrollTimeout(error)) {
+      noteAiBrollTimeout(label);
+    }
+    console.warn(
+      `[playbookBeatBroll:${params.playbook.companyId}] AI b-roll skipped for ${label}; using library fallback:`,
+      error instanceof Error ? error.message : String(error),
+    );
     return null;
   }
 }
@@ -558,7 +718,7 @@ async function generatedBrollForSegment(params: {
   // video image cap a second time: each approved AI line gets one cached still
   // attempt, while a single line still cannot retry or fan out to AI video.
   if (!params.contractBound && params.usedGeneratedCount >= beatConfig.maxGeneratedImages) return null;
-  const generatedUrl = await generateAiBroll({
+  const generated = await generateAiBroll({
     playbook: params.playbook,
     slot: params.slot,
     spokenText: params.text,
@@ -567,13 +727,14 @@ async function generatedBrollForSegment(params: {
     singlePaidAttempt: params.contractBound,
     contractBound: params.contractBound,
   });
-  if (!generatedUrl) return null;
+  if (!generated) return null;
   return {
-    url: generatedUrl,
+    url: generated.url,
     startFrame: params.startFrame,
     endFrame: Math.min(params.segment.durationInFrames, params.startFrame + params.durationFrames),
     source: "generated",
-    mediaType: "image",
+    mediaType: generated.mediaType,
+    sourceDurationSec: generated.sourceDurationSec,
     query: `${params.playbook.companyId}-ai | ${params.slot.name} | ${params.text.slice(0, 90)}`,
     title: `AI B-roll: ${params.playbook.displayName} ${params.slot.name.replace(/_/g, " ")}`,
     anchorPhrase: null,
@@ -638,14 +799,31 @@ async function brollForSegment(params: {
   const contractHasAssets = (params.contractLine?.assetIds.length ?? 0) > 0;
   if (params.contractLine && contractAllowsAi && !contractHasAssets &&
     slot.librarySlot !== "proof_source" && !isProductSlot(slot)) {
-    // Each contract-selected AI line owns one paid still attempt. Return its
-    // outcome, including failure, so this same line cannot fall through and
-    // submit a second image request. Every other selected AI line, including
-    // an adjacent one, retains its own independent attempt.
+    // Each contract-selected AI line owns one paid still attempt plus at most
+    // one same-seed retry. Return the outcome, including failure, so this same
+    // line cannot fall through to any other visual path. Every other selected
+    // AI line, including an adjacent one, retains its own independent attempt.
+    const contractText = exclusiveContractAiSpokenText(params.contractLine, text);
+    const firstAttempt = await generatedBrollForSegment({
+      ...params,
+      slot,
+      text: contractText,
+      startFrame,
+      durationFrames,
+      contractBound: true,
+    });
+    if (firstAttempt) {
+      return firstAttempt;
+    }
+    // A failed contract-bound still leaves the line visually empty and the
+    // whole render fails its binding audit. Retry once (dapital's rule,
+    // ported): the abandoned first request usually finishes past the guard
+    // and lands in the deterministic disk cache (same seed/spec → same path),
+    // so this is cheap or free.
     return generatedBrollForSegment({
       ...params,
       slot,
-      text: exclusiveContractAiSpokenText(params.contractLine, text),
+      text: contractText,
       startFrame,
       durationFrames,
       contractBound: true,

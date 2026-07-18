@@ -117,7 +117,9 @@
       "concept_visual": [
         "manifests/cluely-stock-intake-v01.yaml",
         "manifests/cluely-official-sections-v05.yaml",
-        "manifests/cluely-official-assets-v03.yaml"
+        "manifests/cluely-official-assets-v03.yaml",
+        "manifests/dapital-secondary-meme-hook-candidates-v01.yaml",
+        "manifests/dapital-user-provided-family-guy-memes-v01.yaml"
       ],
       "reaction_meme": [
         "manifests/dapital-user-provided-family-guy-memes-v01.yaml"

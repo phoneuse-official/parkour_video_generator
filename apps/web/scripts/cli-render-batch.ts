@@ -1142,6 +1142,7 @@ type RepairChainSummary = {
 };
 
 async function runDapitalAutoRepair(params: {
+  company: string;
   variantId: string;
   baseUrl: string;
   concurrency: number;
@@ -1154,6 +1155,7 @@ async function runDapitalAutoRepair(params: {
       "--import",
       "tsx",
       "scripts/repair-dapital-render.ts",
+      `--company=${params.company}`,
       `--variant=${params.variantId}`,
       `--max-rounds=${params.repairRounds}`,
       `--base-url=${params.baseUrl}`,
@@ -1659,12 +1661,13 @@ async function main(): Promise<number> {
       });
       if (
         args.autoRepairGate &&
-        args.company === "dapital" &&
+        (args.company === "dapital" || args.company === "cluely") &&
         args.gate &&
         !sourceGate.readyToPost
       ) {
         console.log(`[${item.number}] auto repair gate ${variantId}: decision=${gateReport?.decision ?? "missing"} score=${gateReport?.publishScore ?? "n/a"}`);
         const repair = await runDapitalAutoRepair({
+          company: args.company,
           variantId,
           baseUrl: args.baseUrl,
           concurrency: args.concurrency,

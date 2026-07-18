@@ -15,6 +15,7 @@ import type {
 } from "./types";
 import { formatCaptionText, rebalanceReadableCaptionChunks } from "./captionPhraseGrouping";
 import { isCallToActionText } from "./ctaText";
+import { pickCluelyCta } from "./cluelyCta";
 import { pickDapitalCta } from "./dapitalCta";
 
 const DEFAULT_FPS = 30;
@@ -503,7 +504,7 @@ export function compileBeatTimelineFromScript(script: string, options: CompileOp
   const approvedCtaTokens = options.approvedCtaTokens ?? defaultCtaTokens(companyId);
   const cta = options.ctaText ?? (
     companyId === "cluely"
-      ? "Peter: Comment CLUELY if you want the live-call checklist."
+      ? `Peter: ${pickCluelyCta(approvedCtaTokens[0] ?? "CALL", script)}`
       : `Peter: ${pickDapitalCta(approvedCtaTokens[0] ?? "ALPHA", script)}`
   );
   // Don't append a CTA when the script already closes with its own comment-CTA —
@@ -587,7 +588,10 @@ export function compileBeatTimelineFromSegments(
   const approvedCtaTokens = options.approvedCtaTokens ?? defaultCtaTokens(companyId);
   const cta = options.ctaText ?? (
     companyId === "cluely"
-      ? "Comment CLUELY if you want the live-call checklist."
+      ? pickCluelyCta(
+          approvedCtaTokens[0] ?? "CALL",
+          segments.map((segment) => segment.text).join("\n"),
+        )
       : pickDapitalCta(
           approvedCtaTokens[0] ?? "ALPHA",
           segments.map((segment) => segment.text).join("\n"),

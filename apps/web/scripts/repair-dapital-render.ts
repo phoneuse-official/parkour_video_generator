@@ -1,11 +1,12 @@
 /**
- * Repair a rendered Dapital video using its TwelveLabs sidecar.
+ * Repair a rendered brand video using its TwelveLabs sidecar.
  *
- * Keeps the original render immutable and writes:
- *   - props/dapital-<variant>-repair1.json
- *   - renders/dapital-<variant>-repair1.mp4
- *   - renders/dapital-<variant>-repair1.repair-plan.json
- *   - renders/dapital-<variant>-repair1.twelvelabs-qa.json
+ * Defaults to dapital; --company widens the same chain to other exclusive
+ * companies (e.g. cluely). Keeps the original render immutable and writes:
+ *   - props/<company>-<variant>-repair1.json
+ *   - renders/<company>-<variant>-repair1.mp4
+ *   - renders/<company>-<variant>-repair1.repair-plan.json
+ *   - renders/<company>-<variant>-repair1.twelvelabs-qa.json
  */
 import { existsSync, statSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
@@ -13,8 +14,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isCompanyId, type CompanyId } from "@/config/brand";
 import { isDirectExecution } from "@/lib/_node/directExecution";
 import { loadEnvFiles } from "@/lib/_node/loadEnv";
+import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import type { MainCompositionInputProps, TwelveLabsGateReport } from "@/lib/types";
 import { getCompanyScopedVariantId, isSafeVariantId } from "@/lib/variant";
 import {
@@ -46,7 +49,7 @@ function usage(): string {
   return [
     "Usage:",
     "  pnpm --filter @parkourforge/web exec node --conditions=react-server --import tsx scripts/repair-dapital-render.ts \\",
-    "    --variant=xlsx-061-example [--repair-suffix=repair1] [--max-rounds=2] [--base-url=http://127.0.0.1:3000] [--execute]",
+    "    --variant=xlsx-061-example [--company=dapital] [--repair-suffix=repair1] [--max-rounds=2] [--base-url=http://127.0.0.1:3000] [--execute]",
   ].join("\n");
 }
 
@@ -96,6 +99,7 @@ type RepairRoundResult = {
 };
 
 async function runRepairRound(params: {
+  companyId: CompanyId;
   sourceVariantId: string;
   repairVariantId: string;
   baseUrl: string;
@@ -106,8 +110,9 @@ async function runRepairRound(params: {
   dapitalRepair: DapitalRepairModule;
   twelveLabs: TwelveLabsGateModule;
 }): Promise<RepairRoundResult> {
-  const sourcePropsPath = params.generatedPaths.getGeneratedPropsPath("dapital", params.sourceVariantId);
-  const sourceRenderPath = params.generatedPaths.getGeneratedRenderPath("dapital", params.sourceVariantId);
+  const companyId = params.companyId;
+  const sourcePropsPath = params.generatedPaths.getGeneratedPropsPath(companyId, params.sourceVariantId);
+  const sourceRenderPath = params.generatedPaths.getGeneratedRenderPath(companyId, params.sourceVariantId);
   const sourceQaPath = sourceRenderPath.replace(/\.mp4$/i, ".twelvelabs-qa.json");
   if (!existsSync(sourcePropsPath)) {
     throw new Error(`Source props not found: ${sourcePropsPath}`);
@@ -131,6 +136,7 @@ async function runRepairRound(params: {
 
   const { props: repairedProps, plan } = await params.dapitalRepair.repairDapitalProps({
     props,
+    companyId,
     report,
     sourceVariantId: params.sourceVariantId,
     repairVariantId: params.repairVariantId,
@@ -138,15 +144,15 @@ async function runRepairRound(params: {
     planOnly: !params.execute,
     persistValidatedAuthority: async (authority) => {
       await params.generatedPaths.writeGeneratedJsonAtomically(
-        params.generatedPaths.getGeneratedQualityContractPath("dapital", params.repairVariantId),
+        params.generatedPaths.getGeneratedQualityContractPath(companyId, params.repairVariantId),
         authority,
       );
     },
   });
 
   const replaced = plan.actions.filter((action) => action.status === "replaced");
-  const repairPropsPath = params.generatedPaths.getGeneratedPropsPath("dapital", params.repairVariantId);
-  const repairRenderPath = params.generatedPaths.getGeneratedRenderPath("dapital", params.repairVariantId);
+  const repairPropsPath = params.generatedPaths.getGeneratedPropsPath(companyId, params.repairVariantId);
+  const repairRenderPath = params.generatedPaths.getGeneratedRenderPath(companyId, params.repairVariantId);
   const planPath = repairRenderPath.replace(/\.mp4$/i, ".repair-plan.json");
   await writeJson(repairPropsPath, repairedProps);
   await writeJson(planPath, plan);
@@ -202,8 +208,8 @@ async function runRepairRound(params: {
   const artifactStore = await import("@/lib/renderArtifactStore");
   artifactStore.invalidateRenderArtifactAuthorityByFilePath(repairRenderPath);
 
-  const workDir = await mkdtemp(path.join(os.tmpdir(), "dapital-repair-"));
-  const scopedId = getCompanyScopedVariantId("dapital", params.repairVariantId);
+  const workDir = await mkdtemp(path.join(os.tmpdir(), `${companyId}-repair-`));
+  const scopedId = getCompanyScopedVariantId(companyId, params.repairVariantId);
   const mutedPropsPath = path.join(workDir, `${scopedId}-muted.json`);
   const mutedVideoPath = path.join(workDir, `${scopedId}-muted.mp4`);
   const wavPath = path.join(workDir, `${scopedId}.wav`);
@@ -221,9 +227,9 @@ async function runRepairRound(params: {
   console.log("audio mix + mux");
   await buildAudioWav(repairedProps as CliRenderProps, params.generatedPaths.GENERATED_DIR, wavPath);
   await muxFinalVideo(mutedVideoPath, wavPath, repairRenderPath);
-  await writeCompositionAudit(repairRenderPath, repairedProps as CliRenderProps, "dapital", params.repairVariantId);
+  await writeCompositionAudit(repairRenderPath, repairedProps as CliRenderProps, companyId, params.repairVariantId);
 
-  const sourceCover = path.join(path.dirname(sourceRenderPath), `${getCompanyScopedVariantId("dapital", params.sourceVariantId)}-cover.png`);
+  const sourceCover = path.join(path.dirname(sourceRenderPath), `${getCompanyScopedVariantId(companyId, params.sourceVariantId)}-cover.png`);
   const repairCover = path.join(path.dirname(repairRenderPath), `${scopedId}-cover.png`);
   if (existsSync(sourceCover)) {
     await copyFile(sourceCover, repairCover).catch(() => {});
@@ -247,7 +253,7 @@ async function runRepairRound(params: {
 
   console.log("TwelveLabs gate");
   const repairReport = await params.twelveLabs.runTwelveLabsFinalGate({
-    companyId: "dapital",
+    companyId,
     variantId: params.repairVariantId,
     scope: "production",
     videoPath: gateVideoPath,
@@ -294,6 +300,11 @@ async function runRepairRound(params: {
 }
 
 async function main(): Promise<number> {
+  const companyArg = argValue("company") ?? "dapital";
+  if (!isCompanyId(companyArg)) {
+    throw new Error(`Unknown --company=${companyArg}; see config/brand.ts.\n\n${usage()}`);
+  }
+  const companyId: CompanyId = companyArg;
   const initialVariantId = argValue("variant");
   if (!initialVariantId) {
     throw new Error(`--variant is required.\n\n${usage()}`);
@@ -317,6 +328,9 @@ async function main(): Promise<number> {
   const generatedPaths = await import("@/lib/generatedPaths");
   const dapitalRepair = await import("@/lib/dapitalRepair");
   const twelveLabs = await import("@/lib/twelveLabsFinalGate");
+  const brandLabel = companyId === "dapital"
+    ? "Dapital"
+    : loadBrandPlaybook(companyId)?.displayName ?? companyId;
 
   const results: RepairRoundResult[] = [];
   let sourceVariantId = initialVariantId;
@@ -324,8 +338,9 @@ async function main(): Promise<number> {
     const suffix = singleRepairSuffix && maxRounds === 1 ? singleRepairSuffix : defaultRepairSuffix(round);
     const repairVariantId = `${sourceVariantId}-${suffix}`;
     assertSafeVariant("repair variant", repairVariantId);
-    console.log(`\n=== Dapital repair round ${round}/${maxRounds} ===`);
+    console.log(`\n=== ${brandLabel} repair round ${round}/${maxRounds} ===`);
     const result = await runRepairRound({
+      companyId,
       sourceVariantId,
       repairVariantId,
       baseUrl,
@@ -359,9 +374,9 @@ async function main(): Promise<number> {
   if (final) {
     const summaryPath = final.renderPath
       ? final.renderPath.replace(/\.mp4$/i, ".repair-chain.json")
-      : generatedPaths.getGeneratedRenderPath("dapital", initialVariantId).replace(/\.mp4$/i, ".repair-chain.json");
+      : generatedPaths.getGeneratedRenderPath(companyId, initialVariantId).replace(/\.mp4$/i, ".repair-chain.json");
     await writeJson(summaryPath, {
-      companyId: "dapital",
+      companyId,
       initialVariantId,
       maxRounds,
       execute,

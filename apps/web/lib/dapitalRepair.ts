@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import { cacheToDisk } from "@/lib/_node/mediaDownload";
+import { loadBrandPlaybook } from "@/lib/brandPlaybook";
 import { GENERATED_BROLL_DIR, generatedAssetUrl } from "@/lib/generatedPaths";
 import { validateLocalImageFile } from "@/lib/localImageDecode";
 import { generateImageWithOpenAI } from "@/lib/openai";
@@ -26,6 +27,17 @@ import type {
 
 export type DapitalRepairVisualMode = "evidence" | "concept" | "hybrid";
 
+type RepairCompanyId = MainCompositionInputProps["companyId"];
+
+/** Human brand label for prompts/messages; dapital stays the literal
+ * "Dapital" so its prompts and error strings are byte-identical. */
+function repairBrandLabel(companyId: RepairCompanyId): string {
+  if (companyId === "dapital") {
+    return "Dapital";
+  }
+  return loadBrandPlaybook(companyId)?.displayName ?? companyId;
+}
+
 export type DapitalRepairAction = {
   issueIndex: number;
   lineNumber: number;
@@ -45,7 +57,7 @@ export type DapitalRepairAction = {
 };
 
 export type DapitalRepairPlan = {
-  companyId: "dapital";
+  companyId: RepairCompanyId;
   sourceVariantId: string;
   repairVariantId: string;
   createdAt: string;
@@ -77,9 +89,16 @@ function isRepairableIssue(issue: TwelveLabsGateIssue): boolean {
   );
 }
 
-function issueVisualMode(issue: TwelveLabsGateIssue, segment: FrameSegment): DapitalRepairVisualMode {
+function issueVisualMode(
+  issue: TwelveLabsGateIssue,
+  segment: FrameSegment,
+  companyId: RepairCompanyId,
+): DapitalRepairVisualMode {
   const text = `${segment.text} ${issue.evidence}`.toLowerCase();
   if (
+    // The readable-evidence mode (and its keyword trigger below) is dapital
+    // trading vocabulary; other brands repair with hybrid/concept visuals.
+    companyId === "dapital" &&
     /\b(timestamps?|receipts?|pnl|p&l|entries|entry|exits?|positions?|verified|proof|invite|telegram|org chart|last ten|trade ideas|winners|posts every entry|send it|loaded their bags|9:14|9:15)\b/i.test(text)
   ) {
     return issue.type === "hook_weak" || issue.startSec < 3.5 ? "hybrid" : "evidence";
@@ -155,15 +174,19 @@ function targetBrollIndex(params: {
 }
 
 function promptForRepair(params: {
+  companyId: RepairCompanyId;
   mode: DapitalRepairVisualMode;
   segment: FrameSegment;
   issue: TwelveLabsGateIssue;
   scriptContext: string;
 }): string {
+  const brand = repairBrandLabel(params.companyId);
   const line = params.segment.text.replace(/\s+/g, " ").trim();
   const fixed = [
-    "Create a realistic horizontal 16:9 B-roll image for a Dapital short.",
-    "This image will replace a failed QA panel. It must match the exact narration, not just the general trading theme.",
+    `Create a realistic horizontal 16:9 B-roll image for a ${brand} short.`,
+    params.companyId === "dapital"
+      ? "This image will replace a failed QA panel. It must match the exact narration, not just the general trading theme."
+      : "This image will replace a failed QA panel. It must match the exact narration, not just the general brand theme.",
     "",
     `Narration line: "${line}"`,
     `QA problem to fix: ${params.issue.evidence}`,
@@ -195,7 +218,9 @@ function promptForRepair(params: {
   }
   fixed.push(
     "",
-    "Safe style: photorealistic, modern trading/social-finance context, vertical-video overlay safe, no guaranteed-profit claims, no unrelated third-party brand logos.",
+    params.companyId === "dapital"
+      ? "Safe style: photorealistic, modern trading/social-finance context, vertical-video overlay safe, no guaranteed-profit claims, no unrelated third-party brand logos."
+      : `Safe style: photorealistic, modern ${brand} product context, vertical-video overlay safe, no invented product claims or fake UI text, no unrelated third-party brand logos.`,
   );
   return fixed.join("\n");
 }
@@ -207,6 +232,7 @@ export type DapitalRepairImageDependencies = {
 };
 
 async function generateRepairBroll(params: {
+  companyId: RepairCompanyId;
   repairVariantId: string;
   issue: TwelveLabsGateIssue;
   issueIndex: number;
@@ -223,7 +249,7 @@ async function generateRepairBroll(params: {
     params.segment.text,
     params.issue.evidence,
   ].join("|")).slice(0, 18);
-  const baseName = `dapital-repair-${seed}`;
+  const baseName = `${params.companyId}-repair-${seed}`;
   const imageName = `${baseName}.png`;
   const imagePath = path.join(GENERATED_BROLL_DIR, imageName);
   const validateImage = params.imageDependencies?.validateImage ?? validateLocalImageFile;
@@ -261,7 +287,7 @@ async function generateRepairBroll(params: {
         : params.mode === "hybrid"
           ? "AI repair: concept plus readable evidence"
           : "AI repair: specific concept visual",
-    query: `dapital repair | ${params.mode} | ${params.segment.text.slice(0, 120)}`,
+    query: `${params.companyId} repair | ${params.mode} | ${params.segment.text.slice(0, 120)}`,
     attributionSource: `openai_repair_${params.mode}`,
     attributionUrl: undefined,
   };
@@ -378,13 +404,16 @@ function repairScriptForAuthority(
 
 export async function resolveDapitalRepairAuthority(params: {
   props: MainCompositionInputProps;
+  companyId?: RepairCompanyId;
   rebuildCurrentContract?: typeof rebuildExclusiveRenderQualityContract;
 }): Promise<{
   authority?: ExclusiveVisualContractAuthority;
   reason?: string;
 }> {
-  if (params.props.companyId !== "dapital") {
-    return { reason: "The repair props are not bound to Dapital." };
+  const companyId = params.companyId ?? "dapital";
+  const brand = repairBrandLabel(companyId);
+  if (params.props.companyId !== companyId) {
+    return { reason: `The repair props are not bound to ${brand}.` };
   }
   const authority = params.props.authoritativeQualityContract;
   if (!isExclusiveVisualContractAuthority(authority)) {
@@ -399,7 +428,7 @@ export async function resolveDapitalRepairAuthority(params: {
   const script = reconstructed.script;
   const bindingIssues = validateExclusiveVisualContractBinding(
     authority.contract,
-    "dapital",
+    companyId,
     script,
   );
   if (bindingIssues.length > 0) {
@@ -413,7 +442,7 @@ export async function resolveDapitalRepairAuthority(params: {
     // structurally valid sidecar can still be stale after library changes.
     const rebuild = params.rebuildCurrentContract ?? rebuildExclusiveRenderQualityContract;
     const currentContract = await rebuild({
-      companyId: "dapital",
+      companyId,
       script,
       scriptMode: params.props.scriptMode ?? params.props.segments[0]?.scriptMode,
       enableBroll: true,
@@ -421,7 +450,7 @@ export async function resolveDapitalRepairAuthority(params: {
       referenceId: authority.contract.referenceId,
     });
     if (!currentContract) {
-      return { reason: "The current Dapital quality contract could not be rebuilt for repair." };
+      return { reason: `The current ${brand} quality contract could not be rebuilt for repair.` };
     }
     const currentDigest = exclusiveVisualContractDigest(currentContract);
     if (currentDigest !== authority.digest) {
@@ -431,7 +460,7 @@ export async function resolveDapitalRepairAuthority(params: {
     }
   } catch (error) {
     return {
-      reason: `The current Dapital quality contract failed its no-spend repair preflight: ${
+      reason: `The current ${brand} quality contract failed its no-spend repair preflight: ${
         error instanceof Error ? error.message : String(error)
       }`,
     };
@@ -441,6 +470,7 @@ export async function resolveDapitalRepairAuthority(params: {
 
 export async function repairDapitalProps(params: {
   props: MainCompositionInputProps;
+  companyId?: RepairCompanyId;
   report: TwelveLabsGateReport;
   sourceVariantId: string;
   repairVariantId: string;
@@ -450,9 +480,11 @@ export async function repairDapitalProps(params: {
   persistValidatedAuthority?: (authority: ExclusiveVisualContractAuthority) => Promise<void>;
   imageDependencies?: DapitalRepairImageDependencies;
 }): Promise<{ props: MainCompositionInputProps; plan: DapitalRepairPlan }> {
+  const companyId = params.companyId ?? "dapital";
   const props = cloneProps(params.props);
   const authorityValidation = await resolveDapitalRepairAuthority({
     props,
+    companyId,
     rebuildCurrentContract: params.rebuildCurrentContract,
   });
   if (authorityValidation.authority && params.persistValidatedAuthority) {
@@ -479,7 +511,7 @@ export async function repairDapitalProps(params: {
     const brolls = brollsForSegment(window.segment);
     const index = targetBrollIndex({ segment: window.segment, segmentStartSec: window.startSec, issue });
     const original = index >= 0 ? brolls[index] : null;
-    const mode = issueVisualMode(issue, window.segment);
+    const mode = issueVisualMode(issue, window.segment, companyId);
     const action: DapitalRepairAction = {
       issueIndex,
       lineNumber: window.segment.lineNumber,
@@ -520,6 +552,7 @@ export async function repairDapitalProps(params: {
     }
     try {
       const replacement = await generateRepairBroll({
+        companyId,
         repairVariantId: params.repairVariantId,
         issue,
         issueIndex,
@@ -556,7 +589,7 @@ export async function repairDapitalProps(params: {
   }
 
   const plan: DapitalRepairPlan = {
-    companyId: "dapital",
+    companyId,
     sourceVariantId: params.sourceVariantId,
     repairVariantId: params.repairVariantId,
     createdAt: new Date().toISOString(),

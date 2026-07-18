@@ -569,7 +569,7 @@ async function parseManifest(relativeManifestPath: string): Promise<DapitalLibra
       slot === "cta_card",
     );
     const officialDapitalProduct =
-      creatorHandle?.toLowerCase() === "trydapital" &&
+      officialBrandHandles().has(creatorHandle?.toLowerCase() ?? "") &&
       slotTypes.some((slot) => slot === "product_bridge" || slot === "cta_card");
     const approval = productionApprovalForBlock(block, manifestHeader, officialDapitalProduct);
     if (
@@ -684,7 +684,18 @@ function desiredMemeCategories(segment: PlannedSegment): Set<string> {
     /\b(korean|chinese|vietnamese|telegram|language|translated|translate|speak|foreign)\b/i.test(text) ||
     /\b(english.+translated|translated.+english|don't speak|do not speak)\b/i.test(text);
   const hasRiskWarning = /\b(guaranteed|stops?|leverage|risk|lose|loss|warning|not financial advice|liquidat)\b/i.test(text);
-  const hasWinCue = /\b(bet|first|bump|bumps|from last to first|\bw\b|win|winning|print)\b/i.test(text);
+  const hasWinCue = /\b(bet|first|bump|bumps|from last to first|\bw\b|win|winning|print|offer|hired|passed|aced|nailed)\b/i.test(text);
+
+  // Cluely-domain cues: exam/interview stress maps to the same emotion
+  // buckets the meme pool is tagged with, instead of collapsing every
+  // cluely line into the default confusion bucket.
+  if (/\b(exam|interview|blank(ed)?|froze|freeze|screen[- ]?share|stumped|caught off guard|mind went)\b/i.test(text)) {
+    categories.add("panic_cooked");
+  }
+  if (/\b(undetectable|invisible|stealth|cheat|cheating|never get caught)\b/i.test(text)) {
+    categories.add("confidence");
+    categories.add("absurd_punchline");
+  }
 
   if (/\b(cooked|dead|late|last|already|5x|timeline|exit liquidity|buying the top|missed|move done)\b/i.test(text) || (!hasLanguageConfusion && /\bover for me\b/i.test(text))) {
     categories.add("panic_cooked");

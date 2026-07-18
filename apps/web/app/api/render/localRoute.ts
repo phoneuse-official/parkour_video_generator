@@ -1720,7 +1720,10 @@ export async function POST(req: Request) {
         }
         if (
           (analysisMode === "full" && frameQa.qa.qaScore < 70) ||
-          (company.id === "dapital" && frameQa.qa.issues.some((issue) => issue.startsWith("[render-gate:error]")))
+          // [render-gate:*] issues only exist for companies whose deterministic
+          // render gate is applicable (dapital + playbook companies), so gate
+          // errors escalate to a warning for all of them.
+          frameQa.qa.issues.some((issue) => issue.startsWith("[render-gate:error]"))
         ) {
           warnings.push({
             code: "render_frame_qa_warning",
