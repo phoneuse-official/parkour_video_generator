@@ -65,7 +65,8 @@ async function post(request: NextRequest) {
         count: manifest.files.length,
         sizeBytes: manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0),
         expiresAt: manifest.expiresAt,
-        href: await signedDownloadUrl(pathname, publicOrigin()),
+        // 6h signed window so an interrupted 20GB download can resume.
+        href: await signedDownloadUrl(pathname, publicOrigin(), 6 * 60 * 60),
       },
     });
   } catch (error) {

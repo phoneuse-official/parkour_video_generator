@@ -36,7 +36,9 @@ export type LibraryBundleManifest = {
 };
 
 const BUNDLE_DIR = path.join(GENERATED_HISTORY_DIR, "library-bundles");
-const BUNDLE_TTL_MS = 60 * 60 * 1000;
+// 6h: a 20GB transfer on slow links plus browser resume-after-break
+// needs a wider window than the old 1h.
+const BUNDLE_TTL_MS = 6 * 60 * 60 * 1000;
 // The largest historical client group currently contains 291 videos. Keep a
 // hard ceiling, but size it so the Library's server-resolved "download group"
 // action remains usable instead of presenting a button that always fails.
@@ -267,24 +269,71 @@ async function* fileChunks(filePath: string): AsyncGenerator<Uint8Array> {
   }
 }
 
-export function libraryBundleTar(manifest: LibraryBundleManifest): { stream: ReadableStream<Uint8Array>; size: number } {
+type TarSegment =
+  | { kind: "buffer"; length: number; buffer: () => Buffer }
+  | { kind: "file"; length: number; path: string };
+
+function bundleSegments(manifest: LibraryBundleManifest, manifestCsv: Buffer): TarSegment[] {
+  const segments: TarSegment[] = [
+    { kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader("manifest.csv", manifestCsv.length)) },
+    { kind: "buffer", length: manifestCsv.length, buffer: () => manifestCsv },
+  ];
+  const csvPadding = padding(manifestCsv.length);
+  if (csvPadding) {
+    segments.push({ kind: "buffer", length: csvPadding.length, buffer: () => Buffer.alloc(csvPadding.length, 0) });
+  }
+  for (const file of manifest.files) {
+    segments.push({ kind: "buffer", length: 512, buffer: () => Buffer.from(tarHeader(file.archiveName, file.sizeBytes)) });
+    segments.push({ kind: "file", length: file.sizeBytes, path: file.path });
+    const filePadding = padding(file.sizeBytes);
+    if (filePadding) {
+      segments.push({ kind: "buffer", length: filePadding.length, buffer: () => Buffer.alloc(filePadding.length, 0) });
+    }
+  }
+  segments.push({ kind: "buffer", length: 1024, buffer: () => Buffer.alloc(1024) });
+  return segments;
+}
+
+export function libraryBundleTar(
+  manifest: LibraryBundleManifest,
+  range?: { start: number; end: number },
+): { stream: ReadableStream<Uint8Array>; size: number } {
   assertUniqueArchiveNames(manifest.files);
   const manifestCsv = csv(manifest);
   const size = 512 + manifestCsv.length + (padding(manifestCsv.length)?.length ?? 0) +
     manifest.files.reduce((sum, file) => sum + 512 + file.sizeBytes + (padding(file.sizeBytes)?.length ?? 0), 0) + 1024;
 
+  // The tar layout is deterministic (the manifest pins names and sizes), so
+  // any byte range can be served by walking the segment table and seeking
+  // directly into member files — download managers can then RESUME an
+  // interrupted 20GB transfer instead of restarting from byte zero.
+  const rangeStart = range ? range.start : 0;
+  const rangeEnd = range ? range.end : size - 1;
+
   async function* chunks(): AsyncGenerator<Uint8Array> {
-    yield tarHeader("manifest.csv", manifestCsv.length);
-    yield manifestCsv;
-    const csvPadding = padding(manifestCsv.length);
-    if (csvPadding) yield csvPadding;
-    for (const file of manifest.files) {
-      yield tarHeader(file.archiveName, file.sizeBytes);
-      yield* fileChunks(file.path);
-      const filePadding = padding(file.sizeBytes);
-      if (filePadding) yield filePadding;
+    let offset = 0;
+    for (const segment of bundleSegments(manifest, manifestCsv)) {
+      const segmentStart = offset;
+      const segmentEnd = offset + segment.length;
+      offset = segmentEnd;
+      if (segmentEnd <= rangeStart) continue;
+      if (segmentStart > rangeEnd) break;
+      const from = Math.max(0, rangeStart - segmentStart);
+      const to = Math.min(segment.length, rangeEnd + 1 - segmentStart);
+      if (segment.kind === "buffer") {
+        const buffer = segment.buffer();
+        yield from === 0 && to === buffer.length ? buffer : buffer.subarray(from, to);
+        continue;
+      }
+      const stream = createReadStream(segment.path, { start: from, end: to - 1 });
+      try {
+        for await (const chunk of stream) {
+          yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        }
+      } finally {
+        stream.destroy();
+      }
     }
-    yield Buffer.alloc(1024);
   }
 
   const iterator = chunks();

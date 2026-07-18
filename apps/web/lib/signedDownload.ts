@@ -40,13 +40,13 @@ async function signature(pathname: string, expires: number): Promise<Uint8Array>
 
 export async function signedDownloadQuery(pathname: string, ttlSeconds = DEFAULT_TTL_SECONDS) {
   if (secret().length < 24) throw new Error("ARTIFACT_DOWNLOAD_SECRET or WORKER_PROXY_TOKEN is required.");
-  const expires = Math.floor(Date.now() / 1000) + Math.max(60, Math.min(3600, ttlSeconds));
+  const expires = Math.floor(Date.now() / 1000) + Math.max(60, Math.min(21600, ttlSeconds));
   return { expires, sig: encode(await signature(pathname, expires)) };
 }
 
 export async function verifySignedDownload(pathname: string, expiresRaw: string | null, signatureRaw: string | null): Promise<boolean> {
   const expires = Number(expiresRaw);
-  if (!signatureRaw || !Number.isInteger(expires) || expires < Math.floor(Date.now() / 1000) || expires > Math.floor(Date.now() / 1000) + 3700) {
+  if (!signatureRaw || !Number.isInteger(expires) || expires < Math.floor(Date.now() / 1000) || expires > Math.floor(Date.now() / 1000) + 21700) {
     return false;
   }
   if (secret().length < 24) return false;
@@ -57,8 +57,8 @@ export async function verifySignedDownload(pathname: string, expiresRaw: string 
   }
 }
 
-export async function signedDownloadUrl(pathname: string, origin?: string | null): Promise<string> {
-  const query = await signedDownloadQuery(pathname);
+export async function signedDownloadUrl(pathname: string, origin?: string | null, ttlSeconds?: number): Promise<string> {
+  const query = await signedDownloadQuery(pathname, ttlSeconds);
   const base = origin?.replace(/\/+$/, "") ?? "";
   return `${base}${pathname}?expires=${query.expires}&sig=${encodeURIComponent(query.sig)}`;
 }

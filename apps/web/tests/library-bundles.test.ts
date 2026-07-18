@@ -311,4 +311,41 @@ describe("Library bundle manifests", () => {
     assert.deepEqual(page.renders.map((render) => render.id), ["production:after-superseded-window"]);
     assert.equal(page.nextCursor, null);
   });
+  it("serves byte ranges of the bundle tar so interrupted downloads can resume", async () => {
+    const manifest = await bundles.createLibraryBundle(
+      ["production:same-a", "production:same-b"],
+      "range-bundle",
+    );
+    const pathname = `/api/library/file/bundle/${manifest.id}`;
+    const signed = await import("../lib/signedDownload");
+    const query = await signed.signedDownloadQuery(pathname);
+    const route = await import("../app/api/library/file/bundle/[bundleId]/route");
+    const url = `http://localhost${pathname}?expires=${query.expires}&sig=${encodeURIComponent(query.sig)}`;
+
+    const full = await route.GET(new NextRequest(url), { params: Promise.resolve({ bundleId: manifest.id }) });
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.get("accept-ranges"), "bytes");
+    const fullBytes = Buffer.from(await full.arrayBuffer());
+
+    const ranged = await route.GET(new NextRequest(url, { headers: { Range: "bytes=100-999" } }), {
+      params: Promise.resolve({ bundleId: manifest.id }),
+    });
+    assert.equal(ranged.status, 206);
+    assert.equal(ranged.headers.get("content-range"), `bytes 100-999/${fullBytes.length}`);
+    const slice = Buffer.from(await ranged.arrayBuffer());
+    assert.equal(slice.length, 900);
+    assert.deepEqual(slice, fullBytes.subarray(100, 1000));
+
+    const tail = await route.GET(new NextRequest(url, { headers: { Range: `bytes=${fullBytes.length - 64}-` } }), {
+      params: Promise.resolve({ bundleId: manifest.id }),
+    });
+    assert.equal(tail.status, 206);
+    assert.deepEqual(Buffer.from(await tail.arrayBuffer()), fullBytes.subarray(fullBytes.length - 64));
+
+    const invalid = await route.GET(new NextRequest(url, { headers: { Range: `bytes=${fullBytes.length}-` } }), {
+      params: Promise.resolve({ bundleId: manifest.id }),
+    });
+    assert.equal(invalid.status, 416);
+  });
+
 });
