@@ -140,6 +140,44 @@ class NegativeProfileClampTests(unittest.TestCase):
         self.assertEqual(len(residuals), 1)
         self.assertEqual(residuals[0]["type"], "subtitle")
 
+    def test_residual_carries_keep_and_layer_geometry(self):
+        plan = {
+            "frames": [
+                {
+                    "time_sec": 0.0,
+                    "action": "keep_regions",
+                    "regions_norm": [{"shape": "circle", "cx": 0.5, "cy": 0.5, "r": 0.2}],
+                    "bbox_norm": None,
+                },
+            ]
+        }
+        profile = {
+            "subtitle_tracks": [
+                {
+                    "start": 0.0,
+                    "end": 1.0,
+                    "confidence": 100,
+                    "band_norm": {"x": 0.2, "y": 0.45, "w": 0.6, "h": 0.1},
+                }
+            ],
+            "character_tracks": [],
+        }
+
+        _updated, _events, residuals, _warnings = clamp_case_plan_with_negative_profile(plan, profile)
+
+        self.assertEqual(len(residuals), 1)
+        region = residuals[0]["region"]
+        layer = residuals[0]["layerBox"]
+        # keep circle (cx .5, cy .5, r .2) -> bounding rect .3-.7 both axes
+        self.assertAlmostEqual(region["x"], 0.3, places=4)
+        self.assertAlmostEqual(region["y"], 0.3, places=4)
+        self.assertAlmostEqual(region["w"], 0.4, places=4)
+        self.assertAlmostEqual(region["h"], 0.4, places=4)
+        self.assertAlmostEqual(layer["x"], 0.2, places=4)
+        self.assertAlmostEqual(layer["y"], 0.45, places=4)
+        self.assertAlmostEqual(layer["w"], 0.6, places=4)
+        self.assertAlmostEqual(layer["h"], 0.1, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

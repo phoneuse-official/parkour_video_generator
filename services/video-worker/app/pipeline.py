@@ -81,7 +81,7 @@ from .green_screen_qa import (
     rect_removals as green_rect_removals,
     repair_spans as green_repair_spans,
 )
-from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile
+from .negative_profile import clamp_case_plan_with_negative_profile, load_negative_profile, row_bbox
 from .soft_ad_bridge import build_reference_soft_ad_editor_state, render_soft_ad_editor_state
 from .script_variants import rewrite_subtitle_track_for_variant
 from .job_completion import handle_job_completed
@@ -1663,7 +1663,7 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
     if not cap.isOpened():
         return False, "Unable to open precise extract video for validation."
 
-    keep_empty_hits = 0
+    empty_rows: list[dict[str, Any]] = []
     keep_ratios: list[str] = []
     try:
         for row in sampled:
@@ -1672,16 +1672,44 @@ def validate_case_only_not_empty(case_plan: Path, case_video: Path) -> tuple[boo
             ok, frame = cap.read()
             ratio = 1.0
             if ok and frame is not None:
-                ratio = _frame_green_ratio(frame)
+                # Measure INSIDE the row's keep bbox, not the whole frame: the
+                # case is green everywhere outside keeps, so a small panel used
+                # to read as "mostly green" and fail perfectly good extracts.
+                bbox = row.get("bbox_norm")
+                if not isinstance(bbox, dict):
+                    bbox = row_bbox(list(row.get("regions_norm") or []))
+                region = _crop_norm(frame, bbox) if isinstance(bbox, dict) else None
+                ratio = _frame_green_ratio(region if region is not None else frame)
             keep_ratios.append(f"{t:.1f}s={ratio:.3f}")
             if ratio >= 0.94:
-                keep_empty_hits += 1
+                empty_rows.append(row)
     finally:
         cap.release()
 
-    allowed_empty = max(1, sample_count // 3)
-    if keep_empty_hits > allowed_empty:
-        return False, "Precise extract validation failed: keep frames are mostly green (" + ", ".join(keep_ratios) + ")"
+    if empty_rows and len(empty_rows) == len(sampled):
+        # Every sampled keep is green inside its own rect — wholesale
+        # extraction failure, nothing real to ship. This stays a hard stop.
+        return False, "Precise extract validation failed: every sampled keep region is green (" + ", ".join(keep_ratios) + ")"
+
+    if empty_rows:
+        # 只修不挡: a keep row whose rect keyed to pure green contributes
+        # nothing to the composite (green is replaced by the parkour
+        # background anyway). Downgrade those rows to full_green and continue
+        # instead of failing the whole render.
+        for row in empty_rows:
+            row["action"] = "full_green"
+            row["regions_norm"] = []
+            row["bbox_norm"] = None
+            note = str(row.get("notes") or "").strip()
+            row["notes"] = (note + " empty-keep-downgrade").strip()
+        backup = case_plan.with_suffix(".pre_empty_keep_downgrade.json")
+        if not backup.exists():
+            backup.write_text(case_plan.read_text(encoding="utf-8"), encoding="utf-8")
+        case_plan.write_text(json.dumps(plan_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return True, (
+            f"empty-keep repair: downgraded {len(empty_rows)} sampled keep row(s) to full_green ("
+            + ", ".join(keep_ratios) + ")"
+        )
 
     return True, ", ".join(keep_ratios)
 
@@ -3002,10 +3030,40 @@ def apply_final_negative_profile_clamp_to_plan(
         "residual_count": len(residuals),
         "warning_count": len(warnings),
     }
-    if events:
+    # Un-clampable residuals no longer block the render (operator policy:
+    # 只修不挡 — fix, never block). Each residual becomes a declared
+    # "subtitle passthrough window" recorded in the plan: the keep region is
+    # rendered as planned (source-template caption visible inside the panel for
+    # those seconds) and downstream steps (subtitle suppression, QA scoping)
+    # read this key to handle the window instead of failing the job.
+    if residuals:
+        seen: set[tuple[Any, ...]] = set()
+        windows: list[dict[str, Any]] = []
+        for item in residuals:
+            key = (item.get("type"), item.get("start"), item.get("end"), item.get("regionIndex"))
+            if key in seen:
+                continue
+            seen.add(key)
+            windows.append({
+                "type": item.get("type"),
+                "start": item.get("start"),
+                "end": item.get("end"),
+                "regionIndex": item.get("regionIndex"),
+                "region": item.get("region"),
+                "layerBox": item.get("layerBox"),
+            })
+        updated["subtitle_passthrough_windows"] = windows
+        payload["subtitle_passthrough_windows"] = windows
+        preview = ", ".join(f"{item.get('type')}@{item.get('start')}-{item.get('end')}" for item in residuals[:5])
+        payload["note"] = (
+            f"negative-profile clamp left {len(residuals)} residual overlap(s); "
+            f"declared as passthrough windows instead of blocking ({preview})"
+        )
+    if events or residuals:
         updated["negative_profile_final_clamp"] = {
             "event_count": len(events),
             "warning_count": len(warnings),
+            "passthrough_window_count": len(updated.get("subtitle_passthrough_windows") or []),
         }
         backup = case_plan.with_suffix(".pre_negative_profile_clamp.json")
         if not backup.exists():
@@ -3014,12 +3072,11 @@ def apply_final_negative_profile_clamp_to_plan(
     if residuals or warnings:
         sidecar = case_plan.with_suffix(".negative_profile_final_clamp.json")
         sidecar.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    if len(residuals) >= min_residuals_to_fail:
-        preview = ", ".join(f"{item.get('type')}@{item.get('start')}-{item.get('end')}" for item in residuals[:5])
-        raise RuntimeError(
-            "negative-profile hard gate blocked render: keep regions still overlap "
-            f"source-template subtitle/character layers ({len(residuals)} residuals: {preview})"
-        )
+    if residuals:
+        return len(events), (
+            f"negative-profile final clamp: {len(events)} repair(s), "
+            f"{len(residuals)} residual(s) declared as passthrough windows"
+        ), payload
     if events:
         return len(events), f"negative-profile final clamp applied {len(events)} region repair(s)", payload
     if warnings:

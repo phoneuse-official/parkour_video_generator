@@ -304,7 +304,16 @@ def residual_template_overlaps(
                 continue
             tx0, ty0, tx1, ty1 = tb
             if interval_overlap(rx0, rx1, tx0, tx1) > 0.05 and interval_overlap(ry0, ry1, ty0, ty1) > 0.01:
-                residuals.append({"type": "subtitle", "start": round(start, 3), "end": round(end, 3), "regionIndex": region_index})
+                residuals.append({
+                    "type": "subtitle",
+                    "start": round(start, 3),
+                    "end": round(end, 3),
+                    "regionIndex": region_index,
+                    # Geometry (normalized 0-1) so downstream passthrough/QA
+                    # scoping can act on the window without re-deriving overlaps.
+                    "region": {"x": round(rx0, 6), "y": round(ry0, 6), "w": round(rx1 - rx0, 6), "h": round(ry1 - ry0, 6)},
+                    "layerBox": {"x": round(tx0, 6), "y": round(ty0, 6), "w": round(tx1 - tx0, 6), "h": round(ty1 - ty0, 6)},
+                })
         for track in character_tracks:
             if interval_overlap(start, end, _float(track.get("start")), _float(track.get("end"), start)) <= 0.0:
                 continue
@@ -314,7 +323,14 @@ def residual_template_overlaps(
                     continue
                 tx0, ty0, tx1, ty1 = tb
                 if interval_overlap(rx0, rx1, tx0, tx1) > 0.08 and interval_overlap(ry0, ry1, ty0, ty1) > 0.01:
-                    residuals.append({"type": "character", "start": round(start, 3), "end": round(end, 3), "regionIndex": region_index})
+                    residuals.append({
+                        "type": "character",
+                        "start": round(start, 3),
+                        "end": round(end, 3),
+                        "regionIndex": region_index,
+                        "region": {"x": round(rx0, 6), "y": round(ry0, 6), "w": round(rx1 - rx0, 6), "h": round(ry1 - ry0, 6)},
+                        "layerBox": {"x": round(tx0, 6), "y": round(ty0, 6), "w": round(tx1 - tx0, 6), "h": round(ty1 - ty0, 6)},
+                    })
     return residuals
 
 
