@@ -33,6 +33,7 @@ import {
   createExclusiveVisualContractAuthority,
   type ExclusiveVisualContract,
 } from "../lib/exclusiveVisualContract";
+import { prepareTtsText } from "../lib/ttsText";
 
 const BASE_URL = "http://127.0.0.1:3000";
 
@@ -534,6 +535,37 @@ describe("cached Exclusive composition trust", () => {
     assert.equal(isTrustedCachedCompositionAudit({
       mixDecision: { ok: true, generatedConceptCount: 1, galleryCount: 1 },
     }, selection, true), false);
+  });
+
+  it("accepts a rendered line whose text is the caption-normalized form of its reserved line", () => {
+    const script = "Peter: Ready for the Q&A round\nStewie: world";
+    const contract = cacheContract(script);
+    contract.lines[0].spokenText = "Ready for the Q&A round";
+    const props = cacheProps();
+    assert.ok(props.segments[0]);
+    // Renders persist the caption-normalized text ("&" -> "and"), never the
+    // raw writer line; the audit must accept that deterministic image.
+    props.segments[0].text = prepareTtsText("Ready for the Q&A round").captionText;
+    assert.notEqual(props.segments[0].text, "Ready for the Q&A round");
+    const binding = buildCompositionContractBindingAudit(props, {
+      companyId: "dapital",
+      script,
+      qualityContract: contract,
+    });
+    assert.equal(binding?.bindingValid, true, binding?.issues.join("; "));
+  });
+
+  it("still rejects a rendered line whose text is neither the raw nor normalized reserved line", () => {
+    const props = cacheProps();
+    assert.ok(props.segments[0]);
+    props.segments[0].text = "a different spoken line entirely";
+    const binding = buildCompositionContractBindingAudit(props, {
+      companyId: "dapital",
+      script: CACHE_SCRIPT,
+      qualityContract: cacheContract(),
+    });
+    assert.equal(binding?.bindingValid, false);
+    assert.match(binding?.issues.join(" ") ?? "", /line 1/i);
   });
 
   it("rejects a rendered line which does not use the asset reserved for that line", () => {

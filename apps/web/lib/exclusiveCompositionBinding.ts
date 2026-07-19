@@ -9,6 +9,7 @@ import {
   validateExclusiveVisualContractBinding,
   type ExclusiveVisualContract,
 } from "@/lib/exclusiveVisualContract";
+import { prepareTtsText } from "@/lib/ttsText";
 import type { FrameBroll, MainCompositionInputProps } from "@/lib/types";
 
 export type CompositionContractLineBinding = {
@@ -48,6 +49,28 @@ type CompositionProps = Pick<MainCompositionInputProps, "segments" | "spanningBr
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function normalizedTextHash(value: string): string {
+  return sha256(value.replace(/\s+/g, " ").trim());
+}
+
+/** Hashes a contract line's spoken text may legitimately render as.
+ *
+ * Renders persist segment.text AFTER caption normalization
+ * (prepareTtsText().captionText — e.g. "&" becomes "and", curly quotes
+ * straighten), while contracts store the writer's raw line. Comparing raw
+ * against normalized made any line containing such a character fail its
+ * binding audit forever. Accept the raw form OR its caption-normalized
+ * form; both are deterministic images of the same reserved line. */
+function expectedSpokenTextHashes(spokenText: string): Set<string> {
+  const hashes = new Set([normalizedTextHash(spokenText)]);
+  try {
+    hashes.add(normalizedTextHash(prepareTtsText(spokenText).captionText));
+  } catch {
+    // Caption normalization is best-effort; the raw hash always applies.
+  }
+  return hashes;
 }
 
 function segmentBrolls(
@@ -108,7 +131,8 @@ function buildBindingAudit(
       !(typeof broll.libraryClipId === "string" && broll.libraryClipId.trim()),
     ).length;
     const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
-    const expectedTextHash = sha256(line.spokenText.replace(/\s+/g, " ").trim());
+    const expectedTextHash = normalizedTextHash(line.spokenText);
+    const expectedHashes = expectedSpokenTextHashes(line.spokenText);
     const actualText = typeof segment?.text === "string"
       ? segment.text.replace(/\s+/g, " ").trim()
       : null;
@@ -122,7 +146,7 @@ function buildBindingAudit(
         ? authorizedAssetsUsed && generatedVisualCount === 0 && unboundVisualCount === 0
         : line.allowAiConcept === true && generatedVisualCount >= 1 &&
           actualAssetIds.length === 0 && unboundVisualCount === 0;
-    const valid = actualTextHash === expectedTextHash && visualBindingValid;
+    const valid = actualTextHash !== null && expectedHashes.has(actualTextHash) && visualBindingValid;
     if (!valid) {
       issues.push(`Rendered line ${line.lineNumber} does not match its reserved visual contract.`);
     }
