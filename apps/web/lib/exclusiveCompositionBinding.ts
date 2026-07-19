@@ -63,7 +63,7 @@ function normalizedTextHash(value: string): string {
  * against normalized made any line containing such a character fail its
  * binding audit forever. Accept the raw form OR its caption-normalized
  * form; both are deterministic images of the same reserved line. */
-function expectedSpokenTextHashes(spokenText: string): Set<string> {
+export function expectedSpokenTextHashes(spokenText: string): Set<string> {
   const hashes = new Set([normalizedTextHash(spokenText)]);
   try {
     hashes.add(normalizedTextHash(prepareTtsText(spokenText).captionText));

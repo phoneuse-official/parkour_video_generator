@@ -602,6 +602,19 @@ describe("cached Exclusive composition trust", () => {
       emptyLine.segments[1].brolls = [];
       const emptyRelaxed = buildCompositionContractBindingAudit(emptyLine, selection);
       assert.equal(emptyRelaxed?.bindingValid, true, emptyRelaxed?.issues.join("; "));
+
+      // The publish trust check must accept the same speed-mode audits —
+      // re-verifying strictly here quarantined every speed-mode delivery.
+      const trustedLibrary = {
+        mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 2 },
+        contractBinding: relaxed!,
+      };
+      assert.equal(isTrustedCachedCompositionAudit(trustedLibrary, selection, true), true);
+      const trustedEmpty = {
+        mixDecision: { ok: true, generatedConceptCount: 0, galleryCount: 1 },
+        contractBinding: emptyRelaxed!,
+      };
+      assert.equal(isTrustedCachedCompositionAudit(trustedEmpty, selection, true), true);
     } finally {
       delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
     }

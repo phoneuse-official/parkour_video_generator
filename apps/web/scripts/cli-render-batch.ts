@@ -55,6 +55,7 @@ import {
 import { validateExclusiveBrollMix } from "../lib/exclusiveBatchQuality";
 import {
   buildCompositionContractBindingAudit,
+  expectedSpokenTextHashes,
   type CompositionContractBindingAudit,
   type CompositionContractLineBinding,
   type CompositionSelection,
@@ -1079,13 +1080,21 @@ export function isTrustedCachedCompositionAudit(
   ) {
     return false;
   }
+  // Mirror the binding audit's operator speed mode: renders may carry the
+  // caption-normalized text form, and ai-concept lines may be covered by a
+  // library clip or stay empty. Re-verifying with the strict rules here
+  // while the audit accepted the render quarantined every speed-mode
+  // delivery ("composition-contract-mismatch" on all rows).
+  const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
   return contract.lines.every((line, index) => {
     const stored = binding.lines[index];
     const spokenTextSha256 = sha256(line.spokenText.replace(/\s+/g, " ").trim());
+    const acceptableTextHashes = expectedSpokenTextHashes(line.spokenText);
     const authorizedAssetIds = [...new Set(line.assetIds.map((item) => item.trim()).filter(Boolean))].sort();
     return !!stored && stored.valid && stored.lineNumber === line.lineNumber &&
       stored.spokenTextSha256 === spokenTextSha256 &&
-      stored.actualSpokenTextSha256 === spokenTextSha256 &&
+      typeof stored.actualSpokenTextSha256 === "string" &&
+      acceptableTextHashes.has(stored.actualSpokenTextSha256) &&
       stored.expectation === line.expectation && stored.slot === line.slot &&
       stored.allowAiConcept === line.allowAiConcept &&
       stored.continuePreviousVisual === (line.continuePreviousVisual === true) &&
@@ -1096,8 +1105,10 @@ export function isTrustedCachedCompositionAudit(
           ? stored.actualAssetIds.length > 0 &&
             stored.actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId)) &&
             stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
-          : line.allowAiConcept === true && stored.actualAssetIds.length === 0 &&
-            stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0);
+          : line.allowAiConcept === true && (speedMode
+            ? stored.unboundVisualCount === 0
+            : stored.actualAssetIds.length === 0 &&
+              stored.generatedVisualCount >= 1 && stored.unboundVisualCount === 0));
   });
 }
 
