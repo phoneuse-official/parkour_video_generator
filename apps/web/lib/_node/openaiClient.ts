@@ -882,7 +882,23 @@ async function fetchWithRetry(
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+let apiKeyRotationCursor = 0;
+
+/** Relay API keys. OPENAI_API_KEYS (comma-separated) enables a round-robin
+ * pool — each call takes the next key, so retries naturally land on a
+ * different relay token (and often a different upstream routing group),
+ * which sidesteps a single sticky degraded upstream. Falls back to the
+ * single OPENAI_API_KEY / VECTORENGINE_API_KEY. */
 function getOpenAIApiKey(): string {
+  const pool = (process.env.OPENAI_API_KEYS ?? "")
+    .split(",")
+    .map((key) => key.trim())
+    .filter(Boolean);
+  if (pool.length > 0) {
+    const apiKey = pool[apiKeyRotationCursor % pool.length]!;
+    apiKeyRotationCursor = (apiKeyRotationCursor + 1) % pool.length;
+    return apiKey;
+  }
   const apiKey = process.env.OPENAI_API_KEY?.trim() || process.env.VECTORENGINE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
