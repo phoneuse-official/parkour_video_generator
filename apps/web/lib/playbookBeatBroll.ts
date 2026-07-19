@@ -858,6 +858,27 @@ async function brollForSegment(params: {
   let speedModeAiLibraryFallback = false;
   if (params.contractLine && contractAllowsAi && !contractHasAssets &&
     slot.librarySlot !== "proof_source" && !isProductSlot(slot)) {
+    // Operator 2026-07-19 (speed mode): after the brand reveal the library
+    // outranks AI in the broll hierarchy, and the operator flagged renders
+    // as under-using the cluely library. Post-reveal ai-concept lines try a
+    // relevance-thresholded library pick FIRST; AI covers only the lines no
+    // library clip fits. Pre-reveal lines keep AI-first (official content
+    // stays blocked before the reveal anyway).
+    if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1" && !params.isPreReveal) {
+      const libraryFirst = await galleryBrollForSegment({
+        playbook,
+        segment: params.segment,
+        slot,
+        text,
+        usedBrollUrls: params.usedBrollUrls,
+        isPreReveal: params.isPreReveal,
+        seed: params.seed,
+        requiredAssetIds: undefined,
+      });
+      if (libraryFirst) {
+        return libraryFirst;
+      }
+    }
     // Each contract-selected AI line owns one paid still attempt plus at most
     // one same-seed retry. Return the outcome, including failure, so this same
     // line cannot fall through to any other visual path. Every other selected

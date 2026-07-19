@@ -101,26 +101,51 @@ export async function synthesizeSpeechDetailed(params: {
       throw new Error(`Missing ${params.voice.referenceEnvVar} in .env.local`);
     }
 
-    const response = await fetchTtsWithTimeout(`${FISH_BASE_URL}/v1/tts`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text: params.text,
-        reference_id: referenceId,
-        // Higher temperature/top_p = more dynamic, less flat delivery
-        // (operator: the voices sounded lifeless). Tunable via env.
-        temperature: Number(process.env.FISH_TTS_TEMPERATURE ?? 0.9),
-        top_p: Number(process.env.FISH_TTS_TOP_P ?? 0.9),
-        prosody: {
-          speed: params.voice.speed ?? 1.0,
-          volume: 0.0,
-        },
-      }),
-    }, "Fish Audio TTS");
-
+    // Fish's backend degrades transiently (5xx with "please retry", and
+    // sometimes distorted prosody in the same window). Retry the transport
+    // instead of failing the whole render item on a blip.
+    const maxAttempts = Math.max(1, Math.min(5, Number(process.env.FISH_TTS_ATTEMPTS ?? 3)));
+    let response: Response | null = null;
+    let lastFailure = "";
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        response = await fetchTtsWithTimeout(`${FISH_BASE_URL}/v1/tts`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            text: params.text,
+            reference_id: referenceId,
+            // Higher temperature/top_p = more dynamic, less flat delivery
+            // (operator: the voices sounded lifeless). Tunable via env.
+            temperature: Number(process.env.FISH_TTS_TEMPERATURE ?? 0.9),
+            top_p: Number(process.env.FISH_TTS_TOP_P ?? 0.9),
+            prosody: {
+              speed: params.voice.speed ?? 1.0,
+              volume: 0.0,
+            },
+          }),
+        }, "Fish Audio TTS");
+      } catch (error) {
+        lastFailure = error instanceof Error ? error.message : String(error);
+        response = null;
+      }
+      if (response?.ok) break;
+      if (response && response.status < 500) break;
+      if (response) {
+        lastFailure = `Fish Audio TTS failed (${response.status}): ${await response.text().catch(() => "")}`;
+      }
+      if (attempt + 1 < maxAttempts) {
+        console.warn(`[tts] Fish attempt ${attempt + 1}/${maxAttempts} failed; retrying: ${lastFailure.slice(0, 160)}`);
+        await new Promise((resolve) => setTimeout(resolve, 1_000 + attempt * 1_500));
+        response = null;
+      }
+    }
+    if (!response) {
+      throw new Error(lastFailure || "Fish Audio TTS failed.");
+    }
     if (!response.ok) {
       const body = await response.text();
       throw new Error(`Fish Audio TTS failed (${response.status}): ${body}`);

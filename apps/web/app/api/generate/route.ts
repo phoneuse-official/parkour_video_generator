@@ -1330,7 +1330,7 @@ async function post(req: Request) {
                 progress: 0.1 + (index / planned.length) * 0.7,
               });
 
-              const speech = await synthesizeSpeechDetailed({
+              let speech = await synthesizeSpeechDetailed({
                 text: preparedText.spokenText,
                 voice: character.voice,
               });
@@ -1342,7 +1342,7 @@ async function post(req: Request) {
                 voiceVariation: visualProfile?.voiceVariation,
               });
               const filePath = path.join(GENERATED_AUDIO_DIR, fileName);
-              const mp3 = await writeSpeechAudioWithVoiceVariation({
+              let mp3 = await writeSpeechAudioWithVoiceVariation({
                 audio: speech.audio,
                 outputPath: filePath,
                 variationId: visualProfile?.voiceVariation,
@@ -1358,11 +1358,45 @@ async function post(req: Request) {
               // measured duration already includes this MP3 tail, so only the
               // inter-segment pause is added below.
               const tailPaddingSec = resolveTailPaddingSec(segmentPacing);
-              const tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
+              let tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
 
-              const measuredSec = await measureMp3DurationSec(filePath);
+              let measuredSec = await measureMp3DurationSec(filePath);
               if (measuredSec === null) {
                 throw new Error(`Generated audio for line ${segment.lineNumber} could not be duration-checked. Install ffprobe or regenerate the audio before previewing.`);
+              }
+
+              // Degraded-TTS self-heal (not a gate): a transiently unhealthy
+              // backend returns 200 audio with aberrant prosody — dragging
+              // pauses or truncation show up as an absurd chars-per-second
+              // ratio. Resynthesize once and keep the second take either way.
+              const spokenChars = preparedText.spokenText.replace(/\s+/g, " ").trim().length;
+              const charsPerSec = measuredSec > 0.2 ? spokenChars / measuredSec : Number.POSITIVE_INFINITY;
+              if (spokenChars >= 40 && (charsPerSec < 6 || charsPerSec > 30)) {
+                console.warn(
+                  `[generate] segment ${index + 1} audio duration looks degraded (${spokenChars} chars in ${measuredSec.toFixed(2)}s); resynthesizing once`,
+                );
+                try {
+                  speech = await synthesizeSpeechDetailed({
+                    text: preparedText.spokenText,
+                    voice: character.voice,
+                  });
+                  const retryMp3 = await writeSpeechAudioWithVoiceVariation({
+                    audio: speech.audio,
+                    outputPath: filePath,
+                    variationId: visualProfile?.voiceVariation,
+                  });
+                  if (validateMp3Bytes(retryMp3)) {
+                    mp3 = retryMp3;
+                    tailPadded = await padMp3TrailingSilence(filePath, tailPaddingSec);
+                    const remeasured = await measureMp3DurationSec(filePath);
+                    if (remeasured !== null) measuredSec = remeasured;
+                  }
+                } catch (resynthError) {
+                  console.warn(
+                    `[generate] degraded-audio resynthesis failed; keeping the first take:`,
+                    resynthError instanceof Error ? resynthError.message.slice(0, 160) : resynthError,
+                  );
+                }
               }
 
               // A transcription failure must not kill the whole generation. When the

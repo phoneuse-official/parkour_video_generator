@@ -661,7 +661,7 @@ describe("exclusive render entrypoint guard", () => {
     const generateLock = generateRoute.indexOf("acquireExclusiveGenerationLock", noSpendReturn);
     const generateStream = generateRoute.indexOf("const stream = new ReadableStream", generatePreflight);
     const authoritySidecar = generateRoute.indexOf("getGeneratedQualityContractPath(company.id, variantId)", generateStream);
-    const generateTts = generateRoute.indexOf("const speech = await synthesizeSpeechDetailed", generateStream);
+    const generateTts = generateRoute.indexOf("let speech = await synthesizeSpeechDetailed", generateStream);
     assert.ok(generatePreflight > 0 && generatePreflight < generateSubmittedAuthority);
     assert.ok(generateSubmittedAuthority < generateDigestPin);
     assert.ok(generateDigestPin < noSpendReturn && noSpendReturn < generateLock);
