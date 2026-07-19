@@ -2114,7 +2114,11 @@ async function recoverSupplyChunkUnderGenerationLock(params: {
     `--stage=${params.stagingPath}`,
     `--workbook=${params.workbookPath}`,
     `--ledger=${params.ledgerPath}`,
-  ], root);
+    // cwd must be the web package: `--import tsx` resolves against the cwd's
+    // node_modules, and the workspace only links tsx under apps/web. A repo-
+    // root cwd boots fine on dev machines with hoisted stores but crashes on
+    // release layouts (ERR_MODULE_NOT_FOUND: tsx).
+  ], webRoot);
 }
 
 async function priorSupplyTransactionForSafeRetry(params: {
