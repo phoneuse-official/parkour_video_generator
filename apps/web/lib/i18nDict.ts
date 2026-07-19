@@ -1008,6 +1008,24 @@ export const ZH_DICT: Record<string, string> = {
   "Content identity": "内容身份",
   "Use a profile label to keep every vertical's assets distinct. No account import is required.":
     "使用 profile 标签区分各垂直领域的素材，无需导入账号。",
+  "ParkourForge automatically matches the brand lane, profile identity, output language, and deduplication history.":
+    "ParkourForge 会自动匹配品牌内容方向、账号身份、输出语言和历史去重记录。",
+  "Avatar and profile bundles": "头像与账号资料包",
+  "Generate new scenes from the approved Peter or Stewie reference, together with a unique display name and bio.":
+    "基于已批准的 Peter 或 Stewie 参考形象生成完整新场景，并同时生成唯一昵称和 Bio。",
+  "Bundle quantity": "生成数量",
+  "Optional creative direction": "可选创意方向",
+  "You may write this in any language": "可以使用任意语言填写",
+  "Generating {count} profile bundles...": "正在生成 {count} 个账号资料包……",
+  "Generate avatar + name + bio": "生成头像 + 昵称 + Bio",
+  "Resume / check avatar batch": "恢复 / 检查头像批次",
+  "Generated {count} profile bundles": "已生成 {count} 个账号资料包",
+  "Display name copied": "已复制昵称",
+  "Bio copied": "已复制 Bio",
+  Bio: "Bio",
+  PNG: "PNG",
+  "Profile bundle copied": "已复制账号资料包",
+  Bundle: "整包",
   "Profile label": "Profile 标签",
   "Saved profile": "已保存的 Profile",
   "New profile": "新建 Profile",
@@ -1039,6 +1057,24 @@ export const ZH_DICT: Record<string, string> = {
   "Download PNG": "下载 PNG",
   "Preview unavailable. Refresh to retrieve the asset.": "预览暂不可用，请刷新后重新获取素材。",
   "Caption and hashtags": "Caption 和 hashtag",
+  "Generate unique platform-ready copy automatically, or guide it with a topic in any language.":
+    "可直接自动生成不重复的平台文案，也可以用任意语言输入主题来引导生成。",
+  "Copy generation mode": "文案生成模式",
+  "Brand automatic": "品牌自动",
+  "Use a topic": "按内容生成",
+  "No prompt needed. ParkourForge rotates through the selected company's approved content lanes and avoids previous captions and hashtag sets.":
+    "无需输入。ParkourForge 会轮换所选公司的已批准内容方向，并避开历史 caption 和 hashtag 组合。",
+  "A short phrase is enough. Chinese and other languages are supported.":
+    "输入一个短句即可，支持中文和其他语言。",
+  "Copy quantity": "文案数量",
+  "Generating caption bundles...": "正在生成文案包……",
+  "Resume / check copy batch": "恢复 / 检查文案批次",
+  "An interrupted batch was restored. Use the button below to resume or check it without creating a duplicate request.":
+    "已恢复上次中断的批次。点击下方按钮即可继续或检查进度，不会创建重复请求。",
+  "This batch is still running. Use the same button to check it again.":
+    "该批次仍在运行，请稍后用同一按钮再次检查。",
+  "Generated {count} caption bundles": "已生成 {count} 个文案包",
+  "Guided copy": "按内容生成",
   "Generate platform-ready copy that stays unique for this profile and vertical.":
     "生成可直接用于平台的文案，并确保该 profile 和垂直领域下内容不重复。",
   Language: "语言",
@@ -1058,6 +1094,8 @@ export const ZH_DICT: Record<string, string> = {
   "Reuse or download the latest assets created in this workspace.":
     "复用或下载此工作台最近生成的素材。",
   "Recent avatars": "最近生成的头像",
+  "Recent profile bundles": "最近生成的账号资料包",
+  "No profile bundles generated here yet.": "这里还没有生成过账号资料包。",
   "No avatars generated here yet.": "这里还没有生成过头像。",
   "Recent captions and hashtags": "最近生成的 caption 和 hashtag",
   "No captions or hashtags generated here yet.": "这里还没有生成过 caption 或 hashtag。",

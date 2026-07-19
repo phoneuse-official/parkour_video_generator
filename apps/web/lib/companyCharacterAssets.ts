@@ -47,7 +47,7 @@ const BUILTIN_REFERENCES: Partial<Record<CompanyId, BuiltinReference[]>> = {
     relativeAssetPath: "character_assets/peter_dapital_black.png",
     description: "Black Dapital outfit Peter with the official Dapital wordmark, bull artwork, and matching branded mug.",
     brandName: "Dapital",
-    clothingContract: "Keep the complete black Dapital outfit, white Dapital wordmark, bull artwork, black trousers, belt, shoes, and branded mug as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.",
+    clothingContract: "Use this as the approved Dapital identity and outfit reference. Preserve the black outfit, white Dapital wordmark, bull artwork, black trousers, belt, shoes, and branded mug while re-posing the same character inside one coherent full scene; never change the brand treatment.",
   }],
   cluely: [{
     id: "peter_cluely",
@@ -57,7 +57,7 @@ const BUILTIN_REFERENCES: Partial<Record<CompanyId, BuiltinReference[]>> = {
     relativeAssetPath: "character_assets/peter_cluely_blue.png",
     description: "Peter wearing the approved blue Cluely shirt and white Cluely brand mark.",
     brandName: "Cluely",
-    clothingContract: "Keep the blue Cluely shirt, exact white Cluely icon and wordmark, trousers, belt, and character as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.",
+    clothingContract: "Use this as the approved Cluely identity and outfit reference. Preserve the blue shirt, white Cluely icon and wordmark treatment, trousers, belt, and character proportions while re-posing the same character inside one coherent full scene; never change the brand treatment.",
   }],
   interviewcoder: [{
     id: "peter_interviewcoder",
@@ -67,7 +67,7 @@ const BUILTIN_REFERENCES: Partial<Record<CompanyId, BuiltinReference[]>> = {
     relativeAssetPath: "character_assets/peter_interviewcoder_yellow_transparent.png",
     description: "Peter wearing the approved yellow Interview Peter shirt and wing mark.",
     brandName: "InterviewCoder",
-    clothingContract: "Keep the yellow Interview Peter shirt, exact black shirt text, wing mark, trousers, belt, and character as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.",
+    clothingContract: "Use this as the approved InterviewCoder identity and outfit reference. Preserve the yellow Interview Peter shirt, black shirt text, wing mark, trousers, belt, and character proportions while re-posing the same character inside one coherent full scene; never change the brand treatment.",
   }],
   levelsfyi: [{
     id: "peter_levels_fyi",
@@ -77,7 +77,7 @@ const BUILTIN_REFERENCES: Partial<Record<CompanyId, BuiltinReference[]>> = {
     relativeAssetPath: "character_assets/peter_levels_fyi_hoodie_transparent.png",
     description: "Peter wearing the approved black levels.fyi hoodie.",
     brandName: "levels.fyi",
-    clothingContract: "Keep the black levels.fyi hoodie, exact brand treatment, trousers, and character as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.",
+    clothingContract: "Use this as the approved levels.fyi identity and outfit reference. Preserve the black hoodie, brand treatment, trousers, and character proportions while re-posing the same character inside one coherent full scene; never change the brand treatment.",
   }],
   kled: [{
     id: "peter_kled",
@@ -87,7 +87,7 @@ const BUILTIN_REFERENCES: Partial<Record<CompanyId, BuiltinReference[]>> = {
     relativeAssetPath: "character_assets/peter_kled_white_transparent.png",
     description: "Peter wearing the approved white KLED shirt.",
     brandName: "KLED",
-    clothingContract: "Keep the white KLED shirt, exact brand mark and text, trousers, and character as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.",
+    clothingContract: "Use this as the approved KLED identity and outfit reference. Preserve the white shirt, brand mark and text treatment, trousers, and character proportions while re-posing the same character inside one coherent full scene; never change the brand treatment.",
   }],
 };
 
@@ -183,7 +183,7 @@ async function workflowReferences(companyId: CompanyId): Promise<CompanyCharacte
       source: "workflow-upload",
       brandName,
       kitId: typeof record.kitId === "string" ? record.kitId.trim() : undefined,
-      clothingContract: `Keep the uploaded ${brandName} ${kind} character, clothing, colors, logo, wordmark, and props as a locked foreground layer. Only uniform scaling and placement are allowed; no generative alteration.`,
+      clothingContract: `Use the uploaded ${brandName} ${kind} as the approved identity and outfit reference. Preserve its character proportions, clothing, colors, logo, wordmark, and props while re-posing the same character inside one coherent full scene; never change the brand treatment.`,
     });
   }
   return references;

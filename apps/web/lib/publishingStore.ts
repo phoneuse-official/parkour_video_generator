@@ -164,8 +164,74 @@ export type PublishingProfileCopyAsset = {
   usedAt?: string;
 };
 
+export type PublishingProfileIdentityBundleStatus =
+  | "reserved"
+  | "generating"
+  | "ready"
+  | "failed";
+
+export type PublishingProfileIdentityBundle = {
+  id: string;
+  batchKey: string;
+  batchOrdinal: number;
+  requestKey: string;
+  generationKey: string;
+  status: PublishingProfileIdentityBundleStatus;
+  profileKey: string;
+  avatarAssetId?: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  language: string;
+  displayName: string;
+  displayNameCanonical: string;
+  displayNameHash: string;
+  bio: string;
+  bioHash: string;
+  themeKey: string;
+  themeLabel: string;
+  visualSignature: string;
+  visualSignatureHash: string;
+  characterReferenceId: string;
+  characterReferenceHash: string;
+  attemptCount: number;
+  leaseOwner?: string;
+  leaseToken?: string;
+  leaseExpiresAt?: string;
+  error?: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  claimedAt?: string;
+  readyAt?: string;
+  failedAt?: string;
+};
+
+export type PublishingAssetGenerationBatchKind = "profile-bundle" | "copy";
+export type PublishingAssetGenerationBatchStatus = "reserved" | "generating" | "completed";
+
+export type PublishingAssetGenerationBatch = {
+  batchKey: string;
+  kind: PublishingAssetGenerationBatchKind;
+  payloadHash: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  requestedCount: number;
+  status: PublishingAssetGenerationBatchStatus;
+  attemptCount: number;
+  leaseOwner?: string;
+  leaseToken?: string;
+  leaseExpiresAt?: string;
+  lastError?: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  claimedAt?: string;
+  completedAt?: string;
+};
+
 export type LearningEventType =
   | "account.avatar_generated"
+  | "profile.identity_bundle_generated"
   | "content.copy_generated"
   | "content.published";
 
@@ -375,6 +441,122 @@ function db(): Database {
     );
     CREATE INDEX IF NOT EXISTS idx_publishing_profile_copy_assets_profile
       ON publishing_profile_copy_assets(profile_key, generated_at DESC);
+    CREATE TABLE IF NOT EXISTS publishing_asset_generation_batches (
+      batch_key TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK(kind IN ('profile-bundle', 'copy')),
+      payload_hash TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK(platform IN ('tiktok', 'instagram', 'youtube')),
+      requested_count INTEGER NOT NULL CHECK(requested_count BETWEEN 1 AND 100),
+      status TEXT NOT NULL DEFAULT 'reserved'
+        CHECK(status IN ('reserved', 'generating', 'completed')),
+      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+      lease_owner TEXT,
+      lease_token TEXT,
+      lease_expires_at TEXT,
+      last_error TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      claimed_at TEXT,
+      completed_at TEXT,
+      CHECK(
+        (status='reserved' AND lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL AND completed_at IS NULL) OR
+        (status='generating' AND lease_owner IS NOT NULL AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL AND claimed_at IS NOT NULL AND completed_at IS NULL) OR
+        (status='completed' AND lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL AND completed_at IS NOT NULL)
+      )
+    );
+    CREATE INDEX IF NOT EXISTS idx_publishing_asset_generation_batches_claim
+      ON publishing_asset_generation_batches(status, lease_expires_at, updated_at);
+    CREATE TABLE IF NOT EXISTS publishing_profile_identity_bundles (
+      id TEXT PRIMARY KEY,
+      batch_key TEXT NOT NULL,
+      batch_ordinal INTEGER NOT NULL CHECK(batch_ordinal >= 0),
+      request_key TEXT NOT NULL,
+      generation_key TEXT NOT NULL,
+      reservation_hash TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'reserved'
+        CHECK(status IN ('reserved', 'generating', 'ready', 'failed')),
+      profile_key TEXT NOT NULL,
+      avatar_asset_id TEXT,
+      company_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK(platform IN ('tiktok', 'instagram', 'youtube')),
+      language TEXT NOT NULL DEFAULT 'en',
+      display_name TEXT NOT NULL,
+      display_name_canonical TEXT NOT NULL,
+      display_name_hash TEXT NOT NULL,
+      bio TEXT NOT NULL,
+      bio_hash TEXT NOT NULL,
+      theme_key TEXT NOT NULL,
+      theme_label TEXT NOT NULL DEFAULT '',
+      visual_signature TEXT NOT NULL,
+      visual_signature_hash TEXT NOT NULL,
+      character_reference_id TEXT NOT NULL,
+      character_reference_hash TEXT NOT NULL,
+      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+      lease_owner TEXT,
+      lease_token TEXT,
+      lease_expires_at TEXT,
+      error TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      claimed_at TEXT,
+      ready_at TEXT,
+      failed_at TEXT,
+      CHECK(
+        (status='reserved' AND avatar_asset_id IS NULL AND lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL AND ready_at IS NULL AND failed_at IS NULL) OR
+        (status='generating' AND avatar_asset_id IS NULL AND lease_owner IS NOT NULL AND lease_token IS NOT NULL AND lease_expires_at IS NOT NULL AND claimed_at IS NOT NULL AND ready_at IS NULL AND failed_at IS NULL) OR
+        (status='ready' AND avatar_asset_id IS NOT NULL AND lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL AND ready_at IS NOT NULL AND failed_at IS NULL) OR
+        (status='failed' AND avatar_asset_id IS NULL AND lease_owner IS NULL AND lease_token IS NULL AND lease_expires_at IS NULL AND TRIM(COALESCE(error, '')) != '' AND ready_at IS NULL AND failed_at IS NOT NULL)
+      ),
+      FOREIGN KEY(profile_key) REFERENCES publishing_asset_profiles(profile_key),
+      FOREIGN KEY(avatar_asset_id) REFERENCES publishing_profile_avatar_assets(id)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_request_unique
+      ON publishing_profile_identity_bundles(request_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_generation_unique
+      ON publishing_profile_identity_bundles(company_id, platform, generation_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_batch_ordinal_unique
+      ON publishing_profile_identity_bundles(batch_key, batch_ordinal);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_name_unique
+      ON publishing_profile_identity_bundles(company_id, platform, display_name_hash)
+      WHERE status != 'failed';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_bio_unique
+      ON publishing_profile_identity_bundles(company_id, platform, bio_hash)
+      WHERE status != 'failed';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_publishing_profile_identity_visual_unique
+      ON publishing_profile_identity_bundles(company_id, platform, visual_signature_hash)
+      WHERE status != 'failed';
+    CREATE INDEX IF NOT EXISTS idx_publishing_profile_identity_profile
+      ON publishing_profile_identity_bundles(profile_key, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_publishing_profile_identity_claim
+      ON publishing_profile_identity_bundles(status, lease_expires_at, created_at);
+    CREATE TRIGGER IF NOT EXISTS trg_publishing_profile_identity_ready_insert
+    BEFORE INSERT ON publishing_profile_identity_bundles
+    WHEN NEW.status='ready'
+    BEGIN
+      SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM publishing_profile_avatar_assets avatar
+        WHERE avatar.id=NEW.avatar_asset_id
+          AND avatar.profile_key=NEW.profile_key
+          AND avatar.company_id=NEW.company_id
+          AND avatar.status='ready'
+      ) THEN RAISE(ABORT, 'ready identity bundle requires a matching ready profile avatar') END;
+    END;
+    CREATE TRIGGER IF NOT EXISTS trg_publishing_profile_identity_ready_update
+    BEFORE UPDATE OF status, avatar_asset_id, profile_key, company_id
+      ON publishing_profile_identity_bundles
+    WHEN NEW.status='ready'
+    BEGIN
+      SELECT CASE WHEN NOT EXISTS (
+        SELECT 1 FROM publishing_profile_avatar_assets avatar
+        WHERE avatar.id=NEW.avatar_asset_id
+          AND avatar.profile_key=NEW.profile_key
+          AND avatar.company_id=NEW.company_id
+          AND avatar.status='ready'
+      ) THEN RAISE(ABORT, 'ready identity bundle requires a matching ready profile avatar') END;
+    END;
     CREATE TABLE IF NOT EXISTS learning_events (
       id TEXT PRIMARY KEY,
       schema_version INTEGER NOT NULL DEFAULT 1,
@@ -657,6 +839,76 @@ function publishingProfileCopyFromRow(row: Record<string, unknown>): PublishingP
   };
 }
 
+function publishingProfileIdentityBundleFromRow(
+  row: Record<string, unknown>,
+): PublishingProfileIdentityBundle {
+  const optional = (key: string) => typeof row[key] === "string" && row[key]
+    ? String(row[key])
+    : undefined;
+  return {
+    id: String(row.id),
+    batchKey: String(row.batch_key),
+    batchOrdinal: Number(row.batch_ordinal),
+    requestKey: String(row.request_key),
+    generationKey: String(row.generation_key),
+    status: String(row.status) as PublishingProfileIdentityBundleStatus,
+    profileKey: String(row.profile_key),
+    avatarAssetId: optional("avatar_asset_id"),
+    companyId: String(row.company_id),
+    platform: String(row.platform) as PublishingPlatform,
+    language: String(row.language || "en"),
+    displayName: String(row.display_name),
+    displayNameCanonical: String(row.display_name_canonical),
+    displayNameHash: String(row.display_name_hash),
+    bio: String(row.bio),
+    bioHash: String(row.bio_hash),
+    themeKey: String(row.theme_key),
+    themeLabel: String(row.theme_label || ""),
+    visualSignature: String(row.visual_signature),
+    visualSignatureHash: String(row.visual_signature_hash),
+    characterReferenceId: String(row.character_reference_id),
+    characterReferenceHash: String(row.character_reference_hash),
+    attemptCount: Number(row.attempt_count || 0),
+    leaseOwner: optional("lease_owner"),
+    leaseToken: optional("lease_token"),
+    leaseExpiresAt: optional("lease_expires_at"),
+    error: optional("error"),
+    metadata: json(row.metadata_json),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    claimedAt: optional("claimed_at"),
+    readyAt: optional("ready_at"),
+    failedAt: optional("failed_at"),
+  };
+}
+
+function publishingAssetGenerationBatchFromRow(
+  row: Record<string, unknown>,
+): PublishingAssetGenerationBatch {
+  const optional = (key: string) => typeof row[key] === "string" && row[key]
+    ? String(row[key])
+    : undefined;
+  return {
+    batchKey: String(row.batch_key),
+    kind: String(row.kind) as PublishingAssetGenerationBatchKind,
+    payloadHash: String(row.payload_hash),
+    companyId: String(row.company_id),
+    platform: String(row.platform) as PublishingPlatform,
+    requestedCount: Number(row.requested_count),
+    status: String(row.status) as PublishingAssetGenerationBatchStatus,
+    attemptCount: Number(row.attempt_count || 0),
+    leaseOwner: optional("lease_owner"),
+    leaseToken: optional("lease_token"),
+    leaseExpiresAt: optional("lease_expires_at"),
+    lastError: optional("last_error"),
+    metadata: json(row.metadata_json),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    claimedAt: optional("claimed_at"),
+    completedAt: optional("completed_at"),
+  };
+}
+
 function learningEventFromRow(row: Record<string, unknown>): LearningEvent {
   const optional = (key: string) => typeof row[key] === "string" && row[key] ? String(row[key]) : undefined;
   return {
@@ -762,41 +1014,47 @@ export function assertPublishingAssetProfileBinding(
     : null;
 }
 
+function ensurePublishingAssetProfileInDatabase(
+  database: Database,
+  normalized: ReturnType<typeof normalizedPublishingProfileInput>,
+): PublishingAssetProfile {
+  const existingRow = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
+    .get(normalized.profileKey);
+  if (existingRow) {
+    return validateExistingPublishingAssetProfile(
+      publishingAssetProfileFromRow(existingRow),
+      normalized,
+    );
+  }
+  const timestamp = new Date().toISOString();
+  database.prepare(`
+    INSERT INTO publishing_asset_profiles (
+      profile_key, profile_label, company_id, platform, vertical, language, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    normalized.profileKey,
+    normalized.profileLabel,
+    normalized.companyId,
+    normalized.platform,
+    normalized.vertical,
+    normalized.language,
+    timestamp,
+    timestamp,
+  );
+  const created = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
+    .get(normalized.profileKey);
+  if (!created) throw new Error("Publishing asset profile could not be stored.");
+  return publishingAssetProfileFromRow(created);
+}
+
 export function ensurePublishingAssetProfile(input: PublishingAssetProfileInput): PublishingAssetProfile {
   const normalized = normalizedPublishingProfileInput(input);
   const database = db();
   database.exec("BEGIN IMMEDIATE;");
   try {
-    const existingRow = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
-      .get(normalized.profileKey);
-    if (existingRow) {
-      const existing = validateExistingPublishingAssetProfile(
-        publishingAssetProfileFromRow(existingRow),
-        normalized,
-      );
-      database.exec("COMMIT;");
-      return existing;
-    }
-    const timestamp = new Date().toISOString();
-    database.prepare(`
-      INSERT INTO publishing_asset_profiles (
-        profile_key, profile_label, company_id, platform, vertical, language, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      normalized.profileKey,
-      normalized.profileLabel,
-      normalized.companyId,
-      normalized.platform,
-      normalized.vertical,
-      normalized.language,
-      timestamp,
-      timestamp,
-    );
-    const created = database.prepare("SELECT * FROM publishing_asset_profiles WHERE profile_key=?")
-      .get(normalized.profileKey);
-    if (!created) throw new Error("Publishing asset profile could not be stored.");
+    const profile = ensurePublishingAssetProfileInDatabase(database, normalized);
     database.exec("COMMIT;");
-    return publishingAssetProfileFromRow(created);
+    return profile;
   } catch (error) {
     database.exec("ROLLBACK;");
     throw error;
@@ -1177,6 +1435,772 @@ export function registerPublishingProfileAvatar(input: PublishingAssetProfileInp
   return publishingProfileAvatarFromRow(row);
 }
 
+export type PublishingProfileIdentityBundleReservationInput = PublishingAssetProfileInput & {
+  batchKey: string;
+  batchOrdinal: number;
+  requestKey: string;
+  generationKey: string;
+  displayName: string;
+  bio: string;
+  themeKey: string;
+  themeLabel?: string;
+  visualSignature: string;
+  characterReferenceId: string;
+  characterReferenceHash?: string;
+  metadata?: Record<string, unknown>;
+};
+
+function normalizedIdentityText(
+  value: unknown,
+  label: string,
+  maximumLength: number,
+): string {
+  const normalized = typeof value === "string"
+    ? value.normalize("NFKC").trim().replace(/\s+/gu, " ")
+    : "";
+  if (!normalized || normalized.length > maximumLength) {
+    throw new Error(`${label} is required and must be at most ${maximumLength} characters.`);
+  }
+  return normalized;
+}
+
+function canonicalIdentityText(value: string): string {
+  return value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+function normalizedIdentityKey(
+  value: unknown,
+  label: string,
+  minimumLength = 8,
+  maximumLength = 200,
+): string {
+  const key = typeof value === "string" ? value.normalize("NFKC").trim() : "";
+  const pattern = /^[a-zA-Z0-9][a-zA-Z0-9:._-]*$/;
+  if (key.length < minimumLength || key.length > maximumLength || !pattern.test(key)) {
+    throw new Error(
+      `${label} must contain ${minimumLength} to ${maximumLength} letters, numbers, colons, dots, underscores, or hyphens.`,
+    );
+  }
+  return key;
+}
+
+function identityTimestamp(value: string | undefined): string {
+  const parsed = value?.trim() || new Date().toISOString();
+  if (!Number.isFinite(Date.parse(parsed))) throw new Error("now must be an ISO date-time.");
+  return new Date(parsed).toISOString();
+}
+
+function identityMetadataJson(value: Record<string, unknown> | undefined): string {
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(value ?? {});
+  } catch {
+    throw new Error("Identity bundle metadata must be JSON serializable.");
+  }
+  if (serialized.length > 50_000) {
+    throw new Error("Identity bundle metadata must be at most 50,000 serialized characters.");
+  }
+  return serialized;
+}
+
+function identityReservation(input: PublishingProfileIdentityBundleReservationInput) {
+  const profile = normalizedPublishingProfileInput(input);
+  const batchKey = normalizedIdentityKey(input.batchKey, "batchKey");
+  const requestKey = normalizedIdentityKey(input.requestKey, "requestKey");
+  const generationKey = normalizedIdentityKey(input.generationKey, "generationKey");
+  const batchOrdinal = Number(input.batchOrdinal);
+  if (!Number.isSafeInteger(batchOrdinal) || batchOrdinal < 0 || batchOrdinal > 9999) {
+    throw new Error("batchOrdinal must be an integer from 0 to 9999.");
+  }
+  const displayName = normalizedIdentityText(input.displayName, "displayName", 80);
+  const displayNameCanonical = canonicalIdentityText(displayName);
+  const bio = normalizedIdentityText(input.bio, "bio", 500);
+  const themeKey = normalizedIdentityKey(input.themeKey, "themeKey", 1, 120).toLowerCase();
+  const themeLabel = input.themeLabel === undefined
+    ? themeKey
+    : normalizedIdentityText(input.themeLabel, "themeLabel", 160);
+  const visualSignature = normalizedIdentityText(input.visualSignature, "visualSignature", 2_000);
+  const characterReferenceId = normalizedIdentityKey(
+    input.characterReferenceId,
+    "characterReferenceId",
+    1,
+    200,
+  );
+  const characterReferenceHash = input.characterReferenceHash === undefined
+    ? sha256(characterReferenceId)
+    : normalizedIdentityKey(input.characterReferenceHash, "characterReferenceHash", 8, 200)
+      .toLowerCase();
+  const displayNameHash = sha256(displayNameCanonical);
+  const bioHash = sha256(canonicalIdentityText(bio));
+  const visualSignatureHash = sha256(canonicalIdentityText(visualSignature));
+  const reservationHash = sha256(JSON.stringify([
+    batchKey,
+    batchOrdinal,
+    generationKey,
+    profile.profileKey,
+    profile.canonicalProfileLabel,
+    profile.companyId,
+    profile.platform,
+    profile.canonicalVertical,
+    profile.language,
+    displayNameCanonical,
+    bioHash,
+    themeKey,
+    canonicalIdentityText(themeLabel),
+    visualSignatureHash,
+    characterReferenceId,
+    characterReferenceHash,
+  ]));
+  return {
+    profile,
+    batchKey,
+    batchOrdinal,
+    requestKey,
+    generationKey,
+    displayName,
+    displayNameCanonical,
+    displayNameHash,
+    bio,
+    bioHash,
+    themeKey,
+    themeLabel,
+    visualSignature,
+    visualSignatureHash,
+    characterReferenceId,
+    characterReferenceHash,
+    reservationHash,
+    metadataJson: identityMetadataJson(input.metadata),
+  };
+}
+
+function existingIdentityRequest(
+  database: Database,
+  requestKey: string,
+  reservationHash: string,
+): PublishingProfileIdentityBundle | null {
+  const row = database.prepare(`
+    SELECT * FROM publishing_profile_identity_bundles WHERE request_key=? LIMIT 1
+  `).get(requestKey);
+  if (!row) return null;
+  if (String(row.reservation_hash) !== reservationHash) {
+    throw new Error("requestKey is already bound to a different identity bundle payload.");
+  }
+  return publishingProfileIdentityBundleFromRow(row);
+}
+
+/**
+ * Atomically reserves one identity and visual slot. Model/image calls must happen
+ * only after this function returns; no database transaction remains open.
+ */
+export function reservePublishingProfileIdentityBundle(
+  input: PublishingProfileIdentityBundleReservationInput,
+): PublishingProfileIdentityBundle {
+  const normalized = identityReservation(input);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const repeated = existingIdentityRequest(
+      database,
+      normalized.requestKey,
+      normalized.reservationHash,
+    );
+    if (repeated) {
+      database.exec("COMMIT;");
+      return repeated;
+    }
+
+    const profile = ensurePublishingAssetProfileInDatabase(database, normalized.profile);
+    const batchConflict = database.prepare(`
+      SELECT request_key FROM publishing_profile_identity_bundles
+      WHERE batch_key=? AND batch_ordinal=? LIMIT 1
+    `).get(normalized.batchKey, normalized.batchOrdinal);
+    if (batchConflict) {
+      throw new Error("batchKey and batchOrdinal are already reserved by another request.");
+    }
+    const generationConflict = database.prepare(`
+      SELECT request_key FROM publishing_profile_identity_bundles
+      WHERE company_id=? AND platform=? AND generation_key=? LIMIT 1
+    `).get(profile.companyId, profile.platform, normalized.generationKey);
+    if (generationConflict) {
+      throw new Error("generationKey is already reserved by another request for this company and platform.");
+    }
+    const duplicateName = database.prepare(`
+      SELECT request_key FROM publishing_profile_identity_bundles
+      WHERE company_id=? AND platform=? AND display_name_hash=? AND status!='failed' LIMIT 1
+    `).get(profile.companyId, profile.platform, normalized.displayNameHash);
+    if (duplicateName) {
+      throw new Error("displayName duplicates an active identity for this company and platform.");
+    }
+    const duplicateBio = database.prepare(`
+      SELECT request_key FROM publishing_profile_identity_bundles
+      WHERE company_id=? AND platform=? AND bio_hash=? AND status!='failed' LIMIT 1
+    `).get(profile.companyId, profile.platform, normalized.bioHash);
+    if (duplicateBio) {
+      throw new Error("bio duplicates an active identity for this company and platform.");
+    }
+    const duplicateVisual = database.prepare(`
+      SELECT request_key FROM publishing_profile_identity_bundles
+      WHERE company_id=? AND platform=? AND visual_signature_hash=? AND status!='failed' LIMIT 1
+    `).get(profile.companyId, profile.platform, normalized.visualSignatureHash);
+    if (duplicateVisual) {
+      throw new Error("visualSignature duplicates an active identity for this company and platform.");
+    }
+
+    const id = crypto.randomUUID();
+    const timestamp = new Date().toISOString();
+    database.prepare(`
+      INSERT INTO publishing_profile_identity_bundles (
+        id, batch_key, batch_ordinal, request_key, generation_key, reservation_hash,
+        status, profile_key, company_id, platform, language, display_name,
+        display_name_canonical, display_name_hash, bio, bio_hash, theme_key,
+        theme_label, visual_signature, visual_signature_hash,
+        character_reference_id, character_reference_hash, metadata_json,
+        created_at, updated_at
+      ) VALUES (
+        ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      )
+    `).run(
+      id,
+      normalized.batchKey,
+      normalized.batchOrdinal,
+      normalized.requestKey,
+      normalized.generationKey,
+      normalized.reservationHash,
+      profile.profileKey,
+      profile.companyId,
+      profile.platform,
+      profile.language,
+      normalized.displayName,
+      normalized.displayNameCanonical,
+      normalized.displayNameHash,
+      normalized.bio,
+      normalized.bioHash,
+      normalized.themeKey,
+      normalized.themeLabel,
+      normalized.visualSignature,
+      normalized.visualSignatureHash,
+      normalized.characterReferenceId,
+      normalized.characterReferenceHash,
+      normalized.metadataJson,
+      timestamp,
+      timestamp,
+    );
+    const stored = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(id);
+    if (!stored) throw new Error("Publishing profile identity bundle could not be reserved.");
+    database.exec("COMMIT;");
+    return publishingProfileIdentityBundleFromRow(stored);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+function identityLeaseDuration(value: number | undefined): number {
+  const leaseMs = value ?? 5 * 60 * 1_000;
+  if (!Number.isFinite(leaseMs)) throw new Error("leaseMs must be a finite number.");
+  return Math.max(1_000, Math.min(60 * 60 * 1_000, Math.trunc(leaseMs)));
+}
+
+export function reservePublishingAssetGenerationBatch(input: {
+  batchKey: string;
+  kind: PublishingAssetGenerationBatchKind;
+  payloadHash: string;
+  companyId: string;
+  platform: PublishingPlatform;
+  requestedCount: number;
+  metadata?: Record<string, unknown>;
+}): PublishingAssetGenerationBatch {
+  const batchKey = normalizedIdentityKey(input.batchKey, "batchKey");
+  if (input.kind !== "profile-bundle" && input.kind !== "copy") {
+    throw new Error("A valid publishing asset generation batch kind is required.");
+  }
+  const payloadHash = input.payloadHash.normalize("NFKC").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(payloadHash)) {
+    throw new Error("payloadHash must be a 64-character SHA-256 hex digest.");
+  }
+  const companyId = normalizedPublishingCompanyId(input.companyId);
+  const platform = safePlatform(input.platform);
+  if (!platform) throw new Error("A valid publishing platform is required.");
+  const requestedCount = Number(input.requestedCount);
+  if (!Number.isSafeInteger(requestedCount) || requestedCount < 1 || requestedCount > 100) {
+    throw new Error("requestedCount must be an integer from 1 to 100.");
+  }
+  const metadataJson = identityMetadataJson(input.metadata);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const existingRow = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (existingRow) {
+      const existing = publishingAssetGenerationBatchFromRow(existingRow);
+      if (
+        existing.kind !== input.kind ||
+        existing.payloadHash !== payloadHash ||
+        existing.companyId !== companyId ||
+        existing.platform !== platform ||
+        existing.requestedCount !== requestedCount
+      ) {
+        throw new Error("requestKey is already bound to a different publishing asset batch payload.");
+      }
+      database.exec("COMMIT;");
+      return existing;
+    }
+    const timestamp = new Date().toISOString();
+    database.prepare(`
+      INSERT INTO publishing_asset_generation_batches (
+        batch_key, kind, payload_hash, company_id, platform, requested_count,
+        status, metadata_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)
+    `).run(
+      batchKey,
+      input.kind,
+      payloadHash,
+      companyId,
+      platform,
+      requestedCount,
+      metadataJson,
+      timestamp,
+      timestamp,
+    );
+    const stored = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (!stored) throw new Error("Publishing asset generation batch reservation was lost.");
+    database.exec("COMMIT;");
+    return publishingAssetGenerationBatchFromRow(stored);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function claimPublishingAssetGenerationBatch(input: {
+  batchKey: string;
+  workerId: string;
+  leaseMs?: number;
+  now?: string;
+}): PublishingAssetGenerationBatch | null {
+  const batchKey = normalizedIdentityKey(input.batchKey, "batchKey");
+  const workerId = normalizedIdentityKey(input.workerId, "workerId", 3, 200);
+  const timestamp = identityTimestamp(input.now);
+  const leaseExpiresAt = new Date(
+    Date.parse(timestamp) + identityLeaseDuration(input.leaseMs),
+  ).toISOString();
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const row = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (!row) throw new Error("Publishing asset generation batch was not found.");
+    const current = publishingAssetGenerationBatchFromRow(row);
+    if (current.status === "completed") {
+      database.exec("COMMIT;");
+      return null;
+    }
+    const activeLease = current.status === "generating" &&
+      current.leaseExpiresAt !== undefined && current.leaseExpiresAt > timestamp;
+    if (activeLease && current.leaseOwner !== workerId) {
+      database.exec("COMMIT;");
+      return null;
+    }
+    if (activeLease && current.leaseOwner === workerId && current.leaseToken) {
+      database.prepare(`
+        UPDATE publishing_asset_generation_batches
+        SET lease_expires_at=?, updated_at=?
+        WHERE batch_key=? AND status='generating' AND lease_owner=? AND lease_token=?
+      `).run(leaseExpiresAt, timestamp, batchKey, workerId, current.leaseToken);
+    } else {
+      database.prepare(`
+        UPDATE publishing_asset_generation_batches
+        SET status='generating', attempt_count=attempt_count+1,
+            lease_owner=?, lease_token=?, lease_expires_at=?, claimed_at=?,
+            updated_at=?, last_error=NULL, completed_at=NULL
+        WHERE batch_key=?
+      `).run(workerId, crypto.randomUUID(), leaseExpiresAt, timestamp, timestamp, batchKey);
+    }
+    const claimed = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (!claimed) throw new Error("Publishing asset generation batch claim was lost.");
+    database.exec("COMMIT;");
+    return publishingAssetGenerationBatchFromRow(claimed);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function finishPublishingAssetGenerationBatch(input: {
+  batchKey: string;
+  workerId: string;
+  leaseToken: string;
+  completed: boolean;
+  error?: string;
+  metadata?: Record<string, unknown>;
+  now?: string;
+}): PublishingAssetGenerationBatch {
+  const batchKey = normalizedIdentityKey(input.batchKey, "batchKey");
+  const workerId = normalizedIdentityKey(input.workerId, "workerId", 3, 200);
+  const leaseToken = normalizedIdentityKey(input.leaseToken, "leaseToken", 8, 200);
+  const timestamp = identityTimestamp(input.now);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const row = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (!row) throw new Error("Publishing asset generation batch was not found.");
+    const current = publishingAssetGenerationBatchFromRow(row);
+    if (current.status === "completed") {
+      if (!input.completed) throw new Error("Completed publishing asset generation batch cannot be reopened.");
+      database.exec("COMMIT;");
+      return current;
+    }
+    if (
+      current.status !== "generating" ||
+      current.leaseOwner !== workerId ||
+      current.leaseToken !== leaseToken ||
+      !current.leaseExpiresAt ||
+      current.leaseExpiresAt <= timestamp
+    ) {
+      throw new Error("Publishing asset generation batch lease is invalid or expired.");
+    }
+    const finalMetadata = {
+      ...current.metadata,
+      ...(input.metadata ?? {}),
+    };
+    const lastError = input.error?.normalize("NFKC").trim().slice(0, 2_000) || null;
+    database.prepare(`
+      UPDATE publishing_asset_generation_batches
+      SET status=?, lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL,
+          last_error=?, metadata_json=?, updated_at=?, completed_at=?
+      WHERE batch_key=?
+    `).run(
+      input.completed ? "completed" : "reserved",
+      lastError,
+      identityMetadataJson(finalMetadata),
+      timestamp,
+      input.completed ? timestamp : null,
+      batchKey,
+    );
+    const finished = database.prepare(`
+      SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+    `).get(batchKey);
+    if (!finished) throw new Error("Publishing asset generation batch finish was lost.");
+    database.exec("COMMIT;");
+    return publishingAssetGenerationBatchFromRow(finished);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function getPublishingAssetGenerationBatch(
+  batchKey: string,
+): PublishingAssetGenerationBatch | null {
+  const key = normalizedIdentityKey(batchKey, "batchKey");
+  const row = db().prepare(`
+    SELECT * FROM publishing_asset_generation_batches WHERE batch_key=?
+  `).get(key);
+  return row ? publishingAssetGenerationBatchFromRow(row) : null;
+}
+
+export function claimPublishingProfileIdentityBundle(input: {
+  bundleId: string;
+  workerId: string;
+  leaseMs?: number;
+  now?: string;
+}): PublishingProfileIdentityBundle | null {
+  const bundleId = normalizedIdentityKey(input.bundleId, "bundleId", 8, 200);
+  const workerId = normalizedIdentityKey(input.workerId, "workerId", 3, 200);
+  const timestamp = identityTimestamp(input.now);
+  const leaseExpiresAt = new Date(
+    Date.parse(timestamp) + identityLeaseDuration(input.leaseMs),
+  ).toISOString();
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const row = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!row) {
+      database.exec("COMMIT;");
+      return null;
+    }
+    const current = publishingProfileIdentityBundleFromRow(row);
+    if (current.status === "ready" || current.status === "failed") {
+      database.exec("COMMIT;");
+      return null;
+    }
+    const activeLease = current.status === "generating" &&
+      current.leaseExpiresAt !== undefined && current.leaseExpiresAt > timestamp;
+    if (activeLease && current.leaseOwner !== workerId) {
+      database.exec("COMMIT;");
+      return null;
+    }
+    if (activeLease && current.leaseOwner === workerId && current.leaseToken) {
+      database.prepare(`
+        UPDATE publishing_profile_identity_bundles
+        SET lease_expires_at=?, updated_at=?
+        WHERE id=? AND status='generating' AND lease_owner=? AND lease_token=?
+      `).run(leaseExpiresAt, timestamp, bundleId, workerId, current.leaseToken);
+    } else {
+      const leaseToken = crypto.randomUUID();
+      database.prepare(`
+        UPDATE publishing_profile_identity_bundles
+        SET status='generating', attempt_count=attempt_count+1,
+            lease_owner=?, lease_token=?, lease_expires_at=?,
+            claimed_at=?, updated_at=?, error=NULL
+        WHERE id=?
+      `).run(workerId, leaseToken, leaseExpiresAt, timestamp, timestamp, bundleId);
+    }
+    const claimed = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!claimed) throw new Error("Publishing profile identity bundle claim was lost.");
+    database.exec("COMMIT;");
+    return publishingProfileIdentityBundleFromRow(claimed);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+function assertIdentityLease(
+  bundle: PublishingProfileIdentityBundle,
+  input: { workerId: string; leaseToken: string; now?: string },
+): string {
+  const workerId = normalizedIdentityKey(input.workerId, "workerId", 3, 200);
+  const leaseToken = normalizedIdentityKey(input.leaseToken, "leaseToken", 8, 200);
+  const timestamp = identityTimestamp(input.now);
+  if (bundle.status !== "generating") {
+    throw new Error("Identity bundle must be generating before it can be completed.");
+  }
+  if (bundle.leaseOwner !== workerId || bundle.leaseToken !== leaseToken) {
+    throw new Error("Identity bundle lease is owned by another worker or token.");
+  }
+  if (!bundle.leaseExpiresAt || bundle.leaseExpiresAt <= timestamp) {
+    throw new Error("Identity bundle lease has expired; claim it again before completing it.");
+  }
+  return timestamp;
+}
+
+export function finalizePublishingProfileIdentityBundle(input: {
+  bundleId: string;
+  workerId: string;
+  leaseToken: string;
+  avatarAssetId: string;
+  metadata?: Record<string, unknown>;
+  now?: string;
+}): PublishingProfileIdentityBundle {
+  const bundleId = normalizedIdentityKey(input.bundleId, "bundleId", 8, 200);
+  const avatarAssetId = normalizedIdentityKey(input.avatarAssetId, "avatarAssetId", 8, 200);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const row = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!row) throw new Error("Publishing profile identity bundle was not found.");
+    const bundle = publishingProfileIdentityBundleFromRow(row);
+    if (bundle.status === "ready") {
+      if (bundle.avatarAssetId !== avatarAssetId) {
+        throw new Error("Ready identity bundle is already bound to a different avatar asset.");
+      }
+      database.exec("COMMIT;");
+      return bundle;
+    }
+    const timestamp = assertIdentityLease(bundle, input);
+    const avatarRow = database.prepare(`
+      SELECT * FROM publishing_profile_avatar_assets WHERE id=?
+    `).get(avatarAssetId);
+    if (!avatarRow) throw new Error("Avatar asset was not found for identity bundle finalization.");
+    const avatar = publishingProfileAvatarFromRow(avatarRow);
+    if (
+      avatar.profileKey !== bundle.profileKey ||
+      avatar.companyId !== bundle.companyId ||
+      avatar.status !== "ready"
+    ) {
+      throw new Error("Avatar asset must be ready and belong to the identity bundle profile and company.");
+    }
+    if (
+      avatar.metadata.characterReferenceId !== bundle.characterReferenceId ||
+      avatar.metadata.characterReferenceHash !== bundle.characterReferenceHash
+    ) {
+      throw new Error("Avatar asset character reference id and hash must match the reserved identity bundle.");
+    }
+    const finalMetadata: Record<string, unknown> = {
+      ...bundle.metadata,
+      ...(input.metadata ?? {}),
+    };
+    const metadataJson = identityMetadataJson(finalMetadata);
+    database.prepare(`
+      UPDATE publishing_profile_identity_bundles
+      SET status='ready', avatar_asset_id=?, lease_owner=NULL, lease_token=NULL,
+          lease_expires_at=NULL, error=NULL, metadata_json=?, ready_at=?, updated_at=?
+      WHERE id=?
+    `).run(avatarAssetId, metadataJson, timestamp, timestamp, bundleId);
+    const finalized = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!finalized) throw new Error("Publishing profile identity bundle finalization was lost.");
+    createLearningEvent({
+      id: `profile-bundle-generated:${bundle.id}`,
+      sourceSystem: "parkourforge",
+      eventType: "profile.identity_bundle_generated",
+      occurredAt: timestamp,
+      companyId: bundle.companyId,
+      decision: {
+        bundleId: bundle.id,
+        profileKey: bundle.profileKey,
+        batchKey: bundle.batchKey,
+        batchOrdinal: bundle.batchOrdinal,
+        avatarAssetId,
+        themeKey: bundle.themeKey,
+        visualSignature: bundle.visualSignature,
+        characterReferenceId: bundle.characterReferenceId,
+      },
+      outcome: { status: "ready" },
+      metadata: {
+        platform: bundle.platform,
+        language: bundle.language,
+        characterReferenceHash: bundle.characterReferenceHash,
+        identityModel: finalMetadata.identityModel,
+        avatarModel: finalMetadata.avatarModel,
+        visualQaModel: finalMetadata.visualQaModel,
+        identityPromptVersion: bundle.metadata.identityPromptVersion,
+        imagePromptVersion: bundle.metadata.imagePromptVersion,
+      },
+    });
+    database.exec("COMMIT;");
+    return publishingProfileIdentityBundleFromRow(finalized);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function failPublishingProfileIdentityBundle(input: {
+  bundleId: string;
+  error: string;
+  workerId?: string;
+  leaseToken?: string;
+  metadata?: Record<string, unknown>;
+  now?: string;
+}): PublishingProfileIdentityBundle {
+  const bundleId = normalizedIdentityKey(input.bundleId, "bundleId", 8, 200);
+  const failure = normalizedIdentityText(input.error, "error", 2_000);
+  const database = db();
+  database.exec("BEGIN IMMEDIATE;");
+  try {
+    const row = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!row) throw new Error("Publishing profile identity bundle was not found.");
+    const bundle = publishingProfileIdentityBundleFromRow(row);
+    if (bundle.status === "failed") {
+      database.exec("COMMIT;");
+      return bundle;
+    }
+    if (bundle.status === "ready") {
+      throw new Error("Ready identity bundle cannot be marked failed.");
+    }
+    const timestamp = bundle.status === "generating"
+      ? assertIdentityLease(bundle, {
+          workerId: input.workerId ?? "",
+          leaseToken: input.leaseToken ?? "",
+          now: input.now,
+        })
+      : identityTimestamp(input.now);
+    const metadataJson = identityMetadataJson({
+      ...bundle.metadata,
+      ...(input.metadata ?? {}),
+    });
+    database.prepare(`
+      UPDATE publishing_profile_identity_bundles
+      SET status='failed', avatar_asset_id=NULL, lease_owner=NULL, lease_token=NULL,
+          lease_expires_at=NULL, error=?, metadata_json=?, failed_at=?, updated_at=?
+      WHERE id=?
+    `).run(failure, metadataJson, timestamp, timestamp, bundleId);
+    const failed = database.prepare(`
+      SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+    `).get(bundleId);
+    if (!failed) throw new Error("Publishing profile identity bundle failure was lost.");
+    database.exec("COMMIT;");
+    return publishingProfileIdentityBundleFromRow(failed);
+  } catch (error) {
+    database.exec("ROLLBACK;");
+    throw error;
+  }
+}
+
+export function getPublishingProfileIdentityBundle(
+  bundleId: string,
+): PublishingProfileIdentityBundle | null {
+  const id = normalizedIdentityKey(bundleId, "bundleId", 8, 200);
+  const row = db().prepare(`
+    SELECT * FROM publishing_profile_identity_bundles WHERE id=?
+  `).get(id);
+  return row ? publishingProfileIdentityBundleFromRow(row) : null;
+}
+
+export function listPublishingProfileIdentityBundles(options: {
+  batchKey?: string;
+  requestKey?: string;
+  profileKey?: string;
+  companyId?: string;
+  platform?: PublishingPlatform;
+  status?: PublishingProfileIdentityBundleStatus;
+  limit?: number;
+} = {}): PublishingProfileIdentityBundle[] {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (options.batchKey !== undefined) {
+    clauses.push("batch_key=?");
+    params.push(normalizedIdentityKey(options.batchKey, "batchKey"));
+  }
+  if (options.requestKey !== undefined) {
+    clauses.push("request_key=?");
+    params.push(normalizedIdentityKey(options.requestKey, "requestKey"));
+  }
+  if (options.profileKey !== undefined) {
+    clauses.push("profile_key=?");
+    params.push(canonicalPublishingProfileKey(options.profileKey));
+  }
+  if (options.companyId !== undefined) {
+    clauses.push("company_id=?");
+    params.push(normalizedPublishingCompanyId(options.companyId));
+  }
+  if (options.platform !== undefined) {
+    const platform = safePlatform(options.platform);
+    if (!platform) throw new Error("A valid publishing platform is required.");
+    clauses.push("platform=?");
+    params.push(platform);
+  }
+  if (options.status !== undefined) {
+    if (!["reserved", "generating", "ready", "failed"].includes(options.status)) {
+      throw new Error("A valid identity bundle status is required.");
+    }
+    clauses.push("status=?");
+    params.push(options.status);
+  }
+  const limit = Math.max(1, Math.min(50_000, Math.trunc(options.limit ?? 500)));
+  params.push(limit);
+  const order = options.batchKey === undefined
+    ? "created_at DESC, batch_key, batch_ordinal"
+    : "batch_ordinal, created_at";
+  const rows = db().prepare(`
+    SELECT * FROM publishing_profile_identity_bundles
+    ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
+    ORDER BY ${order} LIMIT ?
+  `).all(...params);
+  return rows.map(publishingProfileIdentityBundleFromRow);
+}
+
 export function listPublishingProfileCopyAssets(options: {
   profileKey?: string;
   limit?: number;
@@ -1256,6 +2280,19 @@ function normalizedGenerationKey(value: string | undefined): string {
     throw new Error("generationKey must contain 8 to 200 letters, numbers, colons, underscores, or hyphens.");
   }
   return generationKey;
+}
+
+export function getPublishingProfileCopyAssetByGenerationKey(input: {
+  profileKey: string;
+  generationKey: string;
+}): PublishingProfileCopyAsset | null {
+  const profileKey = canonicalPublishingProfileKey(input.profileKey);
+  const generationKey = normalizedGenerationKey(input.generationKey);
+  const row = db().prepare(`
+    SELECT * FROM publishing_profile_copy_assets
+    WHERE profile_key=? AND generation_key=? LIMIT 1
+  `).get(profileKey, generationKey);
+  return row ? publishingProfileCopyFromRow(row) : null;
 }
 
 export function reservePublishingProfileCopyAsset(input: PublishingAssetProfileInput & {
@@ -1590,6 +2627,7 @@ export function listPerformanceSnapshots(limit = 500): PerformanceSnapshot[] {
 
 const LEARNING_EVENT_TYPES = new Set<LearningEventType>([
   "account.avatar_generated",
+  "profile.identity_bundle_generated",
   "content.copy_generated",
   "content.published",
 ]);

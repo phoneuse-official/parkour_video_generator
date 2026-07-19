@@ -130,9 +130,12 @@ type ImageGenerationResponse = {
 };
 
 type OpenAIImageSize = "1024x1024" | "1536x1024" | "1024x1536" | "auto";
+type OpenAIImageQuality = "low" | "medium" | "high" | "auto";
 
 type ImageGenerationOptions = {
   size?: OpenAIImageSize;
+  quality?: OpenAIImageQuality;
+  timeoutMs?: number;
   /** A contract-owned paid attempt must never be multiplied by transport
    * retries or an automatic second model. Legacy callers retain fallback. */
   requestAttempts?: number;
@@ -144,6 +147,8 @@ export type ImageReferenceInput = {
   mimeType: string;
   filename?: string;
 };
+
+const MAX_IMAGE_EDIT_REFERENCES = 16;
 
 const GENERATED_DIR =
   process.env.GENERATED_DIR?.trim() ||
@@ -675,6 +680,15 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function positiveTimeoutMs(value: number, operation: string): number {
+  if (!Number.isFinite(value) || value <= 0 || value > 2_147_483_647) {
+    throw new RangeError(
+      `OpenAI ${operation} timeoutMs must be a positive finite number no greater than 2147483647.`,
+    );
+  }
+  return Math.max(1, Math.floor(value));
+}
+
 function responseTimeoutForSchema(schemaName: string): number {
   return /\bbroll\b|hook_thumbnail|thumbnail_review|candidate_choice/i.test(schemaName)
     ? BROLL_RESPONSES_TIMEOUT_MS
@@ -869,7 +883,7 @@ async function fetchWithRetry(
 }
 
 function getOpenAIApiKey(): string {
-  const apiKey = process.env.OPENAI_API_KEY ?? process.env.VECTORENGINE_API_KEY;
+  const apiKey = process.env.OPENAI_API_KEY?.trim() || process.env.VECTORENGINE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("Missing OPENAI_API_KEY or VECTORENGINE_API_KEY in environment.");
   }
@@ -1151,6 +1165,10 @@ export async function generateImageWithOpenAI(
   ].filter(Boolean)));
   let lastErrorBody = "";
   const size = options.size ?? "1024x1024";
+  const quality = options.quality ?? "low";
+  const timeoutMs = options.timeoutMs === undefined
+    ? IMAGE_GENERATION_TIMEOUT_MS
+    : positiveTimeoutMs(options.timeoutMs, "image generation");
 
   for (const model of models) {
     try {
@@ -1160,7 +1178,7 @@ export async function generateImageWithOpenAI(
       continue;
     }
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), IMAGE_GENERATION_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try {
       response = await fetchWithRetry(`${openAIApiBase()}/images/generations`, {
@@ -1173,7 +1191,7 @@ export async function generateImageWithOpenAI(
         body: JSON.stringify({
           model,
           prompt,
-          quality: "low",
+          quality,
           size,
         }),
       }, Math.max(1, Math.min(4, Math.floor(options.requestAttempts ?? 4))), () =>
@@ -1182,7 +1200,7 @@ export async function generateImageWithOpenAI(
       if (isAbortError(error)) {
         noteImageTimeout(model);
         throw new Error(
-          `OpenAI image generation timed out after ${Math.round(IMAGE_GENERATION_TIMEOUT_MS / 1000)}s using ${model}.`,
+          `OpenAI image generation timed out after ${Math.round(timeoutMs / 1000)}s using ${model}.`,
         );
       }
       throw error;
@@ -1219,7 +1237,7 @@ export async function generateImageWithOpenAI(
       kind: "image",
       model,
       status: "ok",
-      note: `quality=low size=${size}`,
+      note: `quality=${quality} size=${size}`,
     });
     const b64 = payload.data?.[0]?.b64_json;
     if (!b64) {
@@ -1235,23 +1253,44 @@ export async function generateImageWithOpenAI(
 export async function generateImageWithOpenAIReferences(params: {
   prompt: string;
   images: ImageReferenceInput[];
+  model?: string;
+  size?: OpenAIImageSize;
+  quality?: OpenAIImageQuality;
+  timeoutMs?: number;
+  requireImages?: boolean;
   requestAttempts?: number;
   allowModelFallback?: boolean;
 }): Promise<Buffer> {
-  await ensureProviderEnvLoaded();
+  if (params.images.length > MAX_IMAGE_EDIT_REFERENCES) {
+    throw new Error(
+      `OpenAI image edit supports at most ${MAX_IMAGE_EDIT_REFERENCES} reference images; received ${params.images.length}.`,
+    );
+  }
   if (params.images.length === 0) {
+    if (params.requireImages) {
+      throw new Error("OpenAI reference image generation requires at least one reference image.");
+    }
     return generateImageWithOpenAI(params.prompt, {
+      size: params.size,
+      quality: params.quality,
+      timeoutMs: params.timeoutMs,
       requestAttempts: params.requestAttempts,
       allowModelFallback: params.allowModelFallback,
     });
   }
+  await ensureProviderEnvLoaded();
 
   const fallbackModel = fallbackImageModel();
   const models = Array.from(new Set([
-    defaultImageEditModel(),
+    params.model?.trim() || defaultImageEditModel(),
     ...(params.allowModelFallback === false ? [] : [fallbackModel]),
   ].filter(Boolean)));
   let lastErrorBody = "";
+  const quality = params.quality ?? process.env.OPENAI_HOOK_THUMBNAIL_QUALITY ?? "low";
+  const size = params.size ?? process.env.OPENAI_HOOK_THUMBNAIL_SIZE ?? "1536x1024";
+  const timeoutMs = params.timeoutMs === undefined
+    ? IMAGE_EDIT_TIMEOUT_MS
+    : positiveTimeoutMs(params.timeoutMs, "image edit");
 
   for (const model of models) {
     try {
@@ -1264,18 +1303,18 @@ export async function generateImageWithOpenAIReferences(params: {
     const form = new FormData();
     form.set("model", model);
     form.set("prompt", params.prompt);
-    form.set("quality", process.env.OPENAI_HOOK_THUMBNAIL_QUALITY ?? "low");
-    form.set("size", process.env.OPENAI_HOOK_THUMBNAIL_SIZE ?? "1536x1024");
-    params.images.slice(0, 4).forEach((image, index) => {
+    form.set("quality", quality);
+    form.set("size", size);
+    params.images.forEach((image, index) => {
       form.append(
-        "image",
+        "image[]",
         new Blob([new Uint8Array(image.bytes)], { type: image.mimeType || "image/png" }),
         image.filename ?? `reference-${index + 1}.png`,
       );
     });
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), IMAGE_EDIT_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
     try {
       response = await fetchWithRetry(`${openAIApiBase()}/images/edits`, {
@@ -1290,7 +1329,7 @@ export async function generateImageWithOpenAIReferences(params: {
     } catch (error) {
       if (isAbortError(error)) {
         throw new Error(
-          `OpenAI image edit timed out after ${Math.round(IMAGE_EDIT_TIMEOUT_MS / 1000)}s using ${model}.`,
+          `OpenAI image edit timed out after ${Math.round(timeoutMs / 1000)}s using ${model}.`,
         );
       }
       throw error;
@@ -1326,7 +1365,7 @@ export async function generateImageWithOpenAIReferences(params: {
       kind: "image",
       model,
       status: "ok",
-      note: `edit references=${Math.min(params.images.length, 4)} quality=${process.env.OPENAI_HOOK_THUMBNAIL_QUALITY ?? "low"}`,
+      note: `edit references=${params.images.length} quality=${quality} size=${size}`,
     });
     const b64 = payload.data?.[0]?.b64_json;
     if (!b64) {

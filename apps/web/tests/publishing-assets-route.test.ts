@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -23,10 +25,14 @@ environment.RENDER_ARTIFACT_DB_PATH = path.join(root, "artifacts.sqlite");
 
 let route: typeof import("../app/api/publishing/assets/route");
 let publishing: typeof import("@/lib/publishingStore");
+let generation: typeof import("@/lib/publishingAssetGeneration");
+let characterAssets: typeof import("@/lib/companyCharacterAssets");
 
 before(async () => {
   route = await import(`../app/api/publishing/assets/route.ts?publishingAssets=${Date.now()}`);
   publishing = await import("@/lib/publishingStore");
+  generation = await import("@/lib/publishingAssetGeneration");
+  characterAssets = await import("@/lib/companyCharacterAssets");
 });
 
 function request(body: string | Record<string, unknown>): NextRequest {
@@ -69,6 +75,7 @@ describe("standalone publishing assets API", () => {
       profiles?: unknown[];
       recentAvatars?: unknown[];
       recentCopy?: unknown[];
+      recentBundles?: unknown[];
     };
 
     assert.equal(response.status, 200);
@@ -80,6 +87,7 @@ describe("standalone publishing assets API", () => {
     assert.deepEqual(payload.profiles, []);
     assert.deepEqual(payload.recentAvatars, []);
     assert.deepEqual(payload.recentCopy, []);
+    assert.deepEqual(payload.recentBundles, []);
 
     const previewHref = payload.characters?.find((character) => character.id === "peter_dapital")?.previewHref;
     assert.ok(previewHref);
@@ -108,11 +116,228 @@ describe("standalone publishing assets API", () => {
       profileKey: "asset-profile:dapital:tiktok:wrong-profile",
       topic: "A long enough topic that must not call a model.",
     }, /profileKey does not match/i);
-    await expectBadRequest({ ...validBase, action: "generate-copy", topic: "too short" }, /topic must contain/i);
+    await expectBadRequest({
+      action: "generate-profile-bundles",
+      companyId: "dapital",
+      platform: "tiktok",
+      characterReferenceId: "peter_dapital",
+      count: 0,
+      requestKey: "avatar-batch-test",
+    }, /count must be an integer from 1 to 4/i);
+    await expectBadRequest({
+      action: "generate-copy-batch",
+      mode: "guided",
+      companyId: "dapital",
+      platform: "tiktok",
+      count: 1,
+      requestKey: "copy-batch-test",
+      topic: "  ",
+    }, /topic must contain at least 1 character/i);
   });
 
   it("requires a branded character reference for avatar generation", async () => {
     await expectBadRequest({ ...validBase, action: "generate-avatar" }, /characterReferenceId must contain/i);
+  });
+
+  it("returns an idempotent profile bundle without requiring manual profile fields", async () => {
+    const batchKey = "avatar-route-idempotency-test";
+    const displayName = "Dapital Macro Peter";
+    const vertical = "macro economy education";
+    const profileKey = generation.publishingAssetProfileKey({
+      companyId: "dapital",
+      platform: "tiktok",
+      profileLabel: displayName,
+      vertical,
+      language: "en",
+    });
+    const reference = (await characterAssets.listCompanyCharacterReferences("dapital"))
+      .find((candidate) => candidate.id === "peter_dapital");
+    assert.ok(reference);
+    const characterReferenceHash = createHash("sha256")
+      .update(await readFile(reference.assetPath))
+      .digest("hex");
+    const batchPayloadHash = createHash("sha256").update(JSON.stringify({
+      companyId: "dapital",
+      platform: "tiktok",
+      language: "en",
+      characterReferenceId: "peter_dapital",
+      characterReferenceHash,
+      count: 1,
+      brief: "",
+    })).digest("hex");
+    const reserved = publishing.reservePublishingProfileIdentityBundle({
+      profileKey,
+      profileLabel: displayName,
+      companyId: "dapital",
+      platform: "tiktok",
+      vertical,
+      language: "en",
+      batchKey,
+      batchOrdinal: 0,
+      requestKey: `${batchKey}:avatar:0`,
+      generationKey: `${batchKey}:avatar:0`,
+      displayName,
+      bio: "Calm global-market context without profit promises or hype.",
+      themeKey: "macro",
+      themeLabel: "Macro and employment",
+      visualSignature: "publishing-avatar-v1:dapital:macro:route-test",
+      characterReferenceId: "peter_dapital",
+      characterReferenceHash,
+      metadata: { batchSize: 1, batchPayloadHash },
+    });
+    const claimed = publishing.claimPublishingProfileIdentityBundle({
+      bundleId: reserved.id,
+      workerId: "route-test-worker",
+    });
+    assert.ok(claimed?.leaseToken);
+    const avatar = publishing.registerPublishingProfileAvatar({
+      profileKey,
+      profileLabel: displayName,
+      companyId: "dapital",
+      platform: "tiktok",
+      vertical,
+      language: "en",
+      filePath: path.join(root, "route-idempotent-avatar.png"),
+      href: "/generated/account-avatars/route-idempotent-avatar.png",
+      prompt: "reference-scene test prompt",
+      promptVersion: "account-avatar-reference-scene-v3",
+      content: Buffer.from("route-idempotent-avatar-content"),
+      provider: "test",
+      model: "gpt-image-2",
+      metadata: {
+        displayName,
+        bio: reserved.bio,
+        platform: "tiktok",
+        vertical,
+        language: "en",
+        companyThemeKey: "macro",
+        themeLabel: "Macro and employment",
+        contentLane: vertical,
+        characterReferenceId: "peter_dapital",
+        characterReferenceHash: reserved.characterReferenceHash,
+      },
+    });
+    publishing.finalizePublishingProfileIdentityBundle({
+      bundleId: reserved.id,
+      workerId: "route-test-worker",
+      leaseToken: claimed.leaseToken,
+      avatarAssetId: avatar.id,
+    });
+
+    const response = await route.POST(request({
+      action: "generate-profile-bundles",
+      companyId: "dapital",
+      platform: "tiktok",
+      language: "en",
+      characterReferenceId: "peter_dapital",
+      count: 1,
+      requestKey: batchKey,
+    }));
+    const payload = await response.json() as {
+      bundles?: Array<{
+        identity?: { displayName?: string; bio?: string };
+        avatar?: { metadata?: Record<string, unknown> };
+      }>;
+    };
+    assert.equal(response.status, 200);
+    assert.equal(payload.bundles?.length, 1);
+    assert.equal(payload.bundles?.[0]?.identity?.displayName, displayName);
+    assert.equal(payload.bundles?.[0]?.identity?.bio, reserved.bio);
+    const serialized = JSON.stringify(payload);
+    assert.doesNotMatch(serialized, /filePath|reference-scene test prompt|leaseToken|providerError|characterReferenceHash/i);
+
+    const conflict = await route.POST(request({
+      action: "generate-profile-bundles",
+      companyId: "dapital",
+      platform: "tiktok",
+      language: "en",
+      characterReferenceId: "peter_dapital",
+      count: 2,
+      requestKey: batchKey,
+    }));
+    assert.equal(conflict.status, 409);
+    assert.match(String((await conflict.json() as { error?: string }).error), /different batch payload/i);
+  });
+
+  it("supports brand-auto copy without a topic and guided copy with a short Chinese topic", async () => {
+    for (const fixture of [
+      {
+        requestKey: "brand-auto-route-test",
+        mode: "brand-auto" as const,
+        topic: "",
+        vertical: "Dapital publishing copy",
+        captionBody: "Market context matters more than a loud promise or a single chart.",
+      },
+      {
+        requestKey: "guided-zh-route-test",
+        mode: "guided" as const,
+        topic: "会议",
+        vertical: "Dapital publishing copy",
+        captionBody: "会议中的一个小细节，会改变你理解整件事的方式。",
+      },
+    ]) {
+      const profileLabel = "Dapital tiktok copy";
+      const profileKey = generation.publishingAssetProfileKey({
+        companyId: "dapital",
+        platform: "tiktok",
+        profileLabel,
+        vertical: fixture.vertical,
+        language: "en",
+      });
+      const batchPayloadHash = createHash("sha256").update(JSON.stringify({
+        companyId: "dapital",
+        platform: "tiktok",
+        language: "en",
+        mode: fixture.mode,
+        topic: fixture.topic,
+        count: 1,
+      })).digest("hex");
+      publishing.reservePublishingProfileCopyAsset({
+        profileKey,
+        profileLabel,
+        companyId: "dapital",
+        platform: "tiktok",
+        vertical: fixture.vertical,
+        language: "en",
+        generationKey: `${fixture.requestKey}:copy:0`,
+        sourceKey: `route-test:${fixture.mode}`,
+        sourceText: fixture.topic || "A generic Dapital market-context brief.",
+        captionBody: fixture.captionBody,
+        hashtags: fixture.mode === "brand-auto"
+          ? [
+              "#dapital", "#globalmarkets", "#marketcontext", "#risk", "#research",
+              "#finance", "#investing", "#explained", "#learn", "#brandauto",
+            ]
+          : [
+              "#dapital", "#meetingstrategy", "#communicationtips", "#meetingprep", "#workplace",
+              "#agendaplanning", "#decisionmaking", "#clearcommunication", "#meetingnotes", "#guided",
+            ],
+        generator: "test",
+        promptVersion: "publishing-copy-v2",
+        metadata: {
+          profileLabel,
+          copyMode: fixture.mode,
+          batchKey: fixture.requestKey,
+          batchSize: 1,
+          batchOrdinal: 0,
+          batchPayloadHash,
+        },
+      });
+      const response = await route.POST(request({
+        action: "generate-copy-batch",
+        mode: fixture.mode,
+        companyId: "dapital",
+        platform: "tiktok",
+        language: "en",
+        count: 1,
+        requestKey: fixture.requestKey,
+        ...(fixture.mode === "guided" ? { topic: fixture.topic } : {}),
+      }));
+      const payload = await response.json() as { copies?: Array<{ captionBody?: string }> };
+      assert.equal(response.status, 200);
+      assert.equal(payload.copies?.length, 1);
+      assert.equal(payload.copies?.[0]?.captionBody, fixture.captionBody);
+    }
   });
 });
 
