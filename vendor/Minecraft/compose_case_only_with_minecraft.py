@@ -1194,6 +1194,19 @@ def resolve_action(
                 return left_action, None
             return right_action, bbox_for_action(right_action, right_bbox)
         if right_action == "full_green":
+            if transition_state is not None and source_frame is not None and is_keep_action(left_action) and left_bbox:
+                # The source panel usually vanishes at a cut BETWEEN the last
+                # keep row and this full_green row. Holding the keep rect all
+                # the way to t1 pastes post-cut source content (背景/人物/字幕)
+                # into the panel window for those frames. End the keep at the
+                # detected source cut instead; with no clear cut the old rect
+                # still holds to t1, matching the prior behavior.
+                snap_time = _sharp_transition_snap_time(
+                    transition_state, source_frame, left_bbox, left_bbox, t0, t1, t
+                )
+                if t < snap_time:
+                    return left_action, bbox_for_action(left_action, left_bbox)
+                return right_action, bbox_for_action(right_action, right_bbox)
             if t < t1:
                 return left_action, bbox_for_action(left_action, left_bbox)
             return right_action, bbox_for_action(right_action, right_bbox)

@@ -277,6 +277,42 @@ class ComposeCharacterLayoutTests(unittest.TestCase):
         self.assertEqual(boundary_action, "full_green")
         self.assertIsNone(boundary_bbox)
 
+    def test_keep_to_full_green_snaps_at_detected_source_cut(self) -> None:
+        bbox = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5}
+        rows = [
+            {"time_sec": 6.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 7.0, "action": "full_green", "bbox_norm": None},
+        ]
+        state: dict[str, object] = {}
+        panel_frame = np.full((100, 100, 3), 50, dtype=np.uint8)
+        post_cut_frame = np.full((100, 100, 3), 200, dtype=np.uint8)
+        cut_time = 6.4
+
+        actions: dict[float, str] = {}
+        for step in range(1, 25):
+            t = round(6.0 + 0.04 * step, 4)
+            frame = panel_frame if t < cut_time else post_cut_frame
+            action, _resolved = compose.resolve_action(rows, t, source_frame=frame, transition_state=state)
+            actions[t] = action
+
+        self.assertTrue(compose.is_keep_action(actions[6.36]))
+        self.assertEqual(actions[6.4], "full_green")
+        self.assertEqual(actions[6.96], "full_green")
+
+    def test_keep_to_full_green_without_cut_still_holds_to_keyframe(self) -> None:
+        bbox = {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.5}
+        rows = [
+            {"time_sec": 6.0, "action": "keep_regions", "bbox_norm": bbox},
+            {"time_sec": 7.0, "action": "full_green", "bbox_norm": None},
+        ]
+        state: dict[str, object] = {}
+        steady_frame = np.full((100, 100, 3), 50, dtype=np.uint8)
+
+        for step in range(1, 25):
+            t = round(6.0 + 0.04 * step, 4)
+            action, _resolved = compose.resolve_action(rows, t, source_frame=steady_frame, transition_state=state)
+            self.assertTrue(compose.is_keep_action(action), f"expected keep at t={t}, got {action}")
+
     def test_plan_rows_smooth_short_full_green_segment_between_close_keeps(self) -> None:
         bbox = {"shape": "rect", "x": 0.0, "y": 0.0, "w": 1.0, "h": 0.38}
         payload = {
