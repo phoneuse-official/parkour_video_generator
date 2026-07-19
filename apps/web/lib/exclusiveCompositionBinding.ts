@@ -146,8 +146,12 @@ function buildBindingAudit(
     // ai-concept rule relaxes; authorized-asset and continuation lines are
     // unaffected, and unbound visuals stay forbidden.
     const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
+    // Speed mode also tolerates an EMPTY ai-concept line: when the filter
+    // blocks generation and no library clip clears the relevance bar, a
+    // gameplay gap beats pasting an irrelevant panel (operator's standing
+    // relevance complaint) and beats failing the whole row.
     const aiConceptSatisfied = speedMode
-      ? (generatedVisualCount >= 1 || actualAssetIds.length >= 1) && unboundVisualCount === 0
+      ? (generatedVisualCount >= 1 || actualAssetIds.length >= 1 || brolls.length === 0) && unboundVisualCount === 0
       : generatedVisualCount >= 1 && actualAssetIds.length === 0 && unboundVisualCount === 0;
     const visualBindingValid = continuation
       ? brolls.length === 0

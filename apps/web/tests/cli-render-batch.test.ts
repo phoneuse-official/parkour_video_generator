@@ -594,6 +594,14 @@ describe("cached Exclusive composition trust", () => {
     try {
       const relaxed = buildCompositionContractBindingAudit(libraryCovered(), selection);
       assert.equal(relaxed?.bindingValid, true, relaxed?.issues.join("; "));
+
+      // A filter-starved ai-concept line may also stay EMPTY in speed mode.
+      const emptyLine = cacheProps();
+      assert.ok(emptyLine.segments[1]);
+      emptyLine.segments[1].broll = null;
+      emptyLine.segments[1].brolls = [];
+      const emptyRelaxed = buildCompositionContractBindingAudit(emptyLine, selection);
+      assert.equal(emptyRelaxed?.bindingValid, true, emptyRelaxed?.issues.join("; "));
     } finally {
       delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
     }
