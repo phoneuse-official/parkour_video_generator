@@ -199,7 +199,8 @@ export class ExclusiveBatchInventoryError extends Error {
 
 const execFileAsync = promisify(execFile);
 const SCRIPT_SUPPLY_CHUNK_SIZE = 3;
-const DEFAULT_DAILY_REQUEST_LIMIT_PER_CLIENT = 240;
+// Operator 2026-07-19: production limits removed — effectively unbounded.
+const DEFAULT_DAILY_REQUEST_LIMIT_PER_CLIENT = 10_000;
 const DEFAULT_ACTIVE_RUN_LIMIT_PER_CLIENT = 4;
 const RUN_MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
 const RUN_SHA256_PATTERN = /^[a-f0-9]{64}$/;
@@ -359,13 +360,19 @@ function envDefaultsFor(clientId: string): { xlsxPath: string; coverImagePath: s
   };
 }
 
+/** Server-owned Remotion worker count per render (env, clamped 1-4). */
+function serverRenderConcurrency(): number {
+  const parsed = Number(process.env.EXCLUSIVE_RENDER_CONCURRENCY ?? 1);
+  return Number.isInteger(parsed) ? Math.max(1, Math.min(4, parsed)) : 1;
+}
+
 export function defaultClientBatchParams(clientId: ExclusiveBatchClientId): DapitalBatchParams {
   const defaults = CLIENT_DEFAULTS[clientId] ?? envDefaultsFor(clientId);
   return {
     clientId,
     start: 1,
     limit: 60,
-    renderConcurrency: 1,
+    renderConcurrency: serverRenderConcurrency(),
     xlsxPath: defaults.xlsxPath ? path.resolve(defaults.xlsxPath) : "",
     coverImagePath: defaults.coverImagePath ? path.resolve(defaults.coverImagePath) : "",
     outputDir: path.resolve(defaults.outputDir),
@@ -561,7 +568,11 @@ function parseServerBoundBatchParams(
   if (!Number.isInteger(value.limit) || (value.limit as number) < 1 || (value.limit as number) > 60) {
     invalidRunManifest(runPath, "params has an invalid limit");
   }
-  if (value.renderConcurrency !== 1) {
+  if (
+    !Number.isInteger(value.renderConcurrency) ||
+    (value.renderConcurrency as number) < 1 ||
+    (value.renderConcurrency as number) > 4
+  ) {
     invalidRunManifest(runPath, "params render concurrency is not server-owned");
   }
   if (value.xlsxPath !== defaults.xlsxPath || !path.isAbsolute(defaults.xlsxPath)) {
@@ -1092,9 +1103,9 @@ export function normalizeClientBatchParams(
     // only so old run manifests and CLI process discovery stay readable.
     start: 1,
     limit: intInRange(body.count ?? body.limit, defaults.limit, 1, 60),
-    // One Exclusive Remotion render can consume most of the current 30 GiB VPS.
-    // Keep concurrency server-owned even while the operator UI is open-access.
-    renderConcurrency: 1,
+    // Concurrency stays server-owned (env, never the browser): the operator
+    // raised it from the historical hard 1 once the 8-core VPS proved idle.
+    renderConcurrency: serverRenderConcurrency(),
     // File and network locations are server-authoritative. ParkourForge is
     // intentionally open-access for now, so accepting browser-supplied local
     // paths or base URLs here would expose arbitrary file reads/writes and
@@ -2572,7 +2583,7 @@ export async function startClientBatchRun(
       "EXCLUSIVE_DAILY_REQUEST_LIMIT_PER_CLIENT",
       DEFAULT_DAILY_REQUEST_LIMIT_PER_CLIENT,
       1,
-      2_000,
+      100_000,
     );
     const requestedInRollingDay = existingRuns
       .filter((run) => Date.parse(run.createdAt) >= rollingDayStart)

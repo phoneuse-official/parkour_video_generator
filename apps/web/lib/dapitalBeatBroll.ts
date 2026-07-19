@@ -590,19 +590,15 @@ async function generateDynamicDapitalAiBroll(
     // not let the Dapital logo/homepage references turn a neutral concept
     // scene into invented product or brand proof.
     const referenceImages = options.sourceFreeContract ? [] : await dapitalAiReferenceImages();
+    // Operator 2026-07-19: the single-paid-attempt transport restriction is
+    // removed — contract lines use the full transport retry chain + fallback.
     const bytes = referenceImages.length > 0
       ? await generateImageWithOpenAIReferences({
           prompt,
           images: referenceImages,
-          ...(options.singlePaidAttempt
-            ? { requestAttempts: 1, allowModelFallback: false }
-            : {}),
         })
       : await generateImageWithOpenAI(prompt, {
           size: "1536x1024",
-          ...(options.singlePaidAttempt
-            ? { requestAttempts: 1, allowModelFallback: false }
-            : {}),
         });
     await cacheToDisk({ bytes, dir: GENERATED_BROLL_DIR, filename });
     const decodeOk = await validateLocalImageFile(filePath);

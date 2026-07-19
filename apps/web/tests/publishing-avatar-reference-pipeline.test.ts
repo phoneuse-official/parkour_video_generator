@@ -14,6 +14,10 @@ const originalFetch = globalThis.fetch;
 process.env.GENERATED_DIR = path.join(root, "generated");
 process.env.PUBLISHING_DB_PATH = path.join(root, "publishing.sqlite");
 process.env.RENDER_ARTIFACT_DB_PATH = path.join(root, "artifacts.sqlite");
+// These tests cover the STRICT release-gate behavior, which is now opt-in
+// (operator 2026-07-19 made the lenient gate the default).
+process.env.PUBLISHING_AVATAR_STRICT_QA = "1";
+process.env.PUBLISHING_AVATAR_MAX_ATTEMPTS = "2";
 process.env.OPENAI_API_KEY = "test-openai-key";
 process.env.OPENAI_BASE_URL = "https://openai.test.local/v1";
 process.env.OPENAI_IMAGE_EDIT_MODEL = "gpt-image-2";

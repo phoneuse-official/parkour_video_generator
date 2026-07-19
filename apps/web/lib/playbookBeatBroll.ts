@@ -443,11 +443,11 @@ async function generateAiBroll(params: {
           ? prompt
           : `${prompt} ${MODERATION_RETRY_RIDERS[(attempt - 2) % MODERATION_RETRY_RIDERS.length]}`;
         try {
+          // Operator 2026-07-19: the single-paid-attempt transport restriction
+          // is removed — contract lines get the full transport retry chain
+          // and model fallback like every other generation.
           return await generateImageWithOpenAI(attemptPrompt, {
             size: "1536x1024",
-            ...(params.singlePaidAttempt
-              ? { requestAttempts: 1, allowModelFallback: false }
-              : {}),
           });
         } catch (error) {
           lastError = error;

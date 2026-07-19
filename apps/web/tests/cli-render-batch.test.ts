@@ -288,13 +288,15 @@ describe("variant naming", () => {
 });
 
 describe("single-VPS Exclusive capacity", () => {
-  it("defaults to one render lane and rejects every direct CLI override above it", () => {
+  it("defaults to one render lane and accepts server-owned overrides up to four", () => {
     assert.equal(parseExclusiveRenderConcurrency(undefined), 1);
     assert.equal(parseExclusiveRenderConcurrency("1"), 1);
-    for (const value of ["0", "2", "8", "1.5", "not-a-number", " 1 "]) {
+    assert.equal(parseExclusiveRenderConcurrency("3"), 3);
+    assert.equal(parseExclusiveRenderConcurrency("4"), 4);
+    for (const value of ["0", "5", "8", "1.5", "not-a-number", " 1 "]) {
       assert.throws(
         () => parseExclusiveRenderConcurrency(value),
-        /concurrency must be exactly 1 .*single 30 GiB VPS/i,
+        /concurrency must be an integer from 1 to 4/i,
       );
     }
   });

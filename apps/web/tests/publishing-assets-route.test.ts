@@ -123,7 +123,7 @@ describe("standalone publishing assets API", () => {
       characterReferenceId: "peter_dapital",
       count: 0,
       requestKey: "avatar-batch-test",
-    }, /count must be an integer from 1 to 4/i);
+    }, /count must be an integer from 1 to 60/i);
     await expectBadRequest({
       action: "generate-copy-batch",
       mode: "guided",

@@ -968,14 +968,17 @@ function usage(): string {
   ].join("\n");
 }
 
-export function parseExclusiveRenderConcurrency(value: string | undefined): 1 {
+export function parseExclusiveRenderConcurrency(value: string | undefined): number {
   const raw = value ?? "1";
-  if (!/^\d+$/.test(raw) || Number(raw) !== 1) {
+  const parsed = Number(raw);
+  // Operator 2026-07-19: the 8-core/30GB VPS runs mostly idle under
+  // concurrency 1 — allow up to 4 Remotion browser workers per render.
+  if (!/^\d+$/.test(raw) || !Number.isInteger(parsed) || parsed < 1 || parsed > 4) {
     throw new Error(
-      "--concurrency must be exactly 1 for Exclusive production on the current single 30 GiB VPS.",
+      "--concurrency must be an integer from 1 to 4 for Exclusive production.",
     );
   }
-  return 1;
+  return parsed;
 }
 
 type CliArgs = {

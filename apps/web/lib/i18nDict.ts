@@ -1157,6 +1157,8 @@ export const ZH_DICT: Record<string, string> = {
   "{n} publish-ready": "{n} 个可发布",
   "No final videos match these filters.": "没有正式成片符合当前筛选条件。",
   "Load more": "加载更多",
+  "Load all": "加载全部",
+  "Download all (.txt)": "下载全部 (.txt)",
   "Provider health is cached. Secret values are never rendered.": "服务健康状态会缓存；密钥内容绝不会显示。",
   "Provider health is read from the VPS and cached. Secret values are never rendered.":
     "服务健康状态来自 VPS 并会缓存；密钥内容绝不会显示。",

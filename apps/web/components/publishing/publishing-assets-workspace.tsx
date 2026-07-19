@@ -253,7 +253,7 @@ export function PublishingAssetsWorkspace() {
   const [platform, setPlatform] = useState<Platform>("tiktok");
   const [characterReferenceId, setCharacterReferenceId] = useState("");
   const characterReferenceIdRef = useRef("");
-  const [avatarCount, setAvatarCount] = useState(2);
+  const [avatarCount, setAvatarCount] = useState(5);
   const [avatarBrief, setAvatarBrief] = useState("");
   const [copyMode, setCopyMode] = useState<CopyMode>("brand-auto");
   const [copyCount, setCopyCount] = useState(1);
@@ -261,6 +261,21 @@ export function PublishingAssetsWorkspace() {
 
   const [avatarResults, setAvatarResults] = useState<IdentityBundle[]>([]);
   const [copyResults, setCopyResults] = useState<CopyAsset[]>([]);
+
+  // Operator request: one-click plain-text document of every generated
+  // caption/hashtag set, assembled client-side from the visible results.
+  const downloadCopyResultsTxt = () => {
+    const doc = copyResults
+      .map((copy, index) => `#${index + 1}\n${copyFullText(copy)}`)
+      .join("\n\n----------------\n\n");
+    const blob = new Blob([doc], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `captions-${new Date().toISOString().slice(0, 10)}.txt`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
   const [avatarErrors, setAvatarErrors] = useState<BatchError[]>([]);
   const [copyErrors, setCopyErrors] = useState<BatchError[]>([]);
   const [avatarRecoveryReady, setAvatarRecoveryReady] = useState(false);
@@ -329,7 +344,7 @@ export function PublishingAssetsWorkspace() {
         storedAvatar.payload.platform === (nextPlatform ?? "tiktok") &&
         storedAvatar.payload.language === outputLanguageRef.current &&
         storedAvatar.payload.characterReferenceId === nextCharacterId &&
-        [1, 2, 4].includes(avatarCountValue) &&
+        [1, 5, 10, 30, 60].includes(avatarCountValue) &&
         typeof storedAvatar.payload.brief === "string",
       );
       if (storedAvatar && avatarRestorable) {
@@ -351,7 +366,7 @@ export function PublishingAssetsWorkspace() {
         storedCopy.payload.platform === (nextPlatform ?? "tiktok") &&
         storedCopy.payload.language === outputLanguageRef.current &&
         (storedCopyMode === "brand-auto" || storedCopyMode === "guided") &&
-        [1, 3, 5].includes(copyCountValue) &&
+        [1, 5, 10, 30, 60].includes(copyCountValue) &&
         typeof storedCopy.payload.topic === "string" &&
         (storedCopyMode !== "guided" || String(storedCopy.payload.topic).trim().length > 0),
       );
@@ -716,8 +731,10 @@ export function PublishingAssetsWorkspace() {
                 setAvatarErrors([]);
               }}>
                 <option value={1}>1</option>
-                <option value={2}>2</option>
-                <option value={4}>4</option>
+                <option value={5}>5</option>
+                <option value={10}>10</option>
+                <option value={30}>30</option>
+                <option value={60}>60</option>
               </select>
             </label>
             <details className="rounded-[12px] border border-border px-3 py-2.5">
@@ -837,8 +854,10 @@ export function PublishingAssetsWorkspace() {
               setCopyErrors([]);
             }}>
               <option value={1}>1</option>
-              <option value={3}>3</option>
               <option value={5}>5</option>
+              <option value={10}>10</option>
+              <option value={30}>30</option>
+              <option value={60}>60</option>
             </select>
           </label>
 
@@ -862,6 +881,12 @@ export function PublishingAssetsWorkspace() {
 
           {copyResults.length > 0 && (
             <div role="status" className="mt-5 grid gap-3">
+              <div className="flex justify-end">
+                <button type="button" onClick={downloadCopyResultsTxt} data-spatial-control data-spatial-button="glass" className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium">
+                  <Download className="h-3.5 w-3.5" />
+                  {t("Download all (.txt)")}
+                </button>
+              </div>
               {copyResults.map((copy) => (
                 <article key={copy.id} data-spatial-inset className="rounded-[16px] border border-border p-4">
                   <div className="flex items-start justify-between gap-3">

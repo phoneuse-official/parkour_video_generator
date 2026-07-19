@@ -28,7 +28,7 @@ function modelCandidates() {
     captionBody: `Brand-ready insight ${index + 1}: one useful angle, clear context, and no unsupported promise.`,
     hashtags: [
       "#dapital",
-      ...Array.from({ length: 9 }, (__, tagIndex) => `#lane${index + 1}tag${tagIndex + 1}`),
+      ...Array.from({ length: 3 }, (__, tagIndex) => `#lane${index + 1}tag${tagIndex + 1}`),
     ],
   }));
 }

@@ -301,7 +301,7 @@ async function post(request: NextRequest) {
       const referenceExists = (await listCompanyCharacterReferences(company.id))
         .some((reference) => reference.id === characterReferenceId);
       if (!referenceExists) throw new Error("The selected company character reference is unavailable.");
-      const count = boundedCount(body.count, 4);
+      const count = boundedCount(body.count, 60);
       const resolvedLanguage = language(body.language);
       const resolvedRequestKey = requestKey(body.requestKey);
       generationStarted = true;
@@ -341,7 +341,7 @@ async function post(request: NextRequest) {
     if (action === "generate-copy-batch") {
       const mode = body.mode === "brand-auto" || body.mode === "guided" ? body.mode : null;
       if (!mode) throw new Error("mode must be brand-auto or guided.");
-      const count = boundedCount(body.count, 5);
+      const count = boundedCount(body.count, 60);
       const resolvedLanguage = language(body.language);
       const resolvedRequestKey = requestKey(body.requestKey);
       const topic = typeof body.topic === "string" ? body.topic.normalize("NFKC").trim().slice(0, 5000) : "";

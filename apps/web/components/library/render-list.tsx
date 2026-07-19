@@ -137,27 +137,37 @@ export function RenderList() {
       else setLoadingMore(true);
       setError(null);
     }
-    const params = new URLSearchParams({ pipeline, limit: "36" });
-    if (query) params.set("query", query);
-    if (gate !== "all") params.set("gate", gate);
-    if (!reset && nextCursor) params.set("cursor", nextCursor);
     try {
-      const response = await fetch(`/api/library/renders?${params.toString()}`, { cache: "no-store" });
-      const payload = await response.json().catch(() => null) as {
-        renders?: LibraryRender[];
-        summary?: LibrarySummary;
-        nextCursor?: string | null;
-        error?: string;
-      } | null;
-      if (!response.ok || !Array.isArray(payload?.renders)) {
-        throw new Error(payload?.error || `Library failed (HTTP ${response.status}).`);
+      // Operator request: no repeated "Load more" clicking — follow the
+      // cursor chain to the end in one pass (server pages are capped at 100).
+      let pageCursor = reset ? null : nextCursor ?? null;
+      let first = true;
+      for (let page = 0; page < 200; page += 1) {
+        const params = new URLSearchParams({ pipeline, limit: "100" });
+        if (query) params.set("query", query);
+        if (gate !== "all") params.set("gate", gate);
+        if (pageCursor) params.set("cursor", pageCursor);
+        const response = await fetch(`/api/library/renders?${params.toString()}`, { cache: "no-store" });
+        const payload = await response.json().catch(() => null) as {
+          renders?: LibraryRender[];
+          summary?: LibrarySummary;
+          nextCursor?: string | null;
+          error?: string;
+        } | null;
+        if (!response.ok || !Array.isArray(payload?.renders)) {
+          throw new Error(payload?.error || `Library failed (HTTP ${response.status}).`);
+        }
+        const replace = reset && first;
+        setRenders((current) => replace
+          ? preserveSelection ? mergeUnique(current, payload.renders!) : payload.renders!
+          : mergeUnique(current, payload.renders!));
+        setSummary(payload.summary ?? EMPTY_SUMMARY);
+        setCursor(payload.nextCursor ?? null);
+        if (replace && !preserveSelection) setSelectedIds(new Set());
+        first = false;
+        if (!payload.nextCursor) break;
+        pageCursor = payload.nextCursor;
       }
-      setRenders((current) => reset
-        ? preserveSelection ? mergeUnique(current, payload.renders!) : payload.renders!
-        : mergeUnique(current, payload.renders!));
-      setSummary(payload.summary ?? EMPTY_SUMMARY);
-      setCursor(payload.nextCursor ?? null);
-      if (reset && !preserveSelection) setSelectedIds(new Set());
     } catch (reason) {
       if (!preserveSelection) {
         setError(reason instanceof Error ? reason.message : "Library failed to load.");
@@ -409,7 +419,7 @@ export function RenderList() {
 
       {cursor && !loading && (
         <button type="button" data-spatial-control data-spatial-button="glass" disabled={loadingMore} onClick={() => void load(false, cursor)} className="mx-auto inline-flex h-10 items-center gap-2 px-4 text-xs font-medium disabled:opacity-50">
-          {loadingMore && <LoaderCircle className="h-4 w-4 animate-spin" />}{t("Load more")}
+          {loadingMore && <LoaderCircle className="h-4 w-4 animate-spin" />}{t("Load all")}
         </button>
       )}
     </div>
