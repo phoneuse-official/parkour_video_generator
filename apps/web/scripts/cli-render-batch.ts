@@ -989,6 +989,10 @@ type CliArgs = {
   concurrency: number;
   execute: boolean;
   gate: boolean;
+  /** Operator speed mode: render + contract binding only. Skips the
+   * neutral-bg QA re-render and the Twelve Labs final gate; artifacts
+   * deliver as unscored instead of being quarantined. */
+  skipFinalGate: boolean;
   autoRepairGate: boolean;
   repairRounds: number;
   deliverDir: string | undefined;
@@ -1028,6 +1032,7 @@ function parseArgs(): CliArgs {
     // render a diagnostic file, but that file is quarantined and the item
     // returns failed instead of being counted as production output.
     gate: !hasFlag("no-gate"),
+    skipFinalGate: hasFlag("skip-final-gate"),
     autoRepairGate: hasFlag("auto-repair-gate"),
     // First-pass publish-ready rate is the production KPI. Allow one bounded
     // repair attempt, but never enter repeated paid QA/render loops.
@@ -1184,7 +1189,18 @@ async function runDapitalAutoRepair(params: {
 async function main(): Promise<number> {
   const args = parseArgs();
   await loadEnvFiles(WEB_ROOT);
-  if (args.gate) {
+  // Env form of --skip-final-gate so a live batch channel can flip the mode
+  // without changing its persisted scheduler command. Read after
+  // loadEnvFiles so /opt .env.local reaches it on release layouts.
+  if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1") {
+    args.skipFinalGate = true;
+  }
+  if (args.skipFinalGate) {
+    console.warn(
+      "[batch] OPERATOR SPEED MODE: neutral-bg QA render and Twelve Labs final gate are skipped; renders deliver as unscored.",
+    );
+  }
+  if (args.gate && !args.skipFinalGate) {
     const { isTwelveLabsConfigured } = await import("../lib/_node/twelveLabsConfig");
     if (!isTwelveLabsConfigured()) {
       console.error("Twelve Labs final QA is required for Exclusive production, but it is not configured.");
@@ -1553,7 +1569,10 @@ async function main(): Promise<number> {
       }
       let gateDecision: string | undefined;
       let gateReport: TwelveLabsGateReport | undefined;
-      if (args.gate) {
+      if (args.skipFinalGate) {
+        gateDecision = "skipped-operator-speed-mode";
+      }
+      if (args.gate && !args.skipFinalGate) {
         // Judge a neutral-background variant instead of the delivered file:
         // Pegasus repeatedly misattributed gameplay background action to the
         // overlay panels (four failed rounds of prompt-only exemptions), and
@@ -1627,7 +1646,7 @@ async function main(): Promise<number> {
           }
         }
       }
-      if (args.gate) {
+      if (args.gate && !args.skipFinalGate) {
         const persistedGateReport = await readGateSidecar(finalPath);
         if (!persistedGateReport || persistedGateReport.status !== "completed") {
           throw new Error("Twelve Labs final QA report was not persisted beside the render.");
@@ -1757,7 +1776,7 @@ async function main(): Promise<number> {
       // quarantines mostly-good paid renders. Only confirmed fail and
       // unscored output stay hard-quarantined (a completed mux without a
       // trusted score is still not a product).
-      if (publishGate.status !== "pass" && publishGate.status !== "repair") {
+      if (!args.skipFinalGate && publishGate.status !== "pass" && publishGate.status !== "repair") {
         await quarantineUnreadyRender(
           publishPath,
           `gate-${publishGate.status}-${publishReport?.decision ?? publishReport?.status ?? "missing"}`,
@@ -1850,6 +1869,14 @@ async function main(): Promise<number> {
   // A completed mux, cached file, or scored repair is not success. The caller
   // gets exit 0 only when every reserved item has a current, contract-bound,
   // publish-ready pass which was eligible for delivery.
+  if (args.skipFinalGate) {
+    // Operator speed mode has no gate scores by design: the batch succeeds
+    // when every item rendered and bound to its contract.
+    return results.length === workItems.length &&
+      results.every((result) => result.status !== "failed")
+      ? 0
+      : 1;
+  }
   return publishReadyBatchExitCode(results, workItems.length);
 }
 
