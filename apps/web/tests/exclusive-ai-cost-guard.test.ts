@@ -36,7 +36,12 @@ describe("Exclusive contract AI cost guard", () => {
     const playbook = await readFile(path.join(root, "lib/playbookBeatBroll.ts"), "utf8");
     assert.match(playbook, /const spanCandidate = contractBound \? null : await brollForSegment/);
     assert.match(playbook, /Each contract-selected AI line owns one paid still attempt/);
-    assert.match(playbook, /return generatedBrollForSegment\([\s\S]*contractBound: true/);
+    assert.match(playbook, /const secondAttempt = await generatedBrollForSegment\([\s\S]*?contractBound: true/);
+    // The second paid attempt remains the LAST paid call for a contract line:
+    // outside operator speed mode its outcome (including failure) is returned
+    // as-is, and the speed-mode branch only unlocks an unpaid library search.
+    assert.match(playbook, /if \(secondAttempt \|\| process\.env\.PARKOURFORGE_SKIP_FINAL_GATE !== "1"\) \{\s*return secondAttempt;/);
+    assert.match(playbook, /speedModeAiLibraryFallback = true/);
   });
 
   it("allows several contract-selected AI lines without turning one line into several calls", async () => {

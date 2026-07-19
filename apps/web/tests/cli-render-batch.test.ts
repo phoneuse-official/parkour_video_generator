@@ -568,6 +568,35 @@ describe("cached Exclusive composition trust", () => {
     assert.match(binding?.issues.join(" ") ?? "", /line 1/i);
   });
 
+  it("speed mode accepts a library clip on an ai-concept line; normal mode still rejects it", () => {
+    const libraryCovered = (): CliRenderProps => {
+      const props = cacheProps();
+      assert.ok(props.segments[1]);
+      props.segments[1].broll = null;
+      props.segments[1].brolls = [{
+        url: "/generated/broll/fallback-lib.mp4",
+        startFrame: 0,
+        endFrame: 60,
+        source: "manual",
+        mediaType: "video",
+        libraryClipId: "cluely-lib-clip",
+      }];
+      return props;
+    };
+    const selection = { companyId: "dapital", script: CACHE_SCRIPT, qualityContract: cacheContract() };
+
+    const normal = buildCompositionContractBindingAudit(libraryCovered(), selection);
+    assert.equal(normal?.bindingValid, false);
+
+    process.env.PARKOURFORGE_SKIP_FINAL_GATE = "1";
+    try {
+      const relaxed = buildCompositionContractBindingAudit(libraryCovered(), selection);
+      assert.equal(relaxed?.bindingValid, true, relaxed?.issues.join("; "));
+    } finally {
+      delete process.env.PARKOURFORGE_SKIP_FINAL_GATE;
+    }
+  });
+
   it("rejects a rendered line which does not use the asset reserved for that line", () => {
     const props = cacheProps();
     assert.ok(props.segments[0]?.brolls?.[0]);

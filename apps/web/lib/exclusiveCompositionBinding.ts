@@ -140,12 +140,20 @@ function buildBindingAudit(
     const continuation = line.continuePreviousVisual === true;
     const authorizedAssetsUsed = actualAssetIds.length > 0 &&
       actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId));
+    // Operator speed mode: an AI-concept line whose generation was blocked by
+    // the upstream content filter may be covered by a library clip instead
+    // (the operator's broll hierarchy ranks library above AI). Only the
+    // ai-concept rule relaxes; authorized-asset and continuation lines are
+    // unaffected, and unbound visuals stay forbidden.
+    const speedMode = process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1";
+    const aiConceptSatisfied = speedMode
+      ? (generatedVisualCount >= 1 || actualAssetIds.length >= 1) && unboundVisualCount === 0
+      : generatedVisualCount >= 1 && actualAssetIds.length === 0 && unboundVisualCount === 0;
     const visualBindingValid = continuation
       ? brolls.length === 0
       : authorizedAssetIds.length > 0
         ? authorizedAssetsUsed && generatedVisualCount === 0 && unboundVisualCount === 0
-        : line.allowAiConcept === true && generatedVisualCount >= 1 &&
-          actualAssetIds.length === 0 && unboundVisualCount === 0;
+        : line.allowAiConcept === true && aiConceptSatisfied;
     const valid = actualTextHash !== null && expectedHashes.has(actualTextHash) && visualBindingValid;
     if (!valid) {
       issues.push(`Rendered line ${line.lineNumber} does not match its reserved visual contract.`);

@@ -852,6 +852,10 @@ async function brollForSegment(params: {
 
   const contractAllowsAi = exclusiveContractLineAllowsAiFallback(params.contractLine);
   const contractHasAssets = (params.contractLine?.assetIds.length ?? 0) > 0;
+  // Speed mode only: set when a contract AI line exhausted every generation
+  // attempt against the upstream content filter. Unlocks the library search
+  // below (an empty assetIds filter would otherwise match zero clips).
+  let speedModeAiLibraryFallback = false;
   if (params.contractLine && contractAllowsAi && !contractHasAssets &&
     slot.librarySlot !== "proof_source" && !isProductSlot(slot)) {
     // Each contract-selected AI line owns one paid still attempt plus at most
@@ -875,7 +879,7 @@ async function brollForSegment(params: {
     // ported): the abandoned first request usually finishes past the guard
     // and lands in the deterministic disk cache (same seed/spec → same path),
     // so this is cheap or free.
-    return generatedBrollForSegment({
+    const secondAttempt = await generatedBrollForSegment({
       ...params,
       slot,
       text: contractText,
@@ -883,6 +887,18 @@ async function brollForSegment(params: {
       durationFrames,
       contractBound: true,
     });
+    if (secondAttempt || process.env.PARKOURFORGE_SKIP_FINAL_GATE !== "1") {
+      return secondAttempt;
+    }
+    // Operator speed mode: the upstream content filter can flap and block
+    // every retry. Rather than leaving the line empty (and failing the whole
+    // row), fall through to the library paths below — the operator's broll
+    // hierarchy ranks library footage above AI anyway, and the speed-mode
+    // binding audit accepts a library clip on an ai-concept line.
+    console.warn(
+      `[playbookBeatBroll:${playbook.companyId}] contract AI line blocked after all attempts; falling back to library (speed mode)`,
+    );
+    speedModeAiLibraryFallback = true;
   }
   if (
     !params.contractLine && params.preferGeneratedConcept &&
@@ -908,7 +924,10 @@ async function brollForSegment(params: {
     usedBrollUrls: params.usedBrollUrls,
     isPreReveal: params.isPreReveal,
     seed: params.seed,
-    requiredAssetIds: params.contractLine?.assetIds,
+    // The speed-mode AI fallback searches the slot's library freely (an empty
+    // contract assetIds filter would match nothing) under the normal
+    // relevance thresholds and pre-reveal rules.
+    requiredAssetIds: speedModeAiLibraryFallback ? undefined : params.contractLine?.assetIds,
   });
   if (gallery) {
     return gallery;
