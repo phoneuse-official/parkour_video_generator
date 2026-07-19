@@ -812,6 +812,10 @@ async function brollForSegment(params: {
   isPreReveal: boolean;
   preferGeneratedConcept?: boolean;
   contractLine?: ExclusiveVisualContractLine;
+  /** Reveal geometry for the operator's adaptive library/AI mix. */
+  segmentIndex?: number;
+  revealIndex?: number;
+  totalSegments?: number;
 }): Promise<FrameBroll | null> {
   const { playbook } = params;
   const beatConfig = playbook.beatBroll!;
@@ -858,25 +862,39 @@ async function brollForSegment(params: {
   let speedModeAiLibraryFallback = false;
   if (params.contractLine && contractAllowsAi && !contractHasAssets &&
     slot.librarySlot !== "proof_source" && !isProductSlot(slot)) {
-    // Operator 2026-07-19 (speed mode): after the brand reveal the library
-    // outranks AI in the broll hierarchy, and the operator flagged renders
-    // as under-using the cluely library. Post-reveal ai-concept lines try a
-    // relevance-thresholded library pick FIRST; AI covers only the lines no
-    // library clip fits. Pre-reveal lines keep AI-first (official content
-    // stays blocked before the reveal anyway).
-    if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1" && !params.isPreReveal) {
-      const libraryFirst = await galleryBrollForSegment({
-        playbook,
-        segment: params.segment,
-        slot,
-        text,
-        usedBrollUrls: params.usedBrollUrls,
-        isPreReveal: params.isPreReveal,
-        seed: params.seed,
-        requiredAssetIds: undefined,
-      });
-      if (libraryFirst) {
-        return libraryFirst;
+    // Operator broll policy (2026-07-19): the hook comes from the library;
+    // BEFORE the reveal AI carries the load; AFTER the reveal the mix depends
+    // on where the reveal landed — an early reveal leaves room to alternate
+    // AI and library, a late reveal makes the remaining lines library-first
+    // so the video still ships a healthy library share. Library picks stay
+    // relevance-thresholded; AI covers whatever the library can't.
+    if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1") {
+      const totalSegments = Math.max(1, params.totalSegments ?? 0);
+      const revealIndex = params.revealIndex ?? -1;
+      const segmentIndex = params.segmentIndex ?? -1;
+      const lateReveal = revealIndex >= 1 && revealIndex / totalSegments > 0.5;
+      const postRevealOrdinal = revealIndex >= 1 && segmentIndex > revealIndex
+        ? segmentIndex - revealIndex
+        : -1;
+      const tryLibraryFirst =
+        slot.librarySlot === "hook_graphic" ||
+        (!params.isPreReveal && postRevealOrdinal >= 0 && (
+          lateReveal || postRevealOrdinal % 2 === 1
+        ));
+      if (tryLibraryFirst) {
+        const libraryFirst = await galleryBrollForSegment({
+          playbook,
+          segment: params.segment,
+          slot,
+          text,
+          usedBrollUrls: params.usedBrollUrls,
+          isPreReveal: params.isPreReveal,
+          seed: params.seed,
+          requiredAssetIds: undefined,
+        });
+        if (libraryFirst) {
+          return libraryFirst;
+        }
       }
     }
     // Each contract-selected AI line owns one paid still attempt plus at most
@@ -1207,6 +1225,7 @@ export async function applyPlaybookBrollToFrameProps(
         usedGeneratedCount: generatedCount,
         usedVideoCount: videoCount,
         videoGenBudget, brandRefBudget, seed, usedBrollUrls,
+        segmentIndex: index, revealIndex, totalSegments: inputProps.segments.length,
         isPreReveal: isPreReveal(index),
         preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
         contractLine,
@@ -1324,6 +1343,9 @@ export async function applyPlaybookBrollToFrameProps(
           brandRefBudget,
           seed,
           usedBrollUrls,
+          segmentIndex: index,
+          revealIndex,
+          totalSegments: inputProps.segments.length,
           isPreReveal: isPreReveal(index),
           preferGeneratedConcept: !legacyRequiredAiUsed && index > 0 && index !== revealIndex && index < inputProps.segments.length - 1,
           contractLine,
