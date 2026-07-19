@@ -214,6 +214,8 @@ describe("VPS render scheduler gate", () => {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
+    // Operator 2026-07-19: two exclusive batches may run in parallel by
+    // default; the historical single-batch mutex stays reachable via env.
     const plan = planVpsSchedulerStarts({
       tasks: [exclusive("cluely", 80), exclusive("dapital", 90)],
       snapshot: snapshot(),
@@ -224,9 +226,26 @@ describe("VPS render scheduler gate", () => {
         maxStartsPerTick: 2,
       },
     });
-    assert.deepEqual(plan.startTaskIds, ["dapital"]);
-    assert.deepEqual(plan.holds.map((item) => item.taskId), ["cluely"]);
-    assert.match(plan.holds[0]?.reason ?? "", /another managed exclusive batch/);
+    assert.deepEqual(plan.startTaskIds, ["dapital", "cluely"]);
+    assert.deepEqual(plan.holds, []);
+
+    process.env.VPS_SCHEDULER_MAX_EXCLUSIVE_BATCHES = "1";
+    try {
+      const single = planVpsSchedulerStarts({
+        tasks: [exclusive("cluely", 80), exclusive("dapital", 90)],
+        snapshot: snapshot(),
+        policy: {
+          ...policy,
+          maxRunningHeavyTasks: 2,
+          maxRunningResourceUnits: 16,
+          maxStartsPerTick: 2,
+        },
+      });
+      assert.deepEqual(single.startTaskIds, ["dapital"]);
+      assert.match(single.holds[0]?.reason ?? "", /another managed exclusive batch/);
+    } finally {
+      delete process.env.VPS_SCHEDULER_MAX_EXCLUSIVE_BATCHES;
+    }
   });
 
   it("blocks a queued Exclusive while a managed supply-stage Exclusive is running", () => {
@@ -244,7 +263,26 @@ describe("VPS render scheduler gate", () => {
       status: "queued",
       attempts: 0,
     };
-    const plan = planVpsSchedulerStarts({
+    process.env.VPS_SCHEDULER_MAX_EXCLUSIVE_BATCHES = "1";
+    try {
+      const plan = planVpsSchedulerStarts({
+        tasks: [running, queued],
+        snapshot: snapshot(),
+        policy: {
+          ...policy,
+          maxRunningHeavyTasks: 2,
+          maxRunningResourceUnits: 16,
+          maxStartsPerTick: 2,
+        },
+      });
+      assert.deepEqual(plan.startTaskIds, []);
+      assert.deepEqual(plan.holds.map((item) => item.taskId), ["cluely-queued"]);
+    } finally {
+      delete process.env.VPS_SCHEDULER_MAX_EXCLUSIVE_BATCHES;
+    }
+
+    // Default posture (max 2): the second batch starts alongside the first.
+    const parallel = planVpsSchedulerStarts({
       tasks: [running, queued],
       snapshot: snapshot(),
       policy: {
@@ -254,8 +292,7 @@ describe("VPS render scheduler gate", () => {
         maxStartsPerTick: 2,
       },
     });
-    assert.deepEqual(plan.startTaskIds, []);
-    assert.deepEqual(plan.holds.map((item) => item.taskId), ["cluely-queued"]);
+    assert.deepEqual(parallel.startTaskIds, ["cluely-queued"]);
   });
 
   it("keeps a malformed stale lock fail-closed instead of guessing that its owner died", async () => {

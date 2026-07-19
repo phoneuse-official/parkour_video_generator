@@ -1526,11 +1526,16 @@ export function planVpsSchedulerStarts(options: {
     .filter((task) => task.status === "running" && task.resourceClass === "render-heavy")
     .reduce((sum, task) => sum + Math.max(1, task.resourceUnits ?? 1), 0);
   // Exclusive supply tasks later exec the renderer inside the same managed
-  // unit. Keep an explicit mutex instead of relying on an 8-unit default: an
-  // operator may raise the global unit budget, and old state may predate units.
-  let exclusiveRunningOrPlanned = options.tasks.some((task) =>
+  // unit. This was a hard mutex; the operator raised it (2026-07-19) so two
+  // 30-video runs can render in parallel on the idle 8-core VPS. The
+  // heavy-task and resource-unit gates below still bound total load.
+  const maxExclusiveBatches = (() => {
+    const parsed = Number(process.env.VPS_SCHEDULER_MAX_EXCLUSIVE_BATCHES ?? 2);
+    return Number.isInteger(parsed) ? Math.max(1, Math.min(4, parsed)) : 2;
+  })();
+  let exclusiveRunningOrPlannedCount = options.tasks.filter((task) =>
     task.status === "running" && task.kind === "exclusive-batch"
-  );
+  ).length;
   const maxStarts = Math.max(1, options.policy.maxStartsPerTick ?? 1);
   const startTaskIds: string[] = [];
   const holds: Array<{ taskId: string; reason: string }> = [];
@@ -1540,7 +1545,7 @@ export function planVpsSchedulerStarts(options: {
     .filter((task) => !task.runAfter || Date.parse(task.runAfter) <= now)
     .sort((left, right) => right.priority - left.priority || left.createdAt.localeCompare(right.createdAt));
   for (const task of queued) {
-    if (task.kind === "exclusive-batch" && exclusiveRunningOrPlanned) {
+    if (task.kind === "exclusive-batch" && exclusiveRunningOrPlannedCount >= maxExclusiveBatches) {
       holds.push({ taskId: task.id, reason: "another managed exclusive batch is running or already selected this tick" });
       continue;
     }
@@ -1552,7 +1557,7 @@ export function planVpsSchedulerStarts(options: {
     if (startTaskIds.length >= maxStarts) continue;
     startTaskIds.push(task.id);
     if (task.kind === "exclusive-batch") {
-      exclusiveRunningOrPlanned = true;
+      exclusiveRunningOrPlannedCount += 1;
     }
     if (task.resourceClass === "render-heavy") {
       runningHeavy += 1;
