@@ -11,10 +11,20 @@ export function isCallToActionText(
   const sentenceStart = String.raw`(?:^|[.!?]\s+)`;
   const leadIn = String.raw`(?:(?:okay|ok|fine|then|so|now|alright|great|please|just|you\s+can|you\s+should)[,:!.-]?\s+)*`;
   const directAction = new RegExp(
-    `${sentenceStart}${leadIn}(?:comment|dm|download|follow|save|tap|click|visit|search|reply|message|type|drop)\\b`,
+    `${sentenceStart}${leadIn}(?:comment|dm|download|follow|save|tap|click|visit|search|reply|message|type)\\b`,
     "i",
   );
   if (directAction.test(body)) return true;
+
+  // "drop" is only an audience action with an audience object ("drop a
+  // comment", "drop CALL below"). Bare "Drop the budget numbers" is workflow
+  // narration — treating it as a CTA rejected every writer draft that used
+  // the phrasing. Approved-token forms ("drop CALL") stay covered below.
+  const dropAction = new RegExp(
+    `${sentenceStart}${leadIn}drop\\b.{0,40}\\b(?:comments?|below|emoji|a follow|that word|your handle|code)\\b`,
+    "i",
+  );
+  if (dropAction.test(body)) return true;
 
   const resource = String.raw`(?:checklist|template|guide|list|link|repo|resource|watchlist|explainer|workflow|bio)`;
   const resourceAction = new RegExp(

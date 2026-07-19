@@ -20,6 +20,23 @@ describe("shared CTA text classifier", () => {
     }
   });
 
+  it("treats drop as a CTA only with an audience object", () => {
+    for (const text of [
+      "Drop a comment below and I will send it.",
+      "Drop your emoji below for the checklist.",
+      "Drop CALL and I'll send you the workflow.",
+    ]) {
+      assert.equal(isCallToActionText(text, ["CALL"]), true, text);
+    }
+    for (const text of [
+      "Drop the budget numbers. That project never had a budget slide.",
+      "Drop that habit before your next interview.",
+      "Drop the vendor issue too. He asked about the project.",
+    ]) {
+      assert.equal(isCallToActionText(text, ["CALL"]), false, text);
+    }
+  });
+
   it("leaves ordinary first-person link and checklist narration untouched", () => {
     for (const text of [
       "I send the link to my notes before comparing the original wording.",
