@@ -1152,6 +1152,27 @@ export async function applyPlaybookBrollToFrameProps(
     const segment = inputProps.segments[index];
     const contractLine = contractLines.get(segment.lineNumber);
     if (exclusiveContractLineContinuesPreviousVisual(contractLine)) {
+      // Operator 2026-07-20 (speed mode): plain gameplay gaps on every short
+      // reaction line read as "too empty". Cluely now has a real family-guy
+      // meme pool, so continuation lines try a relevance-thresholded
+      // reaction-meme pick; lines with no fitting meme stay a gameplay gap.
+      if (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1") {
+        const reactionSlot = playbook.beatBroll!.slots.find((item) => item.isReactionMeme);
+        const memePick = reactionSlot ? await galleryBrollForSegment({
+          playbook,
+          segment,
+          slot: reactionSlot,
+          text: segment.text,
+          usedBrollUrls,
+          isPreReveal: isPreReveal(index),
+          seed,
+          requiredAssetIds: undefined,
+        }) : null;
+        if (memePick) {
+          segments.push({ ...segment, broll: null, brolls: [memePick] });
+          continue;
+        }
+      }
       segments.push({ ...segment, broll: null, brolls: [] });
       continue;
     }

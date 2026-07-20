@@ -119,9 +119,19 @@ export async function synthesizeSpeechDetailed(params: {
             text: params.text,
             reference_id: referenceId,
             // Higher temperature/top_p = more dynamic, less flat delivery
-            // (operator: the voices sounded lifeless). Tunable via env.
-            temperature: Number(process.env.FISH_TTS_TEMPERATURE ?? 0.9),
-            top_p: Number(process.env.FISH_TTS_TOP_P ?? 0.9),
+            // (operator: the voices sounded lifeless; 2026-07-20: Stewie
+            // still reads flat, so voices get per-character overrides —
+            // FISH_TTS_TEMPERATURE_STEWIE etc., keyed by the voice env name).
+            temperature: Number(
+              process.env[`FISH_TTS_TEMPERATURE_${params.voice.referenceEnvVar.replace(/_FISH_REFERENCE_ID$/, "")}`] ??
+              process.env.FISH_TTS_TEMPERATURE ??
+              (params.voice.referenceEnvVar.startsWith("STEWIE") ? 1.0 : 0.9),
+            ),
+            top_p: Number(
+              process.env[`FISH_TTS_TOP_P_${params.voice.referenceEnvVar.replace(/_FISH_REFERENCE_ID$/, "")}`] ??
+              process.env.FISH_TTS_TOP_P ??
+              (params.voice.referenceEnvVar.startsWith("STEWIE") ? 0.95 : 0.9),
+            ),
             prosody: {
               speed: params.voice.speed ?? 1.0,
               volume: 0.0,

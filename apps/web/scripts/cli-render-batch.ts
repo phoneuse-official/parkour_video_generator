@@ -260,8 +260,20 @@ export function buildAudioMixGraph(
       inputArgs.push("-i", narrationPath);
       const rate = segment.audioPlaybackRate ?? 1;
       const atempo = Math.abs(rate - 1) > 1e-6 ? `,atempo=${rate.toFixed(4)}` : "";
+      // Fish's Peter reference synthesizes ~9dB quieter than Stewie (measured
+      // 2026-07-20: peter mean -30.8dB vs stewie -21.5dB, peaks -13.5 vs -4).
+      // Equalize per speaker; env-tunable without a deploy.
+      const speaker = String(segment.speaker ?? "").toLowerCase();
+      const speakerGainDb = Number(
+        process.env[`NARRATION_GAIN_DB_${speaker.toUpperCase()}`] ??
+        (speaker === "peter" ? 8 : 0),
+      );
       const gain = narrationGainForText(segment.text);
-      const volume = Math.abs(gain - 1) > 1e-6 ? `,volume=${gain.toFixed(3)}` : "";
+      const volumeParts = [
+        Number.isFinite(speakerGainDb) && Math.abs(speakerGainDb) > 1e-6 ? `volume=${speakerGainDb.toFixed(1)}dB` : "",
+        Math.abs(gain - 1) > 1e-6 ? `volume=${gain.toFixed(3)}` : "",
+      ].filter(Boolean);
+      const volume = volumeParts.length > 0 ? `,${volumeParts.join(",")}` : "";
       filters.push(
         `[${inputIndex}:a]${MONO_48K}${atempo}${volume},apad,atrim=0:${durationSec.toFixed(3)},asetpts=N/SR/TB[${label}]`,
       );
@@ -1100,7 +1112,8 @@ export function isTrustedCachedCompositionAudit(
       stored.continuePreviousVisual === (line.continuePreviousVisual === true) &&
       sameStrings(stored.authorizedAssetIds, authorizedAssetIds) &&
       (line.continuePreviousVisual === true
-        ? stored.actualAssetIds.length === 0 && stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0
+        ? (stored.generatedVisualCount === 0 && stored.unboundVisualCount === 0 &&
+          (stored.actualAssetIds.length === 0 || speedMode))
         : authorizedAssetIds.length > 0
           ? stored.actualAssetIds.length > 0 &&
             stored.actualAssetIds.every((assetId) => authorizedAssetIds.includes(assetId)) &&

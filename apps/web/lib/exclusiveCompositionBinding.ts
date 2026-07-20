@@ -154,7 +154,10 @@ function buildBindingAudit(
       ? (generatedVisualCount >= 1 || actualAssetIds.length >= 1 || brolls.length === 0) && unboundVisualCount === 0
       : generatedVisualCount >= 1 && actualAssetIds.length === 0 && unboundVisualCount === 0;
     const visualBindingValid = continuation
-      ? brolls.length === 0
+      // Speed mode: a continuation line may carry a reaction meme from the
+      // library instead of a bare gameplay gap (operator: too empty).
+      ? (brolls.length === 0 ||
+        (speedMode && actualAssetIds.length >= 1 && generatedVisualCount === 0 && unboundVisualCount === 0))
       : authorizedAssetIds.length > 0
         ? authorizedAssetsUsed && generatedVisualCount === 0 && unboundVisualCount === 0
         : line.allowAiConcept === true && aiConceptSatisfied;

@@ -237,7 +237,7 @@ describe("buildAudioMixGraph", () => {
     // 90 frames @30fps with playback rate 1.15 -> atempo, padded/trimmed to 3s.
     assert.equal(
       filters[0],
-      "[0:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono,atempo=1.1500,apad,atrim=0:3.000,asetpts=N/SR/TB[s0]",
+      "[0:a]aresample=48000,aformat=sample_fmts=s16:sample_rates=48000:channel_layouts=mono,atempo=1.1500,volume=8.0dB,apad,atrim=0:3.000,asetpts=N/SR/TB[s0]",
     );
     // Missing narration renders silence for the segment's 5s.
     assert.equal(filters[1], "anullsrc=r=48000:cl=mono,atrim=0:5.000,asetpts=N/SR/TB[s1]");
