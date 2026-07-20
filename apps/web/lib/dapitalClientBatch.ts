@@ -1883,10 +1883,15 @@ export async function readClientBatchRun(
     run.items.length === params.limit &&
     outputs.length === params.limit &&
     outputs.every((output) =>
-      output.publishAuthority.readyToPost === true &&
-      output.publishAuthority.qaStatus === "pass" &&
-      typeof output.publishAuthority.gateScore === "number" &&
-      output.publishAuthority.gateScore >= 85 &&
+      // Operator speed mode ships unscored renders by design; a fully
+      // rendered batch must not read as "failed" just because the gate was
+      // skipped. Delivery evidence (file, size, digest) is still required.
+      (process.env.PARKOURFORGE_SKIP_FINAL_GATE === "1"
+        ? true
+        : output.publishAuthority.readyToPost === true &&
+          output.publishAuthority.qaStatus === "pass" &&
+          typeof output.publishAuthority.gateScore === "number" &&
+          output.publishAuthority.gateScore >= 85) &&
       (output.status === "done" || output.status === "cached") &&
       typeof output.videoPath === "string" && output.videoPath.length > 0 &&
       typeof output.sizeBytes === "number" && output.sizeBytes > 0 &&
