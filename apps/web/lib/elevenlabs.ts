@@ -145,12 +145,14 @@ export async function synthesizeSpeechDetailed(params: {
       if (response?.ok) break;
       if (response && response.status < 500) break;
       if (response) {
+        // Consume the 5xx body exactly once and drop the response — the
+        // error path below must never re-read an already-consumed body.
         lastFailure = `Fish Audio TTS failed (${response.status}): ${await response.text().catch(() => "")}`;
+        response = null;
       }
       if (attempt + 1 < maxAttempts) {
         console.warn(`[tts] Fish attempt ${attempt + 1}/${maxAttempts} failed; retrying: ${lastFailure.slice(0, 160)}`);
         await new Promise((resolve) => setTimeout(resolve, 1_000 + attempt * 1_500));
-        response = null;
       }
     }
     if (!response) {
