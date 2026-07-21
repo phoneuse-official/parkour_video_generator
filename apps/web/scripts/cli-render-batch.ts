@@ -1709,6 +1709,10 @@ async function main(): Promise<number> {
         args.autoRepairGate &&
         (args.company === "dapital" || args.company === "cluely") &&
         args.gate &&
+        // Speed mode has no gate scores: every render reads unscored, which
+        // would push EVERY item into a scoreless repair loop. Repair only
+        // makes sense when the Twelve Labs gate actually ran.
+        !args.skipFinalGate &&
         !sourceGate.readyToPost
       ) {
         console.log(`[${item.number}] auto repair gate ${variantId}: decision=${gateReport?.decision ?? "missing"} score=${gateReport?.publishScore ?? "n/a"}`);
