@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { CheckCircle2, Download, Eye, RotateCcw, Star, X } from "lucide-react";
 import { useLanguage, useT } from "@/lib/i18n";
@@ -32,6 +33,12 @@ export function RenderCard({
   const { lang } = useLanguage();
   const dateLocale = lang === "zh" ? "zh-CN" : undefined;
   const [previewOpen, setPreviewOpen] = useState(false);
+  // The card sits inside a glass surface whose backdrop-filter creates a
+  // containing block, so a `position: fixed` overlay rendered inline lands
+  // relative to the CARD instead of the viewport (operator: "预览窗口会跑到
+  // 很下面"). Portal the dialog to <body> so it is always viewport-centred.
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => setPortalReady(true), []);
   const returnHref =
     render.pipeline === "remix"
       ? "/create?mode=remix"
@@ -158,7 +165,7 @@ export function RenderCard({
         </div>
       </article>
 
-      {previewOpen && (
+      {previewOpen && portalReady && createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -196,7 +203,8 @@ export function RenderCard({
               />
             </div>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
