@@ -3557,15 +3557,13 @@ def run_proven_extract(
     )
     if hard_ad_start_sec is not None:
         command.extend(["--hard-ad-start-sec", f"{hard_ad_start_sec:.3f}"])
-    # Declare the source's own subtitle-layer zones to the internal QA so a
-    # passthrough caption inside them is not re-flagged/greened (mirrors the
-    # hard-ad scope; empty/missing profile leaves behavior unchanged).
-    scope_profile = run_dir / f"{original_path.stem}_negative_profile.json"
-    scope_windows = _subtitle_scope_windows_from_profile(scope_profile) if scope_profile.exists() else []
-    if scope_windows:
-        scope_file = run_dir / f"{original_path.stem}_subtitle_passthrough_scope.json"
-        scope_file.write_text(json.dumps(scope_windows, ensure_ascii=False), encoding="utf-8")
-        command.extend(["--subtitle-passthrough-windows", str(scope_file)])
+    # The source's subtitle-layer zones are derived downstream by
+    # run_v1_precise_pipeline.derive_subtitle_passthrough_scope, which is the
+    # only script that accepts --subtitle-passthrough-windows. Passing the
+    # flag here sent it to run_proven_pipeline.py, which rejects unknown
+    # arguments — and because the negative profile only exists after a first
+    # attempt, EVERY retry of an interrupted job crashed with an argparse
+    # usage error. Leave the scope to the script that owns it.
     stdout = run_process(
         command,
         on_heartbeat=lambda: heartbeat_proven_extract(job_id, run_dir, original_path.stem),
