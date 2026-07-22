@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { loadEnvFiles } from "./loadEnv";
+import { downloadPublicBytes } from "./safeRemoteDownload";
 
 /**
  * Text-to-video generation for AI b-roll. Provider-agnostic:
@@ -26,6 +27,26 @@ const POLL_INTERVAL_MS = 12_000;
 /** PixVerse clips land in ~25s — poll faster than the 2-min providers. */
 const PIXVERSE_POLL_INTERVAL_MS = 6_000;
 const POLL_TIMEOUT_MS = 8 * 60_000;
+const MAX_GENERATED_VIDEO_BYTES = 250_000_000;
+
+async function downloadGeneratedVideo(url: string, allowedHostnames?: readonly string[]): Promise<Buffer> {
+  return downloadPublicBytes(url, {
+    maxBytes: MAX_GENERATED_VIDEO_BYTES,
+    timeoutMs: 180_000,
+    allowedHostnames,
+    allowedContentTypePrefixes: ["video/", "application/octet-stream", "binary/octet-stream"],
+  });
+}
+
+export function authorizedGeminiDownloadUrl(uri: string, base: string, key: string): { url: string; hostname: string } {
+  const expectedHost = new URL(base).hostname.toLowerCase();
+  const downloadUrl = new URL(uri);
+  if (downloadUrl.protocol !== "https:" || downloadUrl.hostname.toLowerCase() !== expectedHost) {
+    throw new Error("gemini-veo: download URI must use HTTPS on the configured Gemini API host");
+  }
+  downloadUrl.searchParams.set("key", key);
+  return { url: downloadUrl.toString(), hostname: expectedHost };
+}
 
 function relayHostAndKey(): { host: string; key: string } | null {
   const base = process.env.OPENAI_BASE_URL?.trim();
@@ -199,11 +220,7 @@ async function pollAndDownloadPixverseVideo(
       // The clip is already billed — retry a flaky CDN download on the next
       // poll (status stays 1) instead of abandoning the paid generation.
       try {
-        const download = await fetch(resp.url);
-        if (!download.ok) {
-          throw new Error(`pixverse-relay: video download failed (HTTP ${download.status})`);
-        }
-        return Buffer.from(await download.arrayBuffer());
+        return await downloadGeneratedVideo(resp.url);
       } catch (error) {
         downloadFailures += 1;
         if (downloadFailures >= 3) throw error;
@@ -257,11 +274,7 @@ async function generateWithKlingRelay(params: {
       if (!url) {
         throw new Error("kling-relay: succeeded without a video url");
       }
-      const download = await fetch(url);
-      if (!download.ok) {
-        throw new Error(`kling-relay: video download failed (HTTP ${download.status})`);
-      }
-      return Buffer.from(await download.arrayBuffer());
+      return downloadGeneratedVideo(url);
     }
     if (status === "failed") {
       throw new Error(`kling-relay: generation failed: ${data?.task_status_msg ?? "unknown"}`);
@@ -305,11 +318,8 @@ async function generateWithGeminiVeo(params: {
       if (!uri) {
         throw new Error(`gemini-veo: done without video uri: ${JSON.stringify(poll).slice(0, 200)}`);
       }
-      const download = await fetch(`${uri}${uri.includes("?") ? "&" : "?"}key=${key}`);
-      if (!download.ok) {
-        throw new Error(`gemini-veo: download failed (HTTP ${download.status})`);
-      }
-      return Buffer.from(await download.arrayBuffer());
+      const authorized = authorizedGeminiDownloadUrl(uri, base, key);
+      return downloadGeneratedVideo(authorized.url, [authorized.hostname]);
     }
   }
   throw new Error("gemini-veo: operation timed out");

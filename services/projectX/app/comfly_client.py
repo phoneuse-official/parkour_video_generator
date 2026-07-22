@@ -10,6 +10,11 @@ from base64 import b64decode
 from typing import Any
 
 from .config import COMFLY_API_KEY_FILE, COMFLY_BASE_URL, load_secret
+from .url_safety import PublicUrlError, download_public_bytes
+
+
+MAX_GENERATED_VIDEO_BYTES = 250_000_000
+MAX_GENERATED_IMAGE_BYTES = 50_000_000
 
 
 class ComflyError(RuntimeError):
@@ -281,10 +286,13 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise ComflyError("Comfly video payload contained invalid base64.") from exc
     video_url = extract_video_url(payload)
     if video_url:
-        request = urllib.request.Request(video_url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
-                return response.read(), video_url
+            return download_public_bytes(
+                video_url,
+                timeout=180,
+                max_bytes=MAX_GENERATED_VIDEO_BYTES,
+                content_type_prefixes=("video/", "application/octet-stream", "binary/octet-stream"),
+            ), video_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise ComflyError(f"Comfly video download failed HTTP {exc.code}: {body[:300]}") from exc
@@ -292,6 +300,8 @@ def extract_video_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise ComflyError(f"Comfly video download failed: {exc.reason}") from exc
         except (TimeoutError, socket.timeout) as exc:
             raise ComflyError("Comfly video download timed out.") from exc
+        except PublicUrlError as exc:
+            raise ComflyError(f"Comfly video download was rejected: {exc}") from exc
     return None, ""
 
 
@@ -308,10 +318,13 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
         except ValueError as exc:
             raise ComflyError("Comfly image payload contained invalid base64.") from exc
     if image_url:
-        request = urllib.request.Request(image_url, headers={"User-Agent": "Mozilla/5.0 ProjectX/1.0"})
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
-                return response.read(), image_url
+            return download_public_bytes(
+                image_url,
+                timeout=45,
+                max_bytes=MAX_GENERATED_IMAGE_BYTES,
+                content_type_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
+            ), image_url
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise ComflyError(f"Comfly image download failed HTTP {exc.code}: {body[:300]}") from exc
@@ -319,6 +332,8 @@ def extract_image_bytes(payload: dict[str, Any]) -> tuple[bytes | None, str]:
             raise ComflyError(f"Comfly image download failed: {exc.reason}") from exc
         except (TimeoutError, socket.timeout) as exc:
             raise ComflyError("Comfly image download timed out.") from exc
+        except PublicUrlError as exc:
+            raise ComflyError(f"Comfly image download was rejected: {exc}") from exc
     return None, ""
 
 

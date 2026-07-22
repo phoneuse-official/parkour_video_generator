@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import socket
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -23,6 +25,34 @@ def fake_getaddrinfo(hostname: str, *args, **kwargs):
 
 
 class PublicUrlSafetyTests(unittest.TestCase):
+    def test_public_opener_connects_to_the_pinned_address(self) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"pinned")
+
+            def log_message(self, _format: str, *_args) -> None:
+                return None
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            request = url_safety.urllib.request.Request(
+                f"http://transport.example:{server.server_port}/asset"
+            )
+            with (
+                mock.patch.object(url_safety, "validate_public_http_url", side_effect=lambda value: value),
+                mock.patch.object(url_safety, "_pinned_addresses_for_url", return_value=("127.0.0.1",)),
+            ):
+                with url_safety.open_public_url(request, timeout=2) as response:
+                    self.assertEqual(response.read(), b"pinned")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_allows_public_http_urls(self) -> None:
         with mock.patch.object(url_safety.socket, "getaddrinfo", side_effect=fake_getaddrinfo):
             self.assertEqual(
