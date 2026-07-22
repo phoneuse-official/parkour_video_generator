@@ -19,6 +19,7 @@ import {
   markArtifactSuperseded,
   repointRenderArtifactAlias,
   type RenderArtifact,
+  enqueueRenderCoverJob,
   upsertRenderArtifact,
   withRenderArtifactTransaction,
 } from "@/lib/renderArtifactStore";
@@ -45,6 +46,8 @@ export type RemixWorkerJob = {
   source_ref?: string;
   remixSourceKey?: string;
   remix_source_key?: string;
+  deliveryRootId?: string;
+  delivery_root_id?: string;
   finalPath?: string;
   final_path?: string;
   updatedAt?: string;
@@ -210,6 +213,20 @@ function groupTitle(root: RemixWorkerJob, rootId: string): string {
  * Map every remix artifact group id ("remix:<root job>") to the source key of
  * the lineage it belongs to, for the jobs the worker still holds.
  */
+/**
+ * Which hand-over this lineage belongs to.
+ *
+ * A run that tops up, repairs or re-renders part of an existing delivery says
+ * so by carrying that delivery's id, and its videos rejoin the original card.
+ * Everything else is its own delivery — including a fresh cut of a reel that
+ * has been delivered before, which is a second hand-over, not a continuation.
+ * Grouping on the source reel instead would fold two independent client
+ * deliveries together and mix up their download receipts and archive state.
+ */
+export function deliveryRootId(root: RemixWorkerJob, fallbackBatchId: string): string {
+  return stringValue(root.deliveryRootId, root.delivery_root_id) || fallbackBatchId;
+}
+
 export function remixGroupSourceKeys(jobs: RemixWorkerJob[]): Map<string, string> {
   const byId = new Map<string, RemixWorkerJob>();
   for (const job of jobs) {
@@ -434,6 +451,7 @@ export async function syncRemixArtifactsFromJobs(
     aliasGroupId: string;
     aliasGroupTitle: string;
     sourceKey?: string;
+    deliveryRoot: string;
     index?: number;
     title: string;
   }> = [];
@@ -476,6 +494,7 @@ export async function syncRemixArtifactsFromJobs(
       const aliasGroupId = `remix:${rootId}`;
       const aliasGroupTitle = groupTitle(root, rootId);
       const sourceKey = rootSourceKey(root);
+      const deliveryRoot = deliveryRootId(root, aliasGroupId);
       if (
         currentAlias?.sourceFingerprint === source.fingerprint &&
         currentAlias.groupId === aliasGroupId &&
@@ -516,6 +535,7 @@ export async function syncRemixArtifactsFromJobs(
         aliasGroupId,
         aliasGroupTitle,
         sourceKey,
+        deliveryRoot,
         index,
         title,
       });
@@ -538,6 +558,7 @@ export async function syncRemixArtifactsFromJobs(
         aliasGroupId,
         aliasGroupTitle,
         sourceKey,
+        deliveryRoot,
         index,
         title,
       } = staged;
@@ -553,6 +574,7 @@ export async function syncRemixArtifactsFromJobs(
         batchId: rootId,
         groupId: `remix:${rootId}`,
         sourceKey,
+        deliveryRootId: deliveryRoot,
         title,
         filePath: snapshot.authorityPath,
         sizeBytes: snapshot.size,
@@ -602,6 +624,9 @@ export async function syncRemixArtifactsFromJobs(
           metadata: { ...current.metadata, reactivatedByWorkerJobId: jobId },
         });
       }
+      // One cover per delivery, queued not extracted: this is inside the index
+      // transaction, so it must stay a single cheap insert.
+      enqueueRenderCoverJob(deliveryRoot, current.id);
       const repointed = repointRenderArtifactAlias(semanticId, current.id, {
         sourceFingerprint: snapshot.fingerprint,
         groupId: aliasGroupId,

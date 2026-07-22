@@ -31,6 +31,8 @@ export type RenderArtifact = {
   groupId: string;
   /** Original source identity, shared by every lineage re-cut from it. */
   sourceKey?: string;
+  /** The hand-over this belongs to; top-ups inherit the original's id. */
+  deliveryRootId?: string;
   title: string;
   filePath: string;
   href?: string;
@@ -368,6 +370,12 @@ const ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS: Array<[string, string]> = [
   // group id, so without this the Library shows one reel as two unrelated
   // batches. Nullable: pre-existing rows and non-remix pipelines have none.
   ["source_key", "TEXT"],
+  // The delivery this artifact belongs to. A top-up, repair or re-run that
+  // fills out an existing hand-over inherits the original delivery's id, so it
+  // lands back on the same Library card; a genuinely new delivery gets its own
+  // even when it re-cuts the same source reel. Nullable: rows without one fall
+  // back to their own batch id, which is the common case.
+  ["delivery_root_id", "TEXT"],
 ];
 
 function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
@@ -415,6 +423,23 @@ function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
         ON render_artifact_download_receipts(artifact_id, downloaded_at DESC);
       CREATE INDEX IF NOT EXISTS idx_render_artifacts_availability
         ON render_artifacts(availability, pipeline, updated_at DESC, id DESC);
+
+      -- One representative cover per delivery, not one per video: the Library
+      -- is browsed and downloaded a batch at a time. The delivery id is the
+      -- primary key, so enqueuing is idempotent by construction and indexing
+      -- the 70th variant of a batch cannot queue a 70th extraction.
+      CREATE TABLE IF NOT EXISTS render_cover_jobs (
+        delivery_id TEXT PRIMARY KEY,
+        artifact_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK(status IN ('pending', 'done', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_render_cover_jobs_pending
+        ON render_cover_jobs(status, attempts, created_at);
     `);
     database.exec("COMMIT;");
   } catch (error) {
@@ -461,6 +486,9 @@ function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
     batchId: typeof row.batch_id === "string" ? row.batch_id : undefined,
     groupId: String(row.group_id),
     sourceKey: typeof row.source_key === "string" && row.source_key ? row.source_key : undefined,
+    deliveryRootId: typeof row.delivery_root_id === "string" && row.delivery_root_id
+      ? row.delivery_root_id
+      : undefined,
     title: String(row.title),
     filePath: String(row.file_path),
     href: typeof row.href === "string" ? row.href : undefined,
@@ -565,7 +593,7 @@ function artifactValues(input: MaterializedRenderArtifactInput, now: string): un
   return [
     input.id, input.variantId, input.companyId ?? null, input.pipeline, input.role,
     input.sourceId ?? null, input.parentArtifactId ?? null, input.batchId ?? null,
-    input.groupId, input.sourceKey ?? null, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
+    input.groupId, input.sourceKey ?? null, input.deliveryRootId ?? null, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
     input.sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
     input.gateDecision ?? null, JSON.stringify(input.gateIssues), input.gateReportPath ?? null,
     input.readyToPost ? 1 : 0, input.availability, input.missingSince ?? null, input.missingObservations,
@@ -578,7 +606,8 @@ const ARTIFACT_UPDATE_ASSIGNMENTS = `
   variant_id=excluded.variant_id, company_id=excluded.company_id,
   pipeline=excluded.pipeline, role=excluded.role, source_id=excluded.source_id,
   parent_artifact_id=excluded.parent_artifact_id, batch_id=excluded.batch_id,
-  group_id=excluded.group_id, source_key=excluded.source_key, title=excluded.title, file_path=excluded.file_path,
+  group_id=excluded.group_id, source_key=excluded.source_key,
+  delivery_root_id=excluded.delivery_root_id, title=excluded.title, file_path=excluded.file_path,
   href=excluded.href, cover_path=excluded.cover_path, size_bytes=excluded.size_bytes,
   duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
   gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
@@ -600,6 +629,7 @@ const ARTIFACT_CHANGED_PREDICATE = `
   render_artifacts.batch_id IS NOT excluded.batch_id OR
   render_artifacts.group_id IS NOT excluded.group_id OR
   render_artifacts.source_key IS NOT excluded.source_key OR
+  render_artifacts.delivery_root_id IS NOT excluded.delivery_root_id OR
   render_artifacts.title IS NOT excluded.title OR
   render_artifacts.file_path IS NOT excluded.file_path OR
   render_artifacts.href IS NOT excluded.href OR
@@ -623,12 +653,12 @@ const ARTIFACT_CHANGED_PREDICATE = `
 const ARTIFACT_INSERT_PREFIX = `
     INSERT INTO render_artifacts (
       id, variant_id, company_id, pipeline, role, source_id, parent_artifact_id,
-      batch_id, group_id, source_key, title, file_path, href, cover_path, size_bytes,
+      batch_id, group_id, source_key, delivery_root_id, title, file_path, href, cover_path, size_bytes,
       duration_sec, qa_status, gate_score, gate_decision, gate_issues_json,
       gate_report_path, ready_to_post, availability, missing_since, missing_observations,
       repair_round, superseded_by,
       metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 function directArtifact(id: string): RenderArtifact | null {
@@ -1547,4 +1577,86 @@ export function markArtifactSuperseded(id: string, supersededBy: string): Render
 export function closeRenderArtifactStoreForTests(): void {
   singleton?.close();
   singleton = null;
+}
+
+export type RenderCoverJob = {
+  deliveryId: string;
+  artifactId: string;
+  status: "pending" | "done" | "failed";
+  attempts: number;
+  lastError?: string;
+};
+
+/** Give up after this many failed extractions so one bad file cannot spin. */
+export const RENDER_COVER_JOB_MAX_ATTEMPTS = 4;
+
+/**
+ * Register that a delivery needs a cover. Idempotent on the delivery id, so
+ * indexing the 70th variant of a batch is a no-op rather than a 70th job.
+ *
+ * This runs inside the artifact index path and must stay a single cheap write:
+ * extraction itself is deliberately somebody else's problem (the background
+ * processor), because ffmpeg in the request path is what made the Library API
+ * take a minute during a bulk backfill.
+ */
+export function enqueueRenderCoverJob(deliveryId: string, artifactId: string): void {
+  if (!deliveryId.trim() || !artifactId.trim()) return;
+  const now = new Date().toISOString();
+  db().prepare(`
+    INSERT INTO render_cover_jobs (delivery_id, artifact_id, status, attempts, created_at, updated_at)
+    VALUES (?, ?, 'pending', 0, ?, ?)
+    ON CONFLICT(delivery_id) DO NOTHING
+  `).run(deliveryId, artifactId, now, now);
+}
+
+export function listPendingRenderCoverJobs(limit = 5): RenderCoverJob[] {
+  const rows = db().prepare(`
+    SELECT delivery_id, artifact_id, status, attempts, last_error
+    FROM render_cover_jobs
+    WHERE status = 'pending' AND attempts < ?
+    ORDER BY attempts ASC, created_at ASC
+    LIMIT ?
+  `).all(RENDER_COVER_JOB_MAX_ATTEMPTS, Math.max(1, limit));
+  return rows.map((row) => ({
+    deliveryId: String(row.delivery_id),
+    artifactId: String(row.artifact_id),
+    status: String(row.status) as RenderCoverJob["status"],
+    attempts: Number(row.attempts ?? 0),
+    lastError: typeof row.last_error === "string" ? row.last_error : undefined,
+  }));
+}
+
+export function completeRenderCoverJob(deliveryId: string): void {
+  db().prepare(`
+    UPDATE render_cover_jobs SET status = 'done', last_error = NULL, updated_at = ?
+    WHERE delivery_id = ?
+  `).run(new Date().toISOString(), deliveryId);
+}
+
+/**
+ * Record a failed attempt. The job stays pending so it retries, and only
+ * crosses into 'failed' once it is out of attempts — a transient unreadable
+ * file should not permanently cost the batch its cover.
+ */
+export function failRenderCoverJob(deliveryId: string, message: string): void {
+  db().prepare(`
+    UPDATE render_cover_jobs
+    SET attempts = attempts + 1,
+        last_error = ?,
+        status = CASE WHEN attempts + 1 >= ? THEN 'failed' ELSE 'pending' END,
+        updated_at = ?
+    WHERE delivery_id = ?
+  `).run(message.slice(0, 500), RENDER_COVER_JOB_MAX_ATTEMPTS, new Date().toISOString(), deliveryId);
+}
+
+export function getRenderCoverJobStats(): { pending: number; done: number; failed: number } {
+  const rows = db().prepare(
+    "SELECT status, COUNT(*) n FROM render_cover_jobs GROUP BY status",
+  ).all();
+  const stats = { pending: 0, done: 0, failed: 0 };
+  for (const row of rows) {
+    const key = String(row.status) as keyof typeof stats;
+    if (key in stats) stats[key] = Number(row.n ?? 0);
+  }
+  return stats;
 }

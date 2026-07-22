@@ -59,23 +59,6 @@ export function RenderCard({
           aria-label={t("Select {title}", { title: render.title })}
           className="h-4 w-4 shrink-0 accent-blue-500"
         />
-        {/* A frame of the video reads faster than its title — these renders
-            differ by the broll on screen, not by their filename. */}
-        <button
-          type="button"
-          onClick={() => setPreviewOpen(true)}
-          aria-label={t("Preview {title}", { title: render.title })}
-          className="relative aspect-[9/16] w-14 shrink-0 overflow-hidden rounded-[10px] border border-border bg-muted/40"
-        >
-          {render.coverUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={render.coverUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
-          ) : (
-            <span className="grid h-full w-full place-items-center text-muted-foreground">
-              <Eye className="h-4 w-4" />
-            </span>
-          )}
-        </button>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 max-w-full break-all text-sm font-semibold md:line-clamp-1">
