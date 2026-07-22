@@ -821,19 +821,37 @@ describe("exclusive client auto-resume selection", () => {
     assert.ok(selectedRunId, "the fixture should have at least one readable run receipt");
 
     const manifestPath = path.join(batchRoot, selectedRunId, "run.json");
+    const exitCodePath = path.join(batchRoot, selectedRunId, "exit-code.txt");
+    const completedAtPath = path.join(batchRoot, selectedRunId, "completed-at.txt");
     const original = await readFile(manifestPath, "utf8");
+    const originalExitCode = await readFile(exitCodePath, "utf8").catch(() => null);
+    const originalCompletedAt = await readFile(completedAtPath, "utf8").catch(() => null);
     const stale = JSON.parse(original) as { params: { xlsxPath: string } };
     stale.params.xlsxPath = path.join(generatedDir, "retired-dapital-workbook.json");
     await writeFile(manifestPath, JSON.stringify(stale, null, 2));
+    await writeFile(exitCodePath, "1");
+    await writeFile(completedAtPath, "2026-07-13T14:23:00Z\n");
     try {
       await assert.rejects(
         batchModule.readClientBatchRun("dapital", selectedRunId),
         /incompatible with the current server-owned client workbook/i,
       );
+      const inventory = await batchModule.getClientBatchInventory("dapital");
+      assert.equal(typeof inventory.available, "number");
       const runs = await batchModule.listClientBatchRuns("dapital");
       assert.equal(runs.some((run) => run.runId === selectedRunId), false);
     } finally {
       await writeFile(manifestPath, original);
+      if (originalExitCode === null) {
+        await rm(exitCodePath, { force: true });
+      } else {
+        await writeFile(exitCodePath, originalExitCode);
+      }
+      if (originalCompletedAt === null) {
+        await rm(completedAtPath, { force: true });
+      } else {
+        await writeFile(completedAtPath, originalCompletedAt);
+      }
     }
   });
 

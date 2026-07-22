@@ -1203,7 +1203,21 @@ async function reservedVariantIds(clientId: ExclusiveBatchClientId): Promise<Set
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(`${clientId}-`)) continue;
     const runDir = path.join(batchRoot(clientId), entry.name);
-    const run = await readRunJson(runDir);
+    let run: StoredDapitalBatchRun;
+    try {
+      run = await readRunJson(runDir);
+    } catch (error) {
+      // A run created against a retired server-owned workbook cannot reserve
+      // anything in today's workbook once its immutable terminal receipts
+      // prove that no paid work remains active. Keep fail-closed behavior for
+      // stale runs without those receipts and for every other corruption.
+      if (error instanceof StaleExclusiveBatchRunError &&
+          await hasTerminalStoredRunReceipt(runDir)) {
+        console.warn(error.message);
+        continue;
+      }
+      throw error;
+    }
     if (!run?.items?.length) continue;
     const hasExitCode = await readExitCode(run.paths.exitCodePath).then((value) => value !== undefined);
     if (hasExitCode) continue;
@@ -1316,6 +1330,34 @@ async function readCompletedAt(filePath: string): Promise<string | undefined> {
     return (await readFile(filePath, "utf8")).trim() || undefined;
   } catch {
     return undefined;
+  }
+}
+
+async function hasTerminalStoredRunReceipt(runDir: string): Promise<boolean> {
+  const exitCodePath = path.join(runDir, "exit-code.txt");
+  const completedAtPath = path.join(runDir, "completed-at.txt");
+  try {
+    const [exitInfo, completedInfo] = await Promise.all([
+      lstat(exitCodePath),
+      lstat(completedAtPath),
+    ]);
+    if (
+      !exitInfo.isFile() || exitInfo.isSymbolicLink() || exitInfo.size > 32 ||
+      !completedInfo.isFile() || completedInfo.isSymbolicLink() || completedInfo.size > 128
+    ) {
+      return false;
+    }
+    const [exitRaw, completedRaw] = await Promise.all([
+      readFile(exitCodePath, "utf8"),
+      readFile(completedAtPath, "utf8"),
+    ]);
+    const exitCode = Number(exitRaw.trim());
+    const completedAt = completedRaw.trim();
+    return Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255 &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(completedAt) &&
+      Number.isFinite(new Date(completedAt).getTime());
+  } catch {
+    return false;
   }
 }
 
@@ -2017,13 +2059,12 @@ export async function listClientBatchRuns(clientId: ExclusiveBatchClientId): Pro
     throw error;
   });
   const pattern = storedBatchRunPattern(clientId);
+  const storedRunEntries = entries.filter((entry) => pattern.test(entry));
   const storedRunResults = await Promise.allSettled(
-    entries
-      .filter((entry) => pattern.test(entry))
-      .map((entry) => readClientBatchRun(clientId, entry)),
+    storedRunEntries.map((entry) => readClientBatchRun(clientId, entry)),
   );
   const storedRuns: DapitalBatchRun[] = [];
-  for (const result of storedRunResults) {
+  for (const [index, result] of storedRunResults.entries()) {
     if (result.status === "fulfilled") {
       storedRuns.push(result.value);
       continue;
@@ -2032,7 +2073,9 @@ export async function listClientBatchRuns(clientId: ExclusiveBatchClientId): Pro
     // strict validation for direct reads and every other malformed manifest,
     // but do not let one incompatible historical receipt disable today's
     // client controls and all otherwise valid run history.
-    if (result.reason instanceof StaleExclusiveBatchRunError) {
+    const staleRunDir = path.join(root, storedRunEntries[index]!);
+    if (result.reason instanceof StaleExclusiveBatchRunError &&
+        await hasTerminalStoredRunReceipt(staleRunDir)) {
       console.warn(result.reason.message);
       continue;
     }
