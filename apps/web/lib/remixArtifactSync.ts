@@ -42,6 +42,8 @@ export type RemixWorkerJob = {
   source_label?: string;
   sourceRef?: string;
   source_ref?: string;
+  remixSourceKey?: string;
+  remix_source_key?: string;
   finalPath?: string;
   final_path?: string;
   updatedAt?: string;
@@ -170,6 +172,24 @@ function lineageDepth(job: RemixWorkerJob, byId: Map<string, RemixWorkerJob>): n
   return depth;
 }
 
+/**
+ * Stable identity of the reel a lineage was cut from. When a source is deleted
+ * and re-imported the new lineage gets a fresh root job id, so grouping by root
+ * alone splits one reel into two unrelated Library batches. The worker stores
+ * this key on the master job; jobs predating that column are recovered from the
+ * Instagram shortcode in their source ref, which is the same value the worker
+ * derives (services/video-worker/app/db.py:478).
+ */
+const INSTAGRAM_MEDIA_PATH_RE = /\/(?:reels?|p|tv)\/([^/?#]+)\/?/;
+
+export function rootSourceKey(root: RemixWorkerJob): string | undefined {
+  const stored = stringValue(root.remixSourceKey, root.remix_source_key);
+  if (stored) return stored;
+  const ref = stringValue(root.sourceRef, root.source_ref);
+  const match = ref ? INSTAGRAM_MEDIA_PATH_RE.exec(ref) : null;
+  return match ? `instagram:${match[1]}` : undefined;
+}
+
 function groupTitle(root: RemixWorkerJob, rootId: string): string {
   const source = stringValue(
     root.title,
@@ -180,6 +200,26 @@ function groupTitle(root: RemixWorkerJob, rootId: string): string {
     rootId,
   )!;
   return source.replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim() || rootId;
+}
+
+/**
+ * Map every remix artifact group id ("remix:<root job>") to the source key of
+ * the lineage it belongs to, for the jobs the worker still holds.
+ */
+export function remixGroupSourceKeys(jobs: RemixWorkerJob[]): Map<string, string> {
+  const byId = new Map<string, RemixWorkerJob>();
+  for (const job of jobs) {
+    const id = stringValue(job.id);
+    if (id) byId.set(id, job);
+  }
+  const keys = new Map<string, string>();
+  for (const job of jobs) {
+    const root = rootJob(job, byId);
+    const rootId = stringValue(root.id);
+    const key = rootSourceKey(root);
+    if (rootId && key) keys.set(`remix:${rootId}`, key);
+  }
+  return keys;
 }
 
 export function remixArtifactId(jobId: string): string {
@@ -389,6 +429,7 @@ export async function syncRemixArtifactsFromJobs(
     rootId: string;
     aliasGroupId: string;
     aliasGroupTitle: string;
+    sourceKey?: string;
     index?: number;
     title: string;
   }> = [];
@@ -430,14 +471,21 @@ export async function syncRemixArtifactsFromJobs(
       const rootId = resolvedRootId === jobId && parentId ? parentId : resolvedRootId || parentId || jobId;
       const aliasGroupId = `remix:${rootId}`;
       const aliasGroupTitle = groupTitle(root, rootId);
+      const sourceKey = rootSourceKey(root);
       if (
         currentAlias?.sourceFingerprint === source.fingerprint &&
         currentAlias.groupId === aliasGroupId &&
         currentAlias.groupTitle === aliasGroupTitle
       ) {
-        const current = getRenderArtifact(semanticId);
+        let current = getRenderArtifact(semanticId);
         if (!current || current.pipeline !== "remix") throw new Error(`Remix alias ${semanticId} has no valid target.`);
         await validateExistingArtifact(current);
+        // Rows indexed before source_key existed still need the key so their
+        // lineage merges with any re-import of the same reel. Reconcile in
+        // place rather than re-snapshotting an unchanged file.
+        if (sourceKey && current.sourceKey !== sourceKey) {
+          current = upsertRenderArtifact({ ...current, sourceKey });
+        }
         summary.artifacts.push(current);
         summary.unchanged += 1;
         continue;
@@ -463,6 +511,7 @@ export async function syncRemixArtifactsFromJobs(
         rootId,
         aliasGroupId,
         aliasGroupTitle,
+        sourceKey,
         index,
         title,
       });
@@ -484,6 +533,7 @@ export async function syncRemixArtifactsFromJobs(
         rootId,
         aliasGroupId,
         aliasGroupTitle,
+        sourceKey,
         index,
         title,
       } = staged;
@@ -498,6 +548,7 @@ export async function syncRemixArtifactsFromJobs(
         parentArtifactId: previous?.id ?? parentCurrent?.id,
         batchId: rootId,
         groupId: `remix:${rootId}`,
+        sourceKey,
         title,
         filePath: snapshot.authorityPath,
         sizeBytes: snapshot.size,
@@ -531,6 +582,9 @@ export async function syncRemixArtifactsFromJobs(
         },
       });
       let current = inserted.artifact;
+      if (sourceKey && current.sourceKey !== sourceKey) {
+        current = upsertRenderArtifact({ ...current, sourceKey });
+      }
       if (current.qaStatus === "superseded") {
         current = upsertRenderArtifact({
           ...current,

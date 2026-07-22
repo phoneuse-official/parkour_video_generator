@@ -1,0 +1,104 @@
+import type { LibraryPipeline, LibraryRender } from "@/lib/libraryRenders";
+
+export type RenderGroup = {
+  id: string;
+  groupId: string;
+  /** Every lineage folded into this card; more than one after a re-import. */
+  groupIds: string[];
+  pipeline: LibraryPipeline;
+  /** "batch" ships to the client; "master" is a single un-varied cut. */
+  kind: "batch" | "master";
+  title: string;
+  batchLabel?: string;
+  renders: LibraryRender[];
+  latestAt: string;
+  groupDownload: LibraryRender["groupDownload"];
+};
+
+// A card is one thing the operator hands over. Lineages re-cut from the same
+// original reel are the same thing, so they fold into one card keyed by source.
+export function groupKey(render: LibraryRender): string {
+  if (render.pipeline === "remix" && render.sourceKey) return `remix:source:${render.sourceKey}`;
+  return `${render.pipeline}:${render.groupId}`;
+}
+
+export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
+  const groups = new Map<string, RenderGroup>();
+  // Download receipts are reported per lineage. A merged card must sum them,
+  // and only count each lineage once however many of its rows we have loaded.
+  const lineageReceipts = new Map<string, Map<string, LibraryRender["groupDownload"]>>();
+  const lineageSizes = new Map<string, Map<string, number>>();
+  for (const render of renders) {
+    const id = groupKey(render);
+    const receipts = lineageReceipts.get(id) ?? new Map();
+    lineageReceipts.set(id, receipts);
+    const existingReceipt = receipts.get(render.groupId);
+    if (!existingReceipt || render.groupDownload.total > existingReceipt.total) {
+      receipts.set(render.groupId, render.groupDownload);
+    }
+    const sizes = lineageSizes.get(id) ?? new Map();
+    lineageSizes.set(id, sizes);
+    sizes.set(render.groupId, (sizes.get(render.groupId) ?? 0) + 1);
+
+    const group = groups.get(id);
+    if (group) {
+      group.renders.push(render);
+      if (render.updatedAt > group.latestAt) group.latestAt = render.updatedAt;
+      if (!group.groupIds.includes(render.groupId)) group.groupIds.push(render.groupId);
+      group.batchLabel ??= render.groupBatchLabel;
+    } else {
+      groups.set(id, {
+        id,
+        groupId: render.groupId,
+        groupIds: [render.groupId],
+        pipeline: render.pipeline,
+        kind: "master",
+        title: render.groupTitle,
+        batchLabel: render.groupBatchLabel,
+        renders: [render],
+        latestAt: render.updatedAt,
+        groupDownload: render.groupDownload,
+      });
+    }
+  }
+
+  for (const group of groups.values()) {
+    // Only a lineage that actually produced variants is a deliverable batch.
+    // A lone master cut is working state and belongs out of the way.
+    group.kind = group.renders.some((render) => render.role === "variant") ? "batch" : "master";
+    const receipts = lineageReceipts.get(group.id);
+    if (receipts && receipts.size > 0) {
+      let total = 0;
+      let downloaded = 0;
+      let lastDownloadedAt: string | undefined;
+      for (const receipt of receipts.values()) {
+        total += receipt.total;
+        downloaded += receipt.downloaded;
+        if (receipt.lastDownloadedAt && (!lastDownloadedAt || receipt.lastDownloadedAt > lastDownloadedAt)) {
+          lastDownloadedAt = receipt.lastDownloadedAt;
+        }
+      }
+      group.groupDownload = { total, downloaded, ...(lastDownloadedAt ? { lastDownloadedAt } : {}) };
+    }
+    if (group.groupIds.length > 1) {
+      // Title the merged card after the lineage that carries the deliverables,
+      // not whichever re-import stub happened to be seen first.
+      const sizes = lineageSizes.get(group.id);
+      const dominant = sizes
+        ? [...sizes.entries()].sort((left, right) => right[1] - left[1])[0]?.[0]
+        : undefined;
+      const titled = dominant && group.renders.find((render) => render.groupId === dominant);
+      if (titled) {
+        group.title = titled.groupTitle;
+        group.groupId = dominant;
+      }
+      group.renders.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    }
+  }
+
+  // Deliverable batches first — that is what a pickup run is looking for.
+  return Array.from(groups.values()).sort((left, right) => {
+    if (left.kind !== right.kind) return left.kind === "batch" ? -1 : 1;
+    return right.latestAt.localeCompare(left.latestAt);
+  });
+}

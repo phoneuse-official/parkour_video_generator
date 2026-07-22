@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { RenderCard } from "@/components/library/render-card";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryPipeline, LibraryRender, LibrarySummary } from "@/lib/libraryRenders";
+import { buildGroups, type RenderGroup } from "@/lib/libraryGrouping";
 
 const BEST_RENDER_IDS_KEY = "parkourforge.library.bestRenderIds";
 const PIPELINE_ORDER: LibraryPipeline[] = ["remix", "exclusive", "production"];
@@ -52,17 +53,6 @@ const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href
   },
 };
 
-type RenderGroup = {
-  id: string;
-  groupId: string;
-  pipeline: LibraryPipeline;
-  title: string;
-  batchLabel?: string;
-  renders: LibraryRender[];
-  latestAt: string;
-  groupDownload: LibraryRender["groupDownload"];
-};
-
 type BundleSelection =
   | { ids: string[] }
   | { pipeline: LibraryPipeline; groupId: string };
@@ -74,34 +64,6 @@ function readBestIds(): Set<string> {
   } catch {
     return new Set();
   }
-}
-
-function buildGroups(renders: LibraryRender[]): RenderGroup[] {
-  const groups = new Map<string, RenderGroup>();
-  for (const render of renders) {
-    const id = `${render.pipeline}:${render.groupId}`;
-    const group = groups.get(id);
-    if (group) {
-      group.renders.push(render);
-      if (render.updatedAt > group.latestAt) group.latestAt = render.updatedAt;
-      if (render.groupDownload.total > group.groupDownload.total) {
-        group.groupDownload = render.groupDownload;
-      }
-      group.batchLabel ??= render.groupBatchLabel;
-    } else {
-      groups.set(id, {
-        id,
-        groupId: render.groupId,
-        pipeline: render.pipeline,
-        title: render.groupTitle,
-        batchLabel: render.groupBatchLabel,
-        renders: [render],
-        latestAt: render.updatedAt,
-        groupDownload: render.groupDownload,
-      });
-    }
-  }
-  return Array.from(groups.values()).sort((left, right) => right.latestAt.localeCompare(left.latestAt));
 }
 
 function mergeUnique(current: LibraryRender[], incoming: LibraryRender[]): LibraryRender[] {
@@ -411,24 +373,52 @@ export function RenderList() {
         <div data-spatial-surface="content" className="grid min-h-56 place-items-center rounded-[18px] border border-border"><LoaderCircle className="h-6 w-6 animate-spin text-[#9FACFF] [.light_&]:text-[#4E63C6]" /></div>
       ) : (
         <div className="grid gap-4">
-          {groups.map((group) => {
+          {groups.map((group, groupIndex) => {
             const passCount = group.renders.filter((render) => render.readyToPost).length;
             const expanded = groupExpansion[group.id] ?? group.renders.length === 1;
             const groupTotal = group.groupDownload.total || group.renders.length;
+            // A merged card spans several lineages, so no single group id can
+            // address it — bundle the exact rows instead.
+            const groupSelection: BundleSelection = group.groupIds.length > 1
+              ? { ids: group.renders.map((render) => render.id) }
+              : { pipeline: group.pipeline, groupId: group.groupId };
+            const startsMasterSection = group.kind === "master"
+              && (groupIndex === 0 || groups[groupIndex - 1].kind !== "master");
             const groupFullyDownloaded = groupTotal > 0 && group.groupDownload.downloaded >= groupTotal;
             const groupDownloadedAt = group.groupDownload.lastDownloadedAt
               ? new Date(group.groupDownload.lastDownloadedAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)
               : "";
             return (
-              <section key={group.id} data-spatial-surface="glass" className="overflow-hidden rounded-[20px] border border-white/[0.1]">
-                <header className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+              <Fragment key={group.id}>
+                {startsMasterSection && (
+                  <div className="flex items-center gap-3 pt-2">
+                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      {t("Masters awaiting variants")}
+                    </span>
+                    <span className="h-px flex-1 bg-border" />
+                  </div>
+                )}
+                <section data-spatial-surface="glass" className="overflow-hidden rounded-[20px] border border-white/[0.1]">
+                <header className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Layers3 className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />
                       <h2 className="truncate text-sm font-semibold">
                         {t(group.title)}{group.batchLabel ? ` · ${group.batchLabel}` : ""}
                       </h2>
+                      {group.kind === "master" && (
+                        <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("Master only")}</span>
+                      )}
+                    </div>
+                    {/* Counts and receipts live on their own line so the title
+                        row stays readable at a glance (operator request). */}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
+                      {group.groupIds.length > 1 && (
+                        <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
+                          {t("{n} lineages merged", { n: group.groupIds.length })}
+                        </span>
+                      )}
                       {passCount > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
                       {group.groupDownload.downloaded > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
@@ -440,7 +430,7 @@ export function RenderList() {
                         </span>
                       )}
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
+                    <p className="mt-2 text-xs text-muted-foreground">
                       {new Date(group.latestAt).toLocaleString(lang === "zh" ? "zh-CN" : undefined)}
                     </p>
                     {groupFullyDownloaded && groupDownloadedAt && (
@@ -471,11 +461,7 @@ export function RenderList() {
                             time: groupDownloadedAt,
                           }))
                         ) return;
-                        void downloadBundle(
-                          { pipeline: group.pipeline, groupId: group.groupId },
-                          group.title,
-                          groupTotal,
-                        );
+                        void downloadBundle(groupSelection, group.title, groupTotal);
                       }}
                       data-spatial-control data-spatial-button="glass"
                       className="inline-flex h-9 items-center gap-2 border-green-500/35 px-3 text-xs font-medium text-green-300 [.light_&]:text-[#167A53]"
@@ -500,7 +486,8 @@ export function RenderList() {
                     ))}
                   </div>
                 )}
-              </section>
+                </section>
+              </Fragment>
             );
           })}
           {groups.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{view === "delivered"

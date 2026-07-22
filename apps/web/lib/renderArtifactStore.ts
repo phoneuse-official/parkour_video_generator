@@ -29,6 +29,8 @@ export type RenderArtifact = {
   parentArtifactId?: string;
   batchId?: string;
   groupId: string;
+  /** Original source identity, shared by every lineage re-cut from it. */
+  sourceKey?: string;
   title: string;
   filePath: string;
   href?: string;
@@ -361,6 +363,11 @@ const ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS: Array<[string, string]> = [
   ["availability", "TEXT NOT NULL DEFAULT 'available'"],
   ["missing_since", "TEXT"],
   ["missing_observations", "INTEGER NOT NULL DEFAULT 0"],
+  // Stable identity of the ORIGINAL source (e.g. "instagram:DKEjzAShOTL").
+  // A source that gets re-imported produces a brand new lineage with its own
+  // group id, so without this the Library shows one reel as two unrelated
+  // batches. Nullable: pre-existing rows and non-remix pipelines have none.
+  ["source_key", "TEXT"],
 ];
 
 function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
@@ -453,6 +460,7 @@ function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
     parentArtifactId: typeof row.parent_artifact_id === "string" ? row.parent_artifact_id : undefined,
     batchId: typeof row.batch_id === "string" ? row.batch_id : undefined,
     groupId: String(row.group_id),
+    sourceKey: typeof row.source_key === "string" && row.source_key ? row.source_key : undefined,
     title: String(row.title),
     filePath: String(row.file_path),
     href: typeof row.href === "string" ? row.href : undefined,
@@ -557,7 +565,7 @@ function artifactValues(input: MaterializedRenderArtifactInput, now: string): un
   return [
     input.id, input.variantId, input.companyId ?? null, input.pipeline, input.role,
     input.sourceId ?? null, input.parentArtifactId ?? null, input.batchId ?? null,
-    input.groupId, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
+    input.groupId, input.sourceKey ?? null, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
     input.sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
     input.gateDecision ?? null, JSON.stringify(input.gateIssues), input.gateReportPath ?? null,
     input.readyToPost ? 1 : 0, input.availability, input.missingSince ?? null, input.missingObservations,
@@ -570,7 +578,7 @@ const ARTIFACT_UPDATE_ASSIGNMENTS = `
   variant_id=excluded.variant_id, company_id=excluded.company_id,
   pipeline=excluded.pipeline, role=excluded.role, source_id=excluded.source_id,
   parent_artifact_id=excluded.parent_artifact_id, batch_id=excluded.batch_id,
-  group_id=excluded.group_id, title=excluded.title, file_path=excluded.file_path,
+  group_id=excluded.group_id, source_key=excluded.source_key, title=excluded.title, file_path=excluded.file_path,
   href=excluded.href, cover_path=excluded.cover_path, size_bytes=excluded.size_bytes,
   duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
   gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
@@ -591,6 +599,7 @@ const ARTIFACT_CHANGED_PREDICATE = `
   render_artifacts.parent_artifact_id IS NOT excluded.parent_artifact_id OR
   render_artifacts.batch_id IS NOT excluded.batch_id OR
   render_artifacts.group_id IS NOT excluded.group_id OR
+  render_artifacts.source_key IS NOT excluded.source_key OR
   render_artifacts.title IS NOT excluded.title OR
   render_artifacts.file_path IS NOT excluded.file_path OR
   render_artifacts.href IS NOT excluded.href OR
@@ -614,12 +623,12 @@ const ARTIFACT_CHANGED_PREDICATE = `
 const ARTIFACT_INSERT_PREFIX = `
     INSERT INTO render_artifacts (
       id, variant_id, company_id, pipeline, role, source_id, parent_artifact_id,
-      batch_id, group_id, title, file_path, href, cover_path, size_bytes,
+      batch_id, group_id, source_key, title, file_path, href, cover_path, size_bytes,
       duration_sec, qa_status, gate_score, gate_decision, gate_issues_json,
       gate_report_path, ready_to_post, availability, missing_since, missing_observations,
       repair_round, superseded_by,
       metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 function directArtifact(id: string): RenderArtifact | null {

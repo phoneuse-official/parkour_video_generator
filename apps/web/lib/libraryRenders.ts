@@ -34,6 +34,8 @@ export type LibraryRender = {
   groupId: string;
   groupTitle: string;
   groupBatchLabel?: string;
+  /** Shared across every lineage cut from the same original source. */
+  sourceKey?: string;
   href: string;
   downloadHref: string;
   sizeBytes: number;
@@ -178,6 +180,7 @@ async function artifactToLibraryRender(
       artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
     ),
     groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),
+    sourceKey: artifact.sourceKey,
     groupBatchLabel: artifact.pipeline === "exclusive" && artifact.batchId
       ? artifact.batchId.split(":").filter(Boolean).slice(1).join(" · ") || artifact.batchId
       : undefined,
