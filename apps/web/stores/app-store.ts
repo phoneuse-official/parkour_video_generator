@@ -23,13 +23,11 @@ interface AppState {
 
   // Navigation
   activeTab:
-    | "command-center"
+    | "home"
     | "create"
-    | "discovery"
-    | "production"
-    | "projects"
-    | "publishing-assets"
-    | "settings";
+    | "jobs"
+    | "library"
+    | "more";
   setActiveTab: (tab: AppState["activeTab"]) => void;
 
   // Jobs
@@ -109,7 +107,7 @@ export const useAppStore = create<AppState>((set) => ({
   setUser: (user) => set({ user }),
 
   // Navigation
-  activeTab: "command-center",
+  activeTab: "home",
   setActiveTab: (activeTab) => set({ activeTab }),
 
   // Jobs

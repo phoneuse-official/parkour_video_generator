@@ -25,4 +25,12 @@ describe("Library download receipt UI", () => {
     assert.match(renderList, /This group was fully downloaded at \{time\}\. Download it again\?/);
     assert.match(renderList, /Download group again/);
   });
+
+  it("treats a complete batch download as publication and archives it after three days", () => {
+    assert.match(renderList, /PUBLISHED_RETENTION_MS = 3 \* 24 \* 60 \* 60 \* 1000/);
+    assert.match(renderList, /isPublishedArchive/);
+    assert.match(renderList, /Batch published \{time\}/);
+    assert.doesNotMatch(renderList, /bestIds|bestOnly|toggleBest|BEST_RENDER/);
+    assert.doesNotMatch(renderCard, /Mark best|best variant|onToggleBest/);
+  });
 });

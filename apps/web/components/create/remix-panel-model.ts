@@ -1,4 +1,5 @@
 import { buildBrowserVideoWorkerMediaUrl } from "@/lib/videoWorkerApi";
+import { compactVideoTitle } from "@/lib/videoTitles";
 import type {
   Character,
   HardAd,
@@ -14,6 +15,7 @@ type ApiRecord = Record<string, unknown>;
 const JOB_STATUSES: JobStatus[] = [
   "QUEUED",
   "PROCESSING",
+  "PAUSED",
   "COMPLETED",
   "FAILED",
 ];
@@ -270,7 +272,7 @@ export function normalizeJob(raw: unknown): Job {
   const job = asRecord(raw);
   return {
     id: stringValue(job.id),
-    title: stringValue(job.title ?? job.id, "Video job"),
+    title: compactVideoTitle(stringValue(job.title ?? job.id, "Video job"), "Video job"),
     status: jobStatusValue(job.status),
     phase: stringValue(job.phase),
     progress: numberValue(job.progress),
@@ -321,6 +323,7 @@ export type RemixJobGroup = {
   activeCount: number;
   processingCount: number;
   queuedCount: number;
+  pausedCount: number;
   failedCount: number;
   variantCount: number;
   createdAt: string;
@@ -345,9 +348,12 @@ export type RemixJobDayGroup = {
 const VARIANT_TITLE_PATTERN = /\s+[·-]\s*variant\s+\d+.*$/i;
 
 function remixBaseTitle(job: Job): string {
-  return (job.title || job.sourceLabel || "Remix project")
-    .replace(VARIANT_TITLE_PATTERN, "")
-    .trim();
+  return compactVideoTitle(
+    (job.title || job.sourceLabel || "Remix project")
+      .replace(VARIANT_TITLE_PATTERN, "")
+      .trim(),
+    "Remix project",
+  );
 }
 
 function remixBaseSourceId(job: Job): string {
@@ -474,6 +480,9 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         (job) => job.status === "QUEUED",
       ).length;
       const activeCount = processingCount + queuedCount;
+      const pausedCount = sortedJobs.filter(
+        (job) => job.status === "PAUSED",
+      ).length;
       const failedCount = sortedJobs.filter(
         (job) => job.status === "FAILED",
       ).length;
@@ -487,6 +496,7 @@ export function buildRemixJobGroups(jobs: Job[]): RemixJobGroup[] {
         activeCount,
         processingCount,
         queuedCount,
+        pausedCount,
         failedCount,
         variantCount: sortedJobs.filter(
           (job) => job.parentJobId || job.variantIndex,

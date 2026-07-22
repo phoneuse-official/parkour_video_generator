@@ -25,6 +25,7 @@ function statusToneClass(status: JobStatus): string {
   if (status === "COMPLETED")
     return "text-[#61D5A1] [.light_&]:text-[#1F8F61]";
   if (status === "FAILED") return "text-[#FF9297] [.light_&]:text-[#C83E48]";
+  if (status === "PAUSED") return "text-[#C9D0D9] [.light_&]:text-[#526071]";
   if (status === "PROCESSING")
     return "text-[#AAB5FF] [.light_&]:text-[#4B5FDD]";
   return "text-[#E3BD67] [.light_&]:text-[#956C12]";
@@ -33,6 +34,7 @@ function statusToneClass(status: JobStatus): string {
 function statusDotClass(status: JobStatus): string {
   if (status === "COMPLETED") return "bg-[#35B982]";
   if (status === "FAILED") return "bg-[#F06F73]";
+  if (status === "PAUSED") return "bg-[#929AA7]";
   if (status === "PROCESSING") return "bg-[#6375F5]";
   return "bg-[#D7A63C]";
 }
@@ -46,6 +48,7 @@ function jobKindLabel(job: Job, t: Translator): string {
 function jobStatusLabel(job: Job, t: Translator): string {
   if (job.status === "COMPLETED") return t("Done");
   if (job.status === "FAILED") return t("Failed");
+  if (job.status === "PAUSED") return t("Paused");
   if (job.status === "PROCESSING") {
     return t("Running {p}%", { p: Math.max(0, Math.min(100, job.progress)) });
   }
@@ -131,7 +134,7 @@ export function CompactRemixJobRow({
   const t = useT();
   const errorDetailsId = useId();
   const errorSummary =
-    job.status === "FAILED" || job.errorMessage
+    job.status === "FAILED" || (job.status !== "PAUSED" && job.errorMessage)
       ? remixErrorSummaryForUi(job.errorMessage)
       : null;
   const secondaryLabel = jobSecondaryLabel(job);
@@ -264,7 +267,7 @@ export function CompactRemixJobRow({
                 collisionPadding={8}
                 className="relative z-[70] grid min-w-44 gap-1 rounded-[16px] border border-white/[0.11] bg-[#171D26] p-1.5 text-[#F3F5F7] shadow-[0_18px_48px_rgba(0,0,0,0.42)] outline-none [.light_&]:border-white/90 [.light_&]:bg-white [.light_&]:text-[#18212B]"
               >
-                {job.status === "PROCESSING" ? (
+                {job.status === "PROCESSING" || job.status === "QUEUED" ? (
                   <DropdownMenu.Item
                     onSelect={onStop}
                     disabled={disabled}
@@ -272,7 +275,7 @@ export function CompactRemixJobRow({
                     className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold text-amber-300 outline-none hover:bg-amber-500/10 focus:bg-amber-500/10 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:text-amber-700 [.light_&]:hover:bg-amber-50 [.light_&]:focus:bg-amber-50 lg:h-10"
                   >
                     <StopCircle className="h-3.5 w-3.5" />
-                    {t("Stop")}
+                    {t("Pause")}
                   </DropdownMenu.Item>
                 ) : (
                   <DropdownMenu.Item
@@ -282,7 +285,7 @@ export function CompactRemixJobRow({
                     className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-xs font-semibold outline-none hover:bg-white/[0.05] focus:bg-white/[0.05] data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [.light_&]:hover:bg-[#F4F6F8] [.light_&]:focus:bg-[#F4F6F8] lg:h-10"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    {t("Retry")}
+                    {t(job.status === "PAUSED" ? "Resume" : "Retry")}
                   </DropdownMenu.Item>
                 )}
                 {job.status === "COMPLETED" && variantJob && (

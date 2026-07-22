@@ -11,6 +11,7 @@ function render(overrides: Partial<LibraryRender> & { id: string }): LibraryRend
     pipeline: "remix",
     sourceLabel: "Remix",
     groupId: "remix:job_a",
+    deliveryBatchId: overrides.deliveryBatchId ?? overrides.groupId ?? "remix:job_a",
     groupTitle: "Reel A",
     href: "/preview",
     downloadHref: "/download",
@@ -26,23 +27,20 @@ function render(overrides: Partial<LibraryRender> & { id: string }): LibraryRend
 }
 
 describe("Library grouping", () => {
-  it("folds lineages re-cut from the same source into one card", () => {
+  it("keeps separate delivery runs apart even when they use the same source reel", () => {
     const groups = buildGroups([
-      render({ id: "a1", groupId: "remix:job_old", groupTitle: "Reel A (old)", sourceKey: "instagram:XYZ" }),
-      render({ id: "a2", groupId: "remix:job_old", groupTitle: "Reel A (old)", sourceKey: "instagram:XYZ" }),
-      render({ id: "a3", groupId: "remix:job_new", groupTitle: "Reel A", sourceKey: "instagram:XYZ" }),
+      render({ id: "a1", groupId: "remix:job_old", deliveryBatchId: "remix:job_old", groupTitle: "Reel A (old)", sourceKey: "instagram:XYZ" }),
+      render({ id: "a2", groupId: "remix:job_old", deliveryBatchId: "remix:job_old", groupTitle: "Reel A (old)", sourceKey: "instagram:XYZ" }),
+      render({ id: "a3", groupId: "remix:job_new", deliveryBatchId: "remix:job_new", groupTitle: "Reel A", sourceKey: "instagram:XYZ" }),
     ]);
-    assert.equal(groups.length, 1);
-    assert.equal(groups[0].renders.length, 3);
-    assert.deepEqual(groups[0].groupIds.sort(), ["remix:job_new", "remix:job_old"]);
-    // The lineage carrying the deliverables names the merged card.
-    assert.equal(groups[0].title, "Reel A (old)");
+    assert.equal(groups.length, 2);
+    assert.deepEqual(groups.map((group) => group.deliveryBatchId).sort(), ["remix:job_new", "remix:job_old"]);
   });
 
   it("keeps lineages with different sources apart", () => {
     const groups = buildGroups([
-      render({ id: "a1", groupId: "remix:job_a", sourceKey: "instagram:AAA" }),
-      render({ id: "b1", groupId: "remix:job_b", sourceKey: "instagram:BBB" }),
+      render({ id: "a1", groupId: "remix:job_a", deliveryBatchId: "remix:job_a", sourceKey: "instagram:AAA" }),
+      render({ id: "b1", groupId: "remix:job_b", deliveryBatchId: "remix:job_b", sourceKey: "instagram:BBB" }),
     ]);
     assert.equal(groups.length, 2);
   });
@@ -50,7 +48,7 @@ describe("Library grouping", () => {
   it("falls back to the lineage id when a row has no source key", () => {
     const groups = buildGroups([
       render({ id: "a1", groupId: "remix:job_a" }),
-      render({ id: "b1", groupId: "remix:job_b" }),
+      render({ id: "b1", groupId: "remix:job_b", deliveryBatchId: "remix:job_b" }),
     ]);
     assert.equal(groups.length, 2);
     assert.deepEqual(groups.map((group) => group.groupIds).flat().sort(), ["remix:job_a", "remix:job_b"]);
@@ -67,17 +65,16 @@ describe("Library grouping", () => {
     assert.equal(groups[0].groupId, "remix:job_v");
   });
 
-  it("sums download receipts across merged lineages without double counting rows", () => {
+  it("sums download receipts inside one delivery batch without double counting rows", () => {
     const groups = buildGroups([
-      render({ id: "a1", groupId: "remix:job_old", sourceKey: "instagram:XYZ", groupDownload: { total: 70, downloaded: 70, lastDownloadedAt: "2026-07-19T00:00:00.000Z" } }),
-      render({ id: "a2", groupId: "remix:job_old", sourceKey: "instagram:XYZ", groupDownload: { total: 70, downloaded: 70, lastDownloadedAt: "2026-07-19T00:00:00.000Z" } }),
-      render({ id: "a3", groupId: "remix:job_new", sourceKey: "instagram:XYZ", groupDownload: { total: 5, downloaded: 2, lastDownloadedAt: "2026-07-20T00:00:00.000Z" } }),
+      render({ id: "a1", groupId: "remix:job_old", deliveryBatchId: "remix:job_old", sourceKey: "instagram:XYZ", groupDownload: { total: 70, downloaded: 70, lastDownloadedAt: "2026-07-19T00:00:00.000Z" } }),
+      render({ id: "a2", groupId: "remix:job_old", deliveryBatchId: "remix:job_old", sourceKey: "instagram:XYZ", groupDownload: { total: 70, downloaded: 70, lastDownloadedAt: "2026-07-19T00:00:00.000Z" } }),
     ]);
     assert.equal(groups.length, 1);
     assert.deepEqual(groups[0].groupDownload, {
-      total: 75,
-      downloaded: 72,
-      lastDownloadedAt: "2026-07-20T00:00:00.000Z",
+      total: 70,
+      downloaded: 70,
+      lastDownloadedAt: "2026-07-19T00:00:00.000Z",
     });
   });
 

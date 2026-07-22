@@ -191,6 +191,17 @@ def init_db() -> None:
             if name not in columns:
                 conn.execute(f"ALTER TABLE jobs ADD COLUMN {name} {ddl}")
 
+        # Older workers represented an operator pause as a FAILED job with a
+        # sentinel message. Preserve the operator's intent when upgrading.
+        conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'PAUSED', phase = 'Paused by user', error_message = NULL
+            WHERE status = 'FAILED'
+              AND (LOWER(phase) = 'stopped by user' OR LOWER(error_message) = 'stopped by user')
+            """
+        )
+
         upload_columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(direct_upload_tickets)").fetchall()
         }

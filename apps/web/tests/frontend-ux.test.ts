@@ -174,7 +174,7 @@ describe("frontend UX boundaries", () => {
     assert.match(jobRow, /data\|home\|Users\|var\|srv/);
     assert.match(jobRow, /!trimmed \|\|/);
     assert.match(jobRow, /canShowDetails: Boolean\(trimmed\)/);
-    assert.match(jobRow, /job\.status === "FAILED" \|\| job\.errorMessage/);
+    assert.match(jobRow, /job\.status === "FAILED" \|\| \(job\.status !== "PAUSED" && job\.errorMessage\)/);
     assert.match(jobRow, /title: "Batch failed"/);
     assert.match(jobRow, /onClick=\{onRetry\}/);
     assert.match(jobRow, /t\("Retry"\)/);
@@ -187,13 +187,13 @@ describe("frontend UX boundaries", () => {
   it("separates the Remix creation wizard from the jobs route", () => {
     const panel = component("remix-video-panel.tsx");
     const createPage = repoFile("apps/web/app/(dashboard)/create/page.tsx");
-    const jobsPage = repoFile("apps/web/app/(dashboard)/remix/page.tsx");
+    const jobsPage = repoFile("apps/web/app/(dashboard)/jobs/page.tsx");
 
     assert.match(createPage, /<RemixVideoPanel view="create" \/>/);
     assert.match(jobsPage, /<RemixVideoPanel view="jobs" \/>/);
-    assert.match(jobsPage, /href="\/create\?mode=remix"/);
+    assert.match(jobsPage, /href="\/create"/);
     assert.match(panel, /view === "create" \? \(/);
-    assert.match(panel, /router\.push\("\/remix"\)/);
+    assert.match(panel, /router\.push\("\/jobs#remix-jobs"\)/);
     assert.match(
       panel,
       /if \(view !== "create"\) \{[\s\S]*?loadPopularSources/,
@@ -351,7 +351,7 @@ describe("frontend UX boundaries", () => {
     assert.match(activeSummary, /const recentFailedGroups = groups\.filter/);
     assert.match(activeSummary, /const latestFailedGroup = \[\.\.\.recentFailedGroups\]/);
     assert.match(activeSummary, /t\("\{n\} active"/);
-    assert.match(activeSummary, /href="\/remix"/);
+    assert.match(activeSummary, /href="\/jobs#remix-jobs"/);
     assert.match(activeSummary, /t\("No active workload"\)/);
     assert.match(activeSummary, /data-spatial-activity/);
     assert.match(activeSummary, /data-spatial-live-window/);

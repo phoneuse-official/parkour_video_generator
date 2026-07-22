@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { ReleaseIntegrityBanner } from "@/components/layout/release-integrity-banner";
 import { SpatialTheme } from "@/components/layout/spatial-theme";
 import { createLocalDashboardBootstrap } from "@/lib/dashboardBootstrap";
 import { LanguageProvider, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { trackUiEvent } from "@/lib/uiTelemetry";
 import { useAppStore } from "@/stores/app-store";
 
 function DashboardShell({
@@ -15,11 +17,16 @@ function DashboardShell({
   children: React.ReactNode;
 }) {
   const { sidebarCollapsed, isLoading, bootstrap } = useAppStore();
+  const pathname = usePathname();
   const t = useT();
 
   useEffect(() => {
     bootstrap(createLocalDashboardBootstrap());
   }, [bootstrap]);
+
+  useEffect(() => {
+    trackUiEvent("page_view");
+  }, [pathname]);
 
   if (isLoading) {
     return (

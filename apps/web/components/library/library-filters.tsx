@@ -5,27 +5,21 @@ import { useT } from "@/lib/i18n";
 import type { LibraryPipeline } from "@/lib/libraryRenders";
 
 type LibraryFiltersProps = {
-  bestCount: number;
   pipeline: "all" | LibraryPipeline;
   query: string;
   renderedCount: number;
-  showBestOnly: boolean;
   totalCount: number;
   onPipelineChange: (pipeline: "all" | LibraryPipeline) => void;
   onQueryChange: (query: string) => void;
-  onShowBestOnlyChange: (showBestOnly: boolean) => void;
 };
 
 export function LibraryFilters({
-  bestCount,
   pipeline,
   query,
   renderedCount,
-  showBestOnly,
   totalCount,
   onPipelineChange,
   onQueryChange,
-  onShowBestOnlyChange,
 }: LibraryFiltersProps) {
   const t = useT();
   return (
@@ -53,20 +47,6 @@ export function LibraryFilters({
             <option value="exclusive">{t("Exclusive / Create")}</option>
             <option value="production">{t("Production / Daily100")}</option>
           </select>
-          <button
-            type="button"
-            aria-pressed={showBestOnly}
-            onClick={() => onShowBestOnlyChange(!showBestOnly)}
-            data-spatial-control
-            data-spatial-button="glass"
-            className={`h-10 px-3 text-sm font-medium ${
-              showBestOnly
-                ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]"
-                : "text-foreground"
-            }`}
-          >
-            {t("Best only ({n})", { n: bestCount })}
-          </button>
         </div>
         <span className="text-xs text-muted-foreground">
           {t("Showing {rendered}/{total} disk renders", {

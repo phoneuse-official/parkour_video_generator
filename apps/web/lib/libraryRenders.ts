@@ -32,6 +32,8 @@ export type LibraryRender = {
   pipeline: LibraryPipeline;
   sourceLabel: string;
   groupId: string;
+  /** Stable operator-facing unit downloaded as one delivery. */
+  deliveryBatchId?: string;
   groupTitle: string;
   groupBatchLabel?: string;
   /** Shared across every lineage cut from the same original source. */
@@ -184,6 +186,9 @@ async function artifactToLibraryRender(
     pipeline: artifact.pipeline,
     sourceLabel: artifact.pipeline === "remix" ? "Remix" : companyLabel(artifact.companyId),
     groupId: preferredRemixMembership?.groupId ?? (
+      artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
+    ),
+    deliveryBatchId: preferredRemixMembership?.groupId ?? (
       artifact.pipeline === "exclusive" && artifact.batchId ? artifact.batchId : artifact.groupId
     ),
     groupTitle: preferredRemixMembership?.groupTitle ?? artifactGroupTitle(artifact),

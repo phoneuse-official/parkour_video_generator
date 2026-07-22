@@ -22,6 +22,7 @@ import {
   upsertRenderArtifact,
   withRenderArtifactTransaction,
 } from "@/lib/renderArtifactStore";
+import { compactVideoTitle } from "@/lib/videoTitles";
 import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
@@ -199,7 +200,10 @@ function groupTitle(root: RemixWorkerJob, rootId: string): string {
     root.source_ref,
     rootId,
   )!;
-  return source.replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim() || rootId;
+  return compactVideoTitle(
+    source.replace(/\s+[·-]\s*variant\s+\d+.*$/i, "").trim(),
+    rootId,
+  );
 }
 
 /**

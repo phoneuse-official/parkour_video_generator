@@ -75,7 +75,8 @@ function groupPriority(group: RemixJobGroup): number {
   if (group.processingCount > 0) return 1;
   if (group.queuedCount > 0) return 2;
   if (group.failedCount > 0) return 3;
-  return 4;
+  if (group.pausedCount > 0) return 4;
+  return 5;
 }
 
 function sortGroups(groups: RemixJobGroup[]): RemixJobGroup[] {
@@ -127,11 +128,11 @@ export function RemixJobHistorySection({
     jobGroups.filter((group) => group.activeCount > 0),
   );
   const attentionGroups = sortGroups(
-    jobGroups.filter((group) => group.failedCount > 0),
+    jobGroups.filter((group) => group.failedCount > 0 || group.pausedCount > 0),
   );
   const completedGroups = sortGroups(
     jobGroups.filter(
-      (group) => group.activeCount === 0 && group.failedCount === 0,
+      (group) => group.activeCount === 0 && group.failedCount === 0 && group.pausedCount === 0,
     ),
   );
   const [requestedFilter, setRequestedFilter] = useState<TaskFilter | null>(
@@ -148,7 +149,7 @@ export function RemixJobHistorySection({
         ? attentionGroups
         : completedGroups;
   const activeGroupKey = activeGroups.map((group) => group.id).join("\u0000");
-  const terminalFailedGroupKey = attentionGroups
+  const terminalAttentionGroupKey = attentionGroups
     .filter((group) => group.activeCount === 0)
     .map((group) => group.id)
     .join("\u0000");
@@ -178,16 +179,16 @@ export function RemixJobHistorySection({
         !previousActiveIds.has(selectedGroupId)
           ? selectedGroupId
           : null;
-      const failedIds = terminalFailedGroupKey
-        ? terminalFailedGroupKey.split("\u0000")
+      const attentionIds = terminalAttentionGroupKey
+        ? terminalAttentionGroupKey.split("\u0000")
         : [];
       const completedIds = completedGroupKey
         ? completedGroupKey.split("\u0000")
         : [];
-      const failedTransition =
+      const attentionTransition =
         selectedGroupId &&
         previousActiveIds.has(selectedGroupId) &&
-        failedIds.includes(selectedGroupId)
+        attentionIds.includes(selectedGroupId)
           ? selectedGroupId
           : null;
       const completedTransition =
@@ -200,10 +201,10 @@ export function RemixJobHistorySection({
         clearSelectedJobs();
         setRequestedFilter("active");
         setSelectedGroupId(resumedSelectedGroup);
-      } else if (failedTransition) {
+      } else if (attentionTransition) {
         clearSelectedJobs();
         setRequestedFilter("attention");
-        setSelectedGroupId(failedTransition);
+        setSelectedGroupId(attentionTransition);
       } else if (completedTransition && currentActiveIds.size === 0) {
         clearSelectedJobs();
         setRequestedFilter("completed");
@@ -216,7 +217,7 @@ export function RemixJobHistorySection({
     clearSelectedJobs,
     completedGroupKey,
     selectedGroupId,
-    terminalFailedGroupKey,
+    terminalAttentionGroupKey,
   ]);
   const hasSelection = selectedJobIds.size > 0;
   const visibleJobs = visibleGroups.flatMap((group) => group.jobs);
@@ -224,9 +225,10 @@ export function RemixJobHistorySection({
     (summary, group) => ({
       completed: summary.completed + group.completedJobs.length,
       active: summary.active + group.activeCount,
+      paused: summary.paused + group.pausedCount,
       failed: summary.failed + group.failedCount,
     }),
-    { completed: 0, active: 0, failed: 0 },
+    { completed: 0, active: 0, paused: 0, failed: 0 },
   );
   const filters: Array<{
     id: TaskFilter;
@@ -267,6 +269,10 @@ export function RemixJobHistorySection({
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-[#35B982]" />
               {t("{n} completed", { n: totals.completed })}
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#929AA7]" />
+              {t("{n} paused", { n: totals.paused })}
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="h-1.5 w-1.5 rounded-full bg-[#F06F73]" />

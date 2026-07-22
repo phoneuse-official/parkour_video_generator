@@ -57,6 +57,7 @@ import {
   REMIX_HANDOFF_STORAGE_KEY,
 } from "@/lib/remixHandoff";
 import { cn } from "@/lib/utils";
+import { compactVideoTitle } from "@/lib/videoTitles";
 import {
   buildBrowserVideoWorkerMediaUrl,
   videoWorkerApi,
@@ -287,7 +288,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   const selectedStartableJobIds = useMemo(
     () =>
       selectedJobs
-        .filter((job) => job.status === "FAILED" || job.status === "QUEUED")
+        .filter((job) => job.status === "FAILED" || job.status === "PAUSED" || job.status === "QUEUED")
         .map((job) => job.id),
     [selectedJobs],
   );
@@ -309,7 +310,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
   const startSelectedDisabledReason =
     busyActionReason ??
     (selectedStartableJobIds.length === 0
-      ? t("Select failed or queued Remix jobs before starting them.")
+      ? t("Select paused, failed, or queued Remix jobs before starting them.")
       : null);
   const deleteSelectedDisabledReason =
     busyActionReason ??
@@ -819,8 +820,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
         .filter((video) => selectedVideoIds.has(video.id))
         .map((video) => ({
           ...video,
-          title:
-            video.caption || video.sourceLabel || "Minecraft parkour source",
+          title: compactVideoTitle(video.caption || video.sourceLabel, "Minecraft parkour source"),
           selected: true,
         }));
       const requestPayload = {
@@ -869,7 +869,7 @@ export function RemixVideoPanel({ view = "create" }: RemixVideoPanelProps) {
           : t("Queued {n} remix videos.", { n: queuedVariantTotal }),
       );
       if (view === "create") {
-        router.push("/remix");
+        router.push("/jobs#remix-jobs");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));

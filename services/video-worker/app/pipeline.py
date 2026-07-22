@@ -668,6 +668,24 @@ def stop_job(job_id: str, work_dir: Path | None) -> None:
     terminate_job_processes(job_id, work_dir)
 
 
+def job_was_paused(job_id: str, error: Exception | str) -> bool:
+    if "stopped by user" in str(error).lower():
+        return True
+    row = get_job_row(job_id)
+    return bool(row is not None and str(row["status"] or "").upper() == "PAUSED")
+
+
+def mark_job_paused(job_id: str) -> None:
+    update_job(
+        job_id,
+        {
+            "status": "PAUSED",
+            "phase": "Paused by user",
+            "error_message": None,
+        },
+    )
+
+
 def ffprobe_duration(path: str) -> float:
     result = subprocess.run(
         [
@@ -4026,15 +4044,18 @@ def render_soft_ad_job(job_id: str) -> None:
         )
         handle_job_completed(job_id)
     except Exception as exc:
-        update_job(
-            job_id,
-            {
-                "status": "FAILED",
-                "phase": "Render failed",
-                "progress": 100,
-                "error_message": str(exc).strip() or "Soft ad render failed.",
-            },
-        )
+        if job_was_paused(job_id, exc):
+            mark_job_paused(job_id)
+        else:
+            update_job(
+                job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Render failed",
+                    "progress": 100,
+                    "error_message": str(exc).strip() or "Soft ad render failed.",
+                },
+            )
 
 
 def process_queued_job(job_id: str) -> None:
@@ -4310,15 +4331,18 @@ def process_queued_job(job_id: str) -> None:
         handle_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Job failed"
-        update_job(
-            job_id,
-            {
-                "status": "FAILED",
-                "phase": "Stopped by user" if message == "Stopped by user" else "Failed",
-                "error_message": message,
-            },
-        )
-        refund_failed_job_credits(job_id, "Refunded stopped job" if message == "Stopped by user" else "Refunded failed job")
+        if job_was_paused(job_id, exc):
+            mark_job_paused(job_id)
+        else:
+            update_job(
+                job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "error_message": message,
+                },
+            )
+            refund_failed_job_credits(job_id, "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -4355,16 +4379,19 @@ def resume_subtitle_render_job(job_id: str) -> None:
         handle_job_completed(job_id)
     except Exception as exc:
         message = str(exc).strip() or "Subtitle resume failed"
-        update_job(
-            job_id,
-            {
-                "status": "FAILED",
-                "phase": "Failed",
-                "progress": 100,
-                "error_message": message,
-            },
-        )
-        refund_failed_job_credits(job_id, "Refunded failed job")
+        if job_was_paused(job_id, exc):
+            mark_job_paused(job_id)
+        else:
+            update_job(
+                job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "progress": 100,
+                    "error_message": message,
+                },
+            )
+            refund_failed_job_credits(job_id, "Refunded failed job")
     finally:
         STOP_REQUESTED_JOB_IDS.discard(job_id)
         clear_current_job_context(job_id)
@@ -5665,14 +5692,17 @@ def render_batch_variant_job(variant_job_id: str) -> None:
         handle_job_completed(variant_job_id)
     except Exception as exc:
         message = str(exc).strip() or "Variant render failed"
-        update_job(
-            variant_job_id,
-            {
-                "status": "FAILED",
-                "phase": "Failed",
-                "error_message": message,
-            },
-        )
+        if job_was_paused(variant_job_id, exc):
+            mark_job_paused(variant_job_id)
+        else:
+            update_job(
+                variant_job_id,
+                {
+                    "status": "FAILED",
+                    "phase": "Failed",
+                    "error_message": message,
+                },
+            )
 
 
 def trigger_queue() -> None:

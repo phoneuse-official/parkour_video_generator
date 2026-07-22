@@ -59,7 +59,7 @@ export interface SourceVideo {
 }
 
 // ─── Jobs ───
-export type JobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+export type JobStatus = "QUEUED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "FAILED";
 export type ProjectMode = "growth" | "ad";
 export type ScriptInputMode = "topic" | "script" | "reference" | "remix";
 export type SubtitlePosition = "bottom" | "center" | "safe" | "none";

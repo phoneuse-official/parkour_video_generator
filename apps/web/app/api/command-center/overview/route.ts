@@ -20,7 +20,12 @@ import { readActiveProductionWorkers } from "@/lib/productionWorkerHeartbeat";
 import { proxyToProductionWorker } from "@/lib/productionWorkerProxy";
 import { readProjects } from "@/lib/projects/store";
 import { listClientBatchRuns, type DapitalBatchRun } from "@/lib/dapitalClientBatch";
-import { collectVpsResourceSnapshot, readVpsSchedulerState } from "@/lib/vpsRenderScheduler";
+import {
+  collectVpsResourceSnapshot,
+  readVpsSchedulerState,
+  type VpsResourceSnapshot,
+  type VpsSchedulerState,
+} from "@/lib/vpsRenderScheduler";
 import {
   WORKER_PROXY_HEADER,
   WORKER_PROXY_HEADER_VALUE,
@@ -34,7 +39,7 @@ export const dynamic = "force-dynamic";
 type WorkerJob = {
   id: string;
   title: string;
-  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  status: "QUEUED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "FAILED";
   phase?: string;
   progress?: number;
   parentJobId?: string;
@@ -173,9 +178,27 @@ function readSystemMetrics(resource: Awaited<ReturnType<typeof collectVpsResourc
 }
 
 function statusValue(value: unknown): WorkerJob["status"] {
-  return value === "QUEUED" || value === "PROCESSING" || value === "COMPLETED" || value === "FAILED"
+  return value === "QUEUED" || value === "PROCESSING" || value === "PAUSED" || value === "COMPLETED" || value === "FAILED"
     ? value
     : "QUEUED";
+}
+
+type DegradedResult<T> = {
+  source: string;
+  value: T;
+  error?: string;
+};
+
+async function degradedValue<T>(source: string, operation: () => Promise<T>, fallback: T): Promise<DegradedResult<T>> {
+  try {
+    return { source, value: await operation() };
+  } catch (error) {
+    return {
+      source,
+      value: fallback,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 function normalizeWorkerJob(value: unknown): WorkerJob {
@@ -612,7 +635,7 @@ function buildRecommendations(params: {
       tone: "warning",
       title: "Remix worker queue is very busy",
       body: "Many Remix worker jobs are active. Consider pausing lower-priority folders before starting more variants.",
-      href: "/remix",
+      href: "/jobs#remix-jobs",
     });
   }
   if (params.failedJobs > 0) {
@@ -620,7 +643,7 @@ function buildRecommendations(params: {
       tone: "warning",
       title: "Failed Remix jobs need triage",
       body: "Some remix jobs failed. Review the first failure reason before bulk retrying.",
-      href: "/remix",
+      href: "/jobs#remix-jobs",
     });
   }
   const largestBucket = params.storageBuckets[0];
@@ -629,7 +652,7 @@ function buildRecommendations(params: {
       tone: "warning",
       title: "Generated files are using significant disk space",
       body: "Review storage by area, download the final MP4s you need, then clean completed caches.",
-      href: "/remix",
+      href: "/jobs#remix-jobs",
     });
   }
   const largestFolder = params.videoFolders[0];
@@ -638,7 +661,7 @@ function buildRecommendations(params: {
       tone: "info",
       title: "A completed video folder is large",
       body: "The largest completed folder can be cleaned after confirming its downloads.",
-      href: "/remix",
+      href: "/jobs#remix-jobs",
     });
   }
   if (params.missingProviders > 0) {
@@ -710,6 +733,7 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
   processing: number;
   completed: number;
   failed: number;
+  paused: number;
   active: number;
 }): WorkloadLane {
   const activeJobs = jobs.filter((job) => isActiveStatus(job.status));
@@ -732,7 +756,7 @@ function buildRemixLane(jobs: WorkerJob[], queueSummary: {
     waiting: queueSummary.queued,
     running: queueSummary.processing,
     failed,
-    detail: `${queueSummary.processing} processing, ${queueSummary.queued} queued`,
+    detail: `${queueSummary.processing} processing, ${queueSummary.queued} queued, ${queueSummary.paused} paused`,
     updatedAt: latestIso(jobs.map((job) => job.updatedAt ?? job.createdAt)),
   };
 }
@@ -821,31 +845,83 @@ export async function GET(request: Request) {
     return NextResponse.json(overviewCache.payload);
   }
 
+  const checkedAt = new Date().toISOString();
+  const emptySchedulerState: VpsSchedulerState = { version: 1, updatedAt: checkedAt, tasks: [], events: [] };
+  const emptyResourceSnapshot: VpsResourceSnapshot = {
+    checkedAt,
+    load1: 0,
+    load5: 0,
+    load15: 0,
+    cpuCount: os.cpus().length,
+    memAvailableGb: os.freemem() / 1024 ** 3,
+    memTotalGb: os.totalmem() / 1024 ** 3,
+    diskAvailableGb: 0,
+    diskTotalGb: 0,
+    diskUsedPercent: 0,
+    activeRenderPids: [],
+    activeRemotionPids: [],
+    activeExclusiveBatchPids: [],
+  };
+  const emptyExclusiveLane: WorkloadLane = {
+    id: "exclusive",
+    label: "Exclusive client batches",
+    href: "/production",
+    status: "review",
+    progress: 0,
+    total: 0,
+    completed: 0,
+    waiting: 0,
+    running: 0,
+    failed: 0,
+    detail: "Exclusive batch status unavailable.",
+    updatedAt: checkedAt,
+  };
+  const results = await Promise.all([
+    degradedValue("remixWorker", loadWorkerState, { online: false, detail: "Video worker status unavailable.", jobs: [] as WorkerJob[] }),
+    degradedValue("productionJobs", loadProductionJobs, [] as ProductionJobLike[]),
+    degradedValue("productionWorkers", loadProductionWorkerStatus, { count: 0, workers: [] } as ProductionWorkerStatus),
+    degradedValue("projects", readProjects, [] as Awaited<ReturnType<typeof readProjects>>),
+    degradedValue("storage", buildStorageBuckets, [] as Awaited<ReturnType<typeof buildStorageBuckets>>),
+    degradedValue("exclusiveLane", buildExclusiveLane, emptyExclusiveLane),
+    degradedValue("scheduler", readVpsSchedulerState, emptySchedulerState),
+    degradedValue("vpsResources", collectVpsResourceSnapshot, emptyResourceSnapshot),
+    degradedValue("providers", () => collectProviderHealth(force), [] as Awaited<ReturnType<typeof collectProviderHealth>>),
+  ] as const);
   const [
-    workerState,
-    productionJobs,
-    productionWorkerStatus,
-    projects,
-    storageBuckets,
-    exclusiveLane,
-    schedulerState,
-    resourceSnapshot,
-    providerRows,
-  ] = await Promise.all([
-    loadWorkerState(),
-    loadProductionJobs(),
-    loadProductionWorkerStatus(),
-    readProjects(),
-    buildStorageBuckets(),
-    buildExclusiveLane(),
-    readVpsSchedulerState(),
-    collectVpsResourceSnapshot(),
-    collectProviderHealth(force),
-  ]);
+    workerResult,
+    productionJobsResult,
+    productionWorkerResult,
+    projectsResult,
+    storageResult,
+    exclusiveResult,
+    schedulerResult,
+    resourceResult,
+    providerResult,
+  ] = results;
+  const workerState = workerResult.value;
+  const productionJobs = productionJobsResult.value;
+  const productionWorkerStatus = productionWorkerResult.value;
+  const projects = projectsResult.value;
+  const storageBuckets = storageResult.value;
+  const exclusiveLane = exclusiveResult.value;
+  const schedulerState = schedulerResult.value;
+  const resourceSnapshot = resourceResult.value;
+  const providerRows = providerResult.value;
+  const degradedSources = results
+    .filter((result) => result.error)
+    .map((result) => ({ source: result.source, detail: result.error as string }));
   const jobs = workerState.jobs;
   const today = todayKey();
   const todayJobs = jobs.filter((job) => localDateKey(job.createdAt || job.updatedAt) === today);
-  const videoFolders = await buildVideoFolderStorage(jobs);
+  const videoFolderResult = await degradedValue(
+    "videoFolders",
+    () => buildVideoFolderStorage(jobs),
+    [] as Awaited<ReturnType<typeof buildVideoFolderStorage>>,
+  );
+  const videoFolders = videoFolderResult.value;
+  if (videoFolderResult.error) {
+    degradedSources.push({ source: videoFolderResult.source, detail: videoFolderResult.error });
+  }
   const brandActivity = buildBrandActivity(jobs, productionJobs);
   const providerProblemCount = providerRows.filter((provider) =>
     provider.required && ["missing", "degraded", "exhausted"].includes(provider.status)
@@ -856,6 +932,7 @@ export async function GET(request: Request) {
     queued: jobs.filter((job) => job.status === "QUEUED").length,
     processing: jobs.filter((job) => job.status === "PROCESSING").length,
     completed: jobs.filter((job) => job.status === "COMPLETED").length,
+    paused: jobs.filter((job) => job.status === "PAUSED").length,
     failed: jobs.filter((job) => job.status === "FAILED").length,
     active: jobs.filter((job) => isActiveStatus(job.status)).length,
   };
@@ -872,6 +949,7 @@ export async function GET(request: Request) {
     generatedAt: new Date().toISOString(),
     generatedRoot: displayGeneratedDir(),
     health: {
+      degradedSources,
       webApp: { status: "online", detail: "Next.js app is serving requests." },
       videoWorker: {
         status: workerState.online ? "online" : "offline",

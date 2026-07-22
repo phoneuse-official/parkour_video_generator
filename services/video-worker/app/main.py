@@ -3411,12 +3411,24 @@ def _validated_character_ids(
 
 
 def _normalized_parent_title(value: str) -> str:
-    title = re.sub(r"\s+", " ", str(value or "")).strip()
+    title = _compact_video_title(value, "")
     if not title:
         raise HTTPException(status_code=400, detail="Parent name cannot be empty.")
-    if len(title) > 140:
-        title = title[:140].rstrip()
     return title
+
+
+def _compact_video_title(value: Any, fallback: str = "Untitled video") -> str:
+    """Keep social caption metadata, but use a short clean operator label."""
+    title = re.sub(r"https?://\S+", " ", str(value or ""), flags=re.IGNORECASE)
+    title = re.sub(r"#[\w.-]+", " ", title, flags=re.UNICODE)
+    title = re.sub(r"\s+", " ", title).strip() or fallback
+    if len(title) <= 72:
+        return title
+    sliced = title[:71].rstrip()
+    last_space = sliced.rfind(" ")
+    if last_space >= 42:
+        sliced = sliced[:last_space].rstrip()
+    return f"{sliced}…"
 
 
 def _row_field(row: Any, key: str, default: Any = None) -> Any:
@@ -3563,7 +3575,7 @@ def _queue_job_payload(
     job_id = f"job_{uuid.uuid4().hex[:8]}"
     mode_label = "Soft Ad" if request.projectMode == "ad" else "Growth"
     base_source_id = str(video.get("id") or job_id)
-    base_title = str(video.get("title") or "Untitled video")
+    base_title = _compact_video_title(video.get("title"), "Untitled video")
     title = base_title if variant_count <= 1 else f"{base_title} · variant {variant_index}"
     balanced_variation = request.variationStrategy == "balanced" and variant_count > 1
     subtitle_position = request.subtitlePosition
@@ -3741,9 +3753,9 @@ def _stop_job_from_row(row) -> dict[str, Any]:
     update_job(
         job_id,
         {
-            "status": "FAILED",
-            "phase": "Stopped by user",
-            "error_message": "Stopped by user",
+            "status": "PAUSED",
+            "phase": "Paused by user",
+            "error_message": None,
         },
     )
     return {"ok": True}
@@ -3807,7 +3819,7 @@ def batch_job_action(request: JobBatchActionRequest) -> dict[str, Any]:
                 continue
 
             if action == "start":
-                if status == "FAILED":
+                if status in {"PAUSED", "FAILED"}:
                     _retry_job_from_row(row, trigger=False)
                     changed.append(job_id)
                     continue

@@ -82,6 +82,7 @@ function groupStatusLabel(group: RemixJobGroup): string {
   if (group.processingCount > 0) return "Running";
   if (group.queuedCount > 0) return "Queued";
   if (group.failedCount > 0) return "Failed";
+  if (group.pausedCount > 0) return "Paused";
   if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0)
     return "Complete";
   return "Idle";
@@ -91,6 +92,7 @@ function groupStatusDotClass(group: RemixJobGroup): string {
   if (group.processingCount > 0) return "bg-[#667CF3]";
   if (group.queuedCount > 0) return "bg-[#C9962D]";
   if (group.failedCount > 0) return "bg-[#E66A73]";
+  if (group.pausedCount > 0) return "bg-[#929AA7]";
   if (group.completedJobs.length === group.jobs.length && group.jobs.length > 0)
     return "bg-[#35B982]";
   return "bg-[#929AA7]";
@@ -98,6 +100,7 @@ function groupStatusDotClass(group: RemixJobGroup): string {
 
 function groupProgressClass(group: RemixJobGroup): string {
   if (group.failedCount > 0) return "bg-[#E66A73] [.light_&]:bg-[#B53A45]";
+  if (group.pausedCount > 0) return "bg-[#929AA7] [.light_&]:bg-[#687383]";
   if (group.processingCount > 0)
     return "bg-[#667CF3] [.light_&]:bg-[#4E63C6]";
   if (group.queuedCount > 0) return "bg-[#C9962D] [.light_&]:bg-[#956C12]";
@@ -183,14 +186,18 @@ export function RemixTaskInspector({
   const queuedCount = progressJobs.filter(
     (job) => job.status === "QUEUED",
   ).length;
+  const pausedCount = progressJobs.filter(
+    (job) => job.status === "PAUSED",
+  ).length;
   const activeVariantSummary = [
     processingCount > 0 ? t("{n} running", { n: processingCount }) : "",
     queuedCount > 0 ? t("{n} queued", { n: queuedCount }) : "",
+    pausedCount > 0 ? t("{n} paused", { n: pausedCount }) : "",
   ]
     .filter(Boolean)
     .join(" · ");
   const attentionVariantJobs = variantJobs.filter(
-    (job) => job.status === "PROCESSING" || job.status === "FAILED",
+    (job) => job.status === "PROCESSING" || job.status === "PAUSED" || job.status === "FAILED",
   );
   const secondaryVariantJobs = variantJobs.filter(
     (job) => job.status === "COMPLETED" || job.status === "QUEUED",

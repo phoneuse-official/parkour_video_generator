@@ -50,6 +50,7 @@ type Overview = {
   generatedAt: string;
   generatedRoot: string;
   health: {
+    degradedSources?: Array<{ source: string; detail: string }>;
     webApp: { status: HealthStatus; detail: string };
     videoWorker: { status: HealthStatus; detail: string };
     system?: {
@@ -90,6 +91,7 @@ type Overview = {
     queued: number;
     processing: number;
     completed: number;
+    paused?: number;
     failed: number;
     active: number;
   };
@@ -203,6 +205,8 @@ type Overview = {
     };
   };
 };
+
+const LAST_OVERVIEW_STORAGE_KEY = "parkourforge.command-center.last-overview";
 
 type Workload = NonNullable<Overview["workload"]>;
 type WorkloadLane = Workload["lanes"][number];
@@ -964,6 +968,7 @@ function QueueStack({ overview }: { overview: Overview }) {
     { label: "Processing", value: overview.queueSummary.processing, className: "bg-[#6375F5] [.light_&]:bg-[#4E63C6]" },
     { label: "Queued", value: overview.queueSummary.queued, className: "bg-[#D7A63C] [.light_&]:bg-[#956C12]" },
     { label: "Completed", value: overview.queueSummary.completed, className: "bg-[#55C998] [.light_&]:bg-[#167A53]" },
+    { label: "Paused", value: overview.queueSummary.paused ?? 0, className: "bg-[#929AA7] [.light_&]:bg-[#687383]" },
     { label: "Failed", value: overview.queueSummary.failed, className: "bg-[#F06F73] [.light_&]:bg-[#B53A45]" },
   ];
   return (
@@ -1006,6 +1011,7 @@ export function CommandCenterDashboard() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [usingCachedOverview, setUsingCachedOverview] = useState(false);
 
   const loadOverview = useCallback(async (force = false) => {
     setRefreshing(true);
@@ -1016,10 +1022,28 @@ export function CommandCenterDashboard() {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
-      setOverview((await response.json()) as Overview);
+      const payload = (await response.json()) as Overview;
+      setOverview(payload);
+      setUsingCachedOverview(false);
+      try {
+        window.localStorage.setItem(LAST_OVERVIEW_STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // The live monitor remains usable when browser storage is unavailable.
+      }
       setError("");
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setOverview((current) => {
+        if (current) return current;
+        try {
+          const cached = window.localStorage.getItem(LAST_OVERVIEW_STORAGE_KEY);
+          if (!cached) return null;
+          setUsingCachedOverview(true);
+          return JSON.parse(cached) as Overview;
+        } catch {
+          return null;
+        }
+      });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -1080,6 +1104,20 @@ export function CommandCenterDashboard() {
           <LoadingState />
         ) : overview ? (
           <>
+            {(usingCachedOverview || (overview.health.degradedSources?.length ?? 0) > 0) && (
+              <div role="status" className="rounded-[16px] border border-[#D7A63C]/25 bg-[#D7A63C]/8 p-4 text-sm text-[#F3DDAA] [.light_&]:border-[#956C12]/20 [.light_&]:bg-[#956C12]/7 [.light_&]:text-[#76540E]">
+                <p className="font-medium">
+                  {usingCachedOverview
+                    ? (lang === "zh" ? "实时状态暂时不可用，当前展示上一次成功快照。" : "Live status is unavailable; showing the last successful snapshot.")
+                    : (lang === "zh" ? "部分状态源暂时不可用，其余模块仍保持实时。" : "Some status sources are unavailable; the remaining modules are still live.")}
+                </p>
+                {(overview.health.degradedSources?.length ?? 0) > 0 && (
+                  <p className="mt-1 text-xs opacity-75">
+                    {overview.health.degradedSources?.map((source) => source.source).join(" · ")}
+                  </p>
+                )}
+              </div>
+            )}
             <section className="grid gap-3 md:grid-cols-3">
               <HealthCard
                 label="Web app"

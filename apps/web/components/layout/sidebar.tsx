@@ -7,75 +7,57 @@ import { useEffect, useState } from "react";
 import { LanguageToggle } from "@/components/layout/language-toggle";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { trackUiEvent } from "@/lib/uiTelemetry";
 import { useAppStore } from "@/stores/app-store";
 import {
-  Compass,
   ChevronLeft,
   ChevronRight,
-  CircleGauge,
-  FolderOpen,
-  Gauge,
-  Images,
+  House,
+  LibraryBig,
+  ListTodo,
   LogOut,
+  Menu,
   Moon,
   PenTool,
   Plus,
-  Settings,
   Sun,
   Zap,
 } from "lucide-react";
 
 const navItems = [
   {
-    id: "command-center" as const,
-    label: "Dashboard",
-    icon: CircleGauge,
+    id: "home" as const,
+    label: "Home",
+    icon: House,
     href: "/command-center",
-    description: "Readiness",
   },
   {
     id: "create" as const,
     label: "Create",
     icon: PenTool,
     href: "/create",
-    description: "Script or remix",
   },
   {
-    id: "discovery" as const,
-    label: "Ideas",
-    icon: Compass,
-    href: "/discovery",
-    description: "Source angles",
+    id: "jobs" as const,
+    label: "Jobs",
+    icon: ListTodo,
+    href: "/jobs",
   },
   {
-    id: "production" as const,
-    label: "Production",
-    icon: Gauge,
-    href: "/production",
-    description: "Daily100",
-  },
-  {
-    id: "projects" as const,
+    id: "library" as const,
     label: "Library",
-    icon: FolderOpen,
-    href: "/projects",
-    description: "Review and export",
+    icon: LibraryBig,
+    href: "/library",
   },
   {
-    id: "publishing-assets" as const,
-    label: "Publishing Assets",
-    icon: Images,
-    href: "/publishing-assets",
-    description: "Avatar and copy",
-  },
-  {
-    id: "settings" as const,
-    label: "Settings",
-    icon: Settings,
-    href: "/settings",
-    description: "Diagnostics",
+    id: "more" as const,
+    label: "More",
+    icon: Menu,
+    href: "/more",
   },
 ];
+
+const MORE_PATHS = ["/discovery", "/production", "/publishing-assets", "/settings"];
 
 export function Sidebar() {
   const { user, sidebarCollapsed, setSidebarCollapsed, setActiveTab } = useAppStore();
@@ -133,15 +115,20 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="grid flex-1 grid-cols-7 gap-0.5 px-1 py-1 md:block md:min-h-0 md:space-y-0.5 md:overflow-y-auto md:overscroll-contain md:px-2 md:py-2">
+      <nav className="grid flex-1 grid-cols-5 gap-0.5 px-1 py-1 md:block md:min-h-0 md:space-y-0.5 md:overflow-y-auto md:overscroll-contain md:px-2 md:py-2">
         {navItems.map((item) => {
           const isActive =
             pathname?.startsWith(item.href) ||
             (item.id === "create" &&
-              (pathname?.startsWith("/studio") ||
-                pathname?.startsWith("/remix")));
+              pathname?.startsWith("/studio")) ||
+            (item.id === "jobs" && pathname?.startsWith("/remix")) ||
+            (item.id === "library" && pathname?.startsWith("/projects")) ||
+            (item.id === "more" && MORE_PATHS.some((path) => pathname?.startsWith(path)));
           return (
-            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => setActiveTab(item.id)} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.065] text-[#F3F5F7] shadow-none [.light_&]:text-[#263142]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#263142]")}>
+            <Link data-spatial-control key={item.id} href={item.href} aria-label={t(item.label)} aria-current={isActive ? "page" : undefined} onClick={() => {
+              setActiveTab(item.id);
+              trackUiEvent("control_clicked", { control: `primary_nav:${item.id}` });
+            }} className={cn("group relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[11px] transition-all duration-200 motion-reduce:transition-none md:min-h-11 md:flex-row md:items-center md:justify-start md:gap-2.5 md:px-2.5 md:py-2 md:text-xs", isActive ? "bg-white/[0.065] text-[#F3F5F7] shadow-none [.light_&]:text-[#263142]" : "text-[#8993A1] hover:bg-white/[0.045] hover:text-[#C9D0D9] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/45 [.light_&]:hover:text-[#263142]")}>
               <item.icon className={cn("h-[18px] w-[18px] flex-shrink-0", isActive ? "text-[#8E9AFF] [.light_&]:text-[#4E63C6]" : "text-[#8993A1] group-hover:text-[#A4ADB8] [.light_&]:text-[#687383] [.light_&]:group-hover:text-[#526071]")} />
               <span className="hidden max-w-full truncate font-medium leading-tight min-[360px]:block md:hidden">{t(item.label)}</span>
               {!sidebarCollapsed && (

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { CheckCircle2, Download, Eye, FileWarning, RotateCcw, Star, X } from "lucide-react";
+import { CheckCircle2, Download, Eye, FileWarning, RotateCcw, X } from "lucide-react";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryRender } from "@/lib/libraryRenders";
 
@@ -16,16 +16,12 @@ function formatBytes(bytes: number): string {
 
 export function RenderCard({
   render,
-  best,
   selected,
-  onToggleBest,
   onToggleSelected,
   onDownloadStarted,
 }: {
   render: LibraryRender;
-  best: boolean;
   selected: boolean;
-  onToggleBest: () => void;
   onToggleSelected: () => void;
   onDownloadStarted: () => void;
 }) {
@@ -119,11 +115,6 @@ export function RenderCard({
                 {t("Downloaded")}
               </span>
             )}
-            {best && (
-              <span className="rounded-full border border-[#667CF3]/20 bg-[#667CF3]/10 px-2.5 py-1 text-[11px] font-medium text-[#9FACFF] [.light_&]:text-[#4E63C6]">
-                {t("best variant")}
-              </span>
-            )}
             {render.parentJobId && (
               <span className="max-w-full break-all rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
                 {t("parent {id}", { id: render.parentJobId })}
@@ -153,20 +144,6 @@ export function RenderCard({
           >
             <Eye className="h-3.5 w-3.5" />
             {t("Preview")}
-          </button>
-          <button
-            type="button"
-            aria-pressed={best}
-            onClick={onToggleBest}
-            data-spatial-control data-spatial-button="glass"
-            className={`inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium ${
-              best
-                ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]"
-                : ""
-            }`}
-          >
-            <Star className="h-3.5 w-3.5" />
-            {best ? t("Best") : t("Mark best")}
           </button>
           <Link
             href={returnHref}

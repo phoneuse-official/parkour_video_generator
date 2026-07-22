@@ -62,7 +62,7 @@ type RemixSourceCatalogResponse = {
 type VideoJob = {
   id: string;
   title: string;
-  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+  status: "QUEUED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "FAILED";
   phase: string;
   progress: number;
   renderEngine: "worker-ffmpeg" | "remotion";

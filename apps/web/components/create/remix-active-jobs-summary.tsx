@@ -285,7 +285,7 @@ export function RemixActiveJobsSummary({
 
         <Link
           data-spatial-control
-          href="/remix"
+          href="/jobs#remix-jobs"
           className="flex items-center justify-between border-t border-white/[0.07] px-5 py-4 text-sm font-medium text-[#C9D0D9] transition-colors hover:bg-white/[0.04] hover:text-white motion-reduce:transition-none [.light_&]:border-black/[0.09] [.light_&]:text-[#526071] [.light_&]:hover:bg-white/40 [.light_&]:hover:text-[#202630]"
         >
           {t("Open Remix")}

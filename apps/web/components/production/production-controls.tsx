@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { ProductionWorkerStatus } from "@/components/production/worker-status";
 import { ACTIVE_PRODUCTION_COMPANY_CONFIGS, type CompanyId } from "@/config/brand";
 import { useLanguage, useT, type Translator, type UiLanguage } from "@/lib/i18n";
+import { trackUiEvent } from "@/lib/uiTelemetry";
 
 export type ProductionQueueDepths = {
   source: number;
@@ -78,6 +79,31 @@ const volumeTargets = [
   { label: "Daily50", value: 50 },
   { label: "Daily100", value: 100 },
   { label: "Daily210", value: 210 },
+];
+const workflowPresets: Array<{
+  id: string;
+  label: string;
+  detail: string;
+  values: Pick<ProductionSettings, "targetVideos" | "batchSize" | "maxBatches" | "productionMode" | "renderQuality" | "scanFirst">;
+}> = [
+  {
+    id: "test-10",
+    label: "10-video test",
+    detail: "Fast draft run without a new idea scan.",
+    values: { targetVideos: 10, batchSize: 5, maxBatches: 10, productionMode: "fast", renderQuality: "draft", scanFirst: false },
+  },
+  {
+    id: "growth-70",
+    label: "70-video growth batch",
+    detail: "Idea scan, non-ad growth mode, and post-ready output.",
+    values: { targetVideos: 70, batchSize: 5, maxBatches: 22, productionMode: "growth", renderQuality: "final", scanFirst: true },
+  },
+  {
+    id: "scale-210",
+    label: "210-video scale run",
+    detail: "Large growth run with idea scan and post-ready output.",
+    values: { targetVideos: 210, batchSize: 5, maxBatches: 50, productionMode: "growth", renderQuality: "final", scanFirst: true },
+  },
 ];
 const renderModes: Array<{ id: ProductionSettings["productionMode"]; label: string }> = [
   { id: "fast", label: "Fast preview" },
@@ -282,6 +308,33 @@ export function ProductionControls({
         </label>
 
         <div>
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Quick plans")}</div>
+          <div className="mt-2 grid gap-2 md:grid-cols-3">
+            {workflowPresets.map((preset) => {
+              const active = Object.entries(preset.values).every(([key, value]) => settings[key as keyof ProductionSettings] === value);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={Boolean(settingsDisabledReason)}
+                  title={settingsDisabledReason ?? undefined}
+                  onClick={() => {
+                    onSettingsChange({ ...settings, ...preset.values });
+                    trackUiEvent("control_clicked", { control: `production_preset:${preset.id}` });
+                    toast.success(t("Plan selected: {label}", { label: t(preset.label) }));
+                  }}
+                  className={`min-h-[76px] rounded-[12px] border p-3 text-left transition ${selectionClass(active)} disabled:cursor-not-allowed disabled:opacity-60`}
+                >
+                  <span className="block text-sm font-semibold">{t(preset.label)}</span>
+                  <span className="mt-1 block text-xs leading-5 opacity-70">{t(preset.detail)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
           <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Target videos")}</div>
           <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {volumeTargets.map((target) => (
@@ -307,6 +360,18 @@ export function ProductionControls({
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="rounded-[12px] border border-white/[0.08] bg-white/[0.025] px-4 py-3 text-sm [.light_&]:border-black/[0.08] [.light_&]:bg-white/35">
+          <div className="text-xs font-medium text-[#929CAA] [.light_&]:text-[#687383]">{t("Execution plan")}</div>
+          <p className="mt-1 font-medium text-[#E7EAF0] [.light_&]:text-[#263142]">
+            {t("{count} videos · {mode} · {output} · {scan}", {
+              count: settings.targetVideos,
+              mode: t(renderModes.find((mode) => mode.id === settings.productionMode)?.label ?? settings.productionMode),
+              output: t(outputModes.find((mode) => mode.id === settings.renderQuality)?.label ?? settings.renderQuality),
+              scan: t(settings.scanFirst ? "scan ideas first" : "use existing ideas"),
+            })}
+          </p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">

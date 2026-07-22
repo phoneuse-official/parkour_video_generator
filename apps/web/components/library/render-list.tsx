@@ -19,14 +19,17 @@ import { RenderCard } from "@/components/library/render-card";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryPipeline, LibraryRender, LibrarySummary } from "@/lib/libraryRenders";
 import { buildGroups, type RenderGroup } from "@/lib/libraryGrouping";
+import { trackUiEvent } from "@/lib/uiTelemetry";
 
-const BEST_RENDER_IDS_KEY = "parkourforge.library.bestRenderIds";
 const PIPELINE_ORDER: LibraryPipeline[] = ["remix", "exclusive", "production"];
+const PUBLISHED_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 // "Ready" is deliverability, not a QA verdict: speed-mode renders ship unscored
 // (990 of 1002 remix rows), so gating this tab on the gate would empty it.
-const VIEW_TABS: Array<{ id: "active" | "delivered" | "archive"; label: string }> = [
+type LibraryView = "active" | "delivered" | "publishedArchive" | "archive";
+const VIEW_TABS: Array<{ id: LibraryView; label: string }> = [
   { id: "active", label: "Ready to hand over" },
-  { id: "delivered", label: "Downloaded" },
+  { id: "delivered", label: "Published" },
+  { id: "publishedArchive", label: "Archive" },
   { id: "archive", label: "Needs attention" },
 ];
 const EMPTY_SUMMARY: LibrarySummary = {
@@ -69,19 +72,21 @@ function formatDuration(seconds: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-function readBestIds(): Set<string> {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(BEST_RENDER_IDS_KEY) || "[]") as unknown;
-    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
 function mergeUnique(current: LibraryRender[], incoming: LibraryRender[]): LibraryRender[] {
   const rows = new Map(current.map((render) => [render.id, render]));
   for (const render of incoming) rows.set(render.id, render);
   return Array.from(rows.values()).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+}
+
+function isFullyDownloaded(group: RenderGroup): boolean {
+  const total = group.groupDownload.total || group.renders.length;
+  return total > 0 && group.groupDownload.downloaded >= total;
+}
+
+function isPublishedArchive(group: RenderGroup, now: number): boolean {
+  if (!isFullyDownloaded(group) || !group.groupDownload.lastDownloadedAt) return false;
+  const publishedAt = Date.parse(group.groupDownload.lastDownloadedAt);
+  return Number.isFinite(publishedAt) && now - publishedAt >= PUBLISHED_RETENTION_MS;
 }
 
 export function RenderList() {
@@ -91,15 +96,14 @@ export function RenderList() {
   const [queryInput, setQueryInput] = useState("");
   const [query, setQuery] = useState("");
   const [gate, setGate] = useState("all");
-  const [view, setView] = useState<"active" | "delivered" | "archive">("active");
-  const [bestOnly, setBestOnly] = useState(false);
+  const [view, setView] = useState<LibraryView>("active");
+  const [retentionNow, setRetentionNow] = useState(() => Date.now());
   const [renders, setRenders] = useState<LibraryRender[]>([]);
   const [summary, setSummary] = useState<LibrarySummary>(EMPTY_SUMMARY);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [bestIds, setBestIds] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bundling, setBundling] = useState(false);
   const [reconciling, setReconciling] = useState(false);
@@ -110,8 +114,11 @@ export function RenderList() {
   // selecting Remix ended up showing the whole library.
   const loadGeneration = useRef(0);
 
-  useEffect(() => setBestIds(readBestIds()), []);
   useEffect(() => () => clearReceiptRefreshTimers(), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setRetentionNow(Date.now()), 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(queryInput.trim()), 300);
     return () => window.clearTimeout(timer);
@@ -180,41 +187,31 @@ export function RenderList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipeline, query, gate, view]);
 
-  const visibleRenders = useMemo(
-    () => bestOnly ? renders.filter((render) => bestIds.has(render.id)) : renders,
-    [bestIds, bestOnly, renders],
-  );
-  const allGroups = useMemo(() => buildGroups(visibleRenders), [visibleRenders]);
-  const isFullyDownloaded = (group: RenderGroup) => {
-    const total = group.groupDownload.total || group.renders.length;
-    return total > 0 && group.groupDownload.downloaded >= total;
-  };
+  const allGroups = useMemo(() => buildGroups(renders), [renders]);
   const deliveredCount = useMemo(
-    () => allGroups.filter(isFullyDownloaded).length,
-    [allGroups],
+    () => allGroups.filter((group) => isFullyDownloaded(group) && !isPublishedArchive(group, retentionNow)).length,
+    [allGroups, retentionNow],
   );
-  // Whoever is handing videos to the client only wants what is still
-  // outstanding — a fully downloaded group moves to the Delivered tab
-  // instead of padding the working list (operator request).
+  const publishedArchiveCount = useMemo(
+    () => allGroups.filter((group) => isPublishedArchive(group, retentionNow)).length,
+    [allGroups, retentionNow],
+  );
+  // A complete batch download is the business publication event. It moves the
+  // batch out of the working list without requiring a second approval step.
   const groups = useMemo(() => {
     if (view === "archive") return allGroups;
-    return allGroups.filter((group) => isFullyDownloaded(group) === (view === "delivered"));
-  }, [allGroups, view]);
+    if (view === "delivered") {
+      return allGroups.filter((group) => isFullyDownloaded(group) && !isPublishedArchive(group, retentionNow));
+    }
+    if (view === "publishedArchive") return allGroups.filter((group) => isPublishedArchive(group, retentionNow));
+    return allGroups.filter((group) => !isFullyDownloaded(group));
+  }, [allGroups, retentionNow, view]);
   const viewCounts = useMemo(() => ({
-    active: allGroups.length - deliveredCount,
+    active: allGroups.length - deliveredCount - publishedArchiveCount,
     delivered: deliveredCount,
+    publishedArchive: publishedArchiveCount,
     archive: summary.archived,
-  }), [allGroups.length, deliveredCount, summary.archived]);
-
-  function toggleBest(id: string) {
-    setBestIds((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      window.localStorage.setItem(BEST_RENDER_IDS_KEY, JSON.stringify([...next]));
-      return next;
-    });
-  }
+  }), [allGroups.length, deliveredCount, publishedArchiveCount, summary.archived]);
 
   function toggleSelected(id: string) {
     setSelectedIds((current) => {
@@ -239,6 +236,12 @@ export function RenderList() {
   async function downloadBundle(selection: BundleSelection, label: string, expectedCount?: number) {
     if ("ids" in selection && selection.ids.length === 0) return;
     setBundling(true);
+    trackUiEvent("download_started", {
+      control: "library_batch_download",
+      entityType: "delivery_batch",
+      entityId: "groupId" in selection ? selection.groupId : "selected",
+      count: expectedCount,
+    });
     try {
       const response = await fetch("/api/library/bundles", {
         method: "POST",
@@ -248,9 +251,20 @@ export function RenderList() {
       const payload = await response.json().catch(() => null) as { bundle?: { href?: string; count?: number }; error?: string } | null;
       if (!response.ok || !payload?.bundle?.href) throw new Error(payload?.error || `Bundle failed (HTTP ${response.status}).`);
       toast.success(t("Bundle ready: {n} videos", { n: payload.bundle.count ?? expectedCount ?? 0 }));
+      trackUiEvent("download_completed", {
+        control: "library_batch_download",
+        entityType: "delivery_batch",
+        entityId: "groupId" in selection ? selection.groupId : "selected",
+        count: payload.bundle.count ?? expectedCount,
+      });
       window.location.assign(payload.bundle.href);
       scheduleReceiptRefresh();
     } catch (reason) {
+      trackUiEvent("download_failed", {
+        control: "library_batch_download",
+        entityType: "delivery_batch",
+        entityId: "groupId" in selection ? selection.groupId : "selected",
+      });
       toast.error(
         lang === "zh"
           ? t("Bundle failed. Check the server connection and retry.")
@@ -342,9 +356,6 @@ export function RenderList() {
           <option value="fail">{t("Fail")}</option>
           <option value="unscored">{t("Unscored")}</option>
         </select>
-        <button type="button" data-spatial-control data-spatial-button="glass" aria-pressed={bestOnly} onClick={() => setBestOnly((value) => !value)} className={`h-10 px-3 text-xs font-medium ${bestOnly ? "border-[#667CF3]/50 bg-[#667CF3]/10 text-[#9FACFF] [.light_&]:text-[#4E63C6]" : ""}`}>
-          {t("Best only ({n})", { n: bestIds.size })}
-        </button>
         <button type="button" data-spatial-control data-spatial-button="glass" onClick={() => void load(true)} className="inline-flex h-10 items-center justify-center gap-2 px-3 text-xs font-medium">
           <RefreshCw className="h-4 w-4" /> {t("Refresh")}
         </button>
@@ -366,9 +377,8 @@ export function RenderList() {
       {loading ? (
         <div data-spatial-surface="content" className="grid min-h-56 place-items-center rounded-[18px] border border-border"><LoaderCircle className="h-6 w-6 animate-spin text-[#9FACFF] [.light_&]:text-[#4E63C6]" /></div>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
           {groups.map((group, groupIndex) => {
-            const passCount = group.renders.filter((render) => render.readyToPost).length;
             const expanded = groupExpansion[group.id] ?? group.renders.length === 1;
             const groupTotal = group.groupDownload.total || group.renders.length;
             // A merged card spans several lineages, so no single group id can
@@ -385,15 +395,15 @@ export function RenderList() {
             return (
               <Fragment key={group.id}>
                 {startsMasterSection && (
-                  <div className="flex items-center gap-3 pt-2">
+                  <div className="flex items-center gap-3 pt-2 md:col-span-2 xl:col-span-3">
                     <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                       {t("Masters awaiting variants")}
                     </span>
                     <span className="h-px flex-1 bg-border" />
                   </div>
                 )}
-                <section data-spatial-surface="glass" className="overflow-hidden rounded-[20px] border border-white/[0.1]">
-                <header className="flex flex-col gap-4 border-b border-border p-4 sm:flex-row sm:items-start">
+                <section data-spatial-surface="glass" className={`overflow-hidden rounded-[20px] border border-white/[0.1] ${expanded ? "md:col-span-2 xl:col-span-3" : ""}`}>
+                <header className="flex gap-4 border-b border-border p-4">
                   {/* The poster carries the card: these renders differ by the
                       broll on screen, so a frame identifies a batch faster than
                       any label can. */}
@@ -402,7 +412,7 @@ export function RenderList() {
                     onClick={() => setGroupExpansion((current) => ({ ...current, [group.id]: !expanded }))}
                     aria-expanded={expanded}
                     aria-label={t(expanded ? "Collapse group" : "Expand group")}
-                    className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-[12px] border border-border bg-muted/40 sm:w-28"
+                    className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-[12px] border border-border bg-muted/40 sm:w-28 xl:w-32"
                   >
                     {group.coverUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -429,6 +439,7 @@ export function RenderList() {
                       <h2 className="truncate text-sm font-semibold">
                         {t(group.title)}{group.batchLabel ? ` · ${group.batchLabel}` : ""}
                       </h2>
+                      <span className="rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{t(PIPELINE_META[group.pipeline].label)}</span>
                       {group.kind === "master" && (
                         <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("Master only")}</span>
                       )}
@@ -437,12 +448,6 @@ export function RenderList() {
                         row stays readable at a glance (operator request). */}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">{t("{n} videos", { n: groupTotal })}</span>
-                      {group.groupIds.length > 1 && (
-                        <span className="rounded-full border border-border/70 bg-muted/60 px-2.5 py-1 text-[11px] text-muted-foreground">
-                          {t("{n} lineages merged", { n: group.groupIds.length })}
-                        </span>
-                      )}
-                      {passCount > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]"><CheckCircle2 className="h-3 w-3" />{t("{n} publish-ready", { n: passCount })}</span>}
                       {group.groupDownload.downloaded > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
                           <CheckCircle2 className="h-3 w-3" />
@@ -458,12 +463,12 @@ export function RenderList() {
                     </p>
                     {groupFullyDownloaded && groupDownloadedAt && (
                       <p className="mt-1 text-xs font-medium text-green-400">
-                        {t("Batch downloaded {time}", { time: groupDownloadedAt })}
+                        {t("Batch published {time}", { time: groupDownloadedAt })}
                       </p>
                     )}
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap gap-2">
+                  <div className="ml-auto flex shrink-0 flex-col items-end gap-2">
                     {view === "active" && <button
                       type="button"
                       disabled={bundling}
@@ -492,7 +497,6 @@ export function RenderList() {
                     >
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </button>
-                    <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
                   </div>
                 </header>
                 {expanded && (
@@ -501,13 +505,12 @@ export function RenderList() {
                       <RenderCard
                         key={render.id}
                         render={render}
-                        best={bestIds.has(render.id)}
                         selected={selectedIds.has(render.id)}
-                        onToggleBest={() => toggleBest(render.id)}
                         onToggleSelected={() => toggleSelected(render.id)}
                         onDownloadStarted={scheduleReceiptRefresh}
                       />
                     ))}
+                    <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="mt-1 inline-flex h-10 w-fit items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
                   </div>
                 )}
                 </section>
@@ -515,9 +518,11 @@ export function RenderList() {
             );
           })}
           {groups.length === 0 && <div data-spatial-inset className="rounded-[18px] border border-dashed border-border p-12 text-center text-sm text-muted-foreground">{view === "delivered"
-            ? t("No groups are fully downloaded yet.")
-            : view === "active" && deliveredCount > 0 && visibleRenders.length > 0
-              ? t("Everything here has been downloaded — switch to Delivered to review it.")
+            ? t("No published batches yet.")
+            : view === "publishedArchive"
+              ? t("Published batches move here after three days.")
+            : view === "active" && deliveredCount > 0 && renders.length > 0
+              ? t("Everything here has been published — switch to Published to review it.")
               : t("No final videos match these filters.")}</div>}
         </div>
       )}

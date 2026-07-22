@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-type RemixJobStatus = "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
+type RemixJobStatus = "QUEUED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "FAILED";
 
 type MockRemixJobOptions = {
   id: string;

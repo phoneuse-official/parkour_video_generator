@@ -1,7 +1,9 @@
 import type { LibraryPipeline, LibraryRender } from "@/lib/libraryRenders";
+import { compactVideoTitle } from "@/lib/videoTitles";
 
 export type RenderGroup = {
   id: string;
+  deliveryBatchId: string;
   groupId: string;
   /** Every lineage folded into this card; more than one after a re-import. */
   groupIds: string[];
@@ -19,11 +21,10 @@ export type RenderGroup = {
   durationSec?: number;
 };
 
-// A card is one thing the operator hands over. Lineages re-cut from the same
-// original reel are the same thing, so they fold into one card keyed by source.
+// A card is one concrete delivery batch. The source reel is useful metadata,
+// but a later re-run of that reel is a different delivery and must not merge.
 export function groupKey(render: LibraryRender): string {
-  if (render.pipeline === "remix" && render.sourceKey) return `remix:source:${render.sourceKey}`;
-  return `${render.pipeline}:${render.groupId}`;
+  return `${render.pipeline}:${render.deliveryBatchId || render.groupId}`;
 }
 
 export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
@@ -53,11 +54,12 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
     } else {
       groups.set(id, {
         id,
+        deliveryBatchId: render.deliveryBatchId || render.groupId,
         groupId: render.groupId,
         groupIds: [render.groupId],
         pipeline: render.pipeline,
         kind: "master",
-        title: render.groupTitle,
+        title: compactVideoTitle(render.groupTitle, "Video batch"),
         batchLabel: render.groupBatchLabel,
         renders: [render],
         latestAt: render.updatedAt,
@@ -104,7 +106,7 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
         : undefined;
       const titled = dominant && group.renders.find((render) => render.groupId === dominant);
       if (titled) {
-        group.title = titled.groupTitle;
+        group.title = compactVideoTitle(titled.groupTitle, "Video batch");
         group.groupId = dominant;
       }
       group.renders.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));

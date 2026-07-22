@@ -22,6 +22,7 @@ function compareRemixJobs(left: Job, right: Job): number {
 function jobStatusLabel(job: Job, t: Translator): string {
   if (job.status === "COMPLETED") return t("Done");
   if (job.status === "FAILED") return t("Failed");
+  if (job.status === "PAUSED") return t("Paused");
   if (job.status === "PROCESSING") {
     return t("Running {p}%", { p: Math.max(0, Math.min(100, job.progress)) });
   }
@@ -35,10 +36,11 @@ type RemixVariantStatusGridProps = {
 
 function variantStatusKey(
   status: JobStatus,
-): "done" | "running" | "failed" | "queued" {
+): "done" | "running" | "paused" | "failed" | "queued" {
   if (status === "COMPLETED") return "done";
   if (status === "PROCESSING") return "running";
   if (status === "FAILED") return "failed";
+  if (status === "PAUSED") return "paused";
   return "queued";
 }
 
@@ -51,6 +53,9 @@ function variantStatusTextClass(status: JobStatus): string {
   }
   if (status === "FAILED") {
     return "text-[#F5A0A6] [.light_&]:text-[#B53A45]";
+  }
+  if (status === "PAUSED") {
+    return "text-[#A6AFBC] [.light_&]:text-[#687383]";
   }
   return "text-[#A6AFBC] [.light_&]:text-[#687383]";
 }
@@ -78,6 +83,9 @@ export function RemixVariantStatusGrid({
   const failedCount = variantJobs.filter(
     (job) => job.status === "FAILED",
   ).length;
+  const pausedCount = variantJobs.filter(
+    (job) => job.status === "PAUSED",
+  ).length;
   const live = processingCount > 0 || queuedCount > 0;
   const summary = [
     t("{completed}/{total} complete", {
@@ -87,6 +95,7 @@ export function RemixVariantStatusGrid({
     processingCount > 0 ? t("{n} running", { n: processingCount }) : "",
     queuedCount > 0 ? t("{n} queued", { n: queuedCount }) : "",
     failedCount > 0 ? t("{n} failed", { n: failedCount }) : "",
+    pausedCount > 0 ? t("{n} paused", { n: pausedCount }) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -94,6 +103,7 @@ export function RemixVariantStatusGrid({
     { label: "Done", className: "bg-[#35B982]" },
     { label: "Running", className: "bg-[#667CF3]" },
     { label: "Failed", className: "bg-[#E66A73]" },
+    { label: "Paused", className: "bg-[#929AA7]" },
     { label: "Queued", className: "bg-[#929AA7]" },
   ];
   const accessibleLabel = t("{title} variant status map", {

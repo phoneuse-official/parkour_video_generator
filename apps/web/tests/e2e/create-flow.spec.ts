@@ -903,11 +903,11 @@ test("remix task mutations refresh after an older poll finishes", async ({
   const staleBootstrapCanFinish = new Promise<void>((resolve) => {
     releaseStaleBootstrap = resolve;
   });
-  const job = (status: "PROCESSING" | "QUEUED") => ({
+  const job = (status: "PROCESSING" | "PAUSED") => ({
     id: "job_poll_race",
     title: "Race source batch",
     status,
-    phase: status === "PROCESSING" ? "Rendering" : "Paused by operator",
+    phase: status === "PROCESSING" ? "Rendering" : "Paused by user",
     progress: status === "PROCESSING" ? 35 : 0,
     renderEngine: "worker-ffmpeg",
     createdAt: "2026-07-15T07:00:00Z",
@@ -932,7 +932,7 @@ test("remix task mutations refresh after an older poll finishes", async ({
       contentType: "application/json",
       body: JSON.stringify({
         user: {},
-        jobs: [job(paused && bootstrapCalls >= 3 ? "QUEUED" : "PROCESSING")],
+        jobs: [job(paused && bootstrapCalls >= 3 ? "PAUSED" : "PROCESSING")],
         characters: [
           {
             id: "stewie_clean",
@@ -970,7 +970,7 @@ test("remix task mutations refresh after an older poll finishes", async ({
         changed: ["job_poll_race"],
         skipped: [],
         missing: [],
-        jobs: [job("QUEUED")],
+        jobs: [job("PAUSED")],
       }),
     });
     releaseStaleBootstrap();
@@ -991,7 +991,7 @@ test("remix task mutations refresh after an older poll finishes", async ({
   await expect
     .poll(() => bootstrapCalls, { timeout: 5_000 })
     .toBeGreaterThanOrEqual(3);
-  await expect(page.getByText("Queued").first()).toBeVisible();
+  await expect(page.getByText("Paused").first()).toBeVisible();
   await expect(page.getByText(/Running 35%/)).toHaveCount(0);
 });
 

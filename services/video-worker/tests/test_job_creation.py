@@ -18,6 +18,7 @@ from app.main import (  # noqa: E402
     _normalized_parent_title,
     _queue_job_payload,
     _renamed_job_title_for_parent,
+    _stop_job_from_row,
     _validated_character_ids,
     _validated_hard_ad_id,
     _variant_selected_character_ids,
@@ -26,6 +27,41 @@ from app.main import (  # noqa: E402
 
 
 class JobCreationTests(unittest.TestCase):
+    def test_pause_is_a_distinct_non_failure_state(self) -> None:
+        row = {"id": "job_pause", "work_dir": None}
+        with (
+            mock.patch("app.main.stop_job") as stop,
+            mock.patch("app.main.update_job") as update,
+        ):
+            self.assertEqual(_stop_job_from_row(row), {"ok": True})
+        stop.assert_called_once_with("job_pause", None)
+        update.assert_called_once_with(
+            "job_pause",
+            {
+                "status": "PAUSED",
+                "phase": "Paused by user",
+                "error_message": None,
+            },
+        )
+
+    def test_job_title_drops_hashtags_and_stays_compact(self) -> None:
+        request = JobCreateRequest(
+            sourceVideos=[],
+            selectedCharacterIds=["stewie_clean", "peter_clean"],
+            subtitleTemplateId="signal-yellow",
+            subtitlePosition="bottom",
+            scriptInputMode="remix",
+        )
+        payload = _queue_job_payload(
+            {
+                "id": "source_reel",
+                "title": "RAM prices are changing fast #tech #coding " + "extra words " * 20,
+            },
+            request,
+        )
+        self.assertNotIn("#", payload["title"])
+        self.assertLessEqual(len(payload["title"]), 72)
+
     def test_remix_requires_one_left_and_one_right_character(self) -> None:
         from fastapi import HTTPException
 

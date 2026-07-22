@@ -28,7 +28,7 @@ test("library can show saved projects", async ({ page, request }) => {
   await expect(page.getByText(title)).toBeVisible();
 });
 
-test("library renders can be previewed and marked as best", async ({ page }) => {
+test("library renders can be previewed without a per-video ranking step", async ({ page }) => {
   const renderName = `e2e-library-${Date.now()}.mp4`;
   const renderDir = path.join(process.cwd(), "apps", "web", "public", "generated", "renders");
   const renderPath = path.join(renderDir, renderName);
@@ -46,8 +46,7 @@ test("library renders can be previewed and marked as best", async ({ page }) => 
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("video")).toHaveAttribute("src", new RegExp(renderName));
     await dialog.getByRole("button", { name: /Close/i }).click();
-    await card.getByRole("button", { name: /Mark best/i }).click();
-    await expect(card.getByText("best variant")).toBeVisible();
+    await expect(card.getByRole("button", { name: /Mark best/i })).toHaveCount(0);
   } finally {
     await rm(renderPath, { force: true });
   }
