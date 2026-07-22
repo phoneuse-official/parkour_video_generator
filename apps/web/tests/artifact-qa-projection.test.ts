@@ -23,6 +23,8 @@ function artifact(overrides: Partial<RenderArtifact> = {}): RenderArtifact {
     gateDecision: "pass",
     gateIssues: [],
     readyToPost: true,
+    availability: "available",
+    missingObservations: 0,
     repairRound: 0,
     metadata: {},
     createdAt: "2026-07-10T00:00:00.000Z",

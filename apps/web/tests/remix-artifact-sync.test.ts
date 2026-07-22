@@ -5,6 +5,7 @@ import { access, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFil
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { NextRequest } from "next/server";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "parkourforge-remix-authority-"));
 process.env.GENERATED_DIR = root;
@@ -287,23 +288,95 @@ describe("Remix artifact authority sync", () => {
 
   it("does not mutate authority lazily before the explicit rollout marker is enabled", async () => {
     const originalSetting = process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED;
+    const originalToken = process.env.WORKER_PROXY_TOKEN;
     const originalFetch = globalThis.fetch;
     let fetches = 0;
     delete process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED;
+    process.env.WORKER_PROXY_TOKEN = "remix-callback-test-token";
     globalThis.fetch = (async () => {
       fetches += 1;
       return Response.json({ jobs: [] });
     }) as typeof fetch;
     try {
       const result = await sync.syncRemixArtifactsFromWorker();
+      const pushed = await sync.syncRemixArtifactFromWorkerJob("disabled-push");
+      const route = await import("../app/api/library/remix-sync/route");
+      const response = await route.POST(new NextRequest("http://localhost/api/library/remix-sync", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-ParkourForge-Worker-Proxy-Token": "remix-callback-test-token",
+        },
+        body: JSON.stringify({ job: { id: "disabled-push", status: "COMPLETED" } }),
+      }));
+      const routePayload = await response.json() as { accepted?: boolean };
       assert.equal(fetches, 0);
       assert.equal(result.scanned, 0);
       assert.equal(result.indexed, 0);
       assert.deepEqual(result.errors, []);
+      assert.equal(pushed.scanned, 0);
+      assert.equal(pushed.indexed, 0);
+      assert.deepEqual(pushed.errors, []);
+      assert.equal(response.status, 202);
+      assert.equal(routePayload.accepted, false);
     } finally {
       globalThis.fetch = originalFetch;
       if (originalSetting === undefined) delete process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED;
       else process.env.REMIX_ARTIFACT_AUTO_SYNC_ENABLED = originalSetting;
+      if (originalToken === undefined) delete process.env.WORKER_PROXY_TOKEN;
+      else process.env.WORKER_PROXY_TOKEN = originalToken;
+    }
+  });
+
+  it("keeps push-triggered variants in their root lineage group", async () => {
+    const rootPath = path.join(root, "deep-root.mp4");
+    const childPath = path.join(root, "deep-child.mp4");
+    const grandchildPath = path.join(root, "deep-grandchild.mp4");
+    await Promise.all([
+      writeFile(rootPath, fakeMp4("deep-root")),
+      writeFile(childPath, fakeMp4("deep-child")),
+      writeFile(grandchildPath, fakeMp4("deep-grandchild")),
+    ]);
+    const jobs = [
+      {
+        id: "deep-grandchild",
+        status: "COMPLETED",
+        finalPath: grandchildPath,
+        parentJobId: "deep-child",
+        variantIndex: 2,
+      },
+      {
+        id: "deep-child",
+        status: "COMPLETED",
+        finalPath: childPath,
+        parentJobId: "deep-root",
+        variantIndex: 1,
+      },
+      {
+        id: "deep-root",
+        status: "COMPLETED",
+        finalPath: rootPath,
+      },
+    ];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ jobs })) as typeof fetch;
+    try {
+      const result = await sync.syncRemixArtifactFromWorkerJob("deep-grandchild");
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.indexed, 3);
+      const rootArtifact = store.getRenderArtifact("remix:deep-root")!;
+      const childArtifact = store.getRenderArtifact("remix:deep-child")!;
+      const grandchildArtifact = store.getRenderArtifact("remix:deep-grandchild")!;
+      assert.equal(childArtifact.parentArtifactId, rootArtifact.id);
+      assert.equal(grandchildArtifact.parentArtifactId, childArtifact.id);
+      assert.equal(grandchildArtifact.groupId, "remix:deep-root");
+      assert.equal(grandchildArtifact.metadata.workerRootJobId, "deep-root");
+      assert.equal(
+        store.getRenderArtifactAlias("remix:deep-grandchild")?.groupId,
+        "remix:deep-root",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 

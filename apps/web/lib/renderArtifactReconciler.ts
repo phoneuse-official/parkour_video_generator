@@ -7,6 +7,7 @@ import { parseTrailingRepairSuffix } from "@/lib/renderArtifactMaintenance";
 import {
   evaluatePublishGate,
   insertRenderArtifactIfMissing,
+  reconcileRenderArtifactAvailability,
   type ArtifactPipeline,
   type RenderArtifact,
 } from "@/lib/renderArtifactStore";
@@ -21,6 +22,12 @@ type ReconcileSummary = {
   fail: number;
   unscored: number;
   superseded: number;
+  availability: {
+    checked: number;
+    missing: number;
+    restored: number;
+    unchanged: number;
+  };
   errors: string[];
   artifacts: RenderArtifact[];
 };
@@ -242,6 +249,7 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
       errors.push(`${candidate.filePath}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  const availability = reconcileRenderArtifactAvailability();
   return {
     scanned: candidates.length,
     indexed,
@@ -251,6 +259,7 @@ export async function reconcileRenderArtifacts(): Promise<ReconcileSummary> {
     fail: artifacts.filter((item) => item.qaStatus === "fail").length,
     unscored: artifacts.filter((item) => item.qaStatus === "unscored").length,
     superseded: artifacts.filter((item) => item.qaStatus === "superseded").length,
+    availability,
     errors,
     artifacts,
   };

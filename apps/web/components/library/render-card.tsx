@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { CheckCircle2, Download, Eye, RotateCcw, Star, X } from "lucide-react";
+import { CheckCircle2, Download, Eye, FileWarning, RotateCcw, Star, X } from "lucide-react";
 import { useLanguage, useT } from "@/lib/i18n";
 import type { LibraryRender } from "@/lib/libraryRenders";
 
@@ -59,6 +59,7 @@ export function RenderCard({
           type="checkbox"
           checked={selected}
           onChange={onToggleSelected}
+          disabled={render.availability === "missing"}
           aria-label={t("Select {title}", { title: render.title })}
           className="h-4 w-4 shrink-0 accent-blue-500"
         />
@@ -88,6 +89,12 @@ export function RenderCard({
             )}
             {render.readyToPost && (
               <span className="rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">{t("publish-ready")}</span>
+            )}
+            {render.availability === "missing" && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-red-300 [.light_&]:text-[#B53A45]">
+                <FileWarning className="h-3 w-3" />
+                {t("File missing")}
+              </span>
             )}
             {render.downloadedAt && (
               <span className="inline-flex items-center gap-1 rounded-full border border-green-500/20 bg-green-500/[0.08] px-2.5 py-1 text-[11px] font-medium text-green-300 [.light_&]:text-[#167A53]">
@@ -123,8 +130,9 @@ export function RenderCard({
           <button
             type="button"
             onClick={() => setPreviewOpen(true)}
+            disabled={render.availability === "missing"}
             data-spatial-control data-spatial-button="glass"
-            className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium"
+            className="inline-flex h-9 items-center justify-center gap-2 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Eye className="h-3.5 w-3.5" />
             {t("Preview")}
@@ -151,7 +159,7 @@ export function RenderCard({
             <RotateCcw className="h-3.5 w-3.5" />
             {t(returnLabel)}
           </Link>
-          <a
+          {render.availability === "available" && <a
             href={render.downloadHref}
             target="_blank"
             rel="noreferrer"
@@ -161,7 +169,7 @@ export function RenderCard({
           >
             <Download className="h-3.5 w-3.5" />
             {t(render.downloadedAt ? "Download again" : "Download")}
-          </a>
+          </a>}
         </div>
       </article>
 

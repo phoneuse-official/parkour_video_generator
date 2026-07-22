@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import { isSafeVariantId } from "@/lib/variant";
 
 export type ArtifactPipeline = "remix" | "exclusive" | "production";
 export type ArtifactRole = "master" | "variant" | "render" | "repair";
+export type ArtifactAvailability = "available" | "missing";
 export type ArtifactQaStatus =
   | "generated"
   | "gate_running"
@@ -40,6 +41,9 @@ export type RenderArtifact = {
   gateIssues: TwelveLabsGateIssue[];
   gateReportPath?: string;
   readyToPost: boolean;
+  availability: ArtifactAvailability;
+  missingSince?: string;
+  missingObservations: number;
   repairRound: number;
   supersededBy?: string;
   metadata: Record<string, unknown>;
@@ -103,11 +107,14 @@ export type RenderArtifactStoreHealth = {
 
 export type RenderArtifactWriteInput = Omit<
   RenderArtifact,
-  "sizeBytes" | "gateIssues" | "metadata" | "createdAt" | "updatedAt"
+  "sizeBytes" | "gateIssues" | "metadata" | "availability" | "missingSince" | "missingObservations" | "createdAt" | "updatedAt"
 > & {
   sizeBytes?: number;
   gateIssues?: TwelveLabsGateIssue[];
   metadata?: Record<string, unknown>;
+  availability?: ArtifactAvailability;
+  missingSince?: string;
+  missingObservations?: number;
 };
 
 const EXCLUSIVE_CONTRACT_DIGEST_PATTERN = /^[a-f0-9]{64}$/;
@@ -350,9 +357,23 @@ const ROLLBACK_COMPATIBLE_ALIAS_COLUMNS: Array<[string, string]> = [
   ["updated_at", "TEXT"],
 ];
 
+const ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS: Array<[string, string]> = [
+  ["availability", "TEXT NOT NULL DEFAULT 'available'"],
+  ["missing_since", "TEXT"],
+  ["missing_observations", "INTEGER NOT NULL DEFAULT 0"],
+];
+
 function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
   database.exec("BEGIN IMMEDIATE;");
   try {
+    const artifactColumns = new Set(database.prepare(
+      "PRAGMA table_info(render_artifacts)",
+    ).all().map((row) => String(row.name)));
+    for (const [name, definition] of ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS) {
+      if (!artifactColumns.has(name)) {
+        database.exec(`ALTER TABLE render_artifacts ADD COLUMN ${name} ${definition};`);
+      }
+    }
     const columns = new Set(database.prepare(
       "PRAGMA table_info(render_artifact_id_aliases)",
     ).all().map((row) => String(row.name)));
@@ -362,6 +383,12 @@ function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
       }
     }
     database.exec(`
+      -- These triggers shipped briefly before availability was made fully
+      -- orthogonal to publish authority. Drop them so rollback releases can
+      -- still update ready_to_post on archived rows.
+      DROP TRIGGER IF EXISTS trg_render_artifacts_validate_availability_insert;
+      DROP TRIGGER IF EXISTS trg_render_artifacts_validate_availability_update;
+
       UPDATE render_artifact_id_aliases SET updated_at = created_at WHERE updated_at IS NULL;
       CREATE INDEX IF NOT EXISTS idx_render_artifact_alias_source
         ON render_artifact_id_aliases(source_fingerprint);
@@ -379,6 +406,8 @@ function ensureRollbackCompatibleExtensions(database: SqliteDatabase): void {
       );
       CREATE INDEX IF NOT EXISTS idx_render_artifact_download_receipts_artifact_time
         ON render_artifact_download_receipts(artifact_id, downloaded_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_render_artifacts_availability
+        ON render_artifacts(availability, pipeline, updated_at DESC, id DESC);
     `);
     database.exec("COMMIT;");
   } catch (error) {
@@ -436,13 +465,18 @@ function rowToArtifact(row: Record<string, unknown>): RenderArtifact {
     gateIssues: parseJson<TwelveLabsGateIssue[]>(row.gate_issues_json, []),
     gateReportPath: typeof row.gate_report_path === "string" ? row.gate_report_path : undefined,
     readyToPost: row.ready_to_post === 1,
+    availability: row.availability === "missing" ? "missing" : "available",
+    missingSince: typeof row.missing_since === "string" ? row.missing_since : undefined,
+    missingObservations: Number(row.missing_observations ?? 0),
     repairRound: Number(row.repair_round ?? 0),
     supersededBy: typeof row.superseded_by === "string" ? row.superseded_by : undefined,
     metadata: parseJson<Record<string, unknown>>(row.metadata_json, {}),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
-  return artifact.readyToPost && !isAuthoritativeReadyRenderArtifact(artifact)
+  return artifact.availability === "missing" && artifact.readyToPost
+    ? { ...artifact, readyToPost: false }
+    : artifact.readyToPost && !isAuthoritativeReadyRenderArtifact(artifact)
     ? { ...artifact, readyToPost: false }
     : artifact;
 }
@@ -480,6 +514,8 @@ type MaterializedRenderArtifactInput = RenderArtifactWriteInput & {
   sizeBytes: number;
   gateIssues: TwelveLabsGateIssue[];
   metadata: Record<string, unknown>;
+  availability: ArtifactAvailability;
+  missingObservations: number;
 };
 
 function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderArtifactInput {
@@ -497,6 +533,7 @@ function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderAr
     );
   }
   if (!input.filePath?.trim()) throw new Error("Invariant violation: filePath is required.");
+  const availability = input.availability ?? "available";
   const filePath = path.resolve(input.filePath);
   let sizeBytes = input.sizeBytes ?? 0;
   if (sizeBytes <= 0) {
@@ -506,6 +543,11 @@ function materializeInput(input: RenderArtifactWriteInput): MaterializedRenderAr
     ...input,
     filePath,
     sizeBytes,
+    availability,
+    missingSince: availability === "missing"
+      ? input.missingSince ?? new Date().toISOString()
+      : undefined,
+    missingObservations: availability === "available" ? 0 : Math.max(0, input.missingObservations ?? 0),
     gateIssues: input.gateIssues ?? [],
     metadata,
   };
@@ -518,7 +560,8 @@ function artifactValues(input: MaterializedRenderArtifactInput, now: string): un
     input.groupId, input.title, input.filePath, input.href ?? null, input.coverPath ?? null,
     input.sizeBytes, input.durationSec ?? null, input.qaStatus, input.gateScore ?? null,
     input.gateDecision ?? null, JSON.stringify(input.gateIssues), input.gateReportPath ?? null,
-    input.readyToPost ? 1 : 0, input.repairRound, input.supersededBy ?? null,
+    input.readyToPost ? 1 : 0, input.availability, input.missingSince ?? null, input.missingObservations,
+    input.repairRound, input.supersededBy ?? null,
     JSON.stringify(input.metadata), now, now,
   ];
 }
@@ -532,7 +575,9 @@ const ARTIFACT_UPDATE_ASSIGNMENTS = `
   duration_sec=excluded.duration_sec, qa_status=excluded.qa_status,
   gate_score=excluded.gate_score, gate_decision=excluded.gate_decision,
   gate_issues_json=excluded.gate_issues_json, gate_report_path=excluded.gate_report_path,
-  ready_to_post=excluded.ready_to_post, repair_round=excluded.repair_round,
+  ready_to_post=excluded.ready_to_post, availability=excluded.availability,
+  missing_since=excluded.missing_since, missing_observations=excluded.missing_observations,
+  repair_round=excluded.repair_round,
   superseded_by=excluded.superseded_by, metadata_json=excluded.metadata_json,
   updated_at=excluded.updated_at
 `;
@@ -558,6 +603,9 @@ const ARTIFACT_CHANGED_PREDICATE = `
   render_artifacts.gate_issues_json IS NOT excluded.gate_issues_json OR
   render_artifacts.gate_report_path IS NOT excluded.gate_report_path OR
   render_artifacts.ready_to_post IS NOT excluded.ready_to_post OR
+  render_artifacts.availability IS NOT excluded.availability OR
+  render_artifacts.missing_since IS NOT excluded.missing_since OR
+  render_artifacts.missing_observations IS NOT excluded.missing_observations OR
   render_artifacts.repair_round IS NOT excluded.repair_round OR
   render_artifacts.superseded_by IS NOT excluded.superseded_by OR
   render_artifacts.metadata_json IS NOT excluded.metadata_json
@@ -568,9 +616,10 @@ const ARTIFACT_INSERT_PREFIX = `
       id, variant_id, company_id, pipeline, role, source_id, parent_artifact_id,
       batch_id, group_id, title, file_path, href, cover_path, size_bytes,
       duration_sec, qa_status, gate_score, gate_decision, gate_issues_json,
-      gate_report_path, ready_to_post, repair_round, superseded_by,
+      gate_report_path, ready_to_post, availability, missing_since, missing_observations,
+      repair_round, superseded_by,
       metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 function directArtifact(id: string): RenderArtifact | null {
@@ -925,9 +974,13 @@ export function listRenderArtifacts(options: {
   pipeline?: ArtifactPipeline;
   companyId?: string;
   groupId?: string;
+  batchId?: string | null;
   aliasGroupId?: string;
   qaStatus?: ArtifactQaStatus;
+  availability?: ArtifactAvailability;
+  lifecycle?: "active" | "archive";
   excludeSuperseded?: boolean;
+  excludeMissing?: boolean;
   readyToPost?: boolean;
   query?: string;
   before?: string;
@@ -942,12 +995,25 @@ export function listRenderArtifacts(options: {
     values.push(options.companyId.trim());
   }
   if (options.groupId) { clauses.push("group_id = ?"); values.push(options.groupId); }
+  if (options.batchId === null) {
+    clauses.push("batch_id IS NULL");
+  } else if (options.batchId) {
+    clauses.push("batch_id = ?");
+    values.push(options.batchId);
+  }
   if (options.aliasGroupId) {
     clauses.push("id IN (SELECT artifact_id FROM render_artifact_id_aliases WHERE group_id = ?)");
     values.push(options.aliasGroupId);
   }
   if (options.qaStatus) { clauses.push("qa_status = ?"); values.push(options.qaStatus); }
+  if (options.availability) { clauses.push("availability = ?"); values.push(options.availability); }
+  if (options.lifecycle === "active") {
+    clauses.push("availability = 'available' AND qa_status != 'superseded'");
+  } else if (options.lifecycle === "archive") {
+    clauses.push("(availability = 'missing' OR qa_status = 'superseded')");
+  }
   if (options.excludeSuperseded) clauses.push("qa_status != 'superseded'");
+  if (options.excludeMissing) clauses.push("availability != 'missing'");
   if (options.readyToPost !== undefined) { clauses.push("ready_to_post = ?"); values.push(options.readyToPost ? 1 : 0); }
   if (options.query?.trim()) {
     const query = `%${options.query.trim().toLowerCase()}%`;
@@ -974,13 +1040,127 @@ export function listRenderArtifacts(options: {
     : artifacts.filter((artifact) => artifact.readyToPost === options.readyToPost);
 }
 
-function hasMaterializedRenderBytes(artifact: RenderArtifact): boolean {
+export type RenderArtifactFileProbe = {
+  state: "available" | "missing" | "unknown";
+  sizeBytes?: number;
+  errorCode?: string;
+};
+
+/** `stat` deliberately follows the final symlink because production outputs
+ * are links into the mounted artifact volume. Only definitive path absence is
+ * classified missing; mount/I/O/permission failures remain unknown. */
+export function probeRenderArtifactFile(artifact: Pick<RenderArtifact, "filePath">): RenderArtifactFileProbe {
   try {
-    const info = lstatSync(artifact.filePath);
-    return info.isFile() && info.size > 0;
-  } catch {
-    return false;
+    const info = statSync(artifact.filePath);
+    return info.isFile() && info.size > 0
+      ? { state: "available", sizeBytes: info.size }
+      : { state: "missing" };
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? { state: "missing", errorCode: code }
+      : { state: "unknown", errorCode: code || undefined };
   }
+}
+
+export function probeRenderArtifactFiles(
+  artifacts: RenderArtifact[],
+): Map<string, RenderArtifactFileProbe> {
+  return new Map(artifacts.map((artifact) => [artifact.id, probeRenderArtifactFile(artifact)]));
+}
+
+function hasMaterializedRenderBytes(artifact: RenderArtifact): boolean {
+  return probeRenderArtifactFile(artifact).state === "available";
+}
+
+export type RenderArtifactAvailabilitySummary = {
+  checked: number;
+  missing: number;
+  restored: number;
+  pendingMissing: number;
+  uncertain: number;
+  unchanged: number;
+};
+
+/** Reconciles registry availability without deleting history. Missing bytes
+ * are persisted only after two explicit consecutive misses. Availability is
+ * orthogonal to QA/publish authority, so a restored mount cannot trigger paid
+ * duplicate production. This function is for explicit operator maintenance;
+ * ordinary Library GETs use the read-only probe helpers above. */
+export function reconcileRenderArtifactAvailability(
+  artifacts?: RenderArtifact[],
+): RenderArtifactAvailabilitySummary {
+  const candidates = artifacts ?? db().prepare(`
+    SELECT * FROM render_artifacts ORDER BY updated_at DESC, id DESC
+  `).all().map(rowToArtifact);
+  const missing: Array<{ id: string; observations: number }> = [];
+  const pendingMissing: Array<{ id: string; observations: number }> = [];
+  const restored: Array<{ id: string; sizeBytes: number }> = [];
+  const resetObservations: string[] = [];
+  let uncertain = 0;
+  for (const artifact of candidates) {
+    const probe = probeRenderArtifactFile(artifact);
+    if (probe.state === "unknown") {
+      uncertain += 1;
+      continue;
+    }
+    if (probe.state === "available") {
+      if (artifact.availability === "missing") {
+        restored.push({ id: artifact.id, sizeBytes: probe.sizeBytes! });
+      } else if (artifact.missingObservations > 0) {
+        resetObservations.push(artifact.id);
+      }
+      continue;
+    }
+    if (artifact.availability === "missing") continue;
+    const observations = artifact.missingObservations + 1;
+    if (observations >= 2) missing.push({ id: artifact.id, observations });
+    else pendingMissing.push({ id: artifact.id, observations });
+  }
+  if (missing.length > 0 || pendingMissing.length > 0 || restored.length > 0 || resetObservations.length > 0) {
+    withRenderArtifactTransaction(() => {
+      const database = db();
+      const now = new Date().toISOString();
+      for (const item of pendingMissing) {
+        database.prepare(`
+          UPDATE render_artifacts SET missing_observations=? WHERE id=?
+        `).run(item.observations, item.id);
+      }
+      for (const item of missing) {
+        database.prepare(`
+          UPDATE render_artifacts
+          SET availability='missing', missing_since=COALESCE(missing_since, ?),
+              missing_observations=?
+          WHERE id=?
+        `).run(now, item.observations, item.id);
+      }
+      for (const item of restored) {
+        database.prepare(`
+          UPDATE render_artifacts
+          SET availability='available', missing_since=NULL, size_bytes=?,
+              missing_observations=0
+          WHERE id=?
+        `).run(item.sizeBytes, item.id);
+      }
+      for (let offset = 0; offset < resetObservations.length; offset += 400) {
+        const ids = resetObservations.slice(offset, offset + 400);
+        database.prepare(`
+          UPDATE render_artifacts SET missing_observations=0
+          WHERE id IN (${ids.map(() => "?").join(", ")})
+        `).run(...ids);
+      }
+    });
+  }
+  return {
+    checked: candidates.length,
+    missing: missing.length,
+    restored: restored.length,
+    pendingMissing: pendingMissing.length,
+    uncertain,
+    unchanged: candidates.length - missing.length - restored.length - pendingMissing.length - uncertain,
+  };
 }
 
 function hasCanonicalExclusiveRenderPath(
@@ -1189,11 +1369,14 @@ export function getRenderArtifactStats(): {
   byPipeline: Record<ArtifactPipeline, number>;
   byQaStatus: Partial<Record<ArtifactQaStatus, number>>;
   readyToPost: number;
+  missing: number;
+  superseded: number;
+  archived: number;
 } {
   const rows = db().prepare(`
     SELECT pipeline, qa_status, ready_to_post, COUNT(*) AS count
     FROM render_artifacts
-    WHERE qa_status != 'superseded'
+    WHERE qa_status != 'superseded' AND availability = 'available'
     GROUP BY pipeline, qa_status, ready_to_post
   `).all();
   const result = {
@@ -1201,6 +1384,9 @@ export function getRenderArtifactStats(): {
     byPipeline: { remix: 0, exclusive: 0, production: 0 } as Record<ArtifactPipeline, number>,
     byQaStatus: {} as Partial<Record<ArtifactQaStatus, number>>,
     readyToPost: 0,
+    missing: 0,
+    superseded: 0,
+    archived: 0,
   };
   for (const row of rows) {
     const count = Number(row.count ?? 0);
@@ -1212,8 +1398,18 @@ export function getRenderArtifactStats(): {
   }
   result.readyToPost = db().prepare(`
     SELECT * FROM render_artifacts
-    WHERE ready_to_post = 1 AND qa_status != 'superseded'
+    WHERE ready_to_post = 1 AND qa_status != 'superseded' AND availability = 'available'
   `).all().map(rowToArtifact).filter((artifact) => artifact.readyToPost).length;
+  result.missing = Number(db().prepare(`
+    SELECT COUNT(*) AS count FROM render_artifacts WHERE availability = 'missing'
+  `).get()?.count ?? 0);
+  result.superseded = Number(db().prepare(`
+    SELECT COUNT(*) AS count FROM render_artifacts WHERE qa_status = 'superseded'
+  `).get()?.count ?? 0);
+  result.archived = Number(db().prepare(`
+    SELECT COUNT(*) AS count FROM render_artifacts
+    WHERE availability = 'missing' OR qa_status = 'superseded'
+  `).get()?.count ?? 0);
   return result;
 }
 
@@ -1245,6 +1441,10 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
        OR (gate_score IS NOT NULL AND (gate_score < 0 OR gate_score > 100))
        OR (gate_decision IS NOT NULL AND gate_decision NOT IN ('pass', 'repair', 'fail'))
        OR ready_to_post NOT IN (0, 1)
+       OR availability NOT IN ('available', 'missing')
+       OR (availability = 'available' AND missing_since IS NOT NULL)
+       OR (availability = 'missing' AND missing_since IS NULL)
+       OR missing_observations < 0
        OR (ready_to_post = 1 AND (qa_status <> 'pass' OR gate_score IS NULL OR gate_score < 85))
        OR (qa_status = 'superseded' AND ready_to_post <> 0)
        OR parent_artifact_id = id
@@ -1282,12 +1482,13 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
     "idx_render_artifact_alias_source",
     "idx_render_artifact_alias_group",
     "idx_render_artifact_download_receipts_artifact_time",
+    "idx_render_artifacts_availability",
     "trg_render_artifacts_validate_insert",
     "trg_render_artifacts_validate_update",
   ];
   const presentSchemaObjects = new Set(database.prepare(`
     SELECT name FROM sqlite_master
-    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    WHERE name IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).all(...expectedSchemaObjects).map((row) => String(row.name)));
   const missingSchemaObjects = expectedSchemaObjects.filter((name) => !presentSchemaObjects.has(name));
   const aliasColumns = new Set(database.prepare(
@@ -1295,6 +1496,12 @@ export function getRenderArtifactStoreHealth(): RenderArtifactStoreHealth {
   ).all().map((row) => String(row.name)));
   for (const [column] of ROLLBACK_COMPATIBLE_ALIAS_COLUMNS) {
     if (!aliasColumns.has(column)) missingSchemaObjects.push(`render_artifact_id_aliases.${column}`);
+  }
+  const artifactColumns = new Set(database.prepare(
+    "PRAGMA table_info(render_artifacts)",
+  ).all().map((row) => String(row.name)));
+  for (const [column] of ROLLBACK_COMPATIBLE_ARTIFACT_COLUMNS) {
+    if (!artifactColumns.has(column)) missingSchemaObjects.push(`render_artifacts.${column}`);
   }
   const currentVersion = schemaVersion(database);
   return {
