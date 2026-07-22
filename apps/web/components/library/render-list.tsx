@@ -22,6 +22,13 @@ import { buildGroups, type RenderGroup } from "@/lib/libraryGrouping";
 
 const BEST_RENDER_IDS_KEY = "parkourforge.library.bestRenderIds";
 const PIPELINE_ORDER: LibraryPipeline[] = ["remix", "exclusive", "production"];
+// "Ready" is deliverability, not a QA verdict: speed-mode renders ship unscored
+// (990 of 1002 remix rows), so gating this tab on the gate would empty it.
+const VIEW_TABS: Array<{ id: "active" | "delivered" | "archive"; label: string }> = [
+  { id: "active", label: "Ready to hand over" },
+  { id: "delivered", label: "Downloaded" },
+  { id: "archive", label: "Needs attention" },
+];
 const EMPTY_SUMMARY: LibrarySummary = {
   total: 0,
   byPipeline: { remix: 0, exclusive: 0, production: 0 },
@@ -56,6 +63,11 @@ const PIPELINE_META: Record<LibraryPipeline, { label: string; body: string; href
 type BundleSelection =
   | { ids: string[] }
   | { pipeline: LibraryPipeline; groupId: string };
+
+function formatDuration(seconds: number): string {
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
 
 function readBestIds(): Set<string> {
   try {
@@ -188,6 +200,11 @@ export function RenderList() {
     if (view === "archive") return allGroups;
     return allGroups.filter((group) => isFullyDownloaded(group) === (view === "delivered"));
   }, [allGroups, view]);
+  const viewCounts = useMemo(() => ({
+    active: allGroups.length - deliveredCount,
+    delivered: deliveredCount,
+    archive: summary.archived,
+  }), [allGroups.length, deliveredCount, summary.archived]);
 
   function toggleBest(id: string) {
     setBestIds((current) => {
@@ -274,65 +291,42 @@ export function RenderList() {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Available videos")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.total}</p>
-        </div>
-        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Publish-ready")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-green-300 [.light_&]:text-[#167A53]">{summary.readyToPost}</p>
-        </div>
-        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Needs repair")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-amber-300 [.light_&]:text-[#956C12]">{summary.repair}</p>
-        </div>
-        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Failed QA")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-red-300 [.light_&]:text-[#B53A45]">{summary.fail}</p>
-        </div>
-        <div data-spatial-surface="content" className="rounded-[16px] border border-border p-4">
-          <p className="text-xs font-medium text-muted-foreground">{t("Unscored")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.unscored}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setView((current) => current === "delivered" ? "active" : "delivered")}
-          data-spatial-surface="content"
-          className={`rounded-[16px] border p-4 text-left ${view === "delivered" ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}
-        >
-          <p className="text-xs font-medium text-muted-foreground">{t("Delivered")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-green-300 [.light_&]:text-[#167A53]">{deliveredCount}</p>
-          <p className="mt-1 text-[11px] text-muted-foreground">{t("Fully downloaded groups")}</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => setView((current) => current === "archive" ? "active" : "archive")}
-          data-spatial-surface="content"
-          className={`rounded-[16px] border p-4 text-left ${view === "archive" ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}
-        >
-          <p className="text-xs font-medium text-muted-foreground">{t("Archived")}</p>
-          <p className="mt-2 text-2xl font-semibold tabular-nums">{summary.archived}</p>
-          <p className="mt-1 text-[11px] text-muted-foreground">{t("{missing} missing · {superseded} superseded", {
-            missing: summary.missing,
-            superseded: summary.superseded,
-          })}</p>
-        </button>
-      </section>
-
-      <section className="grid gap-3 md:grid-cols-3">
-        {PIPELINE_ORDER.map((id) => {
-          const meta = PIPELINE_META[id];
-          return (
-            <button key={id} type="button" data-spatial-surface="content" data-spatial-lift onClick={() => setPipeline(pipeline === id ? "all" : id)} className={`rounded-[16px] border p-4 text-left ${pipeline === id ? "border-[#667CF3]/55 bg-[#667CF3]/10" : "border-border"}`}>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold">{t(meta.label)}</span>
-                <span className="rounded-full border border-border/70 bg-muted/50 px-2.5 py-1 text-xs font-medium tabular-nums text-muted-foreground">{summary.byPipeline[id]}</span>
-              </div>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(meta.body)}</p>
-            </button>
-          );
-        })}
+      {/* Counts belong next to the thing they filter, not in a row of boxes
+          that pushes every video below the fold (operator: "七八张统计卡"). */}
+      <section className="flex flex-wrap items-center gap-2">
+        {VIEW_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setView(tab.id)}
+            data-spatial-control
+            className={`inline-flex h-9 items-center gap-2 rounded-full border px-4 text-sm font-medium ${
+              view === tab.id
+                ? "border-[#667CF3]/55 bg-[#667CF3]/12 text-foreground"
+                : "border-border text-muted-foreground"
+            }`}
+          >
+            {t(tab.label)}
+            <span className="tabular-nums text-xs text-muted-foreground">{viewCounts[tab.id]}</span>
+          </button>
+        ))}
+        <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
+        {PIPELINE_ORDER.map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setPipeline(pipeline === id ? "all" : id)}
+            data-spatial-control
+            className={`inline-flex h-9 items-center gap-2 rounded-full border px-4 text-sm font-medium ${
+              pipeline === id
+                ? "border-[#667CF3]/55 bg-[#667CF3]/12 text-foreground"
+                : "border-border text-muted-foreground"
+            }`}
+          >
+            {t(PIPELINE_META[id].label)}
+            <span className="tabular-nums text-xs text-muted-foreground">{summary.byPipeline[id]}</span>
+          </button>
+        ))}
       </section>
 
       <section data-spatial-surface="glass" className="flex flex-col gap-3 rounded-[18px] border border-white/[0.1] p-3 lg:flex-row lg:items-center">
@@ -399,10 +393,39 @@ export function RenderList() {
                   </div>
                 )}
                 <section data-spatial-surface="glass" className="overflow-hidden rounded-[20px] border border-white/[0.1]">
-                <header className="flex flex-col gap-3 border-b border-border p-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
+                <header className="flex flex-col gap-4 border-b border-border p-4 sm:flex-row sm:items-start">
+                  {/* The poster carries the card: these renders differ by the
+                      broll on screen, so a frame identifies a batch faster than
+                      any label can. */}
+                  <button
+                    type="button"
+                    onClick={() => setGroupExpansion((current) => ({ ...current, [group.id]: !expanded }))}
+                    aria-expanded={expanded}
+                    aria-label={t(expanded ? "Collapse group" : "Expand group")}
+                    className="relative aspect-[9/16] w-24 shrink-0 overflow-hidden rounded-[12px] border border-border bg-muted/40 sm:w-28"
+                  >
+                    {group.coverUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={group.coverUrl}
+                        alt=""
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span className="grid h-full w-full place-items-center text-muted-foreground">
+                        <Layers3 className="h-5 w-5" />
+                      </span>
+                    )}
+                    {group.durationSec ? (
+                      <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white">
+                        {formatDuration(group.durationSec)}
+                      </span>
+                    ) : null}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Layers3 className="h-4 w-4 text-[#9FACFF] [.light_&]:text-[#4E63C6]" />
                       <h2 className="truncate text-sm font-semibold">
                         {t(group.title)}{group.batchLabel ? ` · ${group.batchLabel}` : ""}
                       </h2>
@@ -439,18 +462,8 @@ export function RenderList() {
                       </p>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      aria-expanded={expanded}
-                      title={t(expanded ? "Collapse group" : "Expand group")}
-                      onClick={() => setGroupExpansion((current) => ({ ...current, [group.id]: !expanded }))}
-                      data-spatial-control data-spatial-button="glass"
-                      className="inline-flex h-9 w-9 items-center justify-center"
-                    >
-                      {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                    </button>
-                    <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
+
+                  <div className="flex shrink-0 flex-wrap gap-2">
                     {view === "active" && <button
                       type="button"
                       disabled={bundling}
@@ -469,6 +482,17 @@ export function RenderList() {
                       <FolderDown className="h-3.5 w-3.5" />
                       {t(groupFullyDownloaded ? "Download group again" : "Download group")}
                     </button>}
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      title={t(expanded ? "Collapse group" : "Expand group")}
+                      onClick={() => setGroupExpansion((current) => ({ ...current, [group.id]: !expanded }))}
+                      data-spatial-control data-spatial-button="glass"
+                      className="inline-flex h-9 w-9 items-center justify-center"
+                    >
+                      {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                    </button>
+                    <Link href={PIPELINE_META[group.pipeline].href} data-spatial-control data-spatial-button="glass" className="inline-flex h-9 items-center gap-2 px-3 text-xs font-medium"><Search className="h-3.5 w-3.5" />{t("Open workspace")}</Link>
                   </div>
                 </header>
                 {expanded && (

@@ -13,6 +13,10 @@ export type RenderGroup = {
   renders: LibraryRender[];
   latestAt: string;
   groupDownload: LibraryRender["groupDownload"];
+  /** Poster for the card, taken from a representative video in the batch. */
+  coverUrl?: string | null;
+  /** Longest clip in the batch, so the card can show a realistic length. */
+  durationSec?: number;
 };
 
 // A card is one thing the operator hands over. Lineages re-cut from the same
@@ -63,6 +67,17 @@ export function buildGroups(renders: LibraryRender[]): RenderGroup[] {
   }
 
   for (const group of groups.values()) {
+    // The master frames the batch best when there is one; otherwise any video
+    // in it will do. Batches whose posters have not been extracted yet simply
+    // render without a cover rather than blocking the card.
+    const covered = group.renders.filter((render) => render.coverUrl);
+    group.coverUrl = (covered.find((render) => render.role === "master") ?? covered[0])?.coverUrl;
+    group.durationSec = group.renders.reduce<number | undefined>(
+      (longest, render) => render.durationSec && (!longest || render.durationSec > longest)
+        ? render.durationSec
+        : longest,
+      undefined,
+    );
     // Only a lineage that actually produced variants is a deliverable batch.
     // A lone master cut is working state and belongs out of the way.
     group.kind = group.renders.some((render) => render.role === "variant") ? "batch" : "master";
