@@ -406,7 +406,23 @@ export async function syncRemixArtifactsFromJobs(
     summary.eligible += 1;
     try {
       const semanticId = remixArtifactId(jobId);
-      const source = await inspectSource(finalPath);
+      // A deliverable the retention janitor already reclaimed is a known,
+      // benign state — not an import fault. Treating it as an error made the
+      // all-or-nothing gate below refuse the whole batch, so a few hundred
+      // cleaned-up history rows blocked every freshly rendered variant from
+      // ever reaching the Library.
+      let source: InspectedSource;
+      try {
+        source = await inspectSource(finalPath);
+      } catch (sourceError) {
+        const code = (sourceError as NodeJS.ErrnoException | null)?.code;
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          summary.eligible -= 1;
+          summary.skipped += 1;
+          continue;
+        }
+        throw sourceError;
+      }
       const currentAlias = getRenderArtifactAlias(semanticId);
       const root = rootJob(job, byId);
       const parentId = parentJobId(job);
