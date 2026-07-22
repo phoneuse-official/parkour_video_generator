@@ -124,7 +124,10 @@ export async function extractArtifactPoster(params: {
   }
 
   let bestSize = 0;
-  const candidatePath = `${posterPath}.candidate`;
+  // Must still end in .jpg — ffmpeg picks the output format from the extension,
+  // and a ".candidate" suffix makes every write fail with "unable to find a
+  // suitable output format".
+  const candidatePath = posterPath.replace(/\.jpg$/, ".candidate.jpg");
   for (const fraction of POSTER_CANDIDATE_FRACTIONS) {
     const seek = Math.max(POSTER_MIN_SEEK_SEC, duration * fraction);
     if (seek >= duration) break;
